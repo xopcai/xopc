@@ -1341,7 +1341,7 @@ internal class RealtimeClient internal constructor(
                         eventName == "spaces.layout.updated" ||
                         eventName.startsWith("local_app.") ||
                         eventName == "ui_surface.updated" ||
-                        (topic == "gateway" && eventName == "config.reload")
+                        (topic == "gateway" && (eventName == "config.reload" || eventName == "memory.changed"))
                       ) {
                         // Handled directly by onTopicEventApplied without invalidating conversation list.
                       } else {

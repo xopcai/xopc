@@ -123,15 +123,18 @@ enum ChatImageSource: Equatable, Sendable {
 enum ChatImageLayout {
     static let maxVisible = 9
     static let collageGap: CGFloat = 2
-    static let userMediaInset: CGFloat = 3
-    static let userSinglePhotoMinWidth: CGFloat = 236
+    static let userMediaInset: CGFloat = 0
+    static let userMultiPhotoVerticalPadding: CGFloat = 8
+    static let userSinglePhotoMinWidth: CGFloat = 216
     static let userMultiPhotoMinWidth: CGFloat = 264
-    static let userPhotoMaxWidth: CGFloat = 288
-    static let singlePhotoMaxHeight: CGFloat = 320
-    static let singlePhotoMinHeight: CGFloat = 120
-    static let standalonePhotoMinWidth: CGFloat = 168
-    static let standalonePhotoMaxWidth: CGFloat = 276
+    static let userPhotoMaxWidth: CGFloat = 268
+    static let captionedSinglePhotoMaxHeight: CGFloat = 220
+    static let singlePhotoMaxHeight: CGFloat = 280
+    static let singlePhotoMinHeight: CGFloat = 112
+    static let standalonePhotoMinWidth: CGFloat = 156
+    static let standalonePhotoMaxWidth: CGFloat = 256
     static let defaultAspectRatio: CGFloat = 4.0 / 3.0
+    static let tallPortraitAspectThreshold: CGFloat = 0.65
 
     struct CollageRow: Equatable {
         let startIndex: Int
@@ -163,18 +166,23 @@ enum ChatImageLayout {
         return min(cappedMax, max(minWidth, textWidth))
     }
 
+    static func prefersTopCrop(naturalRatio: CGFloat?) -> Bool {
+        guard let ratio = naturalRatio, ratio.isFinite, ratio > 0 else { return false }
+        return ratio < tallPortraitAspectThreshold
+    }
+
     static func singleImageSize(availableWidth: CGFloat, naturalRatio: CGFloat?, fillWidth: Bool) -> CGSize {
         let safeAvailable = max(1, availableWidth)
         let validRatio = naturalRatio.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
         if fillWidth {
             let clamped = min(1.95, max(0.75, validRatio ?? defaultAspectRatio))
-            let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, safeAvailable / clamped))
+            let height = min(captionedSinglePhotoMaxHeight, max(singlePhotoMinHeight, safeAvailable / clamped))
             return CGSize(width: safeAvailable, height: height)
         }
         let maxWidth = min(safeAvailable, standalonePhotoMaxWidth)
         let minWidth = min(maxWidth, standalonePhotoMinWidth)
         guard let validRatio else {
-            let width = min(maxWidth, 240)
+            let width = min(maxWidth, 232)
             let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, width / defaultAspectRatio))
             return CGSize(width: width, height: height)
         }
@@ -186,7 +194,7 @@ enum ChatImageLayout {
             return CGSize(width: width, height: height)
         }
         if clamped <= 1.15 {
-            let width = min(maxWidth, 248)
+            let width = min(maxWidth, 228)
             let height = min(singlePhotoMaxHeight, max(singlePhotoMinHeight, width / clamped))
             return CGSize(width: width, height: height)
         }

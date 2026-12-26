@@ -581,17 +581,14 @@ internal fun MainScreen(
   LaunchedEffect(connection.chatNavigationId, connection.selectedConversationId) {
     val id = connection.chatNavigationId
     if (id != null && id == connection.selectedConversationId) {
-      val assistantId = connection.me.agent?.conversationId
-      val taskId = connection.taskConversationTaskId
-      when {
-        id == assistantId -> navState.openPushTarget(PushNavTarget.AdaHome)
-        taskId != null -> navState.openTaskChat(taskId = taskId, conversationId = id)
-        else -> navState.openOrdinaryChat(
-          conversationId = id,
-          agentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
-          title = connection.conversationSummary(id)?.title,
-        )
-      }
+      navState.applyChatNavigation(
+        conversationId = id,
+        assistantConversationId = connection.me.agent?.conversationId,
+        taskId = connection.taskConversationTaskId,
+        projectChatOriginId = connection.projectChatOriginId,
+        agentId = connection.selectedAgentId.ifBlank { connection.defaultAgentId },
+        title = connection.conversationSummary(id)?.title,
+      )
       onChatNavigationHandled(id)
     }
   }
@@ -2958,6 +2955,8 @@ private class MainContentScope(
                 onConnectionWaitAction = onConnectionWaitAction,
                 onCopyMessageText = onCopyMessageText,
                 onSaveMessageAsNote = onSaveMessageAsNote,
+                memoryRepository = memoryRepository,
+                onOpenMemoryDoc = { docId -> navState.push(MobileRoute.AboutYou(itemId = docId)) },
                 onQuoteMessage = { replyTo ->
                   if (inputVoiceMode) {
                     restoreInputKeyboard = true
@@ -3607,11 +3606,15 @@ private class MainContentScope(
                 initialCategoryKey = route.section,
               )
               is MobileRoute.AboutYou, MobileRoute.UserGoals -> {
+                val aboutRoute = route as? MobileRoute.AboutYou
                 AboutYouScreen(
                   gatewayId = connection.profile?.gatewayId,
                   repository = memoryRepository,
                   insets = insets,
                   onBack = ::popCurrentRoute,
+                  initialDocId = aboutRoute?.itemId,
+                  initialSection = aboutRoute?.startSection,
+                  memorySyncRevision = connection.memorySyncRevision,
                 )
               }
               MobileRoute.ShareCenter -> {

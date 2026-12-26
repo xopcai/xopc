@@ -3,8 +3,10 @@ import { Loader2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { isElectron } from '@/lib/electron-env';
 import { apiFetch, fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -26,7 +28,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export function CliConnectorDialog({ definition, instance: initialInstance, onClose, onChanged }: {
   definition: ConnectorDefinition; instance?: ConnectorInstance; onClose: () => void; onChanged: (instance: ConnectorInstance) => Promise<void>;
 }) {
-  const zh = useLocaleStore(state => state.language) === 'zh';
+  const zh = useLocaleStore(state => state.language).startsWith('zh');
   const [instance, setInstance] = useState(initialInstance);
   const [accounts, setAccounts] = useState<Accounts>();
   const [authorization, setAuthorization] = useState<Authorization>();
@@ -34,6 +36,8 @@ export function CliConnectorDialog({ definition, instance: initialInstance, onCl
   const [health, setHealth] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [confirmDisconnectAccountId, setConfirmDisconnectAccountId] = useState<string | null>(null);
   const id = instance?.instanceId ?? definition.id;
   const refresh = useCallback(async () => { const value = await request<Accounts>(`/api/connectors/${encodeURIComponent(id)}/accounts`); setAccounts(value); if (value.authorization) setAuthorization(value.authorization); }, [id]);
   useEffect(() => { if (instance) void refresh().catch(e => setError(String(e))); }, [instance, refresh]);
@@ -115,7 +119,7 @@ export function CliConnectorDialog({ definition, instance: initialInstance, onCl
         {instance ? <div className="flex flex-wrap gap-2">
           <Button disabled={busy || Boolean(pending)} onClick={() => void manage('toggle')}>{instance.enabled ? (zh ? '停用' : 'Disable') : (zh ? '启用' : 'Enable')}</Button>
           <Button disabled={busy || Boolean(pending) || !instance.enabled} onClick={() => void manage('test')}>{zh ? '检查连接' : 'Check connection'}</Button>
-          <Button variant="ghost" disabled={busy || Boolean(pending)} onClick={() => void manage('remove')}>{zh ? '移除连接' : 'Remove connection'}</Button>
+          <Button variant="ghost" disabled={busy || Boolean(pending)} onClick={() => setConfirmRemoveOpen(true)}>{zh ? '移除连接' : 'Remove connection'}</Button>
         </div> : null}
         {instance?.enabled && accounts?.accounts.some(account => account.enabled && account.status === 'active') ? <ConnectionUsageGuide target={{ kind: 'connector', id: definition.id, name: definition.displayName }} onStart={onClose} /> : null}
         {health ? <p className="text-sm text-fg-muted">{health}</p> : null}
@@ -123,7 +127,7 @@ export function CliConnectorDialog({ definition, instance: initialInstance, onCl
           <p className="text-sm font-medium">{account.label ?? account.id}</p><p className="break-all text-xs text-fg-muted">{String(account.identity.openId ?? account.identity.botId ?? account.identity.userId ?? account.id)}</p>
           <p className="text-xs text-fg-muted">{account.enabled && account.status === 'active' ? (zh ? '已连接' : 'Connected') : (zh ? '已断开' : 'Disconnected')}</p>
           <div className="flex gap-2"><Button variant="secondary" disabled={busy || Boolean(pending) || instance?.enabled === false} onClick={() => void connect(account.id)}>{zh ? '重新连接' : 'Reconnect'}</Button>
-          <Button variant="ghost" disabled={busy || Boolean(pending) || !account.enabled} onClick={() => void disconnect(account.id)}>{zh ? '断开本地连接' : 'Disconnect locally'}</Button></div>
+          <Button variant="ghost" disabled={busy || Boolean(pending) || !account.enabled} onClick={() => setConfirmDisconnectAccountId(account.id)}>{zh ? '断开本地连接' : 'Disconnect locally'}</Button></div>
         </div>)}
         {accounts?.policy ? <div className="space-y-2"><p className="text-sm">{zh ? '允许的操作' : 'Allowed actions'}</p>
           <Select value={accounts.policy.maxScope} onChange={event => void updateScope(event.target.value)} disabled={busy}>
@@ -135,12 +139,56 @@ export function CliConnectorDialog({ definition, instance: initialInstance, onCl
             {zh ? `第 ${authorization.challenge.step} / ${authorization.challenge.totalSteps} 步` : `Step ${authorization.challenge.step} of ${authorization.challenge.totalSteps}`}
             {authorization.challenge.step > 1 ? (zh ? '：上一步已完成，请打开新的授权页面继续。' : ': Previous step complete. Open the new authorization page to continue.') : (zh ? '：完成后还需要继续授权账号。' : ': Account authorization follows this step.')}
           </p> : null}
-          {pending && authorization.challenge?.type === 'open_url' ? <a key={authorization.challenge.url} href={authorization.challenge.url} target="_blank" rel="noopener noreferrer" className="text-sm text-accent underline">{zh ? '打开授权页面' : 'Open authorization page'}</a> : null}
+          {pending && authorization.challenge?.type === 'open_url' ? (
+            <button
+              key={authorization.challenge.url}
+              type="button"
+              className="text-left text-sm text-accent underline"
+              onClick={() => {
+                const url = authorization.challenge?.type === 'open_url' ? authorization.challenge.url : '';
+                if (!url) return;
+                if (isElectron() && window.electronAPI?.shell?.openExternalUrl) {
+                  void window.electronAPI.shell.openExternalUrl(url).then(res => {
+                    if (!res?.ok) setError(res?.error ?? (zh ? '无法打开外部浏览器。' : 'Could not open external browser.'));
+                  });
+                } else {
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            >
+              {zh ? '打开授权页面' : 'Open authorization page'}
+            </button>
+          ) : null}
           {pending && artifactId ? imageUrl ? <img src={imageUrl} alt={zh ? '授权二维码' : 'Authorization QR code'} className="mx-auto size-56 bg-white object-contain" /> : <Skeleton className="mx-auto size-56" /> : null}
           {pending ? <Button variant="secondary" onClick={() => { void request(`/api/connectors/authorizations/${authorization.id}/cancel`, { method: 'POST' }).then(() => setAuthorization({ ...authorization, status: 'cancelled', challenge: undefined })).catch(e => setError(String(e))); }}>{zh ? '取消授权' : 'Cancel authorization'}</Button> : null}
         </div> : null}
       </div>
       <div className="flex justify-end gap-2 border-t border-edge p-4"><Button variant="secondary" onClick={close}>{zh ? '关闭' : 'Close'}</Button>
         <Button disabled={busy || Boolean(pending) || instance?.enabled === false} onClick={() => void connect()}>{busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}{zh ? '连接账号' : 'Connect account'}</Button></div>
-    </Dialog.Content></Dialog.Portal></Dialog.Root>;
+    </Dialog.Content></Dialog.Portal>
+    <ConfirmDialog
+      open={confirmRemoveOpen}
+      onCancel={() => setConfirmRemoveOpen(false)}
+      title={zh ? '移除连接' : 'Remove connection'}
+      description={zh ? `确定移除「${definition.displayName}」吗？` : `Remove "${definition.displayName}"?`}
+      confirmLabel={zh ? '移除' : 'Remove'}
+      cancelLabel={zh ? '取消' : 'Cancel'}
+      destructive
+      onConfirm={() => { setConfirmRemoveOpen(false); void manage('remove'); }}
+    />
+    <ConfirmDialog
+      open={confirmDisconnectAccountId !== null}
+      onCancel={() => setConfirmDisconnectAccountId(null)}
+      title={zh ? '断开本地连接' : 'Disconnect locally'}
+      description={zh ? '断开本地连接后将删除本地凭据缓存，不会撤销第三方授权。确定继续吗？' : 'Disconnecting removes the local credential context without revoking provider authorization. Continue?'}
+      confirmLabel={zh ? '断开连接' : 'Disconnect'}
+      cancelLabel={zh ? '取消' : 'Cancel'}
+      destructive
+      onConfirm={() => {
+        const accountId = confirmDisconnectAccountId;
+        setConfirmDisconnectAccountId(null);
+        if (accountId) void disconnect(accountId);
+      }}
+    />
+  </Dialog.Root>;
 }

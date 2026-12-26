@@ -2,6 +2,7 @@ import { CredentialResolver } from '../auth/credentials.js';
 import { randomUUID } from 'node:crypto';
 import { activateComposioBackend, addComposioBackend, ensureComposioBackend, getComposioBackend, listComposioBackends, markComposioBackendVerified, resolveBackendKey } from './composio-backends.js';
 import type { Config } from '../config/schema.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import {
   getConnectorAccount,
   refreshConnectorAccountCurrent,
@@ -146,7 +147,15 @@ export function getConfiguredComposioAuthConfigs(
 }
 
 export function getComposioToolkitScope(config: Config | undefined, toolkit: string): ComposioScope {
-  const record = config?.connectors?.instances?.[`composio-${normalizeToolkit(toolkit)}`];
+  const normalizedToolkit = normalizeToolkit(toolkit);
+  const instanceId = `composio-${normalizedToolkit}`;
+  if (isXopcDatabaseOpen()) {
+    const installation = getConnectorInstallation(`${instanceId}-${LOCAL_OWNER_PRINCIPAL}`);
+    if (installation?.maxScope === 'admin' || installation?.maxScope === 'write' || installation?.maxScope === 'read') {
+      return installation.maxScope;
+    }
+  }
+  const record = config?.connectors?.instances?.[instanceId];
   const raw = record && typeof record === 'object' && !Array.isArray(record)
     ? (record as Record<string, unknown>).scope
     : undefined;
@@ -154,12 +163,28 @@ export function getComposioToolkitScope(config: Config | undefined, toolkit: str
 }
 
 export function setComposioToolkitScope(config: Config, toolkit: string, scope: ComposioScope): void {
-  const instanceId = `composio-${normalizeToolkit(toolkit)}`;
+  const normalizedToolkit = normalizeToolkit(toolkit);
+  const instanceId = `composio-${normalizedToolkit}`;
   const record = config.connectors?.instances?.[instanceId];
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
     throw new Error(`Composio connector is not installed: ${toolkit}`);
   }
   (record as Record<string, unknown>).scope = scope;
+  if (isXopcDatabaseOpen()) {
+    const id = `${instanceId}-${LOCAL_OWNER_PRINCIPAL}`;
+    const existing = getConnectorInstallation(id);
+    upsertConnectorInstallation({
+      id,
+      connectorId: instanceId,
+      principalId: LOCAL_OWNER_PRINCIPAL,
+      enabled: existing?.enabled ?? true,
+      allowedAgentIds: existing?.allowedAgentIds ?? [],
+      maxScope: scope,
+      confirmationPolicy: existing?.confirmationPolicy ?? 'writes',
+      selectedAccountIds: existing?.selectedAccountIds ?? null,
+      createdAt: existing?.createdAt,
+    });
+  }
 }
 
 function configuredToolkitForAction(config: Config | undefined, slug: string): string | undefined {
@@ -331,18 +356,21 @@ export function getComposioInstallationPolicy(config: Config | undefined, toolki
   const normalizedToolkit = normalizeToolkit(toolkit);
   const connectorId = `composio-${normalizedToolkit}`;
   const id = `${connectorId}-${LOCAL_OWNER_PRINCIPAL}`;
-  const existing = getConnectorInstallation(id);
-  return upsertConnectorInstallation({
+  const existing = isXopcDatabaseOpen() ? getConnectorInstallation(id) : undefined;
+  if (existing) return existing;
+  const now = new Date().toISOString();
+  return {
     id,
     connectorId,
     principalId: LOCAL_OWNER_PRINCIPAL,
-    enabled: existing?.enabled ?? true,
-    allowedAgentIds: existing?.allowedAgentIds ?? [],
+    enabled: true,
+    allowedAgentIds: [],
     maxScope: getComposioToolkitScope(config, normalizedToolkit),
-    confirmationPolicy: existing?.confirmationPolicy ?? 'writes',
-    selectedAccountIds: existing?.selectedAccountIds ?? null,
-    createdAt: existing?.createdAt,
-  });
+    confirmationPolicy: 'writes',
+    selectedAccountIds: null,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 export function updateComposioInstallationPolicy(

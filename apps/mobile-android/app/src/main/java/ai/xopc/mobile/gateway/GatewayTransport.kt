@@ -76,7 +76,11 @@ class GatewayTransport : GatewayHttp {
   override fun requestWithHeaders(origin: String, path: String, method: String, body: String,
     bearer: String, headers: Map<String, String>): String =
     requestWithTimeouts(origin, path, method, body, bearer, headers, 8_000,
-      if (path == "/api/realtime/tickets" || path == "/api/health") 10_000 else 30_000)
+      when (path) {
+        "/api/realtime/tickets", "/api/health" -> 10_000
+        "/api/memory/consolidate", "/api/memory/quick-correct" -> 90_000
+        else -> 30_000
+      })
 
   override fun cancelVoiceCall(origin: String, bearer: String, body: String) {
     requestWithTimeouts(origin, "/api/voice/realtime/sessions/cancel", "POST", body, bearer, emptyMap(), 3_000, 3_000)

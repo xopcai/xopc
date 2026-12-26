@@ -148,6 +148,7 @@ export class McpConversationSetup {
   private readonly authorizations = new Set<string>();
   private disposed = false;
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly mobileRelayDisposers = new Map<string, () => void>();
   private readonly discovery: McpDiscovery;
   constructor(private readonly options: { readConfig: () => Config; saveConfig: Save;
     research?: McpResearch;
@@ -460,11 +461,15 @@ export class McpConversationSetup {
   }
 
   private startDraftAuthorization(goal: Goal, draftId: string, options?: MobileMcpCallbackOptions) {
+    this.mobileRelayDisposers.get(goal.id)?.();
+    this.mobileRelayDisposers.delete(goal.id);
     let callbackRelayUrl = goal.channel ? `${goal.channel.origin}/mcp-setup/callback/${goal.id}` : undefined;
     if (!callbackRelayUrl && options?.mobileCallbackOrigin) {
-      callbackRelayUrl = registerMobileMcpCallbackRelay(options.mobileCallbackOrigin, callbackUrl => {
+      const relay = registerMobileMcpCallbackRelay(options.mobileCallbackOrigin, callbackUrl => {
         this.drafts.redirect('local-owner', draftId, callbackUrl);
-      }, { target: options.mobileCallbackTarget }).callbackRelayUrl;
+      }, { target: options.mobileCallbackTarget });
+      callbackRelayUrl = relay.callbackRelayUrl;
+      this.mobileRelayDisposers.set(goal.id, relay.dispose);
     }
     this.drafts.authorize('local-owner', draftId, callbackRelayUrl ? { callbackRelayUrl } : undefined);
     goal.phase = 'authorizing';
@@ -746,16 +751,22 @@ export class McpConversationSetup {
         this.save(goal);
       } catch { /* Revoked, reset or closed runtime state must not continue. */ }
     })
-      .finally(() => this.authorizations.delete(id));
+      .finally(() => {
+        this.authorizations.delete(id);
+        this.mobileRelayDisposers.get(id)?.();
+        this.mobileRelayDisposers.delete(id);
+      });
   }
 
   dispose() {
     this.disposed = true;
     for (const timer of this.retryTimers.values()) clearTimeout(timer); this.retryTimers.clear();
+    for (const disposeRelay of this.mobileRelayDisposers.values()) disposeRelay(); this.mobileRelayDisposers.clear();
     for (const draftId of this.draftIds.values()) {
       try { this.drafts.remove('local-owner', draftId); } catch { /* An in-flight commit is rechecked after restart. */ }
     }
     this.draftIds.clear();
+    this.drafts.close();
   }
 
   relayCallback(id: string, callbackUrl: string): string {

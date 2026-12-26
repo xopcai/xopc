@@ -1,14 +1,17 @@
 import type { Config } from '../config/schema.js';
+import { withGatewayConfigWriteLock } from '../gateway/hono/lib/config-write-lock.js';
 import { createLogger } from '../utils/logger.js';
 import { testConnectorInstance } from './health.js';
 import { listConnectorInstances } from './instances.js';
 import { recordConnectorHealthUsage } from './usage.js';
 
 const log = createLogger('Connectors:Supervisor');
+const MAX_CONCURRENT_HEALTH_CHECKS = 3;
 
 export type ConnectorSupervisorOptions = {
   getConfig: () => Config;
   saveConfig: (config: Config) => Promise<{ saved: boolean; error?: string }>;
+  configLockTarget?: object;
   intervalMs?: number;
   initialDelayMs?: number;
 };
@@ -26,6 +29,7 @@ function resolveIntervalMs(input?: number): number {
 
 export function startConnectorSupervisor(options: ConnectorSupervisorOptions): ConnectorSupervisor {
   const intervalMs = resolveIntervalMs(options.intervalMs);
+  const lockTarget = options.configLockTarget ?? {};
   let timer: NodeJS.Timeout | null = null;
   let running = false;
   let stopped = false;
@@ -33,33 +37,68 @@ export function startConnectorSupervisor(options: ConnectorSupervisorOptions): C
   async function runNow(): Promise<void> {
     if (running || stopped) return;
     running = true;
-    const config = options.getConfig();
-    let changed = false;
     try {
-      const instances = listConnectorInstances(config).filter((instance) => instance.enabled);
-      for (const instance of instances) {
-        if (instance.materialized.type !== 'mcp') continue;
-        try {
-          const result = await testConnectorInstance(config, instance.materialized.serverId);
-          recordConnectorHealthUsage(config, instance.instanceId, result);
-          changed = true;
-          if (!result.ok) {
-            log.warn(
-              { instanceId: instance.instanceId, status: result.status, errorMessage: result.error },
-              `Connector health check failed: ${result.status}`,
-            );
+      const snapshotConfig = options.getConfig();
+      const mcpInstances = listConnectorInstances(snapshotConfig).filter(
+        (instance) => instance.enabled && instance.materialized.type === 'mcp',
+      );
+      if (mcpInstances.length === 0) return;
+
+      const results: Array<{
+        instanceId: string;
+        previousStatus: string | undefined;
+        previousError: string | undefined;
+        result: Awaited<ReturnType<typeof testConnectorInstance>>;
+      }> = [];
+
+      let nextIndex = 0;
+      const worker = async () => {
+        while (!stopped) {
+          const current = mcpInstances[nextIndex++];
+          if (!current || current.materialized.type !== 'mcp') return;
+          try {
+            const result = await testConnectorInstance(snapshotConfig, current.materialized.serverId);
+            results.push({
+              instanceId: current.instanceId,
+              previousStatus: current.usage?.lastHealthStatus,
+              previousError: current.lastError,
+              result,
+            });
+            if (!result.ok) {
+              log.warn(
+                { instanceId: current.instanceId, status: result.status, errorMessage: result.error },
+                `Connector health check failed: ${result.status}`,
+              );
+            }
+          } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            log.warn({ instanceId: current.instanceId, errorMessage }, `Connector supervisor check failed: ${errorMessage}`);
           }
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          log.warn({ instanceId: instance.instanceId, errorMessage }, `Connector supervisor check failed: ${errorMessage}`);
         }
-      }
-      if (changed) {
-        const saved = await options.saveConfig(config);
-        if (!saved.saved) {
-          log.warn({ errorMessage: saved.error }, `Connector supervisor could not save health state: ${saved.error}`);
+      };
+
+      const concurrency = Math.min(MAX_CONCURRENT_HEALTH_CHECKS, mcpInstances.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      if (results.length === 0 || stopped) return;
+
+      let statusChanged = false;
+      await withGatewayConfigWriteLock(lockTarget, async () => {
+        const liveConfig = options.getConfig();
+        for (const item of results) {
+          recordConnectorHealthUsage(liveConfig, item.instanceId, item.result);
+          if (item.previousStatus !== item.result.status || item.previousError !== item.result.error) {
+            statusChanged = true;
+          }
         }
-      }
+        // Only write xopc.json to disk when health status/error actually transitioned.
+        if (statusChanged) {
+          const saved = await options.saveConfig(liveConfig);
+          if (!saved.saved) {
+            log.warn({ errorMessage: saved.error }, `Connector supervisor could not save health state: ${saved.error}`);
+          }
+        }
+      });
     } finally {
       running = false;
     }

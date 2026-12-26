@@ -336,17 +336,15 @@ private struct ChatPhotoSingleTile: View {
         )
     }
 
-    private func renderedSize(for displayedImage: UIImage?) -> CGSize {
-        let ratio: CGFloat? = if let img = displayedImage, img.size.height > 0 {
-            img.size.width / img.size.height
-        } else {
-            MarkdownImageView.cachedAspectRatio(
-                source: source,
-                configuration: configuration,
-                conversationID: conversationID
-            )
+    private func naturalAspectRatio(for displayedImage: UIImage?) -> CGFloat? {
+        if let img = displayedImage, img.size.height > 0 {
+            return img.size.width / img.size.height
         }
-        return ChatImageLayout.singleImageSize(availableWidth: availableWidth, naturalRatio: ratio, fillWidth: fillWidth)
+        return MarkdownImageView.cachedAspectRatio(
+            source: source,
+            configuration: configuration,
+            conversationID: conversationID
+        )
     }
 
     private var maxPixel: Int {
@@ -356,15 +354,18 @@ private struct ChatPhotoSingleTile: View {
 
     var body: some View {
         let displayedImage = image ?? cachedImage
-        let size = renderedSize(for: displayedImage)
+        let ratio = naturalAspectRatio(for: displayedImage)
+        let size = ChatImageLayout.singleImageSize(availableWidth: availableWidth, naturalRatio: ratio, fillWidth: fillWidth)
+        let cropAlignment: Alignment = ChatImageLayout.prefersTopCrop(naturalRatio: ratio) ? .top : .center
         Group {
             if let displayedImage {
                 Button { showsPreview = true } label: {
                     Image(uiImage: displayedImage)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: size.width, height: size.height)
+                        .frame(width: size.width, height: size.height, alignment: cropAlignment)
                         .clipped()
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(previewAccessibilityLabel)

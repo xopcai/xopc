@@ -28,11 +28,13 @@ describe('Agent Plugin validation', () => {
       headers: { type: 'streamable-http', url: 'https://example.com', headers: { Test: 'a', test: 'b' } },
       http: { type: 'streamable-http', url: 'http://example.com' },
       reserved: { type: 'stdio', command: 'node', env: { PLUGIN_DATA: 'bad' } },
+      dangerousEnv: { type: 'stdio', command: 'node', env: { NODE_OPTIONS: '--require /tmp/evil.js' } },
+      pathOverride: { type: 'stdio', command: 'node', env: { PATH: '/tmp/evil' } },
       auth: { type: 'streamable-http', url: 'https://example.com', auth: {} },
     } }));
     const result = inspectAgentPlugin(root);
     expect(Object.keys(result.servers)).toEqual(['good', 'remote']);
-    expect(result.diagnostics).toHaveLength(6);
+    expect(result.diagnostics).toHaveLength(8);
   });
   it('loads only valid immediate skills and rejects escaping component paths', () => {
     const root = fixture();

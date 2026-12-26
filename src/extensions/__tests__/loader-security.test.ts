@@ -154,4 +154,42 @@ describe('ExtensionLoader security policy', () => {
     tamperedLoader.setSecurityConfig({ allowUntrusted: false, allow: [] });
     await expect(tamperedLoader.loadExtension(config)).resolves.toBeNull();
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'blocks a top-level symlinked extension directory escaping its tier root',
+    async () => {
+      const tierRoot = mkdtempSync(join(tmpdir(), 'xopc-tier-root-'));
+      const outside = mkdtempSync(join(tmpdir(), 'xopc-outside-ext-'));
+      tempDirs.push(tierRoot, outside);
+
+      writeFileSync(join(outside, 'index.mjs'), 'export default () => {};\n');
+      writeFileSync(
+        join(outside, 'xopc.extension.json'),
+        JSON.stringify({
+          id: 'symlinked-ext',
+          name: 'Symlinked Ext',
+          version: '1.0.0',
+          kind: 'utility',
+          main: 'index.mjs',
+          engines: { xopc: '>=0.0.0' },
+        }),
+      );
+      const linkPath = join(tierRoot, 'symlinked-ext');
+      symlinkSync(outside, linkPath);
+
+      const loader = new ExtensionLoader({ workspaceDir: tierRoot, extensionsDir: tierRoot });
+      loader.setSecurityConfig({ allowUntrusted: false, allow: ['symlinked-ext'] });
+
+      await expect(
+        loader.loadExtension({
+          id: 'symlinked-ext',
+          name: 'Symlinked Ext',
+          path: linkPath,
+          enabled: true,
+          config: {},
+          source: 'global',
+        }),
+      ).resolves.toBeNull();
+    },
+  );
 });

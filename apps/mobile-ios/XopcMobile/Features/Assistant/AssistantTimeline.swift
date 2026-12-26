@@ -146,6 +146,7 @@ extension AssistantState {
                 references: references,
                 resultLinks: resultLinks,
                 unavailableOutputs: unavailableOutputs,
+                memoryReceipts: message.role == "assistant" ? message.memoryReceipts : [],
                 taskReceipts: receipts,
                 productResults: productResults,
                 scheduleProposals: scheduleProposals,

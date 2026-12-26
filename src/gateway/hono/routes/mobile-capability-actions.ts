@@ -46,7 +46,7 @@ const agentProfile = z.strictObject({
 /** The native surface accepts exact product operations from a paired owner device, never general Gateway administration. */
 export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
-  const drafts = new McpConnectionDrafts({ readConfig: () => service.currentConfig,
+  const drafts = service.mcpDrafts ?? new McpConnectionDrafts({ readConfig: () => service.currentConfig,
     saveConfig: (next, expected) => service.saveConfig(next, expected) });
   const pluginStore = new AgentPluginStore();
   const pluginSetup = new PluginSetupService(pluginStore);

@@ -711,4 +711,133 @@ class MobileTabNavigationTest {
     val mainScreen = mainScreenFile.readText()
     assertTrue("MainScreen must use navState.canHandleBack", mainScreen.contains("navState.canHandleBack("))
   }
+
+  @Test
+  fun chatNavigationSyncsRouteWhenSwitchingAgentOrContextAcrossAllChatHosts() {
+    // 1. Root new-session draft: switching agent replaces top SessionChat in-place so route stays ready.
+    val rootDraft = MobileNavSnapshot()
+      .openOrdinaryChat(conversationId = "draft-old", agentId = "main")
+    val switchedRoot = rootDraft.applyChatNavigation(
+      conversationId = "draft-new",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = null,
+      agentId = "coder",
+    )
+    assertEquals(MobileTab.Conversations, switchedRoot.selectedTab)
+    assertTrue(switchedRoot.isAtRoot)
+    val rootRoute = switchedRoot.topRoute as MobileRoute.SessionChat
+    assertEquals("draft-new", rootRoute.effectiveConversationId)
+    assertEquals("coder", rootRoute.agentId)
+    assertTrue(switchedRoot.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
+
+    // 2. Pending draft placeholder (e.g. Start with Agent from Search/Capabilities) resolves to the created draft.
+    val pendingDraft = MobileNavSnapshot()
+      .openOrdinaryChat(conversationId = null, draftId = "pending-draft", agentId = "coder")
+    val resolvedPending = pendingDraft.applyChatNavigation(
+      conversationId = "draft-created",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = null,
+      agentId = "coder",
+    )
+    assertEquals("draft-created", (resolvedPending.topRoute as MobileRoute.SessionChat).effectiveConversationId)
+
+    // 3. Pushed SessionChat over ConversationSearch preserves search predecessor on in-place agent switch.
+    val fromSearch = MobileNavSnapshot()
+      .selectTab(MobileTab.Notes)
+      .openSidebarTool(MobileRoute.ConversationSearch())
+      .openFromSearch(conversationId = "conv-hit", isAssistant = false, agentId = "main", title = "Hit")
+    val switchedFromSearch = fromSearch.applyChatNavigation(
+      conversationId = "draft-search-switch",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = null,
+      agentId = "writer",
+    )
+    assertEquals(MobileTab.Notes, switchedFromSearch.selectedTab)
+    assertEquals(2, switchedFromSearch.activeStack.size)
+    assertTrue(switchedFromSearch.activeStack[0] is MobileRoute.ConversationSearch)
+    val searchTop = switchedFromSearch.activeStack[1] as MobileRoute.SessionChat
+    assertEquals("draft-search-switch", searchTop.effectiveConversationId)
+    assertEquals("writer", searchTop.agentId)
+
+    // 4. Switching agent inside ProjectChat updates conversationId while preserving projectId and returnConversationId.
+    val projectChat = MobileNavSnapshot()
+      .selectTab(MobileTab.More)
+      .push(MobileRoute.ProjectDetail("proj-1"))
+      .openProjectChat(projectId = "proj-1", conversationId = "proj-old", title = "Proj", returnConversationId = "ret-1")
+    val switchedProject = projectChat.applyChatNavigation(
+      conversationId = "proj-new",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = "proj-1",
+      agentId = "coder",
+    )
+    assertEquals(MobileTab.More, switchedProject.selectedTab)
+    assertEquals(2, switchedProject.activeStack.size)
+    val updatedProjectRoute = switchedProject.topRoute as MobileRoute.ProjectChat
+    assertEquals("proj-1", updatedProjectRoute.projectId)
+    assertEquals("proj-new", updatedProjectRoute.conversationId)
+    assertEquals("Proj", updatedProjectRoute.title)
+    assertEquals("ret-1", updatedProjectRoute.returnConversationId)
+
+    // 5. Navigating from Ada root or non-chat route opens ordinary chat on Conversations root.
+    val fromAda = MobileNavSnapshot(selectedTab = MobileTab.Ada).applyChatNavigation(
+      conversationId = "draft-from-ada",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = null,
+      agentId = "researcher",
+    )
+    assertEquals(MobileTab.Conversations, fromAda.selectedTab)
+    assertEquals("draft-from-ada", (fromAda.topRoute as MobileRoute.SessionChat).effectiveConversationId)
+
+    // 6. Ada and TaskChat targets still route to AdaHome and TaskChat respectively.
+    val toAda = switchedRoot.applyChatNavigation(
+      conversationId = "ada-conv",
+      assistantConversationId = "ada-conv",
+      taskId = null,
+      projectChatOriginId = null,
+    )
+    assertEquals(MobileTab.Ada, toAda.selectedTab)
+    assertTrue(toAda.activeStack.isEmpty())
+
+    val toTask = switchedRoot.applyChatNavigation(
+      conversationId = "task-conv",
+      assistantConversationId = "ada-conv",
+      taskId = "task-42",
+      projectChatOriginId = null,
+      title = "Task 42",
+    )
+    assertEquals(MobileRoute.TaskChat("task-42", conversationId = "task-conv", title = "Task 42"), toTask.topRoute)
+
+    // Regression guards: createConversationFor must always emit chatNavigationId and register knownLocalDraftIds,
+    // and MainScreen must route chatNavigationId through navState.applyChatNavigation.
+    val uiMainDir = listOf(
+      File("src/main/java/ai/xopc/mobile/ui/main"),
+      File("app/src/main/java/ai/xopc/mobile/ui/main"),
+    ).first { it.isDirectory }
+    val gatewayViewModel = File(uiMainDir, "GatewayViewModel.kt").readText()
+    val createConversationForBody = gatewayViewModel
+      .substringAfter("internal fun createConversationFor(")
+      .substringBefore("internal suspend fun drainOutbox()")
+    assertTrue(
+      "createConversationFor must register created drafts in knownLocalDraftIds before selection",
+      createConversationForBody.contains("knownLocalDraftIds += draft.conversationId"),
+    )
+    assertTrue(
+      "createConversationFor must emit chatNavigationId unconditionally for newly created drafts",
+      createConversationForBody.contains("chatNavigationId = draft.conversationId"),
+    )
+    assertFalse(
+      "createConversationFor must not gate chatNavigationId on prompt != null",
+      createConversationForBody.contains("if (prompt != null) mutableState.update { it.copy(chatNavigationId = draft.conversationId) }"),
+    )
+    val mainScreen = File(uiMainDir, "MainScreen.kt").readText()
+    assertTrue(
+      "MainScreen must delegate chatNavigationId updates to navState.applyChatNavigation",
+      mainScreen.contains("navState.applyChatNavigation("),
+    )
+  }
 }

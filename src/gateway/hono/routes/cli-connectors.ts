@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -5,7 +6,7 @@ import type { Hono, MiddlewareHandler } from 'hono';
 
 import type { Config } from '../../../config/schema.js';
 import { cancelCliAuthorization, requireCliInstance, startCliAuthorization } from '../../../connectors/cli/authorization.js';
-import { cancelCliContext, cliContextPath, resolveCliArtifact } from '../../../connectors/cli/process.js';
+import { cancelCliContext, cliContextPath, cliRoot, resolveCliArtifact } from '../../../connectors/cli/process.js';
 import { cliAuthorizationView, readCliAuthorization, recoverCliExecutions } from '../../../connectors/cli/store.js';
 import { getConnectorAccount, listConnectorAccounts, updateConnectorAccount } from '../../../storage/sqlite/connector-account-repository.js';
 import { getConnectorInstallation, getConnectorConnection, listConnectorConnections, upsertConnectorInstallation, upsertConnectorConnection } from '../../../storage/sqlite/connector-repository.js';
@@ -115,8 +116,12 @@ export function registerCliConnectorRoutes(app: Hono, deps: AuthenticatedRouteDe
       requireCliInstance(config(), account.runtimeInstanceId, { allowDisabled: true });
       updateConnectorAccount(id, { enabled: false });
       for (const connection of listConnectorConnections({ principalId: 'local-owner' }).filter(connection => connection.accountId === id && connection.provider === 'cli')) {
-        cancelCliContext(String(connection.metadata.contextId));
+        const contextId = String(connection.metadata.contextId ?? '');
+        cancelCliContext(contextId);
         upsertConnectorConnection({ ...connection, status: 'disabled' });
+        if (contextId && /^[a-zA-Z0-9._-]+$/.test(contextId)) {
+          rmSync(join(cliRoot(), 'contexts', contextId), { recursive: true, force: true });
+        }
       }
       return c.json({ ok: true, payload: { localDisconnected: true, remotelyRevoked: false } });
     } catch (error) { return c.json(failure(error), 400); }

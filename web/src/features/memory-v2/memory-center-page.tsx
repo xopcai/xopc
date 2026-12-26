@@ -218,6 +218,20 @@ export function MemoryCenterPage() {
     }
   }, [activeDoc]);
 
+  useEffect(() => {
+    const onMemoryChanged = () => {
+      void mutateTree();
+      if (!rawDirty) {
+        void mutateDoc();
+      }
+      if (activePane === 'timeline') {
+        void mutateRevisions();
+      }
+    };
+    window.addEventListener('memory-changed', onMemoryChanged);
+    return () => window.removeEventListener('memory-changed', onMemoryChanged);
+  }, [activePane, mutateDoc, mutateRevisions, mutateTree, rawDirty]);
+
   const selectDoc = useCallback((docId: string) => {
     const next = new URLSearchParams();
     if (docId !== 'profile') next.set('doc', docId);
@@ -527,7 +541,7 @@ export function MemoryCenterPage() {
 
   const visibleSections = useMemo(() => {
     if (!activeDoc || !Array.isArray(activeDoc.sections)) return [];
-    return activeDoc.sections.filter((sec) => sec.title !== 'AI 眼中的你');
+    return activeDoc.sections.filter((sec) => sec.title !== 'AI 眼中的你' && sec.title.toLowerCase() !== 'about you');
   }, [activeDoc]);
 
   const scopeBadgeLabel = (doc: ParsedMemoryDoc): string => {

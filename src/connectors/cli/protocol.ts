@@ -6,6 +6,7 @@ import type { ProcessResult } from '../../process/process-spec.js';
 import type { CliAction, CliAdapter, CliResult, JsonObject } from './types.js';
 
 const ajv = new Ajv({ strict: false, allErrors: true, validateFormats: false, ownProperties: true });
+const compiledValidators = new Map<string, ReturnType<typeof ajv.compile>>();
 
 export class CliProtocolError extends Error {}
 
@@ -23,7 +24,16 @@ export function actionRevision(value: unknown): string {
 }
 
 export function validateActionInput(action: CliAction, input: JsonObject): void {
-  const validate = ajv.compile(action.inputSchema);
+  const key = action.revision || actionRevision(action.inputSchema);
+  let validate = compiledValidators.get(key);
+  if (!validate) {
+    if (compiledValidators.size >= 256) {
+      const oldest = compiledValidators.keys().next().value;
+      if (oldest !== undefined) compiledValidators.delete(oldest);
+    }
+    validate = ajv.compile(action.inputSchema);
+    compiledValidators.set(key, validate);
+  }
   if (!validate(input)) throw new Error(`Invalid action input: ${ajv.errorsText(validate.errors)}`);
 }
 

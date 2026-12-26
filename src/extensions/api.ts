@@ -482,6 +482,7 @@ export class ExtensionApiImpl implements ExtensionApi {
   }
 
   registerWebhookRoute(path: string, handler: ChannelWebhookHandler): () => void {
+    this._assertContract('httpRoutes', path);
     const unregister = registerChannelWebhookRoute({
       path,
       ownerId: `extension:${this.id}`,

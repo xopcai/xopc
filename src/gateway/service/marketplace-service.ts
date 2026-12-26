@@ -485,6 +485,22 @@ export class GatewayMarketplaceService {
       }
       configSaved = true;
 
+      const { createHash } = await import('node:crypto');
+      const { existsSync, readFileSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const { computeExtensionDirectoryIntegrity } = await import('../../extensions/lockfile.js');
+      const readJsonSnapshot = (filePath: string): Record<string, unknown> | undefined => {
+        if (!existsSync(filePath)) return undefined;
+        try {
+          const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+
       lockWriteStarted = true;
       await lock.upsert(transaction.extensionId, {
         name: transaction.extensionId,
@@ -492,6 +508,10 @@ export class GatewayMarketplaceService {
         resolved: packageName,
         artifactUrl: downloadUrl,
         source: 'store',
+        integrity: `sha256-${createHash('sha256').update(buf).digest('base64')}`,
+        installedIntegrity: computeExtensionDirectoryIntegrity(transaction.targetDir),
+        manifest: readJsonSnapshot(join(transaction.targetDir, 'xopc.extension.json')),
+        packageJson: readJsonSnapshot(join(transaction.targetDir, 'package.json')),
       });
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);
@@ -553,6 +573,9 @@ export class GatewayMarketplaceService {
           Object.keys(discovered?.manifest.channelContributions ?? {}).length,
         );
         if (!declaresChannels) {
+          if (opts.overwrite || loader.getRegistry().extensions.has(transaction.extensionId)) {
+            await loader.unloadExtension(transaction.extensionId);
+          }
           await loader.loadByActivationPlan();
           await loader.startServices();
           requiresGatewayRestart = !loader.getRegistry().extensions.has(transaction.extensionId);
@@ -562,6 +585,8 @@ export class GatewayMarketplaceService {
         log.warn({ err, extensionId: transaction.extensionId, errorMessage: em }, `Extension hot-load after install failed: ${em}`);
       }
     }
+    const { evictAllEmbeddedSessionRunners } = await import('../../agent/embedded/session-runner.js');
+    evictAllEmbeddedSessionRunners('extensions_changed');
     this.opts.emit('config.reload', { section: 'extensions', source: 'marketplace-install' });
     return { extensionId: transaction.extensionId, version, requiresGatewayRestart };
   }
@@ -594,6 +619,8 @@ export class GatewayMarketplaceService {
       rmSync(ext.path, { recursive: true, force: true });
     }
     await getExtensionLockfileManager().remove(id);
+    const { evictAllEmbeddedSessionRunners } = await import('../../agent/embedded/session-runner.js');
+    evictAllEmbeddedSessionRunners('extensions_changed');
 
     const nextConfig = this.mergeExtensionRemovedFromEnabledConfig(this.opts.getConfig(), id);
     const saved = await this.opts.saveConfig(nextConfig);

@@ -568,21 +568,39 @@ export async function getComposioToolkitAuthState(toolkit: string): Promise<Comp
   return requirePayload(response, 'Could not load Composio auth configs.').auth;
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function waitForActiveComposioConnection(
   toolkit: string,
   providerConnectionId?: string,
   timeoutMs = 120_000,
   attemptId?: string,
+  signal?: AbortSignal,
 ): Promise<ComposioConnection> {
   const deadline = Date.now() + timeoutMs;
   let delay = 1_500;
   while (Date.now() < deadline) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     if (attemptId) {
       const attempt = await getComposioAuthorization(attemptId);
+      if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
       if (attempt.status === 'failed') throw new Error('Authorization failed or a different account was authorized. The original account was not changed.');
       if (attempt.status === 'expired') throw new Error('Authorization expired. Start a new connection.');
       if (attempt.status !== 'succeeded') {
-        await new Promise(resolve => window.setTimeout(resolve, delay));
+        await sleepWithAbort(delay, signal);
         delay = Math.min(5_000, delay * 1.5);
         continue;
       }
@@ -594,7 +612,7 @@ export async function waitForActiveComposioConnection(
         && (!providerConnectionId || item.providerConnectionId === providerConnectionId)
       ));
     if (connection) return connection;
-    await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+    await sleepWithAbort(2_000, signal);
   }
   throw new Error('Connection authorization timed out.');
 }

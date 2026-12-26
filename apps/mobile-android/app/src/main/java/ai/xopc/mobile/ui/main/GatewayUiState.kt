@@ -265,6 +265,7 @@ data class ConnectionUiState(
   val conversationsActiveRunCount: Int = 0,
   val spacesSyncRevision: Int = 0,
   val skillsSyncRevision: Int = 0,
+  val memorySyncRevision: Int = 0,
   val adaActiveRun: Boolean = false,
   val assistantUnreadSnapshot: ConversationUnreadItem? = null,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),

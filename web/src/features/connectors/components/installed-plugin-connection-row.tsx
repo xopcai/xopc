@@ -24,11 +24,11 @@ export function InstalledPluginConnectionRow({ extension, language, onOpen }: {
   const disabled = extension.activationEligible === false;
   const needsAuthorization = extension.authorizationStatus === 'required';
   const status = preparing ? t('未安装', 'Not installed') : disabled ? t('已停用', 'Disabled')
-    : needsAuthorization ? t('授权已过期', 'Auth expired')
+    : needsAuthorization ? t('需要授权', 'Authorization required')
       : extension.readiness === 'blocked' || extension.readiness === 'degraded' ? t('暂不可用', 'Unavailable')
         : t('已就绪', 'Ready');
   const action = preparing ? t('继续安装', 'Continue install') : !disabled && needsAuthorization
-    ? t('去续签', 'Renew access') : t('查看详情', 'View details');
+    ? t('去授权', 'Connect account') : t('查看详情', 'View details');
   const accounts = extension.setup?.authorizations ?? [];
   const title = accounts.length === 1 ? accounts[0].title : extension.name;
   const needsAttention = !disabled && (needsAuthorization || extension.readiness === 'blocked' || extension.readiness === 'degraded');

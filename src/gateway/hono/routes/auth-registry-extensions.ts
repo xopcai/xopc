@@ -404,12 +404,42 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
     const handler = service.getExtensionRegistry()?.getHttpRoute(extensionId, path);
     if (!handler) return c.json({ error: 'Extension route not found' }, 404);
 
+    const SENSITIVE_FORWARD_HEADERS = new Set([
+      'authorization',
+      'cookie',
+      'proxy-authorization',
+      'x-gateway-token',
+      'x-api-key',
+    ]);
+    const sanitizedHeaders: Record<string, string> = {};
+    for (const [key, value] of Object.entries(c.req.header())) {
+      if (!SENSITIVE_FORWARD_HEADERS.has(key.toLowerCase())) {
+        sanitizedHeaders[key] = value;
+      }
+    }
+
+    const MAX_EXT_ROUTE_BODY_BYTES = 5 * 1024 * 1024;
+    const contentLength = Number(c.req.header('content-length') ?? '0');
+    if (Number.isFinite(contentLength) && contentLength > MAX_EXT_ROUTE_BODY_BYTES) {
+      return c.json({ error: 'Request body too large' }, 413);
+    }
+
     const contentType = c.req.header('content-type') ?? '';
     let body: unknown;
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
-      body = contentType.includes('application/json')
-        ? await c.req.json().catch(() => undefined)
-        : await c.req.text().catch(() => undefined);
+      const rawText = await c.req.text().catch(() => undefined);
+      if (rawText !== undefined && Buffer.byteLength(rawText, 'utf8') > MAX_EXT_ROUTE_BODY_BYTES) {
+        return c.json({ error: 'Request body too large' }, 413);
+      }
+      if (rawText !== undefined && contentType.includes('application/json')) {
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          body = undefined;
+        }
+      } else {
+        body = rawText;
+      }
     }
 
     const EXT_ROUTE_TIMEOUT_MS = 30_000;
@@ -424,7 +454,7 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
             handler({
               method: c.req.method,
               url: c.req.url,
-              headers: c.req.header(),
+              headers: sanitizedHeaders,
               body,
             }),
           )

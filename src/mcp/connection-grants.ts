@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -86,8 +86,12 @@ export function createMcpConnection(
   return { connectionId, token };
 }
 
+const grantFileCache = new Map<string, { mtimeMs: number; size: number; grant: McpConnectionGrant }>();
+
 export function revokeMcpConnection(connectionId: string): void {
-  rmSync(join(grantsDir(), `${ConnectionId.parse(connectionId)}.json`), { force: true });
+  const filePath = join(grantsDir(), `${ConnectionId.parse(connectionId)}.json`);
+  grantFileCache.delete(filePath);
+  rmSync(filePath, { force: true });
 }
 
 export function getMcpBearerToken(authorization: string | undefined): string {
@@ -96,9 +100,22 @@ export function getMcpBearerToken(authorization: string | undefined): string {
 
 export function readMcpConnectionGrant(connectionId: string): McpConnectionGrant | null {
   if (!ConnectionId.safeParse(connectionId).success) return null;
+  const filePath = join(grantsDir(), `${connectionId}.json`);
   try {
-    return Grant.parse(JSON.parse(readFileSync(join(grantsDir(), `${connectionId}.json`), 'utf8')));
+    const info = statSync(filePath);
+    const cached = grantFileCache.get(filePath);
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      return cached.grant;
+    }
+    const grant = Grant.parse(JSON.parse(readFileSync(filePath, 'utf8')));
+    if (grantFileCache.size >= 256) {
+      const oldest = grantFileCache.keys().next().value;
+      if (oldest !== undefined) grantFileCache.delete(oldest);
+    }
+    grantFileCache.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, grant });
+    return grant;
   } catch {
+    grantFileCache.delete(filePath);
     return null;
   }
 }

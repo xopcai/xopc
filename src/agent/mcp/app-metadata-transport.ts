@@ -94,6 +94,12 @@ export class McpAppMetadataCapture {
       }
       listener(message);
     });
+    const onClose = transport.onClose.bind(transport);
+    transport.onClose = listener => onClose(() => {
+      responses.clear();
+      toolMetadata.clear();
+      listener();
+    });
     return transport;
   }
 }

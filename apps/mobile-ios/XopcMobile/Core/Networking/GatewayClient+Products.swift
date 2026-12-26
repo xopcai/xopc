@@ -33,6 +33,12 @@ private struct MemorySettingsPatchBody: Encodable {
     let sensitiveWritePolicy: String?
 }
 
+private struct MemoryFeedbackBody: Encodable {
+    let entryKey: String
+    let docId: String
+    let rating: String
+}
+
 struct MemoryPatchRequest: Encodable {
     let action: String
     let section: String?
@@ -572,13 +578,27 @@ extension GatewayClient {
         return destination
     }
 
+    private func memoryPathSegment(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              trimmed != ".",
+              trimmed != "..",
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil
+        else {
+            throw GatewayClientError.invalidURL
+        }
+        return trimmed
+    }
+
     func fetchMemoryTree() async throws -> MemoryTreeResponse {
         try await request(path: "/api/memory/tree")
     }
 
     func fetchMemoryDoc(docId: String) async throws -> MemoryParsedDoc {
-        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
-        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)")
+        let segment = try memoryPathSegment(docId)
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(segment)")
         return response.doc
     }
 
@@ -589,27 +609,27 @@ extension GatewayClient {
     }
 
     func patchMemoryDoc(docId: String, patch: MemoryPatchRequest) async throws -> (receipt: MemoryReceipt, doc: MemoryParsedDoc) {
-        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let segment = try memoryPathSegment(docId)
         let body = try encoder.encode(patch)
-        let response: MemoryPatchEnvelope = try await request(path: "/api/memory/docs/\(encoded)/patch", method: "POST", body: body)
+        let response: MemoryPatchEnvelope = try await request(path: "/api/memory/docs/\(segment)/patch", method: "POST", body: body)
         return (response.receipt, response.doc)
     }
 
     func saveMemoryDocRaw(docId: String, rawMarkdown: String) async throws -> MemoryParsedDoc {
-        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
+        let segment = try memoryPathSegment(docId)
         let body = try encoder.encode(MemoryRawSaveBody(rawMarkdown: rawMarkdown))
-        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(encoded)/raw", method: "PUT", body: body)
+        let response: MemoryDocEnvelope = try await request(path: "/api/memory/docs/\(segment)/raw", method: "PUT", body: body)
         return response.doc
     }
 
     func deleteMemoryDoc(docId: String) async throws {
-        let encoded = docId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? docId
-        let _: UserMutationResult = try await request(path: "/api/memory/docs/\(encoded)", method: "DELETE")
+        let segment = try memoryPathSegment(docId)
+        let _: UserMutationResult = try await request(path: "/api/memory/docs/\(segment)", method: "DELETE")
     }
 
     func quickCorrectMemory(instruction: String) async throws -> MemoryQuickCorrectResponse {
         let body = try encoder.encode(MemoryQuickCorrectBody(instruction: instruction))
-        return try await request(path: "/api/memory/quick-correct", method: "POST", body: body)
+        return try await request(path: "/api/memory/quick-correct", method: "POST", body: body, timeout: 90)
     }
 
     func searchMemory(query: String) async throws -> [MemorySearchHit] {
@@ -629,19 +649,16 @@ extension GatewayClient {
     }
 
     func revertMemoryRevision(revisionId: String) async throws {
-        let encoded = revisionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? revisionId
-        let _: UserMutationResult = try await request(path: "/api/memory/revisions/\(encoded)/revert", method: "POST")
+        let segment = try memoryPathSegment(revisionId)
+        let _: UserMutationResult = try await request(path: "/api/memory/revisions/\(segment)/revert", method: "POST")
     }
 
     func consolidateMemory() async throws -> MemoryConsolidationResult {
-        try await request(path: "/api/memory/consolidate", method: "POST")
+        try await request(path: "/api/memory/consolidate", method: "POST", timeout: 90)
     }
 
     func fetchMemorySettings() async throws -> MobileUserSettings {
-        let response: MemorySettingsAboutEnvelope = try await request(
-            path: "/api/user-model",
-            queryItems: [URLQueryItem(name: "view", value: "about")]
-        )
+        let response: MemorySettingsAboutEnvelope = try await request(path: "/api/memory/settings")
         return response.settings ?? MobileUserSettings(memoryEnabled: true, showMemoryReferences: true, sensitiveWritePolicy: "confirm")
     }
 
@@ -651,7 +668,20 @@ extension GatewayClient {
             showMemoryReferences: showMemoryReferences,
             sensitiveWritePolicy: sensitiveWritePolicy
         ))
-        let _: UserMutationResult = try await request(path: "/api/user-model/settings", method: "PATCH", body: body)
+        let _: UserMutationResult = try await request(path: "/api/memory/settings", method: "PATCH", body: body)
+    }
+
+    func fetchTurnMemoryReferences(turnId: String) async throws -> [TurnMemoryReference] {
+        let segment = try memoryPathSegment(turnId)
+        let response: TurnExecutionContextResponse = try await request(
+            path: "/api/turns/\(segment)/execution-context"
+        )
+        return response.resolvedItems.filter(\.included)
+    }
+
+    func submitMemoryFeedback(entryKey: String, docId: String, rating: String) async throws {
+        let body = try encoder.encode(MemoryFeedbackBody(entryKey: entryKey, docId: docId, rating: rating))
+        let _: UserMutationResult = try await request(path: "/api/memory/feedback", method: "POST", body: body)
     }
 
     func fetchShares() async throws -> [MobileShare] {

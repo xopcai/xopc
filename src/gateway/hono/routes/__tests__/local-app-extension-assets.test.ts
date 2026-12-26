@@ -46,8 +46,25 @@ describe('installed Local App asset route', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
+    expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
     expect(response.headers.get('access-control-allow-origin')).toBe('null');
     expect(html).toContain(`/api/extensions/${extensionId}/assets/ui/app.js`);
     expect(html).not.toContain('token=');
+
+    // Blocks reading backend source / manifest files outside declared UI directory.
+    const manifestResp = await app.request(`/api/extensions/${extensionId}/assets/xopc.extension.json`, {
+      headers: { Origin: 'null' },
+    });
+    expect(manifestResp.status).toBe(403);
+    const backendResp = await app.request(`/api/extensions/${extensionId}/assets/index.js`, {
+      headers: { Origin: 'null' },
+    });
+    expect(backendResp.status).toBe(403);
+
+    // Does not echo arbitrary third-party Origin in ACAO.
+    const crossOriginResp = await app.request(`/api/extensions/${extensionId}/assets/ui/app.js`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(crossOriginResp.headers.get('access-control-allow-origin')).toBeNull();
   });
 });

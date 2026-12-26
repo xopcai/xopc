@@ -357,6 +357,34 @@ internal data class MobileNavSnapshot(
   }
 
   /**
+   * Applies a ViewModel-originated chat navigation target (e.g. agent switch, context switch,
+   * handoff, capability setup, or deep link) while preserving the active SessionChat or
+   * ProjectChat stack context.
+   */
+  fun applyChatNavigation(
+    conversationId: String,
+    assistantConversationId: String?,
+    taskId: String?,
+    projectChatOriginId: String?,
+    agentId: String = "main",
+    title: String? = null,
+  ): MobileNavSnapshot {
+    if (conversationId == assistantConversationId) {
+      return openPushTarget(PushNavTarget.AdaHome)
+    }
+    if (taskId != null) {
+      return openTaskChat(taskId = taskId, conversationId = conversationId, title = title)
+    }
+    val current = stackFor(selectedTab)
+    val top = current.lastOrNull()
+    if (projectChatOriginId != null && top is MobileRoute.ProjectChat && top.projectId == projectChatOriginId) {
+      val updated = top.copy(conversationId = conversationId, title = title ?: top.title)
+      return copy(stacks = stacks + (selectedTab to (current.dropLast(1) + updated)), sidebarOpen = false)
+    }
+    return switchOrdinaryChat(conversationId = conversationId, agentId = agentId, title = title)
+  }
+
+  /**
    * Promotes a draft SessionChat to its persisted server conversationId in-place (no pop+push),
    * keeping instanceId stable so keyboard, focus, and streaming never reset.
    */
@@ -743,6 +771,24 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
     title: String? = null,
   ) {
     snapshot = snapshot.switchOrdinaryChat(conversationId, agentId, title)
+  }
+
+  fun applyChatNavigation(
+    conversationId: String,
+    assistantConversationId: String?,
+    taskId: String?,
+    projectChatOriginId: String?,
+    agentId: String = "main",
+    title: String? = null,
+  ) {
+    snapshot = snapshot.applyChatNavigation(
+      conversationId = conversationId,
+      assistantConversationId = assistantConversationId,
+      taskId = taskId,
+      projectChatOriginId = projectChatOriginId,
+      agentId = agentId,
+      title = title,
+    )
   }
 
   fun promoteSessionDraftInPlace(draftId: String, realConversationId: String, title: String? = null) {

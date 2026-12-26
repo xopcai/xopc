@@ -88,10 +88,17 @@ export interface ExtensionsLockfile {
 export class ExtensionLockfileManager {
   private readonly lockfilePath: string;
   private readonly extensionsDir: string;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(lockfilePath?: string, extensionsDir = resolveExtensionsDir()) {
     this.lockfilePath = lockfilePath || resolveExtensionsLockPath();
     this.extensionsDir = extensionsDir;
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.writeQueue.then(task, task);
+    this.writeQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   /**
@@ -112,7 +119,14 @@ export class ExtensionLockfileManager {
         lastUpdated: data.lastUpdated,
       };
     } catch (error) {
-      log.warn({ error }, 'Failed to load lockfile, starting fresh');
+      const backupPath = `${this.lockfilePath}.corrupt-${Date.now()}.bak`;
+      try {
+        const raw = await readFile(this.lockfilePath, 'utf-8');
+        await writeTextAtomic(backupPath, raw);
+      } catch {
+        // Ignore backup write failures
+      }
+      log.error({ err: error, path: this.lockfilePath, backupPath }, 'Failed to parse extensions lockfile; backed up corrupt file');
       return { version: 1, lockfileVersion: 1, extensions: {} };
     }
   }
@@ -136,28 +150,32 @@ export class ExtensionLockfileManager {
     extensionId: string,
     entry: Omit<ExtensionLockEntry, 'installedAt'>
   ): Promise<void> {
-    const data = await this.load();
+    await this.enqueueWrite(async () => {
+      const data = await this.load();
 
-    data.extensions[extensionId] = {
-      ...entry,
-      installedAt: new Date().toISOString(),
-    };
+      data.extensions[extensionId] = {
+        ...entry,
+        installedAt: new Date().toISOString(),
+      };
 
-    await this.save(data);
-    log.info({ extensionId, version: entry.version }, 'Extension locked');
+      await this.save(data);
+      log.info({ extensionId, version: entry.version }, 'Extension locked');
+    });
   }
 
   /**
    * Remove an extension entry
    */
   async remove(extensionId: string): Promise<void> {
-    const data = await this.load();
+    await this.enqueueWrite(async () => {
+      const data = await this.load();
 
-    if (data.extensions[extensionId]) {
-      delete data.extensions[extensionId];
-      await this.save(data);
-      log.info({ extensionId }, 'Extension removed from lockfile');
-    }
+      if (data.extensions[extensionId]) {
+        delete data.extensions[extensionId];
+        await this.save(data);
+        log.info({ extensionId }, 'Extension removed from lockfile');
+      }
+    });
   }
 
   /**

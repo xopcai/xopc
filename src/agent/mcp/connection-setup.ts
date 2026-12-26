@@ -177,7 +177,12 @@ async function authentication(config: Config, workspace: string, serverId: strin
   return unknown(fromResource && state === 'absent' ? 'invalid' : state);
 }
 
-export async function probeMcpConnection(config: Config, workspace: string, serverId: string, options?: McpSessionOptions): Promise<McpConnectionProbe> {
+export async function probeMcpConnection(
+  config: Config,
+  workspace: string,
+  serverId: string,
+  options?: McpSessionOptions & { onToolsDiscovered?: (tools: Awaited<ReturnType<typeof discoverMcpTools>>) => void },
+): Promise<McpConnectionProbe> {
   config = resolveMcpSetupConfig(config, serverId);
   const observations: McpObservation[] = []; let cooldown = 0, requests = 0;
   try {
@@ -186,6 +191,7 @@ export async function probeMcpConnection(config: Config, workspace: string, serv
       beforeRequest: request => { options?.signal?.throwIfAborted(); if (Date.now() < cooldown || requests >= 16) throw new Error('MCP probe request budget or cooldown reached'); options?.diagnostics?.beforeRequest?.(request); requests++; },
       observe: value => { observations.push(value); if (value.status === 429 || value.status === 503) cooldown = value.retryAt ?? Date.now() + 2000; options?.diagnostics?.observe?.(value); },
     } });
+    options?.onToolsDiscovered?.(tools);
     return { state: 'connected', toolCount: tools.length };
   } catch (error) {
     const server = config.mcp?.servers?.[serverId];

@@ -1,5 +1,6 @@
 import type { XopcHistory, XopcChatRow, XopcContentBlock, XopcContextRef, XopcChatTool, XopcChatBlock, XopcHistoryMedia } from '../model/chat';
-import { chatMedia, chatOutcome, chatReview, chatAttachments, chatHistoryAudio, refreshChatRow } from './chatRichContent';
+import { chatMedia, chatOutcome, chatReview, chatAttachments, chatHistoryAudio, refreshChatRow,
+  extractMemoryReceiptsFromToolCalls, mergeMemoryReceipts } from './chatRichContent';
 import { stripUserMessageForDisplay } from './chatDisplay';
 import { parseChatTimestamp } from './chatTime';
 import { normalizeMessageReplyTo } from './swipeToReply';
@@ -35,6 +36,7 @@ export function mergeHistoryToolResults(rows: XopcChatRow[]): XopcChatRow[] {
     target.details = row.toolResultDetails ?? target.details;
     if (row.deliveries?.length) owner.deliveries = (owner.deliveries ?? []).concat(row.deliveries);
     owner.tools = (owner.toolCalls ?? []).map((call: XopcChatTool): string => toolText(call.name, call.input, call.result)).join('').trim();
+    owner.memoryReceipts = mergeMemoryReceipts(owner.memoryReceipts, extractMemoryReceiptsFromToolCalls(owner.toolCalls));
     const media = owner.media ?? [];
     owner.media = media.concat((row.media ?? []).filter((file): boolean => !media.some((old): boolean => old.id === file.id || old.uri === file.uri)));
   }

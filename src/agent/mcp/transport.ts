@@ -87,7 +87,19 @@ export function createXopcMcpTransport(diagnostics: McpTransportDiagnostics = {}
         : !sameOrigin || publicOnly ? isPublicMcpTarget(target) && (!privateNetwork || target.protocol === 'https:')
         : true;
       if (!approved) throw new Error('MCP network policy refused this destination');
-      const selectedDispatcher = proxyDispatcherFor(target, sameOrigin) ?? (sameOrigin ? dispatcher : externalDispatcher ?? dispatcher);
+      const proxyDispatcher = proxyDispatcherFor(target, sameOrigin);
+      if (proxyDispatcher && (publicOnly || !sameOrigin)) {
+        const resolved = await new Promise<Array<{ address: string }>>((resolveDns, rejectDns) => {
+          lookup(target.hostname, { all: true }, (error, addresses) => {
+            if (error) rejectDns(error);
+            else resolveDns(addresses);
+          });
+        }).catch(() => null);
+        if (resolved && resolved.some(address => !isPublicMcpIp(address.address))) {
+          throw new Error('MCP destination resolved outside its approved network');
+        }
+      }
+      const selectedDispatcher = proxyDispatcher ?? (sameOrigin ? dispatcher : externalDispatcher ?? dispatcher);
       const response = await safeFetch(input, { ...init, redirect: 'error',
         dispatcher: selectedDispatcher } as Parameters<typeof safeFetch>[1]) as unknown as Response;
       const media = (response.headers.get('content-type') ?? '').split(';')[0].toLowerCase();

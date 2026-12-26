@@ -81,6 +81,22 @@ data class MemoryReceipt(
   val docId: String,
   val docTitle: String,
   val summary: String,
+  val newContent: String? = null,
+)
+
+data class TurnMemoryReference(
+  val id: String,
+  val objectType: String,
+  val objectId: String,
+  val content: String,
+  val origin: String,
+  val sourceLabel: String,
+  val docId: String? = null,
+  val docTitle: String? = null,
+  val sectionTitle: String? = null,
+  val entryKey: String? = null,
+  val entryDate: String? = null,
+  val sourceRef: String? = null,
 )
 
 data class MemoryRevision(
@@ -137,12 +153,13 @@ data class MemoryPatchRequest(
 )
 
 class MemoryRepository(private val gateway: GatewaySession) {
-  private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+  private fun encodeQuery(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+  private fun encodePath(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
   fun fetchTree(): MemoryTreeResponse = parseTree(gateway.request("/api/memory/tree"))
 
   fun fetchDoc(docId: String): MemoryParsedDoc {
-    val root = JSONObject(gateway.request("/api/memory/docs/${encode(docId)}"))
+    val root = JSONObject(gateway.request("/api/memory/docs/${encodePath(docId)}"))
     return parseDoc(root.getJSONObject("doc"))
   }
 
@@ -162,18 +179,18 @@ class MemoryRepository(private val gateway: GatewaySession) {
     patch.isHardRule?.let { body.put("isHardRule", it) }
     patch.checked?.let { body.put("checked", it) }
     patch.recordHistory?.let { body.put("recordHistory", it) }
-    val root = JSONObject(gateway.request("/api/memory/docs/${encode(docId)}/patch", "POST", body.toString()))
+    val root = JSONObject(gateway.request("/api/memory/docs/${encodePath(docId)}/patch", "POST", body.toString()))
     return parseReceipt(root.getJSONObject("receipt")) to parseDoc(root.getJSONObject("doc"))
   }
 
   fun saveDocRaw(docId: String, rawMarkdown: String): MemoryParsedDoc {
     val body = JSONObject().put("rawMarkdown", rawMarkdown)
-    val root = JSONObject(gateway.request("/api/memory/docs/${encode(docId)}/raw", "PUT", body.toString()))
+    val root = JSONObject(gateway.request("/api/memory/docs/${encodePath(docId)}/raw", "PUT", body.toString()))
     return parseDoc(root.getJSONObject("doc"))
   }
 
   fun deleteDoc(docId: String) {
-    gateway.request("/api/memory/docs/${encode(docId)}", "DELETE")
+    gateway.request("/api/memory/docs/${encodePath(docId)}", "DELETE")
   }
 
   fun quickCorrect(instruction: String): MemoryQuickCorrectResult {
@@ -185,7 +202,7 @@ class MemoryRepository(private val gateway: GatewaySession) {
   }
 
   fun search(query: String): List<MemorySearchHit> {
-    val root = JSONObject(gateway.request("/api/memory/search?q=${encode(query)}"))
+    val root = JSONObject(gateway.request("/api/memory/search?q=${encodeQuery(query)}"))
     val arr = root.optJSONArray("hits") ?: JSONArray()
     return (0 until arr.length()).map { idx ->
       val o = arr.getJSONObject(idx)
@@ -209,7 +226,7 @@ class MemoryRepository(private val gateway: GatewaySession) {
   }
 
   fun revertRevision(revisionId: String) {
-    gateway.request("/api/memory/revisions/${encode(revisionId)}/revert", "POST")
+    gateway.request("/api/memory/revisions/${encodePath(revisionId)}/revert", "POST")
   }
 
   fun consolidate(): MemoryConsolidationResult {
@@ -218,7 +235,7 @@ class MemoryRepository(private val gateway: GatewaySession) {
   }
 
   fun fetchSettings(): MemoryPrivacySettings {
-    val root = JSONObject(gateway.request("/api/user-model?view=about"))
+    val root = JSONObject(gateway.request("/api/memory/settings"))
     val settings = root.optJSONObject("settings") ?: return MemoryPrivacySettings()
     return MemoryPrivacySettings(
       memoryEnabled = settings.optBoolean("memoryEnabled", true),
@@ -236,7 +253,42 @@ class MemoryRepository(private val gateway: GatewaySession) {
     memoryEnabled?.let { body.put("memoryEnabled", it) }
     showMemoryReferences?.let { body.put("showMemoryReferences", it) }
     sensitiveWritePolicy?.let { body.put("sensitiveWritePolicy", it) }
-    gateway.request("/api/user-model/settings", "PATCH", body.toString())
+    gateway.request("/api/memory/settings", "PATCH", body.toString())
+  }
+
+  fun fetchTurnMemoryReferences(turnId: String): List<TurnMemoryReference> {
+    val root = JSONObject(gateway.request("/api/turns/${encodePath(turnId)}/execution-context"))
+    val arr = root.optJSONArray("resolvedItems") ?: JSONArray()
+    return (0 until arr.length()).mapNotNull { idx ->
+      val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+      if (!o.optBoolean("included", true)) return@mapNotNull null
+      val objectType = o.optString("objectType")
+      val objectId = o.optString("objectId")
+      val content = o.optString("content").trim()
+      if (content.isEmpty()) return@mapNotNull null
+      TurnMemoryReference(
+        id = "$objectType:$objectId",
+        objectType = objectType,
+        objectId = objectId,
+        content = content,
+        origin = o.optString("origin", "observed"),
+        sourceLabel = o.optString("sourceLabel", objectType),
+        docId = o.optString("docId").takeIf { !o.isNull("docId") && it.isNotBlank() },
+        docTitle = o.optString("docTitle").takeIf { !o.isNull("docTitle") && it.isNotBlank() },
+        sectionTitle = o.optString("sectionTitle").takeIf { !o.isNull("sectionTitle") && it.isNotBlank() },
+        entryKey = o.optString("entryKey").takeIf { !o.isNull("entryKey") && it.isNotBlank() },
+        entryDate = o.optString("entryDate").takeIf { !o.isNull("entryDate") && it.isNotBlank() },
+        sourceRef = o.optString("sourceRef").takeIf { !o.isNull("sourceRef") && it.isNotBlank() },
+      )
+    }
+  }
+
+  fun submitMemoryFeedback(entryKey: String, docId: String, rating: String) {
+    val body = JSONObject()
+      .put("entryKey", entryKey)
+      .put("docId", docId)
+      .put("rating", rating)
+    gateway.request("/api/memory/feedback", "POST", body.toString())
   }
 
   companion object {
@@ -324,13 +376,48 @@ class MemoryRepository(private val gateway: GatewaySession) {
       )
     }
 
-    private fun parseReceipt(o: JSONObject): MemoryReceipt = MemoryReceipt(
+    fun parseReceipt(o: JSONObject): MemoryReceipt = MemoryReceipt(
       status = o.optString("status"),
       revisionId = o.optString("revisionId").takeIf { !o.isNull("revisionId") && it.isNotBlank() },
       docId = o.optString("docId"),
       docTitle = o.optString("docTitle"),
       summary = o.optString("summary"),
+      newContent = o.optString("newContent").takeIf { !o.isNull("newContent") && it.isNotBlank() },
     )
+
+    fun extractReceiptsFromWireMessage(item: JSONObject, textContent: JSONArray?): List<MemoryReceipt> {
+      val validStatuses = setOf("saved", "updated", "removed")
+      val receipts = mutableListOf<MemoryReceipt>()
+      fun tryCollect(name: String?, details: JSONObject?, result: String?) {
+        val normalized = name?.trim()?.lowercase()?.replace('-', '_') ?: return
+        if (normalized != "memory_write") return
+        val candidate = details?.optJSONObject("memoryReceipt")
+          ?: details?.optJSONObject("receipt")
+          ?: result?.trim()?.takeIf { it.startsWith("{") }?.let { raw ->
+            runCatching { JSONObject(raw) }.getOrNull()
+          }
+          ?: return
+        val receipt = parseReceipt(candidate)
+        if (receipt.status in validStatuses && receipt.docId.isNotBlank()) {
+          receipts += receipt
+        }
+      }
+      val directCalls = item.optJSONArray("toolCalls")
+      if (directCalls != null) {
+        for (i in 0 until directCalls.length()) {
+          val call = directCalls.optJSONObject(i) ?: continue
+          tryCollect(call.optString("name"), call.optJSONObject("details"), call.optString("result"))
+        }
+      }
+      if (textContent != null) {
+        for (i in 0 until textContent.length()) {
+          val block = textContent.optJSONObject(i) ?: continue
+          if (block.optString("type") !in setOf("tool_use", "toolCall", "tool_call")) continue
+          tryCollect(block.optString("name"), block.optJSONObject("details"), block.optString("result"))
+        }
+      }
+      return receipts.distinctBy { it.revisionId ?: "${it.docId}:${it.summary}" }
+    }
 
     private fun parseRevision(o: JSONObject): MemoryRevision = MemoryRevision(
       revisionId = o.getString("revisionId"),

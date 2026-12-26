@@ -49,7 +49,7 @@ export function PluginDetailsDialog({ pluginId, initialConnect = false, onClose 
       </header>
       <Dialog.Description className="sr-only">{zh ? '查看插件能力、管理账号连接与授权。关闭后返回原来的列表。' : 'View plugin capabilities and manage account connections. Close to return to the list.'}</Dialog.Description>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-        {error ? <p role="alert" className="text-sm text-fg-muted">{String(error)}</p> : !data ? <div className="space-y-4" aria-busy="true"><Skeleton className="h-14 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-40 w-full" /></div> : <>
+        {error ? <p role="alert" className="text-sm text-danger">{String(error)}</p> : !data ? <div className="space-y-4" aria-busy="true"><Skeleton className="h-14 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-40 w-full" /></div> : <>
           {description ? <p className="text-sm leading-relaxed text-fg-muted">{description}</p> : null}
           <PluginSetupPanel key={pluginId} initialConnect={initialConnect} extension={data} zh={zh} onChanged={async () => { await refresh(); await mutate('gateway-extensions-list'); }} />
           {pluginCanStart(data) ? <ConnectionUsageGuide target={{ kind: 'plugin', id: pluginId, name }} showAction={false} onStart={onClose} /> : null}

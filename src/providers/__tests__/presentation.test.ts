@@ -32,12 +32,22 @@ describe('provider presentation catalog', () => {
     expect(recommendations.some(model => model.id === 'qwen3.8-max')).toBe(true);
   });
 
-  it('exposes google-ai-ultra with its Gemini 4 and Gemini 3.5 Flash-Lite recommendations', () => {
+  it('exposes google-ai-ultra with Gemini Helium, Gemini 4, and Gemini 3.5 Flash-Lite recommendations', () => {
     const provider = 'google-ai-ultra';
     expect(getAllProviders()).toContain(provider);
     expect(PROVIDER_META[provider]).toMatchObject({ category: 'oauth', supportsOAuth: true, supportsApiKey: false });
-    const recommendedIds = getRecommendedModelsForProvider(provider).map(model => model.id);
-    expect(recommendedIds).toEqual(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']);
+    const recommendedIds = getRecommendedModelsForProvider(provider, 5).map(model => model.id);
+    expect(recommendedIds).toEqual(['gemini-helium', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']);
+  });
+
+  it('recommends claude-sonnet-5-6 and claude-opus-5-6 first for anthropic', () => {
+    const recommendedIds = getRecommendedModelsForProvider('anthropic').map(model => model.id);
+    expect(recommendedIds.slice(0, 2)).toEqual(['claude-sonnet-5-6', 'claude-opus-5-6']);
+  });
+
+  it('recommends gemini-helium first for google', () => {
+    const recommendedIds = getRecommendedModelsForProvider('google').map(model => model.id);
+    expect(recommendedIds[0]).toBe('gemini-helium');
   });
 
   it('recommends gpt-6.3-astra first for openai', () => {

@@ -2,6 +2,8 @@ import { existsSync } from 'fs';
 import { readFile, readdir } from 'fs/promises';
 import { join } from 'path';
 import { resolveExtensionsDir } from '../config/paths.js';
+import { containedPath } from './agent-plugins/contained-path.js';
+import { isSafeExtensionId } from './install.js';
 import { getExtensionLockfileManager } from './lockfile.js';
 
 // ============================================
@@ -56,7 +58,15 @@ export class ExtensionHealthChecker {
    * Check health of a single extension
    */
   async checkExtension(extensionId: string): Promise<ExtensionHealth> {
-    const extDir = join(this.extensionsDir, extensionId);
+    if (!isSafeExtensionId(extensionId)) {
+      return {
+        extensionId,
+        status: 'error',
+        issues: ['Invalid extension ID'],
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    const extDir = containedPath(this.extensionsDir, join(this.extensionsDir, extensionId));
     const issues: string[] = [];
     let status: HealthStatus = 'healthy';
 
@@ -106,7 +116,7 @@ export class ExtensionHealthChecker {
       }
       if (!pkg.main && !pkg.exports) {
         issues.push('package.json missing main or exports field');
-        status = 'warning';
+        status = status === 'error' ? 'error' : 'warning';
       }
     } catch {
       issues.push('Failed to parse package.json');
@@ -215,8 +225,12 @@ export class ExtensionHealthChecker {
     const fixed: string[] = [];
     const failed: string[] = [];
 
+    if (!isSafeExtensionId(extensionId)) {
+      return { fixed, failed: ['Invalid extension ID'] };
+    }
+
     const health = await this.checkExtension(extensionId);
-    const extDir = join(this.extensionsDir, extensionId);
+    const extDir = containedPath(this.extensionsDir, join(this.extensionsDir, extensionId));
 
     for (const issue of health.issues) {
       // Try to fix missing node_modules
@@ -226,7 +240,7 @@ export class ExtensionHealthChecker {
           const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
           await new Promise<void>((resolve, reject) => {
-            const proc = spawn(npm, ['install'], {
+            const proc = spawn(npm, ['install', '--ignore-scripts', '--omit=dev'], {
               cwd: extDir,
               stdio: 'pipe',
             });

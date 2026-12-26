@@ -25,6 +25,9 @@ function safeDefaultAgentId(): string {
 
 export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const getConfig = () => deps.service.getConfig();
+  const strictWrite = deps.strictRateLimitMiddleware ?? (async (_c: Context, next: () => Promise<void>) => {
+    await next();
+  });
 
   authenticated.get('/api/memory/tree', (c) => {
     const store = getMemoryFileStore();
@@ -139,7 +142,7 @@ export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedR
     }
   });
 
-  authenticated.post('/api/memory/quick-correct', async (c) => {
+  authenticated.post('/api/memory/quick-correct', strictWrite, async (c) => {
     const input = await readJsonBody(c);
     const instruction = String(input.instruction ?? '').trim();
     if (!instruction) return c.json({ error: 'instruction is required' }, 400);
@@ -188,7 +191,7 @@ export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedR
     return c.json({ ...result, doc });
   });
 
-  authenticated.post('/api/memory/consolidate', async (c) => {
+  authenticated.post('/api/memory/consolidate', strictWrite, async (c) => {
     try {
       const result = await runDreamingConsolidation({
         config: getConfig(),
@@ -247,7 +250,7 @@ export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedR
 
   authenticated.get('/api/memory/settings', (c) => c.json({ settings: getMemorySettings() }));
 
-  authenticated.patch('/api/memory/settings', deps.strictRateLimitMiddleware, async (c) => {
+  authenticated.patch('/api/memory/settings', strictWrite, async (c) => {
     const input = await readJsonBody(c);
     const memoryEnabled = input.memoryEnabled;
     const showMemoryReferences = input.showMemoryReferences;
@@ -260,6 +263,9 @@ export function registerMemoryV2Routes(authenticated: Hono, deps: AuthenticatedR
     }
     const nextConfig = structuredClone(deps.service.currentConfig);
     if (typeof memoryEnabled === 'boolean') {
+      if (memoryEnabled) {
+        nextConfig.userContext.enabled = true;
+      }
       nextConfig.userContext.userModel.enabled = memoryEnabled;
       nextConfig.userContext.knowledgeMemory.enabled = memoryEnabled;
     }

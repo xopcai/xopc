@@ -1,4 +1,7 @@
+import { randomBytes } from 'node:crypto';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, Hono } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
 import { parseAccept } from 'hono/utils/accept';
 
 import { DEFAULT_SERVER_LOCALE, normalizeServerLocale, type ServerLocale } from '../../../i18n/locale.js';
@@ -18,12 +21,92 @@ import {
   MCP_READ_SCOPE,
   MCP_WRITE_SCOPE,
   resolveRemoteMcpMode,
+  type RemoteMcpConfig,
 } from '../../../mcp/remote-config.js';
 import { authenticateBrowserSession } from '../../../storage/sqlite/browser-session-repository.js';
+import { resolveClientIpFromRequest } from '../../client-ip.js';
 import { readBrowserSessionCookie } from '../../security/browser-session.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
+import { isP2pIngress } from '../../security/tunnel-ingress.js';
 import type { GatewayService } from '../../service.js';
 import { renderMcpOAuthConsentPage, renderMcpOAuthErrorPage, type McpOAuthPageError } from '../lib/mcp-oauth-page.js';
+
+const OAUTH_CSRF_COOKIE = 'xopc_mcp_oauth_csrf';
+
+function createOAuthRateLimiter() {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (key: string, maxRequests: number, windowMs: number): { allowed: boolean; retryAfterSec: number } => {
+    const now = Date.now();
+    if (buckets.size > 4096) {
+      for (const [k, v] of buckets) {
+        if (now >= v.resetAt) buckets.delete(k);
+      }
+    }
+    const bucket = buckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (bucket.count >= maxRequests) {
+      return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+    }
+    bucket.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+}
+
+function oauthHostAllowed(c: Context, config: RemoteMcpConfig): boolean {
+  if (isP2pIngress(c)) return false;
+  const host = c.req.header('Host')?.toLowerCase();
+  if (!host) return true;
+  try {
+    return host === new URL(config.resource).host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function authorizeOriginAllowed(c: Context, config: RemoteMcpConfig): boolean {
+  const fetchSite = c.req.header('Sec-Fetch-Site')?.toLowerCase();
+  if (fetchSite === 'cross-site') return false;
+  const origin = c.req.header('Origin');
+  if (!origin) return true;
+  try {
+    const resourceOrigin = new URL(config.resource).origin;
+    const requestOrigin = new URL(c.req.url).origin;
+    return origin === resourceOrigin || origin === requestOrigin;
+  } catch {
+    return false;
+  }
+}
+
+function issueCsrfCookie(c: Context, resource: string): string {
+  const token = randomBytes(24).toString('base64url');
+  const secure = resource.startsWith('https://');
+  setCookie(c, OAUTH_CSRF_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'Strict',
+    secure,
+    path: MCP_OAUTH_BASE_PATH,
+    maxAge: 600,
+  });
+  return token;
+}
+
+function hasValidCsrfToken(c: Context, submittedToken: string | undefined): boolean {
+  const cookieToken = getCookie(c, OAUTH_CSRF_COOKIE);
+  return Boolean(cookieToken && submittedToken && safeEqualSecret(cookieToken, submittedToken));
+}
+
+function hasExplicitOwnerSecret(c: Context, service: GatewayService, providedSecret?: string): boolean {
+  const auth = service.getResolvedAuth();
+  if (auth.mode === 'none') return false;
+  const expected = auth.mode === 'token' ? auth.token : auth.mode === 'password' ? auth.password : undefined;
+  if (!expected) return false;
+  const candidate = providedSecret?.trim()
+    || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '').trim();
+  return Boolean(candidate && safeEqualSecret(candidate, expected));
+}
 
 function resolveConsentLocale(c: Context, submittedLocale?: string): ServerLocale {
   const requestedLocales = [
@@ -95,10 +178,30 @@ function parseBasicClientAuth(header: string | undefined): { clientId?: string; 
 }
 
 export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService): void {
+  const checkRateLimit = createOAuthRateLimiter();
   const getBuiltinConfig = () => {
     const config = service.currentConfig.gateway?.mcp;
     if (!config || resolveRemoteMcpMode(config) !== 'builtin') return undefined;
     return config;
+  };
+  const enforceOAuthRateLimit = (c: Context, bucket: string, maxRequests: number, windowMs: number): Response | null => {
+    let remoteAddress: string | undefined;
+    try {
+      remoteAddress = getConnInfo(c).remote.address;
+    } catch {
+      remoteAddress = undefined;
+    }
+    const ip = resolveClientIpFromRequest({
+      remoteAddress,
+      getHeader: (name) => c.req.header(name),
+      trustedProxies: service.currentConfig.gateway?.trustedProxies,
+    });
+    const res = checkRateLimit(`${bucket}:${ip}`, maxRequests, windowMs);
+    if (!res.allowed) {
+      c.header('Retry-After', String(res.retryAfterSec));
+      return c.json({ error: 'too_many_requests', error_description: 'Rate limit exceeded' }, 429);
+    }
+    return null;
   };
 
   const applyOAuthCors = (c: Context) => {
@@ -144,8 +247,10 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
 
   app.post(`${MCP_OAUTH_BASE_PATH}/register`, async c => {
     const config = getBuiltinConfig();
-    if (!config) return c.json({ error: 'not_found' }, 404);
+    if (!config || !oauthHostAllowed(c, config)) return c.json({ error: 'not_found' }, 404);
     applyOAuthCors(c);
+    const limited = enforceOAuthRateLimit(c, 'register', 20, 60_000);
+    if (limited) return limited;
     const body = await c.req.json().catch(() => null);
     try {
       const { client, clientSecret } = registerBuiltinOAuthClient(body);
@@ -169,7 +274,7 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
 
   app.get(`${MCP_OAUTH_BASE_PATH}/authorize`, c => {
     const config = getBuiltinConfig();
-    if (!config) return c.json({ error: 'not_found' }, 404);
+    if (!config || !oauthHostAllowed(c, config)) return c.json({ error: 'not_found' }, 404);
     const locale = resolveConsentLocale(c);
     const preferHtml = prefersHtml(c);
     const clientId = c.req.query('client_id') ?? '';
@@ -197,6 +302,7 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
         locale, preferHtml, reason: 'invalidTarget',
       });
     }
+    const csrfToken = issueCsrfCookie(c, resource);
     const projects = service.projects?.list({ limit: 50 }).items.map(p => ({ id: p.id, name: p.name })) ?? [];
     const html = renderMcpOAuthConsentPage({
       locale,
@@ -209,13 +315,19 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
       scopes,
       needsOwnerSecret: !isOwnerAuthenticated(c, service),
       projects,
+      csrfToken,
     });
     return sendConsentHtml(c, locale, html, 200, redirectUri);
   });
 
   app.post(`${MCP_OAUTH_BASE_PATH}/authorize`, async c => {
     const config = getBuiltinConfig();
-    if (!config) return c.json({ error: 'not_found' }, 404);
+    if (!config || !oauthHostAllowed(c, config)) return c.json({ error: 'not_found' }, 404);
+    const limited = enforceOAuthRateLimit(c, 'authorize', 30, 60_000);
+    if (limited) return limited;
+    if (!authorizeOriginAllowed(c, config)) {
+      return c.json({ error: 'invalid_request', error_description: 'Cross-origin authorization submission denied' }, 403);
+    }
     const contentType = c.req.header('content-type') ?? '';
     const isJson = contentType.includes('application/json');
     let form: Record<string, string>;
@@ -253,26 +365,42 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
       return c.redirect(redirect.href, 302);
     }
 
-    if (!isOwnerAuthenticated(c, service, form.owner_secret)) {
-      if (isJson) {
-        return c.json({ error: 'unauthorized', error_description: 'Owner authentication is required' }, 401);
+    const explicitSecretValid = hasExplicitOwnerSecret(c, service, form.owner_secret);
+    if (!explicitSecretValid) {
+      const cookieOrNoneAuth = isOwnerAuthenticated(c, service, form.owner_secret);
+      if (!cookieOrNoneAuth) {
+        const authLimited = enforceOAuthRateLimit(c, 'authorize_fail', 10, 60_000);
+        if (authLimited) return authLimited;
+        if (isJson) {
+          return c.json({ error: 'unauthorized', error_description: 'Owner authentication is required' }, 401);
+        }
+        const csrfToken = issueCsrfCookie(c, resource);
+        const projects = service.projects?.list({ limit: 50 }).items.map(p => ({ id: p.id, name: p.name })) ?? [];
+        return sendConsentHtml(c, locale, renderMcpOAuthConsentPage({
+          locale,
+          clientName: client.clientName,
+          clientId: client.clientId,
+          redirectUri,
+          state,
+          codeChallenge,
+          resource,
+          scopes,
+          needsOwnerSecret: true,
+          projects,
+          csrfToken,
+          selectedToolset: form.toolset,
+          selectedProjectId: form.project_id,
+          invalidOwnerSecret: true,
+        }), 401, redirectUri);
       }
-      const projects = service.projects?.list({ limit: 50 }).items.map(p => ({ id: p.id, name: p.name })) ?? [];
-      return sendConsentHtml(c, locale, renderMcpOAuthConsentPage({
-        locale,
-        clientName: client.clientName,
-        clientId: client.clientId,
-        redirectUri,
-        state,
-        codeChallenge,
-        resource,
-        scopes,
-        needsOwnerSecret: true,
-        projects,
-        selectedToolset: form.toolset,
-        selectedProjectId: form.project_id,
-        invalidOwnerSecret: true,
-      }), 401, redirectUri);
+      // When relying on browser cookie or auth.mode=none (no explicit owner secret),
+      // require the single-origin CSRF token issued by GET /authorize.
+      if (!hasValidCsrfToken(c, form.csrf_token)) {
+        return sendAuthorizationError(c, {
+          error: 'invalid_request',
+          error_description: 'Missing or invalid CSRF token',
+        }, { locale, preferHtml, reason: 'authorizationFailed' });
+      }
     }
 
     try {
@@ -298,8 +426,10 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
 
   app.post(`${MCP_OAUTH_BASE_PATH}/token`, async c => {
     const config = getBuiltinConfig();
-    if (!config) return c.json({ error: 'not_found' }, 404);
+    if (!config || !oauthHostAllowed(c, config)) return c.json({ error: 'not_found' }, 404);
     applyOAuthCors(c);
+    const limited = enforceOAuthRateLimit(c, 'token', 60, 60_000);
+    if (limited) return limited;
     const contentType = c.req.header('content-type') ?? '';
     let params: Record<string, string>;
     if (contentType.includes('application/json')) {
@@ -345,11 +475,21 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
 
   app.post(`${MCP_OAUTH_BASE_PATH}/revoke`, async c => {
     const config = getBuiltinConfig();
-    if (!config) return c.json({ error: 'not_found' }, 404);
+    if (!config || !oauthHostAllowed(c, config)) return c.json({ error: 'not_found' }, 404);
     applyOAuthCors(c);
+    const limited = enforceOAuthRateLimit(c, 'revoke', 60, 60_000);
+    if (limited) return limited;
     const parsed = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
     const token = typeof parsed.token === 'string' ? parsed.token : '';
-    if (token) revokeBuiltinOAuthToken(token);
-    return c.body(null, 200);
+    const basic = parseBasicClientAuth(c.req.header('Authorization'));
+    const clientId = basic.clientId ?? (typeof parsed.client_id === 'string' ? parsed.client_id : undefined);
+    const clientSecret = basic.clientSecret ?? (typeof parsed.client_secret === 'string' ? parsed.client_secret : undefined);
+    try {
+      if (token) revokeBuiltinOAuthToken(token, { clientId, clientSecret });
+      return c.body(null, 200);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'invalid_client';
+      return c.json({ error: code }, 401);
+    }
   });
 }

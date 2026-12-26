@@ -18,6 +18,7 @@ import {
   warmConfiguredExternalAgentRuntimes,
 } from '../agent/external/index.js';
 import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
+import { McpConnectionDrafts } from '../agent/mcp/connection-drafts.js';
 import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
 import { CalendarService } from '../calendar/index.js';
@@ -92,6 +93,7 @@ import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { ImportRepository } from '../storage/sqlite/import-repository.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
 import { closeXopcDatabase } from '../storage/sqlite/index.js';
+import { getMemoryFileStore } from '../memory-store/index.js';
 import { getActiveClarification } from '../storage/sqlite/clarification-wait-repository.js';
 import { getActiveConnectionWait } from '../storage/sqlite/connection-wait-repository.js';
 import { listSecretRequests } from '../storage/sqlite/secret-request-repository.js';
@@ -324,6 +326,8 @@ export class GatewayService {
   private notificationService: NotificationService | null = null;
   private stopTaskResultQueued: (() => void) | null = null;
   private stopRealtimeLogBridge: (() => void) | null = null;
+  private stopMemoryChangeBridge: (() => void) | null = null;
+  private memoryChangeDebounceTimer: NodeJS.Timeout | null = null;
   private readonly lastPublishedUnreadFingerprint = new Map<string, string>();
 
   readonly agentRunner: GatewayAgentRunner;
@@ -686,6 +690,7 @@ export class GatewayService {
     this.proactiveAutomationCoordinator = new GatewayProactiveAutomationCoordinator({
       getConfig: () => this.config,
       saveConfig: (cfg) => this.saveConfig(cfg),
+      configLockTarget: this,
       getWorkspacePath: () => this.currentWorkspacePath,
       isStopping: () => this.stopping,
       agentRunner: this.agentRunner,
@@ -740,8 +745,17 @@ export class GatewayService {
     });
   }
 
+  private _mcpDrafts: McpConnectionDrafts | null = null;
+
   getConfig(): Config { return this.config; }
   get mcpSetup(): McpConversationSetup { return this.setupCoordinator.mcpSetup; }
+  get mcpDrafts(): McpConnectionDrafts {
+    this._mcpDrafts ??= new McpConnectionDrafts({
+      readConfig: () => this.config,
+      saveConfig: (next, expected) => this.saveConfig(next, expected),
+    });
+    return this._mcpDrafts;
+  }
   getModelCatalogSync(): ModelCatalogSyncService { return this.modelCatalogSync; }
   get selfConfig(): SelfConfigService { return this.setupCoordinator.selfConfig; }
   get browserSetup(): BrowserSetupService { return this.setupCoordinator.browserSetup; }
@@ -981,6 +995,12 @@ export class GatewayService {
       await this.stop().catch((cleanupError) => log.error({ err: cleanupError }, 'Gateway startup cleanup failed'));
       this.stopRealtimeLogBridge?.();
       this.stopRealtimeLogBridge = null;
+      this.stopMemoryChangeBridge?.();
+      this.stopMemoryChangeBridge = null;
+      if (this.memoryChangeDebounceTimer) {
+        clearTimeout(this.memoryChangeDebounceTimer);
+        this.memoryChangeDebounceTimer = null;
+      }
       setPairingBroadcastSink(null);
       this.channelExtensionCoordinator.clearChannelsStatusTimer();
       this.channelManager.setStatusChangeListener(undefined);
@@ -996,6 +1016,17 @@ export class GatewayService {
 
     this.stopRealtimeLogBridge = subscribeToLogs((entry) => {
       this.realtime.broker.publish('logs', 'log.entry', entry);
+    });
+    this.stopMemoryChangeBridge = getMemoryFileStore().onChange(() => {
+      if (this.stopping) return;
+      if (this.memoryChangeDebounceTimer) return;
+      this.memoryChangeDebounceTimer = setTimeout(() => {
+        this.memoryChangeDebounceTimer = null;
+        if (!this.stopping) {
+          this.realtime.broker.publish('gateway', 'memory.changed', { updatedAt: Date.now() });
+        }
+      }, 250);
+      this.memoryChangeDebounceTimer.unref?.();
     });
 
     setPairingBroadcastSink((type, payload) => {
@@ -1278,6 +1309,8 @@ export class GatewayService {
       }
     }
     this.setupCoordinator.disposeMcpSetup();
+    this._mcpDrafts?.close();
+    this._mcpDrafts = null;
     this.desktopPower.dispose();
     this.tuiTerminalWs.close();
     this.noteRecordingLiveStreams.close();
@@ -1302,6 +1335,12 @@ export class GatewayService {
     this.channelManager.setStatusChangeListener(undefined);
     this.stopRealtimeLogBridge?.();
     this.stopRealtimeLogBridge = null;
+    this.stopMemoryChangeBridge?.();
+    this.stopMemoryChangeBridge = null;
+    if (this.memoryChangeDebounceTimer) {
+      clearTimeout(this.memoryChangeDebounceTimer);
+      this.memoryChangeDebounceTimer = null;
+    }
 
     log.debug('Stopping gateway service...');
     this.readiness.markStarting();

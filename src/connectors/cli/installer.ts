@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { runProcess } from '../../process/run-process.js';
@@ -22,11 +22,36 @@ export function cliExecutablePath(adapter: CliAdapter): string {
   return join(cliRoot(), 'runtimes', adapter.id, adapter.binaryVersion, `${process.platform}-${process.arch}`, adapter.executable);
 }
 
+const verifiedCliCache = new Map<string, { binMtimeMs: number; binSize: number; digestMtimeMs: number; digestSize: number }>();
+
 export async function verifyInstalledCli(adapter: CliAdapter): Promise<string> {
   const path = cliExecutablePath(adapter);
-  const [binary, digest] = await Promise.all([readFile(path), readFile(`${path}.sha256`, 'utf8')]);
+  const digestPath = `${path}.sha256`;
+  const [binStat, digestStat] = await Promise.all([stat(path), stat(digestPath)]);
+  const cached = verifiedCliCache.get(path);
+  if (
+    cached
+    && cached.binMtimeMs === binStat.mtimeMs
+    && cached.binSize === binStat.size
+    && cached.digestMtimeMs === digestStat.mtimeMs
+    && cached.digestSize === digestStat.size
+  ) {
+    await access(path, constants.X_OK);
+    return path;
+  }
+  const [binary, digest] = await Promise.all([readFile(path), readFile(digestPath, 'utf8')]);
   verifyIntegrity(binary, `sha256-${digest.trim()}`);
   await access(path, constants.X_OK);
+  if (verifiedCliCache.size >= 64) {
+    const oldest = verifiedCliCache.keys().next().value;
+    if (oldest !== undefined) verifiedCliCache.delete(oldest);
+  }
+  verifiedCliCache.set(path, {
+    binMtimeMs: binStat.mtimeMs,
+    binSize: binStat.size,
+    digestMtimeMs: digestStat.mtimeMs,
+    digestSize: digestStat.size,
+  });
   return path;
 }
 

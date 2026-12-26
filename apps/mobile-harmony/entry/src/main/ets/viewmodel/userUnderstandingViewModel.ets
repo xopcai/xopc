@@ -5,6 +5,7 @@ import {
   XopcMemoryPatchPayload,
   XopcMemoryPatchResponse,
   XopcMemoryQuickCorrectResponse,
+  XopcMemoryRawSaveResponse,
   XopcMemoryReceipt,
   XopcMemoryRevision,
   XopcMemoryRevisionsResponse,
@@ -14,7 +15,9 @@ import {
   XopcMemorySettingsContainer,
   XopcMemoryTreeResponse
 } from '../model/userUnderstanding';
+import { XopcEvent } from '../model/gateway';
 import { gatewaySession } from '../service/gatewaySession';
+import { realtimeClient } from '../service/realtimeClient';
 
 @ObservedV2
 export class XopcUserUnderstandingViewModel {
@@ -22,8 +25,13 @@ export class XopcUserUnderstandingViewModel {
   @Trace profileDoc?: XopcMemoryParsedDoc;
   @Trace openedDoc?: XopcMemoryParsedDoc;
   @Trace openingDocId: string = '';
+  @Trace failedDocId: string = '';
+  @Trace docError: string = '';
   @Trace revisions: XopcMemoryRevision[] = [];
+  @Trace revisionsLoaded: boolean = false;
+  @Trace revisionsError: string = '';
   @Trace searchHits: XopcMemorySearchHit[] = [];
+  @Trace searchError: string = '';
   @Trace query: string = '';
   @Trace searching: boolean = false;
   @Trace settings: XopcMemorySettings = {
@@ -31,70 +39,119 @@ export class XopcUserUnderstandingViewModel {
     showMemoryReferences: true,
     sensitiveWritePolicy: 'confirm',
   };
+  @Trace settingsLoaded: boolean = false;
+  @Trace settingsError: string = '';
   @Trace loading: boolean = true;
   @Trace saving: boolean = false;
   @Trace consolidating: boolean = false;
   @Trace error: string = '';
   @Trace noticeText: string = '';
+  @Trace noticeKind: string = '';
   @Trace noticeRevertId: string = '';
 
+  rawEditing: boolean = false;
   private generation: number = 0;
   private searchRevision: number = 0;
   private searchTimer: number = -1;
+  private unsubscribeEvents?: () => void;
+
+  constructor() {
+    this.unsubscribeEvents = realtimeClient.addEventListener((event: XopcEvent): void => {
+      if (event.topic !== 'gateway' || event.event !== 'memory.changed') return;
+      if (this.rawEditing || this.saving || this.consolidating) return;
+      void this.refreshSilently();
+    });
+  }
 
   dispose(): void {
     this.generation++;
     this.searchRevision++;
     clearTimeout(this.searchTimer);
+    if (this.unsubscribeEvents) {
+      this.unsubscribeEvents();
+      this.unsubscribeEvents = undefined;
+    }
   }
 
   clearNotice(): void {
     this.noticeText = '';
+    this.noticeKind = '';
     this.noticeRevertId = '';
   }
 
-  async refreshAll(): Promise<void> {
-    const generation = ++this.generation;
-    this.loading = true;
-    this.error = '';
-    try {
-      const treeText = await gatewaySession.request('/api/memory/tree');
-      const tree = JSON.parse(treeText) as XopcMemoryTreeResponse;
-      if (generation !== this.generation) return;
-      this.tree = tree;
-
-      const profileText = await gatewaySession.request('/api/memory/docs/profile');
-      const profileResp = JSON.parse(profileText) as XopcMemoryDocResponse;
-      if (generation !== this.generation) return;
-      this.profileDoc = profileResp.doc;
-
+  private async refreshSilently(): Promise<void> {
+    await this.refreshAll(true);
+    const activeDocId = this.openedDoc?.docId;
+    if (activeDocId && activeDocId !== 'profile' && !this.rawEditing) {
       try {
-        const revText = await gatewaySession.request('/api/memory/revisions?limit=40');
-        const revResp = JSON.parse(revText) as XopcMemoryRevisionsResponse;
-        if (generation === this.generation && Array.isArray(revResp.revisions)) {
-          this.revisions = revResp.revisions;
+        const text = await gatewaySession.request('/api/memory/docs/' + encodeURIComponent(activeDocId));
+        const resp = JSON.parse(text) as XopcMemoryDocResponse;
+        if (this.openedDoc?.docId === activeDocId && !this.rawEditing) {
+          this.openedDoc = resp.doc;
         }
       } catch (_err) {
-        // Non-fatal
+        // Non-fatal background refresh
+      }
+    }
+  }
+
+  async refreshAll(silent: boolean = false): Promise<void> {
+    const generation = ++this.generation;
+    if (!silent) {
+      this.loading = true;
+      this.error = '';
+    }
+    try {
+      const corePromise = Promise.all([
+        gatewaySession.request('/api/memory/tree'),
+        gatewaySession.request('/api/memory/docs/profile'),
+      ]);
+      const revPromise = gatewaySession.request('/api/memory/revisions?limit=40')
+        .then((text: string): XopcMemoryRevisionsResponse => JSON.parse(text) as XopcMemoryRevisionsResponse)
+        .catch((err: Error): Error => err);
+      const settingsPromise = gatewaySession.request('/api/memory/settings')
+        .then((text: string): XopcMemorySettingsContainer => JSON.parse(text) as XopcMemorySettingsContainer)
+        .catch((err: Error): Error => err);
+
+      const coreTexts = await corePromise;
+      if (generation !== this.generation) return;
+      this.tree = JSON.parse(coreTexts[0]) as XopcMemoryTreeResponse;
+      const profileResp = JSON.parse(coreTexts[1]) as XopcMemoryDocResponse;
+      this.profileDoc = profileResp.doc;
+      this.error = '';
+
+      const revResult = await revPromise;
+      if (generation === this.generation) {
+        if (revResult instanceof Error) {
+          this.revisionsError = revResult.message;
+        } else {
+          this.revisions = Array.isArray(revResult.revisions) ? revResult.revisions : [];
+          this.revisionsLoaded = true;
+          this.revisionsError = '';
+        }
       }
 
-      try {
-        const settingsText = await gatewaySession.request('/api/user-model?view=about');
-        const parsed = JSON.parse(settingsText) as XopcMemorySettingsContainer;
-        if (generation === this.generation && parsed.settings) {
+      const settingsResult = await settingsPromise;
+      if (generation === this.generation) {
+        if (settingsResult instanceof Error) {
+          this.settingsError = settingsResult.message;
+        } else if (settingsResult.settings) {
           this.settings = {
-            memoryEnabled: parsed.settings.memoryEnabled ?? true,
-            showMemoryReferences: parsed.settings.showMemoryReferences ?? true,
-            sensitiveWritePolicy: parsed.settings.sensitiveWritePolicy ?? 'confirm',
+            memoryEnabled: settingsResult.settings.memoryEnabled ?? true,
+            showMemoryReferences: settingsResult.settings.showMemoryReferences ?? true,
+            sensitiveWritePolicy: settingsResult.settings.sensitiveWritePolicy ?? 'confirm',
           };
+          this.settingsLoaded = true;
+          this.settingsError = '';
+        } else {
+          this.settingsLoaded = true;
+          this.settingsError = '';
         }
-      } catch (_err) {
-        // Non-fatal
       }
     } catch (error) {
-      if (generation === this.generation) this.error = (error as Error).message;
+      if (generation === this.generation && !silent) this.error = (error as Error).message;
     } finally {
-      if (generation === this.generation) this.loading = false;
+      if (generation === this.generation && !silent) this.loading = false;
     }
   }
 
@@ -102,19 +159,25 @@ export class XopcUserUnderstandingViewModel {
     if (docId === 'profile') {
       this.openedDoc = undefined;
       this.openingDocId = '';
+      this.failedDocId = '';
+      this.docError = '';
       return;
     }
     const generation = this.generation;
     this.openingDocId = docId;
+    this.failedDocId = '';
+    this.docError = '';
     this.openedDoc = undefined;
-    this.error = '';
     try {
       const text = await gatewaySession.request('/api/memory/docs/' + encodeURIComponent(docId));
       const resp = JSON.parse(text) as XopcMemoryDocResponse;
       if (generation !== this.generation || this.openingDocId !== docId) return;
       this.openedDoc = resp.doc;
     } catch (error) {
-      if (generation === this.generation) this.error = (error as Error).message;
+      if (generation === this.generation && this.openingDocId === docId) {
+        this.failedDocId = docId;
+        this.docError = (error as Error).message;
+      }
     } finally {
       if (generation === this.generation && this.openingDocId === docId) this.openingDocId = '';
     }
@@ -123,6 +186,9 @@ export class XopcUserUnderstandingViewModel {
   closeDoc(): void {
     this.openedDoc = undefined;
     this.openingDocId = '';
+    this.failedDocId = '';
+    this.docError = '';
+    this.rawEditing = false;
   }
 
   search(query: string): void {
@@ -132,11 +198,13 @@ export class XopcUserUnderstandingViewModel {
     const trimmed = query.trim();
     if (!trimmed) {
       this.searchHits = [];
+      this.searchError = '';
       this.searching = false;
       return;
     }
     const rev = this.searchRevision;
     this.searching = true;
+    this.searchError = '';
     this.searchTimer = setTimeout((): void => {
       void this.runSearch(trimmed, rev);
     }, 260);
@@ -148,8 +216,12 @@ export class XopcUserUnderstandingViewModel {
       const resp = JSON.parse(text) as XopcMemorySearchResponse;
       if (rev !== this.searchRevision) return;
       this.searchHits = Array.isArray(resp.hits) ? resp.hits : [];
-    } catch (_err) {
-      if (rev === this.searchRevision) this.searchHits = [];
+      this.searchError = '';
+    } catch (error) {
+      if (rev === this.searchRevision) {
+        this.searchHits = [];
+        this.searchError = (error as Error).message;
+      }
     } finally {
       if (rev === this.searchRevision) this.searching = false;
     }
@@ -161,11 +233,12 @@ export class XopcUserUnderstandingViewModel {
     this.saving = true;
     this.error = '';
     try {
-      const respText = await gatewaySession.request('/api/memory/quick-correct', 'POST', JSON.stringify({ 'text': trimmed }));
+      const respText = await gatewaySession.request('/api/memory/quick-correct', 'POST', JSON.stringify({ 'instruction': trimmed }));
       const resp = JSON.parse(respText) as XopcMemoryQuickCorrectResponse;
       this.profileDoc = resp.doc;
       const first: XopcMemoryReceipt | undefined = resp.receipts && resp.receipts.length > 0 ? resp.receipts[0] : undefined;
-      this.noticeText = first?.summary ?? '已更新记忆';
+      this.noticeText = first?.summary ?? '';
+      this.noticeKind = 'updated';
       this.noticeRevertId = first?.revisionId ?? '';
       await this.refreshAll();
       return true;
@@ -211,7 +284,8 @@ export class XopcUserUnderstandingViewModel {
       const resp = JSON.parse(respText) as XopcMemoryPatchResponse;
       if (docId === 'profile') this.profileDoc = resp.doc;
       else if (this.openedDoc?.docId === docId) this.openedDoc = resp.doc;
-      this.noticeText = resp.receipt?.summary ?? '已更新记忆';
+      this.noticeText = resp.receipt?.summary ?? '';
+      this.noticeKind = 'updated';
       this.noticeRevertId = resp.receipt?.revisionId ?? '';
       await this.refreshAll();
       return true;
@@ -233,11 +307,12 @@ export class XopcUserUnderstandingViewModel {
         'PUT',
         JSON.stringify({ 'rawMarkdown': rawMarkdown }),
       );
-      const resp = JSON.parse(respText) as XopcMemoryPatchResponse;
+      const resp = JSON.parse(respText) as XopcMemoryRawSaveResponse;
       if (docId === 'profile') this.profileDoc = resp.doc;
       else if (this.openedDoc?.docId === docId) this.openedDoc = resp.doc;
-      this.noticeText = '已保存 Markdown 源码';
-      this.noticeRevertId = resp.receipt?.revisionId ?? '';
+      this.noticeText = '';
+      this.noticeKind = 'saved_raw';
+      this.noticeRevertId = resp.revision?.revisionId ?? '';
       await this.refreshAll();
       return true;
     } catch (error) {
@@ -255,7 +330,8 @@ export class XopcUserUnderstandingViewModel {
     try {
       await gatewaySession.request('/api/memory/docs/' + encodeURIComponent(docId), 'DELETE');
       if (this.openedDoc?.docId === docId) this.openedDoc = undefined;
-      this.noticeText = '已删除记忆本';
+      this.noticeText = '';
+      this.noticeKind = 'deleted_doc';
       this.noticeRevertId = '';
       await this.refreshAll();
       return true;
@@ -273,7 +349,8 @@ export class XopcUserUnderstandingViewModel {
     this.error = '';
     try {
       await gatewaySession.request('/api/memory/revisions/' + encodeURIComponent(revisionId) + '/revert', 'POST');
-      this.noticeText = '已还原变更';
+      this.noticeText = '';
+      this.noticeKind = 'reverted';
       this.noticeRevertId = '';
       await this.refreshAll();
       return true;
@@ -292,7 +369,8 @@ export class XopcUserUnderstandingViewModel {
     try {
       const respText = await gatewaySession.request('/api/memory/consolidate', 'POST');
       const result = JSON.parse(respText) as XopcMemoryConsolidationResult;
-      this.noticeText = result.summary || '记忆整理已完成';
+      this.noticeText = result.summary || '';
+      this.noticeKind = 'consolidated';
       this.noticeRevertId = '';
       await this.refreshAll();
     } catch (error) {
@@ -310,7 +388,7 @@ export class XopcUserUnderstandingViewModel {
     };
     this.settings = next;
     try {
-      await gatewaySession.request('/api/user-model/settings', 'PATCH', JSON.stringify(next));
+      await gatewaySession.request('/api/memory/settings', 'PATCH', JSON.stringify(next));
     } catch (error) {
       this.settings = previous;
       this.error = (error as Error).message;

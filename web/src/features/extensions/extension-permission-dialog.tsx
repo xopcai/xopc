@@ -65,7 +65,7 @@ export function ExtensionPermissionDialog({
               ))}
             </ul>
           )}
-          {localApp ? <LocalAppResourceFields extensionId={extensionId} permissions={permissions} value={scopes} onChange={setScopes} zh={language === 'zh'} /> : null}
+          {localApp ? <LocalAppResourceFields extensionId={extensionId} permissions={permissions} value={scopes} onChange={setScopes} zh={language.startsWith('zh')} /> : null}
           </div>
           {error ? <p role="alert" className="mt-2 text-xs text-danger">{error}</p> : null}
           <div className="mt-6 flex justify-end gap-2">

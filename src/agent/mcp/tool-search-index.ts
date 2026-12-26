@@ -84,7 +84,7 @@ const SYNONYM_CLUSTERS: readonly (readonly string[])[] = [
   ['dingtalk', 'ding', '钉钉'],
   ['weixin', 'wechat', '微信'],
   ['github', 'gh'],
-  ['notion', 'linear', 'jira', 'confluence', 'gitlab', 'figma', 'slack', 'stripe', 'hubspot', 'salesforce'],
+  ['gitlab', 'glab'],
 
   // Device & media
   ['location', 'gps', 'geo', 'weather', 'nearby', '定位', '位置', '天气', '附近'],
@@ -368,9 +368,19 @@ export function synthesizeDeterministicToolEnrichment(tool: SearchableToolMetada
  * Schema-hash keyed persistent enrichment cache backed by DurableState when the xopc SQLite DB is open,
  * with a clean in-memory fallback for tests or offline runners.
  */
+const MAX_ENRICHMENT_MEMORY_ENTRIES = 2_000;
+
 export class McpToolEnrichmentCache {
   private readonly memory = new Map<string, ToolEnrichmentRecord>();
   private readonly durable = new DurableState<ToolEnrichmentRecord>('mcp.tool_enrichment');
+
+  private putMemory(toolName: string, record: ToolEnrichmentRecord): void {
+    if (this.memory.size >= MAX_ENRICHMENT_MEMORY_ENTRIES && !this.memory.has(toolName)) {
+      const oldest = this.memory.keys().next().value;
+      if (oldest !== undefined) this.memory.delete(oldest);
+    }
+    this.memory.set(toolName, record);
+  }
 
   getOrSynthesize(tool: SearchableToolMetadata): ToolEnrichmentRecord {
     const schemaHash = computeToolSchemaHash(tool);
@@ -388,7 +398,7 @@ export class McpToolEnrichmentCache {
     try {
       const persisted = this.durable.get(toolName);
       if (persisted && (!expectedSchemaHash || persisted.schemaHash === expectedSchemaHash)) {
-        this.memory.set(toolName, persisted);
+        this.putMemory(toolName, persisted);
         return persisted;
       }
     } catch {
@@ -398,7 +408,7 @@ export class McpToolEnrichmentCache {
   }
 
   set(toolName: string, record: ToolEnrichmentRecord): void {
-    this.memory.set(toolName, record);
+    this.putMemory(toolName, record);
     if (!isXopcDatabaseOpen()) return;
     try {
       this.durable.set(toolName, record);
@@ -530,6 +540,22 @@ function indexTool(tool: SearchableToolMetadata, cache: McpToolEnrichmentCache):
   };
 }
 
+const indexedDocCache = new WeakMap<SearchableToolMetadata, { cache: McpToolEnrichmentCache; updatedAt: number; doc: IndexedToolDoc }>();
+
+function getOrIndexTool(tool: SearchableToolMetadata, cache: McpToolEnrichmentCache): IndexedToolDoc {
+  const existing = indexedDocCache.get(tool);
+  if (existing && existing.cache === cache) {
+    const current = cache.get(tool.name);
+    if (!current || current.updatedAt === existing.updatedAt) {
+      return existing.doc;
+    }
+  }
+  const doc = indexTool(tool, cache);
+  const record = cache.get(tool.name);
+  indexedDocCache.set(tool, { cache, updatedAt: record?.updatedAt ?? 0, doc });
+  return doc;
+}
+
 const NAME_WEIGHT = 3.5;
 const DESC_WEIGHT = 1.6;
 const ENRICHMENT_WEIGHT = 1.25;
@@ -574,7 +600,7 @@ export function rankToolsHybrid(
   }
 
   const cache = options.enrichmentCache ?? defaultMcpToolEnrichmentCache;
-  const indexed = scoped.map(tool => indexTool(tool, cache));
+  const indexed = scoped.map(tool => getOrIndexTool(tool, cache));
 
   const primaryTerms = new Set(tokenizeBilingual(trimmedQuery));
   const expandedTerms = expandQuerySynonyms(primaryTerms);

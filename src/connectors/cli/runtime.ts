@@ -43,13 +43,29 @@ export async function verifyCliConnection(config: Config, instanceId: string, co
 const queues = new Map<string, Promise<void>>();
 
 export async function executeCliAction(config: Config, instanceId: string, connection: ConnectorConnection, action: CliAction, input: JsonObject, signal?: AbortSignal, beforeExecute?: () => void) {
+  signal?.throwIfAborted();
   const contextId = String(connection.metadata.contextId);
   const previous = queues.get(contextId) ?? Promise.resolve();
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
   queues.set(contextId, pending);
-  await previous;
   try {
+    if (signal) {
+      await new Promise<void>((resolveWait, rejectWait) => {
+        if (signal.aborted) {
+          rejectWait(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const onAbort = () => rejectWait(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        previous.then(
+          () => { signal.removeEventListener('abort', onAbort); resolveWait(); },
+          () => { signal.removeEventListener('abort', onAbort); resolveWait(); },
+        );
+      });
+    } else {
+      await previous;
+    }
     signal?.throwIfAborted();
     validateActionInput(action, input);
     const { adapter, executable, identity } = await verifyCliConnection(config, instanceId, connection, signal);

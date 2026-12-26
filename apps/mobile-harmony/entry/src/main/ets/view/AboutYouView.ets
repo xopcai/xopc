@@ -89,26 +89,37 @@ export struct XopcAboutYouView {
     appSettings.rememberPageSelection('privacy-memory-v2', key);
   }
 
-  private originLabel(origin: string): string {
+  private originLabel(origin: string): ResourceStr {
     switch (origin) {
-      case 'explicit': return '明确告知';
-      case 'learned': return '对话习得';
-      case 'verified': return '验证通过';
-      case 'manual': return '手动编辑';
-      case 'migrated': return '已迁移';
+      case 'explicit': return $r('app.string.memory_origin_explicit');
+      case 'learned': return $r('app.string.memory_origin_learned');
+      case 'verified': return $r('app.string.memory_origin_verified');
+      case 'manual': return $r('app.string.memory_origin_manual');
+      case 'migrated': return $r('app.string.memory_origin_migrated');
       default: return origin;
     }
   }
 
-  private actorLabel(actor: string): string {
+  private actorLabel(actor: string): ResourceStr {
     switch (actor) {
-      case 'user': return '你的修改';
-      case 'agent_tool': return '对话中记住';
-      case 'background_learn': return '自动学习';
-      case 'dreaming': return '记忆整理';
-      case 'external_edit': return '外部编辑器';
-      case 'migration': return '迁移';
+      case 'user': return $r('app.string.memory_actor_user');
+      case 'agent_tool': return $r('app.string.memory_actor_agent_tool');
+      case 'background_learn': return $r('app.string.memory_actor_background_learn');
+      case 'dreaming': return $r('app.string.memory_actor_dreaming');
+      case 'external_edit': return $r('app.string.memory_actor_external_edit');
+      case 'migration': return $r('app.string.memory_actor_migration');
       default: return actor;
+    }
+  }
+
+  private noticeKindLabel(kind: string): ResourceStr {
+    switch (kind) {
+      case 'saved_raw': return $r('app.string.memory_notice_saved_raw');
+      case 'deleted_doc': return $r('app.string.memory_notice_deleted_doc');
+      case 'reverted': return $r('app.string.memory_notice_reverted');
+      case 'consolidated': return $r('app.string.memory_notice_consolidated');
+      case 'updated':
+      default: return $r('app.string.memory_notice_updated');
     }
   }
 
@@ -145,11 +156,12 @@ export struct XopcAboutYouView {
     const isTodo = this.entrySection.includes('待办') || this.entrySection.includes('承诺');
     const ok = this.entryKey
       ? await this.model.patchDoc(this.entryDocId, {
-        action: 'update',
+        action: 'replace',
         entryKey: this.entryKey,
         content: content,
         pinned: this.entryPinned,
         isHardRule: this.entryHardRule,
+        recordHistory: this.entryDocId !== 'profile' && this.model.openedDoc?.frontmatter.kind === 'project',
       })
       : await this.model.patchDoc(this.entryDocId, {
         action: 'add',
@@ -165,20 +177,20 @@ export struct XopcAboutYouView {
   private async confirmDeleteEntry(): Promise<void> {
     if (!this.entryKey) return;
     const confirmed = await xopcConfirmDialog(this.getUIContext(), {
-      title: '删除这条记忆？',
-      message: '删除后可在「动态」中一键还原。',
+      title: $r('app.string.memory_delete_entry_title'),
+      message: $r('app.string.memory_delete_entry_message'),
       confirmLabel: $r('app.string.delete'),
       destructive: true,
     });
     if (!confirmed) return;
-    const ok = await this.model.patchDoc(this.entryDocId, { action: 'delete', entryKey: this.entryKey });
+    const ok = await this.model.patchDoc(this.entryDocId, { action: 'remove', entryKey: this.entryKey });
     if (ok) this.entrySheetOpen = false;
   }
 
   private async confirmDeleteDoc(doc: XopcMemoryParsedDoc): Promise<void> {
     const confirmed = await xopcConfirmDialog(this.getUIContext(), {
-      title: '删除记忆本「' + doc.frontmatter.title + '」？',
-      message: '文件将被移入回收归档，可在动态中查看记录。',
+      title: $r('app.string.memory_delete_doc_title', doc.frontmatter.title),
+      message: $r('app.string.memory_delete_doc_message'),
       confirmLabel: $r('app.string.delete'),
       destructive: true,
     });
@@ -198,17 +210,22 @@ export struct XopcAboutYouView {
     if (created) {
       this.createDocSheetOpen = false;
       this.showRawMarkdown = false;
+      this.model.rawEditing = false;
     }
   }
 
   @Builder
   private mainHeader() {
     XopcPageHeader({
-      heading: this.section === 0 ? '关于你' : this.section === 1 ? '记忆动态' : '隐私与设置',
+      heading: this.section === 0
+        ? $r('app.string.memory_heading_about')
+        : this.section === 1
+          ? $r('app.string.memory_heading_timeline')
+          : $r('app.string.memory_heading_settings'),
       titleOptions: [
-        { key: 'about', label: '关于你', id: 'about-you-tab-about' },
-        { key: 'timeline', label: '动态', id: 'about-you-tab-timeline' },
-        { key: 'settings', label: '设置', id: 'about-you-tab-settings' }
+        { key: 'about', label: $r('app.string.memory_tab_about'), id: 'about-you-tab-about' },
+        { key: 'timeline', label: $r('app.string.memory_tab_timeline'), id: 'about-you-tab-timeline' },
+        { key: 'settings', label: $r('app.string.memory_tab_settings'), id: 'about-you-tab-settings' }
       ],
       selectedTitle: this.sections[this.section],
       titleMenuId: 'about-you-menu',
@@ -223,15 +240,16 @@ export struct XopcAboutYouView {
 
   @Builder
   private noticeBanner() {
-    if (this.model.noticeText) {
+    if (this.model.noticeText || this.model.noticeKind) {
       Row({ space: 10 }) {
-        Text(this.model.noticeText).fontSize(13).fontColor(this.colors.foreground).layoutWeight(1)
+        Text(this.model.noticeText || this.noticeKindLabel(this.model.noticeKind))
+          .fontSize(13).fontColor(this.colors.foreground).layoutWeight(1)
         if (this.model.noticeRevertId) {
-          Button('撤销').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+          Button($r('app.string.memory_undo')).height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
             .borderRadius(this.colors.corner(16))
             .onClick((): void => { void this.model.revertRevision(this.model.noticeRevertId); })
         }
-        Button('关闭').height(32).fontSize(12).fontColor(this.colors.secondary).backgroundColor(Color.Transparent)
+        Button($r('app.string.close')).height(32).fontSize(12).fontColor(this.colors.secondary).backgroundColor(Color.Transparent)
           .onClick((): void => { this.model.clearNotice(); })
       }.width('100%').padding({ left: 14, right: 10, top: 8, bottom: 8 })
         .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
@@ -244,11 +262,16 @@ export struct XopcAboutYouView {
       Column({ space: 10 }) {
         if (this.model.searching) {
           XopcListSkeleton()
+        } else if (this.model.searchError) {
+          Column({ space: 10 }) {
+            Text(userErrorMessage(this.model.searchError, 'collection')).fontSize(14).fontColor(this.colors.secondary).width('100%')
+            Button($r('app.string.refresh')).height(36).onClick((): void => { this.model.search(this.model.query); })
+          }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         } else if (!this.model.query.trim()) {
-          Text('输入关键词，跨所有记忆本全文搜索。').fontSize(14).fontColor(this.colors.secondary)
+          Text($r('app.string.memory_search_hint')).fontSize(14).fontColor(this.colors.secondary)
             .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         } else if (!this.model.searchHits.length) {
-          Text('没有找到相关记忆').fontSize(14).fontColor(this.colors.secondary)
+          Text($r('app.string.memory_search_empty')).fontSize(14).fontColor(this.colors.secondary)
             .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         } else {
           ForEach(this.model.searchHits, (hit: XopcMemorySearchHit) => {
@@ -279,11 +302,12 @@ export struct XopcAboutYouView {
   @Builder
   private entryRow(docId: string, entry: XopcMemoryParsedEntry) {
     Row({ space: 10 }) {
-      if (entry.checked !== undefined) {
+      if (entry.checked === true || entry.checked === false) {
         Checkbox()
           .select(entry.checked)
           .onChange((checked: boolean): void => {
-            void this.model.patchDoc(docId, { action: 'toggle', entryKey: entry.entryKey, checked: checked });
+            if (checked === entry.checked) return;
+            void this.model.patchDoc(docId, { action: 'toggle_check', entryKey: entry.entryKey, checked: checked });
           })
       }
       Column({ space: 4 }) {
@@ -295,10 +319,10 @@ export struct XopcAboutYouView {
           .width('100%')
         Row({ space: 8 }) {
           if (entry.pinned) {
-            Text('置顶').fontSize(11).fontColor(this.colors.accent)
+            Text($r('app.string.memory_pinned')).fontSize(11).fontColor(this.colors.accent)
           }
           if (entry.isHardRule) {
-            Text('铁律').fontSize(11).fontColor(this.colors.danger)
+            Text($r('app.string.memory_hard_rule')).fontSize(11).fontColor(this.colors.danger)
           }
           Text(this.originLabel(entry.origin)).fontSize(11).fontColor(this.colors.secondary)
           if (entry.entryDate) {
@@ -315,11 +339,13 @@ export struct XopcAboutYouView {
     Column({ space: 6 }) {
       Row() {
         Text(sec.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
-        Button('+ 添加').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-          .onClick((): void => { this.openAddEntry(docId, sec.title); })
+        if (sec.title !== '历史变更') {
+          Button($r('app.string.memory_add_entry')).height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+            .onClick((): void => { this.openAddEntry(docId, sec.title); })
+        }
       }.width('100%')
       if (sec.entries.length === 0) {
-        Text('暂无记录，点击右上角添加。').fontSize(13).fontColor(this.colors.secondary).width('100%').padding({ top: 4, bottom: 4 })
+        Text($r('app.string.memory_section_empty')).fontSize(13).fontColor(this.colors.secondary).width('100%').padding({ top: 4, bottom: 4 })
       } else {
         ForEach(sec.entries, (entry: XopcMemoryParsedEntry) => {
           this.entryRow(docId, entry)
@@ -340,13 +366,14 @@ export struct XopcAboutYouView {
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Text(meta.entryCount.toString() + ' 条').fontSize(12).fontColor(this.colors.secondary)
+        Text($r('app.string.memory_entry_count', meta.entryCount)).fontSize(12).fontColor(this.colors.secondary)
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
       }.width('100%').padding(14)
     }.width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
       .backgroundColor(this.colors.panel)
       .onClick((): void => {
         this.showRawMarkdown = false;
+        this.model.rawEditing = false;
         void this.model.openDoc(meta.docId);
       })
   }
@@ -356,20 +383,35 @@ export struct XopcAboutYouView {
     Scroll() {
       Column({ space: 12 }) {
         this.noticeBanner()
+        if (this.model.error && this.model.profileDoc) {
+          Row({ space: 8 }) {
+            Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
+            Button($r('app.string.refresh')).height(34).fontSize(12).onClick((): void => { void this.model.refreshAll(); })
+          }.width('100%').padding(12).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
+        }
         if (this.model.loading && !this.model.profileDoc) {
           XopcListSkeleton()
-        } else {
-          // "AI 眼中的你" natural portrait + one-line correction
+        } else if (this.model.error && !this.model.profileDoc) {
           Column({ space: 10 }) {
-            Text('AI 眼中的你').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.accent).width('100%')
-            Text(this.model.profileDoc?.narrativeSummary || '我还在逐步了解你。你可以在下方用一句话告诉我你的偏好、工作重点或约束。')
+            Text(userErrorMessage(this.model.error, 'collection')).fontSize(14).fontColor(this.colors.secondary)
+            Button($r('app.string.refresh')).height(40)
+              .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+              .borderRadius(this.colors.corner(20))
+              .onClick((): void => { void this.model.refreshAll(); })
+          }.width('100%').padding(20).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            .alignItems(HorizontalAlign.Center)
+        } else {
+          // Natural portrait + one-line correction
+          Column({ space: 10 }) {
+            Text($r('app.string.memory_portrait_title')).fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.colors.accent).width('100%')
+            Text(this.model.profileDoc?.narrativeSummary || $r('app.string.memory_portrait_empty'))
               .fontSize(15).lineHeight(23).fontColor(this.colors.foreground).width('100%')
             Row({ space: 8 }) {
-              TextInput({ text: this.quickInput, placeholder: '一句话告诉 AI 记住或纠正，如“回答先给结论”' })
+              TextInput({ text: this.quickInput, placeholder: $r('app.string.memory_quick_placeholder') })
                 .layoutWeight(1).height(44).backgroundColor(this.colors.input)
                 .borderRadius(this.colors.corner(14)).fontColor(this.colors.foreground)
                 .onChange((val: string): void => { this.quickInput = val; })
-              Button(this.model.saving ? '更新中' : '更新').height(44)
+              Button(this.model.saving ? $r('app.string.memory_updating') : $r('app.string.memory_update')).height(44)
                 .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
                 .borderRadius(this.colors.corner(14))
                 .enabled(!this.model.saving && !!this.quickInput.trim())
@@ -385,14 +427,15 @@ export struct XopcAboutYouView {
 
           // Core profile sections (with Markdown toggle)
           Row() {
-            Text('核心记忆').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
-            Button(this.showRawMarkdown ? '卡片视图' : 'Markdown 源码').height(34).fontSize(12)
+            Text($r('app.string.memory_core_title')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
+            Button(this.showRawMarkdown ? $r('app.string.memory_view_cards') : $r('app.string.memory_view_markdown')).height(34).fontSize(12)
               .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(16))
               .onClick((): void => {
                 if (!this.showRawMarkdown && this.model.profileDoc) {
                   this.rawDraft = this.model.profileDoc.rawMarkdown;
                 }
                 this.showRawMarkdown = !this.showRawMarkdown;
+                this.model.rawEditing = this.showRawMarkdown;
               })
           }.width('100%').padding({ top: 4 })
 
@@ -402,46 +445,52 @@ export struct XopcAboutYouView {
                 .height(260).width('100%').padding(12).borderRadius(this.colors.corner(14))
                 .backgroundColor(this.colors.input)
                 .onChange((val: string): void => { this.rawDraft = val; })
-              Button('保存源码').width('100%').height(44).borderRadius(this.colors.corner(22))
+              Button($r('app.string.memory_save_raw')).width('100%').height(44).borderRadius(this.colors.corner(22))
                 .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
                 .enabled(!this.model.saving)
                 .onClick((): void => { void this.model.saveRaw('profile', this.rawDraft); })
             }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
           } else if (this.model.profileDoc) {
-            ForEach(this.model.profileDoc.sections, (sec: XopcMemoryParsedSection) => {
-              this.sectionCard('profile', sec)
-            }, (sec: XopcMemoryParsedSection): string => sec.title)
+            ForEach(
+              this.model.profileDoc.sections.filter(
+                (sec: XopcMemoryParsedSection): boolean => sec.title !== 'AI 眼中的你' && sec.title.toLowerCase() !== 'about you',
+              ),
+              (sec: XopcMemoryParsedSection) => {
+                this.sectionCard('profile', sec)
+              },
+              (sec: XopcMemoryParsedSection): string => sec.title,
+            )
           }
 
           // My notebooks (1-tap drill-down)
           Row() {
-            Text('我的记忆本').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
-            Button('+ 项目').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+            Text($r('app.string.memory_notebooks_title')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).layoutWeight(1)
+            Button($r('app.string.memory_add_project')).height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
               .onClick((): void => { this.openCreateDoc('project'); })
-            Button('+ 主题').height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+            Button($r('app.string.memory_add_topic')).height(32).fontSize(12).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
               .onClick((): void => { this.openCreateDoc('topic'); })
           }.width('100%').padding({ top: 8 })
 
           if (this.model.tree && this.model.tree.projects.length > 0) {
-            XopcSectionLabel({ heading: '项目记忆' })
+            XopcSectionLabel({ heading: $r('app.string.memory_group_projects') })
             ForEach(this.model.tree.projects, (doc: XopcMemoryDocMeta) => {
               this.notebookRow(doc)
             }, (doc: XopcMemoryDocMeta): string => doc.docId)
           }
           if (this.model.tree && this.model.tree.topics.length > 0) {
-            XopcSectionLabel({ heading: '主题笔记' })
+            XopcSectionLabel({ heading: $r('app.string.memory_group_topics') })
             ForEach(this.model.tree.topics, (doc: XopcMemoryDocMeta) => {
               this.notebookRow(doc)
             }, (doc: XopcMemoryDocMeta): string => doc.docId)
           }
           if (this.model.tree && this.model.tree.agents.length > 0) {
-            XopcSectionLabel({ heading: '助手专属记忆' })
+            XopcSectionLabel({ heading: $r('app.string.memory_group_agents') })
             ForEach(this.model.tree.agents, (doc: XopcMemoryDocMeta) => {
               this.notebookRow(doc)
             }, (doc: XopcMemoryDocMeta): string => doc.docId)
           }
           if (this.model.tree && this.model.tree.journals.length > 0) {
-            XopcSectionLabel({ heading: '近期日志' })
+            XopcSectionLabel({ heading: $r('app.string.memory_group_journals') })
             ForEach(this.model.tree.journals, (doc: XopcMemoryDocMeta) => {
               this.notebookRow(doc)
             }, (doc: XopcMemoryDocMeta): string => doc.docId)
@@ -457,10 +506,23 @@ export struct XopcAboutYouView {
     Scroll() {
       Column({ space: 10 }) {
         this.noticeBanner()
-        if (this.model.loading && !this.model.revisions.length) {
+        if (this.model.tree?.lastDreamingSummary) {
+          Column({ space: 4 }) {
+            Text($r('app.string.memory_last_dreaming')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+            Text(this.model.tree.lastDreamingSummary).fontSize(13).lineHeight(19).fontColor(this.colors.secondary)
+          }.width('100%').padding(14).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
+            .alignItems(HorizontalAlign.Start)
+        }
+        if (this.model.loading && !this.model.revisionsLoaded) {
           XopcListSkeleton()
+        } else if ((this.model.error || this.model.revisionsError) && !this.model.revisions.length) {
+          Column({ space: 10 }) {
+            Text(userErrorMessage(this.model.revisionsError || this.model.error, 'collection')).fontSize(14).fontColor(this.colors.secondary)
+            Button($r('app.string.refresh')).height(38).onClick((): void => { void this.model.refreshAll(); })
+          }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            .alignItems(HorizontalAlign.Center)
         } else if (!this.model.revisions.length) {
-          Text('还没有记忆变更记录。当你对话、手动编辑或运行记忆整理后，变更会出现在这里。')
+          Text($r('app.string.memory_timeline_empty'))
             .fontSize(14).lineHeight(22).fontColor(this.colors.secondary)
             .width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         } else {
@@ -470,13 +532,13 @@ export struct XopcAboutYouView {
                 Text(this.actorLabel(rev.actor)).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
                 Text(rev.docTitle).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (!rev.revertedAt) {
-                  Button('还原').height(30).fontSize(12).fontColor(this.colors.accent)
+                if (!rev.revertedAt && rev.action !== 'revert') {
+                  Button($r('app.string.memory_revert')).height(30).fontSize(12).fontColor(this.colors.accent)
                     .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(14))
                     .enabled(!this.model.saving)
                     .onClick((): void => { void this.model.revertRevision(rev.revisionId); })
-                } else {
-                  Text('已还原').fontSize(11).fontColor(this.colors.tertiary)
+                } else if (rev.revertedAt) {
+                  Text($r('app.string.memory_reverted')).fontSize(11).fontColor(this.colors.tertiary)
                 }
               }.width('100%')
               Text(rev.summary).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
@@ -506,63 +568,76 @@ export struct XopcAboutYouView {
     Scroll() {
       Column({ space: 12 }) {
         this.noticeBanner()
-        Column({ space: 14 }) {
-          Row({ space: 12 }) {
-            Column({ space: 2 }) {
-              Text('启用记忆').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-              Text('允许 AI 记住你的长期偏好与项目上下文').fontSize(12).fontColor(this.colors.secondary)
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Toggle({ type: ToggleType.Switch, isOn: this.model.settings.memoryEnabled })
-              .onChange((isOn: boolean): void => {
-                void this.model.updateSettings({
-                  memoryEnabled: isOn,
-                  showMemoryReferences: this.model.settings.showMemoryReferences,
-                  sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
-                });
-              })
-          }.width('100%')
+        if (this.model.loading && !this.model.settingsLoaded) {
+          XopcListSkeleton()
+        } else if ((this.model.error || this.model.settingsError) && !this.model.settingsLoaded) {
+          Column({ space: 10 }) {
+            Text(userErrorMessage(this.model.settingsError || this.model.error, 'collection')).fontSize(14).fontColor(this.colors.secondary)
+            Button($r('app.string.refresh')).height(38).onClick((): void => { void this.model.refreshAll(); })
+          }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            .alignItems(HorizontalAlign.Center)
+        } else {
+          Column({ space: 14 }) {
+            Row({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text($r('app.string.memory_setting_enabled')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.memory_setting_enabled_desc')).fontSize(12).fontColor(this.colors.secondary)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.model.settings.memoryEnabled })
+                .onChange((isOn: boolean): void => {
+                  if (isOn === this.model.settings.memoryEnabled) return;
+                  void this.model.updateSettings({
+                    memoryEnabled: isOn,
+                    showMemoryReferences: this.model.settings.showMemoryReferences,
+                    sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
+                  });
+                })
+            }.width('100%')
 
-          Row({ space: 12 }) {
-            Column({ space: 2 }) {
-              Text('显示记忆引用').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-              Text('在对话回复下方展示参考过的记忆条目').fontSize(12).fontColor(this.colors.secondary)
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Toggle({ type: ToggleType.Switch, isOn: this.model.settings.showMemoryReferences })
-              .onChange((isOn: boolean): void => {
-                void this.model.updateSettings({
-                  memoryEnabled: this.model.settings.memoryEnabled,
-                  showMemoryReferences: isOn,
-                  sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
-                });
-              })
-          }.width('100%')
+            Row({ space: 12 }) {
+              Column({ space: 2 }) {
+                Text($r('app.string.memory_setting_refs')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.memory_setting_refs_desc')).fontSize(12).fontColor(this.colors.secondary)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.model.settings.showMemoryReferences })
+                .onChange((isOn: boolean): void => {
+                  if (isOn === this.model.settings.showMemoryReferences) return;
+                  void this.model.updateSettings({
+                    memoryEnabled: this.model.settings.memoryEnabled,
+                    showMemoryReferences: isOn,
+                    sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
+                  });
+                })
+            }.width('100%')
 
-          Column({ space: 8 }) {
-            Text('敏感信息写入策略').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
-            XopcSegmentedTabs({
-              options: [
-                { key: 'confirm', label: '先问我' },
-                { key: 'allow', label: '允许' },
-                { key: 'deny', label: '禁止' }
-              ],
-              selectedKey: this.model.settings.sensitiveWritePolicy,
-              onSelect: (key: string): void => {
-                void this.model.updateSettings({
-                  memoryEnabled: this.model.settings.memoryEnabled,
-                  showMemoryReferences: this.model.settings.showMemoryReferences,
-                  sensitiveWritePolicy: key,
-                });
-              }
-            })
-          }.width('100%')
-        }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            Column({ space: 8 }) {
+              Text($r('app.string.memory_setting_sensitive')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
+              XopcSegmentedTabs({
+                options: [
+                  { key: 'confirm', label: $r('app.string.memory_policy_confirm') },
+                  { key: 'allow', label: $r('app.string.memory_policy_allow') },
+                  { key: 'deny', label: $r('app.string.memory_policy_deny') }
+                ],
+                selectedKey: this.model.settings.sensitiveWritePolicy,
+                onSelect: (key: string): void => {
+                  if (key === this.model.settings.sensitiveWritePolicy) return;
+                  void this.model.updateSettings({
+                    memoryEnabled: this.model.settings.memoryEnabled,
+                    showMemoryReferences: this.model.settings.showMemoryReferences,
+                    sensitiveWritePolicy: key,
+                  });
+                }
+              })
+            }.width('100%')
+          }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        }
 
         // Dreaming consolidation
         Column({ space: 10 }) {
-          Text('记忆整理（Dreaming）').fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
-          Text(this.model.tree?.lastDreamingSummary || '自动去重、归档陈旧条目并刷新核心画像。')
+          Text($r('app.string.memory_dreaming_title')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
+          Text(this.model.tree?.lastDreamingSummary || $r('app.string.memory_dreaming_desc'))
             .fontSize(13).lineHeight(20).fontColor(this.colors.secondary).width('100%')
-          Button(this.model.consolidating ? '整理中…' : '立即整理').width('100%').height(44)
+          Button(this.model.consolidating ? $r('app.string.memory_consolidating') : $r('app.string.memory_consolidate_now')).width('100%').height(44)
             .borderRadius(this.colors.corner(22))
             .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
             .enabled(!this.model.consolidating)
@@ -571,9 +646,9 @@ export struct XopcAboutYouView {
 
         if (this.model.tree) {
           Column({ space: 4 }) {
-            Text('本地 Markdown 存储').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+            Text($r('app.string.memory_storage_title')).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
             Text(this.model.tree.memoryDir).fontSize(12).fontColor(this.colors.tertiary)
-            Text('共 ' + this.model.tree.totalEntries.toString() + ' 条记忆 · 近期变更 ' + this.model.tree.recentRevisionCount.toString() + ' 次')
+            Text($r('app.string.memory_storage_summary', this.model.tree.totalEntries, this.model.tree.recentRevisionCount))
               .fontSize(12).fontColor(this.colors.secondary)
           }.width('100%').padding(16).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
             .alignItems(HorizontalAlign.Start)
@@ -589,13 +664,18 @@ export struct XopcAboutYouView {
       Scroll() {
         Column({ space: 12 }) {
           this.noticeBanner()
+          if (this.model.error) {
+            Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.danger)
+              .width('100%').padding(12).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
+          }
           Row({ space: 8 }) {
             Text(doc.frontmatter.summary || doc.relPath).fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
-            Button(this.showRawMarkdown ? '卡片视图' : 'Markdown').height(32).fontSize(12)
+            Button(this.showRawMarkdown ? $r('app.string.memory_view_cards') : $r('app.string.memory_view_markdown')).height(32).fontSize(12)
               .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(16))
               .onClick((): void => {
                 if (!this.showRawMarkdown) this.rawDraft = doc.rawMarkdown;
                 this.showRawMarkdown = !this.showRawMarkdown;
+                this.model.rawEditing = this.showRawMarkdown;
               })
           }.width('100%')
 
@@ -605,7 +685,7 @@ export struct XopcAboutYouView {
                 .height(300).width('100%').padding(12).borderRadius(this.colors.corner(14))
                 .backgroundColor(this.colors.input)
                 .onChange((val: string): void => { this.rawDraft = val; })
-              Button('保存源码').width('100%').height(44).borderRadius(this.colors.corner(22))
+              Button($r('app.string.memory_save_raw')).width('100%').height(44).borderRadius(this.colors.corner(22))
                 .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
                 .enabled(!this.model.saving)
                 .onClick((): void => { void this.model.saveRaw(doc.docId, this.rawDraft); })
@@ -616,7 +696,7 @@ export struct XopcAboutYouView {
             }, (sec: XopcMemoryParsedSection): string => sec.title)
           }
 
-          Button('删除此记忆本').width('100%').height(46).borderRadius(this.colors.corner(22))
+          Button($r('app.string.memory_delete_notebook')).width('100%').height(46).borderRadius(this.colors.corner(22))
             .backgroundColor(this.colors.dangerSoft).fontColor(this.colors.danger)
             .enabled(!this.model.saving)
             .onClick((): void => { void this.confirmDeleteDoc(doc); })
@@ -637,20 +717,23 @@ export struct XopcAboutYouView {
   private entryEditorSheet() {
     Column({ space: 14 }) {
       XopcSheetHeader({
-        heading: this.entryKey ? '编辑记忆' : '添加到「' + this.entrySection + '」',
+        heading: this.entryKey ? $r('app.string.memory_edit_entry') : $r('app.string.memory_add_to_section', this.entrySection),
         onClose: (): void => { this.entrySheetOpen = false; }
       })
-      TextArea({ text: this.entryText, placeholder: '输入记忆内容…' })
+      if (this.model.error) {
+        Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.danger).width('100%')
+      }
+      TextArea({ text: this.entryText, placeholder: $r('app.string.memory_entry_placeholder') })
         .height(140).width('100%').padding(12).borderRadius(this.colors.corner(14))
         .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
         .onChange((val: string): void => { this.entryText = val; })
       Row({ space: 12 }) {
-        Text('置顶（长期记住）').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
+        Text($r('app.string.memory_toggle_pinned')).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.entryPinned })
           .onChange((val: boolean): void => { this.entryPinned = val; })
       }.width('100%')
       Row({ space: 12 }) {
-        Text('标记为硬规则').fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
+        Text($r('app.string.memory_toggle_hard_rule')).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.entryHardRule })
           .onChange((val: boolean): void => { this.entryHardRule = val; })
       }.width('100%')
@@ -674,17 +757,20 @@ export struct XopcAboutYouView {
   private createDocSheet() {
     Column({ space: 14 }) {
       XopcSheetHeader({
-        heading: this.createDocKind === 'project' ? '新建项目记忆' : '新建主题笔记',
+        heading: this.createDocKind === 'project' ? $r('app.string.memory_new_project') : $r('app.string.memory_new_topic'),
         onClose: (): void => { this.createDocSheetOpen = false; }
       })
-      TextInput({ text: this.createDocTitle, placeholder: this.createDocKind === 'project' ? '项目名称' : '主题名称' })
+      if (this.model.error) {
+        Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.danger).width('100%')
+      }
+      TextInput({ text: this.createDocTitle, placeholder: this.createDocKind === 'project' ? $r('app.string.memory_project_name') : $r('app.string.memory_topic_name') })
         .height(48).width('100%').backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
         .onChange((val: string): void => { this.createDocTitle = val; })
-      TextInput({ text: this.createDocSummary, placeholder: '一句话摘要（可选）' })
+      TextInput({ text: this.createDocSummary, placeholder: $r('app.string.memory_summary_optional') })
         .height(48).width('100%').backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
         .onChange((val: string): void => { this.createDocSummary = val; })
       Blank().layoutWeight(1)
-      Button('创建').width('100%').height(46).borderRadius(this.colors.corner(22))
+      Button($r('app.string.memory_create')).width('100%').height(46).borderRadius(this.colors.corner(22))
         .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
         .enabled(!this.model.saving && !!this.createDocTitle.trim())
         .onClick((): void => { void this.submitCreateDoc(); })
@@ -694,12 +780,6 @@ export struct XopcAboutYouView {
   @Builder
   private sectionPage(section: string) {
     Column() {
-      if (this.model.error) {
-        Row({ space: 8 }) {
-          Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.secondary).layoutWeight(1)
-          Button($r('app.string.refresh')).height(40).onClick((): void => { void this.model.refreshAll(); })
-        }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 4 })
-      }
       if (section === 'timeline') {
         this.timelinePage()
       } else if (section === 'settings') {
@@ -711,12 +791,37 @@ export struct XopcAboutYouView {
       .accessibilityLevel(section === this.sections[this.section] ? 'auto' : 'no-hide-descendants')
   }
 
+  @Builder
+  private docErrorView() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column({ space: 12 }) {
+        Text(userErrorMessage(this.model.docError, 'collection')).fontSize(14).fontColor(this.colors.secondary)
+        Button($r('app.string.refresh')).height(40)
+          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+          .borderRadius(this.colors.corner(20))
+          .onClick((): void => {
+            if (this.model.failedDocId) void this.model.openDoc(this.model.failedDocId);
+          })
+      }.width('100%').padding({ left: 20, right: 20, top: XOPC_PAGE_HEADER_HEIGHT_VP + 36 })
+        .alignItems(HorizontalAlign.Center)
+
+      XopcPageHeader({
+        heading: $r('app.string.memory_heading_notebook'),
+        showStaticTitle: true,
+        backVisible: true,
+        onBack: (): void => { this.showRawMarkdown = false; this.model.closeDoc(); }
+      })
+    }.width('100%').height('100%')
+  }
+
   build() {
     NavDestination() {
       if (this.model.openedDoc) {
         this.docDetail(this.model.openedDoc)
       } else if (this.model.openingDocId) {
         XopcBrandLoading()
+      } else if (this.model.failedDocId) {
+        this.docErrorView()
       } else {
         Stack({ alignContent: Alignment.Top }) {
           Swiper(this.pager) {
@@ -738,7 +843,7 @@ export struct XopcAboutYouView {
             if (this.searchOpen) {
               XopcPageSearchField({
                 text: this.model.query,
-                placeholder: '搜索所有记忆本…',
+                placeholder: $r('app.string.memory_search_placeholder'),
                 searchId: 'about-you-search',
                 onChange: (query: string): void => { this.model.search(query); },
                 onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); }
@@ -749,7 +854,7 @@ export struct XopcAboutYouView {
       }
     }.hideTitleBar(true).backgroundColor(this.colors.surface)
       .onBackPressed((): boolean => {
-        if (this.model.openedDoc || this.model.openingDocId) {
+        if (this.model.openedDoc || this.model.openingDocId || this.model.failedDocId) {
           this.showRawMarkdown = false;
           this.model.closeDoc();
           return true;

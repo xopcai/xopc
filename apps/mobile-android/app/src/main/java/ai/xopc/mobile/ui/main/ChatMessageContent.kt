@@ -332,8 +332,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
       verticalArrangement = Arrangement.spacedBy(if (hasUserImages) 0.dp else 8.dp)) {
       if (hasUserImages) {
+        val isSinglePhoto = userImageMedia.size == 1
         if (message.replyTo != null) {
-          Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
+          Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
             MessageQuoteCard(
               messageId = message.id,
               replyTo = message.replyTo,
@@ -344,19 +345,21 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         }
         val mediaTopCorner = when {
           userImageOnly -> 18
-          message.replyTo != null -> 10
-          else -> 15
+          message.replyTo != null -> 0
+          else -> 18
         }
         val mediaBottomCorner = when {
           userImageOnly -> 18
-          hasUserBodyBelowImages -> 10
-          else -> 15
+          hasUserBodyBelowImages -> 0
+          else -> 18
         }
-        val mediaPadding = if (userImageOnly) Modifier else Modifier.padding(
-          start = CHAT_USER_MEDIA_INSET_DP.dp,
-          end = CHAT_USER_MEDIA_INSET_DP.dp,
-          top = if (message.replyTo != null) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
-          bottom = if (hasUserBodyBelowImages) 0.dp else CHAT_USER_MEDIA_INSET_DP.dp,
+        val verticalPad = if (userImageOnly || isSinglePhoto) 0f else CHAT_USER_MULTI_PHOTO_VERTICAL_PADDING_DP
+        val horizontalPad = if (userImageOnly || isSinglePhoto) 0f else CHAT_USER_MEDIA_INSET_DP
+        val mediaPadding = if (horizontalPad == 0f && verticalPad == 0f) Modifier else Modifier.padding(
+          start = horizontalPad.dp,
+          end = horizontalPad.dp,
+          top = if (message.replyTo != null) 0.dp else verticalPad.dp,
+          bottom = if (hasUserBodyBelowImages) 0.dp else verticalPad.dp,
         )
         MessagePhotoGallery(
           images = userImageMedia,
@@ -370,9 +373,17 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
           onOpenPreview(item, messageImages)
         }
         if (hasUserBodyBelowImages) {
+          if (isSinglePhoto) {
+            Box(
+              Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            )
+          }
           Column(
             modifier = Modifier.fillMaxWidth()
-              .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp, bottom = 11.dp),
+              .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp, bottom = 11.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (message.text.isNotBlank()) {
@@ -844,6 +855,7 @@ private fun MessagePhotoSingle(
           contentDescription = item.name,
           modifier = Modifier.fillMaxSize().testTag("message-image-thumbnail-${item.id}"),
           contentScale = ContentScale.Crop,
+          alignment = if (prefersTopCropForChatPhoto(ratio)) Alignment.TopCenter else Alignment.Center,
         )
       } else if (result == null) {
         BrandLoadingIndicator(modifier = Modifier.size(24.dp))

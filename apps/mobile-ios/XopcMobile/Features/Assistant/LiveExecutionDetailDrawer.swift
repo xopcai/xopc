@@ -11,10 +11,9 @@ struct LiveExecutionDetailDrawer: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12), style: .continuous))
-        .padding(.leading, 36)
         .accessibilityIdentifier("assistant-live-details")
     }
 

@@ -157,6 +157,37 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/knowledge-memory' || path.startsWith('/api/knowledge-memory/')) {
     return methodScope(method, 'workspace.read', 'workspace.write');
   }
+  if (method === 'GET' && (
+    path === '/api/memory/tree'
+    || path === '/api/memory/search'
+    || path === '/api/memory/revisions'
+    || path === '/api/memory/settings'
+    || path === '/api/memory/export'
+    || /^\/api\/memory\/docs\/[^/]+$/.test(path)
+  )) {
+    return 'workspace.read';
+  }
+  if (
+    (method === 'POST' && (
+      path === '/api/memory/docs'
+      || /^\/api\/memory\/docs\/[^/]+\/patch$/.test(path)
+      || path === '/api/memory/quick-correct'
+      || /^\/api\/memory\/revisions\/[^/]+\/revert$/.test(path)
+      || path === '/api/memory/consolidate'
+      || path === '/api/memory/feedback'
+    ))
+    || (method === 'PUT' && /^\/api\/memory\/docs\/[^/]+\/raw$/.test(path))
+    || (method === 'DELETE' && /^\/api\/memory\/docs\/[^/]+$/.test(path))
+    || (method === 'PATCH' && path === '/api/memory/settings')
+  ) {
+    return 'workspace.write';
+  }
+  if (method === 'GET' && /^\/api\/turns\/[^/]+\/execution-context$/.test(path)) {
+    return 'sessions.read';
+  }
+  if (method === 'POST' && /^\/api\/turns\/[^/]+\/execution-context\/feedback$/.test(path)) {
+    return 'sessions.write';
+  }
   if (/^\/api\/ui-surfaces\/[^/]+$/.test(path) && method === 'GET') return 'sessions.read';
   if (/^\/api\/conversations\/[^/]+\/ui-surfaces$/.test(path) && method === 'GET') return 'sessions.read';
   if (/^\/api\/ui-surfaces\/[^/]+\/actions$/.test(path) && method === 'POST') return 'sessions.write';

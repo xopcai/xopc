@@ -123,7 +123,8 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val mcpAppSurfaces: List<ChatMcpAppSurface> = emptyList(),
   val transcriptEntryId: String? = null,
   val replyTo: MessageReplyTo? = null,
-  val clientMessageId: String? = null) {
+  val clientMessageId: String? = null,
+  val memoryReceipts: List<MemoryReceipt> = emptyList()) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -2632,10 +2633,15 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val mcpAppSurfaces = ChatMcpAppSurface.deliveries(deliveries)
         val ids = item.optJSONArray("generatedMediaIds")
         val generatedMediaIds = (0 until (ids?.length() ?: 0)).mapNotNull { part -> ids?.optString(part)?.takeIf(String::isNotBlank) }
+        val memoryReceipts = if (role == "assistant") {
+          MemoryRepository.extractReceiptsFromWireMessage(item, textContent)
+        } else {
+          emptyList()
+        }
         val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || media.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
           outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || surfaces.isNotEmpty() ||
-          chatPreviews.isNotEmpty() || mcpAppSurfaces.isNotEmpty() ||
+          chatPreviews.isNotEmpty() || mcpAppSurfaces.isNotEmpty() || memoryReceipts.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->
             raw.optJSONObject(part)?.optString("type")?.let { it != "text" } == true
           })
@@ -2665,7 +2671,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             scheduleProposals = scheduleProposals,
             transcriptEntryId = transcriptEntryId,
             replyTo = replyTo,
-            clientMessageId = clientMessageId)
+            clientMessageId = clientMessageId,
+            memoryReceipts = memoryReceipts)
         }
         }.getOrNull()
       }
@@ -2698,6 +2705,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             scheduleProposals = (previous.scheduleProposals + message.scheduleProposals).distinctBy { it.scheduleId },
             transcriptEntryId = message.transcriptEntryId ?: previous.transcriptEntryId,
             replyTo = previous.replyTo ?: message.replyTo,
+            memoryReceipts = (previous.memoryReceipts + message.memoryReceipts)
+              .distinctBy { it.revisionId ?: "${it.docId}:${it.summary}" },
           )
         }
       }

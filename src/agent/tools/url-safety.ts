@@ -11,7 +11,7 @@
  *
  * Inspired by hermes-agent's `url_safety.py`.
  */
-import { isIPv4, isIPv6 } from 'node:net';
+import { BlockList, isIPv4, isIPv6 } from 'node:net';
 
 import { createLogger } from '../../utils/logger.js';
 
@@ -39,6 +39,15 @@ const ALWAYS_BLOCKED_IPS = new Set([
 // Private IP detection
 // ---------------------------------------------------------------------------
 
+const BLOCKED_IPV6_LIST = new BlockList();
+BLOCKED_IPV6_LIST.addAddress('::', 'ipv6');          // unspecified
+BLOCKED_IPV6_LIST.addAddress('::1', 'ipv6');         // loopback
+BLOCKED_IPV6_LIST.addSubnet('::ffff:0:0', 96, 'ipv6'); // IPv4-mapped IPv6
+BLOCKED_IPV6_LIST.addSubnet('fe80::', 10, 'ipv6');   // link-local
+BLOCKED_IPV6_LIST.addSubnet('fc00::', 7, 'ipv6');    // unique local (ULA)
+BLOCKED_IPV6_LIST.addSubnet('ff00::', 8, 'ipv6');    // multicast
+BLOCKED_IPV6_LIST.addSubnet('100::', 64, 'ipv6');    // discard-only
+
 function isBlockedIPv4(host: string): boolean {
   const parts = host.split('.').map((p) => Number(p));
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
@@ -52,15 +61,15 @@ function isBlockedIPv4(host: string): boolean {
   if (octet1 === 192 && octet2 === 168) return true;             // 192.168.0.0/16
   if (octet1 === 172 && octet2 >= 16 && octet2 <= 31) return true; // 172.16.0.0/12
   if (octet1 === 100 && octet2 >= 64 && octet2 <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (octet1 === 198 && (octet2 === 18 || octet2 === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (octet1 >= 224) return true;                                // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved + broadcast
   return false;
 }
 
 function isBlockedIPv6(host: string): boolean {
-  const normalized = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (normalized === '::1') return true;                 // loopback
-  if (normalized.startsWith('fe80:')) return true;       // link-local
-  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA
-  return false;
+  const normalized = host.toLowerCase().replace(/^\[|\]$/g, '').split('%', 1)[0];
+  if (!isIPv6(normalized)) return true;
+  return BLOCKED_IPV6_LIST.check(normalized, 'ipv6');
 }
 
 // ---------------------------------------------------------------------------

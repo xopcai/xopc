@@ -6,12 +6,10 @@ import { isBundledChannelExtension } from '../channels/bundled-channel-extension
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
 import { listComposioConnectorCatalog } from '../connectors/composio-catalog.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
-import { listConnectorInstances } from '../connectors/instances.js';
-import { projectComposioConnectionStatus } from '../connectors/runtime-status.js';
+import { listProjectedConnectorInstances } from '../connectors/status-projection.js';
 import { listAgentPluginInventory } from '../extensions/agent-plugins/inventory.js';
 import { fetchRegistry } from '../extensions/marketplace.js';
 import { assistantAgentId } from '../assistant/repository.js';
-import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import type { Config } from '../config/schema.js';
 import { buildExtensionMetadataSnapshot, resolveExtensionLoaderOptionsFromConfig, type ExtensionMetadataSnapshot } from '../extensions/extension-metadata-snapshot.js';
 import { isManagedConnectorServer } from '../connectors/materialize.js';
@@ -119,9 +117,7 @@ async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise
 async function connections(config: Config, locale: Locale): Promise<CapabilityCatalogPage> {
   await listComposioConnectorCatalog({ verification: 'verified', pageSize: 1 }).catch(() => undefined);
   const definitions = listConnectorCatalog();
-  const instances = projectComposioConnectionStatus(
-    listConnectorInstances(config), listConnectorConnections({ principalId: 'local-owner' }),
-  );
+  const instances = listProjectedConnectorInstances(config);
   const rows = new Map<string, MobileCapabilityRow>();
   for (const instance of instances) {
     const id = instance.connectorId;

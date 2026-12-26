@@ -733,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
    data={'revisions':[{'revisionId':'fixture-revision','batchId':'fixture-batch','docId':'profile',
     'relPath':'profile.md','docTitle':'关于你','actor':'user','action':'append','createdAt':now,
     'summary':'移动端项目决定：验收须覆盖首屏布局。','diffUnified':'@@ -1 +1 @@\n+验收经验：先使用独立数据。'}]}
-  elif path=='/api/user-model':
+  elif path in ('/api/memory/settings', '/api/user-model'):
    data={'settings':{'memoryEnabled':True,'showMemoryReferences':True,'sensitiveWritePolicy':'confirm'}}
   elif path=='/api/shares': data={'ok':True,'payload':{'shares':shares}}
   elif 'media' in path or path.endswith('voice.wav'):

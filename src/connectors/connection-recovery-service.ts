@@ -45,6 +45,7 @@ export class ConnectionRecoveryService {
   private readonly busy = new Set<string>();
   private readonly checks = new Map<string, AbortController>();
   private readonly pendingAuthUrls = new Map<string, { url: string; expiresAt: number }>();
+  private defaultAdapter?: ComposioSessionsAdapter;
   private timer?: ReturnType<typeof setInterval>;
   private polling = false;
   start(): void {
@@ -56,11 +57,21 @@ export class ConnectionRecoveryService {
   stop(): void {
     clearInterval(this.timer); this.timer = undefined;
     for (const controller of this.checks.values()) controller.abort(new Error('Connection check stopped'));
+    this.pendingAuthUrls.clear();
+  }
+  private sweepPendingAuthUrls(waitId?: string): void {
+    const now = Date.now();
+    for (const [key, entry] of this.pendingAuthUrls) {
+      if (entry.expiresAt <= now || (waitId && key.startsWith(`${waitId}:`))) {
+        this.pendingAuthUrls.delete(key);
+      }
+    }
   }
   async poll(): Promise<void> {
     if (this.polling) return;
     this.polling = true;
     try {
+      this.sweepPendingAuthUrls();
       for (const conversationId of reconcileConnectionWaits()) this.deps.drain(conversationId);
       for (const wait of listConnectionWaitsToCheck()) {
         if (this.busy.has(wait.conversationId) || interruptedConnectionMessage(wait)) continue;
@@ -80,7 +91,11 @@ export class ConnectionRecoveryService {
     checkTimeoutMs?: number;
     workspaceForSession?: (conversationId: string) => string;
   }) {}
-  private get adapter() { return this.deps.adapter ?? new ComposioSessionsAdapter(); }
+  private get adapter() {
+    if (this.deps.adapter) return this.deps.adapter;
+    this.defaultAdapter ??= new ComposioSessionsAdapter();
+    return this.defaultAdapter;
+  }
 
   cancelObjective(target: ConnectionWait): void {
     const wait = getConnectionWait(target.id);
@@ -118,14 +133,14 @@ export class ConnectionRecoveryService {
   }
 
   /** Readiness checks never execute the objective; late results cannot advance a newer wait. */
-  private async boundedCheck<T>(waitId: string, operation: () => Promise<T>): Promise<T> {
+  private async boundedCheck<T>(waitId: string, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new AbortController();
     this.checks.set(waitId, controller);
     const timeout = setTimeout(() => controller.abort(new Error('Connection check timed out. The objective is preserved.')), this.deps.checkTimeoutMs ?? 30_000);
     timeout.unref();
     let onAbort: () => void = () => {};
     try {
-      return await Promise.race([operation(), new Promise<never>((_resolve, reject) => {
+      return await Promise.race([operation(controller.signal), new Promise<never>((_resolve, reject) => {
         onAbort = () => reject(controller.signal.reason);
         controller.signal.addEventListener('abort', onAbort, { once: true });
         if (controller.signal.aborted) onAbort();
@@ -305,7 +320,8 @@ export class ConnectionRecoveryService {
     }));
   }
 
-  private async syncConnections(wait: ConnectionWait) {
+  private async syncConnections(wait: ConnectionWait, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const config = this.deps.getConfig();
     const instances = listConnectorInstances(config);
     const cliIds = new Set(instances.filter(item => item.materialized.type === 'cli').map(item => item.connectorId));
@@ -313,12 +329,13 @@ export class ConnectionRecoveryService {
     const fresh = connectorNeeds.some(need => !cliIds.has(need.target.connectorId))
       ? await this.adapter.syncConnections({ principalId: wait.principalId }) : [];
     for (const connection of currentAccountConnections(listConnectorConnections({ principalId: wait.principalId }))) {
+      signal?.throwIfAborted();
       if (connection.provider !== 'cli' || !connectorNeeds.some(need => need.target.connectorId === connection.connectorId)) continue;
       const policy = getConnectorInstallation(`${connection.connectorId}-${wait.principalId}`);
       if (!policy || !canAccessConnectorAccount(connection, policy, wait.agentId)) continue;
       const instanceId = connection.metadata.runtimeInstanceId;
       if (typeof instanceId !== 'string' || !instances.some(item => item.instanceId === instanceId && item.enabled)) continue;
-      await verifyCliConnection(config, instanceId, connection);
+      await verifyCliConnection(config, instanceId, connection, signal);
       fresh.push(connection);
     }
     return fresh;
@@ -335,7 +352,7 @@ export class ConnectionRecoveryService {
     let reviewRequired = false;
     try {
       wait = this.markChecking(wait, 'connection');
-      const fresh = await this.boundedCheck(wait.id, () => this.syncConnections(wait!));
+      const fresh = await this.boundedCheck(wait.id, (signal) => this.syncConnections(wait!, signal));
       if (getConnectionWait(wait.id)?.version !== wait.version) return false;
       wait = this.markChecking(wait, 'tools');
       const verified = new Set(fresh.filter(item => item.status === 'active').map(item => item.id));
@@ -392,6 +409,7 @@ export class ConnectionRecoveryService {
           cancelConnectionObjective(conversationId);
         });
         this.checks.get(wait.id)?.abort(new Error('Connection objective cancelled'));
+        this.sweepPendingAuthUrls(wait.id);
       } else if (action.action === 'replace_source') {
         const need = wait.needs.find(need => need.key === action.needKey);
         if (!need || !this.view(wait).needs.find(item => item.key === need.key)?.alternatives?.some(item => item.candidateRef === action.candidateRef)) throw new Error('Unsupported replacement.');
@@ -400,11 +418,14 @@ export class ConnectionRecoveryService {
         const replacement = hasDomainOverlap || need.capabilities.length === 0
           ? baseReplacement
           : { ...baseReplacement, capabilities: ['tools'] };
+        this.checks.get(wait.id)?.abort(new Error('Connection source replaced'));
+        this.sweepPendingAuthUrls(wait.id);
         updateConnectionWait({ ...wait, summary: `${wait.summary}\nUse ${replacement.label} instead of ${need.label}, as confirmed by the user.`,
           needs: wait.needs.map(item => item.key === need.key ? replacement : item),
           objectiveRevision: wait.objectiveRevision + 1, intent: undefined,
         }, wait.version);
       } else if (action.action === 'skip') {
+        this.sweepPendingAuthUrls(wait.id);
         queueConnectionResolution({ ...wait, intent: undefined }, 'skipped');
         this.deps.drain(conversationId);
       } else if (action.action === 'install_complete') {
@@ -501,7 +522,7 @@ export class ConnectionRecoveryService {
         }
         // Remote errors remain errors. A failed network check is not a revoked authorization.
         wait = this.markChecking(wait, 'connection');
-        const fresh = await this.boundedCheck(wait.id, () => this.syncConnections(wait!));
+        const fresh = await this.boundedCheck(wait.id, (signal) => this.syncConnections(wait!, signal));
         const verified = new Set(fresh.filter(item => item.status === 'active').map(item => item.id));
         const currentAccounts = currentAccountConnections(fresh);
         const latest = getConnectionWait(wait.id);

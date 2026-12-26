@@ -91,7 +91,7 @@ const PERMISSION_LABELS_ZH: Record<string, string> = {
 
 export function describePermission(permission: string, language: string): string {
   const en = PERMISSION_LABELS_EN[permission];
-  if (language === 'zh' && PERMISSION_LABELS_ZH[permission]) {
+  if (language.startsWith('zh') && PERMISSION_LABELS_ZH[permission]) {
     return PERMISSION_LABELS_ZH[permission];
   }
   return en ?? permission;

@@ -28,6 +28,7 @@ import {
   computeReadingImageWidth,
   computeSingleChatImageSize,
   getCachedChatImageMetrics,
+  prefersTopCropForChatPhoto,
   rememberChatImageMetrics,
   XopcChatImageSize,
 } from '../common/chatImageViewport';
@@ -367,6 +368,9 @@ export struct XopcChatMediaView {
       (this.picture || this.hasPictureMetrics) ? this.pictureRatio : 0,
       this.photoFillWidth,
     );
+  }
+  @Computed get photoTopCrop(): boolean {
+    return (!!this.picture || this.hasPictureMetrics) && prefersTopCropForChatPhoto(this.pictureRatio);
   }
   @Local expanded: boolean = false;
   @Local error: string = '';
@@ -951,54 +955,79 @@ export struct XopcChatMediaView {
           .enabled(!this.busy && this.previewable())
           .accessibilityText($r('app.string.chat_preview_file', this.file.name)).onClick((): void => { this.openPreview(); })
       } else if (this.photoBubbleMode) {
-        if (this.picture) {
-          Image(this.picture)
-            .width(this.photoBubbleSize.width)
-            .height(this.photoBubbleSize.height)
-            .objectFit(ImageFit.Cover)
-            .borderRadius({
-              topLeft: this.colors.corner(this.photoTopRadius),
-              topRight: this.colors.corner(this.photoTopRadius),
-              bottomLeft: this.colors.corner(this.photoBottomRadius),
-              bottomRight: this.colors.corner(this.photoBottomRadius),
-            })
-            .clip(true)
-            .id('chat-image-' + this.file.id)
-            .accessibilityText(this.file.name)
-            .onClick((): void => { this.openPreview(); })
-        } else if (this.error) {
-          Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.picture')).fontSize(22).fontColor([this.mediaSecondaryColor])
-            Text(this.file.name).fontSize(12).fontColor(this.mediaSecondaryColor).maxLines(2)
-            Button($r('app.string.retry')).height(44).onClick((): void => { this.load(); })
+        Column() {
+          if (this.picture) {
+            if (this.photoTopCrop) {
+              Stack({ alignContent: Alignment.Top }) {
+                Image(this.picture)
+                  .width(this.photoBubbleSize.width)
+                  .height(Math.max(this.photoBubbleSize.height, this.photoBubbleSize.width / Math.max(0.1, this.pictureRatio)))
+                  .objectFit(ImageFit.Cover)
+              }
+                .width(this.photoBubbleSize.width)
+                .height(this.photoBubbleSize.height)
+                .borderRadius({
+                  topLeft: this.colors.corner(this.photoTopRadius),
+                  topRight: this.colors.corner(this.photoTopRadius),
+                  bottomLeft: this.colors.corner(this.photoBottomRadius),
+                  bottomRight: this.colors.corner(this.photoBottomRadius),
+                })
+                .clip(true)
+                .id('chat-image-' + this.file.id)
+                .accessibilityText(this.file.name)
+                .onClick((): void => { this.openPreview(); })
+            } else {
+              Image(this.picture)
+                .width(this.photoBubbleSize.width)
+                .height(this.photoBubbleSize.height)
+                .objectFit(ImageFit.Cover)
+                .borderRadius({
+                  topLeft: this.colors.corner(this.photoTopRadius),
+                  topRight: this.colors.corner(this.photoTopRadius),
+                  bottomLeft: this.colors.corner(this.photoBottomRadius),
+                  bottomRight: this.colors.corner(this.photoBottomRadius),
+                })
+                .clip(true)
+                .id('chat-image-' + this.file.id)
+                .accessibilityText(this.file.name)
+                .onClick((): void => { this.openPreview(); })
+            }
+          } else if (this.error) {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.picture')).fontSize(22).fontColor([this.mediaSecondaryColor])
+              Text(this.file.name).fontSize(12).fontColor(this.mediaSecondaryColor).maxLines(2)
+              Button($r('app.string.retry')).height(44).onClick((): void => { this.load(); })
+            }
+              .width(this.photoBubbleSize.width)
+              .height(this.photoBubbleSize.height)
+              .padding(12)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .backgroundColor(this.colors.grouped)
+              .borderRadius({
+                topLeft: this.colors.corner(this.photoTopRadius),
+                topRight: this.colors.corner(this.photoTopRadius),
+                bottomLeft: this.colors.corner(this.photoBottomRadius),
+                bottomRight: this.colors.corner(this.photoBottomRadius),
+              })
+          } else {
+            Stack({ alignContent: Alignment.Center }) {
+              LoadingProgress().width(22).height(22).color(this.mediaSecondaryColor)
+            }
+              .width(this.photoBubbleSize.width)
+              .height(this.photoBubbleSize.height)
+              .backgroundColor(this.colors.grouped)
+              .borderRadius({
+                topLeft: this.colors.corner(this.photoTopRadius),
+                topRight: this.colors.corner(this.photoTopRadius),
+                bottomLeft: this.colors.corner(this.photoBottomRadius),
+                bottomRight: this.colors.corner(this.photoBottomRadius),
+              })
+              .accessibilityText($r('app.string.chat_media_loading'))
           }
-            .width(this.photoBubbleSize.width)
-            .height(this.photoBubbleSize.height)
-            .padding(12)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .backgroundColor(this.colors.grouped)
-            .borderRadius({
-              topLeft: this.colors.corner(this.photoTopRadius),
-              topRight: this.colors.corner(this.photoTopRadius),
-              bottomLeft: this.colors.corner(this.photoBottomRadius),
-              bottomRight: this.colors.corner(this.photoBottomRadius),
-            })
-        } else {
-          Stack({ alignContent: Alignment.Center }) {
-            LoadingProgress().width(22).height(22).color(this.mediaSecondaryColor)
-          }
-            .width(this.photoBubbleSize.width)
-            .height(this.photoBubbleSize.height)
-            .backgroundColor(this.colors.grouped)
-            .borderRadius({
-              topLeft: this.colors.corner(this.photoTopRadius),
-              topRight: this.colors.corner(this.photoTopRadius),
-              bottomLeft: this.colors.corner(this.photoBottomRadius),
-              bottomRight: this.colors.corner(this.photoBottomRadius),
-            })
-            .accessibilityText($r('app.string.chat_media_loading'))
         }
+          .width('100%')
+          .alignItems(this.photoFillWidth ? HorizontalAlign.Start : HorizontalAlign.End)
       } else if (this.picture) {
         Image(this.picture).width(this.readingImage ? this.readingWidth : this.draftPreview ? 120 : '100%')
           .constraintSize({ maxWidth: '100%' })

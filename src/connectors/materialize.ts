@@ -119,6 +119,8 @@ export function materializeConnectorMcpServer(
       const resolved = `${remote.url.xopcSecretRef.prefix ?? ''}${embedded ? encodeURIComponent(rawInput) : rawInput}${remote.url.xopcSecretRef.suffix ?? ''}`;
       assertConnectorEndpoint(resolved, policy);
     }
+  } else if (typeof remote.url === 'string' && definition.runtime.endpointPolicy) {
+    assertConnectorEndpoint(remote.url, definition.runtime.endpointPolicy);
   }
 
   const marker: ManagedConnectorMarker = {

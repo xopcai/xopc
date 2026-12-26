@@ -224,7 +224,8 @@ function assertSafeRemoteUrl(value: unknown): string {
     url.password ||
     hostname === 'localhost' ||
     hostname.endsWith('.localhost') ||
-    isIP(hostname)
+    isIP(hostname) ||
+    !isPublicMcpTarget(url)
   ) {
     throw new Error('Store connectors must use a public HTTPS MCP endpoint.');
   }
@@ -444,16 +445,46 @@ function readConnectorManifestFromArchive(buffer: Buffer): unknown {
   }
 }
 
+const STORE_CATALOG_CACHE_TTL_MS = 2 * 60_000;
+const storeCatalogCache = new Map<string, { expiresAt: number; items: Awaited<ReturnType<typeof listConnectorPackages>>['items'] }>();
+const storeCatalogInFlight = new Map<string, Promise<Awaited<ReturnType<typeof listConnectorPackages>>['items']>>();
+
+export function clearStoreConnectorCatalogCache(): void {
+  storeCatalogCache.clear();
+  storeCatalogInFlight.clear();
+}
+
 export async function listStoreConnectorCatalog(config: Config, params: SkillsStoreListParams) {
   const base = resolveSkillsStoreBaseUrl(config);
-  const first = await listConnectorPackages(base, { ...params, page: 1, pageSize: 50 });
-  const items = [...first.items];
-  // Exclude duplicates before pagination to keep page contents and totals consistent.
-  for (let page = 2; page <= first.meta.totalPages; page++) {
-    const next = await listConnectorPackages(base, { ...params, page, pageSize: 50 });
-    items.push(...next.items);
+  const cacheKey = JSON.stringify([base, params.q ?? '', params.category ?? '', params.sort ?? '']);
+  const cached = storeCatalogCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
   }
-  return items.filter((item) => !isExcludedStoreConnector(item.name));
+  const existing = storeCatalogInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const fetchAll = (async () => {
+    const first = await listConnectorPackages(base, { ...params, page: 1, pageSize: 50 });
+    const items = [...first.items];
+    // Exclude duplicates before pagination to keep page contents and totals consistent.
+    for (let page = 2; page <= first.meta.totalPages; page++) {
+      const next = await listConnectorPackages(base, { ...params, page, pageSize: 50 });
+      items.push(...next.items);
+    }
+    const visible = items.filter((item) => !isExcludedStoreConnector(item.name));
+    if (storeCatalogCache.size >= 64) {
+      const oldestKey = storeCatalogCache.keys().next().value;
+      if (oldestKey !== undefined) storeCatalogCache.delete(oldestKey);
+    }
+    storeCatalogCache.set(cacheKey, { expiresAt: Date.now() + STORE_CATALOG_CACHE_TTL_MS, items: visible });
+    return visible;
+  })().finally(() => {
+    storeCatalogInFlight.delete(cacheKey);
+  });
+
+  storeCatalogInFlight.set(cacheKey, fetchAll);
+  return fetchAll;
 }
 
 export async function listStoreConnectors(config: Config, params: SkillsStoreListParams) {

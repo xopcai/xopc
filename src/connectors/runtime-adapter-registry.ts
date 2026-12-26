@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { getCliAdapter } from './cli/adapterRegistry.js';
 import { installCli } from './cli/installer.js';
 import { stopCliInstance } from './cli/lifecycle.js';
-import type { CredentialResolver } from '../auth/credentials.js';
+import { CredentialResolver } from '../auth/credentials.js';
 import type { Config } from '../config/schema.js';
 import {
   deleteConnectorInstallation,
@@ -17,7 +17,7 @@ import {
   isManagedConnectorServer,
   materializeConnectorMcpServer,
 } from './materialize.js';
-import { saveConnectorSecrets } from './secret-store.js';
+import { connectorSecretProviderId, saveConnectorSecrets } from './secret-store.js';
 import { appendConnectorAuditRecord } from './usage.js';
 import type {
   ConnectorDefinition,
@@ -147,7 +147,7 @@ registerConnectorRuntimeAdapter({
     appendConnectorAuditRecord(config, serverId, { action: 'installed' });
     return instance;
   },
-  uninstall({ config, instance }) {
+  uninstall({ config, definition, instance }) {
     const server = config.mcp?.servers?.[instance.instanceId];
     if (!server || !isManagedConnectorServer(server)) {
       throw new Error(`MCP server "${instance.instanceId}" is not managed by Connectors.`);
@@ -156,6 +156,16 @@ registerConnectorRuntimeAdapter({
     const nextServers = { ...(config.mcp?.servers ?? {}) };
     delete nextServers[instance.instanceId];
     config.mcp = { ...(config.mcp ?? {}), servers: nextServers };
+    const stillUsed = Object.values(nextServers).some(
+      (candidate) => isManagedConnectorServer(candidate) && candidate.xopcConnector.connectorId === definition.id,
+    );
+    if (!stillUsed && (definition.setup.secrets ?? []).length > 0) {
+      const resolver = new CredentialResolver();
+      for (const secret of definition.setup.secrets ?? []) {
+        const provider = connectorSecretProviderId(definition.id, secret.key);
+        void resolver.deleteProfile(`${provider}:default`).catch(() => undefined);
+      }
+    }
   },
   update({ config, definition, input, instanceId }) {
     if (definition.runtime.type !== 'mcp') throw new Error(`Invalid MCP connector definition: ${definition.id}`);
@@ -163,10 +173,20 @@ registerConnectorRuntimeAdapter({
     if (!existingServer || !isManagedConnectorServer(existingServer)) {
       throw new Error(`MCP server "${instanceId}" is not managed by Connectors.`);
     }
-    if ((definition.setup.secrets ?? []).length > 0) {
-      throw new Error('Connectors with secrets must be reinstalled to change configuration.');
+    // Preserve existing stored secrets when updating non-secret config fields.
+    const effectiveSecrets: Record<string, string> = {};
+    for (const [key, value] of Object.entries(input.secrets ?? {})) {
+      if (typeof value === 'string') effectiveSecrets[key] = value;
     }
-    const { serverId, server } = materializeConnectorMcpServer(definition, input);
+    for (const secret of definition.setup.secrets ?? []) {
+      if (secret.required && !effectiveSecrets[secret.key]) {
+        effectiveSecrets[secret.key] = `secret://retained/${secret.key}`;
+      }
+    }
+    const { serverId, server } = materializeConnectorMcpServer(definition, {
+      ...input,
+      secrets: effectiveSecrets,
+    });
     if (serverId !== instanceId) {
       throw new Error(`Connector config update cannot change server id from "${instanceId}" to "${serverId}".`);
     }
@@ -201,25 +221,28 @@ registerConnectorRuntimeAdapter({
     if (definition.runtime.type !== 'composio') throw new Error(`Invalid Composio connector definition: ${definition.id}`);
     if (definition.runtime.role !== 'toolkit') throw new Error('Configure Composio in connection service settings.');
     if (definition.runtime.role === 'toolkit') await assertComposioAccessConfigured(resolver);
+    const existingInstallation = definition.runtime.role === 'toolkit' && isXopcDatabaseOpen()
+      ? getConnectorInstallation(`${definition.id}-local-owner`)
+      : undefined;
+    const preservedScope = existingInstallation?.maxScope ?? 'read';
     const instance = installRecord(
       config,
       definition,
-      definition.runtime.role === 'toolkit' ? { scope: 'read' } : {},
+      definition.runtime.role === 'toolkit' ? { scope: preservedScope } : {},
       definition.runtime.role === 'toolkit' ? { config: input.config ?? {} } : {},
     );
     if (definition.runtime.role === 'toolkit' && isXopcDatabaseOpen()) {
       const installationId = `${definition.id}-local-owner`;
-      const existing = getConnectorInstallation(installationId);
       upsertConnectorInstallation({
         id: installationId,
         connectorId: definition.id,
         principalId: 'local-owner',
         enabled: true,
-        allowedAgentIds: existing?.allowedAgentIds ?? [],
-        maxScope: 'read',
-        confirmationPolicy: existing?.confirmationPolicy ?? 'writes',
-        selectedAccountIds: existing?.selectedAccountIds ?? null,
-        createdAt: existing?.createdAt,
+        allowedAgentIds: existingInstallation?.allowedAgentIds ?? [],
+        maxScope: preservedScope,
+        confirmationPolicy: existingInstallation?.confirmationPolicy ?? 'writes',
+        selectedAccountIds: existingInstallation?.selectedAccountIds ?? null,
+        createdAt: existingInstallation?.createdAt,
       });
     }
     return instance;

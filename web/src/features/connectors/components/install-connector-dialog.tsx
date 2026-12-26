@@ -1,7 +1,7 @@
 import { CliConnectorDialog } from './cli-connector-dialog';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CheckCircle2, ExternalLink, Loader2, PackagePlus, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
@@ -92,6 +92,11 @@ function StandardInstallConnectorDialog({
   const [composioAuthLoading, setComposioAuthLoading] = useState(false);
   const [learnAfterConnect, setLearnAfterConnect] = useState(false);
   const [serviceDialogOpen, setServiceDialogOpen] = useState(false);
+  const authAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    authAbortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     if (!isComposioToolkit) return;
@@ -159,7 +164,7 @@ function StandardInstallConnectorDialog({
           draft.store.version,
           draft.store.reviewHash,
         )
-        : await installConnector(connector.id, { secrets: draft.secrets, config, definition: connector.source === 'registry' ? connector : undefined });
+        : await installConnector(connector.id, { secrets: draft.secrets, config });
       let health: ConnectorHealthResult | null = null;
       try {
         if (isComposioToolkit) {
@@ -174,7 +179,10 @@ function StandardInstallConnectorDialog({
             } else {
               window.open(authorization.authorizationUrl, '_blank', 'noopener,noreferrer');
             }
-            const connection = await waitForActiveComposioConnection(composioToolkit!, authorization.connectionId, 120_000, authorization.attemptId);
+            authAbortRef.current?.abort();
+            const controller = new AbortController();
+            authAbortRef.current = controller;
+            const connection = await waitForActiveComposioConnection(composioToolkit!, authorization.connectionId, 120_000, authorization.attemptId, controller.signal);
             authWindow?.close();
             if (canLearnFromConnection && learnAfterConnect) {
               if (!connection.accountId) throw new Error('Connector account is unavailable.');
@@ -184,6 +192,7 @@ function StandardInstallConnectorDialog({
         }
       } catch (error) {
         authWindow?.close();
+        if (authAbortRef.current?.signal.aborted) return;
         onChange({
           ...draft,
           installing: false,
@@ -229,7 +238,7 @@ function StandardInstallConnectorDialog({
           className={cn(
             'xopc-dialog-content fixed left-1/2 top-1/2 z-[60] flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden',
             isComposioToolkit
-              ? 'max-h-[calc(100dvh-2rem)] w-[min(100%-2rem,32rem)]'
+              ? 'h-[min(100dvh-2rem,36rem)] w-[min(100%-2rem,32rem)]'
               : 'h-[min(100dvh-2rem,36rem)] w-[min(100%-2rem,42rem)]',
             'rounded-2xl border border-edge bg-surface-overlay shadow-float dark:border-edge',
           )}

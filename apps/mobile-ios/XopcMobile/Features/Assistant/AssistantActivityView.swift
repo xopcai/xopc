@@ -81,7 +81,7 @@ struct LiveExecutionStatusBar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
                     avatarView
@@ -105,7 +105,7 @@ struct LiveExecutionStatusBar: View {
                 }
                 .padding(.leading, 4)
                 .padding(.trailing, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
                 .contentShape(Capsule())
                 .contentShape(.hoverEffect, .capsule)
                 .hoverEffect(.highlight, isEnabled: canExpandDetails)
@@ -167,8 +167,8 @@ struct LiveExecutionStatusBar: View {
                 )
             }
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(isAssistantConversation ? "assistant-waiting" : "assistant-stages")
         .onChange(of: canExpandDetails) { _, available in

@@ -190,6 +190,49 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
   });
 
+  it('allows paired phones to use Memory 2.0 endpoints and turn memory references while keeping admin maintenance gated', () => {
+    for (const path of [
+      '/api/memory/tree',
+      '/api/memory/docs/profile',
+      '/api/memory/docs/project-xopc',
+      '/api/memory/search',
+      '/api/memory/revisions',
+      '/api/memory/settings',
+      '/api/memory/export',
+    ]) {
+      expect(requiredGatewayScope('GET', path)).toBe('workspace.read');
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, requiredGatewayScope('GET', path)!)).toBe(true);
+      expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, requiredGatewayScope('GET', path)!)).toBe(false);
+    }
+
+    for (const [method, path] of [
+      ['POST', '/api/memory/docs'],
+      ['PUT', '/api/memory/docs/profile/raw'],
+      ['POST', '/api/memory/docs/profile/patch'],
+      ['DELETE', '/api/memory/docs/project-xopc'],
+      ['POST', '/api/memory/quick-correct'],
+      ['POST', '/api/memory/revisions/rev-1/revert'],
+      ['POST', '/api/memory/consolidate'],
+      ['POST', '/api/memory/feedback'],
+      ['PATCH', '/api/memory/settings'],
+    ]) {
+      expect(requiredGatewayScope(method, path)).toBe('workspace.write');
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, requiredGatewayScope(method, path)!)).toBe(true);
+      expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, requiredGatewayScope(method, path)!)).toBe(false);
+    }
+
+    expect(requiredGatewayScope('POST', '/api/memory/reindex')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/memory/debug-recall')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/memory/docs/profile/raw')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/memory/settings')).toBe('gateway.admin');
+
+    expect(requiredGatewayScope('GET', '/api/turns/turn-1/execution-context')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/turns/turn-1/execution-context/feedback')).toBe('sessions.write');
+    expect(requiredGatewayScope('DELETE', '/api/turns/turn-1/execution-context')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.read')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'sessions.write')).toBe(true);
+  });
+
   it('fails closed for unclassified routes', () => {
     expect(requiredGatewayScope('GET', '/api/new-feature')).toBe('gateway.admin');
     expect(hasGatewayScope(['gateway.status'], 'gateway.admin')).toBe(false);

@@ -22,12 +22,15 @@ export interface AgentPluginSourceProvenance {
 
 export function isAgentPluginArchive(buffer: Buffer): boolean {
   const entries = new AdmZip(buffer).getEntries();
+  if (entries.length > 10_000) throw new Error('Package archive exceeds maximum entry count');
   const paths = entries.map(entry => entry.entryName.replace(/\/$/, ''));
   const nativeMetadata = (path: string) => {
     const entry = entries.find(item => item.entryName === path);
     if (!entry) return false;
     if (entry.header.size > 1024 * 1024) throw new Error('Package metadata exceeds 1 MiB');
-    return Boolean(JSON.parse(entry.getData().toString('utf8'))?.xopc?.extension);
+    const data = entry.getData();
+    if (data.length > 1024 * 1024) throw new Error('Package metadata exceeds 1 MiB');
+    return Boolean(JSON.parse(data.toString('utf8'))?.xopc?.extension);
   };
   if (paths.includes('xopc.extension.json')) return false;
   if (PLUGIN_MANIFEST_PATHS.some(path => paths.includes(path))) return !nativeMetadata('package.json');

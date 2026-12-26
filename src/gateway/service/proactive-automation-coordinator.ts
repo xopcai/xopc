@@ -75,6 +75,7 @@ export function resolveProactiveLocale(config: Config): 'zh' | 'en' {
 export interface GatewayProactiveAutomationDeps {
   getConfig: () => Config;
   saveConfig: (cfg: Config) => Promise<{ saved: boolean; error?: string }>;
+  configLockTarget?: object;
   getWorkspacePath: () => string;
   isStopping: () => boolean;
   agentRunner: GatewayAgentRunner;
@@ -317,6 +318,7 @@ export class GatewayProactiveAutomationCoordinator {
     this.connectorSupervisor = startConnectorSupervisor({
       getConfig: () => this.deps.getConfig(),
       saveConfig: (cfg) => this.deps.saveConfig(cfg),
+      configLockTarget: this.deps.configLockTarget,
     });
     this.connectorLearningCoordinator = startConnectorLearningCoordinator({
       getConfig: () => this.deps.getConfig(),

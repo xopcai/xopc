@@ -41,10 +41,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -69,6 +71,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -222,23 +225,23 @@ internal fun LiveExecutionStatusBar(
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(vertical = 6.dp)
+      .padding(vertical = 4.dp)
       .testTag(if (isAssistantChat) "assistant-waiting" else "assistant-stages"),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Row(
       horizontalArrangement = Arrangement.spacedBy(10.dp),
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 30.dp),
+        .heightIn(min = 26.dp),
     ) {
       Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
           .weight(1f)
-          .heightIn(min = 30.dp)
+          .heightIn(min = 26.dp)
           .clip(CircleShape)
           .background(statusHighlightColor)
           .then(
@@ -254,7 +257,7 @@ internal fun LiveExecutionStatusBar(
               Modifier
             },
           )
-          .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+          .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
           .semantics(mergeDescendants = true) { contentDescription = displayedText },
       ) {
         if (isAssistantChat) {
@@ -318,21 +321,23 @@ internal fun LiveExecutionStatusBar(
       }
       if (isActivelyRunning && onStopRun != null) {
         val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
-        Surface(
-          onClick = { XopcHaptics.heavy(view); onStopRun() },
-          enabled = !stoppingRun,
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          modifier = Modifier
-            .semantics { contentDescription = stopLabel }
-            .testTag("assistant-live-stop"),
-        ) {
-          Text(
-            text = stopLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-          )
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+          Surface(
+            onClick = { XopcHaptics.heavy(view); onStopRun() },
+            enabled = !stoppingRun,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+              .semantics { contentDescription = stopLabel }
+              .testTag("assistant-live-stop"),
+          ) {
+            Text(
+              text = stopLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+          }
         }
       }
     }
@@ -347,10 +352,9 @@ internal fun LiveExecutionStatusBar(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(start = 36.dp)
           .clip(themedCorners(12))
           .background(MaterialTheme.colorScheme.surfaceContainerLow)
-          .padding(horizontal = 12.dp, vertical = 9.dp)
+          .padding(horizontal = 12.dp, vertical = 8.dp)
           .testTag("assistant-live-details"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
