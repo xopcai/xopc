@@ -193,6 +193,15 @@ export function auth(config?: AuthConfig) {
             || reqPath.startsWith('/api/models/')
             || reqPath === '/api/capabilities/readiness'
             || reqPath === '/api/providers/meta'
+            || reqPath === '/api/config'
+            || reqPath === '/api/global-defaults'
+            || reqPath === '/api/image-generation'
+            || reqPath.startsWith('/api/image-generation/')
+            || reqPath.startsWith('/api/voice/')
+            || reqPath === '/api/music-generation'
+            || reqPath.startsWith('/api/music-generation/')
+            || reqPath === '/api/video-generation'
+            || reqPath.startsWith('/api/video-generation/')
             || (c.req.method === 'POST' && /^\/api\/sessions\/[^/]+\/inputs$/.test(reqPath));
           if (needsCatalogNow) {
             await ensureCloudCellCatalogWarm();

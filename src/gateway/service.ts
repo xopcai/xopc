@@ -67,6 +67,9 @@ import type { ProactiveHubService } from '../proactive-hub/index.js';
 import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
+import { applyXopcCloudCapabilitySetup } from './xopc-cloud-capability-setup.js';
+import { ensureCloudCellCatalogWarm, registerCloudCellCapabilitySetupRunner } from './cloud-cell-model-auth.js';
+import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';
 import { TuiTerminalWsGateway } from './tui-terminal-ws.js';
@@ -1062,6 +1065,30 @@ export class GatewayService {
 
     const catalogCoordinator = getXopcCloudCatalogCoordinator();
     const catalog = await trace.measure('model-catalog.hydrate', () => catalogCoordinator.hydrate());
+    if (isCloudCellMode()) {
+      registerCloudCellCapabilitySetupRunner(async () => {
+        const result = await applyXopcCloudCapabilitySetup(this);
+        if (result.configured) {
+          log.info(
+            { selection: result.selection, missing: result.missing },
+            'Auto-configured XOPC Cloud managed capabilities for Hosted Cell',
+          );
+          return true;
+        }
+        log.warn(
+          { error: result.error, missing: result.missing },
+          `XOPC Cloud capability auto-setup skipped: ${result.error}`,
+        );
+        return false;
+      });
+      if (catalog.source !== 'none') {
+        void applyXopcCloudCapabilitySetup(this).catch((err) => {
+          log.warn({ err }, 'Initial XOPC Cloud capability auto-setup failed');
+        });
+      } else {
+        void ensureCloudCellCatalogWarm();
+      }
+    }
     const defaultModel = getAgentDefaultModelRef();
     if (defaultModel?.startsWith('xopc-cloud/') && catalog.source === 'none') {
       const readiness = await trace.measure('model-catalog.initial-refresh', () =>
