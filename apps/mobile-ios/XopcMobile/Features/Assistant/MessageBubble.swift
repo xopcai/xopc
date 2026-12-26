@@ -192,7 +192,11 @@ struct MessageBubble: View {
         }
         .sheet(item: Binding(
             get: { inspectingMemoryDoc.map { MemoryDocSheetTarget(docId: $0.docId, title: $0.docTitle) } },
-            set: { if $0 == nil { inspectingMemoryDoc = nil } }
+            set: {
+                if $0 == nil {
+                    inspectingMemoryDoc = nil
+                }
+            }
         )) { target in
             NavigationStack {
                 MemoryDocumentDetailView(configuration: configuration, docId: target.docId, initialTitle: target.title)

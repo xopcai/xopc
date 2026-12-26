@@ -798,7 +798,7 @@ private struct MemoryReceiptEnvelope: Decodable {
 
 extension WireMessage {
     var memoryReceipts: [MemoryReceipt] {
-        let validStatuses: Set<String> = ["saved", "updated", "removed"]
+        let validStatuses: Set = ["saved", "updated", "removed"]
         var collected: [MemoryReceipt] = []
         let decoder = JSONDecoder()
 
