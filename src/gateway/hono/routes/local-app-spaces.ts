@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 
 import {
   MobileAppBlueprintConfirmRequestSchema,
@@ -26,7 +27,54 @@ import {
 } from '../../../local-apps/records-store.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import {
+  HostedShareAuthorizationError,
+  HostedShareRemoteError,
+} from '../../../share/hosted-session-share.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+
+const SpaceSharePublishRequestSchema = z.object({
+  spaceMode: z.enum(['snapshot', 'collaborative']).optional(),
+  accessPolicy: z.enum(['public_ro', 'link_edit', 'invite_only']).optional(),
+  allowGuestSandboxPlay: z.boolean().optional(),
+  allowRemix: z.boolean().optional(),
+  includeRealRecords: z.boolean().optional(),
+  publicCollections: z.array(z.string().min(1).max(64)).max(30).optional(),
+  appSlug: z.string().trim().min(1).max(48).optional(),
+  authorDisplayName: z.string().trim().max(80).optional(),
+  ttlMs: z.number().int().min(60_000).max(30 * 86_400_000).optional(),
+  maxViews: z.number().int().min(1).max(1_000).nullable().optional(),
+}).strict();
+
+const SpaceSharePolicyPatchSchema = z.object({
+  spaceMode: z.enum(['snapshot', 'collaborative']).optional(),
+  accessPolicy: z.enum(['public_ro', 'link_edit', 'invite_only']).optional(),
+  allowedCollections: z.array(z.string().min(1).max(64)).max(30).optional(),
+}).strict();
+
+const SpaceShareCollaboratorInviteSchema = z.object({
+  email: z.string().trim().email().max(200),
+  role: z.enum(['viewer', 'editor']).default('editor'),
+}).strict();
+
+const SpaceShareSyncRequestSchema = z.object({
+  reviewMode: z.enum(['inbox', 'auto_accept']).default('inbox'),
+  pushOwnerRecords: z.boolean().default(false),
+}).strict();
+
+const SpaceBlueprintFetchRemoteSchema = z.object({
+  url: z.string().url().max(2000),
+}).strict();
+
+function shareHttpError(c: Parameters<typeof capabilityHttpError>[0], error: unknown) {
+  if (error instanceof HostedShareAuthorizationError) {
+    return c.json({ error: error.message, code: 'SHARE_AUTH_REQUIRED' }, 401);
+  }
+  if (error instanceof HostedShareRemoteError) {
+    return c.json({ error: error.message, code: error.code ?? 'SHARE_REMOTE_ERROR' }, error.status as never);
+  }
+  return capabilityHttpError(c, error);
+}
 
 function sanitizeAppForPrincipal<T extends { draftPreviewUrl?: string }>(
   app: T,
@@ -485,6 +533,127 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       return c.json(imported, 201);
     } catch (error) {
       return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/blueprint/fetch-remote', async (c) => {
+    try {
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceBlueprintFetchRemoteSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid remote blueprint URL', issues: parsed.error.issues }, 400);
+      }
+      const blueprint = await deps.service.localApps.shares.fetchRemoteBlueprint(parsed.data.url);
+      return c.json({ blueprint });
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/share', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const status = await deps.service.localApps.shares.getStatus(target);
+      return c.json(status);
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/share/publish', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => ({}));
+      const parsed = SpaceSharePublishRequestSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid share publish payload', issues: parsed.error.issues }, 400);
+      }
+      const binding = await deps.service.localApps.shares.publishOrUpdate(target, parsed.data);
+      return c.json({ binding }, 201);
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.patch('/api/local-apps/:appId/share/policy', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceSharePolicyPatchSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid share policy payload', issues: parsed.error.issues }, 400);
+      }
+      const binding = await deps.service.localApps.shares.updatePolicy(target.id, parsed.data);
+      return c.json({ binding });
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:appId/share', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json(await deps.service.localApps.shares.revoke(target.id));
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.get('/api/local-apps/:appId/share/collaborators', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const items = await deps.service.localApps.shares.listCollaborators(target.id);
+      return c.json({ items });
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/share/collaborators', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceShareCollaboratorInviteSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid collaborator invite payload', issues: parsed.error.issues }, 400);
+      }
+      const invited = await deps.service.localApps.shares.inviteCollaborator(target.id, parsed.data);
+      return c.json(invited, 201);
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:appId/share/collaborators/:email', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      await deps.service.localApps.shares.revokeCollaborator(target.id, decodeURIComponent(c.req.param('email')));
+      return c.json({ ok: true });
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/share/sync', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => ({}));
+      const parsed = SpaceShareSyncRequestSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid sync payload', issues: parsed.error.issues }, 400);
+      }
+      const result = await deps.service.localApps.shares.syncCollaborativeRecords(target, parsed.data);
+      return c.json(result);
+    } catch (error) {
+      return shareHttpError(c, error);
     }
   });
 

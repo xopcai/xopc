@@ -70,6 +70,7 @@ const ExtensionSettingsPage = lazy(() =>
 const SharePreviewPage = lazy(() => loadSharePreviewPage().then((m) => ({ default: m.SharePreviewPage })));
 const LocalAppsPage = lazy(() => loadLocalAppsPage().then((m) => ({ default: m.LocalAppsPage })));
 const LocalAppWorkbenchPage = lazy(() => loadLocalAppWorkbenchPage().then((m) => ({ default: m.LocalAppWorkbenchPage })));
+const SpaceRemixImportPage = lazy(() => import('@/pages/space-remix-import-page').then((m) => ({ default: m.SpaceRemixImportPage })));
 const ProductOpenPage = lazy(() => loadProductOpenPage().then((m) => ({ default: m.ProductOpenPage })));
 const LazyChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
 let initialChatPage: typeof import('@/features/chat/chat-page').ChatPage | undefined;
@@ -201,6 +202,7 @@ const router = createHashRouter([
         path: 'spaces',
         children: [
           { index: true, element: <LegacyAppsRedirect /> },
+          { path: 'import', element: <SpaceRemixImportPage /> },
           { path: ':appId', element: <LegacyAppsRedirect /> },
         ],
       },

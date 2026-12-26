@@ -214,6 +214,7 @@ describe('lazy route bundles', () => {
       '/api/local-apps/promote',
       '/api/local-apps/capture',
       '/api/local-apps/blueprint/import',
+      '/api/local-apps/blueprint/fetch-remote',
       '/api/local-apps/mobile-jobs',
       '/api/local-apps/mobile-create',
       '/api/local-apps/app-1/bundle/rel-1',
@@ -224,6 +225,12 @@ describe('lazy route bundles', () => {
       '/api/local-apps/app-1/records/seed',
       '/api/local-apps/app-1/memory-slices',
       '/api/local-apps/app-1/blueprint/export',
+      '/api/local-apps/app-1/share',
+      '/api/local-apps/app-1/share/publish',
+      '/api/local-apps/app-1/share/policy',
+      '/api/local-apps/app-1/share/collaborators',
+      '/api/local-apps/app-1/share/collaborators/bob@example.com',
+      '/api/local-apps/app-1/share/sync',
       '/api/local-apps/app-1/mobile-refine',
       '/api/local-apps/app-1/blueprint/confirm',
       '/api/local-apps/app-1/mobile-publish',
@@ -236,6 +243,7 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/spaces/items')?.id).toBe('space');
     expect(findAuthenticatedLazyRouteBundle('/api/shares')?.id).toBe('shares');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/share/extra/deep')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/feeds')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/recipes')?.id).not.toBe('local-app-spaces');
