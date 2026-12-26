@@ -426,4 +426,57 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       await sess.cleanup();
     }
   }, 20_000);
+
+  it('uses Document-only CDP Fetch guard instead of context.route for desktop sessions so subresources keep HTTP cache and networkLog intact', async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const routeSpy = vi.spyOn(context, 'route');
+    const cdpSpy = vi.spyOn(context, 'newCDPSession');
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      security: {
+        allowedPrivateHosts: ['127.0.0.1'],
+        domainPolicy: {
+          mode: 'open',
+          protectedPaymentPatterns: true,
+        },
+      },
+    });
+    const liveHandle = new PlaywrightLiveHandle('sess-desktop-guard', {
+      getPage: () => page,
+      getTabs: () => [],
+      getActiveTabId: () => 'tab-1',
+    });
+    const controller = new GuardedPageController({
+      taskKey: 'task-desktop-guard',
+      sessionId: 'sess-desktop-guard',
+      driverKind: 'desktop',
+      context,
+      initialPage: page,
+      config,
+      liveHandle,
+    });
+    const engine = new BrowserCodeEngine();
+    try {
+      await controller.installRouteGuard();
+      expect(cdpSpy).toHaveBeenCalledTimes(1);
+      expect(routeSpy).not.toHaveBeenCalled();
+
+      const r = await engine.run(controller, {
+        code: `
+          await page.goto(${JSON.stringify(`${baseUrl}/login`)});
+          await page.evaluate(async () => { await fetch('/api/probe'); });
+          return await page.networkLog({ urlIncludes: '/api/probe', includeBody: true });
+        `,
+      });
+      if (!r.ok) throw new Error(r.text);
+      const entries = r.value as Array<{ bodyPreview?: string }>;
+      expect(entries.length).toBeGreaterThan(0);
+      expect(entries[0]?.bodyPreview).toContain('G101');
+      expect(entries[0]?.bodyPreview).not.toContain('secret_tok_999');
+    } finally {
+      controller.markClosed();
+      await context.close();
+    }
+  }, 20_000);
 });

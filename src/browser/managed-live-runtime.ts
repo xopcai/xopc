@@ -74,6 +74,8 @@ export interface ManagedBrowserLiveSnapshot {
   mode: 'managed';
   interactive: boolean;
   webrtcAvailable: boolean;
+  /** True when backed by a headed native OS browser window (e.g. Managed Real Chrome) that can be focused. */
+  nativeWindowAvailable?: boolean;
   vaultAvailable?: boolean;
   vaultOrigin?: string;
   status: 'running' | 'needs_user' | 'human' | 'ended';
@@ -590,6 +592,7 @@ export class ManagedBrowserLiveRuntime {
       mode: 'managed',
       interactive: !entry.stopped,
       webrtcAvailable: typeof entry.handle.createWebRtcPublisher === 'function',
+      ...(entry.handle.hasNativeWindow?.() ? { nativeWindowAvailable: true } : {}),
       vaultAvailable: Boolean(entry.handle.fillCredentials),
       ...(vaultOrigin ? { vaultOrigin } : {}),
       status: entry.stopped ? 'ended' : state,
@@ -744,6 +747,18 @@ export class ManagedBrowserLiveRuntime {
         this.closeWebRtcViewer(viewer.requestId);
       }
     }
+  }
+
+  async focusNativeWindow(
+    conversationId: string,
+    anchorBounds?: { x: number; y: number; width: number; height: number },
+  ): Promise<boolean> {
+    const entry = this.entries.get(conversationId);
+    if (!entry || entry.closed || entry.stopped || !entry.handle.focusNativeWindow) {
+      return false;
+    }
+    await entry.handle.focusNativeWindow(anchorBounds);
+    return true;
   }
 
   async takeover(

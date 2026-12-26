@@ -130,9 +130,19 @@ export class BrowserRuntimeHost {
   }
 
   builtinConfig(config: Config): Config['browser'] {
-    return config.browser.driver.kind === 'playwright'
+    return config.browser.driver.kind === 'managed_chrome'
+      || config.browser.driver.kind === 'playwright'
+      || config.browser.driver.kind === 'electron'
       ? config.browser
-      : { ...config.browser, driver: { kind: 'playwright', headless: true } };
+      : {
+          ...config.browser,
+          driver: {
+            kind: 'managed_chrome',
+            windowMode: 'headed',
+            startMinimized: true,
+            channel: 'auto',
+          },
+        };
   }
 
   getSessionManagerIfCreated(): BrowserSessionManager | null {

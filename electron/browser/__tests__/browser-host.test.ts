@@ -377,4 +377,31 @@ describe('embedded browser network & performance fixes', () => {
     expect(onBeforeRequest).toHaveBeenLastCalledWith(null);
     expect(manual.id).toBeTruthy();
   });
+
+  it('commits about:blank on uncommitted managed tabs without emitting about:blank to renderer and updates state on did-start-navigation', async () => {
+    const host = new EmbeddedBrowserHost(win);
+    const res = await host.executeManagedCommand({
+      version: 1,
+      op: 'createSession',
+      sessionId: 'sess-blank',
+      conversationId: 'conv-blank',
+    });
+    expect(res.ok).toBe(true);
+    const wc = mocks.views[0].webContents;
+    expect(wc.loadURL).toHaveBeenCalledWith('about:blank');
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'open-managed-tab',
+      url: 'about:blank',
+    }));
+
+    win.webContents.send.mockClear();
+    wc.emit('did-start-navigation', {}, 'https://kyfw.12306.cn/otn/resources/login.html', false, true);
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'state',
+      state: expect.objectContaining({
+        url: 'https://kyfw.12306.cn/otn/resources/login.html',
+        loading: true,
+      }),
+    }));
+  });
 });

@@ -258,8 +258,34 @@ function assertNotApiKeyExfiltration(raw: string): void {
 }
 
 /** URL.hostname retains IPv6 brackets and canonicalizes mapped IPv4 into two hex groups. */
+export function normalizeBrowserHostname(hostname: string): string {
+  return normalizeHostname(hostname);
+}
+
+/** True when a hostname or IP targets an always-blocked cloud metadata / link-local endpoint. */
+export function isAlwaysBlockedHostnameOrIp(hostnameOrIp: string): boolean {
+  const host = normalizeHostname(hostnameOrIp);
+  if (ALWAYS_BLOCKED_HOSTNAMES.has(host)) return true;
+  if (ALWAYS_BLOCKED_IPV4.has(host)) return true;
+  if (isIPv4(host) && isLinkLocal(host)) return true;
+  return false;
+}
+
+/** True when an IPv4 or IPv6 literal belongs to loopback, RFC1918, CGNAT, link-local, or ULA ranges. */
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const host = normalizeHostname(ip);
+  if (isIPv4(host)) return isBlockedIPv4(host);
+  if (isIPv6(host)) return isBlockedIPv6(host);
+  return false;
+}
+
+/** URL.hostname retains IPv6 brackets and canonicalizes mapped IPv4 into two hex groups. */
 function normalizeHostname(hostname: string): string {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const dottedMapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+  if (dottedMapped?.[1] && isIPv4(dottedMapped[1])) {
+    return dottedMapped[1];
+  }
   const mapped = /^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/.exec(host);
   if (!mapped) return host;
   const high = Number.parseInt(mapped[1], 16), low = Number.parseInt(mapped[2], 16);

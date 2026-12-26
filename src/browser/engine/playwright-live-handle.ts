@@ -45,6 +45,10 @@ export interface PlaywrightLiveHandleDelegates {
   ) => Promise<{ filledUsername: boolean; filledPassword: boolean }>;
   /** Optional Electron HKDF sealed TOTP fill bridge. */
   fillTotpCode?: (origin: string, code: string) => Promise<{ filled: boolean }>;
+  /** True when backed by a headed native OS browser window (e.g. Managed Real Chrome). */
+  hasNativeWindow?: boolean;
+  /** Optional hook to restore, dock, and focus the headed native browser window. */
+  focusNativeWindow?: (anchorBounds?: { x: number; y: number; width: number; height: number }) => Promise<void>;
 }
 
 /**
@@ -320,6 +324,15 @@ export class PlaywrightLiveHandle implements ManagedBrowserLiveHandle {
     } catch {
       return undefined;
     }
+  }
+
+  hasNativeWindow(): boolean {
+    return Boolean(this.delegates.hasNativeWindow && this.delegates.focusNativeWindow);
+  }
+
+  async focusNativeWindow(anchorBounds?: { x: number; y: number; width: number; height: number }): Promise<void> {
+    if (!this.delegates.focusNativeWindow) return;
+    await this.delegates.focusNativeWindow(anchorBounds);
   }
 
   async dispose(): Promise<void> {

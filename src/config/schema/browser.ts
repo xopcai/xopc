@@ -2,6 +2,22 @@ import { z } from 'zod';
 
 const BrowserDriverSchema = z.discriminatedUnion('kind', [
   z.object({
+    kind: z.literal('managed_chrome'),
+    windowMode: z.enum(['headed', 'headless']).default('headed'),
+    startMinimized: z.boolean().default(true),
+    executablePath: z.string().min(1).optional(),
+    channel: z.enum(['auto', 'chrome', 'chrome-for-testing', 'edge', 'brave', 'chromium']).default('auto'),
+  }).strict(),
+  z.object({
+    kind: z.literal('chrome_attach'),
+    channel: z.enum(['auto', 'chrome', 'edge', 'brave', 'chromium']).default('auto'),
+    userDataDir: z.string().min(1).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('electron'),
+  }).strict(),
+  z.object({
     kind: z.literal('extension'),
   }).strict(),
   z.object({
@@ -42,7 +58,12 @@ const BrowserDomainRuleSchema = z.string().min(1).refine((value) => {
 export const BrowserConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
-    driver: BrowserDriverSchema.default({ kind: 'playwright', headless: true }),
+    driver: BrowserDriverSchema.default({
+      kind: 'managed_chrome',
+      windowMode: 'headed',
+      startMinimized: true,
+      channel: 'auto',
+    }),
     observation: z.object({
       maxNodes: z.number().int().min(20).max(500).default(180),
       maxCharacters: z.number().int().min(1_000).max(50_000).default(12_000),

@@ -32,10 +32,15 @@ function safeHostname(rawUrl?: string): string {
   }
 }
 
+function isNavigableHttpUrl(rawUrl?: string): rawUrl is string {
+  return Boolean(rawUrl && /^https?:\/\//i.test(rawUrl.trim()));
+}
+
 function formatCompactAddress(rawUrl?: string): string {
-  if (!rawUrl) return '';
+  if (!rawUrl || rawUrl === 'about:blank') return '';
   try {
     const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
     const path = parsed.pathname === '/' ? '' : parsed.pathname;
     return `${parsed.host}${path}${parsed.search}`.slice(0, 140);
   } catch {
@@ -51,7 +56,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const state = useEmbeddedBrowserStore((s) => s.tabs[tab.id]);
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const [address, setAddress] = useState(tab.initialUrl ?? '');
+  const [address, setAddress] = useState(isNavigableHttpUrl(tab.initialUrl) ? tab.initialUrl : '');
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [engine, setEngine] = useState<BrowserSearchEngine>();
@@ -86,7 +91,9 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         return;
       }
       useEmbeddedBrowserStore.getState().update(result);
-      if (!result.url && tab.initialUrl) await api.navigate(result.id, tab.initialUrl);
+      if (!result.url && isNavigableHttpUrl(tab.initialUrl) && !tab.id.startsWith('managed-browser:')) {
+        await api.navigate(result.id, tab.initialUrl);
+      }
     }).catch((e) => { if (!cancelled) setError(String(e.message ?? e)); });
     return () => { cancelled = true; };
   }, [api, identity, scope, tab.id, tab.initialUrl]);
@@ -629,7 +636,7 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
           <div className="flex h-full min-h-0 flex-col">
             {active ? <ManagedBrowserSurface conversationId={scope} control={managed} embedded /> : null}
           </div>
-        ) : !state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
+        ) : !state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? (managedActive ? <div className="space-y-4 p-6"><p className="text-xs text-fg-muted">{zh ? '正在打开网页…' : 'Opening page…'}</p><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div>) : null}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
-import type { BrowserContext, FrameLocator, Locator, Page, Response, Route } from 'playwright-core';
+import type { BrowserContext, CDPSession, ElementHandle, FrameLocator, Locator, Page, Response, Route } from 'playwright-core';
 import { redactBrowserUrl, type ManagedBrowserTabSummary } from '@xopcai/browser-control-contract';
 
 import type { Config } from '../../config/schema.js';
@@ -12,6 +12,7 @@ import {
   isBufferableNetworkResponse,
   redactSensitiveNetworkPayload,
 } from '../protected-state.js';
+import { browserDelegateContext } from '../subagent-registry.js';
 import type { BrowserAssistanceCategory } from '../takeover-detection.js';
 import {
   assertBrowserUrlAllowed,
@@ -21,8 +22,26 @@ import {
 } from '../url-policy.js';
 import { isSensitiveUploadPath, type BrowserUploadStaging } from '../upload-staging.js';
 import type { BrowserVaultService } from '../vault/browser-vault.js';
+import {
+  isPlaybookDrifted,
+  toPlaybookSummary,
+  type SitePlaybookStore,
+} from '../playbooks/playbook-store.js';
+import {
+  computeBrowserActionDelta,
+  type ActionDeltaBaseline,
+  type BrowserActionDelta,
+  type CapturedBrowserDialog,
+} from './action-delta.js';
+import {
+  captureSomScreenshot,
+  observePage,
+  resolveElementRefHandle,
+  type ObservedElement,
+} from './page-observer.js';
 import type { PlaywrightLiveHandle } from './playwright-live-handle.js';
 import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedRegExp } from './sandbox-prelude.js';
+import { PageInflightTracker, waitForPageSettled } from './smart-settle.js';
 
 const MAX_NETWORK_LOG = 100;
 const MAX_BUFFERED_RESPONSE_REFS = 40;
@@ -76,6 +95,15 @@ export interface GuardedPageOptions {
     readOnly?: boolean;
     allowedOrigin?: string;
   };
+  /**
+   * When true, subresource SSRF/origin protection is enforced natively outside
+   * Playwright (e.g. `ManagedChromeNetworkGuardProxy` or Electron `session.webRequest`),
+   * so `installRouteGuard` uses a dedicated Document-only secondary CDP Fetch session
+   * instead of wildcard `context.route`, preserving Chromium HTTP cache and full `networkLog()`.
+   */
+  nativeSubresourceGuard?: boolean;
+  /** Optional Site Playbook store for procedural site memory and self-healing recipes. */
+  playbooks?: SitePlaybookStore;
 }
 
 export class GuardedBrowserInterrupt extends Error {
@@ -167,8 +195,15 @@ export class GuardedPageController {
   private readonly pageIds = new WeakMap<Page, string>();
   private nextTabCounter = 1;
   private readonly networkLog: InternalNetworkEntry[] = [];
+  private networkSeq = 0;
+  private readonly capturedDialogs: CapturedBrowserDialog[] = [];
+  private readonly inflightTracker = new PageInflightTracker();
+  private lastObservedElements: ObservedElement[] = [];
   private bufferedResponseRefs = 0;
   private routeInstalled = false;
+  private usingDocumentCdpGuard = false;
+  private readonly documentGuardSessions = new WeakMap<Page, CDPSession>();
+  private readonly documentGuardPending = new WeakMap<Page, Promise<void>>();
   private closed = false;
   private activeOrigin: string | undefined;
   private approvedNavigationOrigins = new Set<string>();
@@ -180,6 +215,7 @@ export class GuardedPageController {
   private currentStartEpoch = 0;
   private pendingInterrupt?: GuardedBrowserInterrupt;
   private requestedClose = false;
+  private scriptBaseline?: ActionDeltaBaseline;
 
   constructor(private readonly options: GuardedPageOptions) {
     this.activePage = options.initialPage;
@@ -230,82 +266,160 @@ export class GuardedPageController {
   async installRouteGuard(): Promise<void> {
     if (this.routeInstalled) return;
     this.routeInstalled = true;
+
+    // When native subresource protection is active (Managed Real Chrome's local
+    // zero-MITM NetworkGuardProxy or Electron's native session.webRequest), use
+    // a dedicated Document-only CDP Fetch session instead of Playwright's
+    // `context.route('**/*')`, which otherwise disables Chromium's HTTP cache
+    // (`Network.setCacheDisabled(true)`) and pauses every subresource.
+    const useDocumentCdpGuard = (this.options.nativeSubresourceGuard ?? this.options.driverKind === 'desktop')
+      && typeof this.options.context.newCDPSession === 'function';
+    if (useDocumentCdpGuard) {
+      try {
+        this.usingDocumentCdpGuard = true;
+        await Promise.all([...this.pages.values()].map((page) => this.attachDocumentCdpGuard(page)));
+        return;
+      } catch {
+        this.usingDocumentCdpGuard = false;
+        // Fall back to Playwright context.route if the context cannot open a CDP session.
+      }
+    }
+
     await this.options.context.route('**/*', async (route: Route) => {
       const req = route.request();
       const rawUrl = req.url();
-      if (isNonNetworkUrl(rawUrl)) {
-        await route.continue().catch(() => {});
-        return;
-      }
-      if (this.options.navigationOrigin && safeOrigin(rawUrl) !== this.options.navigationOrigin) {
-        this.recordBlocked('route', 'BLOCKED_URL', 'Request outside the permitted origin', rawUrl);
+      const isTopLevelNavigation = req.isNavigationRequest() && req.frame().parentFrame() === null;
+      const allowed = await this.evaluateInterceptedRequest(rawUrl, isTopLevelNavigation);
+      if (!allowed) {
         await route.abort('blockedbyclient').catch(() => {});
         return;
       }
-      const privateHostAllowed = isHostPrivateAllowed(rawUrl, this.options.config.security.allowedPrivateHosts);
-      try {
-        assertBrowserUrlAllowed(rawUrl, { privateHostAllowed });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Blocked URL';
-        this.recordBlocked('route', 'BLOCKED_URL', message, rawUrl);
-        await route.abort('blockedbyclient').catch(() => {});
-        return;
-      }
-
-      if (req.isNavigationRequest() && req.frame().parentFrame() === null) {
-        if (this.options.attachedTabConstraint?.allowedOrigin) {
-          const targetOrigin = safeOrigin(rawUrl);
-          if (targetOrigin && targetOrigin !== this.options.attachedTabConstraint.allowedOrigin) {
-            const msg = `Navigation outside attached tab origin (${this.options.attachedTabConstraint.allowedOrigin}) is blocked.`;
-            this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
-            await route.abort('blockedbyclient').catch(() => {});
-            return;
-          }
-        }
-
-        const decision = evaluateDomainPolicy(rawUrl, this.options.config.security.domainPolicy);
-        if (decision.decision === 'deny') {
-          this.recordBlocked('route', decision.code, decision.reason, rawUrl);
-          await route.abort('blockedbyclient').catch(() => {});
-          if (decision.code === 'POLICY_REQUIRES_USER') {
-            this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
-              'POLICY_REQUIRES_USER',
-              decision.reason,
-              {
-                category: isProtectedPaymentUrl(rawUrl) ? 'payment' : 'other',
-                reason: decision.reason,
-                url: redactBrowserUrl(rawUrl),
-                title: await this.safePageTitle(),
-              },
-            ));
-          }
-          return;
-        }
-
-        const nextOrigin = safeOrigin(rawUrl);
-        if (this.activeOrigin && nextOrigin && nextOrigin !== this.activeOrigin && !this.approvedNavigationOrigins.has(nextOrigin)) {
-          const policy = this.options.config.security.crossDomainNavigation;
-          if (policy === 'deny') {
-            const msg = `Cross-domain navigation from ${this.activeOrigin} to ${nextOrigin} is denied by browser security policy.`;
-            this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
-            await route.abort('blockedbyclient').catch(() => {});
-            return;
-          }
-          if (policy === 'ask' && this.options.requestCrossDomainApproval) {
-            const approved = await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl));
-            if (!approved) {
-              this.recordBlocked('route', 'BLOCKED_URL', `Cross-domain navigation to ${nextOrigin} was denied by the user.`, rawUrl);
-              await route.abort('blockedbyclient').catch(() => {});
-              return;
-            }
-            this.options.uploadStaging?.clearTaskUploads(this.options.taskKey);
-            this.activeOrigin = nextOrigin;
-          }
-        }
-      }
-
       await route.continue().catch(() => {});
     });
+  }
+
+  private async evaluateInterceptedRequest(rawUrl: string, isTopLevelNavigation: boolean): Promise<boolean> {
+    if (isNonNetworkUrl(rawUrl)) {
+      return true;
+    }
+    if (this.options.navigationOrigin && safeOrigin(rawUrl) !== this.options.navigationOrigin) {
+      this.recordBlocked('route', 'BLOCKED_URL', 'Request outside the permitted origin', rawUrl);
+      return false;
+    }
+    const privateHostAllowed = isHostPrivateAllowed(rawUrl, this.options.config.security.allowedPrivateHosts);
+    try {
+      assertBrowserUrlAllowed(rawUrl, { privateHostAllowed });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Blocked URL';
+      this.recordBlocked('route', 'BLOCKED_URL', message, rawUrl);
+      return false;
+    }
+
+    if (isTopLevelNavigation) {
+      if (this.options.attachedTabConstraint?.allowedOrigin) {
+        const targetOrigin = safeOrigin(rawUrl);
+        if (targetOrigin && targetOrigin !== this.options.attachedTabConstraint.allowedOrigin) {
+          const msg = `Navigation outside attached tab origin (${this.options.attachedTabConstraint.allowedOrigin}) is blocked.`;
+          this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
+          return false;
+        }
+      }
+
+      const decision = evaluateDomainPolicy(rawUrl, this.options.config.security.domainPolicy);
+      if (decision.decision === 'deny') {
+        this.recordBlocked('route', decision.code, decision.reason, rawUrl);
+        if (decision.code === 'POLICY_REQUIRES_USER') {
+          this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+            'POLICY_REQUIRES_USER',
+            decision.reason,
+            {
+              category: isProtectedPaymentUrl(rawUrl) ? 'payment' : 'other',
+              reason: decision.reason,
+              url: redactBrowserUrl(rawUrl),
+              title: await this.safePageTitle(),
+            },
+          ));
+        }
+        return false;
+      }
+
+      const nextOrigin = safeOrigin(rawUrl);
+      if (this.activeOrigin && nextOrigin && nextOrigin !== this.activeOrigin && !this.approvedNavigationOrigins.has(nextOrigin)) {
+        const policy = this.options.config.security.crossDomainNavigation;
+        if (policy === 'deny') {
+          const msg = `Cross-domain navigation from ${this.activeOrigin} to ${nextOrigin} is denied by browser security policy.`;
+          this.recordBlocked('route', 'BLOCKED_URL', msg, rawUrl);
+          return false;
+        }
+        if (policy === 'ask' && this.options.requestCrossDomainApproval) {
+          const approved = await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl));
+          if (!approved) {
+            this.recordBlocked('route', 'BLOCKED_URL', `Cross-domain navigation to ${nextOrigin} was denied by the user.`, rawUrl);
+            return false;
+          }
+          this.options.uploadStaging?.clearTaskUploads(this.options.taskKey);
+          this.activeOrigin = nextOrigin;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  private async attachDocumentCdpGuard(page: Page): Promise<void> {
+    if (this.closed || page.isClosed() || this.documentGuardSessions.has(page)) return;
+    const inflight = this.documentGuardPending.get(page);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      const cdp = await this.options.context.newCDPSession(page);
+      this.documentGuardSessions.set(page, cdp);
+
+      let mainFrameId: string | undefined;
+      try {
+        const tree = await cdp.send('Page.getFrameTree') as { frameTree?: { frame?: { id?: string } } };
+        mainFrameId = tree?.frameTree?.frame?.id;
+      } catch {
+        // Fallback to treating paused Document requests as top-level if frame tree is unavailable.
+      }
+
+      cdp.on('Fetch.requestPaused', async (evt: {
+        requestId: string;
+        request?: { url?: string };
+        frameId?: string;
+        resourceType?: string;
+      }) => {
+        const rawUrl = evt.request?.url ?? '';
+        const isTopLevel = !mainFrameId || !evt.frameId || evt.frameId === mainFrameId;
+        let allowed = true;
+        try {
+          allowed = await this.evaluateInterceptedRequest(rawUrl, isTopLevel);
+        } catch {
+          allowed = false;
+        }
+        if (allowed) {
+          await cdp.send('Fetch.continueRequest', { requestId: evt.requestId }).catch(() => {});
+        } else {
+          await cdp.send('Fetch.failRequest', { requestId: evt.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+        }
+      });
+
+      await cdp.send('Fetch.enable', {
+        patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
+      });
+
+      page.once('close', () => {
+        this.documentGuardSessions.delete(page);
+        void cdp.detach().catch(() => {});
+      });
+    })();
+
+    this.documentGuardPending.set(page, task);
+    try {
+      await task;
+    } finally {
+      this.documentGuardPending.delete(page);
+    }
   }
 
   beginScriptExecution(abortController: AbortController): void {
@@ -313,15 +427,54 @@ export class GuardedPageController {
     this.currentStartEpoch = this.options.getControlEpoch?.() ?? 0;
     this.pendingInterrupt = undefined;
     this.requestedClose = false;
+    this.scriptBaseline = {
+      url: this.safePageUrl(),
+      tabCount: this.getTabsSummary().length,
+      networkLogLen: this.networkSeq,
+      dialogCount: this.capturedDialogs.length,
+    };
     this.options.liveHandle.emitOverlay({ phase: 'thinking', targetRect: null });
   }
 
   endScriptExecution(): {
     interrupt?: GuardedBrowserInterrupt;
     requestedClose: boolean;
+    delta?: BrowserActionDelta;
   } {
     const interrupt = this.pendingInterrupt;
     const requestedClose = this.requestedClose;
+    const baseline = this.scriptBaseline;
+    let delta: BrowserActionDelta | undefined;
+    if (baseline) {
+      const addedNetworkCount = Math.max(0, this.networkSeq - baseline.networkLogLen);
+      const recentNetworkEntries = addedNetworkCount > 0
+        ? this.networkLog.slice(-Math.min(addedNetworkCount, this.networkLog.length))
+        : [];
+      const recentDialogs = this.capturedDialogs.slice(baseline.dialogCount);
+      delta = computeBrowserActionDelta({
+        baseline,
+        finalUrl: this.safePageUrl(),
+        finalTabCount: this.getTabsSummary().length,
+        recentNetworkEntries,
+        recentDialogs,
+      });
+      if (this.options.playbooks && delta.urlChanged) {
+        const landedOrigin = safeOrigin(this.safePageUrl());
+        if (landedOrigin) {
+          try {
+            const matched = this.options.playbooks.list(landedOrigin).slice(0, 3);
+            if (matched.length > 0) {
+              delta.availablePlaybooks = matched.map((p) => {
+                const statusTag = isPlaybookDrifted(p) ? 'DRIFTED' : `v${p.version}, ok=${p.stats.successCount}`;
+                return `"${p.name}" (id=${p.id}, ${statusTag})`;
+              });
+            }
+          } catch {
+            // Best-effort playbook surfacing.
+          }
+        }
+      }
+    }
     if (interrupt?.takeover) {
       this.options.liveHandle.emitOverlay({ phase: 'needs_user', label: interrupt.takeover.reason, targetRect: null });
     } else {
@@ -330,7 +483,8 @@ export class GuardedPageController {
     this.currentAbort = undefined;
     this.pendingInterrupt = undefined;
     this.requestedClose = false;
-    return { interrupt, requestedClose };
+    this.scriptBaseline = undefined;
+    return { interrupt, requestedClose, delta };
   }
 
   async switchTabById(tabId: string): Promise<void> {
@@ -361,6 +515,9 @@ export class GuardedPageController {
     }
     const page = await this.options.context.newPage();
     const tabId = this.registerPage(page);
+    if (this.usingDocumentCdpGuard) {
+      await this.attachDocumentCdpGuard(page).catch(() => {});
+    }
     this.activePage = page;
     if (url) {
       await this.guardedGoto(url);
@@ -430,6 +587,15 @@ export class GuardedPageController {
         return this.ok(true);
       }
 
+      case 'page.waitForSettled': {
+        const settled = await waitForPageSettled(this.activePage, this.inflightTracker, {
+          quietMs: typeof args.quietMs === 'number' ? args.quietMs : undefined,
+          timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
+        });
+        this.assertActiveAndEpoch();
+        return this.ok(settled);
+      }
+
       case 'page.waitForLoadState': {
         const state = (args.state as 'load' | 'domcontentloaded' | 'networkidle' | undefined) ?? 'domcontentloaded';
         await this.activePage.waitForLoadState(state, { timeout: timeoutMs });
@@ -450,6 +616,41 @@ export class GuardedPageController {
         return this.ok(true);
       }
 
+      case 'page.observe': {
+        const maxNodes = typeof args.maxNodes === 'number'
+          ? args.maxNodes
+          : this.options.config.observation?.maxNodes ?? 180;
+        const includeOffscreen = args.includeOffscreen !== false;
+        const obs = await observePage(this.activePage, {
+          maxNodes,
+          includeOffscreen,
+          maxSummaryChars: this.maxSnapshotChars(),
+        });
+        this.lastObservedElements = obs.elements;
+        const currentUrl = redactBrowserUrl(this.safePageUrl());
+        this.recordSuccess('observe', 'read', currentUrl, obs.title);
+
+        const wantSom = args.som === true
+          || (args.som === 'auto' && this.shouldAutoCaptureSom());
+        let image: { data: string; mimeType: string } | undefined;
+        if (wantSom) {
+          this.protectedState.assertCommandAllowed('page.screenshot', this.safePageUrl());
+          const quality = this.options.driverKind === 'extension' ? 60 : 75;
+          const buf = await captureSomScreenshot(this.activePage, obs.elements, {
+            quality,
+            fullPage: Boolean(args.fullPage),
+            timeout: timeoutMs,
+          });
+          image = { data: buf.toString('base64'), mimeType: 'image/jpeg' };
+        }
+        const safeObs = this.protectedState.redactOutput(obs, this.safePageUrl());
+        return {
+          value: safeObs,
+          url: currentUrl,
+          ...(image ? { image } : {}),
+        };
+      }
+
       case 'page.ariaSnapshot': {
         const snap = await this.activePage.locator('body').ariaSnapshot({ timeout: timeoutMs });
         return this.ok(truncateText(snap, this.maxSnapshotChars()));
@@ -460,12 +661,23 @@ export class GuardedPageController {
         const fullPage = Boolean(args.fullPage);
         // Extension relay shares a 256 KiB Realtime WS frame ceiling; use lower JPEG quality there.
         const quality = this.options.driverKind === 'extension' ? 60 : 75;
-        const buf = await this.activePage.screenshot({ type: 'jpeg', quality, fullPage, timeout: timeoutMs });
+        let buf: Buffer;
+        if (args.som === true) {
+          const obs = await observePage(this.activePage, {
+            maxNodes: this.options.config.observation?.maxNodes ?? 180,
+            includeOffscreen: false,
+            maxSummaryChars: this.maxSnapshotChars(),
+          });
+          this.lastObservedElements = obs.elements;
+          buf = await captureSomScreenshot(this.activePage, obs.elements, { quality, fullPage, timeout: timeoutMs });
+        } else {
+          buf = await this.activePage.screenshot({ type: 'jpeg', quality, fullPage, timeout: timeoutMs });
+        }
         const b64 = buf.toString('base64');
         const currentUrl = redactBrowserUrl(this.safePageUrl());
         this.recordSuccess('observe', 'read', currentUrl);
         return {
-          value: { ok: true, bytes: buf.byteLength, url: currentUrl },
+          value: { ok: true, bytes: buf.byteLength, url: currentUrl, ...(args.som === true ? { som: true, marks: this.lastObservedElements.length } : {}) },
           url: currentUrl,
           image: { data: b64, mimeType: 'image/jpeg' },
         };
@@ -676,11 +888,191 @@ export class GuardedPageController {
         return this.ok({ approved });
       }
 
+      case 'playbooks.list': {
+        if (!this.options.playbooks) return this.ok([]);
+        const requested = typeof args.origin === 'string' && args.origin.trim() ? args.origin.trim() : undefined;
+        const targetOrigin = requested === '*' ? undefined : (requested ?? safeOrigin(this.safePageUrl()));
+        if (!targetOrigin && requested !== '*') return this.ok([]);
+        try {
+          const items = this.options.playbooks.list(targetOrigin).map(toPlaybookSummary);
+          return this.ok(items);
+        } catch {
+          return this.ok([]);
+        }
+      }
+
+      case 'playbooks.get': {
+        if (!this.options.playbooks) return this.ok(null);
+        const id = String(args.id ?? '').trim();
+        if (!id) throw new Error('playbooks.get requires a playbook id.');
+        const found = this.options.playbooks.get(id);
+        return this.ok(found ?? null);
+      }
+
+      case 'playbooks.save': {
+        this.assertWritable('playbooks.save');
+        if (!this.options.playbooks) {
+          throw new Error('Site playbooks are not enabled in this session.');
+        }
+        const rawOrigin = typeof args.origin === 'string' && args.origin.trim()
+          ? args.origin.trim()
+          : safeOrigin(this.safePageUrl());
+        if (!rawOrigin) {
+          throw new Error('playbooks.save requires an active http(s) page or explicit origin.');
+        }
+        const saved = this.options.playbooks.save({
+          ...(typeof args.id === 'string' && args.id.trim() ? { id: args.id } : {}),
+          origin: rawOrigin,
+          name: String(args.name ?? ''),
+          description: typeof args.description === 'string' ? args.description : undefined,
+          entryUrl: typeof args.entryUrl === 'string' ? args.entryUrl : this.safePageUrl(),
+          hints: Array.isArray(args.hints) ? args.hints.map(String) : undefined,
+          recipe: typeof args.recipe === 'string' ? args.recipe : undefined,
+        });
+        return this.ok(toPlaybookSummary(saved));
+      }
+
+      case 'playbooks.report': {
+        if (!this.options.playbooks) return this.ok(null);
+        const id = String(args.id ?? '').trim();
+        if (!id) throw new Error('playbooks.report requires a playbook id.');
+        const updated = this.options.playbooks.reportOutcome(id, {
+          ok: Boolean(args.ok),
+          drifted: Boolean(args.drifted),
+          error: typeof args.error === 'string' ? args.error : undefined,
+        });
+        return this.ok(updated ? toPlaybookSummary(updated) : null);
+      }
+
+      case 'playbooks.delete': {
+        this.assertWritable('playbooks.delete');
+        if (!this.options.playbooks) return this.ok(false);
+        const id = String(args.id ?? '').trim();
+        if (!id) return this.ok(false);
+        return this.ok(this.options.playbooks.delete(id));
+      }
+
       default:
         if (op.startsWith('locator.')) {
           return this.handleLocatorRpc(op, req.chain ?? [], args, timeoutMs);
         }
+        if (op.startsWith('ref.')) {
+          return this.handleRefRpc(op, args, timeoutMs);
+        }
         throw new Error(`Unsupported browser RPC operation: ${op}`);
+    }
+  }
+
+  private shouldAutoCaptureSom(): boolean {
+    const mode = this.options.config.observation?.nativeSom ?? 'auto';
+    if (mode === 'never') return false;
+    if (mode === 'always') return true;
+    return Boolean(browserDelegateContext.getStore()?.supportsVision);
+  }
+
+  private async handleRefRpc(
+    op: string,
+    args: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<BrowserRpcResponse> {
+    const refId = String(args.ref ?? '').trim();
+    if (!refId) throw new Error(`Ref operation "${op}" requires a ref ID (e.g. "e1").`);
+    this.protectedState.assertCommandAllowed(op, this.safePageUrl(), [refId]);
+
+    const el = await resolveElementRefHandle(this.activePage, refId);
+    try {
+      switch (op) {
+        case 'ref.click':
+        case 'ref.dblclick': {
+          this.assertWritable(op);
+          await this.guardElementHandleInteraction(el, op === 'ref.dblclick' ? 'Double click' : 'Click', true);
+          if (op === 'ref.dblclick') {
+            await el.dblclick({ timeout: timeoutMs, force: Boolean(args.force) });
+          } else {
+            await el.click({
+              timeout: timeoutMs,
+              button: args.button as 'left' | 'right' | 'middle' | undefined,
+              force: Boolean(args.force),
+            });
+          }
+          await this.verifyPostActionUrl();
+          this.recordSuccess('click', 'draft', redactBrowserUrl(this.safePageUrl()));
+          return this.ok(true);
+        }
+
+        case 'ref.hover':
+          this.assertWritable(op);
+          await this.emitOverlayForElementHandle(el, 'Hover', false);
+          await el.hover({ timeout: timeoutMs });
+          return this.ok(true);
+
+        case 'ref.fill':
+          this.assertWritable(op);
+          await this.emitOverlayForElementHandle(el, 'Fill', false);
+          await el.fill(String(args.value ?? ''), { timeout: timeoutMs });
+          this.recordSuccess('fill', 'draft', redactBrowserUrl(this.safePageUrl()));
+          return this.ok(true);
+
+        case 'ref.press': {
+          this.assertWritable(op);
+          const key = String(args.key ?? '');
+          if (key === 'Enter') {
+            await this.guardElementHandleInteraction(el, 'Submit (Enter)', false);
+          } else {
+            await this.emitOverlayForElementHandle(el, `Press ${key}`, false);
+          }
+          await el.press(key, { timeout: timeoutMs });
+          await this.verifyPostActionUrl();
+          return this.ok(true);
+        }
+
+        case 'ref.selectOption':
+          this.assertWritable(op);
+          await this.emitOverlayForElementHandle(el, 'Select', false);
+          return this.ok(await el.selectOption(args.values as string | string[], { timeout: timeoutMs }));
+
+        case 'ref.check':
+          this.assertWritable(op);
+          await this.emitOverlayForElementHandle(el, 'Check', true);
+          await el.check({ timeout: timeoutMs });
+          return this.ok(true);
+
+        case 'ref.uncheck':
+          this.assertWritable(op);
+          await this.emitOverlayForElementHandle(el, 'Uncheck', true);
+          await el.uncheck({ timeout: timeoutMs });
+          return this.ok(true);
+
+        case 'ref.scrollIntoViewIfNeeded':
+          await el.scrollIntoViewIfNeeded({ timeout: timeoutMs });
+          return this.ok(true);
+
+        case 'ref.innerText':
+          return this.ok(truncateText(await el.innerText(), this.maxSnapshotChars()));
+
+        case 'ref.textContent':
+          return this.ok(truncateText((await el.textContent()) ?? '', this.maxSnapshotChars()));
+
+        case 'ref.inputValue': {
+          const isPassword = await el.evaluate((node: unknown) => {
+            const input = node as { tagName?: string; type?: string } | null;
+            return input?.tagName?.toUpperCase() === 'INPUT' && (input.type || '').toLowerCase() === 'password';
+          }).catch(() => false);
+          if (isPassword) return this.ok('[REDACTED]');
+          return this.ok(await el.inputValue({ timeout: timeoutMs }));
+        }
+
+        case 'ref.isVisible':
+          return this.ok(await el.isVisible());
+
+        case 'ref.boundingBox':
+          return this.ok(await el.boundingBox());
+
+        default:
+          throw new Error(`Unsupported ref operation: ${op}`);
+      }
+    } finally {
+      await el.dispose().catch(() => {});
     }
   }
 
@@ -1004,6 +1396,53 @@ export class GuardedPageController {
       return { text, tag, type, role, box };
     }).catch(() => ({ text: '', tag: '', type: '', role: '', box: null as { x: number; y: number; width: number; height: number } | null }));
 
+    await this.evaluateInteractionPolicy(meta, label, ripple);
+  }
+
+  private async guardElementHandleInteraction(el: ElementHandle<Element>, label: string, ripple: boolean): Promise<void> {
+    const meta = await el.evaluate((node: unknown) => {
+      const htmlEl = node as {
+        innerText?: string;
+        tagName?: string;
+        getAttribute?: (name: string) => string | null;
+        getBoundingClientRect?: () => { x: number; y: number; width: number; height: number };
+      };
+      const text = (htmlEl.innerText || htmlEl.getAttribute?.('aria-label') || htmlEl.getAttribute?.('value') || '').trim().slice(0, 120);
+      const tag = (htmlEl.tagName || '').toLowerCase();
+      const type = (htmlEl.getAttribute?.('type') || '').toLowerCase();
+      const role = (htmlEl.getAttribute?.('role') || '').toLowerCase();
+      const rect = htmlEl.getBoundingClientRect?.();
+      const box = rect && rect.width > 0 && rect.height > 0
+        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        : null;
+      return { text, tag, type, role, box };
+    }).catch(() => ({ text: '', tag: '', type: '', role: '', box: null as { x: number; y: number; width: number; height: number } | null }));
+
+    await this.evaluateInteractionPolicy(meta, label, ripple);
+  }
+
+  private async emitOverlayForElementHandle(el: ElementHandle<Element>, label: string, ripple: boolean): Promise<void> {
+    if (!this.options.liveHandle.hasActiveOverlayConsumer()) {
+      this.options.liveHandle.emitOverlay({ phase: 'acting', label, targetRect: null, ripple });
+      return;
+    }
+    const box = await el.boundingBox().catch(() => null);
+    if (!box) return;
+    this.options.liveHandle.emitOverlay({
+      phase: 'acting',
+      label,
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      targetRect: box,
+      ripple,
+    });
+  }
+
+  private async evaluateInteractionPolicy(
+    meta: { text: string; tag: string; type: string; role: string; box: { x: number; y: number; width: number; height: number } | null },
+    label: string,
+    ripple: boolean,
+  ): Promise<void> {
     const box = meta.box;
     const vp = this.options.liveHandle.getViewport();
     if (box) {
@@ -1339,13 +1778,32 @@ export class GuardedPageController {
         timestamp: Date.now(),
       });
     });
+    this.inflightTracker.attach(page);
+    page.on('dialog', (dialog) => {
+      const message = dialog.message().slice(0, 200);
+      const type = dialog.type();
+      this.capturedDialogs.push({
+        type,
+        message,
+        action: 'dismissed',
+        timestamp: Date.now(),
+      });
+      if (this.capturedDialogs.length > 30) {
+        this.capturedDialogs.splice(0, this.capturedDialogs.length - 30);
+      }
+      void dialog.dismiss().catch(() => {});
+    });
     page.on('close', () => {
       this.pages.delete(id);
     });
+    if (this.usingDocumentCdpGuard) {
+      void this.attachDocumentCdpGuard(page).catch(() => {});
+    }
     return id;
   }
 
   private pushNetwork(entry: InternalNetworkEntry): void {
+    this.networkSeq += 1;
     this.networkLog.push(entry);
     if (this.networkLog.length > MAX_NETWORK_LOG) {
       const evicted = this.networkLog.splice(0, this.networkLog.length - MAX_NETWORK_LOG);
@@ -1440,6 +1898,13 @@ export class GuardedPageController {
 
   markClosed(): void {
     this.closed = true;
+    for (const page of this.pages.values()) {
+      const cdp = this.documentGuardSessions.get(page);
+      if (cdp) {
+        this.documentGuardSessions.delete(page);
+        void cdp.detach().catch(() => {});
+      }
+    }
   }
 
   private maxSnapshotChars(): number {

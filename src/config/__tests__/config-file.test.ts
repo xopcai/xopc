@@ -353,7 +353,12 @@ describe('existing configuration after retired browser settings removal', () => 
 
     const config = loadConfig(path);
     expect(config.browser.enabled).toBe(true);
-    expect(config.browser.driver).toEqual({ kind: 'playwright', headless: true });
+    expect(config.browser.driver).toEqual({
+      kind: 'managed_chrome',
+      windowMode: 'headed',
+      startMinimized: true,
+      channel: 'auto',
+    });
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
       ...settings,
       browser: { enabled: true },

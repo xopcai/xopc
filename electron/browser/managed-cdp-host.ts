@@ -19,12 +19,6 @@ export interface ElectronManagedCdpSessionDelegate {
   closeTab(tabId: string): Promise<void>;
   /** Return false when another Electron feature (e.g. interactive element picker) still needs the debugger attached. */
   canDetachDebugger?(tabId: string): boolean;
-  /**
-   * When true, Electron's native `session.webRequest.onBeforeRequest` enforces
-   * subresource SSRF/origin guards in-process, allowing CDP `Fetch.enable` to
-   * intercept only `Document` requests instead of pausing every image/JS/CSS/XHR.
-   */
-  nativeSubresourceGuard?: boolean;
 }
 
 /** High-frequency CDP events that Playwright never consumes and that otherwise flood IPC + loopback WS. */
@@ -42,29 +36,6 @@ const DEFAULT_NETWORK_BUFFER_LIMITS = {
   maxResourceBufferSize: 4 * 1024 * 1024,
   maxPostDataSize: 256 * 1024,
 };
-
-function narrowFetchEnableParams(params?: Record<string, unknown>): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...(params ?? {}) };
-  const rawPatterns = next.patterns;
-  if (!Array.isArray(rawPatterns) || rawPatterns.length === 0) {
-    next.patterns = [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }];
-    return next;
-  }
-  const allUnfilteredWildcards = rawPatterns.every((pattern) => {
-    if (!pattern || typeof pattern !== 'object') return false;
-    const candidate = pattern as { urlPattern?: unknown; resourceType?: unknown; requestStage?: unknown };
-    return (candidate.urlPattern === undefined || candidate.urlPattern === '*')
-      && candidate.resourceType === undefined
-      && (candidate.requestStage === undefined || candidate.requestStage === 'Request');
-  });
-  if (allUnfilteredWildcards) {
-    next.patterns = rawPatterns.map((pattern) => ({
-      ...(pattern as Record<string, unknown>),
-      resourceType: 'Document',
-    }));
-  }
-  return next;
-}
 
 interface AttachedTabState {
   contents: WebContents;
@@ -203,19 +174,13 @@ export class ElectronManagedCdpBridge {
       async sendCommand(tabId: string, method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
         const tab = delegate.listTabs().find((item) => item.tabId === tabId);
         if (!tab) throw new Error(`Electron managed tab not found: ${tabId}`);
-        const state = ensureDebuggerAttached(tab);
-
-        // Playwright disables Chromium's HTTP cache whenever `context.route` is installed.
-        // Keep HTTP caching enabled so embedded tabs load repeat assets natively from disk/memory cache.
-        if (method === 'Network.setCacheDisabled' && params?.cacheDisabled === true) {
-          return {};
+        if (method === 'Page.getFrameTree' && !tab.contents.isDestroyed() && !tab.contents.getURL() && typeof tab.contents.loadURL === 'function') {
+          await tab.contents.loadURL('about:blank').catch(() => {});
         }
+        const state = ensureDebuggerAttached(tab);
 
         let effectiveParams = params ?? {};
         if (method === 'Fetch.enable') {
-          if (delegate.nativeSubresourceGuard) {
-            effectiveParams = narrowFetchEnableParams(params);
-          }
           state.fetchEnabled = true;
         } else if (method === 'Fetch.disable') {
           state.fetchEnabled = false;

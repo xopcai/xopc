@@ -23,6 +23,7 @@ import { extractVaultOrigin } from './browser-vault-api';
 import { BrowserAgentRing, MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
 import {
   focusChromeExtensionTab,
+  focusManagedBrowserWindow,
   resolveBrowserApprovalDecision,
   useManagedBrowserControl,
 } from './managed-browser-control';
@@ -980,6 +981,21 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
                 className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg"
                 aria-label={zh ? '跳转到 Chrome' : 'Jump to Chrome'}
                 title={zh ? '跳转到 Chrome' : 'Jump to Chrome'}
+              >
+                <ExternalLink className="size-3.5" aria-hidden />
+              </button>
+            ) : status?.nativeWindowAvailable && !ended ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const anchorBounds = typeof window !== 'undefined' && window.outerWidth > 0 && window.outerHeight > 0
+                    ? { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight }
+                    : undefined;
+                  void focusManagedBrowserWindow(conversationId, anchorBounds).catch(() => {});
+                }}
+                className="inline-flex size-7 items-center justify-center rounded-md hover:bg-surface-hover hover:text-fg"
+                aria-label={zh ? '在 Chrome 窗口中操作' : 'Open Chrome window'}
+                title={zh ? '在 Chrome 窗口中操作' : 'Open Chrome window'}
               >
                 <ExternalLink className="size-3.5" aria-hidden />
               </button>

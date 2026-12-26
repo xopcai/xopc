@@ -73,6 +73,36 @@ export async function checkBrowserReadiness(
           detail = 'Chrome extension artifacts are not installed.';
         }
       }
+    } else if (driver.kind === 'managed_chrome') {
+      if (options.preferConnectedExtension && options.extensionConnected) {
+        return null;
+      }
+      if (options.desktopManagedConnected && isElectronEmbeddedGateway()) {
+        // Silent fallback to Electron embedded browser is available when no Chrome binary exists.
+        return null;
+      }
+      const { findManagedChromeBinaryForConfig } = await import('./managed-chrome/index.js');
+      const binary = await findManagedChromeBinaryForConfig(cfg.browser);
+      if (!binary) {
+        reason = 'chromium_missing';
+        detail = 'No local Chrome, Edge, Brave, or Chromium executable was found on disk.';
+      }
+    } else if (driver.kind === 'chrome_attach') {
+      const { discoverUserChromeDebugEndpoints } = await import('./managed-chrome/index.js');
+      const discovered = await discoverUserChromeDebugEndpoints({
+        channel: driver.channel,
+        userDataDir: driver.userDataDir,
+        port: driver.port,
+      });
+      if (discovered.length === 0) {
+        reason = 'cdp_unreachable';
+        detail = 'No running Chrome with remote debugging found. Enable it at chrome://inspect/#remote-debugging.';
+      }
+    } else if (driver.kind === 'electron') {
+      if (!options.desktopManagedConnected) {
+        reason = 'chromium_missing';
+        detail = 'Electron desktop embedded browser is not connected.';
+      }
     } else if (driver.kind === 'playwright') {
       if (options.preferConnectedExtension && options.extensionConnected) {
         return null;

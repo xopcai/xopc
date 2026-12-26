@@ -18,6 +18,7 @@ vi.mock('../use-browser-settings-form', () => ({ useBrowserSettingsForm: () => (
 vi.mock('../browser-settings-route-layout', () => ({ BrowserSettingsRouteLayout: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../browser-status-panel', () => ({ BrowserStatusPanel: () => null }));
 vi.mock('../browser-vault-panel', () => ({ BrowserVaultPanel: () => null }));
+vi.mock('../browser-playbooks-panel', () => ({ BrowserPlaybooksPanel: () => null }));
 
 import { AgentBrowserSettingsPage } from '../browser-settings-page';
 import { useLocaleStore } from '@/stores/locale-store';

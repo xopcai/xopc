@@ -66,3 +66,61 @@ it('registers Electron managed tabs quietly when the right pane is closed and fo
   expect(pane?.open).toBe(true);
   expect(pane?.activeId).toBe('tab-2');
 });
+
+it('never invokes browser:navigate or displays "blank" when initialUrl is about:blank, and matches native Electron tabs by sessionId in openBrowserActivity', async () => {
+  const { openBrowserActivity } = await import('../managed-browser-control');
+  const api = {
+    ensure: vi.fn(async () => ({
+      id: 'native-uuid-1',
+      workspaceTabId: 'managed-browser:conv-blank',
+      scope: 'conv-blank',
+      url: '',
+      title: 'Browser',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      managed: { sessionId: 'bs_123', conversationId: 'conv-blank', status: 'running' as const },
+    })),
+    close: vi.fn(async () => true),
+    present: vi.fn(async () => {}),
+    navigate: vi.fn(async () => {}),
+  };
+  window.electronAPI = { browser: api } as any;
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  useGatewayStore.setState({ conversationId: 'public-test-identity' });
+  useRightWorkspaceStore.setState({ panes: {} });
+  useRightWorkspaceStore.getState().openManagedBrowserTab('managed-browser:conv-blank', 'conv-blank', 'Browser', 'about:blank', true);
+  const createdTab = useRightWorkspaceStore.getState().panes['conv-blank']?.tabs[0];
+  expect(createdTab?.kind).toBe('browser');
+  if (createdTab?.kind === 'browser') {
+    expect(createdTab.initialUrl).toBeUndefined();
+  }
+
+  // Even if a legacy tab object still carries initialUrl="about:blank", BrowserTabView must never navigate to it or display "blank".
+  const legacyTab = { id: 'managed-browser:conv-blank', kind: 'browser' as const, title: 'Browser', initialUrl: 'about:blank', visitedAt: 1 };
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<BrowserTabView tab={legacyTab} scope="conv-blank" active />));
+  expect(api.navigate).not.toHaveBeenCalled();
+  const input = container.querySelector('input');
+  expect(input?.value).toBe('');
+  expect(container.textContent).not.toContain('Use an HTTP or HTTPS address');
+
+  // openBrowserActivity should open the native Electron tab even when Playwright's browserTabId ("tab-1") differs from Electron's UUID.
+  useRightWorkspaceStore.setState({ panes: {} });
+  openBrowserActivity('conv-blank', {
+    available: true,
+    mode: 'managed',
+    status: 'running',
+    driver: 'desktop',
+    browserSessionId: 'bs_123',
+    browserTabId: 'tab-1',
+    url: 'https://kyfw.12306.cn/otn/resources/login.html',
+  });
+  const opened = useRightWorkspaceStore.getState().panes['conv-blank'];
+  expect(opened?.open).toBe(true);
+  expect(opened?.activeId).toBe('managed-browser:conv-blank');
+});
