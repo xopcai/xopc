@@ -3,7 +3,9 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { resolveGatewayAuth, assertGatewayAuthConfigured } from '../../auth.js';
+import { createHonoApp } from '../../hono/app.js';
 import { auth } from '../../hono/middleware/auth.js';
+import type { GatewayService } from '../../service.js';
 import { getAssistantOwnerId, getGatewayPrincipal } from '../gateway-principal.js';
 import { checkBrowserOrigin } from '../origin-check.js';
 import {
@@ -128,9 +130,13 @@ describe('cloud-edge-assertion', () => {
       assistantOwnerId: getAssistantOwnerId(c),
     }));
 
-    // Missing assertion rejected
+    // Missing assertion rejected without leaking granular internal failure reason
     const missing = await app.request('/api/me');
     expect(missing.status).toBe(401);
+    expect(await missing.json()).toEqual({
+      error: 'Unauthorized',
+      code: 'invalid_edge_assertion',
+    });
 
     // Valid assertion sets owner principal (tenant owns their dedicated Cloud Cell)
     const nowSec = Math.floor(Date.now() / 1_000);
@@ -172,5 +178,80 @@ describe('cloud-edge-assertion', () => {
         isLocalClient: false,
       }),
     ).toMatchObject({ ok: false });
+  });
+
+  it('blocks public gateway routes in Cloud Cell mode unless a valid Edge Assertion is present, except /health', async () => {
+    const env: NodeJS.ProcessEnv = {
+      XOPC_CLOUD_CELL: 'true',
+      XOPC_CLOUD_TENANT_ID: 'ws_alpha',
+      XOPC_CLOUD_INSTANCE_ID: 'cw_ws_alpha:cell',
+      XOPC_CLOUD_GENERATION: '2',
+      XOPC_CLOUD_EDGE_PUBLIC_KEY_PEM: keyA.publicKey,
+    };
+    const resolved = resolveGatewayAuth({ env });
+
+    const mockService = {
+      currentConfig: { gateway: { port: 18790, bind: 'lan', corsOrigins: [] } },
+      getResolvedAuth: () => resolved,
+      getEffectiveListenPort: () => 18790,
+      getHealth: () => ({ ready: true }),
+      getExtensionLoader: () => undefined,
+      emit: () => {},
+      realtime: { disconnectPrincipal: () => {} },
+    } as unknown as GatewayService;
+
+    const app = createHonoApp({ service: mockService, listenHost: '0.0.0.0' });
+
+    // Minimal `/health` probe stays reachable without Edge Assertion
+    const healthRes = await app.request('/health');
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({ status: 'ok', ready: true });
+
+    // Public routes must fail closed without a valid Edge Assertion and never leak reason
+    for (const [method, path] of [
+      ['GET', '/api'],
+      ['GET', '/api/health'],
+      ['POST', '/api/gateway-identity/challenge'],
+      ['GET', '/api/extensions/sample-ext/assets/index.html'],
+    ] as const) {
+      const res = await app.request(path, { method });
+      expect(res.status, `${method} ${path} should be 401`).toBe(401);
+      expect(await res.json()).toEqual({
+        error: 'Unauthorized',
+        code: 'invalid_edge_assertion',
+      });
+    }
+
+    // Wrong tenant assertion is also rejected with opaque 401 body
+    const nowSec = Math.floor(Date.now() / 1_000);
+    const wrongTenantToken = signTestAssertion(
+      { ...baseClaims, tid: 'ws_other', iat: nowSec, exp: nowSec + 30 },
+      keyA.privateKey,
+    );
+    const wrongRes = await app.request('/api/health', {
+      headers: { [EDGE_ASSERTION_HEADER]: wrongTenantToken },
+    });
+    expect(wrongRes.status).toBe(401);
+    expect(await wrongRes.json()).toEqual({
+      error: 'Unauthorized',
+      code: 'invalid_edge_assertion',
+    });
+
+    // Valid Edge Assertion allows access to /api and /api/health
+    const validToken = signTestAssertion(
+      { ...baseClaims, iat: nowSec, exp: nowSec + 30 },
+      keyA.privateKey,
+    );
+    const apiHealthRes = await app.request('/api/health', {
+      headers: { [EDGE_ASSERTION_HEADER]: validToken },
+    });
+    expect(apiHealthRes.status).toBe(200);
+    expect(await apiHealthRes.json()).toMatchObject({ status: 'ok', ready: true });
+
+    const apiIndexRes = await app.request('/api', {
+      headers: { [EDGE_ASSERTION_HEADER]: validToken },
+    });
+    expect(apiIndexRes.status).toBe(200);
+    expect(await apiIndexRes.json()).toMatchObject({ service: 'xopc-gateway' });
   });
 });

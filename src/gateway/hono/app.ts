@@ -189,11 +189,38 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   };
 
   app.use(logContextMiddleware());
-  app.use(cloudCellActivityMiddleware());
   app.use(logger({
     trustedProxies: service.currentConfig.gateway?.trustedProxies,
     allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
   }));
+  // In Hosted Cloud Cell mode, fail closed on every HTTP route except `/health` unless
+  // the request carries a verified Ed25519 Edge Assertion. Running this before
+  // `cloudCellActivityMiddleware` also prevents unauthenticated probes from keeping an
+  // idle Cell awake.
+  app.use(async (c, next) => {
+    const cloudEdge = service.getResolvedAuth().cloudEdge;
+    if (!cloudEdge) return next();
+    if (c.req.method === 'GET' && c.req.path === '/health') {
+      return next();
+    }
+    const verified = verifyCloudEdgeAssertion({
+      token: c.req.header(EDGE_ASSERTION_HEADER),
+      remoteAddress: resolveRequestRemoteAddress(c),
+      config: cloudEdge,
+    });
+    if (verified.ok === false) {
+      log.warn(
+        { path: c.req.path, method: c.req.method, reason: verified.reason },
+        `HTTP ingress rejected: cloud-edge assertion failed (${verified.reason})`,
+      );
+      return c.json(
+        { error: 'Unauthorized', code: 'invalid_edge_assertion' },
+        401,
+      );
+    }
+    return next();
+  });
+  app.use(cloudCellActivityMiddleware());
 
   app.use(async (c, next) => {
     // Older frpc processes rewrite Host to the registered public hostname.
