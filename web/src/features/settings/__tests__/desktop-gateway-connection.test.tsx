@@ -95,3 +95,50 @@ it('discovers XOPC Cloud Brain via /.well-known/xopc-platform and connects in 1 
   expect(connectCloud).toHaveBeenCalledWith({ platformUrl: 'https://console.xopc.ai' });
   expect(mocks.mutate).toHaveBeenCalled();
 });
+
+it('signs in to XOPC Cloud with a 2-step email OTP flow', async () => {
+  const cloudSendOtp = vi.fn().mockResolvedValue({ ok: true, cloudOrigin: 'https://app.xopc.ai' });
+  const cloudVerifyOtp = vi.fn().mockResolvedValue({
+    ok: true,
+    cloudOrigin: 'https://app.xopc.ai',
+    email: 'ada@example.com',
+    displayName: 'Ada',
+  });
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    value: {
+      gateway: {
+        connection: vi.fn(),
+        switchConnection: mocks.switch,
+        cloudSendOtp,
+        cloudVerifyOtp,
+      },
+    },
+  });
+  await act(async () => root.render(<DesktopGatewayConnection />));
+  await click('更改连接');
+
+  const selectTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="连接到"]')!;
+  await act(async () => selectTrigger.click());
+  const cloudAccountOption = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+    el => el.textContent?.includes('XOPC Cloud'),
+  )!;
+  await act(async () => cloudAccountOption.click());
+
+  const emailInput = container.querySelector<HTMLInputElement>('input[type="email"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(emailInput, 'ada@example.com');
+    emailInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('发送验证码');
+  expect(cloudSendOtp).toHaveBeenCalledWith({ email: 'ada@example.com' });
+
+  const otpInput = container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(otpInput, '123456');
+    otpInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await submit();
+  expect(cloudVerifyOtp).toHaveBeenCalledWith({ email: 'ada@example.com', otp: '123456' });
+  expect(mocks.mutate).toHaveBeenCalled();
+});

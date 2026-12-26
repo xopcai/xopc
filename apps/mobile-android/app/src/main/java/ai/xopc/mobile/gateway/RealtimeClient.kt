@@ -231,6 +231,8 @@ internal interface RealtimeGatewayAdapter {
     expectedGatewayId: String,
   ): RoutedGatewayResponse = requestWithOrigin(path, method, body, expectedGatewayId)
   fun connectionProof(origin: String, path: String, ticket: String): String
+  fun webSocketHeaders(origin: String, path: String, ticket: String): Map<String, String> =
+    mapOf("X-Xopc-Proof" to connectionProof(origin, path, ticket))
   fun selectBestRoute(forceFailover: Boolean = false): Boolean = false
   suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
     request("/api/health", expectedGatewayId = expectedGatewayId)
@@ -259,6 +261,8 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
     gateway.requestOnOrigin(origin, path, method, body, expectedGatewayId = expectedGatewayId)
   override fun connectionProof(origin: String, path: String, ticket: String): String =
     DeviceRequestProof.connection(origin, path, ticket)
+  override fun webSocketHeaders(origin: String, path: String, ticket: String): Map<String, String> =
+    gateway.webSocketHeaders(origin, path, ticket)
 
   override fun selectBestRoute(forceFailover: Boolean): Boolean =
     gateway.evaluateBestRoute(gateway.currentNetworkEnvironment(), forceFailover)
@@ -1071,13 +1075,13 @@ internal class RealtimeClient internal constructor(
       }
     }
 
-    val connectionProof = runInterruptible(ioDispatcher) {
-      hostGateway.connectionProof(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
+    val wsHeaders = runInterruptible(ioDispatcher) {
+      hostGateway.webSocketHeaders(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
     }
+    val wsRequestBuilder = XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
+    wsHeaders.forEach { (k, v) -> wsRequestBuilder.header(k, v) }
     val socket = webSocketFactory.newWebSocket(
-      XopcLinkLoopback.socketRequest(origin, "/api/realtime/v1/ws")
-        .header("X-Xopc-Proof", connectionProof)
-        .build(),
+      wsRequestBuilder.build(),
       listener,
     )
 

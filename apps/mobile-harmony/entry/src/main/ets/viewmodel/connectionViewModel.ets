@@ -170,6 +170,63 @@ export class XopcConnectionViewModel {
       if (!this.errorMessage && (this.gatewayPage === 'add' || this.profiles.length > 0)) this.gatewayPage = 'manage';
     }
   }
+
+  async sendCloudOtp(email: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      await gatewaySession.cloudAuth.sendEmailOtp(email);
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async signInCloudWithOtp(email: string, otp: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      const tokens = await gatewaySession.cloudAuth.signInWithEmailOtp(email, otp, 'HarmonyOS');
+      realtimeClient.reset(); pushNotifications.reset();
+      const profile = await gatewaySession.activateCloudSession(tokens, email);
+      this.gatewayName = profile.name; this.connected = true;
+      if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
+      this.syncProfiles();
+      realtimeClient.start();
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.syncProfiles(); this.busy = false;
+    }
+  }
+
+  async refreshCloudBootstrap(): Promise<void> {
+    try { await gatewaySession.refreshCloudBootstrap(); }
+    catch (_) { /* non-fatal */ }
+  }
+
+  async deleteCloudAccount(gatewayId: string): Promise<void> {
+    if (this.busy || pushNotifications.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      const wasActive = gatewayId === this.activeGatewayId;
+      await gatewaySession.deleteCloudAccount(gatewayId);
+      this.syncProfiles();
+      if (wasActive) {
+        realtimeClient.reset(); pushNotifications.reset();
+        if (this.connected) realtimeClient.start();
+      }
+      this.probes = this.probes.filter((item: XopcGatewayProbeState): boolean => item.gatewayId !== gatewayId);
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.busy = false;
+    }
+  }
 }
 
 export const connectionModel: XopcConnectionViewModel = new XopcConnectionViewModel();

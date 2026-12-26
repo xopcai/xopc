@@ -42,9 +42,11 @@ export interface XopcPairingResponse {
   routes?: XopcRoute[]; scopes?: string[];
 }
 export type XopcNetworkEnvironment = 'offline' | 'wifi' | 'cellular' | 'other';
+export type XopcProfileKind = 'selfHosted' | 'cloud';
 export interface XopcProfile {
   gatewayId: string; name: string; gatewayPublicKey: string; deviceId: string;
   routes: XopcRoute[]; activeRouteId: string; pinnedRoute?: boolean;
+  kind?: XopcProfileKind; cloudEmail?: string;
 }
 export interface XopcGatewayProbe {
   gatewayId: string; status: string; latencyMs: number; routeUrl: string; checkedAt: number; version: string;

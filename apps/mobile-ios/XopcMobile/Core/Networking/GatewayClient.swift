@@ -169,6 +169,8 @@ extension GatewayServing {
 }
 
 struct GatewayClient: GatewayServing, Sendable {
+    nonisolated(unsafe) static var cloudWakeRetryDelayOverride: Double?
+
     let configuration: GatewayConfiguration
     let session: URLSession
     let decoder: JSONDecoder

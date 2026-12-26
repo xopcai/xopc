@@ -1,0 +1,371 @@
+import { secureOrigin } from '../common/protocol';
+import { XopcProfile } from '../model/gateway';
+import { rawHttpRequest } from './transport';
+
+export const DEFAULT_CLOUD_ORIGIN: string = 'https://app.xopc.ai';
+export const CLOUD_CLIENT_KIND: string = 'harmony';
+export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/billing';
+
+export interface XopcCloudTokens {
+  accessToken: string;
+  refreshToken: string;
+  accessTokenExpiresAt: number;
+  refreshTokenExpiresAt: number;
+  userId?: string;
+  email?: string;
+  displayName?: string;
+}
+
+export interface XopcCloudBootstrap {
+  userId?: string;
+  email?: string;
+  displayName?: string;
+  creditsBalance?: number;
+  cellState?: string;
+  cellReady: boolean;
+}
+
+export interface XopcCloudHttpResponse {
+  status: number;
+  body: string;
+}
+
+export type XopcCloudHttpTransport = (
+  origin: string,
+  path: string,
+  method: string,
+  body: string | undefined,
+  headers: Record<string, string>,
+) => Promise<XopcCloudHttpResponse>;
+
+export class XopcCloudAuthError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export type XopcCloudRuntimeListener = (status: XopcCloudRuntimeStatus) => void;
+
+export class XopcCloudRuntimeStatus {
+  isWaking: boolean = false;
+  wakeStartedAtMs: number = 0;
+  insufficientCredits: boolean = false;
+  creditsBalance: number = -1;
+  email: string = '';
+  cellState: string = '';
+  private listeners: XopcCloudRuntimeListener[] = [];
+
+  subscribe(listener: XopcCloudRuntimeListener): () => void {
+    this.listeners.push(listener);
+    listener(this);
+    return (): void => {
+      this.listeners = this.listeners.filter((fn: XopcCloudRuntimeListener): boolean => fn !== listener);
+    };
+  }
+
+  private notify(): void {
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i](this);
+    }
+  }
+
+  markWaking(nowMs: number = Date.now()): void {
+    this.isWaking = true;
+    if (this.wakeStartedAtMs === 0) this.wakeStartedAtMs = nowMs;
+    this.notify();
+  }
+
+  clearWaking(): void {
+    this.isWaking = false;
+    this.wakeStartedAtMs = 0;
+    this.notify();
+  }
+
+  markInsufficientCredits(): void {
+    this.isWaking = false;
+    this.wakeStartedAtMs = 0;
+    this.insufficientCredits = true;
+    this.notify();
+  }
+
+  clearInsufficientCredits(): void {
+    this.insufficientCredits = false;
+    this.notify();
+  }
+
+  updateBootstrap(bootstrap: XopcCloudBootstrap): void {
+    if (bootstrap.email) this.email = bootstrap.email;
+    if (bootstrap.cellState) this.cellState = bootstrap.cellState;
+    if (typeof bootstrap.creditsBalance === 'number' && Number.isFinite(bootstrap.creditsBalance)) {
+      this.creditsBalance = bootstrap.creditsBalance;
+      if (bootstrap.creditsBalance > 0) this.insufficientCredits = false;
+    }
+    this.notify();
+  }
+
+  reset(): void {
+    this.isWaking = false;
+    this.wakeStartedAtMs = 0;
+    this.insufficientCredits = false;
+    this.creditsBalance = -1;
+    this.email = '';
+    this.cellState = '';
+    this.notify();
+  }
+}
+
+export const cloudRuntimeStatus: XopcCloudRuntimeStatus = new XopcCloudRuntimeStatus();
+
+export function isCloudProfile(profile: XopcProfile | undefined): boolean {
+  return profile?.kind === 'cloud';
+}
+
+export function cloudProfileGatewayId(origin: string = DEFAULT_CLOUD_ORIGIN): string {
+  const normalized = secureOrigin(origin).replace(/\/+$/, '').toLowerCase();
+  const host = normalized.replace(/^https:\/\//, '').replace(/[^a-z0-9.-]/g, '-');
+  return 'cloud-' + host;
+}
+
+export function isCloudWakingError(status: number, body: string): boolean {
+  if (status !== 503) return false;
+  const lower = body.toLowerCase();
+  return lower.includes('instance_waking') || lower.includes('cell_quiescing') || lower.includes('cell_waking') || lower.includes('waking');
+}
+
+export function isInsufficientCreditsError(status: number, body: string): boolean {
+  if (status !== 402) return false;
+  const lower = body.toLowerCase();
+  return lower.length === 0 || lower.includes('insufficient_credits') || lower.includes('credits');
+}
+
+interface CloudErrorBody {
+  error?: string | { code?: string; message?: string };
+  code?: string;
+  message?: string;
+}
+
+interface CloudTokenPayload {
+  accessToken?: string;
+  refreshToken?: string;
+  accessTokenExpiresAt?: number;
+  refreshTokenExpiresAt?: number;
+  expiresIn?: number;
+  refreshExpiresIn?: number;
+  user?: { id?: string; email?: string; name?: string };
+}
+
+interface CloudBootstrapPayload {
+  user?: { id?: string; email?: string; name?: string };
+  credits?: { balance?: number; available?: number };
+  creditsBalance?: number;
+  cell?: { state?: string; status?: string; ready?: boolean };
+}
+
+function normalizeEpochMs(raw: number): number {
+  return raw > 0 && raw < 100000000000 ? raw * 1000 : raw;
+}
+
+function parseCloudError(response: XopcCloudHttpResponse): XopcCloudAuthError {
+  let code = '';
+  let message = '';
+  try {
+    const parsed = JSON.parse(response.body) as CloudErrorBody;
+    if (parsed.error && typeof parsed.error === 'object') {
+      code = parsed.error.code ?? '';
+      message = parsed.error.message ?? '';
+    } else if (typeof parsed.error === 'string') {
+      code = parsed.error;
+    }
+    if (!code && typeof parsed.code === 'string') code = parsed.code;
+    if (!message && typeof parsed.message === 'string') message = parsed.message;
+  } catch (_) {
+    // Non-JSON error body
+  }
+  return new XopcCloudAuthError(
+    response.status,
+    code || 'HTTP_' + response.status,
+    message || code || 'Cloud request failed (' + response.status + ')',
+  );
+}
+
+async function defaultCloudHttp(
+  origin: string,
+  path: string,
+  method: string,
+  body: string | undefined,
+  headers: Record<string, string>,
+): Promise<XopcCloudHttpResponse> {
+  const requestHeaders: Record<string, string> = {
+    'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+  };
+  const keys = Object.keys(headers);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (headers[k] !== undefined && headers[k] !== '') requestHeaders[k] = headers[k];
+  }
+  return rawHttpRequest(origin, path, method, body, requestHeaders);
+}
+
+export class XopcCloudAuthClient {
+  private transport: XopcCloudHttpTransport;
+  private clockMs: () => number;
+
+  constructor(
+    transport: XopcCloudHttpTransport = defaultCloudHttp,
+    clockMs: () => number = (): number => Date.now(),
+  ) {
+    this.transport = transport;
+    this.clockMs = clockMs;
+  }
+
+  async sendEmailOtp(email: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.includes('@') || cleanEmail.length > 254) throw new Error('INVALID_EMAIL');
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/auth/email-otp/send-verification-otp',
+      'POST',
+      JSON.stringify({ email: cleanEmail, type: 'sign-in' }),
+      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+  }
+
+  async signInWithEmailOtp(
+    email: string,
+    otp: string,
+    deviceName: string = 'HarmonyOS',
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<XopcCloudTokens> {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+    if (!cleanEmail.includes('@') || cleanOtp.length < 4 || cleanOtp.length > 12) throw new Error('INVALID_OTP');
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/mobile/auth/email-otp',
+      'POST',
+      JSON.stringify({
+        email: cleanEmail,
+        otp: cleanOtp,
+        clientKind: CLOUD_CLIENT_KIND,
+        deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
+      }),
+      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+    return this.parseTokens(res.body, cleanEmail);
+  }
+
+  async refresh(refreshToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudTokens> {
+    if (!refreshToken.trim()) throw new Error('MISSING_REFRESH_TOKEN');
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/mobile/auth/refresh',
+      'POST',
+      JSON.stringify({ refreshToken }),
+      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+    return this.parseTokens(res.body, undefined, refreshToken);
+  }
+
+  async logout(accessToken: string | undefined, refreshToken: string | undefined, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    const headers: Record<string, string> = { 'x-xopc-client-kind': CLOUD_CLIENT_KIND };
+    if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
+    const payload = refreshToken ? JSON.stringify({ refreshToken }) : '{}';
+    try {
+      await this.transport(secureOrigin(origin), '/api/cloud/mobile/auth/logout', 'POST', payload, headers);
+    } catch (_) {
+      // Best-effort remote revocation
+    }
+  }
+
+  async bootstrap(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudBootstrap> {
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/bootstrap',
+      'GET',
+      undefined,
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+    const data = JSON.parse(res.body) as CloudBootstrapPayload;
+    const balance = typeof data.credits?.balance === 'number'
+      ? data.credits.balance
+      : typeof data.credits?.available === 'number'
+        ? data.credits.available
+        : typeof data.creditsBalance === 'number'
+          ? data.creditsBalance
+          : undefined;
+    const cellState = data.cell?.state ?? data.cell?.status;
+    return {
+      userId: data.user?.id,
+      email: data.user?.email,
+      displayName: data.user?.name,
+      creditsBalance: balance,
+      cellState,
+      cellReady: data.cell?.ready === true || cellState === 'running',
+    };
+  }
+
+  async prewarm(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    try {
+      await this.transport(
+        secureOrigin(origin),
+        '/api/cloud/prewarm?wait=false',
+        'POST',
+        '{}',
+        {
+          'Authorization': 'Bearer ' + accessToken,
+          'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+        },
+      );
+    } catch (_) {
+      // Best-effort prewarm
+    }
+  }
+
+  async deleteAccount(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
+    const res = await this.transport(
+      secureOrigin(origin),
+      '/api/cloud/account/delete',
+      'POST',
+      JSON.stringify({ confirm: 'DELETE' }),
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+  }
+
+  private parseTokens(raw: string, fallbackEmail?: string, fallbackRefresh?: string): XopcCloudTokens {
+    const now = this.clockMs();
+    const data = JSON.parse(raw) as CloudTokenPayload;
+    if (!data.accessToken) throw new XopcCloudAuthError(502, 'INVALID_RESPONSE', 'Missing accessToken');
+    const refreshToken = data.refreshToken ?? fallbackRefresh ?? '';
+    if (!refreshToken) throw new XopcCloudAuthError(502, 'INVALID_RESPONSE', 'Missing refreshToken');
+    const accessTokenExpiresAt = typeof data.accessTokenExpiresAt === 'number'
+      ? normalizeEpochMs(data.accessTokenExpiresAt)
+      : now + (typeof data.expiresIn === 'number' ? data.expiresIn : 3600) * 1000;
+    const refreshTokenExpiresAt = typeof data.refreshTokenExpiresAt === 'number'
+      ? normalizeEpochMs(data.refreshTokenExpiresAt)
+      : now + (typeof data.refreshExpiresIn === 'number' ? data.refreshExpiresIn : 2592000) * 1000;
+    return {
+      accessToken: data.accessToken,
+      refreshToken,
+      accessTokenExpiresAt,
+      refreshTokenExpiresAt,
+      userId: data.user?.id,
+      email: data.user?.email ?? fallbackEmail,
+      displayName: data.user?.name,
+    };
+  }
+}

@@ -746,6 +746,14 @@ extension GatewayClient {
         var request = URLRequest(url: wsURL)
         request.timeoutInterval = 15
         request.setValue("\(ticket.protocolName), \(ticket.ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        if configuration.isCloud {
+            request.httpShouldHandleCookies = false
+            if !configuration.token.isEmpty {
+                request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+            }
+            request.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
+            return request
+        }
         return try await GatewayPairingService.shared.signedSocketRequest(request, ticket: ticket.ticket)
     }
 

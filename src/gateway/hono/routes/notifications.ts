@@ -8,7 +8,7 @@ import {
 } from '../../../notifications/store.js';
 
 import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
-import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { getGatewayPrincipal, resolveCloudMobilePushIdentity } from '../../security/gateway-principal.js';
 
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -37,9 +37,11 @@ export function registerNotificationRoutes(authenticated: Hono, _deps: Authentic
   authenticated.post('/api/notifications/:id/ack', async (c) => {
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     const principal = getGatewayPrincipal(c);
-    const deviceId = principal.kind === 'device' ? principal.deviceId : undefined;
+    const cloudIdentity = resolveCloudMobilePushIdentity(principal);
+    const deviceId = principal.kind === 'device' ? principal.deviceId : cloudIdentity?.deviceId;
     const device = deviceId ? getDevice(deviceId) : undefined;
-    const deviceConsumer = device && `${device.platform}:${deviceId}`;
+    const devicePlatform = device?.platform ?? cloudIdentity?.platform;
+    const deviceConsumer = deviceId && devicePlatform ? `${devicePlatform}:${deviceId}` : undefined;
     const consumerId = body?.consumerId === undefined ? deviceConsumer : stringField(body.consumerId, 160);
     const surface = body?.surface;
     if (!consumerId || (surface !== 'web' && surface !== 'electron' && surface !== 'mobile')) {

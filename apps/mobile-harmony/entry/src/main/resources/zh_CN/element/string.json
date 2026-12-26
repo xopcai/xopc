@@ -1353,6 +1353,26 @@
     {"name":"chat_memory_receipt_reverted","value":"已撤销"},
     {"name":"chat_memory_receipt_undo_failed","value":"撤销记忆变更失败，请重试。"},
     {"name":"chat_memory_feedback_failed","value":"提交反馈失败，请重试。"},
-    {"name":"chat_memory_forget_failed","value":"遗忘记忆失败，请重试。"}
+    {"name":"chat_memory_forget_failed","value":"遗忘记忆失败，请重试。"},
+    {"name":"cloud_badge","value":"云端"},
+    {"name":"cloud_signin_cta","value":"使用 XOPC Cloud 账号登录"},
+    {"name":"cloud_signin_title","value":"登录 XOPC Cloud"},
+    {"name":"cloud_signin_hint","value":"无需部署本地网关，输入邮箱获取 6 位验证码即可直接使用。"},
+    {"name":"cloud_email_placeholder","value":"输入邮箱地址"},
+    {"name":"cloud_otp_placeholder","value":"输入 6 位验证码"},
+    {"name":"cloud_send_otp","value":"发送验证码"},
+    {"name":"cloud_verify_and_start","value":"登录并开始使用"},
+    {"name":"cloud_change_email","value":"更换邮箱"},
+    {"name":"cloud_account_section","value":"XOPC Cloud 云端账号"},
+    {"name":"cloud_credits_value","value":"%s 积分"},
+    {"name":"cloud_sign_out","value":"退出登录"},
+    {"name":"cloud_delete_account","value":"注销账号"},
+    {"name":"cloud_deleting_account","value":"正在注销…"},
+    {"name":"cloud_delete_account_confirm","value":"注销后将永久删除你的 XOPC Cloud 账号、云端工作空间与全部数据，且无法恢复。"},
+    {"name":"cloud_waking_title","value":"正在唤醒云端实例…"},
+    {"name":"cloud_waking_hint","value":"你的专属云端空间正在恢复运行，通常几秒内就绪。"},
+    {"name":"cloud_credits_exhausted_title","value":"云端积分不足"},
+    {"name":"cloud_credits_exhausted_hint","value":"请前往网页控制台充值积分后继续使用云端模型。"},
+    {"name":"cloud_open_console","value":"前往控制台"}
   ]
 }

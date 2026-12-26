@@ -204,6 +204,7 @@ export function auth(config?: AuthConfig) {
           kind: 'owner',
           principalId: result.claims.sub,
           accessSessionId: result.claims.sid,
+          clientKind: result.claims.kind,
           scopes: ['gateway.admin'],
         });
         await next();

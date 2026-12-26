@@ -33,23 +33,15 @@ extension GatewayClient {
             request.setValue(headerValue, forHTTPHeaderField: headerKey)
         }
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GatewayClientError.transport
-        }
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw GatewayClientError.invalidResponse
-        }
+        let (data, httpResponse) = try await performRequest(request)
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
             let body = (try? decoder.decode(GatewayEnvelope<IgnoredResponse>.self, from: data))?.error
                 ?? (try? decoder.decode(GatewayErrorPayload.self, from: data))
             if let mapped = mapHTTPError?(httpResponse.statusCode, body) {
                 throw mapped
+            }
+            if httpResponse.statusCode == 402 {
+                throw GatewayClientError.insufficientCredits(message: body?.message)
             }
             throw GatewayClientError.http(
                 statusCode: httpResponse.statusCode,
@@ -97,19 +89,12 @@ extension GatewayClient {
         if !configuration.token.isEmpty {
             request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
         }
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw GatewayClientError.transport
-        }
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw GatewayClientError.invalidResponse
-        }
+        let (data, httpResponse) = try await performRequest(request)
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
             let body = try? decoder.decode(GatewayErrorPayload.self, from: data)
+            if httpResponse.statusCode == 402 {
+                throw GatewayClientError.insufficientCredits(message: body?.message)
+            }
             throw GatewayClientError.http(statusCode: httpResponse.statusCode, message: body?.message)
         }
         if let expectedETag, httpResponse.value(forHTTPHeaderField: "ETag") != expectedETag {
@@ -137,9 +122,22 @@ extension GatewayClient {
         if !configuration.token.isEmpty {
             request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
         }
-        let (data, response): (Data, URLResponse)
+        let (data, httpResponse) = try await performRequest(request)
+        return (httpResponse.statusCode, data)
+    }
+
+    func performRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if !configuration.isCloud {
+            return try await performSelfHostedRequest(original)
+        }
+        return try await performCloudRequest(original)
+    }
+
+    private func performSelfHostedRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let data: Data
+        let response: URLResponse
         do {
-            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(request))
+            (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(original))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -148,7 +146,113 @@ extension GatewayClient {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw GatewayClientError.invalidResponse
         }
-        return (httpResponse.statusCode, data)
+        return (data, httpResponse)
+    }
+
+    private func performCloudRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var state = CloudRequestLoopState(token: configuration.token)
+        while true {
+            let (data, httpResponse) = try await executeCloudAttempt(original, state: state)
+            switch await nextCloudAction(data: data, response: httpResponse, state: &state) {
+            case .returnResponse:
+                return (data, httpResponse)
+            case .retryImmediately:
+                continue
+            case let .retryAfter(delay):
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    await CloudRuntimeStatus.shared.endWake(succeeded: false)
+                    throw CancellationError()
+                }
+            }
+        }
+    }
+
+    private func executeCloudAttempt(
+        _ original: URLRequest,
+        state: CloudRequestLoopState
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = original
+        request.httpShouldHandleCookies = false
+        request.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
+        if !state.token.isEmpty {
+            request.setValue("Bearer \(state.token)", forHTTPHeaderField: "Authorization")
+        }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+                throw GatewayClientError.invalidResponse
+            }
+            return (data, httpResponse)
+        } catch is CancellationError {
+            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+            throw CancellationError()
+        } catch {
+            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+            throw GatewayClientError.transport
+        }
+    }
+
+    private func nextCloudAction(
+        data: Data,
+        response: HTTPURLResponse,
+        state: inout CloudRequestLoopState
+    ) async -> CloudRequestAction {
+        if (200 ..< 300).contains(response.statusCode) {
+            if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: true) }
+            return .returnResponse
+        }
+        if response.statusCode == 401, !state.refreshedOnce, let profileID = configuration.localIdentity {
+            state.refreshedOnce = true
+            if let nextToken = await CloudRuntimeStatus.shared.refreshAccessToken(forProfileID: profileID), !nextToken.isEmpty {
+                state.token = nextToken
+                return .retryImmediately
+            }
+        }
+        if response.statusCode == 402 {
+            let body = decodeGatewayError(from: data)
+            await CloudRuntimeStatus.shared.markInsufficientCredits(message: body?.message)
+            return .returnResponse
+        }
+        if response.statusCode == 503, state.wakeAttempt < 10, isCloudWakingResponse(data: data, response: response) {
+            state.wakeAttempt += 1
+            if !state.beganWake {
+                state.beganWake = true
+                await CloudRuntimeStatus.shared.beginWake()
+            }
+            return .retryAfter(cloudWakeDelaySeconds(attempt: state.wakeAttempt, response: response))
+        }
+        if state.beganWake { await CloudRuntimeStatus.shared.endWake(succeeded: false) }
+        return .returnResponse
+    }
+
+    private func decodeGatewayError(from data: Data) -> GatewayErrorPayload? {
+        (try? decoder.decode(GatewayEnvelope<IgnoredResponse>.self, from: data))?.error
+            ?? (try? decoder.decode(GatewayErrorPayload.self, from: data))
+    }
+
+    private func isCloudWakingResponse(data: Data, response: HTTPURLResponse) -> Bool {
+        if let code = decodeGatewayError(from: data)?.code?.lowercased(),
+           code == "instance_waking" || code == "cell_quiescing" || code == "cell_waking"
+        {
+            return true
+        }
+        return response.value(forHTTPHeaderField: "Retry-After") != nil
+    }
+
+    private func cloudWakeDelaySeconds(attempt: Int, response: HTTPURLResponse) -> Double {
+        if let override = GatewayClient.cloudWakeRetryDelayOverride {
+            return override
+        }
+        if let retryAfterHeader = response.value(forHTTPHeaderField: "Retry-After"),
+           let retryAfter = Double(retryAfterHeader.trimmingCharacters(in: .whitespacesAndNewlines)),
+           retryAfter > 0
+        {
+            return min(4.5, max(1.0, retryAfter))
+        }
+        return min(4.0, 1.0 + Double(attempt) * 0.5)
     }
 
     var encoder: JSONEncoder {
@@ -177,4 +281,17 @@ extension GatewayClient {
         }
         return url
     }
+}
+
+private struct CloudRequestLoopState {
+    var token: String
+    var refreshedOnce = false
+    var beganWake = false
+    var wakeAttempt = 0
+}
+
+private enum CloudRequestAction {
+    case returnResponse
+    case retryImmediately
+    case retryAfter(Double)
 }

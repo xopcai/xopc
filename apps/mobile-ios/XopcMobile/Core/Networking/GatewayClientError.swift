@@ -5,6 +5,7 @@ enum GatewayClientError: LocalizedError, Equatable {
     case invalidResponse
     case invalidPayload(String)
     case http(statusCode: Int, message: String?)
+    case insufficientCredits(message: String?)
     case voiceSessionConflict(message: String?)
     case server(String)
     case transport
@@ -26,6 +27,8 @@ enum GatewayClientError: LocalizedError, Equatable {
             AppLocalization.resolve("无法解析 Gateway 响应：\(message)")
         case let .http(statusCode, message):
             message ?? AppLocalization.resolve("Gateway 请求失败（\(statusCode)）")
+        case let .insufficientCredits(message):
+            message ?? AppLocalization.resolve("cloud_credits_insufficient_message")
         case let .voiceSessionConflict(message):
             message ?? AppLocalization.resolve("Gateway 请求失败（\(409)）")
         case let .server(message):

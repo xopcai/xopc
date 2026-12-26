@@ -116,9 +116,20 @@ extension DeviceEndpointHost {
         ]
         endpoint["signature"] = try bootstrap.key.signature(for: Self.json(endpoint)).rawRepresentation.base64URL()
         let url = try activeClient.configuration.realtimeWebSocketURL()
-        let request = try await GatewayPairingService.shared.signedSocketRequest(
-            URLRequest(url: url), ticket: ticket.ticket
-        )
+        var socketRequest = URLRequest(url: url)
+        let request: URLRequest
+        if activeClient.configuration.isCloud {
+            socketRequest.httpShouldHandleCookies = false
+            if !activeClient.configuration.token.isEmpty {
+                socketRequest.setValue("Bearer \(activeClient.configuration.token)", forHTTPHeaderField: "Authorization")
+            }
+            socketRequest.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
+            request = socketRequest
+        } else {
+            request = try await GatewayPairingService.shared.signedSocketRequest(
+                socketRequest, ticket: ticket.ticket
+            )
+        }
         return PreparedSocketConnection(ticket: ticket.ticket, request: request, endpoint: endpoint)
     }
 

@@ -191,7 +191,13 @@ internal class MobilePushClient(private val context: Context, private val sessio
         .put("locale", if (ai.xopc.mobile.theme.LanguagePreference.read(context).startsWith("zh") ||
           ai.xopc.mobile.theme.LanguagePreference.read(context) == "system" &&
           context.resources.configuration.locales[0].language == "zh") "zh" else "en")
-      session.request("/api/devices/me/push", "PUT", body.toString(), expectedGatewayId = profile.gatewayId)
+      val raw = session.request("/api/devices/me/push", "PUT", body.toString(), expectedGatewayId = profile.gatewayId)
+      if (profile.isCloud) {
+        val returnedGatewayId = runCatching { JSONObject(raw).optString("gatewayId") }.getOrNull()
+        if (!returnedGatewayId.isNullOrBlank()) {
+          preferences.edit().putString("cloud_cell_gw.${profile.gatewayId}", returnedGatewayId).apply()
+        }
+      }
       messaging.isAutoInitEnabled = true
     }
     recent[key(profile)] = revision to System.currentTimeMillis()
@@ -206,10 +212,23 @@ internal class MobilePushClient(private val context: Context, private val sessio
     mutableEnabled.value -= key(profile)
   }
 
-  suspend fun acknowledge(click: MobilePushClick): JSONObject? = withContext(Dispatchers.IO) {
-    JSONObject(session.request("/api/notifications/${click.eventId}/ack", "POST",
-      """{"surface":"mobile"}""", expectedGatewayId = click.gatewayId)).optJSONObject("target")
+  fun resolveTargetProfileGatewayId(incomingGatewayId: String, profiles: List<GatewayProfile>): String? {
+    if (profiles.any { it.gatewayId == incomingGatewayId }) return incomingGatewayId
+    for (candidate in profiles) {
+      if (candidate.isCloud && preferences.getString("cloud_cell_gw.${candidate.gatewayId}", null) == incomingGatewayId) {
+        return candidate.gatewayId
+      }
+    }
+    val cloudProfiles = profiles.filter { it.isCloud }
+    if (cloudProfiles.size == 1) return cloudProfiles.first().gatewayId
+    return null
   }
+
+  suspend fun acknowledge(click: MobilePushClick, expectedProfileGatewayId: String = click.gatewayId): JSONObject? =
+    withContext(Dispatchers.IO) {
+      JSONObject(session.request("/api/notifications/${click.eventId}/ack", "POST",
+        """{"surface":"mobile"}""", expectedGatewayId = expectedProfileGatewayId)).optJSONObject("target")
+    }
 }
 
 internal fun createPushChannel(context: Context) {

@@ -15,6 +15,7 @@ struct GatewayProfilesView: View {
     let onSelectRoute: (String, URL) async throws -> Void
     let onRename: (String, String) -> Void
     let onRemove: (String) -> Void
+    var onAddCloud: (() -> Void)?
     var onPathSnapshot: (String) async -> XopcLinkPathSnapshot? = {
         await GatewayPairingService.shared.peerPathSnapshot(for: $0)
     }
@@ -101,7 +102,26 @@ struct GatewayProfilesView: View {
                 }
                 .mobileTransparentToolbarItem()
                 ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) { editing = true }
+                    if let onAddCloud {
+                        Menu {
+                            Button {
+                                onAddCloud()
+                            } label: {
+                                Label("登录 XOPC Cloud", systemImage: "icloud")
+                            }
+                            Button {
+                                editing = true
+                            } label: {
+                                Label("配对自托管 Gateway", systemImage: "qrcode.viewfinder")
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.body.weight(.semibold))
+                        }
+                        .accessibilityLabel("添加")
+                    } else {
+                        MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) { editing = true }
+                    }
                 }
                 .mobileTransparentToolbarItem()
             }
@@ -158,16 +178,18 @@ struct GatewayProfilesView: View {
             }
         }
     }
+}
 
-    private func isActiveP2pProfile(_ profile: GatewayProfile) -> Bool {
-        guard profile.id == activeProfileID else { return false }
+private extension GatewayProfilesView {
+    func isActiveP2pProfile(_ profile: GatewayProfile) -> Bool {
+        guard !profile.isCloud, profile.id == activeProfileID else { return false }
         if profile.baseURL.scheme == "xopc-p2p" {
             return true
         }
         return onRoutes(profile.id).first(where: { $0.url == profile.baseURL })?.kind == "p2p"
     }
 
-    @MainActor private func refreshPathSnapshot(for profile: GatewayProfile) async {
+    @MainActor func refreshPathSnapshot(for profile: GatewayProfile) async {
         guard isActiveP2pProfile(profile) else {
             pathSnapshots.removeValue(forKey: profile.id)
             return
@@ -181,7 +203,7 @@ struct GatewayProfilesView: View {
         }
     }
 
-    @MainActor private func reprobeNetwork(for profile: GatewayProfile) async {
+    @MainActor func reprobeNetwork(for profile: GatewayProfile) async {
         guard !reprobingProfiles.contains(profile.id) else { return }
         reprobingProfiles.insert(profile.id)
         defer { reprobingProfiles.remove(profile.id) }
@@ -194,7 +216,7 @@ struct GatewayProfilesView: View {
         await refreshPathSnapshot(for: profile)
     }
 
-    @MainActor private func probeAll() async {
+    @MainActor func probeAll() async {
         let entries = profiles
         let activeIDs = Set(entries.map(\.id))
         probeStates = probeStates.filter { activeIDs.contains($0.key) }
@@ -212,7 +234,7 @@ struct GatewayProfilesView: View {
         }
     }
 
-    @MainActor private func probe(_ profile: GatewayProfile) async -> Bool {
+    @MainActor func probe(_ profile: GatewayProfile) async -> Bool {
         let request = UUID()
         probeRequests[profile.id] = request
         probeStates[profile.id] = .checking
@@ -220,6 +242,20 @@ struct GatewayProfilesView: View {
         do {
             let configuration = try await onRefresh(profile.id)
             try Task.checkCancellation()
+            if profile.isCloud {
+                let bootstrap = try await CloudAuthClient(baseURL: configuration.baseURL).bootstrap(accessToken: configuration.token)
+                try Task.checkCancellation()
+                CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
+                if probeRequests[profile.id] == request {
+                    let stateLabel = bootstrap.cell.lifecycle == "online" ? "Cloud · Online" : "Cloud · Standby"
+                    probeStates[profile.id] = .reachable(
+                        milliseconds: started.duration(to: .now).milliseconds,
+                        checkedAt: .now,
+                        version: stateLabel
+                    )
+                }
+                return true
+            }
             let status: GatewayStatusResponse = try await GatewayClient(configuration: configuration).request(path: "/api/status")
             try Task.checkCancellation()
             guard !status.status.isEmpty else { throw GatewayClientError.invalidResponse }
@@ -318,17 +354,27 @@ private struct GatewayProfileRow: View {
                 MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { expanded.toggle() }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "link")
+                    Image(systemName: profile.isCloud ? "icloud.fill" : "link")
                         .mobileTextStyle(.sectionTitle)
                         .foregroundStyle(.tint)
                         .frame(width: 44, height: 44)
                         .background(.blue.opacity(0.1), in: .rect(cornerRadius: 14))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.name).mobileTextStyle(.rowTitle).foregroundStyle(.primary)
+                        HStack(spacing: 6) {
+                            Text(profile.name).mobileTextStyle(.rowTitle).foregroundStyle(.primary)
+                            if profile.isCloud {
+                                Text("Cloud")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.blue.opacity(0.12), in: Capsule())
+                            }
+                        }
                         Text(profile.baseURL.host ?? profile.baseURL.absoluteString)
                             .mobileTextStyle(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing: 4) {
-                            Text("服务端版本")
+                            Text(profile.isCloud ? "云端状态" : "服务端版本")
                             Text(verbatim: probe?.version ?? "—")
                         }
                         .mobileTextStyle(.caption).foregroundStyle(.secondary).lineLimit(1)

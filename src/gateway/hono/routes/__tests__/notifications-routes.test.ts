@@ -111,4 +111,62 @@ describe('notification routes', () => {
     });
     expect((await ack(other)).status).toBe(404);
   });
+
+  it('acknowledges notifications and returns target for Cloud Cell iOS clients', async () => {
+    const prev = process.env.XOPC_CLOUD_CELL;
+    process.env.XOPC_CLOUD_CELL = 'true';
+    try {
+      const { resolveCloudMobilePushIdentity } = await import('../../../security/gateway-principal.js');
+      const { ensureCloudMobileDevice } = await import('../../../../storage/sqlite/device-access-repository.js');
+      const cloudPrincipal = {
+        kind: 'owner' as const,
+        principalId: 'user-cloud-1',
+        accessSessionId: 'cmg-grant-1',
+        clientKind: 'ios',
+        scopes: ['gateway.admin'] as const,
+      };
+      const cloudDevice = resolveCloudMobilePushIdentity(cloudPrincipal)!;
+      ensureCloudMobileDevice({ id: cloudDevice.deviceId, platform: 'ios' });
+      registerNotificationDevice({
+        deviceId: cloudDevice.deviceId,
+        platform: 'ios',
+        pushToken: 'platform-push:00000000-0000-4000-8000-000000000099',
+        permissions: 'granted',
+        locale: 'zh',
+      });
+
+      const cloudApp = new Hono();
+      cloudApp.use('*', async (c, next) => {
+        setGatewayPrincipal(c, cloudPrincipal);
+        await next();
+      });
+      registerNotificationRoutes(cloudApp, {} as never);
+
+      const { notification } = createNotificationEvent({
+        dedupeKey: 'cloud-auto-done',
+        deviceIds: [cloudDevice.deviceId],
+        notification: {
+          type: 'automation.completed',
+          target: { kind: 'automation_run', automationId: 'auto-1', runId: 'run-1' },
+          priority: 'normal',
+          title: { en: 'Automation finished', zh: '定时任务已完成' },
+          payload: {},
+        },
+      });
+
+      const res = await cloudApp.request(`/api/notifications/${notification.id}/ack`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ surface: 'mobile' }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        ok: true,
+        target: { kind: 'automation_run', automationId: 'auto-1', runId: 'run-1' },
+      });
+    } finally {
+      if (prev === undefined) delete process.env.XOPC_CLOUD_CELL;
+      else process.env.XOPC_CLOUD_CELL = prev;
+    }
+  });
 });

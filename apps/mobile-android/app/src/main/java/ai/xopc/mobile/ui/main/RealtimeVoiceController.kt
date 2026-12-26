@@ -318,9 +318,15 @@ internal class RealtimeVoiceController(private val context: Context, private val
         }
       }
     }
-    val connectionProof = withContext(Dispatchers.IO) { DeviceRequestProof.connection(session.origin, path, session.ticket) }
-    val attempt = client.newWebSocket(XopcLinkLoopback.socketRequest(session.origin, path)
-      .header("X-Xopc-Proof", connectionProof).build(), listener)
+    val wsBuilder = XopcLinkLoopback.socketRequest(session.origin, path)
+    if (session.bearer.startsWith("xopc_at_")) {
+      val connectionProof = withContext(Dispatchers.IO) { DeviceRequestProof.connection(session.origin, path, session.ticket) }
+      wsBuilder.header("X-Xopc-Proof", connectionProof)
+    } else {
+      wsBuilder.header("Authorization", "Bearer ${session.bearer}")
+        .header("x-xopc-client-kind", ai.xopc.mobile.gateway.CLOUD_CLIENT_KIND)
+    }
+    val attempt = client.newWebSocket(wsBuilder.build(), listener)
     socketForAttempt = attempt
     socket = attempt
     try { awaitVoiceReady(ready) }

@@ -13,8 +13,8 @@ import type {
   NotificationPermission,
   NotificationPreferences,
 } from '../../../notifications/types.js';
-import { getGatewayPrincipal } from '../../security/gateway-principal.js';
-import { getDevice } from '../../../storage/sqlite/device-access-repository.js';
+import { getGatewayPrincipal, resolveCloudMobilePushIdentity } from '../../security/gateway-principal.js';
+import { ensureCloudMobileDevice, getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import { PlatformPushError, registerPlatformPushDevice, removePlatformPushDevice } from '../../../notifications/platform-push.js';
 import { getOrCreateGatewayIdentity } from '../../../storage/sqlite/gateway-identity-repository.js';
 
@@ -52,15 +52,26 @@ function parseLocale(value: unknown): NotificationLanguage | null {
   return value === 'en' || value === 'zh' ? value : null;
 }
 
-function currentDeviceId(c: Parameters<typeof getGatewayPrincipal>[0]): string | null {
+function currentPushIdentity(c: Parameters<typeof getGatewayPrincipal>[0]): {
+  deviceId: string;
+  cloudPlatform?: NotificationDevicePlatform;
+} | null {
   const principal = getGatewayPrincipal(c);
-  return principal.kind === 'device' && principal.deviceId ? principal.deviceId : null;
+  if (principal.kind === 'device' && principal.deviceId) {
+    return { deviceId: principal.deviceId };
+  }
+  const cloud = resolveCloudMobilePushIdentity(principal);
+  if (cloud) {
+    return { deviceId: cloud.deviceId, cloudPlatform: cloud.platform };
+  }
+  return null;
 }
 
 export function registerDevicePushRoutes(authenticated: Hono): void {
   authenticated.put('/api/devices/me/push', async (c) => {
-    const deviceId = currentDeviceId(c);
-    if (!deviceId) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const identity = currentPushIdentity(c);
+    if (!identity) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const { deviceId, cloudPlatform } = identity;
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (body && ('id' in body || 'deviceId' in body)) {
       return c.json({ ok: false, error: 'Device identity must come from authentication' }, 400);
@@ -78,14 +89,22 @@ export function registerDevicePushRoutes(authenticated: Hono): void {
     if (!pushToken || !platform || !permissions || !locale || preferences === null || appVersion === null) {
       return c.json({ ok: false, error: 'Invalid push registration' }, 400);
     }
-    const paired = getDevice(deviceId);
-    if (!paired || paired.revokedAt !== undefined || paired.platform !== platform) {
-      return c.json({ ok: false, error: 'Push platform must match the paired device' }, 400);
+    if (cloudPlatform) {
+      if (cloudPlatform !== platform) {
+        return c.json({ ok: false, error: 'Push platform must match the paired device' }, 400);
+      }
+      ensureCloudMobileDevice({ id: deviceId, platform });
+    } else {
+      const paired = getDevice(deviceId);
+      if (!paired || paired.revokedAt !== undefined || paired.platform !== platform) {
+        return c.json({ ok: false, error: 'Push platform must match the paired device' }, 400);
+      }
     }
+    const gatewayId = getOrCreateGatewayIdentity().id;
     let reference: string;
     try {
       if (permissions === 'granted') {
-        reference = await registerPlatformPushDevice(getOrCreateGatewayIdentity().id, deviceId, pushToken, platform, environment);
+        reference = await registerPlatformPushDevice(gatewayId, deviceId, pushToken, platform, environment);
       } else {
         disableNotificationDevice(deviceId);
         const current = getNotificationDevice(deviceId);
@@ -96,7 +115,7 @@ export function registerDevicePushRoutes(authenticated: Hono): void {
       const code = error instanceof PlatformPushError ? error.code : 'PUSH_PLATFORM_REQUEST_FAILED';
       return c.json({ ok: false, error: { code } }, 503);
     }
-    if (getDevice(deviceId)?.revokedAt) {
+    if (!cloudPlatform && getDevice(deviceId)?.revokedAt) {
       // Keep a disabled reference for the service to revoke if the platform is offline.
       registerNotificationDevice({ deviceId, platform, pushToken: reference, permissions: 'denied', locale });
       return c.json({ ok: false, error: 'Device access required' }, 403);
@@ -105,12 +124,13 @@ export function registerDevicePushRoutes(authenticated: Hono): void {
       deviceId, pushToken: reference, platform, permissions, preferences, locale, appVersion,
     });
     const { pushToken: _pushToken, ...publicDevice } = device;
-    return c.json({ ok: true, device: publicDevice }, 201);
+    return c.json({ ok: true, gatewayId, device: publicDevice }, 201);
   });
 
   authenticated.patch('/api/devices/me/push/preferences', async (c) => {
-    const deviceId = currentDeviceId(c);
-    if (!deviceId) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const identity = currentPushIdentity(c);
+    if (!identity) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const { deviceId } = identity;
     const preferences = parsePreferences(await c.req.json().catch(() => null));
     if (preferences === null || preferences === undefined) {
       return c.json({ ok: false, error: 'Invalid notification preferences' }, 400);
@@ -122,8 +142,9 @@ export function registerDevicePushRoutes(authenticated: Hono): void {
   });
 
   authenticated.delete('/api/devices/me/push', async (c) => {
-    const deviceId = currentDeviceId(c);
-    if (!deviceId) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const identity = currentPushIdentity(c);
+    if (!identity) return c.json({ ok: false, error: 'Device access required' }, 403);
+    const { deviceId } = identity;
     disableNotificationDevice(deviceId);
     const device = getNotificationDevice(deviceId);
     try {

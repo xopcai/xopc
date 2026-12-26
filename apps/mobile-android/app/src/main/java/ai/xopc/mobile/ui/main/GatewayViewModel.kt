@@ -1274,6 +1274,46 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
+  suspend fun sendCloudOtp(email: String): Result<Unit> = runCatching {
+    withContext(Dispatchers.IO) {
+      session.cloudAuth.sendEmailOtp(email = email)
+    }
+  }
+
+  suspend fun signInCloudWithOtp(email: String, otp: String): Result<Unit> = runCatching {
+    val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+    val tokens = withContext(Dispatchers.IO) {
+      session.cloudAuth.signInWithEmailOtp(email = email, otp = otp, deviceName = deviceName)
+    }
+    val hadActive = mutableState.value.profile != null
+    if (hadActive) quiesceGateway()
+    val activated = withContext(Dispatchers.IO) {
+      session.activateCloudSession(tokens = tokens, email = email)
+    }
+    adoptGateway(activated, if (hadActive) GatewayChange.Switch else null)
+  }
+
+  suspend fun refreshCloudBootstrap(): ai.xopc.mobile.gateway.CloudBootstrap? =
+    runCatching { withContext(Dispatchers.IO) { session.refreshCloudBootstrap() } }.getOrNull()
+
+  suspend fun deleteCloudAccount(gatewayId: String): Result<Unit> = runCatching {
+    val wasActive = mutableState.value.profile?.gatewayId == gatewayId
+    if (wasActive) quiesceGateway()
+    val next = withContext(Dispatchers.IO) { session.deleteCloudAccount(gatewayId) }
+    runCatching {
+      withContext(Dispatchers.IO) {
+        conversations.removeGatewayLocal(gatewayId)
+        noteDraftStore.removeGateway(gatewayId)
+        chatStarters.clearGateway(gatewayId)
+      }
+    }
+    if (wasActive) adoptGateway(next)
+    else {
+      val profiles = withContext(Dispatchers.IO) { session.savedProfiles() }
+      mutableState.update { it.copy(gatewayProfiles = profiles, gatewayProbes = it.gatewayProbes - gatewayId) }
+    }
+  }
+
   fun restore(prepareOrdinaryHomeDraft: Boolean = false) {
     if (prepareOrdinaryHomeDraft) preferOrdinaryHomeDraft = true
     if (restoreStarted || mutableState.value.profile != null) return

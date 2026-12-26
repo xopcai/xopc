@@ -135,4 +135,80 @@ describe('device push routes', () => {
     const response = await request(); expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ device: { platform: 'harmonyos', id: 'harmony-device' } });
   });
+
+  it('registers, updates, and removes iOS push in Cloud Cell mode without local pairing', async () => {
+    const prev = process.env.XOPC_CLOUD_CELL;
+    process.env.XOPC_CLOUD_CELL = 'true';
+    try {
+      const cloudApp = new Hono();
+      cloudApp.use('*', async (c, next) => {
+        setGatewayPrincipal(c, {
+          kind: 'owner',
+          principalId: 'user-cloud-1',
+          accessSessionId: 'cmg-grant-1',
+          clientKind: c.req.header('x-test-client-kind') ?? 'ios',
+          scopes: ['gateway.admin'],
+        });
+        await next();
+      });
+      registerDevicePushRoutes(cloudApp);
+
+      const webRejected = await cloudApp.request('/api/devices/me/push', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-test-client-kind': 'web' },
+        body: JSON.stringify({ platform: 'ios', environment: 'production', pushToken: 'aabbcc', permissions: 'granted', locale: 'zh' }),
+      });
+      expect(webRejected.status).toBe(403);
+
+      const mismatchRejected = await cloudApp.request('/api/devices/me/push', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ platform: 'android', pushToken: 'fcm-tok', permissions: 'granted', locale: 'en' }),
+      });
+      expect(mismatchRejected.status).toBe(400);
+
+      const registered = await cloudApp.request('/api/devices/me/push', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          platform: 'ios',
+          environment: 'production',
+          pushToken: 'deadbeef0102',
+          permissions: 'granted',
+          locale: 'zh',
+          preferences: { automationCompleted: true },
+        }),
+      });
+      expect(registered.status).toBe(201);
+      const regBody = await registered.json() as { ok: boolean; gatewayId: string; device: { id: string; platform: string } };
+      expect(regBody.ok).toBe(true);
+      expect(regBody.gatewayId).toMatch(/^[A-Za-z0-9_.:-]+$/);
+      expect(regBody.device.id).toMatch(/^cloud-ios-[0-9a-f]{24}$/);
+      expect(regBody.device.platform).toBe('ios');
+      expect(registerPlatformPushDevice).toHaveBeenCalledWith(
+        regBody.gatewayId,
+        regBody.device.id,
+        'deadbeef0102',
+        'ios',
+        'production',
+      );
+
+      const patched = await cloudApp.request('/api/devices/me/push/preferences', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ automationCompleted: false }),
+      });
+      expect(patched.status).toBe(200);
+      expect(await patched.json()).toMatchObject({
+        device: { id: regBody.device.id, preferences: { automationCompleted: false } },
+      });
+
+      const removed = await cloudApp.request('/api/devices/me/push', { method: 'DELETE' });
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toEqual({ ok: true, removed: true });
+    } finally {
+      if (prev === undefined) delete process.env.XOPC_CLOUD_CELL;
+      else process.env.XOPC_CLOUD_CELL = prev;
+    }
+  });
 });

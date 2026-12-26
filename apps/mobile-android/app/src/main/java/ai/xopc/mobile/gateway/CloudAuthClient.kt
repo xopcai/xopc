@@ -1,0 +1,373 @@
+package ai.xopc.mobile.gateway
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+
+const val DEFAULT_CLOUD_ORIGIN = "https://app.xopc.ai"
+const val CLOUD_CLIENT_KIND = "android"
+const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/billing"
+
+data class CloudTokens(
+  val accessToken: String,
+  val refreshToken: String,
+  val accessTokenExpiresAt: Long,
+  val refreshTokenExpiresAt: Long,
+  val userId: String? = null,
+  val email: String? = null,
+  val displayName: String? = null,
+)
+
+data class CloudBootstrap(
+  val userId: String? = null,
+  val email: String? = null,
+  val displayName: String? = null,
+  val creditsBalance: Long? = null,
+  val cellState: String? = null,
+  val cellReady: Boolean = false,
+)
+
+data class CloudRuntimeSnapshot(
+  val isWaking: Boolean = false,
+  val wakeStartedAtMs: Long? = null,
+  val insufficientCredits: Boolean = false,
+  val lastError: String? = null,
+  val bootstrap: CloudBootstrap? = null,
+)
+
+object CloudRuntimeStatus {
+  private val mutableState = MutableStateFlow(CloudRuntimeSnapshot())
+  val state: StateFlow<CloudRuntimeSnapshot> = mutableState.asStateFlow()
+
+  fun markWaking(nowMs: Long = System.currentTimeMillis()) {
+    mutableState.update { current ->
+      current.copy(
+        isWaking = true,
+        wakeStartedAtMs = current.wakeStartedAtMs ?: nowMs,
+      )
+    }
+  }
+
+  fun clearWaking() {
+    mutableState.update { current ->
+      if (!current.isWaking && current.wakeStartedAtMs == null) current
+      else current.copy(isWaking = false, wakeStartedAtMs = null)
+    }
+  }
+
+  fun markInsufficientCredits() {
+    mutableState.update { current ->
+      current.copy(isWaking = false, wakeStartedAtMs = null, insufficientCredits = true)
+    }
+  }
+
+  fun clearInsufficientCredits() {
+    mutableState.update { current ->
+      if (!current.insufficientCredits) current else current.copy(insufficientCredits = false)
+    }
+  }
+
+  fun updateBootstrap(bootstrap: CloudBootstrap) {
+    mutableState.update { current ->
+      current.copy(
+        bootstrap = bootstrap,
+        insufficientCredits = if ((bootstrap.creditsBalance ?: 1L) > 0L) false else current.insufficientCredits,
+      )
+    }
+  }
+
+  fun reset() {
+    mutableState.value = CloudRuntimeSnapshot()
+  }
+}
+
+class CloudAuthException(
+  val status: Int,
+  val code: String? = null,
+  message: String,
+) : Exception(message)
+
+data class CloudHttpResponse(
+  val status: Int,
+  val body: String,
+)
+
+fun interface CloudHttpTransport {
+  fun execute(
+    origin: String,
+    path: String,
+    method: String,
+    body: String?,
+    headers: Map<String, String>,
+  ): CloudHttpResponse
+}
+
+fun cloudProfileGatewayId(origin: String = DEFAULT_CLOUD_ORIGIN): String {
+  val normalized = PairingProtocol.secureOrigin(origin).trimEnd('/')
+  return UUID.nameUUIDFromBytes("xopc-cloud:$normalized".toByteArray(Charsets.UTF_8)).toString()
+}
+
+internal fun isCloudWakingResponse(status: Int, code: String?, body: String?): Boolean {
+  if (status != 503) return false
+  val normalizedCode = code?.lowercase().orEmpty()
+  if (normalizedCode in setOf("instance_waking", "cell_waking", "cell_quiescing", "service_waking")) return true
+  val lower = body?.lowercase().orEmpty()
+  return lower.contains("instance_waking") || lower.contains("cell_quiescing") || lower.contains("waking")
+}
+
+internal fun isInsufficientCreditsResponse(status: Int, code: String?, body: String?): Boolean {
+  if (status != 402) return false
+  val normalizedCode = code?.lowercase().orEmpty()
+  if (normalizedCode.isEmpty() || normalizedCode == "insufficient_credits") return true
+  return body?.lowercase()?.contains("insufficient_credits") == true
+}
+
+class CloudAuthClient(
+  private val transport: CloudHttpTransport = DefaultCloudHttpTransport,
+  private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+  fun sendEmailOtp(origin: String = DEFAULT_CLOUD_ORIGIN, email: String) {
+    val cleanEmail = email.trim().lowercase()
+    require(cleanEmail.contains("@") && cleanEmail.length <= 254) { "INVALID_EMAIL" }
+    val payload = JSONObject()
+      .put("email", cleanEmail)
+      .put("type", "sign-in")
+      .toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/auth/email-otp/send-verification-otp",
+      "POST",
+      payload,
+      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+  }
+
+  fun signInWithEmailOtp(
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    email: String,
+    otp: String,
+    deviceName: String? = null,
+  ): CloudTokens {
+    val cleanEmail = email.trim().lowercase()
+    val cleanOtp = otp.trim()
+    require(cleanEmail.contains("@") && cleanOtp.length in 4..12) { "INVALID_OTP" }
+    val body = JSONObject()
+      .put("email", cleanEmail)
+      .put("otp", cleanOtp)
+      .put("clientKind", CLOUD_CLIENT_KIND)
+    deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { body.put("deviceName", it.take(80)) }
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/mobile/auth/email-otp",
+      "POST",
+      body.toString(),
+      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+    return parseTokens(JSONObject(res.body), fallbackEmail = cleanEmail)
+  }
+
+  fun refresh(origin: String = DEFAULT_CLOUD_ORIGIN, refreshToken: String): CloudTokens {
+    require(refreshToken.isNotBlank()) { "MISSING_REFRESH_TOKEN" }
+    val body = JSONObject().put("refreshToken", refreshToken).toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/mobile/auth/refresh",
+      "POST",
+      body,
+      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+    return parseTokens(JSONObject(res.body), fallbackRefreshToken = refreshToken)
+  }
+
+  fun logout(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String?, refreshToken: String?) {
+    val headers = buildMap {
+      put("x-xopc-client-kind", CLOUD_CLIENT_KIND)
+      if (!accessToken.isNullOrBlank()) put("Authorization", "Bearer $accessToken")
+    }
+    val body = JSONObject().apply {
+      if (!refreshToken.isNullOrBlank()) put("refreshToken", refreshToken)
+    }.toString()
+    runCatching {
+      transport.execute(
+        PairingProtocol.secureOrigin(origin),
+        "/api/cloud/mobile/auth/logout",
+        "POST",
+        body,
+        headers,
+      )
+    }
+  }
+
+  fun bootstrap(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String): CloudBootstrap {
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/bootstrap",
+      "GET",
+      null,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+    val json = JSONObject(res.body)
+    val user = json.optJSONObject("user")
+    val credits = json.optJSONObject("credits")
+    val cell = json.optJSONObject("cell")
+    val balance = when {
+      credits?.has("balance") == true && !credits.isNull("balance") -> credits.optLong("balance")
+      credits?.has("available") == true && !credits.isNull("available") -> credits.optLong("available")
+      json.has("creditsBalance") && !json.isNull("creditsBalance") -> json.optLong("creditsBalance")
+      else -> null
+    }
+    val cellState = cell?.optString("state")?.takeIf(String::isNotBlank)
+      ?: cell?.optString("status")?.takeIf(String::isNotBlank)
+    val cellReady = cell?.optBoolean("ready", false) == true || cellState == "running"
+    return CloudBootstrap(
+      userId = user?.optString("id")?.takeIf(String::isNotBlank),
+      email = user?.optString("email")?.takeIf(String::isNotBlank),
+      displayName = user?.optString("name")?.takeIf(String::isNotBlank),
+      creditsBalance = balance,
+      cellState = cellState,
+      cellReady = cellReady,
+    )
+  }
+
+  fun prewarm(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String) {
+    runCatching {
+      transport.execute(
+        PairingProtocol.secureOrigin(origin),
+        "/api/cloud/prewarm?wait=false",
+        "POST",
+        "{}",
+        mapOf(
+          "Authorization" to "Bearer $accessToken",
+          "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+        ),
+      )
+    }
+  }
+
+  fun deleteAccount(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String) {
+    val body = JSONObject().put("confirm", "DELETE").toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/account/delete",
+      "POST",
+      body,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+  }
+
+  private fun parseTokens(
+    json: JSONObject,
+    fallbackEmail: String? = null,
+    fallbackRefreshToken: String? = null,
+  ): CloudTokens {
+    val now = clockMs()
+    val access = json.optString("accessToken").takeIf(String::isNotBlank)
+      ?: throw CloudAuthException(502, "INVALID_RESPONSE", "Missing accessToken")
+    val refresh = json.optString("refreshToken").takeIf(String::isNotBlank)
+      ?: fallbackRefreshToken
+      ?: throw CloudAuthException(502, "INVALID_RESPONSE", "Missing refreshToken")
+    val accessExp = when {
+      json.has("accessTokenExpiresAt") && !json.isNull("accessTokenExpiresAt") ->
+        normalizeEpochMs(json.optLong("accessTokenExpiresAt"))
+      json.has("expiresIn") && !json.isNull("expiresIn") ->
+        now + json.optLong("expiresIn", 3600L) * 1_000L
+      else -> now + 3_600_000L
+    }
+    val refreshExp = when {
+      json.has("refreshTokenExpiresAt") && !json.isNull("refreshTokenExpiresAt") ->
+        normalizeEpochMs(json.optLong("refreshTokenExpiresAt"))
+      json.has("refreshExpiresIn") && !json.isNull("refreshExpiresIn") ->
+        now + json.optLong("refreshExpiresIn", 2_592_000L) * 1_000L
+      else -> now + 30L * 24L * 3_600_000L
+    }
+    val user = json.optJSONObject("user")
+    return CloudTokens(
+      accessToken = access,
+      refreshToken = refresh,
+      accessTokenExpiresAt = accessExp,
+      refreshTokenExpiresAt = refreshExp,
+      userId = user?.optString("id")?.takeIf(String::isNotBlank),
+      email = user?.optString("email")?.takeIf(String::isNotBlank) ?: fallbackEmail,
+      displayName = user?.optString("name")?.takeIf(String::isNotBlank),
+    )
+  }
+
+  private fun normalizeEpochMs(raw: Long): Long =
+    if (raw in 1L..99_999_999_999L) raw * 1_000L else raw
+
+  private fun parseCloudError(res: CloudHttpResponse): CloudAuthException {
+    val json = runCatching { JSONObject(res.body) }.getOrNull()
+    val errorObj = json?.optJSONObject("error")
+    val code = errorObj?.optString("code")?.takeIf(String::isNotBlank)
+      ?: json?.optString("code")?.takeIf(String::isNotBlank)
+      ?: (json?.opt("error") as? String)?.takeIf(String::isNotBlank)
+    val message = errorObj?.optString("message")?.takeIf(String::isNotBlank)
+      ?: json?.optString("message")?.takeIf(String::isNotBlank)
+      ?: code
+      ?: "Cloud request failed (${res.status})"
+    return CloudAuthException(res.status, code, message)
+  }
+}
+
+internal object DefaultCloudHttpTransport : CloudHttpTransport {
+  private const val MAX_RESPONSE_BYTES = 1024 * 1024
+
+  override fun execute(
+    origin: String,
+    path: String,
+    method: String,
+    body: String?,
+    headers: Map<String, String>,
+  ): CloudHttpResponse {
+    val connection = URL(origin.trimEnd('/') + path).openConnection() as HttpURLConnection
+    try {
+      connection.requestMethod = method
+      connection.instanceFollowRedirects = false
+      connection.connectTimeout = 10_000
+      connection.readTimeout = 20_000
+      connection.setRequestProperty("Accept", "application/json")
+      headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+      if (body != null && method != "GET" && method != "HEAD") {
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+      }
+      val status = connection.responseCode
+      val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+      val text = stream?.use { readBounded(it) }.orEmpty()
+      return CloudHttpResponse(status, text)
+    } finally {
+      connection.disconnect()
+    }
+  }
+
+  private fun readBounded(input: InputStream): String {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(4096)
+    while (true) {
+      val n = input.read(buf)
+      if (n < 0) break
+      require(out.size() + n <= MAX_RESPONSE_BYTES) { "RESPONSE_TOO_LARGE" }
+      out.write(buf, 0, n)
+    }
+    return out.toString("UTF-8")
+  }
+}

@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import type { Context } from 'hono';
 
 import { hasGatewayScope, type GatewayScope } from './gateway-scopes.js';
+import { isCloudCellMode } from './cloud-edge-assertion.js';
 import { getDevice } from '../../storage/sqlite/device-access-repository.js';
 
 export type GatewayPrincipal = {
@@ -9,8 +11,32 @@ export type GatewayPrincipal = {
   deviceId?: string;
   accessSessionId?: string;
   browserSessionId?: string;
+  clientKind?: string;
   scopes: readonly GatewayScope[];
 };
+
+export type CloudMobilePushIdentity = {
+  deviceId: string;
+  platform: 'ios' | 'android' | 'harmonyos';
+};
+
+export function resolveCloudMobilePushIdentity(principal: GatewayPrincipal): CloudMobilePushIdentity | null {
+  if (!isCloudCellMode()) return null;
+  if (principal.kind !== 'owner' || !principal.accessSessionId?.trim()) return null;
+  const rawKind = principal.clientKind?.trim().toLowerCase();
+  const platform: CloudMobilePushIdentity['platform'] | null =
+    rawKind === 'ios' ? 'ios' : rawKind === 'android' ? 'android' : rawKind === 'harmony' || rawKind === 'harmonyos' ? 'harmonyos' : null;
+  if (!platform) return null;
+  const digest = crypto
+    .createHash('sha256')
+    .update(`${principal.principalId}:${principal.accessSessionId.trim()}`)
+    .digest('hex')
+    .slice(0, 24);
+  return {
+    deviceId: `cloud-${platform}-${digest}`,
+    platform,
+  };
+}
 
 const PRINCIPAL_CONTEXT_KEY = 'gatewayPrincipal';
 

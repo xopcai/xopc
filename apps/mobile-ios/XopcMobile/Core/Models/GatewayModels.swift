@@ -4,6 +4,9 @@ struct GatewayConfiguration: Hashable, Sendable {
     var baseURL: URL
     var token: String
     var localIdentity: String?
+    var kind: GatewayProfileKind = .selfHosted
+
+    var isCloud: Bool { kind == .cloud }
 
     var hasUnresolvedP2pURL: Bool {
         baseURL.scheme?.lowercased() == "xopc-p2p"

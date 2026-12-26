@@ -58,7 +58,7 @@ export function validateRoutes(routes: XopcRoute[], allowP2p: boolean = false): 
       if (route.id !== canonical.id || route.url !== canonical.url) throw new Error('INVALID_ROUTES');
       return canonical;
     }
-    if (!['xopc-secure-link', 'tailscale', 'custom-https'].includes(route.kind)) throw new Error('INVALID_ROUTES');
+    if (!['xopc-secure-link', 'tailscale', 'custom-https', 'cloud'].includes(route.kind)) throw new Error('INVALID_ROUTES');
     return { id: route.id, kind: route.kind, url: secureOrigin(route.url) };
   });
 }

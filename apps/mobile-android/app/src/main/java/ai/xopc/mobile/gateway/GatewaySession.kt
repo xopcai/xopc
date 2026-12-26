@@ -27,7 +27,16 @@ data class GatewayProfile(
   val activeRouteId: String,
   val p2pLink: P2pLinkInvitation? = null,
   val pinnedRoute: Boolean = false,
-)
+  val kind: String = KIND_SELF_HOSTED,
+  val cloudEmail: String? = null,
+) {
+  val isCloud: Boolean get() = kind == KIND_CLOUD
+
+  companion object {
+    const val KIND_SELF_HOSTED = "selfHosted"
+    const val KIND_CLOUD = "cloud"
+  }
+}
 data class GatewayProbe(val gatewayId: String, val status: String, val latencyMs: Long,
   val routeUrl: String, val checkedAt: Long, val version: String? = null,
   val p2pPath: XopcLinkPathSnapshot? = null)
@@ -196,6 +205,8 @@ class GatewaySession internal constructor(
   private val linkTransport: XopcLinkTransport,
   private val happyEyeballsStaggerMs: Long = HAPPY_EYEBALLS_STAGGER_MS,
   private val registerAsPrimary: Boolean = true,
+  internal val cloudAuth: CloudAuthClient = CloudAuthClient(),
+  private val cloudWakeDelaysMs: LongArray = CLOUD_WAKE_BACKOFF_MS,
 ) {
   init {
     if (registerAsPrimary) {
@@ -208,7 +219,15 @@ class GatewaySession internal constructor(
     http: GatewayHttp = GatewayTransport(),
     identity: DeviceIdentity = DeviceIdentity(),
     store: AndroidSecureStore = AndroidSecureStore(context),
-  ) : this(context, http, identity, store, XopcLinkTransport(context.applicationContext, store))
+    cloudAuth: CloudAuthClient = CloudAuthClient(),
+  ) : this(
+    context,
+    http,
+    identity,
+    store,
+    XopcLinkTransport(context.applicationContext, store),
+    cloudAuth = cloudAuth,
+  )
 
   internal fun deviceCapabilityAllowed(profile: GatewayProfile, tool: String): Boolean =
     store.read(capabilityKey(profile, tool)) == "allowed"
@@ -503,6 +522,133 @@ class GatewaySession internal constructor(
    * Executes a request strictly on a previously verified `origin` so ticket issuance and WebSocket
    * upgrade stay bound to the same winning route without racing against concurrent route updates.
    */
+  internal fun webSocketHeaders(origin: String, path: String, ticket: String): Map<String, String> {
+    val active = synchronized(this) { profile }
+    if (active?.isCloud == true) {
+      return mapOf(
+        "Authorization" to "Bearer ${token()}",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      )
+    }
+    return mapOf("X-Xopc-Proof" to DeviceRequestProof.connection(origin, path, ticket))
+  }
+
+  private fun cloudOriginFor(target: GatewayProfile): String =
+    PairingProtocol.secureOrigin(
+      target.routes.firstOrNull { it.id == target.activeRouteId }?.url
+        ?: target.routes.firstOrNull()?.url
+        ?: DEFAULT_CLOUD_ORIGIN,
+    )
+
+  private fun headersFor(target: GatewayProfile, headers: Map<String, String>): Map<String, String> =
+    if (target.isCloud) headers + ("x-xopc-client-kind" to CLOUD_CLIENT_KIND) else headers
+
+  private fun <T> executeCloudAware(current: GatewayProfile, block: () -> T): T {
+    if (!current.isCloud) return block()
+    var attempt = 0
+    while (true) {
+      try {
+        val result = block()
+        CloudRuntimeStatus.clearWaking()
+        CloudRuntimeStatus.clearInsufficientCredits()
+        return result
+      } catch (error: GatewayHttpException) {
+        if (isInsufficientCreditsResponse(error.status, error.code, error.body)) {
+          CloudRuntimeStatus.markInsufficientCredits()
+          throw error
+        }
+        if (isCloudWakingResponse(error.status, error.code, error.body) && attempt < cloudWakeDelaysMs.size) {
+          CloudRuntimeStatus.markWaking()
+          val delayMs = cloudWakeDelaysMs[attempt++]
+          if (delayMs > 0L) Thread.sleep(delayMs)
+          continue
+        }
+        throw error
+      }
+    }
+  }
+
+  @Synchronized
+  fun activateCloudSession(
+    tokens: CloudTokens,
+    email: String,
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    displayName: String? = null,
+  ): GatewayProfile {
+    val secureOrigin = PairingProtocol.secureOrigin(origin)
+    val gatewayId = cloudProfileGatewayId(secureOrigin)
+    val normalizedEmail = email.trim().lowercase()
+    val profileName = displayName?.trim()?.takeIf(String::isNotEmpty)
+      ?: tokens.displayName?.trim()?.takeIf(String::isNotEmpty)
+      ?: "XOPC Cloud"
+    val route = GatewayRoute(id = "cloud", kind = "cloud", url = secureOrigin)
+    val result = GatewayProfile(
+      gatewayId = gatewayId,
+      name = profileName,
+      gatewayPublicKey = "",
+      deviceId = "cloud-android",
+      routes = listOf(route),
+      activeRouteId = route.id,
+      p2pLink = null,
+      pinnedRoute = false,
+      kind = GatewayProfile.KIND_CLOUD,
+      cloudEmail = normalizedEmail,
+    )
+    store.write("access.$gatewayId", tokens.accessToken)
+    store.write("access-exp.$gatewayId", tokens.accessTokenExpiresAt.toString())
+    store.write("refresh.$gatewayId", tokens.refreshToken)
+    val catalog = readCatalog()
+    writeCatalog(GatewayCatalog(listOf(result) + catalog.profiles.filterNot { it.gatewayId == gatewayId }, gatewayId))
+    store.write("profile", profileJson(result).toString())
+    profile = result
+    synchronized(tokenLock) {
+      accessToken = tokens.accessToken
+      accessExpiresAt = tokens.accessTokenExpiresAt
+    }
+    CloudRuntimeStatus.reset()
+    cloudAuth.prewarm(secureOrigin, tokens.accessToken)
+    return result
+  }
+
+  fun refreshCloudBootstrap(): CloudBootstrap? {
+    val active = synchronized(this) { profile } ?: return null
+    if (!active.isCloud) return null
+    val origin = cloudOriginFor(active)
+    val bearer = token()
+    val bootstrap = try {
+      cloudAuth.bootstrap(origin, bearer)
+    } catch (error: CloudAuthException) {
+      if (error.status != 401) throw error
+      val refreshed = synchronized(tokenLock) {
+        if (accessToken == bearer) accessToken = null
+        store.remove("access.${active.gatewayId}")
+        store.remove("access-exp.${active.gatewayId}")
+        token()
+      }
+      cloudAuth.bootstrap(origin, refreshed)
+    }
+    CloudRuntimeStatus.updateBootstrap(bootstrap)
+    return bootstrap
+  }
+
+  fun deleteCloudAccount(gatewayId: String): GatewayProfile? {
+    val target = synchronized(this) {
+      readCatalog().profiles.firstOrNull { it.gatewayId == gatewayId }
+        ?: throw IllegalStateException("NOT_PAIRED")
+    }
+    require(target.isCloud) { "NOT_CLOUD_PROFILE" }
+    val origin = cloudOriginFor(target)
+    val bearer = if (profile?.gatewayId == gatewayId) {
+      token()
+    } else {
+      store.read("access.$gatewayId")?.takeIf(String::isNotBlank)
+        ?: store.read("refresh.$gatewayId")?.let { cloudAuth.refresh(origin, it).accessToken }
+        ?: throw IllegalStateException("NOT_PAIRED")
+    }
+    cloudAuth.deleteAccount(origin, bearer)
+    return removeProfile(gatewayId, skipCloudLogout = true)
+  }
+
   internal fun requestOnOrigin(
     origin: String,
     path: String,
@@ -517,20 +663,27 @@ class GatewaySession internal constructor(
       check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
       active
     }
+    val reqHeaders = headersFor(current, headers)
     var bearer = token()
-    val result = try {
-      withLoopbackHealing(current, origin) {
-        http.requestWithHeaders(origin, path, method, body, bearer, headers)
-      }
-    } catch (error: GatewayHttpException) {
-      if (error.status != 401) throw error
-      bearer = synchronized(tokenLock) {
-        check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-        if (accessToken == bearer) accessToken = null
-        token()
-      }
-      withLoopbackHealing(current, origin) {
-        http.requestWithHeaders(origin, path, method, body, bearer, headers)
+    val result = executeCloudAware(current) {
+      try {
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        bearer = synchronized(tokenLock) {
+          check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+          if (accessToken == bearer) accessToken = null
+          if (current.isCloud) {
+            store.remove("access.${current.gatewayId}")
+            store.remove("access-exp.${current.gatewayId}")
+          }
+          token()
+        }
+        withLoopbackHealing(current, origin) {
+          http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
+        }
       }
     }
     return RoutedGatewayResponse(origin, result)
@@ -544,25 +697,32 @@ class GatewaySession internal constructor(
       check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
       active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
     }
+    val reqHeaders = headersFor(current, headers)
     var bearer = token()
     var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
     for (route in routes) {
       try {
         var origin = verifyRoute(current, route, bearer)
-        val result = try {
-          withLoopbackHealing(current, origin) {
-            http.requestWithHeaders(origin, path, method, body, bearer, headers)
-          }
-        } catch (error: GatewayHttpException) {
-          if (error.status != 401) throw error
-          bearer = synchronized(tokenLock) {
-            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-            if (accessToken == bearer) accessToken = null
-            token()
-          }
-          origin = verifyRoute(current, route, bearer)
-          withLoopbackHealing(current, origin) {
-            http.requestWithHeaders(origin, path, method, body, bearer, headers)
+        val result = executeCloudAware(current) {
+          try {
+            withLoopbackHealing(current, origin) {
+              http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
+            }
+          } catch (error: GatewayHttpException) {
+            if (error.status != 401) throw error
+            bearer = synchronized(tokenLock) {
+              check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+              if (accessToken == bearer) accessToken = null
+              if (current.isCloud) {
+                store.remove("access.${current.gatewayId}")
+                store.remove("access-exp.${current.gatewayId}")
+              }
+              token()
+            }
+            origin = verifyRoute(current, route, bearer)
+            withLoopbackHealing(current, origin) {
+              http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
+            }
           }
         }
         if (route.id != current.activeRouteId) synchronized(this) {
@@ -686,9 +846,46 @@ class GatewaySession internal constructor(
     val current = profile ?: throw IllegalStateException("NOT_PAIRED")
     val now = System.currentTimeMillis() + clockOffsetMs
     accessToken?.let { if (accessExpiresAt > now + 30_000) return@synchronized it }
+    if (current.isCloud) {
+      val savedAccess = store.read("access.${current.gatewayId}")
+      val savedExp = store.read("access-exp.${current.gatewayId}")?.toLongOrNull() ?: 0L
+      if (!savedAccess.isNullOrBlank() && savedExp > System.currentTimeMillis() + 30_000) {
+        accessToken = savedAccess
+        accessExpiresAt = savedExp
+        return@synchronized savedAccess
+      }
+      return@synchronized synchronized(refreshLockFor(current.gatewayId)) {
+        refreshCloudAccessToken(current)
+      }
+    }
     // Refresh tokens rotate one-shot: isolated probe/activation sessions of the same Gateway must never
     // present the same token concurrently, or the Gateway revokes the device.
     synchronized(refreshLockFor(current.gatewayId)) { refreshAccessToken(current) }
+  }
+
+  private fun refreshCloudAccessToken(current: GatewayProfile): String {
+    val savedAccess = store.read("access.${current.gatewayId}")
+    val savedExp = store.read("access-exp.${current.gatewayId}")?.toLongOrNull() ?: 0L
+    if (!savedAccess.isNullOrBlank() && savedExp > System.currentTimeMillis() + 30_000) {
+      accessToken = savedAccess
+      accessExpiresAt = savedExp
+      return savedAccess
+    }
+    val refreshKey = "refresh.${current.gatewayId}"
+    val savedRefresh = store.read(refreshKey) ?: throw IllegalStateException("NOT_PAIRED")
+    val origin = cloudOriginFor(current)
+    return try {
+      val tokens = cloudAuth.refresh(origin, savedRefresh)
+      store.write("access.${current.gatewayId}", tokens.accessToken)
+      store.write("access-exp.${current.gatewayId}", tokens.accessTokenExpiresAt.toString())
+      store.write(refreshKey, tokens.refreshToken)
+      accessToken = tokens.accessToken
+      accessExpiresAt = tokens.accessTokenExpiresAt
+      tokens.accessToken
+    } catch (error: CloudAuthException) {
+      if (error.status in setOf(401, 403)) throw IllegalStateException("DEVICE_AUTH_DENIED", error)
+      throw error
+    }
   }
 
   private fun refreshAccessToken(current: GatewayProfile): String {
@@ -774,8 +971,10 @@ class GatewaySession internal constructor(
     val catalog = readCatalog()
     val restored = catalog.profiles.firstOrNull { it.gatewayId == catalog.activeGatewayId }
     if (restored != null) {
-      val pin = store.read("identity.${restored.gatewayId}")
-      require(pin == restored.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+      if (!restored.isCloud) {
+        val pin = store.read("identity.${restored.gatewayId}")
+        require(pin == restored.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+      }
       profile = restored
     }
     val pending = store.read("pairing")
@@ -823,11 +1022,15 @@ class GatewaySession internal constructor(
       readCatalog().profiles.firstOrNull { it.gatewayId == gatewayId }
         ?: throw IllegalStateException("NOT_PAIRED")
     }
-    require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    if (!target.isCloud) {
+      require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    }
     val candidate = GatewaySession(
       context, http, identity, store, linkTransport,
       happyEyeballsStaggerMs = happyEyeballsStaggerMs,
       registerAsPrimary = false,
+      cloudAuth = cloudAuth,
+      cloudWakeDelaysMs = cloudWakeDelaysMs,
     ).also { it.profile = target }
     return candidate.statusProbe()
   }
@@ -840,13 +1043,20 @@ class GatewaySession internal constructor(
       if (profile?.gatewayId == gatewayId) return@activate profile!!
       found
     }
-    require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    if (!target.isCloud) {
+      require(store.read("identity.$gatewayId") == target.gatewayPublicKey) { "GATEWAY_IDENTITY_MISMATCH" }
+    }
     val candidate = GatewaySession(
       context, http, identity, store, linkTransport,
       happyEyeballsStaggerMs = happyEyeballsStaggerMs,
       registerAsPrimary = false,
+      cloudAuth = cloudAuth,
+      cloudWakeDelaysMs = cloudWakeDelaysMs,
     ).also { it.profile = target }
     candidate.statusProbe()
+    if (target.isCloud) {
+      candidate.accessToken?.let { cloudAuth.prewarm(cloudOriginFor(target), it) }
+    }
     val verified = candidate.profile ?: throw IllegalStateException("NOT_PAIRED")
     return synchronized(this) {
       val catalog = readCatalog()
@@ -878,10 +1088,19 @@ class GatewaySession internal constructor(
     return updated.first { it.gatewayId == gatewayId }
   }
 
-  fun removeProfile(gatewayId: String): GatewayProfile? {
+  fun removeProfile(gatewayId: String, skipCloudLogout: Boolean = false): GatewayProfile? {
+    var cloudLogoutOrigin: String? = null
+    var cloudLogoutAccess: String? = null
+    var cloudLogoutRefresh: String? = null
     val nextProfile = synchronized(this) {
       val catalog = readCatalog()
-      require(catalog.profiles.any { it.gatewayId == gatewayId }) { "NOT_PAIRED" }
+      val removed = catalog.profiles.firstOrNull { it.gatewayId == gatewayId }
+        ?: throw IllegalStateException("NOT_PAIRED")
+      if (removed.isCloud && !skipCloudLogout) {
+        cloudLogoutOrigin = cloudOriginFor(removed)
+        cloudLogoutAccess = store.read("access.$gatewayId")
+        cloudLogoutRefresh = store.read("refresh.$gatewayId")
+      }
       val remaining = catalog.profiles.filterNot { it.gatewayId == gatewayId }
       val nextId = if (catalog.activeGatewayId == gatewayId) remaining.firstOrNull()?.gatewayId.orEmpty()
         else catalog.activeGatewayId
@@ -893,12 +1112,16 @@ class GatewaySession internal constructor(
           accessExpiresAt = 0
         }
         if (profile == null) store.remove("profile") else store.write("profile", profileJson(profile!!).toString())
+        if (removed.isCloud) CloudRuntimeStatus.reset()
       }
+      store.remove("access.$gatewayId")
+      store.remove("access-exp.$gatewayId")
       store.remove("refresh.$gatewayId")
       store.remove("refresh-attempt.$gatewayId")
       store.remove("main-chat.$gatewayId")
       profile
     }
+    cloudLogoutOrigin?.let { cloudAuth.logout(it, cloudLogoutAccess, cloudLogoutRefresh) }
     if (nextProfile == null) disconnect()
     return nextProfile
   }
@@ -926,6 +1149,32 @@ class GatewaySession internal constructor(
 
   private fun statusProbe(allowedRoutes: List<GatewayRoute>? = null): GatewayProbe {
     val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+    if (current.isCloud) {
+      val started = System.currentTimeMillis()
+      val origin = cloudOriginFor(current)
+      val bearer = token()
+      val boot = try {
+        cloudAuth.bootstrap(origin, bearer)
+      } catch (error: CloudAuthException) {
+        if (error.status != 401) throw error
+        val refreshed = synchronized(tokenLock) {
+          if (accessToken == bearer) accessToken = null
+          store.remove("access.${current.gatewayId}")
+          store.remove("access-exp.${current.gatewayId}")
+          token()
+        }
+        cloudAuth.bootstrap(origin, refreshed)
+      }
+      CloudRuntimeStatus.updateBootstrap(boot)
+      return GatewayProbe(
+        gatewayId = current.gatewayId,
+        status = "ok",
+        latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
+        routeUrl = origin,
+        checkedAt = System.currentTimeMillis(),
+        version = "cloud",
+      )
+    }
     val (winningRoute, result) = probeStatusRoute(current, allowedRoutes)
     if (allowedRoutes == null) synchronized(this) {
       check(profile === current) { "GATEWAY_CHANGED" }
@@ -1156,6 +1405,7 @@ class GatewaySession internal constructor(
     if (peer?.routeOrigin == route) linkTransport.origin(peer) else PairingProtocol.secureOrigin(route)
 
   private fun verifyRoute(current: GatewayProfile, route: GatewayRoute, bearer: String? = null): String {
+    if (current.isCloud) return PairingProtocol.secureOrigin(route.url)
     val origin = resolveOrigin(route.url, current.p2pLink)
     val cacheKey = "${current.gatewayId}:${current.gatewayPublicKey}:$origin"
     val valid = (verifiedRoutes[cacheKey] ?: 0L) > System.currentTimeMillis()
@@ -1233,7 +1483,7 @@ class GatewaySession internal constructor(
         require(id == "p2p" && peer?.routeOrigin == url) { "INVALID_ROUTES" }
         GatewayRoute(id, kind, url)
       } else {
-        require(kind in setOf("xopc-secure-link", "tailscale", "custom-https")) { "INVALID_ROUTES" }
+        require(kind in setOf("xopc-secure-link", "tailscale", "custom-https", "cloud")) { "INVALID_ROUTES" }
         GatewayRoute(id, kind, PairingProtocol.secureOrigin(url))
       }
     }
@@ -1245,6 +1495,8 @@ class GatewaySession internal constructor(
     .put("gatewayId", value.gatewayId).put("name", value.name).put("gatewayPublicKey", value.gatewayPublicKey)
     .put("deviceId", value.deviceId).put("activeRouteId", value.activeRouteId)
     .put("pinnedRoute", value.pinnedRoute)
+    .put("kind", value.kind)
+    .apply { if (!value.cloudEmail.isNullOrBlank()) put("cloudEmail", value.cloudEmail) }
     .put("p2pLink", value.p2pLink?.let {
       JSONObject().put("endpointId", it.endpointId).put("relayUrl", it.relayUrl).put("discoveryUrl", it.discoveryUrl)
     })
@@ -1270,6 +1522,10 @@ class GatewaySession internal constructor(
   }
 
   private fun parseProfile(value: JSONObject): GatewayProfile {
+    val kind = value.optString("kind", GatewayProfile.KIND_SELF_HOSTED)
+      .takeIf { it in setOf(GatewayProfile.KIND_SELF_HOSTED, GatewayProfile.KIND_CLOUD) }
+      ?: GatewayProfile.KIND_SELF_HOSTED
+    val cloudEmail = value.optString("cloudEmail").takeIf(String::isNotBlank)
     val peer = value.optJSONObject("p2pLink")?.let {
       P2pLinkInvitation(it.getString("endpointId"), it.getString("relayUrl"),
         it.optString("discoveryUrl").takeIf(String::isNotEmpty))
@@ -1277,12 +1533,17 @@ class GatewaySession internal constructor(
     val routes = parseRoutes(value.getJSONArray("routes"), peer)
     val gatewayId = value.getString("gatewayId")
     UUID.fromString(gatewayId)
-    val key = value.getString("gatewayPublicKey")
-    require(PairingProtocol.decodeBase64Url(key).size == 32) { "INVALID_GATEWAY_KEY" }
+    val key = value.optString("gatewayPublicKey", "")
+    if (kind != GatewayProfile.KIND_CLOUD) {
+      require(PairingProtocol.decodeBase64Url(key).size == 32) { "INVALID_GATEWAY_KEY" }
+    }
     val activeRouteId = value.getString("activeRouteId")
     require(routes.any { it.id == activeRouteId }) { "INVALID_ROUTES" }
     val pinnedRoute = value.optBoolean("pinnedRoute", false)
-    return GatewayProfile(gatewayId, value.getString("name"), key, value.getString("deviceId"), routes, activeRouteId, peer, pinnedRoute)
+    return GatewayProfile(
+      gatewayId, value.getString("name"), key, value.getString("deviceId"),
+      routes, activeRouteId, peer, pinnedRoute, kind, cloudEmail,
+    )
   }
 
   private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
@@ -1290,6 +1551,9 @@ class GatewaySession internal constructor(
   companion object {
     internal const val HAPPY_EYEBALLS_STAGGER_MS = 1_800L
     internal const val PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS = 10_000L
+    internal val CLOUD_WAKE_BACKOFF_MS = longArrayOf(
+      1_500L, 2_000L, 2_500L, 3_000L, 3_500L, 4_000L, 4_500L, 4_500L, 5_000L, 5_000L,
+    )
     @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
     private val refreshLocks = ConcurrentHashMap<String, Any>()
     private val probeTasks = ConcurrentHashMap<String, FutureTask<GatewayProbe>>()
