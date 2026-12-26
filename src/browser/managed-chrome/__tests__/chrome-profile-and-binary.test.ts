@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -79,6 +79,12 @@ describe('managed-chrome binary discovery, profile lifecycle, and stealth launch
     prepareManagedChromeProfileDir(persistent);
     expect(readManagedChromeLock(persistent.userDataDir)).toBeUndefined();
     expect(existsSync(join(persistent.userDataDir, 'SingletonLock'))).toBe(false);
+
+    // Recover stale cross-container SingletonLock symlink (e.g. replaced Fly Machine with new hostname).
+    symlinkSync('old-fly-machine-648', join(persistent.userDataDir, 'SingletonLock'));
+    expect(lstatSync(join(persistent.userDataDir, 'SingletonLock')).isSymbolicLink()).toBe(true);
+    prepareManagedChromeProfileDir(persistent);
+    expect(() => lstatSync(join(persistent.userDataDir, 'SingletonLock'))).toThrow();
 
     const tempCfg = BrowserConfigSchema.parse({ profile: { storage: 'temporary' } });
     const ephemeral = resolveManagedChromeProfile(tempCfg, 'sess-tmp', base);

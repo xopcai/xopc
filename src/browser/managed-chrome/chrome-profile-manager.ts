@@ -1,8 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { resolveStateDir } from '../../config/paths.js';
 import type { Config } from '../../config/schema.js';
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('ManagedChromeProfile');
@@ -84,14 +86,46 @@ export function resolveManagedChromeProfile(
   };
 }
 
-/** Ensure the profile directory exists, clean stale locks from dead processes, and seed Preferences. */
+function isStaleChromiumSingletonLock(userDataDir: string, currentHost = osHostname()): boolean {
+  const lockPath = join(userDataDir, 'SingletonLock');
+  let target: string;
+  try {
+    target = readlinkSync(lockPath);
+  } catch {
+    return false;
+  }
+  const dashIdx = target.lastIndexOf('-');
+  if (dashIdx <= 0) return true;
+  const lockHost = target.slice(0, dashIdx);
+  const lockPid = Number.parseInt(target.slice(dashIdx + 1), 10);
+  if (!Number.isInteger(lockPid) || lockPid <= 0) return true;
+  if (lockHost !== currentHost) return true;
+  return !isPidAlive(lockPid);
+}
+
+/** Ensure the profile directory exists, clean stale locks from dead processes or replaced containers, and seed Preferences. */
 export function prepareManagedChromeProfileDir(profile: ResolvedManagedChromeProfile): void {
   mkdirSync(profile.userDataDir, { recursive: true, mode: 0o700 });
   mkdirSync(profile.downloadsDir, { recursive: true, mode: 0o700 });
 
   const lockMeta = readManagedChromeLock(profile.userDataDir);
-  if (lockMeta && !isPidAlive(lockMeta.pid)) {
-    log.info({ userDataDir: profile.userDataDir, stalePid: lockMeta.pid }, 'Cleaning stale managed Chrome lock files');
+  const staleByMeta = Boolean(lockMeta && !isPidAlive(lockMeta.pid));
+  const staleBySingleton = isStaleChromiumSingletonLock(profile.userDataDir);
+  const staleInCloudCell = isCloudCellMode()
+    && CHROME_SINGLETON_FILES.some((file) => {
+      try {
+        readlinkSync(join(profile.userDataDir, file));
+        return true;
+      } catch {
+        return existsSync(join(profile.userDataDir, file));
+      }
+    });
+
+  if (staleByMeta || staleBySingleton || staleInCloudCell) {
+    log.info(
+      { userDataDir: profile.userDataDir, stalePid: lockMeta?.pid, staleBySingleton, staleInCloudCell },
+      'Cleaning stale managed Chrome lock files',
+    );
     clearManagedChromeLock(profile.userDataDir);
     for (const file of CHROME_SINGLETON_FILES) {
       try {
