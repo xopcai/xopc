@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { AutomationService } from '../../service/automation-service.js';
@@ -24,6 +25,7 @@ describe('automation event hub', () => {
     directory = mkdtempSync(join(tmpdir(), 'xopc-event-hub-'));
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(directory, 'xopc.db') });
+    seedTestAgentCatalog();
     service = new AutomationService();
   });
 

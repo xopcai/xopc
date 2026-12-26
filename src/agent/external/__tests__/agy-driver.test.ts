@@ -377,7 +377,7 @@ it('delivers a Gateway MCP surface live and in history when ACP offloads the res
   const config = ConfigSchema.parse({});
   const app = createHonoApp({ service: {
     currentConfig: config, getConfig: () => config, isGatewayReady: () => true,
-    getExtensionLoader: () => null, emit: vi.fn(),
+    getExtensionLoader: () => null, getResolvedAuth: () => ({}), emit: vi.fn(),
   } as unknown as GatewayService });
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   try {

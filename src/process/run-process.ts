@@ -23,6 +23,15 @@ export function spawnProcessWithoutStdio(program: string, args: readonly string[
   return spawn(program, [...args], { stdio: 'ignore', windowsHide: true });
 }
 
+/** Start a process whose owner monitors diagnostics and manages its lifetime. */
+export function spawnProcessWithStderr(spec: Pick<ProcessSpec, 'program' | 'args' | 'env'>) {
+  return spawn(spec.program, [...(spec.args ?? [])], {
+    env: spec.env ?? process.env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    detached: false,
+  });
+}
+
 export function spawnProcess(spec: ProcessSpec): ProcessHandle {
   spec.signal?.throwIfAborted();
   const detached = spec.detached ?? (spec.terminationPolicy === 'tree' && process.platform !== 'win32');

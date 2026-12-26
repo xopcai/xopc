@@ -1,21 +1,19 @@
-import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { promisify } from 'node:util';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { resolveConfigPath } from '../../../config/paths.js';
 import { resolveStateDir } from '../../../config/paths-state.js';
+import { runProcessChecked } from '../../../process/run-process.js';
 import { createStateBackup } from '../../../storage/backup/archive.js';
 import { createLogger } from '../../../utils/logger.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
-const execFileAsync = promisify(execFile);
 const log = createLogger('Gateway:Backup');
 
 const ExportBackupSchema = z.strictObject({
@@ -73,9 +71,11 @@ export function registerBackupRoutes(authenticated: Hono, deps: AuthenticatedRou
         allowOnline: true,
       });
 
-      await execFileAsync('tar', ['-czf', tarPath, '-C', scratch, folderName], {
-        timeout: 120_000,
-        maxBuffer: 4 * 1024 * 1024,
+      await runProcessChecked({
+        program: 'tar',
+        args: ['-czf', tarPath, '-C', scratch, folderName],
+        timeoutMs: 120_000,
+        maxOutputBytes: 4 * 1024 * 1024,
       });
 
       const tarStats = await stat(tarPath);

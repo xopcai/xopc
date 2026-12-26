@@ -283,7 +283,7 @@ describe('EphemeralSideChatManager', () => {
     const chat = await manager.create({ parentConversationId: metadata().key, clientInstanceId: 'owner' });
     expect(chat.config.agentId).toBe('main');
 
-    const switched = await manager.patchConfig(chat.id, 'owner', { agentId: 'coder', modelRef: 'openai/gpt-5' });
+    const switched = await manager.patchConfig(chat.id, 'owner', { agentId: 'coder' });
     expect(switched.config.agentId).toBe('coder');
 
     manager.setStatus(chat.id, 'owner', 'running', 'run-1');
