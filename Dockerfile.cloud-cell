@@ -57,6 +57,8 @@ RUN rm -rf node_modules .pnpm && \
 
 FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
 ARG XOPC_APT_MIRROR=""
+ARG TARGETARCH=""
+ARG LITESTREAM_VERSION="0.3.13"
 
 LABEL org.opencontainers.image.source="https://github.com/xopcai/xopc" \
       org.opencontainers.image.url="https://github.com/xopcai/xopc" \
@@ -75,7 +77,7 @@ ENV NODE_ENV=production \
     XOPC_LOG_DIR=/home/node/.xopc/logs \
     XOPC_CLOUD_CONTROL_HOST=0.0.0.0 \
     XOPC_CLOUD_CONTROL_PORT=18799 \
-    NODE_COMPILE_CACHE=/var/cache/node-compile-cache \
+    NODE_COMPILE_CACHE=/home/node/.xopc/.cache/node-compile-cache \
     PORT=18790 \
     TERM=xterm-256color
 
@@ -90,7 +92,11 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl git gosu hostname lsof openssl procps python3 tini && \
     update-ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
+      | tar -xz -C /usr/local/bin litestream && \
+    chmod 755 /usr/local/bin/litestream
 
 COPY --from=runtime-assets --chown=node:node /app/dist ./dist
 COPY --from=runtime-assets --chown=node:node /app/.pnpm ./.pnpm
@@ -111,16 +117,55 @@ RUN ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
       /var/cache/node-compile-cache
 
 RUN cat <<'EOF' > /usr/local/bin/cloud-cell-entrypoint.sh
-#!/bin/sh
-set -e
-mkdir -p "${XOPC_STATE_DIR:-/home/node/.xopc}" \
-  "${XOPC_WORKSPACE:-/home/node/.xopc/workspace}" \
-  "${XOPC_LOG_DIR:-/home/node/.xopc/logs}" \
+#!/bin/bash
+set -euo pipefail
+STATE_DIR="${XOPC_STATE_DIR:-/home/node/.xopc}"
+mkdir -p "$STATE_DIR" \
+  "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" \
+  "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" \
+  "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" \
   /home/node/.config/xopc
 if [ "$(id -u)" = "0" ]; then
-  chown -R node:node "${XOPC_STATE_DIR:-/home/node/.xopc}" /home/node/.config/xopc /var/cache/node-compile-cache
-  exec gosu node "$@"
+  if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || echo 0)" != "1000" ]; then
+    chown -R node:node "$STATE_DIR" /home/node/.config/xopc
+  else
+    chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" /home/node/.config/xopc 2>/dev/null || true
+  fi
+  exec gosu node "$0" "$@"
 fi
+
+if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then
+  DB_PATH="${STATE_DIR}/xopc.db"
+  TENANT_ID="${XOPC_CLOUD_TENANT_ID:-default}"
+  PREFIX="${LITESTREAM_S3_PREFIX:-cells}"
+  REGION="${LITESTREAM_S3_REGION:-auto}"
+  CFG_PATH="/tmp/litestream.yml"
+  umask 077
+  {
+    printf 'dbs:\n'
+    printf '  - path: "%s"\n' "$DB_PATH"
+    printf '    replicas:\n'
+    printf '      - type: s3\n'
+    printf '        bucket: "%s"\n' "$LITESTREAM_S3_BUCKET"
+    printf '        path: "%s/%s/xopc.db"\n' "$PREFIX" "$TENANT_ID"
+    printf '        region: "%s"\n' "$REGION"
+    if [ -n "${LITESTREAM_S3_ENDPOINT:-}" ]; then
+      printf '        endpoint: "%s"\n' "$LITESTREAM_S3_ENDPOINT"
+      printf '        force-path-style: true\n'
+    fi
+    printf '        sync-interval: 5s\n'
+    printf '        retention: 168h\n'
+  } > "$CFG_PATH"
+
+  if [ ! -f "$DB_PATH" ]; then
+    litestream restore -if-db-not-exists -if-replica-exists -config "$CFG_PATH" "$DB_PATH" \
+      || echo "[cloud-cell] litestream restore skipped or replica absent; starting fresh" >&2
+  fi
+
+  printf -v EXEC_CMD '%q ' "$@"
+  exec litestream replicate -config "$CFG_PATH" -exec "${EXEC_CMD% }"
+fi
+
 exec "$@"
 EOF
 RUN chmod 755 /usr/local/bin/cloud-cell-entrypoint.sh
@@ -128,7 +173,7 @@ RUN chmod 755 /usr/local/bin/cloud-cell-entrypoint.sh
 EXPOSE 18790 18799
 
 HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=12 \
-  CMD curl -fsS http://127.0.0.1:18799/internal/readiness || exit 1
+  CMD sh -c 'printf "header = \"Authorization: Bearer %s\"\n" "$XOPC_CLOUD_CONTROL_TOKEN" | curl -fsS -K - "http://127.0.0.1:${XOPC_CLOUD_CONTROL_PORT:-18799}/internal/readiness"' || exit 1
 
 ENTRYPOINT ["tini", "-s", "--", "/usr/local/bin/cloud-cell-entrypoint.sh"]
 CMD ["node", "dist/src/cli/bin.js", "gateway", "--bind", "lan", "--port", "18790"]
