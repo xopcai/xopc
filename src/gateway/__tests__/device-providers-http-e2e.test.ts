@@ -13,6 +13,7 @@ import { ConfigSchema } from '../../config/schema.js';
 import { EndpointToolRuntime } from '../../endpoint-tools/runtime.js';
 import { connectDeviceBridge } from '../../endpoint-tools/bridge-host.js';
 import { RealtimeRuntime } from '../../realtime/runtime.js';
+import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
@@ -21,6 +22,7 @@ it('publishes, admits, executes and withdraws a device provider through authenti
   const directory = mkdtempSync(join(tmpdir(), 'xopc-provider-e2e-'));
   resetXopcDatabaseSingletonForTest();
   openXopcDatabase({ path: join(directory, 'xopc.db') });
+  seedTestAgentCatalog();
   const endpointTools = new EndpointToolRuntime({ uploadRoot: directory }), realtime = new RealtimeRuntime(endpointTools);
   const token = 'provider-e2e-owner-token';
   const app = createHonoApp({ service: {

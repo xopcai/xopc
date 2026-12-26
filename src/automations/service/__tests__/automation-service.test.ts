@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { seedTestDatabase } from '../../../../test/sqlite-fixture.js';
 
 import {
@@ -39,6 +40,7 @@ describe('AutomationService', () => {
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(stateDir, 'xopc.db'));
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
+    seedTestAgentCatalog({ agents: [{ id: 'main' }, { id: 'research' }] });
     service = new AutomationService();
     service.setDeps({
       getDefaultAgentId: () => 'main',

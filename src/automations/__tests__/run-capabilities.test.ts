@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationRunMutationOutputSchema } from '@xopcai/gateway-contract';
 
+import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
@@ -23,6 +24,7 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'xopc-automation-runs-'));
   resetXopcDatabaseSingletonForTest();
   openXopcDatabase({ path: join(directory, 'xopc.db') });
+  seedTestAgentCatalog();
   service = new AutomationService();
   service.setDeps({ agentService: { turnDispatcher: { processDirect: async () => 'Suggest only: task inspected' } } });
 });

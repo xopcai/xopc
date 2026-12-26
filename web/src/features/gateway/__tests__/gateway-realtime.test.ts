@@ -301,6 +301,7 @@ describe('gateway realtime topic multiplexing', () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/health'), {
       method: 'GET',
       cache: 'no-store',
+      credentials: 'same-origin',
       signal,
     });
     await expect(checkHost(signal)).resolves.toBe(false);

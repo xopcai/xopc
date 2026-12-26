@@ -1,4 +1,6 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+
+import { runProcess, spawnProcessWithStderr } from '../../process/run-process.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -174,29 +176,23 @@ async function terminateChildGracefully(child: ChildProcess, wsEndpoint: string)
 export async function activateOsWindowByPid(pid: number): Promise<void> {
   if (!Number.isInteger(pid) || pid <= 0) return;
   if (process.platform === 'darwin') {
-    await new Promise<void>((resolve) => {
-      execFile(
-        'osascript',
-        ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`],
-        { timeout: 2_000 },
-        () => resolve(),
-      );
+    await runProcess({
+      program: 'osascript',
+      args: ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`],
+      timeoutMs: 2_000,
     });
     return;
   }
   if (process.platform === 'win32') {
-    await new Promise<void>((resolve) => {
-      execFile(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `$wshell = New-Object -ComObject WScript.Shell; [void]$wshell.AppActivate(${pid})`,
-        ],
-        { timeout: 2_000 },
-        () => resolve(),
-      );
+    await runProcess({
+      program: 'powershell.exe',
+      args: [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$wshell = New-Object -ComObject WScript.Shell; [void]$wshell.AppActivate(${pid})`,
+      ],
+      timeoutMs: 2_000,
     });
   }
 }
@@ -335,11 +331,7 @@ class ManagedChromePool {
       env.TZ = options.timezoneId;
     }
 
-    const child = spawn(options.binary.executablePath, args, {
-      env,
-      stdio: ['ignore', 'ignore', 'pipe'],
-      detached: false,
-    });
+    const child = spawnProcessWithStderr({ program: options.binary.executablePath, args, env });
 
     let wsEndpoint: string;
     try {
