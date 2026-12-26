@@ -19,6 +19,11 @@ export interface CloudBootstrapResponse {
     availableCreditMicro: string;
     reservedCreditMicro: string;
     minWakeCreditMicro: string;
+    grantedCreditMicro?: string;
+    purchasedCreditMicro?: string;
+    monthlyFreeCreditMicro?: string;
+    expiring?: Array<{ id: string; creditMicro: string; expiresAt: number }>;
+    isPaid?: boolean;
   };
   cell: {
     endpointId: string;

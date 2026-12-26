@@ -293,4 +293,24 @@ describe('welcome-ideas', () => {
     expect(profileExternal.startsWith('/skill:')).toBe(false);
     expect(projectBrief).toContain('xopc');
   });
+
+  it('serves 4 cloud-native click-to-send starter cards in cloudMode and excludes local desktop prompts', () => {
+    const items = selectWelcomeIdeas({
+      language: 'zh',
+      surface: 'chat',
+      cloudMode: true,
+      canPickWorkspace: true,
+      readiness: makeReadiness({ detectedExternalRuntimes: ['claude'] }),
+    });
+
+    expect(items).toHaveLength(4);
+    expect(items.map((item) => item.id)).toEqual([
+      'cloud:research-note',
+      'cloud:scheduled-brief',
+      'cloud:image-create',
+      'cloud:understand-me',
+    ]);
+    expect(items.every((item) => item.submitMode === 'send')).toBe(true);
+    expect(items.some((item) => item.id.includes('pick-workspace') || item.id.startsWith('setup:'))).toBe(false);
+  });
 });

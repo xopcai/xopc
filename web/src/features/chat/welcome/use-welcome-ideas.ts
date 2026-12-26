@@ -5,6 +5,7 @@ import {
   DEFAULT_WELCOME_READINESS,
   extractWelcomeReadinessResponse,
   loadDismissedWelcomeIdeaKeys,
+  MAX_CLOUD_WELCOME_IDEAS,
   MAX_WELCOME_IDEAS,
   persistDismissedWelcomeIdeaKey,
   selectWelcomeIdeas,
@@ -46,6 +47,7 @@ export function useWelcomeIdeas({
 } {
   const sessionNamespace = useGatewayStore((state) => state.conversationId);
   const baseUrl = useGatewayStore((state) => state.baseUrl);
+  const cloudMode = useGatewayStore((state) => state.cloudMode);
   const hasSession = Boolean(sessionNamespace);
 
   const [dismissedKeys, setDismissedKeys] = useState<string[]>(() => loadDismissedWelcomeIdeaKeys());
@@ -99,7 +101,8 @@ export function useWelcomeIdeas({
 
   const items = useMemo(() => {
     if (!enabled) return [];
-    const remainingCapacity = Math.max(0, MAX_WELCOME_IDEAS - sessionDismissedIds.length);
+    const maxCount = cloudMode ? MAX_CLOUD_WELCOME_IDEAS : MAX_WELCOME_IDEAS;
+    const remainingCapacity = Math.max(0, maxCount - sessionDismissedIds.length);
     if (remainingCapacity === 0) return [];
     return selectWelcomeIdeas({
       language,
@@ -107,7 +110,8 @@ export function useWelcomeIdeas({
       recommendation,
       projectName,
       workspaceName,
-      canPickWorkspace,
+      canPickWorkspace: cloudMode ? false : canPickWorkspace,
+      cloudMode,
       useSkillToken,
       readiness,
       dismissedKeys: dismissedKeySet,
@@ -116,6 +120,7 @@ export function useWelcomeIdeas({
     });
   }, [
     canPickWorkspace,
+    cloudMode,
     dismissedKeySet,
     enabled,
     language,

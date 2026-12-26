@@ -14,6 +14,7 @@ export type WelcomeIdeaIcon =
   | 'mcp'
   | 'channel'
   | 'search'
+  | 'image'
   | 'skills'
   | 'browser'
   | 'voice'
@@ -116,6 +117,7 @@ export interface SelectWelcomeIdeasInput {
   projectName?: string | null;
   workspaceName?: string | null;
   canPickWorkspace?: boolean;
+  cloudMode?: boolean;
   useSkillToken?: boolean;
   readiness?: WelcomeConfigReadiness;
   dismissedKeys?: ReadonlySet<string>;
@@ -124,6 +126,7 @@ export interface SelectWelcomeIdeasInput {
 }
 
 export const MAX_WELCOME_IDEAS = 3;
+export const MAX_CLOUD_WELCOME_IDEAS = 4;
 
 const DISMISSED_STORAGE_KEY = 'xopc-welcome-ideas-dismissed-v1';
 export const WELCOME_IDEAS_CHANGED_EVENT = 'xopc-welcome-ideas-changed';
@@ -172,6 +175,60 @@ function formatDetectedExternalNames(readiness: WelcomeConfigReadiness, zh: bool
   const names = kinds.map((kind) => externalRuntimeLabel(kind, 'full'));
   return names.join(zh ? ' / ' : ', ');
 }
+
+const CLOUD_STARTER_IDEAS: readonly CapabilityIdeaDefinition[] = [
+  {
+    id: 'cloud:research-note',
+    icon: 'search',
+    unexplored: (readiness) => !readiness.hasNotes,
+    zh: {
+      title: '联网深度调研并整理成结构化笔记',
+      prompt: '帮我联网调研本周 AI Agent 领域最值得关注的 3 个新进展，并整理成一份结构化笔记保存下来。',
+    },
+    en: {
+      title: 'Deep web research saved into a structured note',
+      prompt: 'Search the web for the 3 most notable AI Agent developments this week and save a clear structured summary into my notes.',
+    },
+  },
+  {
+    id: 'cloud:scheduled-brief',
+    icon: 'schedule',
+    unexplored: (readiness) => !readiness.hasAutomations,
+    zh: {
+      title: '创建 7×24 云端定时任务（休眠也会准点醒来）',
+      prompt: '帮我创建一个云端定时任务：每天早上 9:00 自动联网搜索 AI 行业重要热点，整理成简短摘要发给我。',
+    },
+    en: {
+      title: 'Create a 24/7 cloud schedule (wakes automatically)',
+      prompt: 'Create a daily 9:00 AM cloud schedule that searches the web for top AI news and sends me a concise morning brief.',
+    },
+  },
+  {
+    id: 'cloud:image-create',
+    icon: 'image',
+    zh: {
+      title: '用内置云端模型直接生成一张视觉概念图',
+      prompt: '帮我用内置云端生图能力创作一张极简科技风格的「个人 AI 助手工作台」概念插画，16:9 比例，柔和蓝灰光影。',
+    },
+    en: {
+      title: 'Generate a visual concept with built-in cloud image AI',
+      prompt: 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of a personal AI workspace (16:9, calm slate-blue lighting).',
+    },
+  },
+  {
+    id: 'cloud:understand-me',
+    icon: 'skills',
+    unexplored: (readiness) => readiness.hasUserProfile === false,
+    zh: {
+      title: '认识我并建立云端长期记忆画像',
+      prompt: '先通过 3 个简短问题了解我的职业背景、当前重点目标和协作偏好，帮我建立云端长期记忆画像。',
+    },
+    en: {
+      title: 'Get to know me and build my cloud memory profile',
+      prompt: 'Ask me 3 brief questions about my work, current priorities, and collaboration preferences to build my long-term cloud memory profile.',
+    },
+  },
+];
 
 const CORE_CAPABILITY_IDEAS: readonly CapabilityIdeaDefinition[] = [
   {
@@ -465,7 +522,7 @@ function buildContextIdeas(
 }
 
 export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaItem[] {
-  const limit = input.limit ?? MAX_WELCOME_IDEAS;
+  const limit = input.limit ?? (input.cloudMode ? MAX_CLOUD_WELCOME_IDEAS : MAX_WELCOME_IDEAS);
   if (limit <= 0) return [];
 
   const dismissedKeys = input.dismissedKeys ?? new Set<string>();
@@ -486,6 +543,36 @@ export function selectWelcomeIdeas(input: SelectWelcomeIdeasInput): WelcomeIdeaI
     selected.push(item);
     return true;
   };
+
+  if (input.cloudMode) {
+    // Preserve live recommendation or active project context, while omitting desktop-only local folder & runtime setups.
+    if (input.recommendation || (input.surface === 'chat' && input.projectName?.trim())) {
+      for (const contextItem of buildContextIdeas({ ...input, canPickWorkspace: false, workspaceName: null }, readiness)) {
+        if (selected.length >= 1) break;
+        pushUnique(contextItem);
+      }
+    }
+    const orderedCloud = readiness.loaded
+      ? [
+          ...CLOUD_STARTER_IDEAS.filter((def) => def.unexplored?.(readiness) === true),
+          ...CLOUD_STARTER_IDEAS.filter((def) => def.unexplored?.(readiness) !== true),
+        ]
+      : CLOUD_STARTER_IDEAS;
+    for (const def of orderedCloud) {
+      if (selected.length >= limit) break;
+      const copy = input.language === 'zh' ? def.zh : def.en;
+      pushUnique({
+        id: def.id,
+        dismissKey: def.id,
+        category: 'capability',
+        icon: def.icon,
+        title: copy.title,
+        prompt: copy.prompt,
+        submitMode: 'send',
+      });
+    }
+    return selected.slice(0, limit);
+  }
 
   // Slot 1 (+ optional Slot 2 on cold start): Real active context, cold-start understanding, or workspace pick.
   for (const contextItem of buildContextIdeas(input, readiness)) {
