@@ -13,6 +13,7 @@ import {
 
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { resolveGatewayHttpProxySettings } from '../../infra/http-proxy-env.js';
 import { writeTextAtomic } from '../../infra/write-file-atomic.js';
 import { createLogger } from '../../utils/logger.js';
@@ -78,6 +79,8 @@ export interface UnifiedPlaywrightSession {
   ) => Promise<{ filledUsername: boolean; filledPassword: boolean }>;
   /** Optional Electron HKDF sealed TOTP fill delegate. */
   readonly fillTotpCode?: (origin: string, code: string) => Promise<{ filled: boolean }>;
+  /** Optional hook to temporarily allow an ephemeral Gateway-owned loopback port through ManagedChromeNetworkGuardProxy. */
+  readonly registerInternalLoopbackPort?: (port: number) => () => void;
   close(): Promise<void>;
 }
 
@@ -268,6 +271,7 @@ export async function launchUnifiedPlaywrightSession(
         config,
         binary,
         navigationOrigin: options.navigationOrigin,
+        ...(isCloudCellMode() ? { idleTtlMs: 60_000 } : {}),
       });
       return {
         sessionId,
@@ -280,6 +284,7 @@ export async function launchUnifiedPlaywrightSession(
         hasNativeWindow: managed.windowMode === 'headed',
         focusNativeWindow: managed.focusNativeWindow,
         minimizeNativeWindow: managed.minimizeNativeWindow,
+        registerInternalLoopbackPort: (port) => managed.instance.guardProxy.allowLoopbackPort(port),
         close: managed.close,
       };
     }
@@ -401,13 +406,17 @@ export async function launchUnifiedPlaywrightSession(
   let browser: Browser | undefined;
   let context: BrowserContext | undefined;
   try {
+    const launchArgs = [
+      '--disable-background-timer-throttling',
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      ...(process.platform === 'linux' && isCloudCellMode()
+        ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+        : []),
+    ];
     browser = await chromium.launch({
       headless,
-      args: [
-        '--disable-background-timer-throttling',
-        '--disable-backgrounding-occluded-windows',
-        '--disable-renderer-backgrounding',
-      ],
+      args: launchArgs,
       ...(proxyServer ? { proxy: { server: proxyServer, ...(proxySettings?.noProxy ? { bypass: proxySettings.noProxy } : {}) } } : {}),
       ...(executablePath ? { executablePath } : {}),
     });

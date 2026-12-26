@@ -91,6 +91,7 @@ export class ManagedChromeNetworkGuardProxy {
   private server: Server | null = null;
   private port = 0;
   private readonly policies = new Map<string, ManagedNetworkGuardPolicy>();
+  private readonly allowedInternalLoopbackPorts = new Set<number>();
   private readonly activeSockets = new Set<Socket>();
   private readonly lookupFn: DnsLookupFn;
   private readonly connectTimeoutMs: number;
@@ -115,6 +116,23 @@ export class ManagedChromeNetworkGuardProxy {
 
   removeSessionPolicy(sessionId: string): void {
     this.policies.delete(sessionId);
+  }
+
+  /**
+   * Temporarily allow an ephemeral Gateway-owned loopback port (e.g. the token-authenticated
+   * `127.0.0.1` WebRTC preview publisher page) through the proxy without exposing other local ports.
+   */
+  allowLoopbackPort(port: number): () => void {
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      return () => {};
+    }
+    this.allowedInternalLoopbackPorts.add(port);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.allowedInternalLoopbackPorts.delete(port);
+    };
   }
 
   async start(): Promise<string> {
@@ -155,6 +173,7 @@ export class ManagedChromeNetworkGuardProxy {
       socket.destroy();
     }
     this.activeSockets.clear();
+    this.allowedInternalLoopbackPorts.clear();
     if (!server) return;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -179,6 +198,12 @@ export class ManagedChromeNetworkGuardProxy {
     }
     if (isAlwaysBlockedHostnameOrIp(host)) {
       return { allowed: false, reason: `Blocked cloud metadata endpoint: ${host}` };
+    }
+
+    // Internal Gateway-owned loopback endpoints (such as the ephemeral WebRTC publisher page)
+    // are explicitly registered by port and bypass session domain/origin restrictions.
+    if (host === '127.0.0.1' && this.allowedInternalLoopbackPorts.has(port)) {
+      return { allowed: true, privateHostAllowed: true };
     }
 
     const active = [...this.policies.values()];

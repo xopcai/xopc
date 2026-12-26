@@ -181,4 +181,40 @@ describe('ManagedChromeNetworkGuardProxy', () => {
     expect(localRes.status).toBe(200);
     expect(localRes.body).toBe('ok:/direct');
   });
+
+  it('temporarily allows a registered internal loopback port for WebRTC publisher HTTP+CONNECT without exposing other local ports', async () => {
+    const publisherPort = await startEchoServer();
+    const otherPort = await startEchoServer();
+    const proxy = new ManagedChromeNetworkGuardProxy({ upstreamProxy: null });
+    proxies.push(proxy);
+    await proxy.start();
+    proxy.setSessionPolicy('s1', {
+      allowedPrivateHosts: [],
+      navigationOrigin: 'https://app.example.com',
+      domainPolicy: { mode: 'allowlist', allowlist: ['app.example.com'], denylist: [], protectedPaymentPatterns: true },
+    });
+
+    // Blocked before registration
+    expect((await httpViaProxy(proxy.listenPort, `http://127.0.0.1:${publisherPort}/?token=abc`)).status).toBe(403);
+    expect((await connectViaProxy(proxy.listenPort, `127.0.0.1:${publisherPort}`)).status).toBe(403);
+
+    // Allowed ONLY on exact 127.0.0.1:<publisherPort> once registered
+    const release = proxy.allowLoopbackPort(publisherPort);
+    const httpRes = await httpViaProxy(proxy.listenPort, `http://127.0.0.1:${publisherPort}/?token=abc`);
+    expect(httpRes.status).toBe(200);
+    expect(httpRes.body).toBe('ok:/?token=abc');
+
+    const connectRes = await connectViaProxy(proxy.listenPort, `127.0.0.1:${publisherPort}`);
+    expect(connectRes.status).toBe(200);
+    expect(connectRes.payload).toContain('ok:/ping');
+
+    // Other loopback ports and IMDS remain blocked
+    expect((await httpViaProxy(proxy.listenPort, `http://127.0.0.1:${otherPort}/secret`)).status).toBe(403);
+    expect((await httpViaProxy(proxy.listenPort, 'http://169.254.169.254/latest/meta-data/')).status).toBe(403);
+
+    // Revoking immediately closes access
+    release();
+    expect((await httpViaProxy(proxy.listenPort, `http://127.0.0.1:${publisherPort}/?token=abc`)).status).toBe(403);
+    expect((await connectViaProxy(proxy.listenPort, `127.0.0.1:${publisherPort}`)).status).toBe(403);
+  });
 });

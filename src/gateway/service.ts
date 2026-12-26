@@ -25,6 +25,7 @@ import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 import { requireBrowserAssistance } from '../browser/assistance.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
+import { shutdownAllManagedChrome } from '../browser/managed-chrome/index.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';
 import type { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
@@ -1307,6 +1308,17 @@ export class GatewayService {
     } catch (err) {
       log.warn({ err }, 'Failed to record graceful restart sentinels');
     }
+  }
+
+  getPinnedBrowserSessionsCount(): number {
+    return this.managedBrowserLive.getPinnedSessionCount();
+  }
+
+  /** Gracefully flush and close all managed browser sessions before Cloud Cell hibernation. */
+  async shutdownManagedBrowsersForQuiesce(): Promise<void> {
+    const managers = new Set(this.managedBrowserRuntimes.values());
+    await Promise.all([...managers].map((manager) => manager.shutdown().catch(() => {})));
+    await shutdownAllManagedChrome().catch(() => {});
   }
 
   private async drainEmbeddedRunsBeforeRestart(maxWaitMs = 2_500): Promise<void> {

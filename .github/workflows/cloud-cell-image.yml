@@ -12,6 +12,8 @@ on:
     paths:
       - "Dockerfile.cloud-cell"
       - "src/gateway/**"
+      - "src/browser/**"
+      - "src/realtime/**"
       - "src/auth/**"
       - "src/providers/**"
       - "package.json"

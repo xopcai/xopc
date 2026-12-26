@@ -14,7 +14,9 @@ const log = createLogger('Gateway:CloudCell');
 export interface CloudCellRuntimeHooks {
   getActiveRunsCount?: () => number;
   getActiveConnectionsCount?: () => number;
+  getPinnedBrowserSessionsCount?: () => number;
   getNextWakeAtMs?: () => number | null;
+  onBeforeQuiesce?: () => Promise<void> | void;
   checkpointStorage?: () => boolean;
 }
 
@@ -28,6 +30,7 @@ export interface CloudCellStatusSnapshot {
   inflightRequests: number;
   activeRuns: number;
   activeConnections: number;
+  pinnedBrowserSessions: number;
   lastActivityAtMs: number;
   nextWakeAtMs: number | null;
   uptimeSec: number;
@@ -224,7 +227,9 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
 
   const getActiveRuns = hooks.getActiveRunsCount ?? defaultActiveRunsCount;
   const getActiveConnections = hooks.getActiveConnectionsCount ?? (() => 0);
+  const getPinnedBrowserSessions = hooks.getPinnedBrowserSessionsCount ?? (() => 0);
   const getNextWakeAtMs = hooks.getNextWakeAtMs ?? defaultNextWakeAtMs;
+  const onBeforeQuiesce = hooks.onBeforeQuiesce;
   const checkpointStorage = hooks.checkpointStorage ?? defaultCheckpointStorage;
 
   const app = new Hono();
@@ -264,6 +269,7 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       inflightRequests: state.inflight,
       activeRuns: getActiveRuns(),
       activeConnections: getActiveConnections(),
+      pinnedBrowserSessions: getPinnedBrowserSessions(),
       lastActivityAtMs: state.lastActivity,
       nextWakeAtMs: getNextWakeAtMs(),
       uptimeSec: state.uptimeSec,
@@ -303,6 +309,22 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
           quiesced: false,
           reason: 'active_runs_in_progress',
           activeRuns: initialRuns,
+          pinnedBrowserSessions: getPinnedBrowserSessions(),
+          inflightRequests: state.inflight,
+        },
+        409,
+      );
+    }
+
+    const pinnedBrowsers = getPinnedBrowserSessions();
+    if (pinnedBrowsers > 0 && !force) {
+      return c.json(
+        {
+          ok: false,
+          quiesced: false,
+          reason: 'browser_session_pinned',
+          activeRuns: initialRuns,
+          pinnedBrowserSessions: pinnedBrowsers,
           inflightRequests: state.inflight,
         },
         409,
@@ -313,6 +335,14 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     const deadline = Date.now() + drainTimeoutMs;
     while (state.inflight > 0 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    if (onBeforeQuiesce) {
+      try {
+        await onBeforeQuiesce();
+      } catch (err) {
+        log.warn({ err }, 'Cloud Cell pre-quiesce browser cleanup hook failed');
+      }
     }
 
     const activeRuns = getActiveRuns();
