@@ -61,7 +61,7 @@ export async function saveMusicArtifact(id: string, provider: MusicProvider, sou
     },
   });
   try {
-    await pipeline(Readable.fromWeb(response.body), limit, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }));
+    await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), limit, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }));
     // Windows requires a writable handle for fsync.
     const file = await open(temporary, 'r+');
     try {
