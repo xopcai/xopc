@@ -11,11 +11,14 @@ on:
     branches: [main]
     paths:
       - "Dockerfile.cloud-cell"
+      - "src/agent/**"
+      - "src/automations/**"
       - "src/gateway/**"
       - "src/browser/**"
       - "src/realtime/**"
       - "src/auth/**"
       - "src/providers/**"
+      - "src/storage/**"
       - "package.json"
       - "pnpm-lock.yaml"
 

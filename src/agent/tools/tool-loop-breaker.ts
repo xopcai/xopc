@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 
+import { ProviderUsageScopeError } from '../../providers/model-usage.js';
+import { isCloudCreditBudgetExhausted } from '../../providers/xopc-cloud-credit-budget.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('ToolLoopBreaker');
@@ -132,7 +134,12 @@ export function recordToolLoopSuccess(toolName: string, params: unknown): void {
 export function recordToolLoopFailure(toolName: string, params: unknown, error: Error): Error {
   const state = breakerStorage.getStore();
   if (!state) return error;
-  if (error instanceof ToolLoopCircuitOpenError || error.name === 'AbortError') {
+  if (
+    error instanceof ToolLoopCircuitOpenError
+    || error instanceof ProviderUsageScopeError
+    || error.name === 'AbortError'
+    || isCloudCreditBudgetExhausted(error.message)
+  ) {
     return error;
   }
 
@@ -147,20 +154,23 @@ export function recordToolLoopFailure(toolName: string, params: unknown, error: 
     state.consecutiveSameToolFailures = 1;
   }
 
+  const attachHint = (hint: string): Error => {
+    if (error.message.includes('[Loop Guard]')) return error;
+    const augmented = new Error(`${error.message}${hint}`, { cause: error });
+    augmented.name = error.name;
+    Object.assign(augmented, error);
+    return augmented;
+  };
+
   if (nextIdentical >= state.identicalWarnThreshold) {
-    const hint = `\n[Loop Guard] Tool '${toolName}' has failed ${nextIdentical} consecutive times with identical arguments. Do NOT retry the same call again (the next identical attempt will be blocked) — inspect the error, change approach, or inform the user.`;
-    if (!error.message.includes('[Loop Guard]')) {
-      const augmented = new Error(`${error.message}${hint}`, { cause: error });
-      augmented.name = error.name;
-      return augmented;
-    }
-  } else if (state.consecutiveSameToolFailures === state.sameToolBreakThreshold - 1) {
-    const hint = `\n[Loop Guard] Tool '${toolName}' has failed ${state.consecutiveSameToolFailures} times in a row. Reconsider your strategy before retrying.`;
-    if (!error.message.includes('[Loop Guard]')) {
-      const augmented = new Error(`${error.message}${hint}`, { cause: error });
-      augmented.name = error.name;
-      return augmented;
-    }
+    return attachHint(
+      `\n[Loop Guard] Tool '${toolName}' has failed ${nextIdentical} consecutive times with identical arguments. Do NOT retry the same call again (the next identical attempt will be blocked) — inspect the error, change approach, or inform the user.`,
+    );
+  }
+  if (state.consecutiveSameToolFailures === state.sameToolBreakThreshold - 1) {
+    return attachHint(
+      `\n[Loop Guard] Tool '${toolName}' has failed ${state.consecutiveSameToolFailures} times in a row. Reconsider your strategy before retrying.`,
+    );
   }
 
   return error;

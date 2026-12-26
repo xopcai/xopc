@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -49,6 +51,14 @@ export function registerBackupRoutes(authenticated: Hono, deps: AuthenticatedRou
 
     activeBackupExports += 1;
     const scratch = await mkdtemp(join(tmpdir(), 'xopc-backup-export-'));
+    let cleanedUp = false;
+    const cleanupOnce = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      activeBackupExports = Math.max(0, activeBackupExports - 1);
+      void rm(scratch, { recursive: true, force: true }).catch(() => {});
+    };
+
     try {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const folderName = `xopc-backup-${stamp}`;
@@ -68,21 +78,28 @@ export function registerBackupRoutes(authenticated: Hono, deps: AuthenticatedRou
         maxBuffer: 4 * 1024 * 1024,
       });
 
-      const archiveBytes = await readFile(tarPath);
+      const tarStats = await stat(tarPath);
       log.info(
         {
           entries: manifest.entries.length,
           excluded: manifest.excluded.length,
           schemaVersion: manifest.schemaVersion,
-          archiveBytes: archiveBytes.byteLength,
+          archiveBytes: tarStats.size,
         },
         'Exported online encrypted state backup',
       );
 
-      return new Response(new Uint8Array(archiveBytes), {
+      // Stream archive from disk to avoid buffering large backups in V8 heap memory.
+      const fileStream = createReadStream(tarPath);
+      fileStream.once('close', cleanupOnce);
+      fileStream.once('error', cleanupOnce);
+      const webStream = Readable.toWeb(fileStream) as ReadableStream<Uint8Array>;
+
+      return new Response(webStream, {
         status: 200,
         headers: {
           'Content-Type': 'application/gzip',
+          'Content-Length': String(tarStats.size),
           'Content-Disposition': `attachment; filename="${folderName}.tar.gz"`,
           'Cache-Control': 'no-store',
           'X-Xopc-Backup-Entries': String(manifest.entries.length),
@@ -90,12 +107,10 @@ export function registerBackupRoutes(authenticated: Hono, deps: AuthenticatedRou
         },
       });
     } catch (err) {
+      cleanupOnce();
       const em = err instanceof Error ? err.message : String(err);
       log.error({ err }, `Online encrypted backup export failed: ${em}`);
       return c.json({ ok: false, error: `Backup export failed: ${em}` }, 500);
-    } finally {
-      activeBackupExports = Math.max(0, activeBackupExports - 1);
-      await rm(scratch, { recursive: true, force: true }).catch(() => {});
     }
   });
 }

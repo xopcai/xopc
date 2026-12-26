@@ -79,4 +79,39 @@ describe('ToolLoopBreaker (L1 circuit breaker)', () => {
       expect(executeMock).toHaveBeenCalledTimes(6);
     });
   });
+
+  it('preserves custom error properties on 3rd failure and does not count credit_budget_exhausted as a tool loop', async () => {
+    const customTool: AgentTool<any, any> = {
+      name: 'api_call',
+      label: 'api_call',
+      description: 'test',
+      parameters: Type.Object({ mode: Type.String() }),
+      execute: async (_id, params: { mode: string }) => {
+        if (params.mode === 'budget') {
+          throw new Error('credit_budget_exhausted: Task Credit budget exhausted');
+        }
+        throw Object.assign(new Error('Upstream failed'), { status: 502, code: 'bad_gateway' });
+      },
+    };
+
+    await withToolLoopBreaker(async () => {
+      // Billing halt errors should never trip the tool loop breaker
+      for (let i = 0; i < 4; i += 1) {
+        await expect(executeToolWithProtection(customTool, `b${i}`, { mode: 'budget' })).rejects.toThrow(
+          'credit_budget_exhausted',
+        );
+      }
+
+      await expect(executeToolWithProtection(customTool, 'e1', { mode: 'err' })).rejects.toThrow('Upstream failed');
+      await expect(executeToolWithProtection(customTool, 'e2', { mode: 'err' })).rejects.toThrow('Upstream failed');
+      try {
+        await executeToolWithProtection(customTool, 'e3', { mode: 'err' });
+        expect.unreachable('expected error');
+      } catch (err) {
+        expect((err as Error).message).toContain('[Loop Guard]');
+        expect((err as { status?: number }).status).toBe(502);
+        expect((err as { code?: string }).code).toBe('bad_gateway');
+      }
+    });
+  });
 });
