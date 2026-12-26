@@ -18,6 +18,9 @@ struct AppSettingsView: View {
 
     var body: some View {
         List {
+            if PlatformAccountLink.isAvailable {
+                Section { PlatformAccountLink() }
+            }
             Section("个性化") {
                 AssistantSettingsRow(configuration: configuration, assistant: assistant,
                                      busy: assistantBusy, error: assistantError, onOpenAssistant: onOpenAssistant, onSaved: onAssistantSaved)
@@ -149,6 +152,9 @@ struct DisconnectedSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if PlatformAccountLink.isAvailable {
+                    Section { PlatformAccountLink() }
+                }
                 Section("连接与通知") {
                     Button {
                         onOpenGatewaySettings()

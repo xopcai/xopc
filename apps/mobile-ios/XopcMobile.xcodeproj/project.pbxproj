@@ -84,6 +84,7 @@
 		36E60BBBBB090ECEECFCB145 /* Charts in Resources */ = {isa = PBXBuildFile; fileRef = D0734E344B4CC50EC75726F4 /* Charts */; };
 		371BDEACD294E73AA5C9B4D9 /* ChatScheduleDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BCAFE726951A8B27E4FC150 /* ChatScheduleDock.swift */; };
 		386A824F643EFF0BAB6FF5D5 /* ConnectionPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFDC8251C462464E37C0DF81 /* ConnectionPolicies.swift */; };
+		388EDC00BCAA9232F7FDBFB1 /* PlatformAuthClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3096A48EE7BA332481EA0D /* PlatformAuthClient.swift */; };
 		39FB5728B8AD2C6D01301FE7 /* AssistantChatSupportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B6F51C2257AE0703D93DEE2 /* AssistantChatSupportViews.swift */; };
 		3A25E4796A05A1313991EDB5 /* RealtimeVoiceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2CD24074A4CECF834AE1E5 /* RealtimeVoiceProtocol.swift */; };
 		3C3DBB0B45F85FDA8DD8B7E5 /* ClarificationV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D68CBBC1C602DFC7544A836B /* ClarificationV2Tests.swift */; };
@@ -289,6 +290,7 @@
 		BC812E337424002610B4F78C /* AssistantProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 538C68379F2BD29D434E5B8F /* AssistantProfileView.swift */; };
 		BCABB4A3B25CCE5A53660118 /* GeneratedMusicPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F98A5ABAB8D61902153BDD6 /* GeneratedMusicPlayback.swift */; };
 		BE0E756E69AA29EC83F07F09 /* AssistantApprovalPolicyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE55D2CA5410865D6F27CD8 /* AssistantApprovalPolicyView.swift */; };
+		BFB2243D771A03DBD45C53AF /* PlatformAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FEEA5AC69E5CBF94F7E71AE /* PlatformAccountView.swift */; };
 		C16D646E1C5DA92ECB142A98 /* BrowserHiddenTextInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C681BB7BFCCFCD5501D2933A /* BrowserHiddenTextInput.swift */; };
 		C16FCD2CA7EB64DCDB9C3585 /* ChatStarterDeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C742CB571658E30F29935C1 /* ChatStarterDeckView.swift */; };
 		C2370285A6D190442CA0D23D /* ChatScheduleProposalCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDBF2D471033010AC1F94547 /* ChatScheduleProposalCard.swift */; };
@@ -661,6 +663,7 @@
 		8DED7D3D08FA7B9422E1EDB8 /* SpaceDragDropDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceDragDropDock.swift; sourceTree = "<group>"; };
 		8EBCC506DE1790000C1526D1 /* NoteMarkdownOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteMarkdownOperations.swift; sourceTree = "<group>"; };
 		8FDDA0C2E058A5B28288921F /* ChatImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageLoader.swift; sourceTree = "<group>"; };
+		8FEEA5AC69E5CBF94F7E71AE /* PlatformAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformAccountView.swift; sourceTree = "<group>"; };
 		90227F2F1C9C630E0A6B7AD9 /* DeviceRunSubscriptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceRunSubscriptions.swift; sourceTree = "<group>"; };
 		918DA07BC29FD7CB4CFAE200 /* XopcLinkFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = XopcLinkFFI.xcframework; path = "../../native/xopc-link/dist-mobile/XopcLinkFFI.xcframework"; sourceTree = "<group>"; };
 		926FC63015A024A945849E35 /* ChatSidebarModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSidebarModelsTests.swift; sourceTree = "<group>"; };
@@ -714,12 +717,14 @@
 		AC1CB30552DCE6E27AF6593B /* ExternalIntakeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalIntakeStore.swift; sourceTree = "<group>"; };
 		AC5460F58A6B6751E261B33E /* NoteMarkdownLineMatchers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteMarkdownLineMatchers.swift; sourceTree = "<group>"; };
 		ADF506A4793672A00D0798A7 /* TransientComposerFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransientComposerFeedback.swift; sourceTree = "<group>"; };
+		AE3096A48EE7BA332481EA0D /* PlatformAuthClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformAuthClient.swift; sourceTree = "<group>"; };
 		AE4CE38B075CBA09D8C5B8D4 /* XopcMobilePush.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = XopcMobilePush.entitlements; sourceTree = "<group>"; };
 		AEB920FED2A16F7355F4EA76 /* AssistantAudioAutoplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantAudioAutoplay.swift; sourceTree = "<group>"; };
 		AF5B96A8B7205C2C48C6BF55 /* ChatA2uiPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatA2uiPanel.swift; sourceTree = "<group>"; };
 		B03B537ACAD48F8A319C83D9 /* BottomTabLayoutEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomTabLayoutEditor.swift; sourceTree = "<group>"; };
 		B17F2D565ED6C449313330A5 /* XopcLinkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcLinkTransport.swift; sourceTree = "<group>"; };
 		B1BAC3B4F53556FD5305510A /* XopcMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XopcMobileApp.swift; sourceTree = "<group>"; };
+		B3109FA1961D2BC3D0AA71C0 /* XopcMobileApple.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = XopcMobileApple.entitlements; sourceTree = "<group>"; };
 		B3A989628A0B383E59C7ED1E /* MarkdownImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownImageView.swift; sourceTree = "<group>"; };
 		B3F79A71F6515C80E04C569F /* GeneratedTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedTokens.swift; sourceTree = "<group>"; };
 		B5B8C4F2388D483AFC6D550B /* TaskAcceptanceStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskAcceptanceStatusTests.swift; sourceTree = "<group>"; };
@@ -984,6 +989,7 @@
 			isa = PBXGroup;
 			children = (
 				3A2DFD3FEE245285A0EB8A7E /* XopcMobile.entitlements */,
+				B3109FA1961D2BC3D0AA71C0 /* XopcMobileApple.entitlements */,
 				AE4CE38B075CBA09D8C5B8D4 /* XopcMobilePush.entitlements */,
 				F2E7221B6EEBF65507E6315B /* App */,
 				A049ED59801AFA1E501CD8DD /* Core */,
@@ -1081,6 +1087,7 @@
 				EB39702019F8E18CA8772535 /* MobileAppDocumentScanner.swift */,
 				DF76E140A67AA93A256B3154 /* MobileAppToolBridge.swift */,
 				F0AF08714DC275A149E76AB4 /* NoteMutation.swift */,
+				AE3096A48EE7BA332481EA0D /* PlatformAuthClient.swift */,
 				AA672E8236C1ED26A94B8172 /* ProjectTaskMutation.swift */,
 				5E5F7ECF0D5276CA41446DC4 /* RealtimeRunSocket.swift */,
 				847E1AA13BEE75238A75C656 /* RealtimeServerFrame.swift */,
@@ -1238,6 +1245,7 @@
 				30C7E6DE21F5DB420268BB79 /* BrowserVaultSettingsView.swift */,
 				945CE29DD9EAD63F09B42935 /* GatewayProfilesView.swift */,
 				5CAC1A41887453C464DCB56B /* ModelSettingsView.swift */,
+				8FEEA5AC69E5CBF94F7E71AE /* PlatformAccountView.swift */,
 				E32F3F053A4EE4DC70B846E6 /* StorageSettingsView.swift */,
 			);
 			path = Settings;
@@ -1850,6 +1858,8 @@
 				D6B9FA1760F500CB72985706 /* NoteRow.swift in Sources */,
 				9C36ECCD41748134A9CAEC03 /* NotesView.swift in Sources */,
 				0B54AE25B632FBF415E3C923 /* PageBottomSearchBar.swift in Sources */,
+				BFB2243D771A03DBD45C53AF /* PlatformAccountView.swift in Sources */,
+				388EDC00BCAA9232F7FDBFB1 /* PlatformAuthClient.swift in Sources */,
 				7075EF115AFDDAC151413954 /* ProductModels.swift in Sources */,
 				55B7DD1306B5B77297E1CE34 /* ProfileView.swift in Sources */,
 				70A51C553D3BD1A9B6328751 /* ProgressRow.swift in Sources */,
@@ -2079,7 +2089,7 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 				XOPC_APNS_ENTITLEMENT = development;
 				XOPC_APNS_ENVIRONMENT = disabled;
-				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobile.entitlements;
+				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobileApple.entitlements;
 				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
 				XOPC_URL_SCHEME = xopc;
 			};
@@ -2427,7 +2437,7 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 				XOPC_APNS_ENTITLEMENT = production;
 				XOPC_APNS_ENVIRONMENT = disabled;
-				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobile.entitlements;
+				XOPC_APP_ENTITLEMENTS = XopcMobile/XopcMobileApple.entitlements;
 				XOPC_APP_GROUP_ID = group.ai.xopc.xopc;
 				XOPC_URL_SCHEME = xopc;
 			};

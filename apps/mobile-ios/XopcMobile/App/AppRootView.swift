@@ -10,6 +10,7 @@ struct AppRootView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appState: AppState
+    @State private var platformAccount = PlatformAccountSession()
 
     init(appState: AppState = AppState()) {
         _appState = State(initialValue: appState)
@@ -139,6 +140,12 @@ struct AppRootView: View {
             .environment(projectChat)
             .environment(realtimeVoiceCall)
             .environment(browserLive)
+            .environment(platformAccount)
+            .task {
+                if PlatformAccountLink.isAvailable {
+                    await platformAccount.restore()
+                }
+            }
             .tint(mobileTheme.action)
             .foregroundStyle(mobileTheme.foreground)
     }
