@@ -250,6 +250,12 @@ struct SideChatSheetView: View {
                         proxy.scrollTo("side-chat-bottom", anchor: .bottom)
                     }
                 }
+                .onChange(of: viewport.size.height) { oldHeight, newHeight in
+                    guard followBottom, oldHeight > 0, newHeight < oldHeight - 1 else { return }
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
+                        proxy.scrollTo("side-chat-bottom", anchor: .bottom)
+                    }
+                }
             }
         }
     }
