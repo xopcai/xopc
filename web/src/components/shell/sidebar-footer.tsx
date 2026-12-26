@@ -14,6 +14,7 @@ import {
 } from '@/features/endpoint-tools/device-access-api';
 import { openSupportReport } from '@/features/support/support-report-events';
 import { messages } from '@/i18n/messages';
+import { formatCloudCredits } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -38,6 +39,8 @@ export function SidebarFooter({
 }) {
   const language = useLocaleStore((s) => s.language);
   const hasToken = useGatewayStore((s) => Boolean(s.conversationId));
+  const cloudMode = useGatewayStore((s) => s.cloudMode);
+  const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
   const m = messages(language);
   const deviceCopy = m.endpointToolsSettings.deviceAccess;
   const [open, setOpen] = useState(false);
@@ -46,18 +49,23 @@ export function SidebarFooter({
   const [mobilePromoDismissed, setMobilePromoDismissed] = useState(readMobilePromoDismissed);
 
   const pairingReadiness = useSWR(
-    hasToken ? DEVICE_PAIRING_READINESS_KEY : null,
+    hasToken && !cloudMode ? DEVICE_PAIRING_READINESS_KEY : null,
     fetchDevicePairingReadiness,
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
   const deviceSummary = pairingReadiness.data?.devices;
   const showMobilePromo = Boolean(
     !collapsed
+    && !cloudMode
     && hasToken
     && deviceSummary
     && deviceSummary.mobileCount === 0
     && !mobilePromoDismissed,
   );
+  const cloudDisplayName = cloudBootstrap?.user.name || cloudBootstrap?.user.email || m.appBrand;
+  const cloudCreditsLabel = cloudBootstrap
+    ? `${formatCloudCredits(cloudBootstrap.credits.availableCreditMicro)} Credits`
+    : m.appearanceSettings.quickMenuHint;
 
   const dismissMobilePromo = () => {
     setMobilePromoDismissed(true);
@@ -178,8 +186,12 @@ export function SidebarFooter({
                 aria-label={m.sidebar.appMenuAria}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold leading-5 text-fg">{m.appBrand}</span>
-                  <span className="block text-xs leading-4 text-fg-muted">{m.appearanceSettings.quickMenuHint}</span>
+                  <span className="block truncate text-sm font-semibold leading-5 text-fg">
+                    {cloudMode ? cloudDisplayName : m.appBrand}
+                  </span>
+                  <span className="block truncate text-xs leading-4 text-fg-muted">
+                    {cloudMode ? cloudCreditsLabel : m.appearanceSettings.quickMenuHint}
+                  </span>
                 </span>
                 <Settings
                   className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted group-data-[state=open]:text-accent-fg"

@@ -94,7 +94,7 @@ export function assertGatewayRuntimeConfig(params: {
       );
     }
 
-    if (params.auth.mode === 'trusted-proxy') {
+    if (params.auth.mode === 'trusted-proxy' && !params.auth.cloudEdge) {
       const trustedProxies = (params.cfg.gateway?.trustedProxies ?? [])
         .map((entry) => entry.trim())
         .filter(Boolean);

@@ -1,6 +1,12 @@
 import crypto from 'crypto';
 import type { GatewayAuthConfig } from '../config/schema.js';
 import { safeEqualSecret } from './security/secret-equal.js';
+import {
+  assertCloudEdgeAuthConfigured,
+  isCloudCellMode,
+  resolveCloudEdgeAuthFromEnv,
+  type CloudEdgeAuthConfig,
+} from './security/cloud-edge-assertion.js';
 
 /**
  * Resolved gateway authentication configuration.
@@ -10,6 +16,7 @@ import { safeEqualSecret } from './security/secret-equal.js';
  * - `token`: Bearer token authentication (default)
  * - `password`: password-based authentication (for simpler setups)
  * - `trusted-proxy`: reverse proxy terminates auth and forwards user identity headers
+ *   (or Ed25519 `X-Xopc-Edge-Assertion` when `cloudEdge` is configured)
  */
 export interface ResolvedGatewayAuth {
   mode: 'none' | 'token' | 'password' | 'trusted-proxy';
@@ -18,6 +25,7 @@ export interface ResolvedGatewayAuth {
   tokenSource?: 'environment' | 'config' | 'generated';
   password?: string;
   trustedProxy?: GatewayAuthConfig['trustedProxy'];
+  cloudEdge?: CloudEdgeAuthConfig;
 }
 
 /**
@@ -30,6 +38,13 @@ export function resolveGatewayAuth(params: {
 }): ResolvedGatewayAuth {
   const env = params.env ?? process.env;
   const config: GatewayAuthConfig = params.authConfig ?? { mode: 'token' };
+
+  if (isCloudCellMode(env)) {
+    return {
+      mode: 'trusted-proxy',
+      cloudEdge: resolveCloudEdgeAuthFromEnv(env),
+    };
+  }
 
   const envMode = env.XOPC_GATEWAY_AUTH_MODE;
   const envToken = env.XOPC_GATEWAY_TOKEN;
@@ -118,6 +133,10 @@ export function assertGatewayAuthConfigured(auth: ResolvedGatewayAuth): void {
     );
   }
   if (auth.mode === 'trusted-proxy') {
+    if (auth.cloudEdge) {
+      assertCloudEdgeAuthConfigured(auth.cloudEdge);
+      return;
+    }
     if (!auth.trustedProxy) {
       throw new Error(
         'Gateway auth mode is trusted-proxy, but no trustedProxy config was provided ' +
