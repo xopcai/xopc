@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { formatCloudCredits } from '@/lib/cloud-mode';
+import { __resetAuthBarrierForTests, apiFetch } from '@/lib/fetch';
+import { isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
+import { initGatewayFromWindow, useGatewayStore } from '../gateway-store';
+
+describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
+  beforeEach(() => {
+    window.__XOPC_CLOUD_MODE__ = true;
+    __resetAuthBarrierForTests();
+    useGatewayStore.setState({
+      conversationId: undefined,
+      realtimeCursors: undefined,
+      tokenDialogOpen: false,
+      tokenExpired: false,
+      gatewayIdentityError: null,
+      tunnelBrowser: false,
+      credentialModeKnown: false,
+      cloudMode: true,
+      cloudBootstrap: null,
+      cloudWaking: false,
+      cloudWakeRetryAfterMs: null,
+      cloudInsufficientCredits: false,
+    });
+  });
+
+  afterEach(() => {
+    delete window.__XOPC_CLOUD_MODE__;
+    vi.unstubAllGlobals();
+  });
+
+  it('bootstraps directly from /api/cloud/bootstrap without calling /api/browser-session and prewarms wakeable Cells', async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === '/api/cloud/bootstrap') {
+        return Response.json({
+          ok: true,
+          user: { id: 'u-1', name: 'Alice', email: 'alice@example.com' },
+          tenant: { organizationId: 'org-1', workspaceId: 'ws-1', principalId: 'p-1', roles: ['owner'] },
+          credits: { availableCreditMicro: '500000', reservedCreditMicro: '0', minWakeCreditMicro: '30000' },
+          cell: {
+            endpointId: 'cw_ws-1:cell',
+            lifecycle: 'wakeable',
+            activeGeneration: 0,
+            onlineSince: null,
+            hibernatedAt: null,
+            nextWakeAtMs: null,
+            wakeRequired: true,
+          },
+          consoleUrl: 'https://console.xopc.ai',
+        });
+      }
+      if (url === '/api/cloud/prewarm?wait=false') {
+        return Response.json({ ok: true, status: 'waking' }, { status: 202 });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await initGatewayFromWindow();
+
+    expect(calls).toContain('/api/cloud/bootstrap');
+    expect(calls).not.toContain('/api/browser-session');
+    expect(calls).toContain('/api/cloud/prewarm?wait=false');
+    expect(useGatewayStore.getState().conversationId).toBe('cw_ws-1:cell');
+    expect(useGatewayStore.getState().cloudBootstrap?.credits.availableCreditMicro).toBe('500000');
+  });
+
+  it('leaves conversationId empty on 401 so CloudAuthLanding is shown', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ ok: false, error: { code: 'unauthorized' } }, { status: 401 })),
+    );
+
+    await initGatewayFromWindow();
+
+    expect(useGatewayStore.getState().conversationId).toBeUndefined();
+    expect(useGatewayStore.getState().credentialModeKnown).toBe(true);
+    expect(useGatewayStore.getState().cloudBootstrap).toBeNull();
+  });
+
+  it('transparently retries 503 instance_waking in apiFetch and clears cloudWaking once online', async () => {
+    let attempts = 0;
+    const seenWakingStates: boolean[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Response.json(
+            { ok: false, error: { code: 'instance_waking', retryAfterMs: 10 } },
+            { status: 503 },
+          );
+        }
+        seenWakingStates.push(useGatewayStore.getState().cloudWaking);
+        return Response.json({ ok: true, sessions: [] }, { status: 200 });
+      }),
+    );
+
+    const res = await apiFetch('/api/sessions');
+    expect(res.status).toBe(200);
+    expect(attempts).toBe(2);
+    expect(seenWakingStates).toEqual([true]);
+    expect(useGatewayStore.getState().cloudWaking).toBe(false);
+  });
+
+  it('latches cloudInsufficientCredits on 402 insufficient_credits, formats credits, and hides local-only settings tabs', async () => {
+    expect(formatCloudCredits('10000000')).toBe('10.00');
+    expect(formatCloudCredits('500000')).toBe('0.50');
+    expect(formatCloudCredits('0')).toBe('0.00');
+
+    expect(isSettingsTabVisibleInMode('settingsGateway', 'advanced')).toBe(false);
+    expect(isSettingsTabVisibleInMode('settingsTunnel', 'advanced')).toBe(false);
+    expect(isSettingsTabVisibleInMode('settingsAppearance', 'advanced')).toBe(true);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { ok: false, error: { code: 'insufficient_credits', message: 'Top up required' } },
+          { status: 402 },
+        ),
+      ),
+    );
+    const res = await apiFetch('/api/sessions');
+    expect(res.status).toBe(402);
+    expect(useGatewayStore.getState().cloudInsufficientCredits).toBe(true);
+  });
+});

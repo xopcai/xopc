@@ -3,10 +3,12 @@ import { ChevronDown, ExternalLink } from 'lucide-react';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { BrandLogo } from '@/components/shell/brand-logo';
+import { CloudAuthLanding } from '@/components/shell/cloud-auth-landing';
 import { GatewayTokenForm } from '@/components/shell/gateway-token-form';
 import { Button } from '@/components/ui/button';
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
 import { messages } from '@/i18n/messages';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { docsGuidePageUrl } from '@/navigation';
 import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -25,6 +27,7 @@ export function GatewayConnectLanding() {
   const l = m.gatewayLanding;
   const appearanceLabel = m.appearanceSettings.pageTitle;
 
+  if (isCloudModeEnabled()) return <CloudAuthLanding />;
   if (typeof window !== 'undefined' && window.electronAPI?.gateway?.connection) return <div className="flex min-h-full flex-col justify-center p-6"><div className="mx-auto w-full max-w-2xl"><DesktopGatewayConnection /></div></div>;
 
   return (

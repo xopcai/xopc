@@ -20,6 +20,13 @@ import {
   type ResolvedAuthRateLimitConfig,
 } from '../../rate-limit/index.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
+import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../../security/cloud-edge-assertion.js';
+import {
+  CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
+  CLOUD_CELL_MODEL_TOKEN_HEADER,
+  ensureCloudCellCatalogWarm,
+  ingestCloudCellModelToken,
+} from '../../cloud-cell-model-auth.js';
 import { authorizeTrustedProxy } from '../../trusted-proxy.js';
 import {
   authenticateDeviceAccessToken,
@@ -158,6 +165,51 @@ export function auth(config?: AuthConfig) {
     }
 
     if (!remoteIngress && authMode === 'trusted-proxy') {
+      if (resolvedAuth.cloudEdge) {
+        const result = verifyCloudEdgeAssertion({
+          token: c.req.header(EDGE_ASSERTION_HEADER),
+          remoteAddress: resolveRemoteAddress(c),
+          config: resolvedAuth.cloudEdge,
+        });
+        if (result.ok === false) {
+          log.warn(
+            { path: c.req.path, method: c.req.method, reason: result.reason },
+            `HTTP auth rejected: cloud-edge assertion failed (${result.reason})`,
+          );
+          return c.json(
+            { error: 'Unauthorized', code: 'invalid_edge_assertion', reason: result.reason },
+            401,
+          );
+        }
+        const injectedModelToken = c.req.header(CLOUD_CELL_MODEL_TOKEN_HEADER);
+        if (injectedModelToken) {
+          ingestCloudCellModelToken(
+            injectedModelToken,
+            c.req.header(CLOUD_CELL_MODEL_ROUTER_URL_HEADER),
+          );
+          const reqPath = c.req.path;
+          const needsCatalogNow =
+            reqPath === '/api/models'
+            || reqPath.startsWith('/api/models/')
+            || reqPath === '/api/capabilities/readiness'
+            || reqPath === '/api/providers/meta'
+            || (c.req.method === 'POST' && /^\/api\/sessions\/[^/]+\/inputs$/.test(reqPath));
+          if (needsCatalogNow) {
+            await ensureCloudCellCatalogWarm();
+          } else {
+            void ensureCloudCellCatalogWarm();
+          }
+        }
+        setGatewayPrincipal(c, {
+          kind: 'owner',
+          principalId: result.claims.sub,
+          accessSessionId: result.claims.sid,
+          scopes: ['gateway.admin'],
+        });
+        await next();
+        return;
+      }
+
       const proxyContext = getTrustedProxyContext?.();
       const trustedProxies = proxyContext?.trustedProxies;
       const trustedProxyConfig = resolvedAuth?.trustedProxy;

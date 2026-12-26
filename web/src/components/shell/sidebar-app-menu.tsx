@@ -2,9 +2,11 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  Coins,
   ExternalLink,
   Globe,
   Info,
+  LogOut,
   Palette,
   MessageSquareWarning,
   MonitorSmartphone,
@@ -16,9 +18,11 @@ import { Link } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
 import type { DevicePairingDevicesSummary } from '@/features/endpoint-tools/device-access-api';
+import { formatCloudCredits } from '@/lib/cloud-mode';
 import type { StoredLanguage } from '@/lib/storage';
 import { cn } from '@/lib/cn';
 import { helpDocsHomeUrl } from '@/navigation';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { type FontScalePreference, useFontScaleStore } from '@/stores/font-scale-store';
 import { type ThemePreference, useThemeStore } from '@/stores/theme-store';
@@ -87,6 +91,9 @@ export function SidebarAppMenu({
 
   const language = useLocaleStore((s) => s.language);
   const setLanguage = useLocaleStore((s) => s.setLanguage);
+  const cloudMode = useGatewayStore((s) => s.cloudMode);
+  const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
+  const clearBrowserSession = useGatewayStore((s) => s.clearBrowserSession);
   const themePref = useThemeStore((s) => s.preference);
   const setThemePref = useThemeStore((s) => s.setPreference);
   const fontPref = useFontScaleStore((s) => s.preference);
@@ -228,21 +235,44 @@ export function SidebarAppMenu({
         </div>
       </div>
 
-      <button
-        type="button"
-        className={rowClass}
-        onClick={() => onDeviceConnectClick?.()}
-        onMouseEnter={() => setOpenFlyout(null)}
-        onFocus={() => setOpenFlyout(null)}
-      >
-        <MonitorSmartphone className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
-        <span className="min-w-0 flex-1 text-left">{m.endpointToolsSettings.deviceAccess.flow.title}</span>
-        <span className="max-w-24 shrink-0 truncate text-xs font-medium text-fg-subtle">
-          {pairedCount > 0
-            ? m.endpointToolsSettings.deviceAccess.menuDeviceHintCount.replace('{{count}}', String(pairedCount))
-            : m.endpointToolsSettings.deviceAccess.menuDeviceHintUnpaired}
-        </span>
-      </button>
+      {cloudMode ? (
+        <a
+          href={cloudBootstrap?.consoleUrl ?? 'https://console.xopc.ai'}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={rowClass}
+          onMouseEnter={() => setOpenFlyout(null)}
+          onFocus={() => setOpenFlyout(null)}
+        >
+          <Coins className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 flex-1 text-left">
+            {language === 'zh' ? 'Credits 与账单' : 'Credits & Billing'}
+          </span>
+          {cloudBootstrap ? (
+            <span className="max-w-24 shrink-0 truncate text-xs font-medium text-fg-subtle">
+              {formatCloudCredits(cloudBootstrap.credits.availableCreditMicro)}
+            </span>
+          ) : (
+            <ExternalLink className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={2} aria-hidden />
+          )}
+        </a>
+      ) : (
+        <button
+          type="button"
+          className={rowClass}
+          onClick={() => onDeviceConnectClick?.()}
+          onMouseEnter={() => setOpenFlyout(null)}
+          onFocus={() => setOpenFlyout(null)}
+        >
+          <MonitorSmartphone className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 flex-1 text-left">{m.endpointToolsSettings.deviceAccess.flow.title}</span>
+          <span className="max-w-24 shrink-0 truncate text-xs font-medium text-fg-subtle">
+            {pairedCount > 0
+              ? m.endpointToolsSettings.deviceAccess.menuDeviceHintCount.replace('{{count}}', String(pairedCount))
+              : m.endpointToolsSettings.deviceAccess.menuDeviceHintUnpaired}
+          </span>
+        </button>
+      )}
 
       <div className="my-2 h-px bg-edge-subtle" role="separator" />
 
@@ -294,6 +324,27 @@ export function SidebarAppMenu({
         <Settings className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
         <span className="min-w-0 flex-1">{a.openFullPreferences}</span>
       </Link>
+
+      {cloudMode ? (
+        <>
+          <div className="my-2 h-px bg-edge-subtle" role="separator" />
+          <button
+            type="button"
+            className={cn(rowClass, 'text-fg-muted hover:text-danger')}
+            onMouseEnter={() => setOpenFlyout(null)}
+            onFocus={() => setOpenFlyout(null)}
+            onClick={() => {
+              onNavigate?.();
+              clearBrowserSession();
+            }}
+          >
+            <LogOut className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+            <span className="min-w-0 flex-1 text-left">
+              {language === 'zh' ? '退出登录' : 'Sign out'}
+            </span>
+          </button>
+        </>
+      ) : null}
     </div>
   );
 }

@@ -1,4 +1,10 @@
 import { create } from 'zustand';
+import {
+  fetchCloudBootstrap,
+  isCloudModeEnabled,
+  triggerCloudPrewarm,
+  type CloudBootstrapResponse,
+} from '@/lib/cloud-mode';
 
 export type BrowserSession = {
   conversationId: string;
@@ -97,8 +103,15 @@ export type GatewayState = {
   gatewayIdentityError: string | null;
   tunnelBrowser: boolean;
   credentialModeKnown: boolean;
+  cloudMode: boolean;
+  cloudBootstrap: CloudBootstrapResponse | null;
+  cloudWaking: boolean;
+  cloudWakeRetryAfterMs: number | null;
+  cloudInsufficientCredits: boolean;
   setBrowserSession: (conversationId: string, realtimeCursors?: BrowserSession['realtimeCursors']) => void;
   setGatewayIdentityError: (message: string | null) => void;
+  setCloudWaking: (waking: boolean, retryAfterMs?: number | null) => void;
+  setCloudInsufficientCredits: (insufficient: boolean) => void;
   clearBrowserSession: () => void;
   openTokenDialog: () => void;
   closeTokenDialog: () => void;
@@ -112,6 +125,11 @@ export const useGatewayStore = create<GatewayState>((set) => ({
   gatewayIdentityError: null,
   tunnelBrowser: false,
   credentialModeKnown: false,
+  cloudMode: isCloudModeEnabled(),
+  cloudBootstrap: null,
+  cloudWaking: false,
+  cloudWakeRetryAfterMs: null,
+  cloudInsufficientCredits: false,
   setBrowserSession: (conversationId, realtimeCursors) => {
     const mismatch = checkExpectedDevGatewayIdentity(extractGatewayIdFromSession(conversationId));
     if (mismatch) {
@@ -137,14 +155,46 @@ export const useGatewayStore = create<GatewayState>((set) => ({
       gatewayIdentityError: message,
       ...(message ? { conversationId: undefined, realtimeCursors: undefined } : {}),
     }),
+  setCloudWaking: (waking, retryAfterMs = null) =>
+    set({ cloudWaking: waking, cloudWakeRetryAfterMs: waking ? retryAfterMs : null }),
+  setCloudInsufficientCredits: (insufficient) =>
+    set({ cloudInsufficientCredits: insufficient }),
   clearBrowserSession: () => {
+    if (isCloudModeEnabled()) {
+      void fetch('/api/auth/sign-out', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(8_000),
+      }).catch(() => {});
+      set({
+        conversationId: undefined,
+        realtimeCursors: undefined,
+        cloudBootstrap: null,
+        cloudWaking: false,
+        cloudWakeRetryAfterMs: null,
+        cloudInsufficientCredits: false,
+      });
+      return;
+    }
     void fetch('/api/browser-session', { method: 'DELETE', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) }).catch(() => {});
     set({ conversationId: undefined, realtimeCursors: undefined });
   },
   openTokenDialog: () => set({ tokenDialogOpen: true }),
   closeTokenDialog: () => set({ tokenDialogOpen: false }),
   onUnauthorized: () => {
-    set({ conversationId: undefined, realtimeCursors: undefined, tokenDialogOpen: false, tokenExpired: true });
+    set({
+      conversationId: undefined,
+      realtimeCursors: undefined,
+      tokenDialogOpen: false,
+      tokenExpired: true,
+      cloudBootstrap: null,
+      cloudWaking: false,
+      cloudWakeRetryAfterMs: null,
+      cloudInsufficientCredits: false,
+    });
     window.dispatchEvent(new CustomEvent('gateway-auth-expired'));
   },
 }));
@@ -163,6 +213,41 @@ export async function establishBrowserSession(credential: string): Promise<Respo
 }
 
 export async function initGatewayFromWindow(): Promise<void> {
+  if (isCloudModeEnabled()) {
+    useGatewayStore.setState({ cloudMode: true, tunnelBrowser: false });
+    try {
+      const response = await fetchCloudBootstrap();
+      if (response.ok) {
+        const bootstrap = (await response.json()) as CloudBootstrapResponse;
+        useGatewayStore.setState({
+          cloudMode: true,
+          cloudBootstrap: bootstrap,
+          credentialModeKnown: true,
+          cloudWaking: false,
+          cloudWakeRetryAfterMs: null,
+        });
+        useGatewayStore.getState().setBrowserSession(bootstrap.cell.endpointId);
+        if (bootstrap.cell.wakeRequired) {
+          void triggerCloudPrewarm(false);
+        }
+        return;
+      }
+      if (response.status === 401) {
+        useGatewayStore.setState({
+          cloudMode: true,
+          cloudBootstrap: null,
+          conversationId: undefined,
+          realtimeCursors: undefined,
+          credentialModeKnown: true,
+          cloudWaking: false,
+        });
+      }
+    } catch {
+      /* Keep bootstrap retryable if cloud-edge is briefly unreachable. */
+    }
+    return;
+  }
+
   try {
     const identityMismatch = await verifyDevGatewayIdentityChallenge();
     if (identityMismatch) {

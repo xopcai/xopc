@@ -17,6 +17,8 @@ import { getTunnelService } from '../tunnel/tunnel-service.js';
 import { loadTunnelState } from '../tunnel/tunnel-state.js';
 import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
 import { isLegacyTunnelHost, markP2pUpgrade, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
+import { CloudCellControlServer } from './cloud-cell-control.js';
+import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 
 export interface GatewayServerConfig {
   port: number;
@@ -34,6 +36,7 @@ export class GatewayServer {
   private server?: ServerType;
   private tunnelServer?: ServerType;
   private p2pServer?: ServerType;
+  private cloudCellControl?: CloudCellControlServer;
   private extraServers: ServerType[] = [];
   private readonly serverSockets = new Map<ServerType, Set<Socket>>();
   private stopPromise: Promise<void> | null = null;
@@ -202,6 +205,16 @@ export class GatewayServer {
       attachUpgrade(extra);
       this.extraServers.push(extra);
     }
+
+    if (isCloudCellMode()) {
+      const control = new CloudCellControlServer();
+      await control.start({
+        hooks: {
+          getActiveConnectionsCount: () => this.serverSockets.get(this.server!)?.size ?? 0,
+        },
+      });
+      this.cloudCellControl = control;
+    }
   }
 
   async close(opts?: { reason?: string; restartExpectedMs?: number | null }): Promise<void> {
@@ -282,6 +295,12 @@ export class GatewayServer {
         await Promise.all(ingressShutdowns);
       }
       await this.service.stop(options);
+      if (this.cloudCellControl) {
+        await this.cloudCellControl.stop().catch((err) => {
+          console.error('[GatewayServer] Cloud Cell control server shutdown failed:', err);
+        });
+        this.cloudCellControl = undefined;
+      }
     } finally {
       for (const server of activeServers) forceCloseServer(server);
       await Promise.all(closePromises);

@@ -1,0 +1,134 @@
+# syntax=docker/dockerfile:1.7
+
+# Hosted Cloud Cell image for xopc Gateway (Phase 1 "Register & Use Immediately").
+# Follows the root Dockerfile build pipeline while skipping the web SPA build
+# (served by `xopc-cloud-edge`) and adding a safe volume-chown + gosu entrypoint
+# for freshly mounted Fly.io NVMe Volumes.
+ARG XOPC_NODE_IMAGE=docker.io/library/node:26.12.1-bookworm
+ARG XOPC_NODE_SLIM_IMAGE=docker.io/library/node:26.12.1-bookworm-slim
+ARG XOPC_PNPM_VERSION=11.9.0
+
+FROM ${XOPC_NODE_IMAGE} AS build
+ARG XOPC_PNPM_VERSION
+
+ENV CI=true \
+    NODE_ENV=development \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
+    PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH
+
+WORKDIR /app
+
+RUN npm install --global "pnpm@${XOPC_PNPM_VERSION}"
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY patches ./patches
+COPY web/vendor ./web/vendor
+RUN pnpm fetch --config.store-dir=/pnpm/store \
+      --config.supportedArchitectures.os=linux \
+      --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
+      --config.supportedArchitectures.libc=glibc
+
+COPY . .
+
+RUN pnpm install --offline --frozen-lockfile \
+      --config.store-dir=/pnpm/store \
+      --config.supportedArchitectures.os=linux \
+      --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
+      --config.supportedArchitectures.libc=glibc
+
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm run build:node
+
+FROM build AS runtime-assets
+
+ENV CI=true \
+    NODE_ENV=production \
+    PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH
+
+RUN rm -rf node_modules .pnpm && \
+    find . -type d -name node_modules -prune -exec rm -rf '{}' + && \
+    pnpm install --offline --prod --frozen-lockfile \
+      --config.store-dir=/pnpm/store \
+      --config.supportedArchitectures.os=linux \
+      --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
+      --config.supportedArchitectures.libc=glibc && \
+    find dist -type f \( -name '*.map' -o -name '*.tsbuildinfo' \) -delete
+
+FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
+ARG XOPC_APT_MIRROR=""
+
+LABEL org.opencontainers.image.source="https://github.com/xopcai/xopc" \
+      org.opencontainers.image.url="https://github.com/xopcai/xopc" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.title="xopc-cloud-cell" \
+      org.opencontainers.image.description="Hosted Cloud Cell runtime image for xopc Gateway"
+
+ENV NODE_ENV=production \
+    HOME=/home/node \
+    XOPC_HOME=/home/node \
+    XOPC_CLOUD_CELL=true \
+    XOPC_DISABLE_AUTO_TUNNEL=1 \
+    XOPC_STATE_DIR=/home/node/.xopc \
+    XOPC_CONFIG_PATH=/home/node/.xopc/xopc.json \
+    XOPC_WORKSPACE=/home/node/.xopc/workspace \
+    XOPC_LOG_DIR=/home/node/.xopc/logs \
+    XOPC_CLOUD_CONTROL_HOST=0.0.0.0 \
+    XOPC_CLOUD_CONTROL_PORT=18799 \
+    NODE_COMPILE_CACHE=/var/cache/node-compile-cache \
+    PORT=18790 \
+    TERM=xterm-256color
+
+WORKDIR /app
+
+RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=xopc-bookworm-apt-lists,target=/var/lib/apt,sharing=locked \
+    if [ -n "$XOPC_APT_MIRROR" ]; then \
+      sed -i "s|http://deb.debian.org/debian|$XOPC_APT_MIRROR|g; s|http://deb.debian.org/debian-security|$XOPC_APT_MIRROR-security|g" /etc/apt/sources.list.d/debian.sources; \
+    fi && \
+    apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl git gosu hostname lsof openssl procps python3 tini && \
+    update-ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=runtime-assets --chown=node:node /app/dist ./dist
+COPY --from=runtime-assets --chown=node:node /app/.pnpm ./.pnpm
+COPY --from=runtime-assets --chown=node:node /app/node_modules ./node_modules
+COPY --from=runtime-assets --chown=node:node /app/package.json ./package.json
+COPY --from=runtime-assets --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
+COPY --from=runtime-assets --chown=node:node /app/skills ./skills
+COPY --from=runtime-assets --chown=node:node /app/extensions ./extensions
+COPY --from=runtime-assets --chown=node:node /app/packages ./packages
+
+RUN ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
+    chmod 755 /app/dist/src/cli/bin.js && \
+    install -d -m 0700 -o node -g node \
+      /home/node/.xopc \
+      /home/node/.xopc/workspace \
+      /home/node/.xopc/logs \
+      /home/node/.config/xopc \
+      /var/cache/node-compile-cache
+
+RUN cat <<'EOF' > /usr/local/bin/cloud-cell-entrypoint.sh
+#!/bin/sh
+set -e
+mkdir -p "${XOPC_STATE_DIR:-/home/node/.xopc}" \
+  "${XOPC_WORKSPACE:-/home/node/.xopc/workspace}" \
+  "${XOPC_LOG_DIR:-/home/node/.xopc/logs}" \
+  /home/node/.config/xopc
+if [ "$(id -u)" = "0" ]; then
+  chown -R node:node "${XOPC_STATE_DIR:-/home/node/.xopc}" /home/node/.config/xopc /var/cache/node-compile-cache
+  exec gosu node "$@"
+fi
+exec "$@"
+EOF
+RUN chmod 755 /usr/local/bin/cloud-cell-entrypoint.sh
+
+EXPOSE 18790 18799
+
+HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=12 \
+  CMD curl -fsS http://127.0.0.1:18799/internal/readiness || exit 1
+
+ENTRYPOINT ["tini", "-s", "--", "/usr/local/bin/cloud-cell-entrypoint.sh"]
+CMD ["node", "dist/src/cli/bin.js", "gateway", "--bind", "lan", "--port", "18790"]

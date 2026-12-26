@@ -14,6 +14,7 @@ import { getOAuthProviderDefinition } from './oauth/registry.js';
 import type { OAuthCredentials } from './oauth/types.js';
 import { withOAuthProviderLock } from './oauth-provider-lock.js';
 import { assertCurrentModelProvider, isRetiredModelProvider } from '../providers/provider-policy.js';
+import { getCloudCellOAuthTokenRecord } from '../gateway/cloud-cell-model-auth.js';
 
 const log = createLogger('Credentials');
 const warnedExpiredOAuthTokens = new Set<string>();
@@ -350,6 +351,10 @@ export class CredentialResolver {
    */
   async loadOAuthTokenRecord(provider: string): Promise<OAuthToken | null> {
     const normalizedProvider = provider.toLowerCase();
+    if (normalizedProvider === 'xopc-cloud') {
+      const injected = getCloudCellOAuthTokenRecord();
+      if (injected) return injected;
+    }
     const oauthPath = resolveOAuthPath(normalizedProvider);
 
     try {

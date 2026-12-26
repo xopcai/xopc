@@ -17,6 +17,8 @@ import {
 } from '../../mcp/remote-config.js';
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { createLogger } from '../../utils/logger.js';
+import { cloudCellActivityMiddleware } from '../cloud-cell-control.js';
+import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
 import type { GatewayService } from '../service.js';
 import { resolveAllowedBrowserOrigins, resolveGatewayServiceListenPort } from '../host.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
@@ -132,11 +134,32 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     }
   };
 
-  const resolveAllBrowserOrigins = (c: Context): string[] => [
-    ...resolveBrowserOrigins(c),
-    `chrome-extension://${BROWSER_EXTENSION_ID}`,
-    ...resolvePairedBrowserExtensionOrigins(),
-  ];
+  const resolveVerifiedCloudEdgeForwardedHost = (c: Context): string | undefined => {
+    const cloudEdge = service.getResolvedAuth().cloudEdge;
+    if (!cloudEdge) return undefined;
+    const assertion = c.req.header(EDGE_ASSERTION_HEADER);
+    if (!assertion) return undefined;
+    const verified = verifyCloudEdgeAssertion({
+      token: assertion,
+      remoteAddress: resolveRequestRemoteAddress(c),
+      config: cloudEdge,
+    });
+    if (!verified.ok) return undefined;
+    return c.req.header('x-forwarded-host')?.split(',')[0]?.trim() || undefined;
+  };
+
+  const resolveAllBrowserOrigins = (c: Context): string[] => {
+    const origins = [
+      ...resolveBrowserOrigins(c),
+      `chrome-extension://${BROWSER_EXTENSION_ID}`,
+      ...resolvePairedBrowserExtensionOrigins(),
+    ];
+    const cloudHost = resolveVerifiedCloudEdgeForwardedHost(c);
+    if (cloudHost) {
+      origins.push(`https://${cloudHost}`, `http://${cloudHost}`);
+    }
+    return origins;
+  };
 
   /**
    * TCP source for the in-flight request, normalized for trusted-proxy checks.
@@ -166,6 +189,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   };
 
   app.use(logContextMiddleware());
+  app.use(cloudCellActivityMiddleware());
   app.use(logger({
     trustedProxies: service.currentConfig.gateway?.trustedProxies,
     allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
@@ -293,12 +317,13 @@ export function createHonoApp(config: HonoAppConfig): Hono {
       && (c.req.path.startsWith('/api/device-pairing/') || c.req.path === '/api/device-auth/refresh');
     if (isPublicBrowserPairing) return next();
 
+    const cloudForwardedHost = resolveVerifiedCloudEdgeForwardedHost(c);
     const result = checkBrowserOrigin({
-      requestHost: c.req.header('host'),
+      requestHost: cloudForwardedHost ?? c.req.header('host'),
       origin,
       allowedOrigins: resolveAllBrowserOrigins(c),
       allowHostHeaderOriginFallback,
-      autoAllowSameHostFromTrustedProxy: isRequestFromTrustedProxy(c),
+      autoAllowSameHostFromTrustedProxy: Boolean(cloudForwardedHost) || isRequestFromTrustedProxy(c),
       isLocalClient: false,
     });
 
