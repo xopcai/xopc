@@ -19,7 +19,10 @@ function app(withOmni = true) {
   });
   const hono = new Hono();
   registerVoiceRoutes(hono, {
-    service: { currentConfig: config },
+    service: {
+      currentConfig: config,
+      voiceRealtime: { getSupportedMediaTransports: () => ['websocket-pcm'] },
+    },
     strictRateLimitMiddleware: async (_c, next) => next(),
   } as never);
   return hono;
@@ -37,7 +40,12 @@ describe('realtime voice setup endpoints', () => {
     expect(JSON.stringify(data)).not.toContain('private-key');
     expect(data.payload).not.toHaveProperty('verified');
     expect(realtimeVoiceStatusSchema.parse(data.payload)).toMatchObject({
-      capabilities: { dictation: { available: true }, natural: { available: true } },
+      capabilities: {
+        dictation: { available: true },
+        natural: { available: true },
+        mediaTransports: ['websocket-pcm'],
+        protocolVersions: [4],
+      },
     });
   });
 
