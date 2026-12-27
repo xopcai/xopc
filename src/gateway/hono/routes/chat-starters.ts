@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { listAgentEntries } from '../../../agent/agent-scope.js';
 import { detectAllExternalAgentRuntimesFast } from '../../../agent/external/registry.js';
+import { isUserAutomation } from '../../../automations/domain/defaults.js';
 import { listAutomations } from '../../../automations/storage/index.js';
 import {
   buildChannelCatalogForConfig,
@@ -114,7 +115,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
 
     const hasAutomations = (() => {
       try {
-        return listAutomations().length > 0;
+        return listAutomations().some(isUserAutomation);
       } catch {
         return false;
       }

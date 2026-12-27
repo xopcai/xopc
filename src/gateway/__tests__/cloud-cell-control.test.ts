@@ -1,11 +1,18 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
+import { saveAutomation } from '../../automations/storage/index.js';
+import {
+  closeXopcDatabase,
+  openXopcDatabase,
+  resetXopcDatabaseSingletonForTest,
+} from '../../storage/sqlite/index.js';
 import {
   CloudCellControlServer,
   CloudCellState,
   cloudCellActivityMiddleware,
   createCloudCellControlApp,
+  defaultNextWakeAtMs,
 } from '../cloud-cell-control.js';
 import {
   __resetCloudCellModelAuthForTests,
@@ -343,6 +350,50 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
       __resetCloudCellModelAuthForTests();
       if (prevCell === undefined) delete process.env.XOPC_CLOUD_CELL;
       else process.env.XOPC_CLOUD_CELL = prevCell;
+    }
+  });
+
+  it('ignores system-managed automations in defaultNextWakeAtMs so idle Cells stay asleep until a user schedule is due', () => {
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: ':memory:' });
+    try {
+      const now = Date.now();
+      saveAutomation({
+        id: 'system-proactivity',
+        name: 'Personal AI attention checks',
+        enabled: true,
+        trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000, anchorMs: now } },
+        action: { kind: 'system', capability: 'proactivity.tick' },
+        conversationMode: 'continuous',
+        delivery: { notificationPolicy: 'none', destinations: [] },
+        management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+        state: { nextRunAtMs: now + 60_000 },
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+
+      // Only system automations exist -> must NOT wake an idle Cloud Cell every 60s
+      expect(defaultNextWakeAtMs()).toBeNull();
+
+      // Add a user-created scheduled brief -> defaultNextWakeAtMs returns the user brief's schedule
+      const userBriefDue = now + 3_600_000;
+      saveAutomation({
+        id: 'user-morning-brief',
+        name: 'Morning AI Brief',
+        enabled: true,
+        trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '30 8 * * *', tz: 'Asia/Shanghai' } },
+        action: { kind: 'agent', instruction: 'Summarize AI news' },
+        conversationMode: 'new_session',
+        delivery: { notificationPolicy: 'all', destinations: [] },
+        state: { nextRunAtMs: userBriefDue },
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+
+      expect(defaultNextWakeAtMs()).toBe(userBriefDue);
+    } finally {
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
     }
   });
 });

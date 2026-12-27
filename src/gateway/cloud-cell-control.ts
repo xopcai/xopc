@@ -226,9 +226,16 @@ export function defaultNextWakeAtMs(): number | null {
   const candidates: number[] = [];
   try {
     const db = getSqliteDatabase();
+    // Exclude internal system-managed automations (e.g. 60s proactivity.tick) so
+    // hibernated Cloud Cells stay asleep at $0 until a user schedule or request arrives.
     const autoRow = db
       .prepare(
-        "SELECT MIN(CAST(json_extract(state_json, '$.nextRunAtMs') AS INTEGER)) AS next_ms FROM automations WHERE enabled = 1 AND json_extract(state_json, '$.nextRunAtMs') IS NOT NULL",
+        `SELECT MIN(CAST(json_extract(state_json, '$.nextRunAtMs') AS INTEGER)) AS next_ms
+         FROM automations
+         WHERE enabled = 1
+           AND management_json IS NULL
+           AND COALESCE(json_extract(action_json, '$.kind'), '') != 'system'
+           AND json_extract(state_json, '$.nextRunAtMs') IS NOT NULL`,
       )
       .get() as { next_ms: number | null } | undefined;
     if (typeof autoRow?.next_ms === 'number' && Number.isFinite(autoRow.next_ms) && autoRow.next_ms > 0) {
@@ -378,10 +385,21 @@ function collectRuntimeDiagnostics(
   try {
     const autoRows = db
       .prepare(
-        "SELECT automation_id, json_extract(state_json, '$.runningRunId') AS run_id, updated_at_ms FROM automations WHERE enabled = 1",
+        `SELECT automation_id, management_json, json_extract(action_json, '$.kind') AS action_kind,
+                json_extract(state_json, '$.runningRunId') AS run_id, updated_at_ms
+         FROM automations
+         WHERE enabled = 1`,
       )
-      .all() as Array<{ automation_id: string; run_id?: string | null; updated_at_ms?: number | null }>;
-    enabledAutomationsCount = autoRows.length;
+      .all() as Array<{
+        automation_id: string;
+        management_json?: string | null;
+        action_kind?: string | null;
+        run_id?: string | null;
+        updated_at_ms?: number | null;
+      }>;
+    enabledAutomationsCount = autoRows.filter(
+      (row) => !row.management_json && row.action_kind !== 'system',
+    ).length;
     for (const row of autoRows) {
       if (row.run_id) {
         const updatedMs = typeof row.updated_at_ms === 'number' ? row.updated_at_ms : Number.NaN;
