@@ -55,6 +55,7 @@ export interface CloudCompanionDevicesResponse {
   cellLifecycle: CloudCellLifecycle | string;
   online: CloudCompanionDevice[];
   pairedChromeDevices: PairedCloudChromeDevice[];
+  pairedDesktopDevices?: PairedCloudChromeDevice[];
 }
 
 export interface CloudBootstrapResponse {

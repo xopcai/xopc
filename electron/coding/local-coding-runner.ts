@@ -60,6 +60,7 @@ interface ActiveCodingJob {
   error?: string;
   child?: ChildProcess;
   timeoutTimer?: ReturnType<typeof setTimeout>;
+  finalized?: boolean;
   journalPath: string;
 }
 
@@ -456,6 +457,8 @@ export class LocalCodingRunner {
     });
 
     const finalize = async (exitCode: number | null) => {
+      if (job.finalized) return;
+      job.finalized = true;
       if (job.timeoutTimer) {
         clearTimeout(job.timeoutTimer);
         job.timeoutTimer = undefined;
