@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -402,6 +403,10 @@ internal fun ClarificationCard(
   }
 
   if (request.kind == "approval") {
+    val configuration = LocalConfiguration.current
+    val activeLanguage = configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
+      ?: Locale.getDefault().language
+    val isZh = activeLanguage.startsWith("zh", ignoreCase = true)
     val approval = request.approval
     val argsPreview = approval?.optJSONObject("argumentsPreview")
     val command = approval?.optJSONObject("command")
@@ -467,7 +472,8 @@ internal fun ClarificationCard(
       rawOperation == "Open website" -> stringResource(R.string.clarify_browser_open_site_title)
       rawOperation == "Submit form" -> stringResource(R.string.clarify_browser_submit_form_title)
       rawOperation == "Upload files" -> stringResource(R.string.clarify_browser_upload_files_title)
-      else -> rawOperation ?: request.question
+      rawOperation != null -> localizeApprovalOperation(rawOperation, isZh)
+      else -> localizeApprovalQuestion(request.question, isZh)
     }
     val approveButtonLabel = when {
       isVaultFillApproval -> stringResource(R.string.clarify_browser_vault_approve)
@@ -480,15 +486,16 @@ internal fun ClarificationCard(
       isBrowserApproval || caution -> stringResource(R.string.clarify_cancel)
       else -> stringResource(R.string.clarify_deny)
     }
-    val target = approval?.optString("target")?.takeIf(String::isNotBlank)
-    val impact = approval?.optString("impact")?.takeIf(String::isNotBlank)
+    val target = approval?.optString("target")?.takeIf(String::isNotBlank)?.let { localizeApprovalTarget(it, isZh) }
+    val impact = approval?.optString("impact")?.takeIf(String::isNotBlank)?.let { localizeApprovalImpact(it, isZh) }
+    val localizedRationale = rationale?.let { localizeApprovalRationale(it, isZh) }
     val allowed = approval?.optJSONArray("allowedDecisions")
     val canRemember = !caution && approval?.optString("riskTier") != "tier3" && approval?.optJSONObject("rememberScope") != null
       && (allowed == null || (0 until allowed.length()).any { allowed.optString(it) == "approve_session" })
     val urgent = remainingSeconds != null && remainingSeconds in 1..60
     val intentText = if (commandText != null) {
       commandSummary
-        ?: rationale?.takeUnless { it in BOILERPLATE_APPROVAL_RATIONALES }
+        ?: rationale?.takeUnless { it in BOILERPLATE_APPROVAL_RATIONALES }?.let { localizeApprovalRationale(it, isZh) }
         ?: resolveCommandIntent(actionKind, removesFiles, outsideWorkspace, mayAccessNetwork, effectiveLocations)
     } else null
 
@@ -679,8 +686,8 @@ internal fun ClarificationCard(
                 if (directory != null) {
                   ApprovalCommandField(stringResource(R.string.clarify_working_directory), directory, palette)
                 }
-                if (rationale != null && rationale != intentText) {
-                  ApprovalCommandField(stringResource(R.string.clarify_audit_rationale), rationale, palette)
+                if (localizedRationale != null && localizedRationale != intentText) {
+                  ApprovalCommandField(stringResource(R.string.clarify_audit_rationale), localizedRationale, palette)
                 }
                 if (extraParamsJson != null) {
                   ApprovalCommandField(stringResource(R.string.clarify_audit_extra_params), extraParamsJson, palette)
@@ -689,10 +696,13 @@ internal fun ClarificationCard(
             }
           }
         } else {
-          if (rationale != null) {
-            Text(rationale, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-          } else if (request.question.isNotBlank() && request.question.trim() != operation.trim()) {
-            Text(request.question, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+          if (localizedRationale != null) {
+            Text(localizedRationale, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+          } else if (request.question.isNotBlank() && request.question.trim() != rawOperation?.trim()) {
+            val localizedQuestion = localizeApprovalQuestion(request.question, isZh)
+            if (localizedQuestion != operation.trim()) {
+              Text(localizedQuestion, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+            }
           }
           if (target != null || impact != null || argsPreview != null) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.grouped)) {
@@ -1000,7 +1010,10 @@ private fun rememberFriendlyLocations(paths: List<String>): String? {
     if (label !in labels) labels.add(label)
   }
   if (labels.isEmpty()) return null
-  val sep = if (Locale.getDefault().language == "zh") "、" else ", "
+  val configuration = LocalConfiguration.current
+  val activeLanguage = configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
+    ?: Locale.getDefault().language
+  val sep = if (activeLanguage.startsWith("zh", ignoreCase = true)) "、" else ", "
   return labels.take(4).joinToString(sep) + if (hasPublic) publicNote else ""
 }
 

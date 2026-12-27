@@ -100,7 +100,7 @@ struct AssistantApprovalPolicyView: View {
                 Section {
                     ForEach(options.approvalGrants) { grant in
                         HStack(spacing: 10) {
-                            Text(grant.label)
+                            Text(ClarificationApprovalLocalizer.grantLabel(grant.label, isZh: isZh))
                                 .mobileTextStyle(.footnote)
                                 .foregroundStyle(mobileTheme.foreground)
                                 .lineLimit(2)
