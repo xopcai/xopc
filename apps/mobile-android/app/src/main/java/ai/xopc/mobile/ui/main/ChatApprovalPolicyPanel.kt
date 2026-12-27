@@ -199,7 +199,7 @@ internal fun ChatApprovalPolicyPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Text(
-                  grant.label,
+                  localizeApprovalGrantLabel(grant.label, isZh),
                   style = MaterialTheme.typography.bodySmall,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,

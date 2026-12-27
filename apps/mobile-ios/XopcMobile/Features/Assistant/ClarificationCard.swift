@@ -4,12 +4,17 @@ import UIKit
 struct ClarificationCard: View {
     @Environment(\.mobileTheme) private var mobileTheme; @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     let clarification: ClarificationRequest; let isSubmitting: Bool; let errorMessage: String?
     let onRespond: (String, ClarificationSubmission?) -> Void
     var onTakeoverBrowser: (() -> Void)?
     @State private var draft = ""; @State private var selectedID: String?
     @State private var editing = false; @State private var collapsed = false; @State private var paramsExpanded = false
     @State private var auditExpanded = false; @State private var denyGuidanceOpen = false; @State private var denyGuidance = ""
+    private var isZh: Bool {
+        ClarificationApprovalLocalizer.isZh(locale)
+    }
+
     private var palette: ClarificationPalette {
         ClarificationPalette(theme: mobileTheme, dark: colorScheme == .dark)
     }
@@ -152,14 +157,15 @@ private extension ClarificationCard {
 
         return ClarificationCardShell(palette: palette, cornerRadius: mobileTheme.corner(20)) {
             VStack(alignment: .leading, spacing: 12) {
+                let resolvedTitle = approvalTitle(operation: rawOp, command: command, actionKind: actionKind)
                 approvalHeader(
                     eyebrow: eyebrow,
-                    operation: approvalTitle(operation: rawOp, command: command, actionKind: actionKind),
+                    operation: resolvedTitle,
                     iconName: iconName,
                     remaining: remaining,
                     caution: isHighRisk
                 )
-                approvalContext(approval, actionKind: actionKind, isHighRisk: isHighRisk)
+                approvalContext(approval, actionKind: actionKind, isHighRisk: isHighRisk, resolvedTitle: resolvedTitle)
                 denialGuidance(disabled: disabled)
 
                 if let errorMessage, !errorMessage.isEmpty {
@@ -185,13 +191,13 @@ private extension ClarificationCard {
     private func approvalHeading(command: ClarificationApprovalCommand?, actionKind: String?, isHighRisk: Bool, isBrowserApproval: Bool, isVaultFillApproval: Bool) -> (String, String) {
         let removesFiles = actionKind == "delete" || command?.removalTargets != nil
         let eyebrow: String = if isHighRisk, command != nil {
-            AppLocalization.resolve("高危不可逆操作 · 请核对下方目标与原始命令")
+            AppLocalization.resolve("高危不可逆操作 · 请核对下方目标与原始命令", locale: locale)
         } else if command?.outsideWorkspace == true {
-            AppLocalization.resolve("确认操作 · 需要访问工作区以外的目录")
+            AppLocalization.resolve("确认操作 · 需要访问工作区以外的目录", locale: locale)
         } else if isBrowserApproval {
-            AppLocalization.resolve("确认后继续")
+            AppLocalization.resolve("确认后继续", locale: locale)
         } else {
-            AppLocalization.resolve("确认操作")
+            AppLocalization.resolve("确认操作", locale: locale)
         }
         let iconName = isVaultFillApproval
             ? "key.fill"
@@ -263,16 +269,21 @@ private extension ClarificationCard {
     }
 
     @ViewBuilder
-    private func approvalContext(_ approval: ClarificationApproval?, actionKind: String?, isHighRisk: Bool) -> some View {
+    private func approvalContext(_ approval: ClarificationApproval?, actionKind: String?, isHighRisk: Bool, resolvedTitle: String) -> some View {
         if let command = approval?.commandPreview {
             ClarificationCommandDetails(command: command, approval: approval, actionKind: actionKind, isHighRisk: isHighRisk, palette: palette, auditExpanded: $auditExpanded)
         } else {
             if let rationale = approval?.rationale, !rationale.isEmpty {
-                Text(rationale).font(.footnote).foregroundStyle(palette.secondaryText)
+                Text(ClarificationApprovalLocalizer.rationale(rationale, isZh: isZh))
+                    .font(.footnote).foregroundStyle(palette.secondaryText)
             } else if let operation = approval?.operation, !clarification.question.isEmpty,
                       clarification.question.trimmingCharacters(in: .whitespacesAndNewlines) != operation.trimmingCharacters(in: .whitespacesAndNewlines)
             {
-                Text(clarification.question).font(.footnote).foregroundStyle(palette.secondaryText)
+                let localizedQuestion = ClarificationApprovalLocalizer.question(clarification.question, isZh: isZh)
+                if localizedQuestion != resolvedTitle.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    Text(localizedQuestion)
+                        .font(.footnote).foregroundStyle(palette.secondaryText)
+                }
             }
             if let approval, approval.target != nil || approval.impact != nil || approval.preview != nil {
                 approvalDetails(approval)
@@ -284,25 +295,26 @@ private extension ClarificationCard {
         if let command {
             let outside = command.outsideWorkspace == true
             if actionKind == "delete" || command.removalTargets != nil {
-                return AppLocalization.resolve("确认删除本地文件")
+                return AppLocalization.resolve("确认删除本地文件", locale: locale)
             }
             if actionKind == "read" {
-                return AppLocalization.resolve(outside ? "读取工作区外的本地文件" : "读取本地文件信息")
+                return AppLocalization.resolve(outside ? "读取工作区外的本地文件" : "读取本地文件信息", locale: locale)
             }
             if actionKind == "write" {
-                return AppLocalization.resolve(outside ? "修改工作区外的文件" : "修改本地文件")
+                return AppLocalization.resolve(outside ? "修改工作区外的文件" : "修改本地文件", locale: locale)
             }
             if actionKind == "network" {
-                return AppLocalization.resolve("执行联网操作")
+                return AppLocalization.resolve("执行联网操作", locale: locale)
             }
-            return AppLocalization.resolve("运行本地命令")
+            return AppLocalization.resolve("运行本地命令", locale: locale)
         }
         return switch operation {
-        case "Fill saved login": AppLocalization.resolve("确认使用密码本填入")
-        case "Open website": AppLocalization.resolve("确认打开网页")
-        case "Submit form": AppLocalization.resolve("确认提交网页表单")
-        case "Upload files": AppLocalization.resolve("确认上传文件")
-        default: operation ?? clarification.question
+        case "Fill saved login": AppLocalization.resolve("确认使用密码本填入", locale: locale)
+        case "Open website": AppLocalization.resolve("确认打开网页", locale: locale)
+        case "Submit form": AppLocalization.resolve("确认提交网页表单", locale: locale)
+        case "Upload files": AppLocalization.resolve("确认上传文件", locale: locale)
+        case let op?: ClarificationApprovalLocalizer.operation(op, isZh: isZh)
+        case nil: ClarificationApprovalLocalizer.question(clarification.question, isZh: isZh)
         }
     }
 
@@ -347,7 +359,7 @@ private extension ClarificationCard {
     ) -> some View {
         let expired = remaining == 0
         let urgent = (remaining ?? 999) > 0 && (remaining ?? 999) <= 60
-        let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期") : String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        let countdown = remaining.map { $0 == 0 ? AppLocalization.resolve("已过期", locale: locale) : String(format: "%d:%02d", $0 / 60, $0 % 60) }
         return HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(caution ? palette.danger.opacity(0.12) : palette.badgeAmberFill)
@@ -372,13 +384,13 @@ private extension ClarificationCard {
     private func approvalDetails(_ approval: ClarificationApproval) -> some View {
         VStack(spacing: 0) {
             if let target = approval.target, !target.isEmpty {
-                clarificationApprovalRow(label: "目标", value: target, palette: palette)
+                clarificationApprovalRow(label: "目标", value: ClarificationApprovalLocalizer.target(target, isZh: isZh), palette: palette)
             }
             if let impact = approval.impact, !impact.isEmpty {
                 if approval.target?.isEmpty == false {
                     Rectangle().fill(palette.divider).frame(height: 0.5).padding(.leading, 14)
                 }
-                clarificationApprovalRow(label: "影响", value: impact, palette: palette)
+                clarificationApprovalRow(label: "影响", value: ClarificationApprovalLocalizer.impact(impact, isZh: isZh), palette: palette)
             }
             if let preview = approval.preview {
                 if approval.target?.isEmpty == false || approval.impact?.isEmpty == false {
@@ -387,7 +399,7 @@ private extension ClarificationCard {
                 Button { MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { paramsExpanded.toggle() } } label: {
                     HStack(spacing: 10) {
                         Text("参数").font(.caption).foregroundStyle(palette.tertiaryText).frame(width: 40, alignment: .leading)
-                        Text(String(format: AppLocalization.resolve("%lld 项"), approval.argumentsPreview?.count ?? 0)).font(.caption).foregroundStyle(palette.secondaryText)
+                        Text(String(format: AppLocalization.resolve("%lld 项", locale: locale), approval.argumentsPreview?.count ?? 0)).font(.caption).foregroundStyle(palette.secondaryText)
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(palette.tertiaryText)
                             .rotationEffect(.degrees(paramsExpanded ? 90 : 0))

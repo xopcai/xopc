@@ -1,8 +1,16 @@
 import { xopcMoreIcon } from '../common/designTokens';
 import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import {
+  localizeApprovalImpact,
+  localizeApprovalOperation,
+  localizeApprovalQuestion,
+  localizeApprovalRationale,
+  localizeApprovalTarget,
+} from '../model/approvalLocalization';
 import { XopcApprovalCommand, XopcApprovalCommandArguments, XopcClarification, XopcClarificationChoice, XopcClarificationCommand } from '../model/clarification';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { appSettings } from '../service/settings';
 import { XopcClarificationWizard } from './ClarificationWizard';
 
 export interface ClarifyPalette {
@@ -60,33 +68,48 @@ const BOILERPLATE_APPROVAL_RATIONALES: string[] = [
   'Tool policy requires confirmation.',
 ];
 
-function shortenApprovalPath(raw: string): string {
+function mapKnownDirLabel(segment: string, isZh: boolean): string | undefined {
+  const lower = segment.toLowerCase();
+  if (lower === 'desktop') return isZh ? '桌面' : 'Desktop';
+  if (lower === 'downloads') return isZh ? '下载' : 'Downloads';
+  if (lower === 'documents') return isZh ? '文档' : 'Documents';
+  if (lower === 'pictures') return isZh ? '图片' : 'Pictures';
+  if (lower === 'movies') return isZh ? '影片' : 'Movies';
+  if (lower === 'videos') return isZh ? '视频' : 'Videos';
+  if (lower === 'music') return isZh ? '音乐' : 'Music';
+  return undefined;
+}
+
+function shortenApprovalPath(raw: string, isZh: boolean): string {
   const norm = raw.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = norm.split('/').filter((segment: string): boolean => segment.length > 0);
   if (parts.length === 0) return raw;
   const leaf = parts[parts.length - 1];
-  const lower = leaf.toLowerCase();
-  if (lower === 'desktop') return 'Desktop';
-  if (lower === 'downloads') return 'Downloads';
-  if (lower === 'documents') return 'Documents';
-  if (lower === 'pictures') return 'Pictures';
-  if (lower === 'movies') return 'Movies';
-  if (lower === 'videos') return 'Videos';
-  if (lower === 'music') return 'Music';
+  const mappedLeaf = mapKnownDirLabel(leaf, isZh);
+  if (mappedLeaf !== undefined) return mappedLeaf;
   if (parts.length >= 2) {
+    const mappedParent = mapKnownDirLabel(parts[parts.length - 2], isZh);
+    if (mappedParent !== undefined) {
+      return mappedParent + ' / ' + leaf;
+    }
     return parts[parts.length - 2] + '/' + leaf;
   }
   return leaf;
 }
 
-function formatApprovalLocations(paths: string[] | undefined): string {
+function formatApprovalLocations(paths: string[] | undefined, isZh: boolean): string {
   if (!paths || paths.length === 0) return '';
   const labels: string[] = [];
+  let hasPublic = false;
   for (let i = 0; i < paths.length; i++) {
-    const label = shortenApprovalPath(paths[i]);
+    const normalized = paths[i].replace(/\\/g, '/').toLowerCase();
+    if (normalized.includes('/users/public')) hasPublic = true;
+    const label = shortenApprovalPath(paths[i], isZh);
     if (!labels.includes(label)) labels.push(label);
   }
-  return labels.slice(0, 4).join(', ');
+  const sep = isZh ? '、' : ', ';
+  const publicNote = hasPublic ? (isZh ? '（含公共目录）' : ' (incl. Public)') : '';
+  return labels.slice(0, 4).join(sep) + publicNote;
 }
 
 function formatExtraCommandParams(raw: Object | undefined): string {
@@ -125,6 +148,10 @@ export struct XopcClarificationCard {
   @Local now: number = Date.now();
   private timer: number = -1;
   private questionId: string = '';
+
+  @Computed get isZh(): boolean {
+    return appSettings.effectiveLanguage().startsWith('zh');
+  }
 
   aboutToAppear(): void {
     this.questionId = this.prompt.id;
@@ -266,7 +293,7 @@ export struct XopcClarificationCard {
     const command = this.approvalCommand();
     if (command && this.approvalCaution()) return $r('app.string.clarify_high_risk_eyebrow');
     if (command && command.outsideWorkspace) return $r('app.string.clarify_outside_eyebrow');
-    if (this.isBrowserApproval()) return '确认后继续';
+    if (this.isBrowserApproval()) return $r('app.string.clarify_browser_confirm_title');
     return $r('app.string.clarify_approval_title');
   }
 
@@ -285,23 +312,24 @@ export struct XopcClarificationCard {
       return $r('app.string.clarify_run_command');
     }
     const op = this.prompt.approval?.operation;
-    if (op === 'Fill saved login') return '确认使用密码本填入';
-    if (op === 'Open website') return '确认打开网页';
-    if (op === 'Submit form') return '确认提交网页表单';
-    if (op === 'Upload files') return '确认上传文件';
-    return op || this.prompt.question;
+    if (op === 'Fill saved login') return $r('app.string.clarify_browser_vault_fill_title');
+    if (op === 'Open website') return $r('app.string.clarify_browser_open_site_title');
+    if (op === 'Submit form') return $r('app.string.clarify_browser_submit_form_title');
+    if (op === 'Upload files') return $r('app.string.clarify_browser_upload_files_title');
+    if (op && op.trim().length > 0) return localizeApprovalOperation(op, this.isZh);
+    return localizeApprovalQuestion(this.prompt.question, this.isZh);
   }
 
   private approveActionLabel(): ResourceStr {
     if (this.submitting) return $r('app.string.clarify_submitting');
-    if (this.isVaultFillApproval()) return '允许本次填入';
-    if (this.isBrowserApproval()) return '允许这次';
+    if (this.isVaultFillApproval()) return $r('app.string.clarify_browser_vault_approve');
+    if (this.isBrowserApproval()) return $r('app.string.clarify_browser_approve_once');
     if (this.approvalRemovesFiles()) return $r('app.string.clarify_confirm_delete');
     return $r('app.string.clarify_approve');
   }
 
   private denyActionLabel(): ResourceStr {
-    if (this.isVaultFillApproval()) return '我自己填';
+    if (this.isVaultFillApproval()) return $r('app.string.clarify_browser_vault_deny');
     if (this.isBrowserApproval() || this.approvalCaution()) return $r('app.string.clarify_cancel');
     return $r('app.string.clarify_deny');
   }
@@ -318,10 +346,10 @@ export struct XopcClarificationCard {
 
   private commandLocations(command: XopcApprovalCommand): string {
     if (command.accessedPaths && command.accessedPaths.length > 0) {
-      return formatApprovalLocations(command.accessedPaths);
+      return formatApprovalLocations(command.accessedPaths, this.isZh);
     }
     if (command.outsideWorkspace && command.workingDirectory) {
-      return formatApprovalLocations([command.workingDirectory]);
+      return formatApprovalLocations([command.workingDirectory], this.isZh);
     }
     return '';
   }
@@ -330,7 +358,7 @@ export struct XopcClarificationCard {
     if (command.summary && command.summary.trim().length > 0) return command.summary.trim();
     const rationale = this.prompt.approval?.rationale?.trim() ?? '';
     if (rationale.length > 0 && !BOILERPLATE_APPROVAL_RATIONALES.includes(rationale)) {
-      return rationale;
+      return localizeApprovalRationale(rationale, this.isZh);
     }
     const kind = this.inferredActionKind(command);
     const locations = this.commandLocations(command);
@@ -443,8 +471,12 @@ export struct XopcClarificationCard {
             if (command.workingDirectory) {
               this.approvalCommandField($r('app.string.clarify_working_directory'), command.workingDirectory, p)
             }
-            if (this.prompt.approval?.rationale) {
-              this.approvalCommandField($r('app.string.clarify_audit_rationale'), this.prompt.approval.rationale, p)
+            if (this.shouldShowCommandAuditRationale(command)) {
+              this.approvalCommandField(
+                $r('app.string.clarify_audit_rationale'),
+                localizeApprovalRationale(this.prompt.approval!.rationale!, this.isZh),
+                p
+              )
             }
             if (formatExtraCommandParams(this.prompt.approval?.argumentsPreview).length > 0) {
               this.approvalCommandField($r('app.string.clarify_audit_extra_params'), formatExtraCommandParams(this.prompt.approval?.argumentsPreview), p)
@@ -454,6 +486,32 @@ export struct XopcClarificationCard {
         }
       }.width('100%').borderRadius(12).backgroundColor(p.grouped).clip(true)
     }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  private shouldShowCommandAuditRationale(command: XopcApprovalCommand): boolean {
+    const raw = this.prompt.approval?.rationale?.trim() ?? '';
+    if (raw.length === 0) return false;
+    const localized = localizeApprovalRationale(raw, this.isZh);
+    const intent = this.commandIntent(command);
+    return typeof intent !== 'string' || localized !== intent;
+  }
+
+  private nonCommandBodyText(): string {
+    const rawRationale = this.prompt.approval?.rationale?.trim() ?? '';
+    if (rawRationale.length > 0) {
+      return localizeApprovalRationale(rawRationale, this.isZh);
+    }
+    const rawOp = this.prompt.approval?.operation?.trim() ?? '';
+    const rawQuestion = this.prompt.question?.trim() ?? '';
+    if (rawOp.length === 0 || rawQuestion.length === 0 || rawQuestion === rawOp) {
+      return '';
+    }
+    const localizedQuestion = localizeApprovalQuestion(rawQuestion, this.isZh);
+    const title = this.approvalTitle();
+    if (typeof title === 'string' && localizedQuestion === title.trim()) {
+      return '';
+    }
+    return localizedQuestion;
   }
 
   @Builder
@@ -488,8 +546,9 @@ export struct XopcClarificationCard {
         }
       }.width('100%').alignItems(VerticalAlign.Center)
 
-      if (!this.approvalCommand() && this.prompt.approval?.operation && this.prompt.question && this.prompt.question.trim() !== this.prompt.approval.operation.trim()) {
-        Text(this.prompt.question).fontSize(13).fontColor(p.secondaryText).width('100%')
+      if (!this.approvalCommand() && this.nonCommandBodyText().length > 0) {
+        Text(this.nonCommandBodyText())
+          .fontSize(13).fontColor(p.secondaryText).width('100%')
       }
 
       if (this.approvalCommand()) {
@@ -499,13 +558,15 @@ export struct XopcClarificationCard {
           if (this.prompt.approval.target) {
             Row({ space: 10 }) {
               Text($r('app.string.clarify_target')).fontSize(12).fontColor(p.tertiaryText).width(44)
-              Text(this.prompt.approval.target).fontSize(13).fontColor(p.primaryText).layoutWeight(1)
+              Text(localizeApprovalTarget(this.prompt.approval.target, this.isZh))
+                .fontSize(13).fontColor(p.primaryText).layoutWeight(1)
             }.width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 }).alignItems(VerticalAlign.Top)
           }
           if (this.prompt.approval.impact) {
             Row({ space: 10 }) {
               Text($r('app.string.clarify_impact')).fontSize(12).fontColor(p.tertiaryText).width(44)
-              Text(this.prompt.approval.impact).fontSize(13).fontColor(p.primaryText).layoutWeight(1)
+              Text(localizeApprovalImpact(this.prompt.approval.impact, this.isZh))
+                .fontSize(13).fontColor(p.primaryText).layoutWeight(1)
             }.width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 }).alignItems(VerticalAlign.Top)
           }
           if (this.prompt.approval.argumentsPreview) {

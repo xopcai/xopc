@@ -2,6 +2,11 @@ import SwiftUI
 
 struct ClarificationCommandDetails: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+
+    private var isZh: Bool {
+        ClarificationApprovalLocalizer.isZh(locale)
+    }
 
     let command: ClarificationApprovalCommand
     let approval: ClarificationApproval?
@@ -42,7 +47,7 @@ struct ClarificationCommandDetails: View {
             // Slot 3b: Target list (delete) or friendly locations row
             if let targets = command.removalTargets, !targets.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(String(format: AppLocalization.resolve("待删除目标 (%lld)"), targets.count))
+                    Text(String(format: AppLocalization.resolve("待删除目标 (%lld)", locale: locale), targets.count))
                         .font(.caption.weight(.semibold)).foregroundStyle(palette.danger)
                     ForEach(targets, id: \.self) { path in
                         Text(path).font(.caption.monospaced()).foregroundStyle(palette.primaryText)
@@ -66,19 +71,19 @@ struct ClarificationCommandDetails: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if isDelete {
-                    approvalTag(AppLocalization.resolve("永久删除 · 不可恢复"), background: palette.danger.opacity(0.12), foreground: palette.danger)
+                    approvalTag(AppLocalization.resolve("永久删除 · 不可恢复", locale: locale), background: palette.danger.opacity(0.12), foreground: palette.danger)
                 } else if actionKind == "read" {
-                    approvalTag(AppLocalization.resolve("仅读取 · 不修改文件"), background: palette.accentSoft, foreground: palette.accentText)
+                    approvalTag(AppLocalization.resolve("仅读取 · 不修改文件", locale: locale), background: palette.accentSoft, foreground: palette.accentText)
                 } else if actionKind == "write" {
-                    approvalTag(AppLocalization.resolve("修改本地文件"), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
+                    approvalTag(AppLocalization.resolve("修改本地文件", locale: locale), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
                 }
                 if outside {
-                    approvalTag(AppLocalization.resolve("工作区外目录"), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
+                    approvalTag(AppLocalization.resolve("工作区外目录", locale: locale), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
                 }
                 if network {
-                    approvalTag(AppLocalization.resolve("可能访问网络"), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
+                    approvalTag(AppLocalization.resolve("可能访问网络", locale: locale), background: palette.badgeAmberFill, foreground: palette.badgeAmberTint)
                 } else if actionKind == "read" {
-                    approvalTag(AppLocalization.resolve("不访问网络"), background: palette.grouped, foreground: palette.secondaryText)
+                    approvalTag(AppLocalization.resolve("不访问网络", locale: locale), background: palette.grouped, foreground: palette.secondaryText)
                 }
             }
         }
@@ -140,11 +145,14 @@ struct ClarificationCommandDetails: View {
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
-            if let rationale = approval?.rationale, !rationale.isEmpty, rationale != intent {
-                HStack(alignment: .top, spacing: 6) {
-                    Text("审校依据").font(.caption2).foregroundStyle(palette.tertiaryText)
-                    Text(rationale).font(.caption2).foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+            if let rationale = approval?.rationale, !rationale.isEmpty {
+                let localizedRationale = ClarificationApprovalLocalizer.rationale(rationale, isZh: isZh)
+                if localizedRationale != intent {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("审校依据").font(.caption2).foregroundStyle(palette.tertiaryText)
+                        Text(localizedRationale).font(.caption2).foregroundStyle(palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if let extra = approval?.extraCommandArgumentsPreview {
@@ -162,13 +170,13 @@ struct ClarificationCommandDetails: View {
     private func friendlyLocations(_ paths: [String]?) -> String? {
         guard let paths, !paths.isEmpty else { return nil }
         let known: [String: String] = [
-            "desktop": AppLocalization.resolve("桌面"),
-            "downloads": AppLocalization.resolve("下载"),
-            "documents": AppLocalization.resolve("文档"),
-            "pictures": AppLocalization.resolve("图片"),
-            "movies": AppLocalization.resolve("影片"),
-            "videos": AppLocalization.resolve("视频"),
-            "music": AppLocalization.resolve("音乐")
+            "desktop": AppLocalization.resolve("桌面", locale: locale),
+            "downloads": AppLocalization.resolve("下载", locale: locale),
+            "documents": AppLocalization.resolve("文档", locale: locale),
+            "pictures": AppLocalization.resolve("图片", locale: locale),
+            "movies": AppLocalization.resolve("影片", locale: locale),
+            "videos": AppLocalization.resolve("视频", locale: locale),
+            "music": AppLocalization.resolve("音乐", locale: locale)
         ]
         var labels: [String] = []
         var hasPublic = false
@@ -193,8 +201,8 @@ struct ClarificationCommandDetails: View {
             }
         }
         guard !labels.isEmpty else { return nil }
-        let joined = labels.prefix(4).joined(separator: "、")
-        let publicNote = hasPublic ? AppLocalization.resolve("（含公共目录）") : ""
+        let joined = labels.prefix(4).joined(separator: isZh ? "、" : ", ")
+        let publicNote = hasPublic ? AppLocalization.resolve("（含公共目录）", locale: locale) : ""
         return "\(joined)\(publicNote)"
     }
 
@@ -205,34 +213,34 @@ struct ClarificationCommandDetails: View {
         if let rationale = rationale?.trimmingCharacters(in: .whitespacesAndNewlines), !rationale.isEmpty,
            !Self.boilerplateRationales.contains(rationale)
         {
-            return rationale
+            return ClarificationApprovalLocalizer.rationale(rationale, isZh: isZh)
         }
         let isDelete = actionKind == "delete" || command.removalTargets != nil
         if isDelete {
             if let locations {
-                return String(format: AppLocalization.resolve("将直接删除「%@」中的目标文件，删除后可能无法恢复。"), locations)
+                return String(format: AppLocalization.resolve("将直接删除「%@」中的目标文件，删除后可能无法恢复。", locale: locale), locations)
             }
-            return AppLocalization.resolve("命令会直接删除文件，可能无法恢复。")
+            return AppLocalization.resolve("命令会直接删除文件，可能无法恢复。", locale: locale)
         }
         if actionKind == "read" {
             if let locations {
-                return String(format: AppLocalization.resolve("将在「%@」中仅读取文件信息，不会修改或删除原文件。"), locations)
+                return String(format: AppLocalization.resolve("将在「%@」中仅读取文件信息，不会修改或删除原文件。", locale: locale), locations)
             }
-            return AppLocalization.resolve("仅读取本地文件或目录信息，不会修改原文件。")
+            return AppLocalization.resolve("仅读取本地文件或目录信息，不会修改原文件。", locale: locale)
         }
         if actionKind == "write" {
             if let locations {
-                return String(format: AppLocalization.resolve("将修改或写入「%@」中的本地文件。"), locations)
+                return String(format: AppLocalization.resolve("将修改或写入「%@」中的本地文件。", locale: locale), locations)
             }
-            return AppLocalization.resolve("将创建或修改本地文件，请确认目标范围无误。")
+            return AppLocalization.resolve("将创建或修改本地文件，请确认目标范围无误。", locale: locale)
         }
         if actionKind == "network" || command.mayAccessNetwork == true {
-            return AppLocalization.resolve("将执行可能连接网络或外部服务的本地命令，请确认后继续。")
+            return AppLocalization.resolve("将执行可能连接网络或外部服务的本地命令，请确认后继续。", locale: locale)
         }
         if command.outsideWorkspace == true, let locations {
-            return String(format: AppLocalization.resolve("将在工作区以外的「%@」执行本地命令，请确认后继续。"), locations)
+            return String(format: AppLocalization.resolve("将在工作区以外的「%@」执行本地命令，请确认后继续。", locale: locale), locations)
         }
-        return AppLocalization.resolve("将在本机执行一条终端命令，可展开下方技术详情查看完整内容。")
+        return AppLocalization.resolve("将在本机执行一条终端命令，可展开下方技术详情查看完整内容。", locale: locale)
     }
 
     private func approvalTag(_ text: String, background: Color, foreground: Color) -> some View {

@@ -1,6 +1,7 @@
 import { capabilityText } from '../common/capabilityText';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
+import { localizeApprovalGrantLabel } from '../model/approvalLocalization';
 import { XopcChatModel, XopcChatAgent, XopcSessionApprovalGrant } from '../model/chat';
 import { XopcHubRow, XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
 import { appSettings } from '../service/settings';
@@ -415,7 +416,7 @@ export struct XopcChatOptions {
                 }.width('100%')
                 ForEach(this.model.approvalGrants, (grant: XopcSessionApprovalGrant) => {
                   Row({ space: 8 }) {
-                    Text(grant.label)
+                    Text(localizeApprovalGrantLabel(grant.label, appSettings.effectiveLanguage().startsWith('zh')))
                       .fontSize(13)
                       .fontColor(this.colors.foreground)
                       .maxLines(2)
