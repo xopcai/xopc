@@ -98,7 +98,7 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     fi && \
     apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git gosu hostname lsof openssl procps python3 tini && \
+      ca-certificates curl git gosu hostname libnss3-tools lsof openssl procps python3 tini && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
@@ -144,12 +144,34 @@ mkdir -p "$STATE_DIR" \
   "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" \
   /home/node/.config/xopc
 if [ "$(id -u)" = "0" ]; then
+  # Install optional XOPC Cloud Egress Proxy public CA cert into system OpenSSL & Chromium NSS trust stores.
+  if [ -n "${XOPC_EGRESS_CA_CERT_PEM:-}" ]; then
+    printf '%b\n' "$XOPC_EGRESS_CA_CERT_PEM" > /usr/local/share/ca-certificates/xopc-egress-ca.crt
+    cp /usr/local/share/ca-certificates/xopc-egress-ca.crt /etc/ssl/certs/xopc-egress-ca.pem
+    chmod 644 /usr/local/share/ca-certificates/xopc-egress-ca.crt /etc/ssl/certs/xopc-egress-ca.pem
+    update-ca-certificates >/dev/null 2>&1 || true
+    mkdir -p /home/node/.pki/nssdb
+    if [ ! -f /home/node/.pki/nssdb/cert9.db ]; then
+      certutil -d sql:/home/node/.pki/nssdb -N --empty-password >/dev/null 2>&1 || true
+    fi
+    certutil -d sql:/home/node/.pki/nssdb -D -n "XOPC Egress CA" >/dev/null 2>&1 || true
+    certutil -d sql:/home/node/.pki/nssdb -A -t "C,," -n "XOPC Egress CA" -i /etc/ssl/certs/xopc-egress-ca.pem >/dev/null 2>&1 || true
+    chown -R node:node /home/node/.pki
+  fi
   if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || echo 0)" != "1000" ]; then
     chown -R node:node "$STATE_DIR" /home/node/.config/xopc
   else
     chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" /home/node/.config/xopc 2>/dev/null || true
   fi
   exec gosu node "$0" "$@"
+fi
+
+if [ -f /etc/ssl/certs/xopc-egress-ca.pem ]; then
+  export NODE_EXTRA_CA_CERTS="/etc/ssl/certs/xopc-egress-ca.pem"
+  export SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"
+  export REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
+  export PIP_CERT="/etc/ssl/certs/ca-certificates.crt"
+  export NODE_USE_ENV_PROXY="1"
 fi
 
 if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then

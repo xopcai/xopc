@@ -87,14 +87,37 @@ export function sanitizeEnvVars(
   return { safe, blocked, warnings };
 }
 
+const ALWAYS_PRESERVED_PROXY_AND_CA_VARS = new Set([
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'NO_PROXY',
+  'no_proxy',
+  'ALL_PROXY',
+  'all_proxy',
+  'NODE_USE_ENV_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'REQUESTS_CA_BUNDLE',
+  'PIP_CERT',
+]);
+
 /**
- * Environment for agent command execution: strips secrets, keeps normal tooling vars.
+ * Environment for agent command execution: strips secrets, keeps normal tooling vars
+ * and always preserves external Egress Proxy / CA trust variables.
  */
 export function prepareSafeToolEnv(
   baseEnv: NodeJS.ProcessEnv | Record<string, string | undefined>,
   options?: { allowedVars?: string[] },
 ): Record<string, string> {
-  const { safe } = sanitizeEnvVars(baseEnv as Record<string, string | undefined>, options);
+  const mergedAllowed = Array.from(
+    new Set([...(options?.allowedVars ?? []), ...ALWAYS_PRESERVED_PROXY_AND_CA_VARS]),
+  );
+  const { safe } = sanitizeEnvVars(baseEnv as Record<string, string | undefined>, {
+    ...options,
+    allowedVars: mergedAllowed,
+  });
   return {
     ...safe,
     HOME: safe.HOME || '/tmp',
