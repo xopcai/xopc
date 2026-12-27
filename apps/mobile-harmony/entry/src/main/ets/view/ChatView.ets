@@ -15,6 +15,7 @@ import { voiceInputErrorMessage } from '../common/voiceInputError';
 import { XopcTransientNotice } from '../common/transientNotice';
 import { chatDraftIntake, XopcChatDraftIntake } from '../service/chatDraftIntake';
 import { XopcChatViewModel } from '../viewmodel/chatViewModel';
+import { cloudRuntimeModel } from '../viewmodel/cloudRuntimeViewModel';
 import { XopcConversationMcpAction } from './ConversationMcpAction';
 import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcComposerReplyTarget, XopcContextRef, XopcReferenceItem,
   XopcHistoryMedia, XopcChatAgent, XopcHostDirectory,
@@ -250,6 +251,7 @@ export struct XopcChatView {
   @Local floatingHeaderHeight: number = 0;
   @Local connectionBannerHeight: number = 0;
   @Computed get networkNotice(): string {
+    if (cloudRuntimeModel.isWaking || cloudRuntimeModel.insufficientCredits || cloudRuntimeModel.inviteRequired) return '';
     if (this.hasConnectionIssue()) return '';
     if (this.chat.connection === 'connected') {
       return !this.chat.loading && (this.chat.cachedHistory || this.hasChatConnectionError) ? 'sync' : '';

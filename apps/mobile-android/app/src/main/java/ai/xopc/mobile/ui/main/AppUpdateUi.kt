@@ -94,9 +94,7 @@ internal fun AppUpdateBanner(
     visible = show,
     enter = fadeIn() + slideInVertically { -it / 2 },
     exit = fadeOut() + slideOutVertically { -it / 2 },
-    modifier = modifier
-      .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-      .padding(top = XOPC_PAGE_HEADER_HEIGHT + 4.dp, start = 16.dp, end = 16.dp),
+    modifier = modifier.padding(horizontal = 16.dp),
   ) {
     val status = state.status
     Column(

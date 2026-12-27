@@ -8,6 +8,7 @@ import org.json.JSONObject
 import ai.xopc.mobile.gateway.ComposerPaletteItem
 import ai.xopc.mobile.gateway.composerPaletteAsync
 
+import ai.xopc.mobile.gateway.CloudRuntimeStatus
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.gateway.GatewaySession
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
@@ -228,6 +229,16 @@ class GatewayViewModel internal constructor(application: Application, internal v
       mutableState.map { Triple(it.profile?.gatewayId, it.profile?.deviceId, it.realtimeStatus) }
         .distinctUntilChanged().collect { outboxWake.trySend(Unit) }
     }
+    viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
+    viewModelScope.launch {
+      var wasWaking = false
+      CloudRuntimeStatus.state.map { it.isWaking }.distinctUntilChanged().collect { waking ->
+        if (wasWaking && !waking && realtimeEnabled && mutableState.value.realtimeStatus != "connected") {
+          realtime.retryNow()
+        }
+        wasWaking = waking
+      }
+    }
     viewModelScope.launch { drainOutbox() }
     viewModelScope.launch {
       var retryMs = 2_000L
@@ -413,6 +424,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
     foregroundRouteCheckJob?.cancel()
     foregroundRouteCheckJob = null
     if (realtimeEnabled) {
+      if (session.currentProfile()?.isCloud == true) {
+        viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
+      }
       val reason = if (backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS) {
         WakeupReason.APPLICATION_ACTIVE_LONG
       } else {

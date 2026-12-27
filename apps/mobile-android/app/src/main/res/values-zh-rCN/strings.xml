@@ -1592,7 +1592,7 @@
   <string name="cloud_delete_account">注销账号</string>
   <string name="cloud_deleting_account">正在注销…</string>
   <string name="cloud_delete_account_confirm">注销后将永久删除你的 XOPC Cloud 账号、云端工作空间与全部数据，且无法恢复。</string>
-  <string name="cloud_waking_title">正在唤醒云端实例…</string>
+  <string name="cloud_waking_title">正在唤醒云端空间…</string>
   <string name="cloud_waking_hint">你的专属云端空间正在恢复运行，通常几秒内就绪。</string>
   <string name="cloud_credits_exhausted_title">云端积分不足</string>
   <string name="cloud_credits_exhausted_hint">请前往网页控制台充值积分后继续使用云端模型。</string>

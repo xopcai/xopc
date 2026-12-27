@@ -143,22 +143,25 @@ struct CloudStatusBanner: View {
         } else if status.isWaking {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let elapsed = max(0, Int(context.date.timeIntervalSince(status.wakeStartedAt ?? context.date)))
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ProgressView()
-                        .controlSize(.small)
-                    Text(elapsed > 0
-                        ? "\(localized("cloud_banner_waking")) (\(elapsed)s)"
+                        .controlSize(.mini)
+                        .tint(mobileTheme.action)
+                    Text(elapsed >= 2
+                        ? "\(localized("cloud_banner_waking")) · \(elapsed)s"
                         : localized("cloud_banner_waking"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+                .padding(.vertical, 7)
+                .background(mobileTheme.panel.opacity(0.96), in: Capsule())
+                .overlay(Capsule().strokeBorder(mobileTheme.line.opacity(0.6), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                .padding(.top, 8)
+                .padding(.top, 52)
                 .accessibilityIdentifier("cloud-waking-banner")
             }
         } else if status.insufficientCredits {
@@ -185,7 +188,7 @@ struct CloudStatusBanner: View {
             .padding(.vertical, 10)
             .background(mobileTheme.warningFill, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
             .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-            .padding(.top, 8)
+            .padding(.top, 52)
             .accessibilityIdentifier("cloud-credits-banner")
         }
     }
