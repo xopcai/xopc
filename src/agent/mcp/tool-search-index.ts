@@ -51,7 +51,7 @@ const SYNONYM_CLUSTERS: readonly (readonly string[])[] = [
   // Actions / CRUD
   ['search', 'query', 'find', 'lookup', 'filter', 'list', 'browse', '搜索', '查询', '查找', '检索', '筛选', '列表', '查', '搜', '找'],
   ['get', 'fetch', 'read', 'view', 'show', 'inspect', 'detail', 'details', 'info', '获取', '读取', '查看', '详情', '信息'],
-  ['create', 'add', 'new', 'insert', 'make', 'submit', 'draft', '创建', '新建', '添加', '新增', '提交', '起草', '建立'],
+  ['create', 'add', 'new', 'insert', 'make', 'submit', 'draft', '创建', '新建', '新', '添加', '新增', '提交', '提', '起草', '建立'],
   ['update', 'edit', 'modify', 'patch', 'change', 'set', 'rename', '更新', '修改', '编辑', '更改', '设置', '重命名'],
   ['delete', 'remove', 'destroy', 'drop', 'archive', 'cancel', '删除', '移除', '归档', '取消'],
   ['send', 'post', 'reply', 'forward', 'notify', 'publish', 'share', '发送', '回复', '转发', '通知', '发布', '分享'],
@@ -88,11 +88,21 @@ const SYNONYM_CLUSTERS: readonly (readonly string[])[] = [
 
   // Device & media
   ['location', 'gps', 'geo', 'weather', 'nearby', '定位', '位置', '天气', '附近'],
-  ['battery', 'power', 'device', 'phone', '电量', '电池', '设备', '手机'],
-  ['photo', 'image', 'picture', 'camera', 'screenshot', '照片', '图片', '相册', '相机', '截图'],
+  ['battery', 'power', 'device', 'phone', 'desktop', 'mac', 'companion', 'sandbox', '电量', '电池', '设备', '手机', '电脑', '桌面', '伴侣', '沙箱'],
+  ['photo', 'image', 'picture', 'camera', 'screenshot', 'draw', 'illustration', '照片', '图片', '画图', '生图', '作图', '相册', '相机', '截图'],
+  ['audio', 'music', 'song', 'voice', 'tts', 'speech', '音频', '音乐', '歌曲', '作曲', '语音', '朗读', '配音'],
+  ['video', 'movie', 'clip', 'film', '视频', '短片', '影片'],
   ['clipboard', 'copy', 'paste', '剪贴板', '复制', '粘贴'],
   ['browser', 'web', 'url', 'website', 'webpage', 'tab', '浏览器', '网页', '网站', '链接'],
   ['payment', 'invoice', 'order', 'customer', 'crm', 'deal', 'contract', '支付', '账单', '发票', '订单', '客户', '合同'],
+
+  // Workspace administration, scheduling, previews, skills & security
+  ['settings', 'config', 'configuration', 'preference', 'avatar', 'theme', 'appearance', '设置', '配置', '偏好', '头像', '主题', '外观'],
+  ['automation', 'cron', 'timer', 'reminder', 'watch', 'recurring', '定时', '提醒', '自动化', '周期', '轮询', '监控'],
+  ['preview', 'html', 'ui', 'widget', 'a2ui', 'surface', 'chart', 'dashboard', '预览', '界面', '卡片', '图表', '仪表盘'],
+  ['skill', 'skills', 'plugin', 'mcp', 'connector', 'marketplace', '技能', '插件', '连接器', '技能市场'],
+  ['secret', 'password', 'token', 'credential', 'apikey', 'auth', 'oauth', '密钥', '密码', '凭据', '授权', '鉴权'],
+  ['artifact', 'deliverable', 'share', 'link', 'worktree', '产物', '交付', '分享', '链接'],
 ];
 
 const wordSegmenter = new Intl.Segmenter('zh', { granularity: 'word' });

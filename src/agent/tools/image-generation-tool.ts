@@ -13,11 +13,17 @@ import { getCurrentTranscriptId } from '../../storage/sqlite/session-repository.
 import { buildSharedImageGenerationProperties } from './image-generation-contract.js';
 
 const schema = Type.Object({
-  action: Type.Union([Type.Literal('generate'), Type.Literal('inspect')]),
+  action: Type.Optional(Type.Union([Type.Literal('generate'), Type.Literal('inspect'), Type.Literal('list')])),
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: 'Short card title.' })),
   ...buildSharedImageGenerationProperties(4),
   parentId: Type.Optional(Type.String({ pattern: '^[0-9a-f]{64}$', description: 'Completed job ID to revise.' })),
   imageUri: Type.Optional(Type.String({ maxLength: 512, description: 'Uploaded media:// URI for reference editing.' })),
+  inputImages: Type.Optional(
+    Type.Array(
+      Type.Object({ source: Type.String({ minLength: 1, maxLength: 512 }) }),
+      { maxItems: 4, description: 'Optional reference image sources (compatible alias for imageUri).' },
+    ),
+  ),
 }, { additionalProperties: false });
 
 type ImageGenerationToolInput = Static<typeof schema>;
@@ -45,9 +51,10 @@ export function createImageGenerationTool(deps: ImageGenerationToolDeps): AgentT
 
       const cfg = deps.getConfig();
       const agentId = deps.getAgentId();
-      const { action, ...request } = params;
+      const { action: rawAction, inputImages, ...request } = params;
+      const action = rawAction ?? 'generate';
 
-      if (action === 'inspect') {
+      if (action === 'inspect' || action === 'list') {
         const modelRef = configuredImageGenerationModelRef(cfg, agentId);
         const selected = request.parentId ? getImageJob(conversationId, request.parentId) : undefined;
         const result = request.parentId
@@ -60,8 +67,10 @@ export function createImageGenerationTool(deps: ImageGenerationToolDeps): AgentT
         return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
       }
 
+      const resolvedImageUri = request.imageUri ?? inputImages?.[0]?.source;
       const result = enqueueImageJob(conversationId, transcriptId, toolCallId, {
         ...request,
+        ...(resolvedImageUri ? { imageUri: resolvedImageUri } : {}),
         agentId,
       }, cfg);
       const receipt = result.job

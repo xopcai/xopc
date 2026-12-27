@@ -55,9 +55,12 @@ const READ_ONLY_TOOLS = new Set([
   'product_search',
   'skills_list', 'skill_view', 'clarify', 'update_plan',
   'research_checkpoint',
+  'companion_project_list', 'companion_project_read', 'companion_project_grep', 'companion_project_git',
+  'companion_coding_status',
+  'sandbox_list_dir', 'sandbox_read_file',
 ]);
 
-const EXTERNAL_SEND_TOOLS = new Set(['message', 'send_media']);
+const EXTERNAL_SEND_TOOLS = new Set(['message', 'send_message', 'send_media']);
 
 const SAFE_READ_COMMAND_PATTERNS: ReadonlyArray<RegExp> = [
   /^(?:ls|pwd|whoami|uname|date|which|type|echo|printf|wc|stat|file|basename|dirname|realpath)\b/,
@@ -243,6 +246,46 @@ export function classifyToolAction(params: {
     return { tier: 'tier1_safe', summary: firstPath ? `Edit ${firstPath}` : toolName };
   }
 
+  if (toolName === 'sandbox_exec_command') {
+    if (typeof record.cmd === 'string' && record.cmd.trim()) {
+      return classifyShellCommand(toolName, record.cmd, undefined, undefined);
+    }
+    return {
+      tier: 'tier2_local_command',
+      reason: 'tool_policy_ask',
+      summary: 'Run sandbox shell command',
+      impact: 'Executes a shell command inside a remote sandbox.',
+      rationale: 'Unclassified sandbox shell command.',
+    };
+  }
+  if (toolName === 'companion_project_exec') {
+    const joined = Array.isArray(record.argv)
+      ? record.argv.filter((part): part is string => typeof part === 'string').join(' ').trim()
+      : '';
+    if (joined) {
+      return classifyShellCommand(toolName, joined, undefined, undefined);
+    }
+    return {
+      tier: 'tier2_local_command',
+      reason: 'tool_policy_ask',
+      summary: 'Run local companion command',
+      impact: 'Executes a command on a connected desktop companion.',
+      rationale: 'Unclassified companion command.',
+    };
+  }
+  if (toolName === 'create_share') {
+    const target = typeof record.path === 'string' && record.path.trim() ? record.path.trim() : undefined;
+    return {
+      tier: 'tier2_external',
+      reason: 'external_write',
+      summary: target ? `Create public share link for ${target}` : 'Create public share link',
+      target,
+      impact: 'Publishes a workspace file or folder to a public shareable URL.',
+      rationale: 'Public sharing exposes local files outside the workspace.',
+      rememberScope: buildToolRememberScope(toolName, args, workspaceRoot),
+    };
+  }
+
   if (EXTERNAL_SEND_TOOLS.has(toolName)) {
     if (toolName === 'send_media' && currentChannel && !isExternalMessagingChannel(currentChannel)) {
       return {
@@ -250,11 +293,23 @@ export function classifyToolAction(params: {
         summary: 'Attach media to current conversation',
       };
     }
-    const target = typeof record.chatId === 'string'
-      ? record.chatId
-      : typeof record.to === 'string'
-        ? record.to
-        : undefined;
+    const target = [record.chat_id, record.chatId, record.to]
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      ?.trim();
+    const explicitChannel = typeof record.channel === 'string' ? record.channel.trim() : '';
+    const targetsInternalChannel = !explicitChannel || !isExternalMessagingChannel(explicitChannel);
+    if (
+      toolName === 'send_message'
+      && targetsInternalChannel
+      && !target
+      && currentChannel
+      && !isExternalMessagingChannel(currentChannel)
+    ) {
+      return {
+        tier: 'tier1_safe',
+        summary: 'Send message to current conversation',
+      };
+    }
     return {
       tier: 'tier2_external',
       reason: 'external_write',

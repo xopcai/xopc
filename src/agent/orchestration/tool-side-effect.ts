@@ -31,6 +31,13 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'wait_async',
   'research_checkpoint',
   'update_plan',
+  'companion_project_list',
+  'companion_project_read',
+  'companion_project_grep',
+  'companion_project_git',
+  'companion_coding_status',
+  'sandbox_list_dir',
+  'sandbox_read_file',
 ]);
 
 export const RECONCILABLE_TOOLS: ReadonlySet<string> = new Set([
@@ -40,6 +47,8 @@ export const RECONCILABLE_TOOLS: ReadonlySet<string> = new Set([
   'apply_patch',
   'worktree_delivery',
   'publish_artifacts',
+  'companion_project_edit',
+  'sandbox_write_file',
 ]);
 
 const READ_ONLY_SHELL_SEGMENT_PATTERNS: ReadonlyArray<RegExp> = [

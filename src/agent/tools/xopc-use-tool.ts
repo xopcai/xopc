@@ -72,6 +72,21 @@ function buildXopcUseSchema(activeModes: readonly XopcUseMode[]) {
 
 const XopcUseToolSchema = buildXopcUseSchema(XOPC_USE_MODES);
 
+const XOPC_USE_READ_ONLY_COMMANDS = new Set([
+  'list', 'get', 'search', 'agenda', 'check_conflicts', 'find_free_slots',
+  'project_summaries', 'history', 'snapshot', 'preview_edit', 'resolve_workspace',
+  'list_milestones', 'list_updates', 'list_context', 'inspect', 'resolve',
+  'layout_get', 'records_collections', 'records_list', 'store_search', 'changes', 'open',
+  'simulate',
+]);
+
+function isXopcUseReadOnlyParams(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const input = raw as { command?: unknown; dryRun?: unknown };
+  if (input.dryRun === true) return true;
+  return typeof input.command === 'string' && XOPC_USE_READ_ONLY_COMMANDS.has(input.command.trim());
+}
+
 export function createXopcUseTool(
   deps: XopcUseToolDeps,
   options?: { typed?: boolean; supersededModes?: readonly XopcUseMode[] },
@@ -127,6 +142,7 @@ export function createXopcUseTool(
     mutatesWorkspace: true,
     mutationScope: 'external',
     requiresExclusiveWorkspaceLock: true,
+    resolveLockMode: (params: unknown) => (isXopcUseReadOnlyParams(params) ? 'none' : 'exclusive'),
     finalGuardRelevant: true,
     async execute(toolCallId, rawInput, signal): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as XopcUseToolInput;

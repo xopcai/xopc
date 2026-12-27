@@ -6,7 +6,11 @@ import { getToolMetadata, type XopcToolMetadata } from './metadata.js';
 
 export type ToolLockMode = 'none' | 'exclusive';
 
-export function resolveToolLockMode(tool: AgentTool<any, any>): ToolLockMode {
+export function resolveToolLockMode(tool: AgentTool<any, any>, params?: unknown): ToolLockMode {
+  const customResolver = (tool as XopcToolMetadata).resolveLockMode;
+  if (typeof customResolver === 'function' && params !== undefined) {
+    return customResolver(params);
+  }
   const meta = getToolMetadata(tool);
   if (meta.supportsParallel && !meta.mutatesWorkspace && meta.mutationScope === 'none') {
     return 'none';

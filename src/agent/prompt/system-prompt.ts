@@ -149,6 +149,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       currentChannel: runtime?.channel,
       toolSummaries,
       promptRole,
+      agentId: effectiveAgentId,
     }),
     ...(normalizedTools.size ? [buildToolCallStyleSection()] : []),
   ];

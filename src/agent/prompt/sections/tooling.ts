@@ -1,5 +1,12 @@
 import { isExternalMessagingChannel } from '../../../channels/internal-outbound.js';
 import { browserRouting } from '../browser-routing.js';
+import {
+  BUILTIN_DEFERRED_GROUP_LABELS,
+  BUILTIN_DEFERRED_GROUP_ORDER,
+  BUILTIN_TOOL_BY_ID,
+  BUILTIN_TOOL_CATALOG,
+  type BuiltinToolDeferredGroup,
+} from '../../tools/builtin-catalog.js';
 import { isEagerCoreTool } from '../../tools/toolExposure.js';
 import type { PromptRole } from '../types.js';
 
@@ -47,57 +54,47 @@ const CORE_TOOL_ORDER = [
   'create_share',
 ] as const;
 
-const CORE_TOOL_SUMMARIES: Record<string, string> = {
-  read_file: 'Read workspace files, attachments (media://), documents (PDF/Office), and images',
-  write_file: 'Create new files or complete rewrites',
-  apply_patch: 'Apply source edits (`*** Begin Patch` ... `*** End Patch`)',
-  grep: 'Search file contents',
-  find: 'Find files by glob pattern',
-  list_dir: 'List directory contents',
-  exec_command: 'Run commands and manage background jobs (status/wait/stdin/resize/list/cancel)',
-  update_plan: 'Track the current multi-step plan',
-  web_search: 'Search the web for facts and static docs',
-  web_fetch: 'Fetch readable or structured content (optional instruction) from a static URL',
-  browser: 'Run Playwright JavaScript (`page`, `vault`, `user`, `state`) in the live browser',
-  send_message: 'Send messages to the current or configured channel',
-  send_media: 'Send media attachments to the current channel',
-  publish_artifacts: 'Publish completed requested files (cannot read/edit/execute)',
-  memory_write: 'Save, update, pin, or forget persistent Markdown memory notes',
-  memory_read: 'Read a Markdown memory file from ~/.xopc/memory/',
-  memory_search: 'Search Markdown memory notes across ~/.xopc/memory/',
-  product_search: 'Find xopc chats, projects, tasks, or notes',
-  session_search: 'Search/read current (scope="current") or other owner sessions across agents and projects',
-  session_status: 'Show session usage/time/model state',
-  xopc_settings: 'Inspect and configure xopc settings with typed parameters and rollback',
-  xopc_agent: 'List, inspect, create, or patch xopc Agents with typed parameters',
-  delegate_task: 'Create, manage, and read results of persistent background tasks',
-  delegate_subagent: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "implement")',
-  wait_async: 'Event-driven wait, status, list, or cancel for background commands and sub-agents',
-  automation: 'Manage standalone scheduled/event automations (explicit local requests authorize directly)',
-  chat_schedule: 'Create, propose, inspect, pause, or stop an in-chat sidecar Watch or follow-up reminder',
-  skills_list: 'List installed skills or search skill marketplaces (source="marketplace")',
-  skill_view: 'Load a skill SKILL.md or resource',
-  skill_manage: 'Manage and install skills (status/enable/disable/install/create/edit/patch/delete)',
-  clarify: 'Ask a blocking clarification question',
-  request_secret: 'Request credentials via Secret Request Card (never in plain chat)',
-  text_to_speech: 'Send a standalone voice message',
-  image_generation: 'Generate or revise images',
-  music_generation: 'Create songs/music asynchronously in this conversation',
-  video_draft: 'Prepare/revise a video draft for confirmation',
-  create_share: 'Create a shareable link for workspace files',
-  sandbox_list_dir: 'List files in isolated cloud sandbox',
-  sandbox_read_file: 'Read UTF-8 file in cloud sandbox',
-  sandbox_write_file: 'Write UTF-8 file in cloud sandbox',
-  sandbox_exec_command: 'Run shell command in cloud sandbox',
-  endpoint_export_artifact: 'Export endpoint file to artifact://sha256/<hex>',
-  endpoint_import_artifact: 'Import artifact://sha256/<hex> onto target endpoint',
-};
+const CORE_TOOL_SUMMARIES: Record<string, string> = Object.fromEntries(
+  BUILTIN_TOOL_CATALOG.map((entry) => [entry.id, entry.promptSummary]),
+);
+
+function formatGroupedDeferredTools(deferredToolNames: readonly string[]): string {
+  const byGroup = new Map<BuiltinToolDeferredGroup, string[]>();
+  const other: string[] = [];
+  for (const name of deferredToolNames) {
+    const group = BUILTIN_TOOL_BY_ID.get(name.toLowerCase())?.deferredGroup;
+    if (group) {
+      let list = byGroup.get(group);
+      if (!list) {
+        list = [];
+        byGroup.set(group, list);
+      }
+      list.push(name);
+    } else {
+      other.push(name);
+    }
+  }
+  const segments: string[] = [];
+  for (const group of BUILTIN_DEFERRED_GROUP_ORDER) {
+    const names = byGroup.get(group);
+    if (!names?.length) continue;
+    const label = group === 'workspace' && !names.some((n) => n.toLowerCase() === 'xopc_use')
+      ? 'workspace'
+      : BUILTIN_DEFERRED_GROUP_LABELS[group];
+    segments.push(`${label}: ${names.join(', ')}`);
+  }
+  if (other.length > 0) {
+    segments.push(`other: ${other.join(', ')}`);
+  }
+  return segments.join('; ');
+}
 
 export function buildToolingSection(params: {
   toolNames?: string[];
   toolSummaries?: Record<string, string>;
   currentChannel?: string;
   promptRole?: PromptRole;
+  agentId?: string;
 }): string {
   const rawToolNames = (params.toolNames ?? []).map((tool) => tool.trim()).filter(Boolean);
   const canonicalByNormalized = new Map<string, string>();
@@ -125,7 +122,7 @@ export function buildToolingSection(params: {
   const hasToolSearch = availableTools.has('tool_search');
   const isListedEagerly = (tool: string) =>
     !hasToolSearch
-    || isEagerCoreTool(tool)
+    || isEagerCoreTool(tool, params.agentId)
     || ALWAYS_SHOWN_SYSTEM_TOOLS.has(tool)
     || tool.startsWith('device__')
     || externalToolSummaries.has(tool);
@@ -152,7 +149,7 @@ export function buildToolingSection(params: {
     toolLines.push(summary ? `- ${name}: ${summary}` : `- ${name}`);
   }
   if (deferredToolNames.length > 0) {
-    toolLines.push(`Deferred tools (load via \`${resolveToolName('tool_search')}\`): ${deferredToolNames.join(', ')}`);
+    toolLines.push(`Deferred tools (load via \`${resolveToolName('tool_search')}\`): ${formatGroupedDeferredTools(deferredToolNames)}`);
   }
 
   const execToolName = resolveToolName('exec_command');

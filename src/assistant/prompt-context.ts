@@ -64,7 +64,7 @@ export class AssistantPromptContext {
         if (allowsAssistantTool(effective, 'exec_command')) caps.push('shell');
         if (allowsAssistantTool(effective, 'browser') && config?.browser?.enabled !== false) caps.push('browser');
         if (allowsAssistantTool(effective, 'write_file')) caps.push('files');
-        if (allowsAssistantTool(effective, 'image_generate')) caps.push('image');
+        if (allowsAssistantTool(effective, 'image_generation')) caps.push('image');
         return {
           id: agent.id,
           name: clip(agent.profile?.name ?? agent.id, 40),
