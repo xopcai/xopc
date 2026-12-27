@@ -2741,7 +2741,7 @@ private fun AndroidManagedBrowserPreview(
               onClick = { XopcHaptics.heavy(view); completeHandback() },
               enabled = !busy,
               colors = if (resolvedReady) {
-                ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White)
+                ButtonDefaults.buttonColors(containerColor = statusColors.successSoft, contentColor = statusColors.success)
               } else {
                 ButtonDefaults.buttonColors()
               },
