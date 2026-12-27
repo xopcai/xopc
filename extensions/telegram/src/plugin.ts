@@ -545,43 +545,62 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
       this.bus.restoreDurableInbound?.(this.id, telegramInboundScope(account.accountId, resolved.token));
       const webhookUrl = account.webhookUrl?.trim();
       if (webhookUrl) {
+        let parsedWebhookUrl: URL;
+        try {
+          parsedWebhookUrl = new URL(webhookUrl);
+          if (parsedWebhookUrl.protocol !== 'https:' && parsedWebhookUrl.protocol !== 'http:') {
+            throw new Error('unsupported protocol');
+          }
+        } catch {
+          throw new Error(`Invalid Telegram webhookUrl: ${webhookUrl}`);
+        }
         const webhookPath =
           account.webhookPath?.trim()
           || (account.accountId === 'default' ? '/webhooks/telegram' : `/webhooks/telegram/${account.accountId}`);
         const webhookSecret = account.webhookSecret?.trim();
         this.webhookUnregisters.get(account.accountId)?.();
-        const unregister = registerChannelWebhookRoute(webhookPath, async (req) => {
-          if (req.method.toUpperCase() !== 'POST') {
-            return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
-          }
-          if (webhookSecret) {
-            const provided = req.headers['x-telegram-bot-api-secret-token']?.trim() ?? '';
-            const ok =
-              provided.length > 0
-              && timingSafeEqual(
-                createHash('sha256').update(provided).digest(),
-                createHash('sha256').update(webhookSecret).digest(),
+        const unregister = registerChannelWebhookRoute({
+          path: webhookPath,
+          ownerId: `telegram:${account.accountId}`,
+          handler: async (req) => {
+            if (req.method.toUpperCase() !== 'POST') {
+              return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+            }
+            if (webhookSecret) {
+              const provided = req.headers['x-telegram-bot-api-secret-token']?.trim() ?? '';
+              const ok =
+                provided.length > 0
+                && timingSafeEqual(
+                  createHash('sha256').update(provided).digest(),
+                  createHash('sha256').update(webhookSecret).digest(),
+                );
+              if (!ok) {
+                return { status: 401, body: { ok: false, error: 'Invalid Telegram webhook secret token' } };
+              }
+            }
+            let update: Update;
+            try {
+              const parsed = JSON.parse(req.rawBody) as Partial<Update> | null;
+              if (!parsed || typeof parsed !== 'object' || typeof parsed.update_id !== 'number') {
+                return { status: 400, body: { ok: false, error: 'Invalid Telegram update payload' } };
+              }
+              update = parsed as Update;
+            } catch {
+              return { status: 400, body: { ok: false, error: 'Malformed JSON body' } };
+            }
+            // Acknowledge immediately so Telegram never times out or retry-storms while the agent turn runs.
+            void bot.handleUpdate(update).catch((err) => {
+              log.error(
+                { err, accountId: account.accountId, updateId: update.update_id },
+                'Telegram webhook update handling failed',
               );
-            if (!ok) {
-              return { status: 401, body: { ok: false, error: 'Invalid Telegram webhook secret token' } };
-            }
-          }
-          let update: Update;
-          try {
-            const parsed = JSON.parse(req.rawBody) as Partial<Update> | null;
-            if (!parsed || typeof parsed !== 'object' || typeof parsed.update_id !== 'number') {
-              return { status: 400, body: { ok: false, error: 'Invalid Telegram update payload' } };
-            }
-            update = parsed as Update;
-          } catch {
-            return { status: 400, body: { ok: false, error: 'Malformed JSON body' } };
-          }
-          await bot.handleUpdate(update);
-          return { status: 200, body: { ok: true } };
+            });
+            return { status: 200, body: { ok: true } };
+          },
         });
         this.webhookUnregisters.set(account.accountId, unregister);
         try {
-          await bot.api.setWebhook(webhookUrl, {
+          await bot.api.setWebhook(parsedWebhookUrl.toString(), {
             ...(webhookSecret ? { secret_token: webhookSecret } : {}),
             drop_pending_updates: false,
           });

@@ -79,8 +79,14 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     const assertion = c.req.header(EDGE_ASSERTION_HEADER)?.trim();
     if (!modelToken || !assertion) return;
     try {
-      const edgeConfig = resolveCloudEdgeAuthFromEnv();
-      const verified = verifyCloudEdgeAssertion({ token: assertion, config: edgeConfig });
+      const edgeConfig = service.getResolvedAuth().cloudEdge ?? resolveCloudEdgeAuthFromEnv();
+      const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+      const remoteAddress = env?.incoming?.socket?.remoteAddress;
+      const verified = verifyCloudEdgeAssertion({
+        token: assertion,
+        remoteAddress,
+        config: edgeConfig,
+      });
       if (!verified.ok) return;
       ingestCloudCellModelToken(modelToken, c.req.header(CLOUD_CELL_MODEL_ROUTER_URL_HEADER));
       await ensureCloudCellCatalogWarm();
@@ -277,6 +283,7 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
   });
 
   app.post('/api/automation-hooks/:automationId', async (c) => {
+    await ingestVerifiedCloudWebhookModelToken(c);
     const automationId = c.req.param('automationId');
     const automation = await service.automationServiceInstance.get(automationId);
     if (!automation || !automation.enabled || automation.trigger.kind !== 'webhook') {
