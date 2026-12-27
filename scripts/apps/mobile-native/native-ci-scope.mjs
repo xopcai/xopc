@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const packageVersion = /^(  "version": ")\d+\.\d+\.\d+(?=",$)/m;
 const metadata = {
@@ -70,9 +71,31 @@ function requiresNative(platform, base, head) {
   return platform === 'ios' && changes.some((path) => path.startsWith('apps/mobile-ios/')) && !iosVersionsAgree(head);
 }
 
-try {
-  console.log(requiresNative(...process.argv.slice(2)));
-} catch (error) {
-  console.error(`Unable to determine native CI scope. Running the native check. ${error.message}`);
-  console.log(true);
+export function canReuseIosTests(base, head) {
+  if (requiresNative('ios', base, head)) return false;
+  try {
+    git('merge-base', '--is-ancestor', base, head);
+  } catch (error) {
+    if (error.status === 1) return false;
+    throw error;
+  }
+  // Ignore assets and implementations outside the iOS build. Unknown paths
+  // require a new test, including changes to workflow or test tooling.
+  const unrelated = [
+    'docs', 'src', 'apps/mobile-android', 'apps/mobile-harmony', 'extensions/telegram',
+    'packages/browser-ext', 'packages/extension-ui-sdk',
+  ];
+  const other = git('diff', '--no-renames', '--name-only', '-z', base, head, '--', '.',
+    ...Object.keys(metadata).map((path) => `:(exclude)${path}`),
+    ...unrelated.map((path) => `:(exclude)${path}`));
+  return other === '';
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(requiresNative(...process.argv.slice(2)));
+  } catch (error) {
+    console.error(`Unable to determine native CI scope. Running the native check. ${error.message}`);
+    console.log(true);
+  }
 }

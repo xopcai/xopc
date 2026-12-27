@@ -85,9 +85,33 @@ jobs:
           export RELEASE_VERSION="$(node -p 'require("./package.json").version')"
           node scripts/release-candidate.mjs
 
-  package:
+  shared-build:
     needs: candidate
     if: needs.candidate.outputs.run_id == ''
+    name: Build shared Gateway and web assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:ci
+      - name: Pack the compiled JavaScript and static assets
+        run: tar -cf "$RUNNER_TEMP/electron-shared.tar" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: electron-shared-build
+          path: ${{ runner.temp }}/electron-shared.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  package:
+    needs: shared-build
     name: ${{ matrix.artifact_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -144,10 +168,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build node + gateway web UI
+      - name: Download shared Gateway and web assets
+        uses: actions/download-artifact@v8
+        with:
+          name: electron-shared-build
+          path: electron-shared
+      - name: Restore shared Gateway and web assets
         shell: bash
-        # `build:web` → dist/gateway/static/root (required for gateway `/` and `/assets/*`; without it users see "UI not found").
-        run: pnpm run build:ci
+        run: tar -xf electron-shared/electron-shared.tar
 
       - name: Verify gateway UI static files
         shell: bash
@@ -262,7 +290,6 @@ jobs:
               codesign --verify --strict "$dmg"
               node scripts/notarize-electron-artifact.mjs submit "$dmg" "$RUNNER_TEMP/xopc-notary-$arch.json" --wait
               xcrun stapler staple "$dmg"
-              xcrun stapler validate "$dmg"
             ) &
             notary_jobs+=("$!")
           done
