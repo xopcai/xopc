@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import yaml from 'js-yaml';
 
@@ -11,17 +12,30 @@ const dmg = resolve(rawDmg), app = resolve(rawApp);
 const checks = [];
 function command(label, executable, args) {
   const result = spawnSync(executable, args, { encoding: 'utf8', maxBuffer: 2 * 1024 * 1024 });
-  checks.push({ label, passed: result.status === 0, status: result.status, output: (result.stdout + result.stderr).trim() });
-  if (result.status !== 0) throw new Error(`${label} failed: ${(result.stdout + result.stderr).trim()}`);
-  return result.stdout + result.stderr;
+  const output = [result.stdout, result.stderr, result.error?.message].filter(Boolean).join('\n').trim();
+  checks.push({ label, passed: result.status === 0, status: result.status, output });
+  if (result.status !== 0) throw new Error(`${label} failed: ${output}`);
+  return output;
+}
+
+async function verifyTicket(label, path) {
+  for (const retryDelay of [5_000, 15_000, 0]) {
+    try {
+      return command(label, '/usr/bin/xcrun', ['stapler', 'validate', path]);
+    } catch (error) {
+      if (!retryDelay || !/CloudKit query [^\r\n]* failed/i.test(error.message)) throw error;
+      console.warn(`${label}: temporary CloudKit lookup failure, retrying in ${retryDelay / 1_000}s`);
+      await delay(retryDelay);
+    }
+  }
 }
 try {
   const policy = command('Gatekeeper assessments enabled', '/usr/sbin/spctl', ['--status']);
   if (!policy.includes('assessments enabled')) throw new Error('Gatekeeper assessments are not enabled');
   command('DMG code signature', '/usr/bin/codesign', ['--verify', '--strict', dmg]);
   command('Application code signature', '/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-  command('DMG stapled ticket', '/usr/bin/xcrun', ['stapler', 'validate', dmg]);
-  command('Application stapled ticket', '/usr/bin/xcrun', ['stapler', 'validate', app]);
+  await verifyTicket('DMG stapled ticket', dmg);
+  await verifyTicket('Application stapled ticket', app);
   command('DMG uncached Gatekeeper assessment', '/usr/sbin/spctl', ['--assess', '--ignore-cache', '--no-cache', '--type', 'open', '--context', 'context:primary-signature', '--verbose=2', dmg]);
   command('Application uncached Gatekeeper assessment', '/usr/sbin/spctl', ['--assess', '--ignore-cache', '--no-cache', '--type', 'execute', '--verbose=2', app]);
   command('Application distribution policy', '/usr/bin/syspolicy_check', ['distribution', app, '--json']);
@@ -41,4 +55,4 @@ try {
 } finally {
   writeFileSync(report, JSON.stringify({ dmg, app, checks }, null, 2) + '\n');
 }
-console.log(JSON.stringify({ passed: checks.length, checks: checks.map(check => check.label) }));
+console.log(JSON.stringify({ passed: checks.filter(check => check.passed).length, checks: checks.map(check => check.label) }));

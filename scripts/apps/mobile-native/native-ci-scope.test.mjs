@@ -37,11 +37,15 @@ function fixture(t) {
     scope: (platform, base, head, cwd = root) => execFileSync(process.execPath, [scopeScript, platform, base, head], {
       cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).trim(),
+    reuseIos: (base, head) => execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { canReuseIosTests } from ${JSON.stringify(pathToFileURL(scopeScript).href)};
+      console.log(canReuseIosTests(...process.argv.slice(1)));
+    `, base, head], { cwd: root, encoding: 'utf8' }).trim(),
   };
 }
 
 test('version bumps and backend changes skip both native builds', (t) => {
-  const { commit, scope } = fixture(t);
+  const { commit, scope, reuseIos } = fixture(t);
   const base = commit({
     'package.json': javascriptRelease('1.0.0'),
     'web/package.json': javascriptRelease('1.0.0'),
@@ -60,12 +64,24 @@ test('version bumps and backend changes skip both native builds', (t) => {
   });
   assert.equal(scope('ios', base, release), 'false');
   assert.equal(scope('harmony', base, release), 'false');
+  assert.equal(reuseIos(base, release), 'true');
 
   const iosChange = commit({ 'apps/mobile-ios/XopcMobile/App.swift': 'import SwiftUI\n' });
   assert.equal(scope('ios', base, iosChange), 'true');
   assert.equal(scope('harmony', base, iosChange), 'false');
+  assert.equal(reuseIos(base, iosChange), 'false');
   const mixed = commit({ [harmonyApp]: harmonyRelease('1.0.2', 12, 'ai.xopc.other') });
   assert.equal(scope('harmony', release, mixed), 'true');
+});
+
+test('candidate test reuse requires a trusted comparison of all other build inputs', (t) => {
+  const { commit, git, root, reuseIos } = fixture(t);
+  const base = commit({ 'README.md': 'Source\n' });
+  const changedTests = commit({ '.github/actions/ios-simulator-tests/action.yml': 'Tests changed\n' });
+  assert.equal(reuseIos(base, changedTests), 'false');
+  git(root, 'checkout', '--detach', base);
+  const sibling = commit({ 'docs/note.md': 'Different branch\n' });
+  assert.equal(reuseIos(changedTests, sibling), 'false');
 });
 
 test('project drift and shared dependency changes require native checks', (t) => {

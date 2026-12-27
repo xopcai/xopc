@@ -1,6 +1,11 @@
 name: Mobile Android Release
 
 on:
+  workflow_call:
+    inputs:
+      prepare_only:
+        type: boolean
+        required: true
   push:
     tags:
       - "mobile-android-v*"
@@ -8,14 +13,34 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: mobile-android-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  prepare:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      candidate: ${{ steps.candidate.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Resolve verified Android release candidate
+        id: candidate
+        if: github.event_name == 'push' && !contains(github.ref_name, '-retry.')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG_PREFIX: mobile-android-v
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export RELEASE_VERSION="$(node scripts/apps/mobile-native/bump-patch-version.mjs --print-current)"
+          node scripts/release-candidate.mjs
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.candidate == ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -165,6 +190,7 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
 
       - uses: actions/upload-artifact@v7
         with:
@@ -172,26 +198,37 @@ jobs:
           path: beta-assets/*
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-android-v')
-    needs: build
+    needs: [prepare, build]
+    if: >-
+      ${{ !cancelled() && !inputs.prepare_only && github.event_name == 'push' &&
+          startsWith(github.ref, 'refs/tags/mobile-android-v') && needs.prepare.result == 'success' &&
+          (needs.prepare.outputs.candidate != '' || needs.build.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: xopc-native-android-production
           path: release-assets
+          github-token: ${{ needs.prepare.outputs.candidate != '' && github.token || '' }}
+          run-id: ${{ needs.prepare.outputs.candidate || github.run_id }}
       - uses: actions/download-artifact@v8
         with:
           name: xopc-native-android-beta
           path: beta-assets
+          github-token: ${{ needs.prepare.outputs.candidate != '' && github.token || '' }}
+          run-id: ${{ needs.prepare.outputs.candidate || github.run_id }}
       - name: Add Beta APK to release assets
         shell: bash
         run: |
           set -euo pipefail
+          (cd release-assets && sha256sum --strict --check SHA256SUMS)
+          (cd beta-assets && sha256sum --strict --check SHA256SUMS)
           cp beta-assets/xopc-android-beta.apk release-assets/
           (cd release-assets && sha256sum xopc-android.apk xopc-android.aab xopc-android-beta.apk android-update.json > SHA256SUMS)
       - name: Publish GitHub Release

@@ -4,6 +4,18 @@ import { pathToFileURL } from 'node:url';
 
 const workflowPath = '.github/workflows/release-candidate.yml';
 const marker = 'xopc-release-candidate:';
+const laneTitle = 'xopc Release Candidate lane: ';
+
+export function candidateArtifacts(sha) {
+  return {
+    npm: [`npm-package-${sha}`],
+    ios: [`xopc-native-ios-${sha}`],
+    harmony: [`xopc-harmony-signed-${sha}`],
+    electron: ['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64']
+      .map((target) => `xopc-electron-${target}`),
+    android: ['xopc-native-android-production', 'xopc-native-android-beta'],
+  };
+}
 
 export function candidateMarker(runId) {
   if (!/^[1-9][0-9]*$/.test(runId)) throw new Error('Expected a numeric release candidate run ID');
@@ -20,9 +32,11 @@ export function readCandidateMarker(message) {
   return runId;
 }
 
-export function verifyCandidateRun(run, { repository, sha, allowUnfinished = false }) {
+export function verifyCandidateRun(run, { repository, sha, lane, allowUnfinished = false }) {
   if (run.path !== workflowPath || run.event !== 'workflow_dispatch' || run.head_branch !== 'main' ||
-      (!allowUnfinished && run.conclusion !== 'success') || run.head_repository?.full_name !== repository || run.head_sha !== sha) {
+      (lane ? run.display_title !== laneTitle + lane : run.display_title?.startsWith(laneTitle)) ||
+      (!allowUnfinished && (run.status !== 'completed' || run.conclusion !== 'success')) ||
+      run.head_repository?.full_name !== repository || run.head_sha !== sha) {
     throw new Error(`Run ${run.id} must be a successful ${workflowPath} run on ${repository}/main at ${sha}`);
   }
 }

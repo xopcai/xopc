@@ -1,24 +1,85 @@
 name: xopc Release Candidate
+run-name: >-
+  ${{ inputs.lane != 'all' && format('xopc Release Candidate lane: {0}', inputs.lane) || 'xopc Release Candidate' }}
 
 on:
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Build one platform independently, or prepare the full batch
+        type: choice
+        default: all
+        options: [all, npm, ios, harmony, electron, android]
+      imports:
+        description: JSON mapping of platform names to successful single-platform run IDs at this commit
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-candidate-${{ github.sha }}
+  group: release-candidate-${{ github.sha }}-${{ inputs.lane }}
   cancel-in-progress: false
 
 jobs:
   source:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      npm: ${{ steps.plan.outputs.npm }}
+      ios: ${{ steps.plan.outputs.ios }}
+      harmony: ${{ steps.plan.outputs.harmony }}
+      electron: ${{ steps.plan.outputs.electron }}
+      android: ${{ steps.plan.outputs.android }}
+      has_imports: ${{ steps.plan.outputs.has_imports }}
+      artifacts: ${{ steps.plan.outputs.artifacts }}
     steps:
       - name: Require the release branch
         run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - name: Resolve candidate plan
+        id: plan
+        env:
+          CANDIDATE_LANE: ${{ inputs.lane }}
+          CANDIDATE_IMPORTS: ${{ inputs.imports }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/import-release-candidates.mjs
+
+  import:
+    name: Import ${{ matrix.name }}
+    needs: source
+    if: needs.source.outputs.has_imports == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.source.outputs.artifacts) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ matrix.artifact_id }}
+          merge-multiple: true
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: candidate/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
   npm:
     needs: source
+    if: needs.source.outputs.npm == 'true'
     uses: ./.github/workflows/npm-publish.yml
     with:
       prepare_only: true
@@ -29,7 +90,8 @@ jobs:
       packages: write
 
   ios:
-    needs: source
+    needs: [source, checks]
+    if: ${{ !cancelled() && needs.source.outputs.ios == 'true' && (inputs.lane == 'ios' || needs.checks.result == 'success') }}
     uses: ./.github/workflows/mobile-ios-testflight.yml
     with:
       prepare_only: true
@@ -39,7 +101,8 @@ jobs:
     secrets: inherit
 
   harmony:
-    needs: source
+    needs: [source, checks]
+    if: ${{ !cancelled() && needs.source.outputs.harmony == 'true' && (inputs.lane == 'harmony' || needs.checks.result == 'success') }}
     uses: ./.github/workflows/mobile-harmony-ci.yml
     with:
       prepare_only: true
@@ -49,7 +112,8 @@ jobs:
     secrets: inherit
 
   electron:
-    needs: source
+    needs: [source, checks]
+    if: ${{ !cancelled() && needs.source.outputs.electron == 'true' && (inputs.lane == 'electron' || needs.checks.result == 'success') }}
     uses: ./.github/workflows/electron-build.yml
     with:
       prepare_only: true
@@ -58,8 +122,20 @@ jobs:
       contents: write
     secrets: inherit
 
+  android:
+    needs: source
+    if: needs.source.outputs.android == 'true'
+    uses: ./.github/workflows/mobile-android-release.yml
+    with:
+      prepare_only: true
+    permissions:
+      contents: write
+      actions: read
+    secrets: inherit
+
   checks:
     needs: source
+    if: inputs.lane == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

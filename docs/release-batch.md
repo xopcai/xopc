@@ -6,7 +6,22 @@ The five release lanes use one reviewed source commit. npm and Electron share a 
 
 Commit the planned versions on `main`. Use `node scripts/bump-patch-version.mjs`, `pnpm run sync:browser-ext-version`, `node scripts/apps/mobile-native/bump-patch-version.mjs` and `pnpm run mobile:ios:generate` as applicable. Update HarmonyOS `versionName` and `versionCode` in `apps/mobile-harmony/AppScope/app.json5`. Commit the generated iOS project.
 
-Run **xopc Release Candidate** on `main`. This runs the full checks, builds the Electron installers, archives and verifies the signed IPA, and builds and verifies the signed HarmonyOS APP. The mobile candidates are stored encrypted and are bound to their source and version. The npm job tests a clean install of the packed tarball and uploads the tarball and its checksum to GitHub Actions. The candidate run creates no npm publication, GitHub Release, TestFlight upload, or AppTest submission. One macOS job runs the iOS simulator tests before signing and sealing the IPA. TestFlight publication uses the App Store Connect Build Uploads API from Linux.
+Run **xopc Release Candidate** on `main` with the default `lane=all`. It runs the common checks before starting native Apple and Huawei builds. It tests the npm tarball and prepares the Electron installers, signed Android packages, iOS IPA, and HarmonyOS APP. Electron builds the shared Gateway and web assets once on Linux. Electron installers still build and verify on their target runners. The iOS job reuses successful simulator tests from main-branch iOS CI when the checked commit is an ancestor and the build inputs match. It runs the tests itself when evidence is unavailable or inputs change. The IPA and HarmonyOS APP are stored encrypted and bound to the source and version.
+
+To allow independent retries before the other platforms finish, dispatch the platform lanes separately on the same `main` commit. The available lanes are `npm`, `electron`, `android`, `ios`, and `harmony`.
+
+```sh
+gh workflow run release-candidate.yml --ref main -f lane=ios
+gh workflow run release-candidate.yml --ref main -f lane=harmony
+gh workflow run release-candidate.yml --ref main -f lane=electron
+```
+
+Once those lanes pass, assemble the full candidate using their run IDs. The full candidate runs the common checks and builds any platforms omitted from `imports`. It rejects a lane run from another SHA, branch, workflow or platform. Use only the full candidate's run ID with the batch command.
+
+```sh
+gh workflow run release-candidate.yml --ref main \
+  -f 'imports={"ios":"12345","harmony":"12346","electron":"12347"}'
+```
 
 Wait for the successful candidate run. From a clean checkout at the candidate SHA, inspect the plan:
 
@@ -26,7 +41,7 @@ node scripts/release-batch.mjs --candidate RUN_ID --execute
 
 The command verifies the candidate run and required artifacts, then pushes three immutable tags in one atomic push to start npm/GHCR, Electron, Android and iOS. It immediately dispatches HarmonyOS internal testing on its protected environment at the same SHA.
 
-The npm workflow downloads the tested tarball from the candidate run, checks its SHA-256 and publishes it with GitHub OIDC Trusted Publishing. It checks the public version, distribution tag, and tarball bytes after publication. Both GHCR architectures build and smoke-test in parallel and receive their official tags only after npm verification. Electron publishes the candidate installers. Android builds and verifies its signed APK and AAB. iOS and HarmonyOS validate the candidate artifacts and submit them to the stores.
+The npm workflow downloads the tested tarball from the candidate run, checks its SHA-256 and publishes it with GitHub OIDC Trusted Publishing. It checks the public version, distribution tag, and tarball bytes after publication. Both GHCR architectures build and smoke-test in parallel and receive their official tags only after npm verification. Electron and Android publish the verified candidate assets. iOS and HarmonyOS validate the candidate artifacts and submit them to the stores. TestFlight publication uses the App Store Connect Build Uploads API from Linux.
 
 ## Read results and resume
 

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { candidateMarker, loadCandidateRun, readCandidateMarker } from './release-candidate.mjs';
+import { candidateArtifacts, candidateMarker, loadCandidateRun, readCandidateMarker } from './release-candidate.mjs';
 import { resolveNpmTag } from './npm-release-preflight.mjs';
 import { collectReleaseReport, listWorkflowRuns, printReleaseReport } from './release-batch-report.mjs';
 
@@ -90,7 +90,7 @@ if (!args.execute) {
     if (main !== sha) throw new Error('Prepare a candidate at the current origin/main before starting a new batch');
     const { artifacts } = JSON.parse(gh('api', `repos/${repo}/actions/runs/${candidate}/artifacts?per_page=100`));
     const names = new Set(artifacts.filter((artifact) => !artifact.expired).map((artifact) => artifact.name));
-    for (const name of [`npm-package-${sha}`, `xopc-native-ios-${sha}`, `xopc-harmony-signed-${sha}`, ...['macos-x64-arm64', 'windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64'].map((target) => `xopc-electron-${target}`)]) {
+    for (const name of Object.values(candidateArtifacts(sha)).flat()) {
       if (!names.has(name)) throw new Error(`Candidate artifact missing or expired: ${name}`);
     }
     const localRefs = git('for-each-ref', '--format=%(refname)', ...refs).split('\n');

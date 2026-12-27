@@ -19,6 +19,7 @@ on:
       - ".npmrc"
       - ".pnpmfile.cjs"
       - ".github/workflows/mobile-ios-ci.yml"
+      - ".github/actions/ios-simulator-tests/**"
   pull_request:
     branches: [main, master]
     paths:
@@ -36,6 +37,7 @@ on:
       - ".npmrc"
       - ".pnpmfile.cjs"
       - ".github/workflows/mobile-ios-ci.yml"
+      - ".github/actions/ios-simulator-tests/**"
 
 permissions:
   contents: read
@@ -69,6 +71,8 @@ jobs:
       cancel-in-progress: true
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
       - uses: actions/checkout@v6
       - name: Install native iOS tools
@@ -85,8 +89,9 @@ jobs:
           node-version: 26.12.1
           cache: pnpm
       - name: Install Rust toolchain for iOS
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.0
           targets: ${{ github.event_name == 'workflow_dispatch' && 'aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios' || 'aarch64-apple-ios-sim' }}
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -98,27 +103,5 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
-      - name: Run unit tests
-        working-directory: apps/mobile-ios
-        env:
-          # Match the simulator runtime installed on the macos-26 image.
-          DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-        run: |
-          # Wait for CoreSimulator to register devices before asking Xcode to run tests.
-          devices="$(xcrun simctl list devices available --json)"
-          simulator_id="$(jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-5"][]? | select(.name == "iPhone 17 Pro")][0].udid // empty' <<< "$devices")"
-          if [[ -z "$simulator_id" ]]; then
-            xcrun simctl list runtimes
-            xcrun simctl list devices available
-            echo "::error::No available iPhone 17 Pro simulator for iOS 26.5."
-            exit 1
-          fi
-          xcrun simctl bootstatus "$simulator_id" -b
-          xcodebuild \
-            -skipPackagePluginValidation \
-            -project XopcMobile.xcodeproj \
-            -scheme XopcMobile \
-            -destination "platform=iOS Simulator,id=$simulator_id" \
-            -only-testing:XopcMobileTests \
-            CODE_SIGNING_ALLOWED=NO \
-            test
+      - name: Run simulator tests for release reuse
+        uses: ./.github/actions/ios-simulator-tests

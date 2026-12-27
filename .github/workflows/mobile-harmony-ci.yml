@@ -9,6 +9,11 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      native_runner:
+        description: Select Linux or macOS for a toolchain verification run
+        type: choice
+        default: auto
+        options: [auto, linux, macos]
       sign_test_hap:
         description: Sign an encrypted debug HAP for registered test devices only
         type: boolean
@@ -91,11 +96,43 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       native: ${{ steps.native-scope.outputs.native }}
+      runner: ${{ steps.runner.outputs.label }}
+      sdk_sha: ${{ steps.runner.outputs.sdk_sha }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
+      - name: Select the verified Huawei toolchain
+        id: runner
+        if: github.event_name != 'pull_request' && inputs.batch_candidate == ''
+        env:
+          NATIVE_RUNNER: ${{ inputs.native_runner || 'auto' }}
+          DEFAULT_RUNNER: ${{ vars.HARMONY_NATIVE_RUNNER || 'macos' }}
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
+          LINUX_SDK_SHA: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 }}
+        run: |
+          if [[ "$NATIVE_RUNNER" != auto && "$RELEASE_CHANNEL" != verify ]]; then
+            echo '::error::A runner override requires release_channel=verify.'
+            exit 1
+          fi
+          if [[ "$NATIVE_RUNNER" == auto ]]; then
+            NATIVE_RUNNER="$DEFAULT_RUNNER"
+          fi
+          if [[ "$NATIVE_RUNNER" == linux ]]; then
+            if [[ ! "$LINUX_SDK_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+              echo '::error::Set HARMONY_LINUX_TOOLS_SHA256 to the official Linux x64 archive digest.'
+              exit 1
+            fi
+            echo "label=ubuntu-latest" >> "$GITHUB_OUTPUT"
+            echo "sdk_sha=$(printf '%s' "$LINUX_SDK_SHA" | tr 'A-F' 'a-f')" >> "$GITHUB_OUTPUT"
+          elif [[ "$NATIVE_RUNNER" == macos ]]; then
+            echo "label=macos-15" >> "$GITHUB_OUTPUT"
+            echo "sdk_sha=d53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad" >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::HARMONY_NATIVE_RUNNER must be linux or macos.'
+            exit 1
+          fi
       - name: Compare HarmonyOS build inputs
         id: native-scope
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.prepare_only
@@ -175,19 +212,25 @@ jobs:
     concurrency:
       group: mobile-harmony-native-${{ github.event_name == 'push' && 'main' || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' && !inputs.prepare_only }}
-    runs-on: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 != '' && 'ubuntu-latest' || 'macos-15' }}
+    runs-on: ${{ needs.host-checks.outputs.runner }}
     environment: harmony-testing
     timeout-minutes: 45
     env:
-      HARMONY_TOOLS_SHA256: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 || 'd53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad' }}
+      HARMONY_TOOLS_SHA256: ${{ needs.host-checks.outputs.sdk_sha }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.host-checks.outputs.sha }}
+      - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
         with:
           node-version: 26.12.1
-      - uses: pnpm/action-setup@v5
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
       - run: pnpm install --frozen-lockfile
       - name: Select the encrypted Huawei cache
         id: sdk-cache
@@ -258,6 +301,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-ohos
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/xopc-link
+          key: harmony-sdk-${{ env.HARMONY_TOOLS_SHA256 }}
       - name: Build HarmonyOS native Rust library
         shell: bash
         run: |
@@ -266,7 +313,7 @@ jobs:
       - name: Build and lint native preview
         run: node apps/mobile-harmony/scripts/build-ci.mjs
       - uses: actions/setup-java@v5
-        if: inputs.prepare_only || (github.event_name == 'workflow_dispatch' && (inputs.sign_test_hap || inputs.release_channel != 'none'))
+        if: runner.os == 'macOS' && (inputs.prepare_only || (github.event_name == 'workflow_dispatch' && (inputs.sign_test_hap || inputs.release_channel != 'none')))
         with:
           distribution: temurin
           java-version: '17'

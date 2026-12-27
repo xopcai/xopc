@@ -43,9 +43,22 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       build_number: ${{ steps.release.outputs.build_number }}
       candidate: ${{ steps.candidate.outputs.run_id }}
+      test_evidence: ${{ steps.tests.outputs.run_id }}
       source_sha: ${{ steps.candidate.outputs.source_sha || github.sha }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ inputs.prepare_only && 64 || 1 }}
+      - uses: actions/setup-node@v6
+        if: inputs.prepare_only
+        with:
+          node-version: 26.12.1
+      - name: Look up matching iOS simulator test evidence
+        id: tests
+        if: inputs.prepare_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/apps/mobile-native/find-ios-test-evidence.mjs
       - name: Resolve release version
         id: release
         env:
@@ -105,6 +118,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
       IOS_VERSION: ${{ needs.prepare.outputs.version }}
       IOS_BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -124,8 +138,9 @@ jobs:
           node-version: 26.12.1
           cache: pnpm
       - name: Install Rust toolchain for iOS
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.0
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -135,30 +150,14 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
-      - name: Run unit tests
-        working-directory: apps/mobile-ios
+      - name: Run simulator tests
+        if: needs.prepare.outputs.test_evidence == ''
+        uses: ./.github/actions/ios-simulator-tests
+      - name: Record simulator test evidence
+        if: needs.prepare.outputs.test_evidence != ''
         env:
-          # Match the simulator runtime installed on the macos-26 image.
-          DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-        run: |
-          # Wait for CoreSimulator to register devices before asking Xcode to run tests.
-          devices="$(xcrun simctl list devices available --json)"
-          simulator_id="$(jq -r '[.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-5"][]? | select(.name == "iPhone 17 Pro")][0].udid // empty' <<< "$devices")"
-          if [[ -z "$simulator_id" ]]; then
-            xcrun simctl list runtimes
-            xcrun simctl list devices available
-            echo "::error::No available iPhone 17 Pro simulator for iOS 26.5."
-            exit 1
-          fi
-          xcrun simctl bootstatus "$simulator_id" -b
-          xcodebuild \
-            -skipPackagePluginValidation \
-            -project XopcMobile.xcodeproj \
-            -scheme XopcMobile \
-            -destination "platform=iOS Simulator,id=$simulator_id" \
-            -only-testing:XopcMobileTests \
-            CODE_SIGNING_ALLOWED=NO \
-            test
+          TEST_RUN: ${{ needs.prepare.outputs.test_evidence }}
+        run: echo "Simulator tests verified in [iOS CI](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/$TEST_RUN)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install existing iOS distribution signing assets
         id: signing
@@ -227,6 +226,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$archive_path" \
+            -showBuildTimingSummary \
             "MARKETING_VERSION=$IOS_VERSION" \
             "CURRENT_PROJECT_VERSION=$IOS_BUILD_NUMBER" \
             "XOPC_IOS_DEVELOPMENT_TEAM=$APPLE_TEAM_ID" \
