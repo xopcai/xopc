@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.AlertDialog
@@ -136,6 +137,7 @@ import ai.xopc.mobile.gateway.TurnMemoryReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -705,6 +707,24 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     }
     observedSendSequence = connection.chatSendSequence
   }
+  val latestDisplayMessages by rememberUpdatedState(displayMessages)
+  val latestLeadingRows by rememberUpdatedState(leadingRows)
+  val latestOnLoadOlderHistory by rememberUpdatedState(onLoadOlderHistory)
+  fun captureOlderAnchor(): Pair<String, Int>? {
+    val messages = latestDisplayMessages
+    val visible = messageListState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+      messages.any { it.renderId == item.key }
+    }
+    return (visible?.key as? String)?.let { it to visible.offset }
+  }
+  fun triggerLoadOlderHistory() {
+    val latest = latestConnection
+    if (latest.historyBefore == null || latest.historyLoading || latest.historyLoadingOlder) return
+    olderAnchor = captureOlderAnchor()
+    followBottom = false
+    userScrolledTowardLatest = false
+    latestOnLoadOlderHistory()
+  }
   val messageScrollDirection = remember(readingPosition, scrollKeyboardDismissGuard) {
     object : NestedScrollConnection {
       override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -715,10 +735,14 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val atTopOfShortList = available.y > 0f && !messageListState.canScrollBackward
           val atBottomEdge = available.y < 0f && !messageListState.canScrollForward
           if ((atTopOfShortList || atBottomEdge) && latestIsVisible(latestLabelGapPxState)) {
+            if (atTopOfShortList && latestConnection.historyBefore != null && !latestConnection.historyLoading &&
+              !latestConnection.historyLoadingOlder && !latestConnection.historyOlderError) {
+              triggerLoadOlderHistory()
+            }
             return Offset.Zero
           }
           jumpJob?.cancel()
-          olderAnchor = null
+          if (!latestConnection.historyLoadingOlder) olderAnchor = null
           followBottom = false
           positionedAtLatest = true
           waitingForUserScrollEnd = true
@@ -769,6 +793,32 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   LaunchedEffect(imeOccupying, composerFocused) {
     if (!imeOccupying && !composerFocused) {
       scrollKeyboardDismissGuard.resetGesture()
+    }
+  }
+  LaunchedEffect(readingPosition) {
+    snapshotFlow {
+      val latest = latestConnection
+      val firstVisible = messageListState.firstVisibleItemIndex
+      val scrolling = messageListState.isScrollInProgress || messageDraggedState.value
+      val nearTop = firstVisible <= latestLeadingRows + 4
+      val olderItemVisible = messageListState.layoutInfo.visibleItemsInfo.any { it.key == "assistant-older" }
+      val userScrollingUp = !followBottom && !userScrolledTowardLatest && scrolling && nearTop
+      val reachedOlderSentinel = olderItemVisible && (!followBottom || !latestIsVisible(1))
+      positionedAtLatest && (userScrollingUp || reachedOlderSentinel) &&
+        latest.historyBefore != null && !latest.historyLoading &&
+        !latest.historyLoadingOlder && !latest.historyOlderError
+    }.distinctUntilChanged().collect { shouldLoad ->
+      if (shouldLoad) triggerLoadOlderHistory()
+    }
+  }
+  LaunchedEffect(connection.historyLoadingOlder) {
+    if (!connection.historyLoadingOlder) return@LaunchedEffect
+    val preLoadIds = latestDisplayMessages.mapTo(mutableSetOf()) { it.renderId }
+    snapshotFlow {
+      messageListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key in preLoadIds }
+        ?.let { (it.key as String) to it.offset }
+    }.collect { anchor ->
+      if (anchor != null) olderAnchor = anchor
     }
   }
   LaunchedEffect(connection.historyLoadingOlder, displayMessages.firstOrNull()?.renderId) {
@@ -1232,19 +1282,16 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           }
         }
         if (connection.historyBefore != null) item(key = "assistant-older") {
-          Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (connection.historyLoadingOlder) BrandLoadingIndicator(extent = 20.dp)
-            else TextButton(onClick = {
-              val visible = messageListState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                displayMessages.any { it.renderId == item.key }
+          Box(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).testTag("assistant-load-older"),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (connection.historyOlderError) {
+              TextButton(onClick = { triggerLoadOlderHistory() }) {
+                Text(stringResource(R.string.assistant_older_retry))
               }
-              olderAnchor = (visible?.key as? String)?.let { it to visible.offset }
-              followBottom = false
-              userScrolledTowardLatest = false
-              onLoadOlderHistory()
-            }, modifier = Modifier.testTag("assistant-load-older")) {
-              Text(stringResource(if (connection.historyOlderError) R.string.assistant_older_retry
-                else R.string.assistant_older_messages))
+            } else {
+              BrandLoadingIndicator(extent = 20.dp)
             }
           }
         }
@@ -2514,16 +2561,22 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
     )
   }
   val detailMessage = connection.messages.firstOrNull { it.id == messageDetailId }
-  if (detailMessage != null) XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { messageDetailId = null }) {
-    Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)
-      .padding(start = 12.dp, end = 12.dp, bottom = 16.dp).testTag("message-detail-panel")) {
+  if (detailMessage != null) XopcBottomSheet(XopcSheetPreset.Immersive, onDismissRequest = { messageDetailId = null }) {
+    val detailTimestamp = detailMessage.timestampMs?.let { ts ->
+      ChatTimeFormatter.formatSeparator(ts, nowMs = timestampNowMs, locale = locale, is24Hour = is24HourFormat)
+    }.orEmpty()
+    Column(modifier = Modifier.fillMaxSize().testTag("message-detail-panel")) {
       XopcSheetHeader(
         title = stringResource(R.string.assistant_message_detail),
+        subtitle = detailTimestamp,
+        subtitleTag = "message-detail-timestamp",
         onClose = { messageDetailId = null },
         closeTag = "message-detail-close",
         trailing = {
           if (detailMessage.text.isNotBlank()) {
-            IconButton(
+            XopcSheetHeaderIconButton(
+              iconRes = R.drawable.message_select_text,
+              contentDescription = stringResource(R.string.assistant_select_text),
               onClick = {
                 val snapshot = detailMessage.text
                 val id = detailMessage.id
@@ -2532,31 +2585,20 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 textSelectionRequest = ChatTextSelectionRequest(snapshot, id, allowSideChat)
               },
               modifier = Modifier.testTag("message-detail-select-text"),
-            ) {
-              Icon(
-                painterResource(R.drawable.message_select_text),
-                contentDescription = stringResource(R.string.assistant_select_text),
-                modifier = Modifier.size(20.dp),
-              )
-            }
+            )
           }
         },
       )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
       Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(messageDetailScroll)
+        .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 16.dp)
         .testTag("message-detail-scroll")) {
-        detailMessage.timestampMs?.let { ts ->
-          Text(
-            text = ChatTimeFormatter.formatSeparator(ts, nowMs = timestampNowMs, locale = locale, is24Hour = is24HourFormat),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-            color = LocalChatColors.current.tertiary,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("message-detail-timestamp"),
-          )
-        }
         ChatMessageCard(detailMessage, onMore = {}, onOpenTarget = onOpenMessageTarget,
           onOpenPreview = { media, gallery -> connection.selectedConversationId?.let {
             previewRequest = MessagePreviewRequest(it, media, gallery)
           } }, onOpenLink = openLink, onCopy = onCopyMessageText, actionsEnabled = false, textSelectable = true,
           previewEligible = false,
+          detailMode = true,
           loadMedia = { media -> onLoadMessageMedia(requireNotNull(connection.selectedConversationId), media) },
           loadPlaybackUrl = messageMediaStreaming?.let { access ->
             { media -> access.playbackUrl(requireNotNull(connection.selectedConversationId), media) }

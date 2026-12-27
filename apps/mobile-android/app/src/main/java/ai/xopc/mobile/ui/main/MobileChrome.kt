@@ -451,13 +451,46 @@ internal fun XopcPullToRefreshBox(
   )
 }
 
-/** Unified sheet header: left title (+ optional subtitle), right circular close button. */
+/** Compact circular icon button for bottom-sheet headers (36dp visual circle inside a 44dp tap target). */
+@Composable
+internal fun XopcSheetHeaderIconButton(
+  @DrawableRes iconRes: Int,
+  contentDescription: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+  tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+  IconButton(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = modifier.size(XopcDesignTokens.ButtonHeightMd),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(XopcDesignTokens.ButtonHeightSm)
+        .clip(CircleShape)
+        .background(MaterialTheme.colorScheme.surfaceContainer),
+      contentAlignment = Alignment.Center,
+    ) {
+      ActionIcon(
+        iconRes,
+        color = tint,
+        size = XopcDesignTokens.IconRow,
+        contentDescription = contentDescription,
+      )
+    }
+  }
+}
+
+/** Unified sheet header: left title (+ optional subtitle), right compact circular action buttons. */
 @Composable
 internal fun XopcSheetHeader(
   title: String,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
   subtitle: String = "",
+  subtitleTag: String? = null,
   closeTag: String = "sheet-close",
   closeEnabled: Boolean = true,
   trailing: @Composable RowScope.() -> Unit = {},
@@ -465,7 +498,7 @@ internal fun XopcSheetHeader(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 12.dp),
+      .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.GroupGap),
   ) {
@@ -481,24 +514,25 @@ internal fun XopcSheetHeader(
       if (subtitle.isNotBlank()) {
         Text(
           text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
+          style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          modifier = if (subtitleTag != null) Modifier.testTag(subtitleTag) else Modifier,
         )
       }
     }
-    trailing()
-    IconButton(
-      onClick = onClose,
-      enabled = closeEnabled,
-      modifier = Modifier.size(XopcDesignTokens.ButtonHeightMd).testTag(closeTag),
-      colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      ActionIcon(
-        R.drawable.action_close,
-        size = XopcDesignTokens.IconRow,
+      trailing()
+      XopcSheetHeaderIconButton(
+        iconRes = R.drawable.action_close,
         contentDescription = stringResource(R.string.assistant_close),
+        onClick = onClose,
+        enabled = closeEnabled,
+        modifier = Modifier.testTag(closeTag),
       )
     }
   }

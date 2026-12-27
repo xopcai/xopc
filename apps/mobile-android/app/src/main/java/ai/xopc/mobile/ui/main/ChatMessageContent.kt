@@ -160,7 +160,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   onJumpToMessage: ((String) -> Unit)? = null,
   highlighted: Boolean = false,
   highlightRevision: Int = 0,
-  fallbackReplyAuthor: String? = null) {
+  fallbackReplyAuthor: String? = null,
+  detailMode: Boolean = false) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
   val chat = LocalChatColors.current
@@ -208,7 +209,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   val showPreview = !selectingText && previewEligible && needsPreview
   val voiceOnly = isUser && message.replyTo == null && message.text.isBlank() && message.references.isEmpty() &&
     message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio"
-  val horizontalPadding = if (voiceOnly) 4.dp else 14.dp
+  val horizontalPadding = if (detailMode) 0.dp else if (voiceOnly) 4.dp else 14.dp
   val pacedAssistant = if (isUser) {
     PacedAssistantText(message.text, streaming = false)
   } else {
@@ -298,17 +299,19 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         peakStreamingWidth = 0.dp
       }
     }
-    val bubbleWidth = if (activeStreaming) maxOf(rawBubbleWidth, peakStreamingWidth).coerceAtMost(maxBubbleWidth) else rawBubbleWidth
+    val bubbleWidth = if (detailMode) maxWidth else if (activeStreaming) maxOf(rawBubbleWidth, peakStreamingWidth).coerceAtMost(maxBubbleWidth) else rawBubbleWidth
     Column(modifier = Modifier.fillMaxWidth()
-      .padding(top = if (isUser && message.agentReaction != null) 14.dp else 0.dp),
+      .padding(top = if (!detailMode && isUser && message.agentReaction != null) 14.dp else 0.dp),
       horizontalAlignment =
-      if (isUser) Alignment.End else Alignment.Start,
+      if (detailMode || !isUser) Alignment.Start else Alignment.End,
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
     var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
     var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
-    val widthModifier = if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth) else Modifier.width(bubbleWidth)
-    val containerBackground = if (userImageOnly) {
-      if (highlightAlpha.value > 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f * highlightAlpha.value)
+    val widthModifier = if (detailMode) Modifier.fillMaxWidth()
+      else if (userSingleStandalonePhoto) Modifier.widthIn(max = bubbleWidth)
+      else Modifier.width(bubbleWidth)
+    val containerBackground = if (detailMode || userImageOnly) {
+      if (!detailMode && highlightAlpha.value > 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f * highlightAlpha.value)
       else Color.Transparent
     } else bubbleColor
     val longPressAction = if (actionsEnabled && !selectingText) onMore else null
@@ -317,8 +320,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         awaitEachGesture { pressPosition = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
       }) {
     Column(modifier = widthModifier
-      .clip(themedCorners(if (isUser) 18 else 20))
-      .background(containerBackground)
+      .then(if (detailMode) Modifier else Modifier.clip(themedCorners(if (isUser) 18 else 20)).background(containerBackground))
       .then(if (actionsEnabled && !selectingText) Modifier.combinedClickable(
         onClick = { if (showPreview) onViewMore() },
         onLongClick = onMore,
@@ -326,7 +328,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         onLongClickLabel = stringResource(R.string.assistant_message_more))
         .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
         else Modifier)
-      .then(if (hasUserImages) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
+      .then(if (hasUserImages || detailMode) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
         top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
         bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp))
       .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
