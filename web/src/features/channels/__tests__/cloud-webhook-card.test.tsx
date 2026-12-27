@@ -179,4 +179,76 @@ describe('CloudChannelWebhookCard', () => {
 
     expect(container.textContent).toContain('一键生成云端唤醒 Webhook');
   });
+
+  it('supports named Telegram accounts, preserves sibling accounts, and keeps created route for sync retry if PATCH fails', async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ok: true, routes: [] }, { status: 200 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            ok: true,
+            route: {
+              hookId: 'whk_tg_personal',
+              channel: 'telegram',
+              targetPath: '/webhooks/telegram/personal',
+              label: 'telegram Cloud Wake',
+              publicUrl: 'https://app.xopc.ai/webhooks/t/whk_tg_personal',
+              triggerCount: 0,
+              lastTriggeredAt: null,
+            },
+          },
+          { status: 201 },
+        ),
+      );
+    apiFetchMock.mockResolvedValueOnce(
+      Response.json({ error: { message: 'Cell temporarily waking' } }, { status: 503 }),
+    );
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <CloudChannelWebhookCard
+          channelId="telegram"
+          config={{
+            accounts: {
+              personal: { botToken: '111:PERSONAL' },
+              work: { botToken: '222:WORK' },
+            },
+          }}
+          language="zh"
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    const enableBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('一键开启云端 Webhook 唤醒'),
+    );
+    await act(async () => {
+      enableBtn!.click();
+    });
+    await flushMicrotasks();
+
+    // Requested named targetPath /webhooks/telegram/personal
+    const createCall = fetchMock.mock.calls[1] as [string, { body: string }];
+    expect(JSON.parse(createCall[1].body)).toMatchObject({
+      channel: 'telegram',
+      targetPath: '/webhooks/telegram/personal',
+    });
+
+    // Preserved sibling work account in PATCH payload
+    const [, patchInit] = apiFetchMock.mock.calls[0] as [string, { body: string }];
+    const patchBody = JSON.parse(patchInit.body) as {
+      channels: { telegram: { accounts: Record<string, Record<string, unknown>> } };
+    };
+    expect(patchBody.channels.telegram.accounts.work).toEqual({ botToken: '222:WORK' });
+    expect(patchBody.channels.telegram.accounts.personal.webhookUrl).toBe(
+      'https://app.xopc.ai/webhooks/t/whk_tg_personal',
+    );
+
+    // Kept route visible and rendered Sync retry button + error message
+    expect(container.textContent).toContain('https://app.xopc.ai/webhooks/t/whk_tg_personal');
+    expect(container.textContent).toContain('同步写入 Telegram 配置');
+    expect(container.textContent).toContain('Cell temporarily waking');
+  });
 });
