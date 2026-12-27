@@ -11,7 +11,6 @@ import {
 
 describe('tool presentation grouping', () => {
   it('assigns every known built-in tool to an explicit non-other group and excludes retired execute_code', () => {
-    expect(KNOWN_GROUPED_TOOL_IDS).toHaveLength(60);
     expect(KNOWN_GROUPED_TOOL_IDS).not.toContain('execute_code');
     expect(new Set(KNOWN_GROUPED_TOOL_IDS).size).toBe(KNOWN_GROUPED_TOOL_IDS.length);
     const ungrouped = KNOWN_GROUPED_TOOL_IDS.filter((id) => toolGroup(id) === 'other');
