@@ -6,7 +6,10 @@ import {
 } from '@/features/chat/composer/composer-editor-scroll';
 import {
   applyWireToEditor,
+  createComposerSentinelBr,
   getWireCaretOffset,
+  isComposerBlockLike,
+  isComposerSentinelBr,
   setComposerExternalTokens,
   updateComposerContextRefLabels,
   updateComposerSkillLabels,
@@ -25,8 +28,42 @@ import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
 
 const TEXTAREA_MAX_HEIGHT_PX = 128;
 
-export function syncComposerPlaceholderClass(el: HTMLElement, wire: string): void {
-  el.classList.toggle('composer-input-empty', wire.length === 0);
+export function syncComposerPlaceholderClass(
+  el: HTMLElement,
+  wire: string,
+  options?: { composing?: boolean },
+): void {
+  const empty = wire.length === 0;
+  el.classList.toggle('composer-input-empty', empty);
+  if (options?.composing) return;
+
+  if (empty) {
+    // Keep a sentinel <br> inside empty contentEditable hosts so browsers compute the caret
+    // from the real line-height box instead of a top-aligned empty-block fallback.
+    const hasOnlySentinel = el.childNodes.length === 1 && isComposerSentinelBr(el.firstChild);
+    if (!hasOnlySentinel) {
+      const sel = window.getSelection();
+      const shouldRestoreCaret =
+        document.activeElement === el ||
+        Boolean(sel && sel.rangeCount > 0 && el.contains(sel.anchorNode));
+      el.replaceChildren(createComposerSentinelBr());
+      if (shouldRestoreCaret && sel) {
+        const range = document.createRange();
+        range.setStart(el, 0);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+  } else {
+    for (const br of el.querySelectorAll('br[data-composer-sentinel]')) {
+      if (isComposerBlockLike(br.nextSibling)) {
+        br.removeAttribute('data-composer-sentinel');
+      } else {
+        br.remove();
+      }
+    }
+  }
 }
 
 export interface UseComposerEditorOptions {
@@ -190,6 +227,7 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     if (el) {
       const caret = document.activeElement === el ? getWireCaretOffset(el) : undefined;
       applyWireToEditor(el, valueRef.current, caret, capabilities, currentExternalTokens());
+      syncComposerPlaceholderClass(el, valueRef.current);
     }
   }, [capabilities, currentExternalTokens]);
 
@@ -206,6 +244,7 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     const hasRenderedExternalPill = Boolean(el.querySelector('[data-external-skill], [data-slash-command]'));
     if (!wire.includes('/') && !hasRenderedExternalPill) return;
     applyWireToEditor(el, wire, caret, capabilities, externalTokens);
+    syncComposerPlaceholderClass(el, wire);
   }, [externalTokens, capabilities, isComposing]);
 
   const focusForExternalPaste = useCallback(() => {
@@ -228,6 +267,7 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     }
 
     applyWireToEditor(el, valueRef.current, cursorRef.current, capabilities, currentExternalTokens());
+    syncComposerPlaceholderClass(el, valueRef.current);
   }, [capabilities, currentExternalTokens]);
 
   const resetEditor = useCallback(

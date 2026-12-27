@@ -40,6 +40,41 @@ export function setComposerExternalTokens(
 
 const ZWSP = '\u200b';
 const CARET_PROBE = '\u2060';
+const COMPOSER_SENTINEL_BR_ATTR = 'data-composer-sentinel';
+
+export function isComposerSentinelBr(node: Node | null | undefined): node is HTMLBRElement {
+  return (
+    node != null &&
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as HTMLElement).tagName === 'BR' &&
+    (node as HTMLElement).hasAttribute(COMPOSER_SENTINEL_BR_ATTR)
+  );
+}
+
+export function createComposerSentinelBr(): HTMLBRElement {
+  const br = document.createElement('br');
+  br.setAttribute(COMPOSER_SENTINEL_BR_ATTR, 'true');
+  return br;
+}
+
+/**
+ * Strips a lone browser-inserted `<br>` (and empty text nodes) left behind after
+ * deleting the last character or cancelling IME composition, returning true if cleared.
+ */
+export function stripLoneBrowserEmptyBr(root: HTMLElement): boolean {
+  if (
+    root.children.length === 1 &&
+    root.firstElementChild?.tagName === 'BR' &&
+    !isComposerSentinelBr(root.firstElementChild) &&
+    Array.from(root.childNodes).every(
+      (node) => node === root.firstElementChild || (node.nodeType === Node.TEXT_NODE && !node.textContent),
+    )
+  ) {
+    root.replaceChildren();
+    return true;
+  }
+  return false;
+}
 
 const SKILL_HEAD_RE = new RegExp(`^\\/skill:(${SKILL_ID_IN_WIRE})`);
 
@@ -116,8 +151,8 @@ function joinComposerWireParts(parts: SerializedWirePart[]): string {
   return out;
 }
 
-function isBlockLike(node: Node): boolean {
-  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+export function isComposerBlockLike(node: Node | null | undefined): boolean {
+  if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
   const tag = (node as HTMLElement).tagName;
   return tag === 'DIV' || tag === 'P' || tag === 'PRE' || tag === 'BLOCKQUOTE';
 }
@@ -140,7 +175,9 @@ function serializeWalk(node: Node, out: SerializedWirePart[]): void {
       const k = el.dataset.slashCommand ?? '';
       if (k) out.push({ text: `/${k}`, isPill: true });
     } else if (el.tagName === 'BR') {
-      out.push({ text: '\n', isPill: false });
+      if (!isComposerSentinelBr(el)) {
+        out.push({ text: '\n', isPill: false });
+      }
     } else {
       serializeElementChildren(el, out);
     }
@@ -148,7 +185,7 @@ function serializeWalk(node: Node, out: SerializedWirePart[]): void {
 }
 
 function serializeElementChildren(parent: HTMLElement, out: SerializedWirePart[]): void {
-  const children = Array.from(parent.childNodes);
+  const children = Array.from(parent.childNodes).filter((node) => !isComposerSentinelBr(node));
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const next = children[i + 1];
@@ -156,7 +193,7 @@ function serializeElementChildren(parent: HTMLElement, out: SerializedWirePart[]
     if (next == null) continue;
     // Block siblings and inline→block transitions represent visual line breaks in
     // contenteditable (browsers often nest <div> lines instead of inserting <br>).
-    if (isBlockLike(child) || isBlockLike(next)) {
+    if (isComposerBlockLike(child) || isComposerBlockLike(next)) {
       out.push({ text: '\n', isPill: false });
     }
   }
@@ -193,7 +230,11 @@ function placeCaretAtStartOfComposer(root: HTMLElement): void {
 
 export function normalizeOrphanComposerDom(root: HTMLElement): string {
   const wire = serializeEditorToWire(root);
-  if (wire.length > 0 || root.childNodes.length === 0) {
+  if (
+    wire.length > 0 ||
+    root.childNodes.length === 0 ||
+    (root.childNodes.length === 1 && isComposerSentinelBr(root.firstChild))
+  ) {
     return wire;
   }
   applyWireToEditor(root, '');
@@ -554,6 +595,13 @@ export function applyWireToEditor(
     editorExternalTokens.set(root, normalizeExternalWireTokens(externalTokens));
   }
   root.replaceChildren();
+
+  if (wire.length === 0) {
+    if (caretWireOffset !== undefined) {
+      placeCaretAtStartOfComposer(root);
+    }
+    return;
+  }
 
   let w = wire;
   if (caretWireOffset !== undefined) {

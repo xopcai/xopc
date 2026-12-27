@@ -1,5 +1,5 @@
 import { recordStartupPhase } from '@/lib/performance/diagnostics';
-import { memo, useEffect, useRef, type MutableRefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 
 import {
   insertComposerText,
@@ -10,6 +10,7 @@ import {
   handleComposerBackspace,
   normalizeOrphanComposerDom,
   serializeEditorToWire,
+  stripLoneBrowserEmptyBr,
 } from '@/features/chat/composer/composer-editor-wire';
 import {
   dispatchPickerKey,
@@ -79,6 +80,13 @@ export const ChatComposerInput = memo(function ChatComposerInput({
   chatMessages: { clipboardFileTypeUnsupported: string };
 }) {
   const isComposingRef = useRef(false);
+  useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el || isComposingRef.current) return;
+    if (serializeEditorToWire(el).length === 0) {
+      syncComposerPlaceholderClass(el, '');
+    }
+  }, [editorRef]);
   useEffect(() => {
     if (disabled || hidden || !editorRef.current) return;
     const frame = requestAnimationFrame(() => recordStartupPhase('composer_ready_frame'));
@@ -119,12 +127,10 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         // Deleting the last character leaves a browser caret BR, not a draft newline.
         const inputType = e.nativeEvent.inputType;
         if (!isComposingRef.current && inputType?.startsWith('delete') && wire === '\n'
-          && el.children.length === 1 && el.firstElementChild?.tagName === 'BR'
-          && Array.from(el.childNodes).every(node => node === el.firstElementChild || (node.nodeType === Node.TEXT_NODE && !node.textContent))) {
-          el.replaceChildren();
+          && stripLoneBrowserEmptyBr(el)) {
           wire = '';
         }
-        syncComposerPlaceholderClass(el, wire);
+        syncComposerPlaceholderClass(el, wire, { composing: isComposingRef.current });
         onWireInput(wire, getWireCaretOffset(el));
         adjustHeight();
       }}
@@ -138,7 +144,10 @@ export const ChatComposerInput = memo(function ChatComposerInput({
         queueMicrotask(() => {
           const el = editorRef.current;
           if (!el || isComposingRef.current) return;
-          const wire = normalizeOrphanComposerDom(el);
+          let wire = normalizeOrphanComposerDom(el);
+          if (wire === '\n' && stripLoneBrowserEmptyBr(el)) {
+            wire = '';
+          }
           syncComposerPlaceholderClass(el, wire);
           onWireInput(wire, getWireCaretOffset(el));
           adjustHeight();

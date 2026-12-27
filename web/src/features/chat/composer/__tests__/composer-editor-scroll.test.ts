@@ -3,9 +3,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  insertComposerText,
   isComposerCaretAtEnd,
   scrollComposerCaretIntoView,
 } from '@/features/chat/composer/composer-editor-scroll';
+import { createComposerSentinelBr } from '@/features/chat/composer/composer-editor-wire';
 
 function setCaret(node: Node, offset: number): void {
   const selection = window.getSelection()!;
@@ -145,5 +147,21 @@ describe('composer-editor-scroll', () => {
 
     // visibleTop = 100 + 8 = 108; caretTop = 60; delta = 48 -> 200 - 48 = 152
     expect(root.scrollTop).toBe(152);
+  });
+
+  it('clears a lone sentinel BR before inserting text or newline on an empty editor', () => {
+    const root = document.createElement('div');
+    root.contentEditable = 'true';
+    root.append(createComposerSentinelBr());
+    document.body.append(root);
+    setCaret(root, 0);
+
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+
+    insertComposerText(root, '\n');
+
+    expect(root.querySelector('br[data-composer-sentinel]')).toBeNull();
+    expect(execCommand).toHaveBeenCalledWith('insertText', false, '\n');
   });
 });

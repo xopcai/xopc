@@ -365,10 +365,16 @@ html[data-nav-more-open="true"] iframe {
     word-break: break-word;
   }
 
-  .composer-input-empty:before {
+  .composer-input-empty::before {
     content: attr(data-placeholder);
+    position: absolute;
+    inset: 0;
+    padding: inherit;
     color: var(--color-fg-disabled);
     pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    clip-path: content-box;
   }
 }
 

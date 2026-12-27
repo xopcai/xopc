@@ -4,6 +4,7 @@ import { contextRefWireToken } from '@xopcai/gateway-contract';
 import type { CommandEntry } from '@/features/chat/palette/command-palette.types';
 import {
   applyWireToEditor,
+  createComposerSentinelBr,
   getWireCaretOffset,
   handleComposerBackspace,
   updateComposerSkillLabels,
@@ -13,7 +14,9 @@ import {
   removeSkillTokenAtOrBeforeCaret,
   removeTrailingSkillTokenBeforeCaret,
   serializeEditorToWire,
+  stripLoneBrowserEmptyBr,
 } from '@/features/chat/composer/composer-editor-wire';
+import { syncComposerPlaceholderClass } from '@/features/chat/composer/use-composer-editor';
 import { PERSONAL_COMPOSER_CAPABILITIES } from '@/features/chat/composer/composer-capabilities';
 import { externalWireTokensFromCommands } from '@/features/chat/palette/external-wire-tokens';
 import { refreshSlashCommandWireIndex } from '@/features/chat/palette/slash-command-wire';
@@ -160,6 +163,59 @@ describe('normalizeOrphanComposerDom', () => {
     root.appendChild(document.createElement('br'));
     expect(normalizeOrphanComposerDom(root)).toBe('\n');
     expect(serializeEditorToWire(root)).toBe('\n');
+  });
+
+  it('ignores sentinel BR during serialization and Shift+Enter block transitions', () => {
+    const root = document.createElement('div');
+    root.appendChild(createComposerSentinelBr());
+    expect(serializeEditorToWire(root)).toBe('');
+
+    const block = document.createElement('div');
+    block.appendChild(document.createElement('br'));
+    root.appendChild(block);
+    expect(serializeEditorToWire(root)).toBe('\n');
+  });
+
+  it('syncs sentinel BR for empty state, skips mutation while composing, and removes it on text', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    try {
+      syncComposerPlaceholderClass(root, '');
+      expect(root.classList.contains('composer-input-empty')).toBe(true);
+      expect(root.childNodes).toHaveLength(1);
+      expect(root.firstElementChild?.getAttribute('data-composer-sentinel')).toBe('true');
+
+      root.replaceChildren(document.createTextNode(''));
+      syncComposerPlaceholderClass(root, '', { composing: true });
+      expect(root.classList.contains('composer-input-empty')).toBe(true);
+      expect(root.querySelector('br[data-composer-sentinel]')).toBeNull();
+
+      root.replaceChildren(createComposerSentinelBr(), document.createTextNode('hello'));
+      syncComposerPlaceholderClass(root, 'hello');
+      expect(root.classList.contains('composer-input-empty')).toBe(false);
+      expect(root.querySelector('br[data-composer-sentinel]')).toBeNull();
+      expect(serializeEditorToWire(root)).toBe('hello');
+
+      // Preserves an existing lone sentinel BR in normalizeOrphanComposerDom without DOM churn.
+      const sentinel = createComposerSentinelBr();
+      root.replaceChildren(sentinel);
+      expect(normalizeOrphanComposerDom(root)).toBe('');
+      expect(root.firstChild).toBe(sentinel);
+
+      // Promotes a sentinel BR before a block sibling rather than deleting line 1.
+      const nextBlock = document.createElement('div');
+      nextBlock.textContent = 'line2';
+      root.replaceChildren(createComposerSentinelBr(), nextBlock);
+      syncComposerPlaceholderClass(root, '\nline2');
+      expect(root.firstElementChild?.tagName).toBe('BR');
+      expect(root.firstElementChild?.hasAttribute('data-composer-sentinel')).toBe(false);
+
+      root.innerHTML = '<br>';
+      expect(stripLoneBrowserEmptyBr(root)).toBe(true);
+      expect(root.childNodes).toHaveLength(0);
+    } finally {
+      root.remove();
+    }
   });
 
   it('preserves newlines between sibling block divs (Chrome multi-line input)', () => {
