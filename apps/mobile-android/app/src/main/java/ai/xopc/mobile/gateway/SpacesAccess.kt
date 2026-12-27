@@ -346,6 +346,183 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     JSONObject(gateway.request(path, "POST", body.toString()))
   }
 
+  suspend fun fetchSpaceShareStatus(profile: GatewayProfile, appId: String): SpaceShareStatus = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share"))
+    val bindingObj = root.optJSONObject("binding")
+    val colsArr = root.optJSONArray("collections") ?: JSONArray()
+    val collabsArr = root.optJSONArray("collaborators") ?: JSONArray()
+    SpaceShareStatus(
+      active = root.optBoolean("active", false),
+      hostedShareConnected = if (root.has("hostedShareConnected") && !root.isNull("hostedShareConnected")) {
+        root.optBoolean("hostedShareConnected")
+      } else {
+        null
+      },
+      binding = bindingObj?.let(::parseShareBinding),
+      collections = List(colsArr.length()) { i ->
+        val item = colsArr.getJSONObject(i)
+        SpaceShareCollectionInfo(
+          name = item.getString("name"),
+          title = item.optString("title").takeIf { it.isNotBlank() },
+        )
+      },
+      collaborators = List(collabsArr.length()) { i -> parseShareCollaborator(collabsArr.getJSONObject(i)) },
+    )
+  }
+
+  suspend fun publishSpaceShare(
+    profile: GatewayProfile,
+    appId: String,
+    input: SpaceSharePublishRequest,
+  ): SpaceShareBinding = scoped(profile) {
+    val body = JSONObject()
+      .put("spaceMode", input.spaceMode.wireValue)
+      .put("accessPolicy", input.accessPolicy.wireValue)
+      .put("allowGuestSandboxPlay", input.allowGuestSandboxPlay)
+      .put("allowRemix", input.allowRemix)
+      .put("includeRealRecords", input.includeRealRecords)
+      .put("publicCollections", JSONArray().apply { input.publicCollections.forEach { put(it) } })
+    input.appSlug?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("appSlug", it) }
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share/publish", "POST", body.toString()))
+    parseShareBinding(root.getJSONObject("binding"))
+  }
+
+  suspend fun updateSpaceSharePolicy(
+    profile: GatewayProfile,
+    appId: String,
+    patch: SpaceSharePolicyPatch,
+  ): SpaceShareBinding = scoped(profile) {
+    val body = JSONObject()
+      .put("spaceMode", patch.spaceMode.wireValue)
+      .put("accessPolicy", patch.accessPolicy.wireValue)
+      .put("allowedCollections", JSONArray().apply { patch.allowedCollections.forEach { put(it) } })
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share/policy", "PATCH", body.toString()))
+    parseShareBinding(root.getJSONObject("binding"))
+  }
+
+  suspend fun revokeSpaceShare(profile: GatewayProfile, appId: String): Boolean = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share", "DELETE"))
+    root.optBoolean("revoked", true)
+  }
+
+  suspend fun inviteSpaceShareCollaborator(
+    profile: GatewayProfile,
+    appId: String,
+    email: String,
+    role: SpaceShareCollaboratorRole,
+  ): SpaceShareInviteResponse = scoped(profile) {
+    val body = JSONObject()
+      .put("email", email)
+      .put("role", role.wireValue)
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share/collaborators", "POST", body.toString()))
+    SpaceShareInviteResponse(
+      collaborator = parseShareCollaborator(root.getJSONObject("collaborator")),
+      inviteCode = root.optString("inviteCode", ""),
+      inviteUrl = root.optString("inviteUrl").takeIf { it.isNotBlank() },
+    )
+  }
+
+  suspend fun revokeSpaceShareCollaborator(
+    profile: GatewayProfile,
+    appId: String,
+    email: String,
+  ) = scoped(profile) {
+    gateway.request("/api/local-apps/${encode(appId)}/share/collaborators/${encode(email)}", "DELETE")
+  }
+
+  suspend fun syncSpaceShareCollabRecords(
+    profile: GatewayProfile,
+    appId: String,
+    reviewMode: String = "inbox",
+    pushOwnerRecords: Boolean = false,
+  ): SpaceShareSyncResponse = scoped(profile) {
+    val body = JSONObject()
+      .put("reviewMode", reviewMode)
+      .put("pushOwnerRecords", pushOwnerRecords)
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/share/sync", "POST", body.toString()))
+    SpaceShareSyncResponse(
+      pulled = root.optInt("pulled", 0),
+      imported = root.optInt("imported", 0),
+      skipped = root.optInt("skipped", 0),
+      pendingInboxCount = root.optInt("pendingInboxCount", 0),
+      cursorMs = root.optLong("cursorMs", 0L),
+    )
+  }
+
+  suspend fun fetchRemoteSpaceBlueprint(
+    profile: GatewayProfile,
+    url: String,
+  ): SpaceRemoteBlueprintPreview = scoped(profile) {
+    val body = JSONObject().put("url", url)
+    val root = JSONObject(gateway.request("/api/local-apps/blueprint/fetch-remote", "POST", body.toString()))
+    val bp = root.getJSONObject("blueprint")
+    SpaceRemoteBlueprintPreview(
+      name = bp.optString("name", "Space").trim().ifEmpty { "Space" },
+      description = bp.optString("description", "").trim(),
+      slug = bp.optString("slug", ""),
+      icon = bp.optString("icon", "").trim().ifEmpty { null },
+      uiFileCount = bp.optJSONArray("uiFiles")?.length() ?: 0,
+      collectionCount = bp.optJSONArray("collections")?.length() ?: 0,
+      rawBlueprintJson = bp.toString(),
+    )
+  }
+
+  suspend fun importSpaceBlueprint(
+    profile: GatewayProfile,
+    rawBlueprintJson: String,
+    name: String?,
+    seedSampleRecords: Boolean,
+  ): SpaceBlueprintImportResponse = scoped(profile) {
+    val body = JSONObject()
+      .put("blueprint", JSONObject(rawBlueprintJson))
+      .put("seedSampleRecords", seedSampleRecords)
+      .put("autoPinDesktop", false)
+    name?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("name", it) }
+    val root = JSONObject(gateway.request("/api/local-apps/blueprint/import", "POST", body.toString()))
+    SpaceBlueprintImportResponse(
+      appId = root.getString("appId"),
+      extensionId = root.getString("extensionId"),
+      name = root.optString("name", name ?: "Space"),
+      seededSampleCount = root.optInt("seededSampleCount", 0),
+      openRoute = root.optString("openRoute", ""),
+    )
+  }
+
+  private fun parseShareBinding(obj: JSONObject): SpaceShareBinding {
+    val metaObj = obj.optJSONObject("spaceMeta")
+    val meta = metaObj?.let { m ->
+      val colsArr = m.optJSONArray("allowedCollections") ?: JSONArray()
+      SpaceShareMeta(
+        subdomainSlug = m.optString("subdomainSlug").takeIf { it.isNotBlank() },
+        spaceMode = SpaceShareMode.fromWire(m.optString("spaceMode")),
+        accessPolicy = SpaceShareAccessPolicy.fromWire(m.optString("accessPolicy")),
+        allowGuestSandboxPlay = m.optBoolean("allowGuestSandboxPlay", true),
+        allowRemix = m.optBoolean("allowRemix", true),
+        allowedCollections = List(colsArr.length()) { colsArr.optString(it) }.filter(String::isNotBlank),
+        lastCollabCursorMs = if (m.isNull("lastCollabCursorMs")) null else m.optLong("lastCollabCursorMs").takeIf { it > 0 },
+        lastSyncedAtMs = if (m.isNull("lastSyncedAtMs")) null else m.optLong("lastSyncedAtMs").takeIf { it > 0 },
+      )
+    }
+    return SpaceShareBinding(
+      id = obj.getString("id"),
+      shareUrl = obj.getString("shareUrl"),
+      expiresAt = obj.optString("expiresAt", ""),
+      maxViews = if (obj.isNull("maxViews")) null else obj.optInt("maxViews").takeIf { it > 0 },
+      viewCount = obj.optInt("viewCount", 0),
+      snapshotRevision = obj.optInt("snapshotRevision", 1),
+      title = obj.optString("title", ""),
+      description = obj.optString("description").takeIf { it.isNotBlank() },
+      revoked = obj.optBoolean("revoked", false),
+      spaceMeta = meta,
+    )
+  }
+
+  private fun parseShareCollaborator(obj: JSONObject): SpaceShareCollaborator = SpaceShareCollaborator(
+    email = obj.getString("email"),
+    role = SpaceShareCollaboratorRole.fromWire(obj.optString("role")),
+    createdAt = obj.optString("createdAt", ""),
+  )
+
   private suspend fun <T> scoped(profile: GatewayProfile, block: () -> T): T =
     runInterruptible(Dispatchers.IO) {
       synchronized(gateway) {

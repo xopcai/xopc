@@ -87,6 +87,7 @@ internal fun SpaceQuickSettingsSheet(
   var saving by remember { mutableStateOf(false) }
   var statusBanner by remember { mutableStateOf<String?>(null) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var showShareSheet by remember(space.id) { mutableStateOf(false) }
 
   LaunchedEffect(space.id) {
     loadingDetail = true
@@ -280,6 +281,15 @@ internal fun SpaceQuickSettingsSheet(
         ) {
           Column(Modifier.fillMaxWidth()) {
             SpaceSettingsActionRow(
+              iconRes = R.drawable.more_share,
+              title = "云端分享 (*.xopc.space)",
+              value = "发布与协作",
+              modifier = Modifier.testTag("space-settings-share"),
+              onClick = { showShareSheet = true },
+            )
+            HorizontalDivider(modifier = Modifier.padding(start = 48.dp))
+
+            SpaceSettingsActionRow(
               iconRes = R.drawable.action_capabilities,
               title = "微调这个应用",
               value = null,
@@ -430,6 +440,15 @@ internal fun SpaceQuickSettingsSheet(
         Spacer(Modifier.height(4.dp))
       }
     }
+  }
+
+  if (showShareSheet) {
+    SpaceShareSheet(
+      space = space,
+      profile = profile,
+      spacesAccess = spacesAccess,
+      onClose = { showShareSheet = false },
+    )
   }
 }
 

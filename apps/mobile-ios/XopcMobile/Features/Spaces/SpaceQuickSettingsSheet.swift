@@ -25,6 +25,7 @@ struct SpaceQuickSettingsSheet: View {
     @State private var statusBanner: String?
     @State private var errorMessage: String?
     @State private var selectionFeedback = 0
+    @State private var showShareSheet = false
 
     private let iconChoices = ["✨", "☕️", "💧", "💳", "🔥", "📚", "✈️", "☀️", "🥗", "🌙", "🧠", "🐾"]
 
@@ -112,6 +113,11 @@ struct SpaceQuickSettingsSheet: View {
 
                     // Navigation & Data Actions
                     VStack(spacing: 0) {
+                        actionRow(icon: "globe", title: "云端分享 (*.xopc.space)", value: "发布与协作") {
+                            showShareSheet = true
+                        }
+                        Divider().padding(.leading, 44)
+
                         actionRow(icon: "sparkles", title: "微调这个应用", value: nil) {
                             onClose()
                             onRefine()
@@ -231,6 +237,13 @@ struct SpaceQuickSettingsSheet: View {
             selectedAccent = MobileAppAccentPreset(rawValue: space.accentPreset ?? "") ?? .default
         }
         .task { await loadDetail() }
+        .sheet(isPresented: $showShareSheet) {
+            SpaceShareSheet(
+                space: space,
+                configuration: configuration,
+                onClose: { showShareSheet = false }
+            )
+        }
     }
 }
 

@@ -22,6 +22,22 @@ import {
   XopcSpaceVisibilitySchedule,
   XopcStoreAppItem,
 } from '../common/spacesModels';
+import {
+  XopcSpaceBlueprintImportResponse,
+  XopcSpaceRemoteBlueprintPreview,
+  XopcSpaceShareAccessPolicy,
+  XopcSpaceShareBinding,
+  XopcSpaceShareCollaborator,
+  XopcSpaceShareCollaboratorRole,
+  XopcSpaceShareCollectionInfo,
+  XopcSpaceShareInviteResponse,
+  XopcSpaceShareMeta,
+  XopcSpaceShareMode,
+  XopcSpaceSharePolicyPatch,
+  XopcSpaceSharePublishRequest,
+  XopcSpaceShareStatus,
+  XopcSpaceShareSyncResponse,
+} from '../common/spaceShareModels';
 
 export interface XopcSpaceUiGrant {
   granted: boolean;
@@ -200,6 +216,155 @@ interface RawSyncResponse {
   applied?: RawSyncAppliedItem[];
   conflicts?: RawSyncConflictItem[];
   cursorMs?: number;
+}
+
+interface RawSpaceShareMeta {
+  subdomainSlug?: string;
+  spaceMode?: string;
+  accessPolicy?: string;
+  allowGuestSandboxPlay?: boolean;
+  allowRemix?: boolean;
+  allowedCollections?: string[];
+  lastCollabCursorMs?: number;
+  lastSyncedAtMs?: number;
+}
+
+interface RawSpaceShareBinding {
+  id?: string;
+  shareUrl?: string;
+  expiresAt?: string;
+  maxViews?: number | null;
+  viewCount?: number;
+  snapshotRevision?: number;
+  title?: string;
+  description?: string | null;
+  revoked?: boolean;
+  spaceMeta?: RawSpaceShareMeta;
+}
+
+interface RawSpaceShareCollectionInfo {
+  name?: string;
+  title?: string;
+}
+
+interface RawSpaceShareCollaborator {
+  email?: string;
+  role?: string;
+  createdAt?: string;
+}
+
+interface RawSpaceShareStatusResponse {
+  active?: boolean;
+  hostedShareConnected?: boolean;
+  binding?: RawSpaceShareBinding | null;
+  collections?: RawSpaceShareCollectionInfo[];
+  collaborators?: RawSpaceShareCollaborator[];
+}
+
+interface RawSpaceShareBindingEnvelope {
+  binding?: RawSpaceShareBinding;
+}
+
+interface RawSpaceShareRevokeResponse {
+  revoked?: boolean;
+}
+
+interface RawSpaceShareInvitePayload {
+  email: string;
+  role: XopcSpaceShareCollaboratorRole;
+}
+
+interface RawSpaceShareInviteResponse {
+  collaborator?: RawSpaceShareCollaborator;
+  inviteCode?: string;
+  inviteUrl?: string | null;
+}
+
+interface RawSpaceShareSyncPayload {
+  reviewMode: string;
+  pushOwnerRecords: boolean;
+}
+
+interface RawSpaceShareSyncResponse {
+  pulled?: number;
+  imported?: number;
+  skipped?: number;
+  pendingInboxCount?: number;
+  cursorMs?: number;
+}
+
+interface RawBlueprintFetchPayload {
+  url: string;
+}
+
+interface RawBlueprintObject {
+  name?: string;
+  description?: string;
+  slug?: string;
+  icon?: string;
+  uiFiles?: Object[];
+  collections?: Object[];
+}
+
+interface RawBlueprintFetchResponse {
+  blueprint?: RawBlueprintObject;
+}
+
+interface RawBlueprintImportResponse {
+  appId?: string;
+  extensionId?: string;
+  name?: string;
+  seededSampleCount?: number;
+  openRoute?: string;
+}
+
+function parseShareMode(raw?: string): XopcSpaceShareMode {
+  return raw === 'collaborative' ? 'collaborative' : 'snapshot';
+}
+
+function parseShareAccessPolicy(raw?: string): XopcSpaceShareAccessPolicy {
+  if (raw === 'link_edit' || raw === 'invite_only') return raw;
+  return 'public_ro';
+}
+
+function parseShareRole(raw?: string): XopcSpaceShareCollaboratorRole {
+  return raw === 'viewer' ? 'viewer' : 'editor';
+}
+
+function parseShareBinding(raw: RawSpaceShareBinding): XopcSpaceShareBinding {
+  const m = raw.spaceMeta;
+  const meta: XopcSpaceShareMeta | undefined = m
+    ? {
+      subdomainSlug: m.subdomainSlug,
+      spaceMode: parseShareMode(m.spaceMode),
+      accessPolicy: parseShareAccessPolicy(m.accessPolicy),
+      allowGuestSandboxPlay: m.allowGuestSandboxPlay !== false,
+      allowRemix: m.allowRemix !== false,
+      allowedCollections: Array.isArray(m.allowedCollections) ? m.allowedCollections.slice() : [],
+      lastCollabCursorMs: typeof m.lastCollabCursorMs === 'number' ? m.lastCollabCursorMs : undefined,
+      lastSyncedAtMs: typeof m.lastSyncedAtMs === 'number' ? m.lastSyncedAtMs : undefined,
+    }
+    : undefined;
+  return {
+    id: raw.id ?? '',
+    shareUrl: raw.shareUrl ?? '',
+    expiresAt: raw.expiresAt ?? '',
+    maxViews: typeof raw.maxViews === 'number' ? raw.maxViews : undefined,
+    viewCount: typeof raw.viewCount === 'number' ? raw.viewCount : 0,
+    snapshotRevision: typeof raw.snapshotRevision === 'number' ? raw.snapshotRevision : 1,
+    title: raw.title ?? '',
+    description: typeof raw.description === 'string' && raw.description.length > 0 ? raw.description : undefined,
+    revoked: raw.revoked === true,
+    spaceMeta: meta,
+  };
+}
+
+function parseShareCollaborator(raw: RawSpaceShareCollaborator): XopcSpaceShareCollaborator {
+  return {
+    email: raw.email ?? '',
+    role: parseShareRole(raw.role),
+    createdAt: raw.createdAt ?? '',
+  };
 }
 
 function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
@@ -586,6 +751,139 @@ export class XopcSpacesRepository {
       + ',"grantRevision":' + JSON.stringify(grantRevision)
       + ',"call":' + callJson + '}';
     return await gatewaySession.request(path, 'POST', body);
+  }
+
+  async fetchSpaceShareStatus(appId: string): Promise<XopcSpaceShareStatus> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share';
+    const raw = JSON.parse(await gatewaySession.request(path)) as RawSpaceShareStatusResponse;
+    const collections: XopcSpaceShareCollectionInfo[] = Array.isArray(raw.collections)
+      ? raw.collections
+        .filter((item: RawSpaceShareCollectionInfo): boolean => typeof item.name === 'string' && item.name.length > 0)
+        .map((item: RawSpaceShareCollectionInfo): XopcSpaceShareCollectionInfo => ({
+          name: item.name ?? '',
+          title: item.title,
+        }))
+      : [];
+    const collaborators: XopcSpaceShareCollaborator[] = Array.isArray(raw.collaborators)
+      ? raw.collaborators
+        .filter((item: RawSpaceShareCollaborator): boolean => typeof item.email === 'string' && item.email.length > 0)
+        .map((item: RawSpaceShareCollaborator): XopcSpaceShareCollaborator => parseShareCollaborator(item))
+      : [];
+    return {
+      active: raw.active === true,
+      hostedShareConnected: typeof raw.hostedShareConnected === 'boolean' ? raw.hostedShareConnected : undefined,
+      binding: raw.binding ? parseShareBinding(raw.binding) : undefined,
+      collections,
+      collaborators,
+    };
+  }
+
+  async publishSpaceShare(appId: string, input: XopcSpaceSharePublishRequest): Promise<XopcSpaceShareBinding> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share/publish';
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(input)),
+    ) as RawSpaceShareBindingEnvelope;
+    if (!raw.binding) throw new Error('INVALID_SHARE_PUBLISH_RESPONSE');
+    return parseShareBinding(raw.binding);
+  }
+
+  async updateSpaceSharePolicy(appId: string, patch: XopcSpaceSharePolicyPatch): Promise<XopcSpaceShareBinding> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share/policy';
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'PATCH', JSON.stringify(patch)),
+    ) as RawSpaceShareBindingEnvelope;
+    if (!raw.binding) throw new Error('INVALID_SHARE_POLICY_RESPONSE');
+    return parseShareBinding(raw.binding);
+  }
+
+  async revokeSpaceShare(appId: string): Promise<boolean> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share';
+    const raw = JSON.parse(await gatewaySession.request(path, 'DELETE')) as RawSpaceShareRevokeResponse;
+    return raw.revoked !== false;
+  }
+
+  async inviteSpaceShareCollaborator(
+    appId: string,
+    email: string,
+    role: XopcSpaceShareCollaboratorRole,
+  ): Promise<XopcSpaceShareInviteResponse> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share/collaborators';
+    const payload: RawSpaceShareInvitePayload = { email, role };
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(payload)),
+    ) as RawSpaceShareInviteResponse;
+    return {
+      collaborator: raw.collaborator
+        ? parseShareCollaborator(raw.collaborator)
+        : { email, role, createdAt: '' },
+      inviteCode: raw.inviteCode ?? '',
+      inviteUrl: typeof raw.inviteUrl === 'string' && raw.inviteUrl.length > 0 ? raw.inviteUrl : undefined,
+    };
+  }
+
+  async revokeSpaceShareCollaborator(appId: string, email: string): Promise<void> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId)
+      + '/share/collaborators/' + encodeURIComponent(email);
+    await gatewaySession.request(path, 'DELETE');
+  }
+
+  async syncSpaceShareCollabRecords(
+    appId: string,
+    reviewMode: string = 'inbox',
+    pushOwnerRecords: boolean = false,
+  ): Promise<XopcSpaceShareSyncResponse> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/share/sync';
+    const payload: RawSpaceShareSyncPayload = { reviewMode, pushOwnerRecords };
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(payload)),
+    ) as RawSpaceShareSyncResponse;
+    return {
+      pulled: typeof raw.pulled === 'number' ? raw.pulled : 0,
+      imported: typeof raw.imported === 'number' ? raw.imported : 0,
+      skipped: typeof raw.skipped === 'number' ? raw.skipped : 0,
+      pendingInboxCount: typeof raw.pendingInboxCount === 'number' ? raw.pendingInboxCount : 0,
+      cursorMs: typeof raw.cursorMs === 'number' ? raw.cursorMs : 0,
+    };
+  }
+
+  async fetchRemoteSpaceBlueprint(url: string): Promise<XopcSpaceRemoteBlueprintPreview> {
+    const payload: RawBlueprintFetchPayload = { url };
+    const rawText = await gatewaySession.request('/api/local-apps/blueprint/fetch-remote', 'POST', JSON.stringify(payload));
+    const parsed = JSON.parse(rawText) as RawBlueprintFetchResponse;
+    const bp = parsed.blueprint;
+    if (!bp) throw new Error('INVALID_REMOTE_BLUEPRINT_RESPONSE');
+    const name = (bp.name ?? 'Space').trim() || 'Space';
+    return {
+      name,
+      description: (bp.description ?? '').trim(),
+      slug: bp.slug ?? '',
+      icon: bp.icon && bp.icon.trim().length > 0 ? bp.icon.trim() : undefined,
+      uiFileCount: Array.isArray(bp.uiFiles) ? bp.uiFiles.length : 0,
+      collectionCount: Array.isArray(bp.collections) ? bp.collections.length : 0,
+      rawBlueprintJson: JSON.stringify(bp),
+    };
+  }
+
+  async importSpaceBlueprint(
+    rawBlueprintJson: string,
+    name: string,
+    seedSampleRecords: boolean,
+  ): Promise<XopcSpaceBlueprintImportResponse> {
+    const trimmedName = name.trim();
+    const body = '{"blueprint":' + rawBlueprintJson
+      + (trimmedName.length > 0 ? ',"name":' + JSON.stringify(trimmedName) : '')
+      + ',"seedSampleRecords":' + (seedSampleRecords ? 'true' : 'false')
+      + ',"autoPinDesktop":false}';
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/local-apps/blueprint/import', 'POST', body),
+    ) as RawBlueprintImportResponse;
+    return {
+      appId: raw.appId ?? '',
+      extensionId: raw.extensionId ?? '',
+      name: raw.name ?? (trimmedName || 'Space'),
+      seededSampleCount: typeof raw.seededSampleCount === 'number' ? raw.seededSampleCount : 0,
+      openRoute: raw.openRoute ?? '',
+    };
   }
 }
 

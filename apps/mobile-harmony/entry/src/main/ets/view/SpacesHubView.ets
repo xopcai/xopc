@@ -9,7 +9,7 @@ import {
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
 import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
-import { xopcConfirmDialog } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
 import { pinnedSpaceTabId, XopcMobileTab } from '../common/mobileTabNavigation';
 import { xopcClickEffect } from '../common/motionTokens';
 import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
@@ -26,7 +26,9 @@ import { gatewaySession } from '../service/gatewaySession';
 import { appSettings } from '../service/settings';
 import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
+import { XopcSpaceBlueprintImportResponse } from '../common/spaceShareModels';
 import { XopcRectBox, XopcSpaceDragDropDock, XopcSpaceDragPreviewPill } from './SpaceDragDropDock';
+import { XopcSpaceRemixImportSheet } from './SpaceRemixImportSheet';
 
 interface InspirationChip {
   label: string;
@@ -82,6 +84,7 @@ export struct XopcSpacesHubView {
 
   @Local colors: XopcThemeColors = appThemeColors;
   @Local busy: boolean = false;
+  @Local showRemixImport: boolean = false;
   @Local statusMessage: string = '';
   @Local storeApps: XopcStoreAppItem[] = [];
   @Local storeLoading: boolean = false;
@@ -919,6 +922,23 @@ export struct XopcSpacesHubView {
     .width('100%')
   }
 
+  @Builder
+  private remixImportSheetBuilder() {
+    XopcSpaceRemixImportSheet({
+      onImported: (imported: XopcSpaceBlueprintImportResponse): void => {
+        this.onRefresh();
+        void spacesRepository.listSpaces()
+          .then((fresh: XopcSpaceSummary[]): void => {
+            const match = fresh.find((item: XopcSpaceSummary): boolean =>
+              item.extensionId === imported.extensionId || item.id === imported.appId);
+            if (match) this.onOpenSpace(match);
+          })
+          .catch((): void => {});
+      },
+      onClose: (): void => { this.showRemixImport = false; },
+    })
+  }
+
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
@@ -954,6 +974,37 @@ export struct XopcSpacesHubView {
 
           ListItem() {
             this.creatorStudioCard()
+          }
+
+          ListItem() {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.link'))
+                .fontSize(18)
+                .fontColor([this.colors.accent])
+              Column({ space: 2 }) {
+                Text('通过 *.xopc.space 链接一键 Remix')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.foreground)
+                Text('粘贴他人分享的 Space 链接，脱敏克隆为自己的应用')
+                  .fontSize(12)
+                  .fontColor(this.colors.secondary)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([this.colors.tertiary])
+            }
+            .id('spaces-hub-remix-import')
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .borderRadius(this.colors.corner(16))
+            .backgroundColor(this.colors.panel)
+            .alignItems(VerticalAlign.Center)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { this.showRemixImport = true; })
           }
 
           if (this.spaces.length > 0) {
@@ -1204,5 +1255,6 @@ export struct XopcSpacesHubView {
       this.rootGlobalX = Number(next.globalPosition.x ?? 0);
       this.rootGlobalY = Number(next.globalPosition.y ?? 0);
     })
+    .bindSheet($$this.showRemixImport, this.remixImportSheetBuilder, xopcSheetOptions('large'))
   }
 }

@@ -635,6 +635,7 @@ internal fun SpacesHubScreen(
   val haptics = LocalHapticFeedback.current
   val accountScope = remember(profile.gatewayId, profile.deviceId) { "${profile.gatewayId}_${profile.deviceId}" }
   var busy by remember { mutableStateOf(false) }
+  var showRemixImport by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
   var storeApps by remember { mutableStateOf<List<StoreAppItem>>(emptyList()) }
   var selectedCategory by remember { mutableStateOf("all") }
@@ -779,6 +780,12 @@ internal fun SpacesHubScreen(
           Icon(painterResource(R.drawable.action_back), "返回", Modifier.size(20.dp), tint = scheme.onSurface)
         }
         Text("我的应用", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        XopcHeaderIconButton(
+          onClick = { showRemixImport = true },
+          modifier = Modifier.testTag("spaces-hub-remix-import"),
+        ) {
+          Icon(painterResource(R.drawable.action_link), "链接 Remix", Modifier.size(20.dp), tint = scheme.onSurface)
+        }
         Button(onClick = { onCreateViaChat(createAppChatPrompt) }) { Text("新建") }
       }
 
@@ -1209,6 +1216,22 @@ internal fun SpacesHubScreen(
         }
       }
     }
+  }
+
+  if (showRemixImport) {
+    SpaceRemixImportSheet(
+      profile = profile,
+      spacesAccess = spacesAccess,
+      onImported = { imported ->
+        scope.launch {
+          onRefresh()
+          val updated = runCatching { spacesAccess.listSpaces(profile) }.getOrDefault(spaces)
+          updated.firstOrNull { it.extensionId == imported.extensionId || it.id == imported.appId }
+            ?.let { onOpenSpace(it) }
+        }
+      },
+      onClose = { showRemixImport = false },
+    )
   }
 
   pendingRemoveSpace?.let { target ->

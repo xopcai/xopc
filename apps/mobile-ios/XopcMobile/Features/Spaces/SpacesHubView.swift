@@ -18,6 +18,7 @@ struct SpacesHubView: View {
     let onOpenTabEditor: (BottomTabEditorRequest) -> Void
 
     @State private var creatorMode: SpaceCreatorInitialMode?
+    @State private var showRemixImport = false
     @State private var inlineVoiceRecorder = VoiceRecorder()
     @State private var holdingInlineVoice = false
     @State private var cancellingInlineVoice = false
@@ -160,7 +161,14 @@ struct SpacesHubView: View {
         .sensoryFeedback(.selection, trigger: hoveredTab)
         .navigationTitle("我的应用")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showRemixImport = true
+                } label: {
+                    Image(systemName: "link.badge.plus")
+                }
+                .accessibilityLabel("链接 Remix")
+
                 Button {
                     creatorMode = .freeCompose()
                 } label: {
@@ -168,6 +176,18 @@ struct SpacesHubView: View {
                 }
                 .accessibilityLabel("新建应用")
             }
+        }
+        .sheet(isPresented: $showRemixImport) {
+            SpaceRemixImportSheet(
+                configuration: configuration,
+                onImported: { imported in
+                    Task {
+                        await onRefresh()
+                        onOpenSpaceByExtensionID(imported.extensionId)
+                    }
+                },
+                onClose: { showRemixImport = false }
+            )
         }
         .sheet(item: $creatorMode) { mode in
             SpaceCreatorSheet(
