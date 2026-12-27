@@ -76,6 +76,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -174,6 +175,7 @@ internal val LocalBrowserPreviewTakeover = staticCompositionLocalOf<(() -> Unit)
 internal val LocalBrowserPreviewHandback = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewStopTask = staticCompositionLocalOf<(() -> Unit)?> { null }
 internal val LocalBrowserPreviewRefresh = staticCompositionLocalOf<(String) -> Unit> { {} }
+internal val LocalBrowserPreviewPushTakeover = staticCompositionLocalOf<(String, JSONObject?) -> Unit> { { _, _ -> } }
 internal val LocalBrowserInlineThumbnail = staticCompositionLocalOf<Bitmap?> { null }
 internal val LocalBrowserAssistanceVaultOpen = staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -374,7 +376,9 @@ internal fun BrowserPreviewHost(
     }
   }
 
-  LaunchedEffect(connected) { if (!connected) selection = null }
+  LaunchedEffect(connected) {
+    if (!connected && selection?.mode != "managed") selection = null
+  }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     if (selection?.mode != "managed") selection = null
   }
@@ -584,6 +588,50 @@ internal fun BrowserPreviewHost(
     )
   }
 
+  val openPushBrowserTakeover: (String, JSONObject?) -> Unit = { targetConversationId, ackInfo ->
+    statusRefresh = targetConversationId to UUID.randomUUID()
+    val currentAccess = access
+    val currentGatewayId = gatewayId
+    if (currentAccess != null && currentGatewayId != null) {
+      val state = ackInfo?.optString("state")
+      if (state != "settled") {
+        scope.launch {
+          val resolvedStatus = try {
+            if (state == "recoverable") {
+              val waitId = ackInfo?.optString("waitId")?.takeIf { it.isNotBlank() && it != "null" }
+              runCatching {
+                currentAccess.managedRecoverAssistance(currentGatewayId, targetConversationId, hostClientId, waitId)
+              }.getOrNull() ?: currentAccess.status(currentGatewayId, targetConversationId, hostClientId)
+            } else {
+              currentAccess.status(currentGatewayId, targetConversationId, hostClientId)
+            }
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+          if (resolvedStatus != null) {
+            if (targetConversationId == conversationId) {
+              previewStatus = resolvedStatus
+            }
+            if (resolvedStatus.available && resolvedStatus.mode == "managed" && !resolvedStatus.browserSessionId.isNullOrBlank()) {
+              val prefix = "$targetConversationId:"
+              dismissedAutoOpenKeys = dismissedAutoOpenKeys.filterNot { it.startsWith(prefix) }.toSet()
+              val title = connection.conversations.find { it.id == targetConversationId }?.title ?: fallbackTitle
+              selection = PreviewSelection(
+                conversationId = targetConversationId,
+                title = title,
+                mode = "managed",
+                takeoverTarget = resolvedStatus,
+                startExpanded = true,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
   CompositionLocalProvider(
     LocalBrowserPreviewOpen provides open,
     LocalBrowserPreviewStatus provides previewStatus,
@@ -591,6 +639,7 @@ internal fun BrowserPreviewHost(
     LocalBrowserPreviewHandback provides handbackTask,
     LocalBrowserPreviewStopTask provides stopTask,
     LocalBrowserPreviewRefresh provides { id -> statusRefresh = id to UUID.randomUUID() },
+    LocalBrowserPreviewPushTakeover provides openPushBrowserTakeover,
     LocalBrowserInlineThumbnail provides inlineThumbnail,
     LocalBrowserAssistanceVaultOpen provides openAssistanceVault,
   ) {
@@ -1778,6 +1827,9 @@ private fun AndroidManagedBrowserPreview(
     lastRemoteEditable = editable
   }
 
+  var looksResolved by remember(selection.instanceId) { mutableStateOf(initialStatus?.looksResolved == true) }
+  var otpDraft by remember(selection.instanceId) { mutableStateOf("") }
+
   LifecycleEventEffect(Lifecycle.Event.ON_START) { foreground = true }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { backgroundShieldActive = false }
   LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
@@ -1786,7 +1838,18 @@ private fun AndroidManagedBrowserPreview(
     }
   }
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-    if (ownControl || vaultOpen) {
+    val activeEpoch = status?.controlEpoch ?: 0
+    val authCategory = status?.assistanceCategory in setOf("login", "mfa", "captcha", "payment")
+    if (ownControl && authCategory && activeEpoch > 0) {
+      backgroundShieldActive = true
+      scope.launch {
+        runCatching {
+          access.managedPauseGrace(gatewayId, selection.conversationId, clientId, activeEpoch, 60_000)
+        }.onFailure {
+          releasedOnBackground = true
+        }
+      }
+    } else if (ownControl || vaultOpen) {
       releasedOnBackground = true
       backgroundShieldActive = true
     }
@@ -1893,8 +1956,9 @@ private fun AndroidManagedBrowserPreview(
   }
 
   // Control lease heartbeat every 3s (over RTCDataChannel when open, else REST).
-  LaunchedEffect(ownControl, controlEpoch, dcOpen) {
-    if (!ownControl || controlEpoch <= 0) return@LaunchedEffect
+  // Suspended while backgrounded so 60s auth grace isn't clobbered by OS network Doze.
+  LaunchedEffect(ownControl, controlEpoch, dcOpen, foreground) {
+    if (!ownControl || controlEpoch <= 0 || !foreground) return@LaunchedEffect
     while (isActive) {
       delay(3000)
       if (sendDc(JSONObject().put("type", "heartbeat").put("epoch", controlEpoch))) {
@@ -1904,6 +1968,7 @@ private fun AndroidManagedBrowserPreview(
         val next = access.managedHeartbeat(gatewayId, selection.conversationId, clientId, controlEpoch)
         if (status?.ownControl != true || status?.controlEpoch != controlEpoch) break
         status = next
+        if (next.looksResolved) looksResolved = true
         remoteFocus = next.focus
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -2039,11 +2104,17 @@ private fun AndroidManagedBrowserPreview(
                         "dc_message" -> {
                           val dcPayload = event.optJSONObject("payload") ?: return
                           when (dcPayload.optString("type")) {
+                            "takeover_hint" -> {
+                              if (dcPayload.optBoolean("looksResolved", false)) {
+                                looksResolved = true
+                              }
+                            }
                             "status" -> {
                               var closedFromHandback = false
                               dcPayload.optJSONObject("snapshot")?.let { snap ->
                                 val parsed = parseBrowserPreviewStatus(snap)
                                 status = parsed
+                                if (parsed.looksResolved) looksResolved = true
                                 privacyPaused = parsed.privacyPaused
                                 if (parsed.focus != null) remoteFocus = parsed.focus
                                 if (!parsed.available || parsed.status == "ended") ended = true
@@ -2665,14 +2736,26 @@ private fun AndroidManagedBrowserPreview(
             )
           }
           if (ownControl) {
+            val resolvedReady = looksResolved || status?.looksResolved == true
             Button(
               onClick = { XopcHaptics.heavy(view); completeHandback() },
               enabled = !busy,
+              colors = if (resolvedReady) {
+                ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White)
+              } else {
+                ButtonDefaults.buttonColors()
+              },
               modifier = Modifier.height(36.dp).testTag("managed-browser-handback"),
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
             ) {
               Text(
-                stringResource(if (handingBack) R.string.browser_takeover_handing_back else R.string.browser_takeover_handback),
+                if (handingBack) {
+                  stringResource(R.string.browser_takeover_handing_back)
+                } else if (resolvedReady) {
+                  "已完成，交还助手"
+                } else {
+                  stringResource(R.string.browser_takeover_handback)
+                },
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
               )
@@ -2806,6 +2889,58 @@ private fun AndroidManagedBrowserPreview(
                   }
                 }
               }
+            }
+          }
+        }
+
+        // Quick OTP input bar for MFA / verification code takeover
+        val showOtpQuickBar = ownControl && (
+          status?.assistanceCategory == "mfa"
+            || status?.assistanceFormHints?.hasOtpInput == true
+            || remoteFocus?.autocomplete == "one-time-code"
+        )
+        if (showOtpQuickBar) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(MaterialTheme.colorScheme.surfaceContainerLow)
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedTextField(
+              value = otpDraft,
+              onValueChange = { otpDraft = it.take(32) },
+              placeholder = { Text("输入短信 / 动态验证码", style = MaterialTheme.typography.bodySmall) },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Send,
+              ),
+              keyboardActions = KeyboardActions(
+                onSend = {
+                  val code = otpDraft.trim()
+                  if (code.isNotEmpty()) {
+                    BrowserManagedInputEvents.text(code)?.let(::sendManagedEvent)
+                    otpDraft = ""
+                  }
+                },
+              ),
+              modifier = Modifier.weight(1f),
+            )
+            Button(
+              onClick = {
+                val code = otpDraft.trim()
+                if (code.isNotEmpty()) {
+                  BrowserManagedInputEvents.text(code)?.let(::sendManagedEvent)
+                  otpDraft = ""
+                }
+              },
+              enabled = otpDraft.isNotBlank(),
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+              modifier = Modifier.height(36.dp),
+            ) {
+              Text("填入", style = MaterialTheme.typography.labelMedium)
             }
           }
         }

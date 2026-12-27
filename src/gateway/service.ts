@@ -23,11 +23,15 @@ import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
 import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
-import { requireBrowserAssistance } from '../browser/assistance.js';
-import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
+import {
+  browserAssistance,
+  rebindBrowserAssistanceSession,
+  requireBrowserAssistance,
+} from '../browser/assistance.js';
+import { ManagedBrowserLiveError, ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import { shutdownAllManagedChrome } from '../browser/managed-chrome/index.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';
-import type { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
+import { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
 import { ChannelManager } from '../channels/manager.js';
 import { setPairingBroadcastSink } from '../channels/pairing/pairing-events.js';
@@ -235,6 +239,7 @@ export class GatewayService {
     try { return isBrowserSessionActive(principalId.slice('browser:'.length), this.auth); } catch { return false; }
   };
   private readonly managedBrowserRuntimes = new Map<string, BrowserSessionManager>();
+  private readonly managedBrowserRecoveryInflight = new Map<string, Promise<ReturnType<ManagedBrowserLiveRuntime['status']>>>();
   readonly browserPreviews = new BrowserPreviewRuntime(
     (conversationId) => this.agentRunner?.getActiveRunId(conversationId),
     (conversationId, target, available) => {
@@ -898,6 +903,99 @@ export class GatewayService {
   }
   resumeBrowserAssistance(conversationId: string, waitId: string, options?: { resumeNote?: string }): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId, options);
+    this.emit('browser.assistance.settled', { conversationId, waitId });
+  }
+
+  /**
+   * Re-opens a managed browser session on the persisted profile for an open
+   * BrowserAssistance wait whose live Playwright instance was previously closed
+   * (for example after Cloud Cell idle hibernation past the soft pin window).
+   */
+  async recoverManagedBrowserAssistance(
+    conversationId: string,
+    waitId?: string,
+    actorKey?: string,
+    deviceId?: string,
+  ): Promise<ReturnType<ManagedBrowserLiveRuntime['status']>> {
+    const inflight = this.managedBrowserRecoveryInflight.get(conversationId);
+    if (inflight) {
+      await inflight;
+      return this.managedBrowserLive.status(conversationId, actorKey, deviceId);
+    }
+    const run = this.recoverManagedBrowserAssistanceInternal(conversationId, waitId, actorKey, deviceId);
+    this.managedBrowserRecoveryInflight.set(conversationId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.managedBrowserRecoveryInflight.get(conversationId) === run) {
+        this.managedBrowserRecoveryInflight.delete(conversationId);
+      }
+    }
+  }
+
+  private async recoverManagedBrowserAssistanceInternal(
+    conversationId: string,
+    waitId?: string,
+    actorKey?: string,
+    deviceId?: string,
+  ): Promise<ReturnType<ManagedBrowserLiveRuntime['status']>> {
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.status !== 'open' || (waitId && wait.id !== waitId)) {
+      throw new ManagedBrowserLiveError('BROWSER_ASSISTANCE_SETTLED', 'This browser assistance request is already completed or cancelled.', 409);
+    }
+    const existing = this.managedBrowserLive.status(conversationId, actorKey, deviceId);
+    if (existing?.available && existing.browserSessionId === wait.checkpoint.browserSessionId) {
+      return existing;
+    }
+    if (wait.checkpoint.extensionTab) {
+      throw new ManagedBrowserLiveError('BROWSER_RECOVERY_UNSUPPORTED', 'Chrome extension tabs cannot be cold-recovered by the gateway.', 409);
+    }
+    if (!/^https?:\/\//i.test(wait.checkpoint.url)) {
+      throw new ManagedBrowserLiveError('BROWSER_RECOVERY_UNSUPPORTED', 'Saved browser URL is not recoverable.', 409);
+    }
+    let manager = this.managedBrowserRuntimes.get(conversationId);
+    let createdLocally = false;
+    if (!manager) {
+      const created: BrowserSessionManager = new BrowserSessionManager({
+        getConfig: () => this.currentConfig.browser,
+        endpointTools: this.endpointTools,
+        getVault: () => this.browserVault,
+        liveSink: {
+          setSource: (cid, source) => {
+            this.managedBrowserRuntimes.set(cid, created);
+            this.managedBrowserLive.setSource(cid, source);
+          },
+          clearSource: (cid) => {
+            this.managedBrowserRuntimes.delete(cid);
+            this.managedBrowserLive.clearSource(cid);
+          },
+          notifyNeedsUser: (cid) => {
+            this.managedBrowserLive.notifyNeedsUser(cid);
+          },
+        },
+      });
+      manager = created;
+      createdLocally = true;
+      this.managedBrowserRuntimes.set(conversationId, manager);
+    }
+    try {
+      const recovered = await manager.recoverAssistanceSession(
+        conversationId,
+        wait.checkpoint.url,
+        wait.checkpoint.browserTarget,
+      );
+      rebindBrowserAssistanceSession(conversationId, wait.id, recovered.sessionId, {
+        url: recovered.url,
+        title: recovered.title,
+      });
+      this.managedBrowserLive.notifyNeedsUser(conversationId);
+      return this.managedBrowserLive.status(conversationId, actorKey, deviceId);
+    } catch (error) {
+      if (createdLocally && this.managedBrowserRuntimes.get(conversationId) === manager && !manager.hasSessions()) {
+        this.managedBrowserRuntimes.delete(conversationId);
+      }
+      throw error;
+    }
   }
   withSessionInputSubmission<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
     return this.agentRunner.inputs.withSubmission(conversationId, operation);

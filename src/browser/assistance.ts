@@ -32,10 +32,20 @@ export interface BrowserAssistance {
   checkpoint: BrowserAssistanceCheckpoint;
   version: number;
   createdAt: number;
+  /** Soft pin deadline until which Cloud Cell refuses idle quiesce while waiting for human takeover. */
+  pinDeadlineAt?: number;
   status: 'open' | 'queued' | 'resuming' | 'completed' | 'cancelled';
   queuedInputId?: string;
   taskRunId?: string;
   objectiveInputId?: string;
+}
+
+const DEFAULT_ASSISTANCE_PIN_TTL_MS = 10 * 60_000;
+
+export function resolveBrowserAssistancePinTtlMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.XOPC_BROWSER_ASSISTANCE_PIN_TTL_MS);
+  if (Number.isFinite(raw) && raw >= 60_000 && raw <= 60 * 60_000) return Math.floor(raw);
+  return DEFAULT_ASSISTANCE_PIN_TTL_MS;
 }
 
 export class BrowserAssistanceError extends Error {
@@ -47,6 +57,7 @@ export class BrowserAssistanceError extends Error {
 
 const waits = new DurableState<BrowserAssistance>('browser.assistance');
 const notificationIntents = new DurableState<string>('browser.assistance.notifications');
+const dismissalIntents = new DurableState<{ waitId: string; conversationId: string; settledAt: number }>('browser.assistance.dismissals');
 
 export function pendingBrowserAssistanceNotifications(): Array<[string, string]> {
   return notificationIntents.entries();
@@ -54,6 +65,41 @@ export function pendingBrowserAssistanceNotifications(): Array<[string, string]>
 
 export function settleBrowserAssistanceNotification(conversationId: string): void {
   notificationIntents.delete(conversationId);
+}
+
+export function pendingBrowserAssistanceDismissals(): Array<[string, { waitId: string; conversationId: string; settledAt: number }]> {
+  return dismissalIntents.entries();
+}
+
+export function settleBrowserAssistanceDismissal(waitId: string): void {
+  dismissalIntents.delete(waitId);
+}
+
+export function rebindBrowserAssistanceSession(
+  conversationId: string,
+  waitId: string,
+  browserSessionId: string,
+  updates?: { url?: string; title?: string; pinTtlMs?: number },
+): BrowserAssistance | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  return runSqliteWriteTransaction(() => {
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.id !== waitId || wait.status !== 'open') return undefined;
+    const now = Date.now();
+    const next: BrowserAssistance = {
+      ...wait,
+      checkpoint: {
+        ...wait.checkpoint,
+        browserSessionId,
+        ...(updates?.url ? { url: updates.url } : {}),
+        ...(updates?.title ? { title: updates.title } : {}),
+      },
+      pinDeadlineAt: now + (updates?.pinTtlMs ?? resolveBrowserAssistancePinTtlMs()),
+      version: wait.version + 1,
+    };
+    waits.set(conversationId, next);
+    return next;
+  });
 }
 
 function markTaskWaiting(wait: BrowserAssistance): void {
@@ -114,6 +160,7 @@ export function requireBrowserAssistance(
     const current = browserAssistance(conversationId);
     if (current?.originRunId === runId && current.toolCallId === toolCallId && current.status === 'open') return current;
     const origin = findSessionInputByRunId(conversationId, runId);
+    const now = Date.now();
     const wait: BrowserAssistance = {
       id: randomUUID(),
       conversationId,
@@ -123,13 +170,14 @@ export function requireBrowserAssistance(
       checkpoint,
       status: 'open',
       version: (current?.version ?? 0) + 1,
-      createdAt: Date.now(),
+      createdAt: now,
+      pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
       taskRunId: origin?.taskRunId,
       objectiveInputId: current?.queuedInputId === origin?.id ? current?.objectiveInputId : origin?.id,
     };
     markTaskWaiting(wait);
     waits.set(conversationId, wait);
-    if (notifyUser && !wait.taskRunId) notificationIntents.set(conversationId, wait.id);
+    if (notifyUser) notificationIntents.set(conversationId, wait.id);
     return wait;
   });
 }
@@ -165,6 +213,9 @@ export function cancelBrowserAssistance(conversationId: string): void {
           },
         });
       }
+    }
+    if (wait.status === 'open') {
+      dismissalIntents.set(wait.id, { waitId: wait.id, conversationId, settledAt: Date.now() });
     }
     waits.set(conversationId, { ...wait, status: 'cancelled', version: wait.version + 1 });
   });
@@ -219,6 +270,7 @@ export function queueBrowserAssistance(
       queuedInputId: input.id,
       version: wait.version + 1,
     };
+    dismissalIntents.set(wait.id, { waitId: wait.id, conversationId, settledAt: Date.now() });
     waits.set(conversationId, next);
     return next;
   });

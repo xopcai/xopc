@@ -52,11 +52,20 @@ export async function removePlatformPushDevice(reference: string): Promise<void>
   if (endpointId) await request('/endpoints/' + encodeURIComponent(endpointId), 'DELETE');
 }
 
+export type PlatformPushBrowserAlertMeta = {
+  kind: 'browser_takeover';
+  category: 'login' | 'captcha' | 'mfa' | 'payment' | 'form' | 'confirmation' | 'other';
+  siteHost?: string;
+  collapseKey?: string;
+};
+
 export type PlatformPushDelivery = {
   endpointId: string;
   eventId: string;
   locale: 'en' | 'zh';
   target: NotificationTarget;
+  alertMeta?: PlatformPushBrowserAlertMeta;
+  action?: 'notify' | 'dismiss';
   expiresAt: number;
 };
 

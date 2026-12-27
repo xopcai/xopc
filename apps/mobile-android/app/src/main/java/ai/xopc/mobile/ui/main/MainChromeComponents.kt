@@ -590,6 +590,7 @@ internal fun MainMobilePushHandler(
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val refreshBrowserPreview = LocalBrowserPreviewRefresh.current
+  val openPushBrowserTakeover = LocalBrowserPreviewPushTakeover.current
   val clickRevision by ai.xopc.mobile.gateway.MobilePushInbox.revision.collectAsStateWithLifecycle()
   val tokenRevision by ai.xopc.mobile.gateway.MobilePushInbox.tokenRevision.collectAsStateWithLifecycle()
   val lifecycle by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
@@ -619,15 +620,30 @@ internal fun MainMobilePushHandler(
       onActivateGateway(targetProfileGatewayId)
       return@LaunchedEffect
     }
+    val retryDelaysMs = longArrayOf(600L, 1_000L, 1_500L, 2_000L, 3_000L, 4_000L, 5_000L)
+    var attempt = 0
     while (true) {
       try {
-        val target = mobilePush.acknowledge(click, expectedProfileGatewayId = targetProfileGatewayId)
+        val ack = mobilePush.acknowledge(click, expectedProfileGatewayId = targetProfileGatewayId)
+        val target = ack.target
         onCloseSidebar()
         when (target?.optString("kind")) {
           "task" -> {
             val tid = target.getString("taskId")
-            navState.openPushTarget(PushNavTarget.TaskDetail(tid))
-            onOpenProgressTask(tid)
+            val cid = target.optString("conversationId").takeIf { it.isNotBlank() && it != "null" }
+            if (target.isBrowserTakeoverTarget() && cid != null) {
+              if (cid == assistantConversationId) {
+                navState.openPushTarget(PushNavTarget.AdaHome)
+                onOpenAssistant()
+              } else {
+                navState.openPushTarget(PushNavTarget.OrdinaryChat(cid))
+                onSelectConversation(cid)
+              }
+              openPushBrowserTakeover(cid, ack.browserTakeover)
+            } else {
+              navState.openPushTarget(PushNavTarget.TaskDetail(tid))
+              onOpenProgressTask(tid)
+            }
           }
           "task_chat" -> {
             val tid = target.getString("taskId")
@@ -635,13 +651,15 @@ internal fun MainMobilePushHandler(
           }
           "chat", "browser_takeover" -> {
             val cid = target.getString("conversationId")
-            if (target.isBrowserTakeoverTarget()) refreshBrowserPreview(cid)
             if (cid == assistantConversationId) {
               navState.openPushTarget(PushNavTarget.AdaHome)
               onOpenAssistant()
             } else {
               navState.openPushTarget(PushNavTarget.OrdinaryChat(cid))
               onSelectConversation(cid)
+            }
+            if (target.isBrowserTakeoverTarget()) {
+              openPushBrowserTakeover(cid, ack.browserTakeover)
             }
           }
           "automation_run" -> {
@@ -665,7 +683,8 @@ internal fun MainMobilePushHandler(
           return@LaunchedEffect
         }
       } catch (_: Exception) { }
-      delay(5_000)
+      delay(retryDelaysMs[attempt.coerceAtMost(retryDelaysMs.lastIndex)])
+      attempt++
     }
   }
 }

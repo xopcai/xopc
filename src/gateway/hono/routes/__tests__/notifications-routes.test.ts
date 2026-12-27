@@ -169,4 +169,75 @@ describe('notification routes', () => {
       else process.env.XOPC_CLOUD_CELL = prev;
     }
   });
+
+  it('returns authoritative browserTakeover state (live, recoverable, settled) on mobile ack', async () => {
+    const { createConversation } = await import('../../../../storage/sqlite/conversation-repository.js');
+    const { cancelBrowserAssistance, requireBrowserAssistance } = await import('../../../../browser/assistance.js');
+    createDevice({
+      id: 'ios-takeover', displayName: 'iPhone', platform: 'ios',
+      publicKeyJwk: { kty: 'EC' }, scopes: ['notifications.self'],
+    });
+    registerNotificationDevice({
+      deviceId: 'ios-takeover', platform: 'ios', pushToken: 'token-1', permissions: 'granted', locale: 'zh',
+    });
+    const conv = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'ack-takeover' });
+    const wait = requireBrowserAssistance(conv.key, 'run-1', 'tc-1', {
+      browserSessionId: 'pw-live-1',
+      category: 'captcha',
+      reason: 'Complete slide verification',
+      url: 'https://portal.example.com/verify',
+      title: 'Verify',
+    });
+
+    let liveAvailable = true;
+    const ackApp = new Hono();
+    ackApp.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'device', principalId: 'ios-takeover', deviceId: 'ios-takeover', scopes: ['notifications.self'] });
+      await next();
+    });
+    registerNotificationRoutes(ackApp, {
+      service: {
+        managedBrowserLive: {
+          status: () => liveAvailable
+            ? { available: true, browserSessionId: 'pw-live-1', url: 'https://portal.example.com/verify', title: 'Verify' }
+            : undefined,
+        },
+      },
+    } as never);
+
+    const { notification } = createNotificationEvent({
+      dedupeKey: `browser.assistance:${wait.id}`,
+      deviceIds: ['ios-takeover'],
+      notification: {
+        type: 'chat.needs_input',
+        target: { kind: 'chat', conversationId: conv.key, browserWaitId: wait.id },
+        priority: 'high',
+        title: { en: 'Verify', zh: '需要安全验证' },
+        payload: {},
+      },
+    });
+
+    const postAck = () => ackApp.request(`/api/notifications/${notification.id}/ack`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ surface: 'mobile' }),
+    });
+
+    expect(await (await postAck()).json()).toMatchObject({
+      ok: true,
+      browserTakeover: { state: 'live', waitId: wait.id, browserSessionId: 'pw-live-1', category: 'captcha' },
+    });
+
+    liveAvailable = false;
+    expect(await (await postAck()).json()).toMatchObject({
+      ok: true,
+      browserTakeover: { state: 'recoverable', waitId: wait.id, url: 'https://portal.example.com/verify' },
+    });
+
+    cancelBrowserAssistance(conv.key);
+    expect(await (await postAck()).json()).toMatchObject({
+      ok: true,
+      browserTakeover: { state: 'settled', waitId: wait.id },
+    });
+  });
 });

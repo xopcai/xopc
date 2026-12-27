@@ -177,6 +177,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
     let controlOwner: String?
     let controlEpoch: Int?
     let privacyPaused: Bool?
+    let looksResolved: Bool?
     let focus: RemoteFocusInfo?
     let tabs: [BrowserTabSummary]?
 
@@ -212,6 +213,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         controlOwner: String? = nil,
         controlEpoch: Int? = nil,
         privacyPaused: Bool? = nil,
+        looksResolved: Bool? = nil,
         focus: RemoteFocusInfo? = nil,
         tabs: [BrowserTabSummary]? = nil
     ) {
@@ -246,6 +248,7 @@ struct BrowserPreviewStatus: Codable, Equatable, Sendable {
         self.controlOwner = controlOwner
         self.controlEpoch = controlEpoch
         self.privacyPaused = privacyPaused
+        self.looksResolved = looksResolved
         self.focus = focus
         self.tabs = tabs
     }

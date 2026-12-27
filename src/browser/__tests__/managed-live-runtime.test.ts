@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { requireBrowserAssistance } from '../assistance.js';
+
 import type { BrowserInteractiveInput, ManagedBrowserFrame, ManagedBrowserLiveHandle, ManagedWebRtcPublisherSession } from '../drivers/browser-driver.js';
 import { MANAGED_BROWSER_CONTROL_LEASE_MS, ManagedBrowserLiveRuntime } from '../managed-live-runtime.js';
 
@@ -448,6 +450,70 @@ describe('ManagedBrowserLiveRuntime', () => {
       expect(f.runtime.status(f.conversationId)?.actionLabel).toBeUndefined();
     } finally {
       f.runtime.close();
+    }
+  });
+
+  it('unpins unattended open assistance waits past pinDeadlineAt, supports background grace, and detects barrier resolution', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } = await import('../../storage/sqlite/connection.js');
+    const { createConversation } = await import('../../storage/sqlite/conversation-repository.js');
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-managed-live-pin-'));
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase(join(dir, 'test.db'));
+    const conv = createConversation({ agentId: 'main', channel: 'webchat', chatId: 'pin-ttl-test' });
+    const f = createFixture();
+    let currentUrl = 'https://portal.example.test/login';
+    const handle: ManagedBrowserLiveHandle = {
+      ...f.handle,
+      getUrl: () => currentUrl,
+    };
+    try {
+      f.runtime.setSource(conv.key, {
+        browserSessionId: 'browser-sess-1',
+        handle,
+        url: currentUrl,
+        title: 'Sign in',
+      });
+      const wait = requireBrowserAssistance(conv.key, 'run-pin-1', 'tc-pin-1', {
+        browserSessionId: 'browser-sess-1',
+        category: 'login',
+        reason: 'Please sign in',
+        url: currentUrl,
+        title: 'Sign in',
+      });
+      expect(f.runtime.isSessionPinned(conv.key)).toBe(true);
+
+      // Takeover + pauseForBackgroundGrace extends lease beyond default 10s
+      const taken = await f.runtime.takeover(conv.key, {
+        actorKey: 'ios:c1',
+        principalId: 'ios',
+        deviceName: 'iPhone',
+      }, 'browser-sess-1', wait.id);
+      const graced = f.runtime.pauseForBackgroundGrace(conv.key, 'ios:c1', taken.controlEpoch, 60_000);
+      expect(graced.ownControl).toBe(true);
+      expect(graced.looksResolved).toBeUndefined();
+
+      // Navigating off /login to /dashboard surfaces looksResolved=true
+      currentUrl = 'https://portal.example.test/dashboard';
+      const resolved = f.runtime.heartbeat(conv.key, 'ios:c1', taken.controlEpoch);
+      expect(resolved.looksResolved).toBe(true);
+
+      // Release control and fast-forward past pinDeadlineAt -> no longer pins Cloud Cell quiesce
+      f.runtime.release(conv.key, 'ios:c1', taken.controlEpoch);
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue((wait.pinDeadlineAt ?? Date.now()) + 1_000);
+      try {
+        expect(f.runtime.isSessionPinned(conv.key)).toBe(false);
+        expect(f.runtime.getPinnedSessionCount()).toBe(0);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    } finally {
+      f.runtime.close();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

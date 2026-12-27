@@ -526,6 +526,8 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/playbooks')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-profile/clear-site')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/viewport')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/pause-grace')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/recover-assistance')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/stop')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/managed/conv-1/focus-window')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browser-other/managed/conv-1/focus-window')).toBeUndefined();

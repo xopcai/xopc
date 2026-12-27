@@ -207,5 +207,6 @@ export type ManagedDataChannelServerMessage =
   | { type: 'focus'; focus: RemoteFocusInfo }
   | { type: 'overlay'; overlay: ManagedBrowserOverlayTelemetry }
   | { type: 'privacy_pause'; active: boolean; controlOwner?: string }
+  | { type: 'takeover_hint'; looksResolved: boolean; url?: string }
   | { type: 'ack'; seq?: number }
   | { type: 'error'; code: string; message: string; seq?: number };

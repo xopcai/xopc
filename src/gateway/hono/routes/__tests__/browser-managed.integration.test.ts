@@ -328,6 +328,8 @@ it('grants paired mobile clients access to every managed browser takeover endpoi
     ['GET', '/api/browser/managed/conv-1/frame'],
     ['POST', '/api/browser/managed/conv-1/takeover'],
     ['POST', '/api/browser/managed/conv-1/heartbeat'],
+    ['POST', '/api/browser/managed/conv-1/pause-grace'],
+    ['POST', '/api/browser/managed/conv-1/recover-assistance'],
     ['POST', '/api/browser/managed/conv-1/release'],
     ['POST', '/api/browser/managed/conv-1/handback'],
     ['POST', '/api/browser/managed/conv-1/input'],

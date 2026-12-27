@@ -9,6 +9,7 @@ import {
   createNotificationEvent,
   cancelNotificationDelivery,
   expireUndeliverableNotificationDeliveries,
+  listDeliveredPushTargetsByDedupeKey,
   listDueNotificationDeliveries,
   markNotificationDeliveryAccepted,
   markNotificationDeliveryDead,
@@ -20,7 +21,15 @@ import type { NotificationPreferences } from './types.js';
 import { platformPushEndpoint, registerPlatformPushDevice, removePlatformPushDevice, sendPlatformPush } from './platform-push.js';
 import { getOrCreateGatewayIdentity } from '../storage/sqlite/gateway-identity-repository.js';
 import { flushClarificationNotifications, isClarificationNotificationActionable } from './clarification.js';
-import { flushBrowserAssistanceNotifications, isBrowserAssistanceNotificationActionable } from './browser-assistance.js';
+import {
+  extractBrowserPushAlertMeta,
+  flushBrowserAssistanceNotifications,
+  isBrowserAssistanceNotificationActionable,
+} from './browser-assistance.js';
+import {
+  pendingBrowserAssistanceDismissals,
+  settleBrowserAssistanceDismissal,
+} from '../browser/assistance.js';
 
 const log = createLogger('Notifications');
 const MAX_DELIVERY_ATTEMPTS = 5;
@@ -69,7 +78,7 @@ export class NotificationService {
 
   handleGatewayEvent(type: string, payload: unknown): void {
     try {
-      if (type === 'clarification.created' || type === 'browser.assistance.required') {
+      if (type === 'clarification.created' || type === 'browser.assistance.required' || type === 'browser.assistance.settled') {
         void this.drain();
         return;
       }
@@ -113,6 +122,7 @@ export class NotificationService {
       for (const notification of flushClarificationNotifications(plan => this.persistPlan(plan))) this.options.publish('notification.created', notification);
       for (const notification of flushBrowserAssistanceNotifications(plan => this.persistPlan(plan))) this.options.publish('notification.created', notification);
       await this.deliverPending();
+      await this.flushBrowserAssistanceDismissals();
       for (const device of listRevokedPlatformPushDevices(Date.now())) {
         try {
           await removePlatformPushDevice(device.pushToken);
@@ -178,14 +188,47 @@ export class NotificationService {
         }
         endpointId = platformPushEndpoint(reference);
       }
+      const alertMeta = extractBrowserPushAlertMeta(delivery.event);
       const ticket = await (this.options.sendPush ?? sendPlatformPush)({
         endpointId: endpointId ?? delivery.pushToken, eventId: delivery.event.id, locale: delivery.locale,
         target: delivery.event.target, expiresAt,
+        ...(alertMeta ? { alertMeta } : {}),
       }, fetchImpl);
       // The platform queue has accepted the job; the device has not acknowledged it yet.
       markNotificationDeliveryAccepted(delivery.event.id, delivery.deviceId, ticket, Number.MAX_SAFE_INTEGER);
     } catch (err) {
       this.retryOrFail(delivery, err);
+    }
+  }
+
+  private async flushBrowserAssistanceDismissals(): Promise<void> {
+    if (process.env.XOPC_DISABLE_EXTERNAL_PUSH === '1' || process.env.XOPC_DISABLE_EXTERNAL_PUSH === 'true') {
+      return;
+    }
+    const fetchImpl = this.options.fetch ?? fetch;
+    const sender = this.options.sendPush ?? sendPlatformPush;
+    for (const [waitId] of pendingBrowserAssistanceDismissals()) {
+      const delivered = listDeliveredPushTargetsByDedupeKey(`browser.assistance:${waitId}`);
+      await Promise.all(delivered.map(async (item) => {
+        if (item.platform === 'harmonyos') return;
+        const endpointId = platformPushEndpoint(item.pushToken);
+        if (!endpointId && !this.options.sendPush) return;
+        const alertMeta = extractBrowserPushAlertMeta(item.event);
+        try {
+          await sender({
+            endpointId: endpointId ?? item.pushToken,
+            eventId: `dismiss:${waitId}:${item.deviceId}`.slice(0, 160),
+            locale: item.locale,
+            target: item.event.target,
+            ...(alertMeta ? { alertMeta } : {}),
+            action: 'dismiss',
+            expiresAt: Date.now() + 10 * 60_000,
+          }, fetchImpl);
+        } catch (err) {
+          log.debug({ err, waitId, deviceId: item.deviceId }, 'Silent browser takeover dismissal push failed');
+        }
+      }));
+      settleBrowserAssistanceDismissal(waitId);
     }
   }
 

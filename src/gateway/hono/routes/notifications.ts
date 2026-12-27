@@ -1,5 +1,7 @@
 import type { Hono } from 'hono';
+import type { ProductNotification } from '@xopcai/gateway-contract';
 
+import { browserAssistance } from '../../../browser/assistance.js';
 import {
   acknowledgeNotification,
   getNotificationEvent,
@@ -24,7 +26,57 @@ function stringField(value: unknown, maxLength: number): string | null {
     : null;
 }
 
-export function registerNotificationRoutes(authenticated: Hono, _deps: AuthenticatedRouteDeps): void {
+function resolveBrowserTakeoverAckState(
+  event: ProductNotification | null,
+  deps: AuthenticatedRouteDeps | undefined,
+): Record<string, unknown> | undefined {
+  if (!event) return undefined;
+  const target = event.target;
+  if ((target.kind !== 'chat' && target.kind !== 'task') || !target.browserWaitId || !target.conversationId) {
+    return undefined;
+  }
+  const wait = browserAssistance(target.conversationId);
+  const live = deps?.service?.managedBrowserLive;
+  if (!live && !wait) return undefined;
+
+  const isOpenMatch = Boolean(wait && wait.id === target.browserWaitId && wait.status === 'open');
+  if (!isOpenMatch || !wait) {
+    return {
+      state: 'settled',
+      waitId: target.browserWaitId,
+      conversationId: target.conversationId,
+    };
+  }
+
+  const liveSnapshot = live?.status(target.conversationId);
+  const isLive = Boolean(liveSnapshot?.available && liveSnapshot.browserSessionId === wait.checkpoint.browserSessionId);
+  if (isLive) {
+    return {
+      state: 'live',
+      waitId: wait.id,
+      conversationId: target.conversationId,
+      browserSessionId: wait.checkpoint.browserSessionId,
+      ...(wait.checkpoint.category ? { category: wait.checkpoint.category } : {}),
+      url: liveSnapshot?.url || wait.checkpoint.url,
+      title: liveSnapshot?.title || wait.checkpoint.title,
+      reason: wait.checkpoint.reason,
+    };
+  }
+
+  const recoverable = !wait.checkpoint.extensionTab && /^https?:\/\//i.test(wait.checkpoint.url);
+  return {
+    state: recoverable ? 'recoverable' : 'settled',
+    waitId: wait.id,
+    conversationId: target.conversationId,
+    browserSessionId: wait.checkpoint.browserSessionId,
+    ...(wait.checkpoint.category ? { category: wait.checkpoint.category } : {}),
+    url: wait.checkpoint.url,
+    title: wait.checkpoint.title,
+    reason: wait.checkpoint.reason,
+  };
+}
+
+export function registerNotificationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   authenticated.get('/api/notifications', (c) => {
     const result = listNotificationEvents({
       afterId: c.req.query('after')?.trim() || undefined,
@@ -55,7 +107,13 @@ export function registerNotificationRoutes(authenticated: Hono, _deps: Authentic
     if (!acknowledgeNotification(c.req.param('id'), consumerId, surface, deviceId)) {
       return c.json({ ok: false, error: 'Notification not found' }, 404);
     }
-    return c.json({ ok: true, ...(deviceId ? { target: getNotificationEvent(c.req.param('id'))?.target } : {}) });
+    const event = deviceId ? getNotificationEvent(c.req.param('id')) : null;
+    const browserTakeover = deviceId ? resolveBrowserTakeoverAckState(event, deps) : undefined;
+    return c.json({
+      ok: true,
+      ...(event ? { target: event.target } : {}),
+      ...(browserTakeover ? { browserTakeover } : {}),
+    });
   });
 
   authenticated.get('/api/notifications/metrics', (c) => {

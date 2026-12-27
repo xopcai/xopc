@@ -2378,16 +2378,35 @@ struct AppRootView: View {
             guard appState.activateGatewayProfile(id: profile.id) else { return }
         }
         let configuration = appState.gatewayConfiguration
-        do {
-            let target = try await push.acknowledge(click.eventId, using: configuration)
-            guard !Task.isCancelled, appState.activeGatewayProfileID == profile.id else { return }
-            defer { push.forget(route) }
-            guard let target else { return }
-            setSidebar(false)
-            openMobilePushTarget(target)
-        } catch GatewayClientError.http(statusCode: 404, message: _) {
-            push.forget(route)
-        } catch {}
+        if profile.isCloud {
+            Task { await appState.warmCloudSession(configuration: configuration) }
+        }
+        let retryDelays: [Duration] = [
+            .milliseconds(600), .seconds(1), .milliseconds(1500), .seconds(2),
+            .seconds(2), .seconds(3), .seconds(3), .seconds(4), .seconds(4), .seconds(5),
+        ]
+        var attempt = 0
+        while !Task.isCancelled, scenePhase == .active, appState.activeGatewayProfileID == profile.id {
+            do {
+                let ack = try await push.acknowledge(click.eventId, using: configuration)
+                guard !Task.isCancelled, appState.activeGatewayProfileID == profile.id else { return }
+                defer { push.forget(route) }
+                guard let target = ack.target else { return }
+                setSidebar(false)
+                openMobilePushTarget(target, browserTakeover: ack.browserTakeover)
+                return
+            } catch GatewayClientError.http(statusCode: 404, message: _) {
+                push.forget(route)
+                return
+            } catch GatewayClientError.http(statusCode: 401, message: _) {
+                return
+            } catch {
+                guard attempt < retryDelays.count else { return }
+                let wait = retryDelays[attempt]
+                attempt += 1
+                try? await Task.sleep(for: wait)
+            }
+        }
     }
 
     private func drainPendingQuickAction() {
@@ -2420,12 +2439,12 @@ struct AppRootView: View {
         }
     }
 
-    private func openMobilePushTarget(_ target: MobilePushTarget) {
+    private func openMobilePushTarget(_ target: MobilePushTarget, browserTakeover: BrowserTakeoverAckInfo? = nil) {
         let configuration = appState.gatewayConfiguration
         let assistantID = assistantAgent.record(using: configuration)?.conversationId
         appState.openPushTarget(target, assistantConversationID: assistantID, defaultAgentID: defaultAgentID)
         if target.isBrowserTakeover, let id = target.conversationId, MobilePushClick.validID(id) {
-            Task { await browserLive.refreshStatus(for: id) }
+            Task { await browserLive.openTakeoverFromNotification(conversationID: id, ack: browserTakeover) }
         }
         if target.kind == "chat" || target.isBrowserTakeover,
            let id = target.conversationId, MobilePushClick.validID(id),

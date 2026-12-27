@@ -107,6 +107,54 @@ extension GatewayClient {
         return payload
     }
 
+    func pauseManagedBrowserForBackgroundGrace(
+        conversationID: String,
+        clientID: String,
+        epoch: Int,
+        graceMs: Int = 60_000
+    ) async throws -> BrowserPreviewStatus {
+        struct GraceBody: Encodable {
+            let clientId: String
+            let epoch: Int
+            let graceMs: Int
+        }
+        let segment = try pathSegment(conversationID)
+        let body = try encoder.encode(GraceBody(clientId: clientID, epoch: epoch, graceMs: graceMs))
+        let envelope: ManagedStatusEnvelope = try await request(
+            path: "/api/browser/managed/\(segment)/pause-grace",
+            method: "POST",
+            body: body,
+            timeout: 8
+        )
+        guard envelope.ok == true, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "延长后台保护租约失败")
+        }
+        return payload
+    }
+
+    func recoverManagedBrowserAssistance(
+        conversationID: String,
+        clientID: String,
+        waitId: String? = nil
+    ) async throws -> BrowserPreviewStatus {
+        struct RecoverBody: Encodable {
+            let clientId: String
+            let waitId: String?
+        }
+        let segment = try pathSegment(conversationID)
+        let body = try encoder.encode(RecoverBody(clientId: clientID, waitId: waitId))
+        let envelope: ManagedStatusEnvelope = try await request(
+            path: "/api/browser/managed/\(segment)/recover-assistance",
+            method: "POST",
+            body: body,
+            timeout: 30
+        )
+        guard envelope.ok == true, let payload = envelope.payload else {
+            throw GatewayClientError.server(envelope.error?.message ?? "恢复浏览器页面失败")
+        }
+        return payload
+    }
+
     @discardableResult
     func releaseManagedBrowser(
         conversationID: String,
