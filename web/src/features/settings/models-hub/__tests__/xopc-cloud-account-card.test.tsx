@@ -26,7 +26,7 @@ describe('Cloud Credit account', () => {
     state.data = { schemaVersion: 2, creditUnit: { unit: 'credit', microPerCredit: '10000', version: 'credit-v1' },
       balance: { availableCreditMicro: '84320', purchasedCreditMicro: '84000', grantedCreditMicro: '320', usageReservedCreditMicro: '10000', refundReservedCreditMicro: '10000', expiring: [], updatedAt: '2026-10-11T00:00:00.000Z' },
       usage: { chargedCreditMicro: '1842', requests: 38, totalTokens: 126480 },
-      links: { purchase: 'https://console.xopc.ai/models/credits/purchase', details: 'https://console.xopc.ai/models/billing' } };
+      links: { purchase: 'https://console.xopc.ai/models/billing?pane=topup', details: 'https://console.xopc.ai/models/billing' } };
     const element = render();
     expect(element.textContent).toContain('8.4Credits');
     expect(element.textContent).toContain('0.2 Credits');

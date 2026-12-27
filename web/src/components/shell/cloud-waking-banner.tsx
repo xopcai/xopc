@@ -57,7 +57,7 @@ export function CloudWakingBanner() {
             : 'Insufficient Credits to continue using your cloud workspace.'}
         </span>
         <a
-          href={buildCloudBillingUrl(consoleUrl, '/models/credits/purchase')}
+          href={buildCloudBillingUrl(consoleUrl, '/models/billing?pane=topup')}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 font-medium text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
