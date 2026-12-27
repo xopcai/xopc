@@ -5,6 +5,7 @@ import {
   encodePcm16Wav,
   PcmFrameCapture,
   PcmStreamEncoder,
+  preparePcmAudioContext,
   resamplePcm,
 } from '@xopcai/composer-core/pcm-wav-recorder';
 
@@ -76,6 +77,69 @@ describe('PCM WAV recorder helpers', () => {
     expect(moduleUrl).not.toMatch(/^(?:blob|data):/);
     capture.cancel();
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('reuses a pre-prepared AudioContext without reloading the worklet module', async () => {
+    const addModule = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn().mockResolvedValue(undefined);
+    const source = { connect: vi.fn(), disconnect: vi.fn() };
+    const mutedOutput = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() };
+    class FakeAudioContext {
+      sampleRate = 48_000;
+      audioWorklet = { addModule };
+      destination = {};
+      createMediaStreamSource = vi.fn(() => source);
+      createGain = vi.fn(() => mutedOutput);
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = close;
+    }
+    class FakeAudioWorkletNode {
+      port = { onmessage: null, postMessage: vi.fn() };
+      onprocessorerror: (() => void) | null = null;
+      connect = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode);
+
+    const prepared = preparePcmAudioContext();
+    expect(addModule).toHaveBeenCalledOnce();
+    const capture = await PcmFrameCapture.start({} as MediaStream, { onSamples: vi.fn(), preparedContext: prepared });
+    expect(addModule).toHaveBeenCalledOnce();
+    capture.cancel();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('closes an unclaimed prepared AudioContext when cancelled early', async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    class FakeAudioContext {
+      sampleRate = 48_000;
+      audioWorklet = { addModule: vi.fn(() => new Promise(() => {})) };
+      close = close;
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('AudioWorkletNode', class {});
+
+    const prepared = preparePcmAudioContext();
+    prepared.cancel();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('closes a prepared AudioContext cancelled after addModule resolved but before claim', async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    class FakeAudioContext {
+      sampleRate = 48_000;
+      audioWorklet = { addModule: vi.fn().mockResolvedValue(undefined) };
+      close = close;
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('AudioWorkletNode', class {});
+
+    const prepared = preparePcmAudioContext();
+    await prepared.ready;
+    prepared.cancel();
+    expect(close).toHaveBeenCalledOnce();
+    await expect(prepared.claim()).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it.each(['module', 'resume'])('releases audio resources when %s startup never settles', async (stage) => {

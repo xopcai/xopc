@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PcmWavRecorder } from '@xopcai/composer-core/pcm-wav-recorder';
+import { PcmWavRecorder, preparePcmAudioContext, type PreparedPcmAudioContext } from '@xopcai/composer-core/pcm-wav-recorder';
 import { gatewayFetch } from './auth';
 import { t } from '../i18n';
 import { MicrophoneIcon } from './icons';
@@ -12,6 +12,7 @@ export function VoiceInput({ disabled, onTranscript, onBusy }: {
   const [needsPermission, setNeedsPermission] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const recorder = useRef<PcmWavRecorder | undefined>(undefined);
+  const preparedContextRef = useRef<PreparedPcmAudioContext | undefined>(undefined);
   const stream = useRef<MediaStream | undefined>(undefined);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
@@ -20,10 +21,10 @@ export function VoiceInput({ disabled, onTranscript, onBusy }: {
   const busy = useRef(false);
   const stopTracks = (media = stream.current) => { media?.getTracks().forEach(track => track.stop()); if (stream.current === media) { stream.current = undefined; clearInterval(timer.current); } };
   function cancel() {
-    generation.current++; controller.current?.abort(); recorder.current?.cancel(); recorder.current = undefined;
+    generation.current++; controller.current?.abort(); preparedContextRef.current?.cancel(); preparedContextRef.current = undefined; recorder.current?.cancel(); recorder.current = undefined;
     stopTracks(); busy.current = false; audio.current = undefined; setState('idle'); onBusy(false);
   }
-  useEffect(() => () => { generation.current++; controller.current?.abort(); recorder.current?.cancel(); stopTracks(); onBusy(false); }, []);
+  useEffect(() => () => { generation.current++; controller.current?.abort(); preparedContextRef.current?.cancel(); preparedContextRef.current = undefined; recorder.current?.cancel(); stopTracks(); onBusy(false); }, []);
 
   async function transcribe(blob: Blob, id: number) {
     setState('transcribing'); setError(''); busy.current = true; onBusy(true);
@@ -65,12 +66,31 @@ export function VoiceInput({ disabled, onTranscript, onBusy }: {
       const statusResponse = await gatewayFetch('/api/status');
       if (!statusResponse.ok) throw new Error(t('errorGatewayStatus', String(statusResponse.status)));
       const status = await statusResponse.json();
-      if (!status.voice?.sttAvailable) throw new Error(t('voiceUnavailable'));
+      const dictationAvailable = status.voice?.dictation
+        ? status.voice.dictation.mode !== 'unavailable'
+        : Boolean(status.voice?.sttAvailable);
+      if (!dictationAvailable) throw new Error(t('voiceUnavailable'));
       if (generation.current !== id) return;
-      const media = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (generation.current !== id) { media.getTracks().forEach(track => track.stop()); return; }
+      const preparedContext: PreparedPcmAudioContext | undefined =
+        typeof preparePcmAudioContext === 'function' ? preparePcmAudioContext() : undefined;
+      preparedContextRef.current = preparedContext;
+      let media: MediaStream;
+      try {
+        media = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (cause) {
+        preparedContext?.cancel();
+        if (preparedContextRef.current === preparedContext) preparedContextRef.current = undefined;
+        throw cause;
+      }
+      if (generation.current !== id) {
+        preparedContext?.cancel();
+        if (preparedContextRef.current === preparedContext) preparedContextRef.current = undefined;
+        media.getTracks().forEach(track => track.stop());
+        return;
+      }
       stream.current = media;
-      const next = await PcmWavRecorder.start(media);
+      const next = await PcmWavRecorder.start(media, preparedContext ? { preparedContext } : undefined);
+      if (preparedContextRef.current === preparedContext) preparedContextRef.current = undefined;
       if (generation.current !== id) { next.cancel(); media.getTracks().forEach(track => track.stop()); return; }
       recorder.current = next; setSeconds(0); setState('recording');
       const started = Date.now();

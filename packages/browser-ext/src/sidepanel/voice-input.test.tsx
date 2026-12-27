@@ -4,7 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ gatewayFetch: vi.fn(), getUserMedia: vi.fn(), start: vi.fn(), cancel: vi.fn(), stop: vi.fn() }));
 vi.mock('./auth', () => ({ gatewayFetch: mocks.gatewayFetch }));
-vi.mock('@xopcai/composer-core/pcm-wav-recorder', () => ({ PcmWavRecorder: { start: mocks.start } }));
+vi.mock('@xopcai/composer-core/pcm-wav-recorder', () => ({
+  preparePcmAudioContext: () => ({ ready: Promise.resolve({}), cancel: vi.fn() }),
+  PcmWavRecorder: { start: mocks.start },
+}));
 import { MicrophonePermission } from './microphone-permission';
 import { VoiceInput } from './voice-input';
 let root: ReturnType<typeof createRoot>;

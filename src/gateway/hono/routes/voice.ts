@@ -16,6 +16,7 @@ import { getCredentialResolver } from '../../../auth/credentials.js';
 import { z } from 'zod';
 
 import { ConfigSchema, type Config } from '../../../config/schema.js';
+import { getVoiceModelsConfig } from '../../../config/voice.js';
 import { withModelConfigLock } from '../../../session/model-config-lock.js';
 import { getDefaultModelSync, resolveModel } from '../../../providers/index.js';
 import { completeWithResolvedCredentials } from '../../../providers/model-call.js';
@@ -355,6 +356,11 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
       return c.json({ ok: false, error: { message: payload.error } }, 500);
     }
     return c.json({ ok: true, payload });
+  });
+
+  authenticated.get('/api/voice/models', (c) => {
+    const models = getVoiceModelsConfig();
+    return c.json({ ok: true, payload: { models } });
   });
 
   /**

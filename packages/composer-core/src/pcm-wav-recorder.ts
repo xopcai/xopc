@@ -9,9 +9,17 @@ export interface RecorderAudioLevel {
   speaking: boolean;
 }
 
+export interface PreparedPcmAudioContext {
+  readonly ready: Promise<AudioContext>;
+  /** Transfer ownership of the prepared AudioContext to a consumer. */
+  claim(): Promise<AudioContext>;
+  cancel(): void;
+}
+
 export interface PcmWavRecorderOptions {
   onAudioLevel?: (sample: RecorderAudioLevel) => void;
   speechThreshold?: number;
+  preparedContext?: PreparedPcmAudioContext;
 }
 
 export interface PcmFrameCaptureOptions extends PcmWavRecorderOptions {
@@ -138,6 +146,72 @@ type CaptureMessage =
   | { type: 'samples'; buffer: ArrayBuffer }
   | { type: 'flushed' };
 
+/**
+ * Create an AudioContext and load the PCM capture AudioWorklet module ahead of
+ * `getUserMedia` so module compilation overlaps with microphone device startup.
+ */
+export function preparePcmAudioContext(): PreparedPcmAudioContext {
+  if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {
+    const unsupported = Promise.reject(new Error('PCM audio recording is not supported in this browser'));
+    unsupported.catch(() => undefined);
+    return {
+      ready: unsupported,
+      claim: () => unsupported,
+      cancel: () => undefined,
+    };
+  }
+  const context = new AudioContext({ latencyHint: 'interactive' });
+  let cancelled = false;
+  let claimed = false;
+  let closed = false;
+  const closeOnce = () => {
+    if (closed) return;
+    closed = true;
+    void context.close().catch(() => undefined);
+  };
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => {
+      reject(new DOMException('PCM audio capture startup timed out', 'TimeoutError'));
+    }, CAPTURE_START_TIMEOUT_MS);
+  });
+  const ready = Promise.race([
+    context.audioWorklet.addModule(pcmCaptureWorkletUrl).then(() => {
+      if (cancelled) {
+        closeOnce();
+        throw new DOMException('PCM audio capture cancelled', 'AbortError');
+      }
+      return context;
+    }),
+    deadline,
+  ]).catch((error) => {
+    closeOnce();
+    throw error;
+  }).finally(() => {
+    clearTimeout(timeout);
+  });
+  // Suppress unhandled rejection when callers cancel before claiming `ready`.
+  ready.catch(() => undefined);
+  return {
+    ready,
+    claim() {
+      if (cancelled) {
+        return Promise.reject(new DOMException('PCM audio capture cancelled', 'AbortError'));
+      }
+      claimed = true;
+      return ready;
+    },
+    cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(timeout);
+      if (!claimed) {
+        closeOnce();
+      }
+    },
+  };
+}
+
 /** Shared AudioWorklet PCM source used by short dictation and long discussions. */
 export class PcmFrameCapture {
   readonly sampleRate: number;
@@ -181,7 +255,7 @@ export class PcmFrameCapture {
     if (typeof AudioWorkletNode === 'undefined') {
       throw new Error('PCM audio recording is not supported in this browser');
     }
-    const context = new AudioContext();
+    let context: AudioContext | undefined;
     let capture: PcmFrameCapture | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
@@ -190,7 +264,15 @@ export class PcmFrameCapture {
       }, CAPTURE_START_TIMEOUT_MS);
     });
     try {
-      await Promise.race([context.audioWorklet.addModule(pcmCaptureWorkletUrl), deadline]);
+      if (options.preparedContext) {
+        const claimPromise = typeof options.preparedContext.claim === 'function'
+          ? options.preparedContext.claim()
+          : options.preparedContext.ready;
+        context = await Promise.race([claimPromise, deadline]);
+      } else {
+        context = new AudioContext({ latencyHint: 'interactive' });
+        await Promise.race([context.audioWorklet.addModule(pcmCaptureWorkletUrl), deadline]);
+      }
       const source = context.createMediaStreamSource(stream);
       const frameSamples = options.frameDurationMs === undefined
         ? undefined
@@ -206,7 +288,8 @@ export class PcmFrameCapture {
       return capture;
     } catch (error) {
       if (capture) capture.cancel();
-      else void context.close().catch(() => undefined);
+      else if (context) void context.close().catch(() => undefined);
+      else options.preparedContext?.cancel();
       throw error;
     } finally {
       clearTimeout(timeout);

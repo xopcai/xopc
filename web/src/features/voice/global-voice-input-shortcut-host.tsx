@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { warmDictationRouteCache } from '@/features/chat/composer/voice-transcribe-api';
 import {
   APP_SHORTCUT_RECORDING_EVENT,
   clearPendingVoiceInputToggle,
@@ -19,6 +20,11 @@ export function GlobalVoiceInputShortcutHost() {
   const shortcut = useVoiceInputShortcutStore((s) => s.shortcut);
   const recordingShortcutRef = useRef(false);
   const systemHotkeyActiveRef = useRef(false);
+
+  useEffect(() => {
+    if (!token) return;
+    warmDictationRouteCache();
+  }, [token]);
 
   useEffect(() => {
     const onRecordingChange = (event: Event) => {
@@ -44,7 +50,7 @@ export function GlobalVoiceInputShortcutHost() {
       }
 
       const target = document.querySelector('[data-voice-input-scope="note"]') ? 'note' : 'chat';
-      if (dispatchVoiceInputEvent(VOICE_INPUT_TOGGLE_EVENT, target)) return;
+      if (dispatchVoiceInputEvent(VOICE_INPUT_TOGGLE_EVENT, target, action)) return;
 
       if (action === 'press') {
         queuePendingVoiceInputToggle();
@@ -77,7 +83,7 @@ export function GlobalVoiceInputShortcutHost() {
       event.stopPropagation();
       if (!token) return;
 
-      if (!dispatchVoiceInputEvent(VOICE_INPUT_TOGGLE_EVENT, target)) {
+      if (!dispatchVoiceInputEvent(VOICE_INPUT_TOGGLE_EVENT, target, 'toggle')) {
         queuePendingVoiceInputToggle();
         navigate('/chat');
       }

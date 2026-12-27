@@ -2,6 +2,13 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { AudioLines, Image, Mic, Plus, Send, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import {
+  audioExtensionForMime,
+  ensureElectronMicrophonePermission,
+  pickSupportedAudioMimeType,
+  requestPreferredMicrophoneStream,
+} from '@/features/voice/microphone-access';
+import { acquireMicrophoneLease, releaseMicrophoneLease } from '@/features/voice/microphone-lease';
 import { cn } from '@/lib/cn';
 
 export type QuickCaptureBarProps = {
@@ -25,12 +32,6 @@ export type QuickCaptureBarProps = {
 
 const MAX_RECORDING_MS = 30_000;
 
-function pickAudioMimeType(): string | undefined {
-  if (typeof MediaRecorder === 'undefined') return undefined;
-  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type));
-}
-
 export function QuickCaptureBar({
   placeholder,
   submitLabel,
@@ -53,6 +54,9 @@ export function QuickCaptureBar({
   const [recording, setRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [voiceBusy, setVoiceBusy] = useState(false);
+  const ownerRef = useRef(Symbol('quick-capture-bar'));
+  const mountedRef = useRef(true);
+  const startingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -62,6 +66,8 @@ export function QuickCaptureBar({
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cleanupRecording = useCallback(() => {
+    startingRef.current = false;
+    releaseMicrophoneLease(ownerRef.current);
     if (tickRef.current) {
       clearInterval(tickRef.current);
       tickRef.current = null;
@@ -78,7 +84,13 @@ export function QuickCaptureBar({
     setRecordingSec(0);
   }, []);
 
-  useEffect(() => () => cleanupRecording(), [cleanupRecording]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanupRecording();
+    };
+  }, [cleanupRecording]);
 
   const stopRecording = useCallback(async () => {
     const recorder = recorderRef.current;
@@ -95,12 +107,12 @@ export function QuickCaptureBar({
     });
 
     const durationSec = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
-    const mimeType = recorder.mimeType || pickAudioMimeType() || 'audio/webm';
+    const mimeType = recorder.mimeType || pickSupportedAudioMimeType();
     const blob = new Blob(chunksRef.current, { type: mimeType });
     cleanupRecording();
 
     if (blob.size > 0 && onVoiceCapture) {
-      const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+      const ext = audioExtensionForMime(mimeType);
       const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mimeType });
       try {
         await onVoiceCapture(file, durationSec);
@@ -114,16 +126,31 @@ export function QuickCaptureBar({
   }, [cleanupRecording, onVoiceCapture]);
 
   const startRecording = useCallback(async () => {
-    if (!onVoiceCapture || voiceBusy || recording) return;
+    if (!onVoiceCapture || voiceBusy || recording || startingRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       onVoiceError?.();
       return;
     }
+    if (!acquireMicrophoneLease(ownerRef.current)) {
+      onVoiceError?.();
+      return;
+    }
+    startingRef.current = true;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      await ensureElectronMicrophonePermission();
+      if (!mountedRef.current) {
+        cleanupRecording();
+        return;
+      }
+      const stream = await requestPreferredMicrophoneStream();
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        cleanupRecording();
+        return;
+      }
       streamRef.current = stream;
-      const mimeType = pickAudioMimeType();
+      const mimeType = pickSupportedAudioMimeType();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recorderRef.current = recorder;
       chunksRef.current = [];
@@ -134,6 +161,7 @@ export function QuickCaptureBar({
       };
 
       recorder.start();
+      startingRef.current = false;
       setRecording(true);
       setRecordingSec(0);
       tickRef.current = setInterval(() => {

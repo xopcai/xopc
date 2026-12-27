@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const media = vi.hoisted(() => ({ portal: false }));
 vi.mock('@/lib/use-media-query', () => ({ useMediaQuery: () => media.portal }));
-vi.mock('@/features/voice/realtime/use-realtime-voice', () => ({
-  useRealtimeVoice: () => ({
+vi.mock('@/features/voice/dictation/use-voice-dictation', () => ({
+  useVoiceDictation: () => ({
     phase: 'idle',
     voiceActive: false,
+    recordedDictation: false,
     elapsedLabel: '00:00',
     audioLevel: 0,
     partialTranscript: '',
     finalTranscript: '',
     error: null,
+    failureKind: null,
     settingsRequired: false,
     startVoiceInput: vi.fn(),
     cancelVoiceInput: vi.fn(),

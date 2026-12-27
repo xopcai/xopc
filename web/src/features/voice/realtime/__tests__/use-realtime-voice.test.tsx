@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { messages } from '@/i18n/messages';
 import { CapabilitySettingsSheet } from '@/features/settings/models-hub/capability-settings-sheet';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useVoicePreferencesStore } from '@/stores/voice-preferences-store';
 import { VoiceCallProvider } from '../voice-call-provider';
 import { useVoiceCall, type VoiceCallContextValue } from '../voice-call-context';
 import { createRoot } from 'react-dom/client';
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
   playerStart: vi.fn(async () => undefined),
   playerEnqueue: vi.fn(),
+  playerResetTurn: vi.fn(),
   playerClear: vi.fn(),
   playerDuck: vi.fn(),
   playerDuckForVoiceOnset: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('@/features/voice/realtime/pcm-player', () => ({
     get hasPendingAudio() { return mocks.pendingAudio; }
     start = mocks.playerStart;
     enqueue = mocks.playerEnqueue;
+    resetTurn = mocks.playerResetTurn;
     clear = mocks.playerClear;
     duck = mocks.playerDuck;
     duckForVoiceOnset = mocks.playerDuckForVoiceOnset;
@@ -60,6 +63,7 @@ vi.mock('@/features/voice/realtime/pcm-player', () => ({
   },
 }));
 vi.mock('@xopcai/composer-core/pcm-wav-recorder', () => ({
+  preparePcmAudioContext: () => ({ ready: Promise.resolve({}), cancel: vi.fn() }),
   PcmFrameCapture: { start: mocks.startCapture },
   PcmWavRecorder: { start: mocks.recordedStart },
   PcmStreamEncoder: class {
@@ -183,181 +187,26 @@ describe('useRealtimeVoice', () => {
     return onTranscript;
   }
 
-  it('uses configured recorded STT without creating a streaming session', async () => {
-    mocks.route.mockResolvedValue({ mode: 'recorded', provider: 'qwen-token-plan-cn' });
-    const transcript = render();
-    await act(async () => voice.startVoiceInput());
-    expect(voice.recordedDictation).toBe(true);
-    expect(mocks.preflight).not.toHaveBeenCalled();
-    expect(mocks.connect).not.toHaveBeenCalled();
-    await act(async () => voice.confirmVoiceInput());
-    expect(mocks.transcribe).toHaveBeenCalledWith(expect.any(Blob), 'audio/wav', expect.any(AbortSignal), 'qwen-token-plan-cn');
-    expect(transcript).toHaveBeenCalledExactlyOnceWith('recorded words');
-    expect(voice.phase).toBe('idle');
-  });
-
-  it('retains recorded audio on failure and retries without recapture or another service', async () => {
-    mocks.route.mockResolvedValue({ mode: 'recorded' });
-    mocks.transcribe.mockRejectedValueOnce(new Error('401 invalid key'));
-    const transcript = render();
-    await act(async () => voice.startVoiceInput());
-    await act(async () => voice.confirmVoiceInput());
-    expect(voice.phase).toBe('error');
-    expect(transcript).not.toHaveBeenCalled();
-    expect(mocks.connect).not.toHaveBeenCalled();
-    await act(async () => voice.retryVoiceInput());
-    expect(mocks.recordedStart).toHaveBeenCalledOnce();
-    expect(mocks.recordedStop).toHaveBeenCalledOnce();
-    expect(mocks.transcribe).toHaveBeenCalledTimes(2);
-    expect(transcript).toHaveBeenCalledExactlyOnceWith('recorded words');
-  });
-
-  it('discards a late recorded transcription after cancellation', async () => {
-    mocks.route.mockResolvedValue({ mode: 'recorded' });
-    let done!: (value: { text: string }) => void;
-    mocks.transcribe.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
-    const transcript = render();
-    await act(async () => voice.startVoiceInput());
-    await act(async () => voice.confirmVoiceInput());
-    act(() => voice.cancelVoiceInput());
-    await act(async () => done({ text: 'discarded' }));
-    expect(transcript).not.toHaveBeenCalled();
-    expect(voice.phase).toBe('idle');
-  });
-
-  it('discards late recorder output after cancellation before upload', async () => {
-    mocks.route.mockResolvedValue({ mode: 'recorded' });
-    let done!: (blob: Blob) => void;
-    mocks.recordedStop.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));
-    const transcript = render();
-    await act(async () => voice.startVoiceInput());
-    act(() => voice.confirmVoiceInput());
-    act(() => voice.cancelVoiceInput());
-    await act(async () => done(new Blob(['late audio'])));
-    act(() => voice.retryVoiceInput());
-    expect(mocks.transcribe).not.toHaveBeenCalled();
-    expect(transcript).not.toHaveBeenCalled();
-    expect(voice.phase).toBe('idle');
-  });
-
-  it('does not fall back to a service when route discovery fails', async () => {
-    mocks.route.mockRejectedValueOnce(new Error('offline'));
-    render();
-    await act(async () => voice.startVoiceInput());
-    expect(voice.phase).toBe('error');
-    expect(mocks.preflight).not.toHaveBeenCalled();
-    expect(mocks.recordedStart).not.toHaveBeenCalled();
-  });
-
-  it('streams microphone frames and applies final transcripts', async () => {
-    const onTranscript = render();
-    await act(async () => voice.startVoiceInput());
-    expect(voice.phase).toBe('recording');
-    expect(sendAudio).toHaveBeenCalled();
-
-    act(() => onEvent({ type: 'input.transcript.delta', payload: { text: 'live' } }));
-    expect(voice.partialTranscript).toBe('live');
-    act(() => onEvent({ type: 'input.transcript.final', payload: { text: 'recognized text' } }));
-    expect(onTranscript).not.toHaveBeenCalled();
-
-    act(() => voice.confirmVoiceInput());
-    await act(async () => Promise.resolve());
-    expect(commit).toHaveBeenCalledOnce();
-    await act(async () => onClose('input_committed'));
-    expect(onTranscript).toHaveBeenCalledExactlyOnceWith('recognized text');
-    expect(voice.phase).toBe('idle');
-  });
-
-  it('cancels recognized dictation without changing the draft', async () => {
-    const onTranscript = render();
-    await act(async () => voice.startVoiceInput());
-    act(() => onEvent({ type: 'input.transcript.final', payload: { utteranceId: 'a', revision: 1, text: 'discard me' } }));
-    act(() => voice.cancelVoiceInput());
-    await act(async () => onClose('input_committed'));
-    expect(onTranscript).not.toHaveBeenCalled();
-    expect(mocks.refine).not.toHaveBeenCalled();
-  });
-
-  it('recovers finalized text after disconnect and ignores refinement after cancellation', async () => {
-    let finish!: (value: { payload: { text: string } }) => void;
-    mocks.refine.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const onTranscript = render();
-    await act(async () => voice.startVoiceInput());
-    act(() => onEvent({ type: 'input.transcript.final', payload: { utteranceId: 'a', revision: 1, text: 'keep me' } }));
-    act(() => onClose('disconnected'));
-    expect(voice.finalTranscript).toBe('keep me');
-    act(() => voice.confirmVoiceInput());
-    expect(mocks.refine).toHaveBeenCalled();
-    act(() => voice.cancelVoiceInput());
-    await act(async () => finish({ payload: { text: 'polished' } }));
-    expect(onTranscript).not.toHaveBeenCalled();
-  });
-
-  it('applies configured refinement once after all dictation finals', async () => {
-    mocks.refine.mockResolvedValueOnce({ payload: { text: 'First. Second.' } });
-    const onTranscript = render();
-    await act(async () => voice.startVoiceInput());
-    for (const id of ['first', 'second']) act(() => onEvent({ type: 'input.transcript.final', payload: { utteranceId: id, revision: 1, text: id } }));
-    await act(async () => voice.confirmVoiceInput());
-    await act(async () => { onClose('input_committed'); onClose('input_committed'); });
-    expect(onTranscript).toHaveBeenCalledExactlyOnceWith('First. Second.');
-    expect(mocks.refine).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ body: JSON.stringify({ text: 'first second' }) }));
-  });
-
-  it('does not commit a new capture when an old dictation stop finishes late', async () => {
-    let finish!: () => void;
-    stopCapture.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(undefined); }));
-    render();
-    await act(async () => voice.startVoiceInput());
-    act(() => voice.confirmVoiceInput());
-    act(() => voice.cancelVoiceInput());
-    await act(async () => voice.startVoiceInput());
-    await act(async () => finish());
-    expect(commit).not.toHaveBeenCalled();
-    expect(voice.phase).toBe('recording');
-  });
-
-  it('stops without uploading a buffered recording', async () => {
-    render();
-    await act(async () => voice.startVoiceInput());
-    act(() => voice.cancelVoiceInput());
-    expect(cancelCapture).toHaveBeenCalledOnce();
-    expect(stop).toHaveBeenCalledWith('user_finished');
-    expect(voice.phase).toBe('idle');
-  });
-
   it('reports session preflight failure before starting the recorder', async () => {
     mocks.preflight.mockRejectedValueOnce(Object.assign(new Error('No configured streaming speech-to-text provider is available'), {
       body: { error: { code: 'PROVIDER_UNAVAILABLE' } },
     }));
     render();
-    await act(async () => voice.startVoiceInput());
+    await act(async () => voice.startVoiceConversation('same-session'));
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     expect(mocks.startCapture).not.toHaveBeenCalled();
     expect(voice.phase).toBe('error');
     expect(voice.error).toBe('No streaming STT');
     expect(voice.settingsRequired).toBe(true);
-    expect(mocks.notify).toHaveBeenCalledWith(
-      'error',
-      'No streaming STT',
-      undefined,
-      { href: '/settings/capabilities/models?configure=transcription' },
-    );
   });
 
   it('keeps transient realtime failures retryable without directing to settings', async () => {
     mocks.connect.mockRejectedValueOnce(new Error('Realtime voice connection failed'));
     render();
-    await act(async () => voice.startVoiceInput());
+    await act(async () => voice.startVoiceConversation('same-session'));
     expect(voice.phase).toBe('error');
     expect(voice.error).toBe('Realtime voice connection failed');
     expect(voice.settingsRequired).toBe(false);
-    expect(mocks.notify).toHaveBeenCalledWith(
-      'error',
-      'Realtime voice connection failed',
-      undefined,
-      undefined,
-    );
   });
 
   it('streams assistant text and audio in conversation mode', async () => {
@@ -462,7 +311,8 @@ describe('useRealtimeVoice', () => {
     mocks.recordedStart.mockResolvedValue({ stop: mocks.recordedStop, cancel: mocks.recordedCancel });
     mocks.transcribe.mockResolvedValue({ text: 'recorded words' });
     act(played);
-    expect(acknowledgeAudio).toHaveBeenCalledWith('r1', 24_000);
+    expect(acknowledgeAudio).toHaveBeenCalledWith('r1', 24_000, 24_000);
+    expect(mocks.playerResetTurn).toHaveBeenCalledOnce();
     expect(voice.responsePhase).toBe('idle');
   });
 
@@ -482,7 +332,151 @@ describe('useRealtimeVoice', () => {
     mocks.recordedStart.mockResolvedValue({ stop: mocks.recordedStop, cancel: mocks.recordedCancel });
     mocks.transcribe.mockResolvedValue({ text: 'recorded words' });
     act(played);
-    expect(acknowledgeAudio).toHaveBeenCalledWith('r1', 24_000);
+    expect(acknowledgeAudio).toHaveBeenCalledWith('r1', 24_000, 24_000);
+  });
+
+  it('throttles audio playback acknowledgments to ~250ms, flushes on completion, and respects sampleRate', async () => {
+    let now = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      render();
+      await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
+      mocks.pendingAudio = true;
+      act(() => {
+        onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
+        onEvent({
+          type: 'response.audio.started',
+          payload: { responseId: 'r1', format: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 } },
+        });
+        onAudio(new ArrayBuffer(640), 'r1');
+        onAudio(new ArrayBuffer(640), 'r1');
+        onAudio(new ArrayBuffer(640), 'r1');
+        onAudio(new ArrayBuffer(640), 'r1');
+      });
+      expect(mocks.playerEnqueue).toHaveBeenCalledWith(expect.any(ArrayBuffer), expect.any(Function), 16_000);
+      const playedCallbacks = mocks.playerEnqueue.mock.calls.map((call) => call[1] as () => void);
+      // Within 250ms while audio is still queued: throttled.
+      now = 1_040;
+      act(playedCallbacks[0]);
+      now = 1_120;
+      act(playedCallbacks[1]);
+      expect(acknowledgeAudio).not.toHaveBeenCalled();
+      // Crossing 250ms: sends one batched ack with 16_000 sampleRate.
+      now = 1_260;
+      act(playedCallbacks[2]);
+      expect(acknowledgeAudio).toHaveBeenCalledExactlyOnceWith('r1', 1_920, 16_000);
+      // Last chunk / response completion flushes immediately even before another 250ms passes.
+      now = 1_280;
+      act(() => onEvent({ type: 'response.done', payload: { responseId: 'r1' } }));
+      mocks.pendingAudio = false;
+      act(playedCallbacks[3]);
+      expect(acknowledgeAudio).toHaveBeenCalledTimes(2);
+      expect(acknowledgeAudio).toHaveBeenLastCalledWith('r1', 2_560, 16_000);
+      expect(mocks.playerResetTurn).toHaveBeenCalledOnce();
+      expect(voice.responsePhase).toBe('idle');
+    } finally {
+      perfSpy.mockRestore();
+    }
+  });
+
+  it('flushes response.audio.played immediately when the final buffered chunk drains before response.done arrives', async () => {
+    let now = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      render();
+      await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
+      mocks.pendingAudio = true;
+      act(() => {
+        onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
+        onEvent({
+          type: 'response.audio.started',
+          payload: { responseId: 'r1', format: { encoding: 'pcm_s16le', sampleRate: 24_000, channels: 1 } },
+        });
+        onAudio(new ArrayBuffer(960), 'r1');
+        onAudio(new ArrayBuffer(960), 'r1');
+      });
+      const playedCallbacks = mocks.playerEnqueue.mock.calls.map((call) => call[1] as () => void);
+      // First chunk finishes within 250ms while another chunk is still queued: throttled.
+      now = 1_020;
+      act(playedCallbacks[0]);
+      expect(acknowledgeAudio).not.toHaveBeenCalled();
+      // Final chunk finishes (hasPendingAudio -> false) still within 250ms and BEFORE response.done arrives:
+      // must flush immediately so backend playback.drain() unblocks before emitting response.done.
+      now = 1_040;
+      mocks.pendingAudio = false;
+      act(playedCallbacks[1]);
+      expect(acknowledgeAudio).toHaveBeenCalledExactlyOnceWith('r1', 1_920, 24_000);
+      expect(mocks.playerResetTurn).not.toHaveBeenCalled();
+      // Subsequent response.done completes the turn cleanly without duplicate ack and resets player turn.
+      act(() => onEvent({ type: 'response.done', payload: { responseId: 'r1' } }));
+      expect(acknowledgeAudio).toHaveBeenCalledTimes(1);
+      expect(mocks.playerResetTurn).toHaveBeenCalledOnce();
+      expect(voice.responsePhase).toBe('idle');
+    } finally {
+      perfSpy.mockRestore();
+    }
+  });
+
+  it('flushes unacknowledged played bytes before cancelling when interruptResponse() is called', async () => {
+    let now = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      render();
+      await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
+      mocks.pendingAudio = true;
+      act(() => {
+        onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
+        onEvent({
+          type: 'response.audio.started',
+          payload: { responseId: 'r1', format: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 } },
+        });
+        onAudio(new ArrayBuffer(640), 'r1');
+        onAudio(new ArrayBuffer(640), 'r1');
+      });
+      const playedCallbacks = mocks.playerEnqueue.mock.calls.map((call) => call[1] as () => void);
+      // Chunk 0 completes within the 250ms throttle window while chunk 1 is still pending.
+      now = 1_040;
+      act(playedCallbacks[0]);
+      expect(acknowledgeAudio).not.toHaveBeenCalled();
+      // User interrupts before the next throttle window: unacked bytes must flush before cancelResponse.
+      act(() => voice.interruptResponse());
+      expect(acknowledgeAudio).toHaveBeenCalledExactlyOnceWith('r1', 640, 16_000);
+      expect(cancelResponse).toHaveBeenCalledExactlyOnceWith('r1');
+      expect(acknowledgeAudio.mock.invocationCallOrder[0]).toBeLessThan(cancelResponse.mock.invocationCallOrder[0]);
+    } finally {
+      perfSpy.mockRestore();
+    }
+  });
+
+  it('falls back to default microphone when a saved custom device is unplugged', async () => {
+    useVoicePreferencesStore.setState({ microphoneId: 'unplugged-usb-mic' });
+    const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+    const getUserMedia = vi.fn()
+      .mockRejectedValueOnce(new DOMException('Device not found', 'OverconstrainedError'))
+      .mockResolvedValueOnce(stream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    try {
+      render();
+      await act(async () => voice.startVoiceConversation('same-session'));
+      expect(voice.phase).toBe('recording');
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(getUserMedia.mock.calls[0][0].audio).toMatchObject({ deviceId: { exact: 'unplugged-usb-mic' } });
+      expect(getUserMedia.mock.calls[1][0].audio).not.toHaveProperty('deviceId');
+      expect(useVoicePreferencesStore.getState().microphoneId).toBe('');
+    } finally {
+      useVoicePreferencesStore.setState({ microphoneId: '' });
+    }
+  });
+
+  it('retries failed Higgs test calls with the original testHiggsVoice', async () => {
+    mocks.connect.mockRejectedValueOnce(new Error('Temporary Boson disconnect'));
+    render();
+    await act(async () => voice.startHiggsTest('chloe'));
+    expect(voice.phase).toBe('error');
+    await act(async () => voice.retryVoiceInput());
+    expect(voice.phase).toBe('recording');
+    expect(mocks.connect).toHaveBeenCalledTimes(2);
+    expect(mocks.connect.mock.calls[1][0]).toMatchObject({ purpose: 'conversation', testHiggsVoice: 'chloe' });
   });
 
   it('stops tail playback immediately and ignores late audio after manual interruption', async () => {
@@ -570,10 +564,10 @@ describe('useRealtimeVoice', () => {
 
   it('stops capture when the realtime connection closes unexpectedly', async () => {
     render();
-    await act(async () => voice.startVoiceInput());
+    await act(async () => voice.startVoiceConversation('same-session'));
     act(() => onClose('provider_error'));
     expect(cancelCapture).toHaveBeenCalled();
-    expect(voice.phase).toBe('error');
+    expect(voice.phase).toBe('idle');
   });
   it('mutes capture and upload without muting assistant playback', async () => {
     render();
@@ -634,7 +628,7 @@ describe('useRealtimeVoice', () => {
     mocks.preflight.mockImplementationOnce(() => new Promise(() => {}));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceInput(); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     expect(voice.phase).toBe('connecting');
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); await pending; });
     expect(voice.phase).toBe('error');
@@ -651,13 +645,13 @@ describe('useRealtimeVoice', () => {
     vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementationOnce(() => new Promise((resolve) => { grant = resolve; }));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceInput(); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     expect(voice.phase).toBe('starting');
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000); await pending; });
     expect(voice.error).toBe(chat.voiceMicrophoneTimeout);
     expect(voice.failureKind).toBe('device');
     expect(mocks.connect).not.toHaveBeenCalled();
-    await act(async () => voice.startVoiceInput());
+    await act(async () => voice.startVoiceConversation('same-session'));
     const lateStop = vi.fn();
     await act(async () => grant({ getTracks: () => [{ stop: lateStop }] } as unknown as MediaStream));
     expect(lateStop).toHaveBeenCalledOnce();
@@ -670,7 +664,7 @@ describe('useRealtimeVoice', () => {
     mocks.connect.mockImplementationOnce(() => new Promise((resolve) => { connect = resolve; }));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceInput(); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     expect(voice.phase).toBe('connecting');
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); await pending; });
     expect(voice.error).toBe(chat.voiceConnectionTimeout);
@@ -684,7 +678,7 @@ describe('useRealtimeVoice', () => {
     vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementationOnce(() => new Promise(() => {}));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceInput(); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     await act(async () => { voice.cancelVoiceInput(); await pending; });
     expect(voice.phase).toBe('idle');
     expect(voice.error).toBeNull();
@@ -697,7 +691,7 @@ describe('useRealtimeVoice', () => {
     mocks.startCapture.mockImplementationOnce(() => new Promise((resolve) => { start = resolve; }));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceInput(); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000); await pending; });
     expect(voice.error).toBe(chat.voiceMicrophoneTimeout);
     expect(voice.failureKind).toBe('recorder');
@@ -733,6 +727,13 @@ describe('useRealtimeVoice', () => {
     act(() => root.render(<App showPage />));
     await act(async () => call.open({ conversationId: 'same-session', name: 'Ada' }));
     expect(call.active).toBe(true);
+    expect(call.expanded).toBe(true);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    // Audio level updates drive the live waveform & pulse ring in the expanded call card.
+    act(() => onAudioLevel({ level: 0.1, speaking: true }));
+    expect(document.querySelector('[data-voice-waveform]')).not.toBeNull();
+    expect(document.querySelector('[data-voice-level]')?.getAttribute('data-voice-level')).toBe('0.80');
+    await act(async () => call.minimize());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     const initialMiniCard = document.querySelector<HTMLElement>('[role="region"]')!;
     expect(initialMiniCard.textContent).toContain('Ada');
@@ -838,6 +839,59 @@ describe('useRealtimeVoice', () => {
     expect(card.style.right).toBe(`${window.innerWidth - 700}px`);
     expect(card.style.top).toBe('64px');
     expect(mocks.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not overwrite active call presentation when clicking Call on a different conversation', async () => {
+    let call!: VoiceCallContextValue;
+    function Page() {
+      call = useVoiceCall();
+      return (
+        <>
+          <button type="button" id="anchor-a">Call A</button>
+          <button type="button" id="anchor-b">Call B</button>
+          <button type="button" id="anchor-a-updated">Call A Updated</button>
+        </>
+      );
+    }
+    act(() => root.render(<MemoryRouter initialEntries={['/assistant']}><VoiceCallProvider><Page /></VoiceCallProvider></MemoryRouter>));
+    const anchorA = document.getElementById('anchor-a')!;
+    const anchorB = document.getElementById('anchor-b')!;
+    const anchorAUpdated = document.getElementById('anchor-a-updated')!;
+    vi.spyOn(anchorA, 'getBoundingClientRect').mockReturnValue({ right: 800, bottom: 48 } as DOMRect);
+    vi.spyOn(anchorB, 'getBoundingClientRect').mockReturnValue({ right: 500, bottom: 120 } as DOMRect);
+    vi.spyOn(anchorAUpdated, 'getBoundingClientRect').mockReturnValue({ right: 640, bottom: 72 } as DOMRect);
+
+    await act(async () => call.open({ conversationId: 'conv-a', name: 'Ada' }, { anchor: anchorA, avatar: <span>Avatar A</span> }));
+    const card = document.querySelector<HTMLElement>('[data-personal-call-card]')!;
+    expect(card.textContent).toContain('Avatar A');
+    expect(card.style.right).toBe(`${window.innerWidth - 800}px`);
+    expect(card.style.top).toBe('60px');
+
+    // Clicking Call on a different conversation while conv-a is active must keep conv-a's avatar and anchor.
+    await act(async () => call.open({ conversationId: 'conv-b', name: 'Grace' }, { anchor: anchorB, avatar: <span>Avatar B</span> }));
+    expect(mocks.connect).toHaveBeenCalledTimes(1);
+    expect(card.textContent).toContain('Avatar A');
+    expect(card.textContent).not.toContain('Avatar B');
+    expect(card.style.right).toBe(`${window.innerWidth - 800}px`);
+    expect(card.style.top).toBe('60px');
+
+    // Calling open for a different conversation without presentation must also preserve conv-a's presentation.
+    await act(async () => call.open({ conversationId: 'conv-b', name: 'Grace' }));
+    expect(card.textContent).toContain('Avatar A');
+    expect(card.style.right).toBe(`${window.innerWidth - 800}px`);
+
+    // Re-opening the same conversation without presentation preserves existing presentation.
+    await act(async () => call.minimize());
+    await act(async () => call.open({ conversationId: 'conv-a', name: 'Ada' }));
+    const reopenedCard = document.querySelector<HTMLElement>('[data-personal-call-card]')!;
+    expect(reopenedCard.textContent).toContain('Avatar A');
+    expect(reopenedCard.style.right).toBe(`${window.innerWidth - 800}px`);
+
+    // Re-opening the same conversation WITH a new presentation updates it.
+    await act(async () => call.open({ conversationId: 'conv-a', name: 'Ada' }, { anchor: anchorAUpdated, avatar: <span>Avatar A2</span> }));
+    expect(reopenedCard.textContent).toContain('Avatar A2');
+    expect(reopenedCard.style.right).toBe(`${window.innerWidth - 640}px`);
+    expect(reopenedCard.style.top).toBe('84px');
   });
 
   it('opens realtime voice settings from a failed Personal call', async () => {

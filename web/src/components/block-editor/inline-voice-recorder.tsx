@@ -3,31 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { formatVoiceMemoLabel, noteAttachmentRef } from '@/features/notes/note-media';
 import { rebuildNoteAgentContext, uploadNoteMedia, type NoteAttachment } from '@/features/notes/notes-api';
+import {
+  audioExtensionForMime,
+  ensureElectronMicrophonePermission,
+  pickSupportedAudioMimeType,
+  requestPreferredMicrophoneStream,
+} from '@/features/voice/microphone-access';
+import { acquireMicrophoneLease, releaseMicrophoneLease } from '@/features/voice/microphone-lease';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export interface InlineVoiceRecorderProps {
   noteId: string;
   onInserted: (payload: { attachment: NoteAttachment; href: string; label: string }) => void;
   onCancel: () => void;
-}
-
-function pickSupportedAudioMimeType(): string {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return 'audio/webm';
-  }
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-    'audio/ogg;codecs=opus',
-  ];
-  return candidates.find((item) => MediaRecorder.isTypeSupported(item)) ?? 'audio/webm';
-}
-
-function extensionForMime(mimeType: string): string {
-  if (mimeType.includes('mp4')) return 'm4a';
-  if (mimeType.includes('ogg')) return 'ogg';
-  return 'webm';
 }
 
 function formatClock(sec: number): string {
@@ -42,6 +30,7 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [levelBars, setLevelBars] = useState<number[]>(() => Array.from({ length: 12 }, () => 0.12));
 
+  const ownerRef = useRef(Symbol('inline-voice-recorder'));
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -50,6 +39,7 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
   const meterCleanupRef = useRef<(() => void) | null>(null);
 
   const stopTracks = useCallback(() => {
+    releaseMicrophoneLease(ownerRef.current);
     meterCleanupRef.current?.();
     meterCleanupRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -64,10 +54,21 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
         setErrorMessage(zh ? '当前环境不支持麦克风录音' : 'Microphone recording is not supported');
         return;
       }
+      if (!acquireMicrophoneLease(ownerRef.current)) {
+        setStatus('error');
+        setErrorMessage(zh ? '麦克风正在被其他语音功能占用' : 'Microphone is currently in use');
+        return;
+      }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        await ensureElectronMicrophonePermission();
+        if (cancelled) {
+          releaseMicrophoneLease(ownerRef.current);
+          return;
+        }
+        const stream = await requestPreferredMicrophoneStream();
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
+          releaseMicrophoneLease(ownerRef.current);
           return;
         }
         streamRef.current = stream;
@@ -113,6 +114,7 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
         }
         setStatus('recording');
       } catch (err) {
+        releaseMicrophoneLease(ownerRef.current);
         if (cancelled) return;
         setStatus('error');
         setErrorMessage(
@@ -182,7 +184,7 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
 
       const mimeType = recorder.mimeType || 'audio/webm';
       const blob = new Blob(chunksRef.current, { type: mimeType });
-      const ext = extensionForMime(mimeType);
+      const ext = audioExtensionForMime(mimeType);
       const file = new File([blob], `voice-clip-${Date.now()}.${ext}`, { type: mimeType });
       // Retry upload up to 3 times with backoff so transient weak-network jitter never loses the recorded clip.
       let attachment: NoteAttachment | undefined;
