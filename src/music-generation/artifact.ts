@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { link, mkdir, open, rm, stat } from 'node:fs/promises';
+import { link, mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import {
+  applyAigcComplianceToMediaBuffer,
+  shouldEmbedImplicitMetadata,
+  type AigcCreationKind,
+} from '../compliance/aigc-metadata.js';
+import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { fileRangeResponse } from '../media-shared/http/file-response.js';
 import { assertSafeUrl } from '../media-shared/http/ssrf-guard.js';
 import { deleteMediaUris } from '../media/session-references.js';
@@ -31,7 +37,18 @@ export async function deleteMusicArtifact(id: string): Promise<void> {
   await deleteMediaUris([buildMediaUri('outbound', `music-${id}.mp3`)], { strict: true });
 }
 
-export async function saveMusicArtifact(id: string, provider: MusicProvider, source: string, canPublish: () => boolean, key?: string): Promise<void> {
+export async function saveMusicArtifact(
+  id: string,
+  provider: MusicProvider,
+  source: string,
+  canPublish: () => boolean,
+  key?: string,
+  compliance?: {
+    policy: ResolvedCompliancePolicy;
+    isCloudOrigin?: boolean;
+    contentProducerOverride?: string;
+  },
+): Promise<void> {
   const url = new URL(source);
   const download = provider.downloadAudio && key
     ? () => provider.downloadAudio!(key, url)
@@ -87,6 +104,24 @@ export async function saveMusicArtifact(id: string, provider: MusicProvider, sou
       await file.close();
     }
     if (!canPublish()) return;
+    if (compliance && shouldEmbedImplicitMetadata(compliance.policy, { isCloudOrigin: compliance.isCloudOrigin })) {
+      const rawAudio = await readFile(temporary);
+      const compliant = applyAigcComplianceToMediaBuffer(rawAudio, 'audio/mpeg', {
+        policy: compliance.policy,
+        produceId: `music:${id}`,
+        isCloudOrigin: compliance.isCloudOrigin,
+        contentProducerOverride: compliance.contentProducerOverride,
+      });
+      if (compliant.modified && compliant.buffer.length <= MAX_AUDIO_BYTES) {
+        const handle = await open(temporary, 'w', 0o600);
+        try {
+          await handle.writeFile(compliant.buffer);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+      }
+    }
     await link(temporary, path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'EEXIST') throw error;
     });
@@ -95,7 +130,13 @@ export async function saveMusicArtifact(id: string, provider: MusicProvider, sou
   }
 }
 
-export async function readMusicArtifact(id: string, rangeHeader?: string, download = false, headOnly = false): Promise<Response> {
+export async function readMusicArtifact(
+  id: string,
+  rangeHeader?: string,
+  download = false,
+  headOnly = false,
+  options?: { aigcKind?: AigcCreationKind },
+): Promise<Response> {
   const path = artifactPath(id);
   const file = await stat(path).catch(() => null);
   if (!file?.isFile() || !file.size || file.size > MAX_AUDIO_BYTES) return new Response(null, { status: 404 });
@@ -103,6 +144,7 @@ export async function readMusicArtifact(id: string, rangeHeader?: string, downlo
     'Accept-Ranges': 'bytes', 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
   });
+  if (options?.aigcKind) headers.set('X-XOPC-AIGC-Kind', options.aigcKind);
   if (download) headers.set('Content-Disposition', 'attachment; filename="music.mp3"');
   return fileRangeResponse(path, file.size, rangeHeader, headers, headOnly);
 }

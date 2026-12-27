@@ -65,6 +65,7 @@ export const BASE_RELOAD_RULES: ReloadRule[] = [
   { prefix: 'gateway.enableHotReload', kind: 'hot', description: 'Hot reload toggle' },
 
   // Observability & runtime subsystems - hot reload
+  { prefix: 'compliance', kind: 'hot', description: 'Compliance profile and AIGC labeling policy' },
   { prefix: 'observability', kind: 'hot', description: 'Tracing storage and export' },
   { prefix: 'channels', kind: 'hot', description: 'Channel plugin accounts and policies' },
   { prefix: 'tools', kind: 'hot', description: 'Tools and web search configuration' },

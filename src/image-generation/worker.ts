@@ -5,6 +5,7 @@ import { mimeTypeFromFileName, sniffImageMimeType } from '../agent/image/generat
 import type { ImageGenerationSourceImage } from '../agent/image/generation/types.js';
 import { resolveImageGenerationModelConfigForTool } from '../agent/tools/image-generate-tool.js';
 import type { Config } from '../config/schema.js';
+import { resolveCompliancePolicy } from '../compliance/profiles.js';
 import { isFailoverError } from '../agent/failover-error.js';
 import { readMediaBuffer } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
@@ -145,10 +146,15 @@ export class ImageGenerationWorker {
         return;
       }
 
+      const compliancePolicy = resolveCompliancePolicy(cfg);
       const artifacts: ImageGenerationArtifact[] = [];
       for (let index = 0; index < result.images.length; index++) {
         const asset = result.images[index]!;
-        const mediaUri = await saveImageArtifact(id, index, asset.buffer, asset.mimeType);
+        const mediaUri = await saveImageArtifact(id, index, asset.buffer, asset.mimeType, {
+          policy: compliancePolicy,
+          isCloudOrigin: result.provider === 'xopc-cloud',
+          contentProducerOverride: result.provider,
+        });
         artifacts.push({
           index,
           mediaUri,

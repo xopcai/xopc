@@ -5,6 +5,11 @@ import { dirname } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import {
+  appendMp4AigcMetadataToFile,
+  type AigcCreationKind,
+} from '../compliance/aigc-metadata.js';
+import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { fileRangeResponse } from '../media-shared/http/file-response.js';
 import { deleteMediaUris } from '../media/session-references.js';
 import { buildMediaUri } from '../media/uri.js';
@@ -25,7 +30,15 @@ export async function videoArtifactExists(jobId: string): Promise<boolean> {
   return Boolean(info?.isFile() && info.size > 0 && info.size <= VIDEO_ARTIFACT_MAX_BYTES);
 }
 
-export async function storeVideoArtifact(jobId: string, response: Response): Promise<void> {
+export async function storeVideoArtifact(
+  jobId: string,
+  response: Response,
+  compliance?: {
+    policy: ResolvedCompliancePolicy;
+    isCloudOrigin?: boolean;
+    contentProducerOverride?: string;
+  },
+): Promise<void> {
   const path = videoArtifactPath(jobId);
   const temporary = `${path}.${randomUUID()}.part`;
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -47,6 +60,14 @@ export async function storeVideoArtifact(jobId: string, response: Response): Pro
       if (bytesRead < header.length || header.toString('ascii', 4, 8) !== 'ftyp') {
         throw new Error('Video provider returned an invalid MP4');
       }
+      if (compliance) {
+        await appendMp4AigcMetadataToFile(file, size, {
+          policy: compliance.policy,
+          produceId: `video:${jobId}`,
+          isCloudOrigin: compliance.isCloudOrigin,
+          contentProducerOverride: compliance.contentProducerOverride,
+        });
+      }
       await file.sync();
     } finally {
       await file.close();
@@ -57,7 +78,13 @@ export async function storeVideoArtifact(jobId: string, response: Response): Pro
   }
 }
 
-export async function readVideoArtifact(jobId: string, rangeHeader?: string, download = false, headOnly = false): Promise<Response> {
+export async function readVideoArtifact(
+  jobId: string,
+  rangeHeader?: string,
+  download = false,
+  headOnly = false,
+  options?: { aigcKind?: AigcCreationKind },
+): Promise<Response> {
   const path = videoArtifactPath(jobId);
   const info = await stat(path).catch(() => null);
   if (!info?.isFile() || !info.size || info.size > VIDEO_ARTIFACT_MAX_BYTES) return new Response(null, { status: 404 });
@@ -66,6 +93,7 @@ export async function readVideoArtifact(jobId: string, rangeHeader?: string, dow
     'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', 'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
   });
+  if (options?.aigcKind) headers.set('X-XOPC-AIGC-Kind', options.aigcKind);
   if (download) headers.set('Content-Disposition', 'attachment; filename="generated-video.mp4"');
 
   return fileRangeResponse(path, info.size, rangeHeader, headers, headOnly);

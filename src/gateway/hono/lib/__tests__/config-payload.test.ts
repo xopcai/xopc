@@ -41,6 +41,8 @@ describe('buildSafeWebConfigPayload', () => {
     } as never);
 
     expect(payload.gateway.webchat.activityDetailDefault).toBe('stream');
+    expect(payload.compliance.profile).toBe('auto');
+    expect(payload.compliance.effective.profile).toBe('minimal');
   });
 
   it('includes global model intents and agent overrides for config round trips', async () => {

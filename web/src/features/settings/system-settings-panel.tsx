@@ -5,6 +5,7 @@ import { uiPatchReducer } from '@/lib/settings-form-draft';
 
 import { AppManagementSection } from '@/features/settings/app-management-section';
 import { CloudSecurityBackupCard } from '@/features/settings/cloud-security-backup-card';
+import { ComplianceSettingsCard } from '@/features/settings/compliance-settings-card';
 import { MigrationStatusCard } from '@/features/settings/migration-status-card';
 import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
@@ -333,6 +334,7 @@ export function SystemSettingsPanel() {
   if (!isElectron() || !api) {
     return (
       <BrowserNotificationSettings>
+        <ComplianceSettingsCard />
         <CloudSecurityBackupCard />
         <SettingsAdvancedSection
           title={t.desktopApp.title}
@@ -901,6 +903,8 @@ export function SystemSettingsPanel() {
           </ul>
         </section>
       ) : null}
+
+      <ComplianceSettingsCard />
 
       <CloudSecurityBackupCard />
 

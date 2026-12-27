@@ -1,8 +1,14 @@
 import type { Context, Hono } from 'hono';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 
+import {
+  applyAigcComplianceToMediaBuffer,
+  buildAigcMetadataPayload,
+  serializeAigcEnvelope,
+} from '../../../../compliance/aigc-metadata.js';
+import { resolveCompliancePolicy, type ResolvedCompliancePolicy } from '../../../../compliance/profiles.js';
 import { fileRangeResponse } from '../../../../media-shared/http/file-response.js';
 import type { NoteShareService } from '../../../../share/note-share-service.js';
 import type { SessionShareService } from '../../../../share/session-share-service.js';
@@ -81,24 +87,41 @@ export function registerSharePublicFileAndSnapshotRoutes(
       return renderDirectoryLanding(c, store, service, record, token);
     }
 
+    const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
+    const shareDisclosure = compliancePolicy.share.explicitBanner
+      ? {
+          text: record.kind === 'session'
+            ? '内容由 AI 生成或辅助生成，请注意核实。'
+            : '此分享内容可能包含由 AI 生成或辅助生成的内容。',
+        }
+      : null;
+
     if (record.kind === 'note' || record.kind === 'session') {
       const previewUrl = `/#/share/${encodeURIComponent(token)}`;
       c.header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
       c.header('X-Frame-Options', 'DENY');
       c.header('Referrer-Policy', 'no-referrer');
+      const aigcMetaJson = compliancePolicy.share.unmodifiedExportImplicitMetadata
+        ? serializeAigcEnvelope(buildAigcMetadataPayload(compliancePolicy, {
+            produceId: `${record.kind}:${record.id}:v${record.snapshotRevision}`,
+            propagateId: `${record.id}:${record.snapshotRevision}`,
+          }))
+        : null;
       return c.html(renderSnapshotShareLandingPage(record, previewUrl, {
         label: record.kind === 'note' ? 'Note' : 'conversation',
         og: buildLandingOg(service, record),
+        aigcDisclosure: shareDisclosure,
+        aigcMetaJson,
       }));
     }
 
     if (c.req.query('dl') === '1') {
-      return handleFileDownload(c, store, record, clientIp);
+      return handleFileDownload(c, store, record, clientIp, false, compliancePolicy);
     }
     if (c.req.query('inline') === '1') {
       const cfg = { ...SHARE_CONFIG_DEFAULTS, ...resolveShareConfig(service) };
       if (cfg.inlinePreviewMimes.includes(record.mimeType)) {
-        return handleFileDownload(c, store, record, clientIp, true);
+        return handleFileDownload(c, store, record, clientIp, true, compliancePolicy);
       }
     }
 
@@ -115,6 +138,7 @@ export function registerSharePublicFileAndSnapshotRoutes(
         inlineUrl: previewable ? `/s/${token}?inline=1` : null,
         previewUrl: richPreviewable ? `/#/share/${encodeURIComponent(token)}` : null,
         og,
+        aigcDisclosure: shareDisclosure,
       }),
     );
   });
@@ -140,8 +164,12 @@ export function registerSharePublicFileAndSnapshotRoutes(
       logShareAudit('share.access', { shareId: record.id, tokenPrefix: token.slice(0, 8), clientIp, mode: 'playback' },
         `Share played: ${record.fileName}`);
       const ticket = issueShareAssetTicket(ticketRecord, SHARE_PLAYBACK_TTL_MS);
+      const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
       return c.html(renderShareLandingPage(record, `/s/${token}/download`, {
         playbackSource: `/s/${token}/playback?ticket=${ticket}`,
+        aigcDisclosure: compliancePolicy.share.explicitBanner
+          ? { text: '此分享内容可能包含由 AI 生成或辅助生成的内容。' }
+          : null,
       }), 200, {
         'Cache-Control': 'private, no-store',
         'Content-Security-Policy': "default-src 'none'; media-src 'self' https:; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'",
@@ -185,7 +213,7 @@ export function registerSharePublicFileAndSnapshotRoutes(
     if (record.kind !== 'file') {
       return c.html(renderShareExpiredPage('not_found'), 404);
     }
-    return handleFileDownload(c, store, record, clientIp);
+    return handleFileDownload(c, store, record, clientIp, false, resolveCompliancePolicy(service.currentConfig));
   });
 
   /** Claim one state-owned snapshot view. POST prevents social unfurlers from consuming maxViews. */
@@ -204,6 +232,7 @@ export function registerSharePublicFileAndSnapshotRoutes(
     const validation = store.validateAccess(record);
     if (!validation.valid) return c.json({ ok: false, error: { message: validation.reason } }, 410);
     try {
+      const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
       if (record.kind === 'session') {
         const manifest = await sessionShares.readManifest(record);
         const consumed = store.consumeAccess(record.id);
@@ -223,6 +252,9 @@ export function registerSharePublicFileAndSnapshotRoutes(
             expiresAt: record.expiresAt,
             description: record.description ?? null,
             snapshotRevision: record.snapshotRevision,
+            aigcDisclosure: compliancePolicy.share.explicitBanner
+              ? { enabled: true, mode: 'partial' as const, label: '内容包含 AI 生成回答' }
+              : { enabled: false },
             messages: manifest.messages,
             toolActivities: manifest.toolActivities,
             attachments: manifest.attachments.map(({ artifactFileName: _artifactFileName, checksum: _checksum, ...attachment }) => ({
@@ -252,6 +284,9 @@ export function registerSharePublicFileAndSnapshotRoutes(
           description: record.description ?? null,
           sourceVersion: record.sourceVersion,
           snapshotRevision: record.snapshotRevision,
+          aigcDisclosure: compliancePolicy.share.explicitBanner
+            ? { enabled: true, mode: 'partial' as const, label: '此笔记可能包含 AI 辅助生成内容' }
+            : { enabled: false },
           attachments: manifest.attachments.map(({ artifactFileName: _artifactFileName, checksum: _checksum, ...attachment }) => attachment),
         },
       });
@@ -296,19 +331,34 @@ export function registerSharePublicFileAndSnapshotRoutes(
     const inline = record.kind === 'session'
       ? isSafeInlineSessionMime(resolved.attachment.mimeType)
       : 'type' in resolved.attachment && resolved.attachment.type !== 'file';
+    const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': shareResponseContentType(resolved.attachment.mimeType),
+      'Content-Disposition': rfc5987ContentDisposition(inline ? 'inline' : 'attachment', resolved.attachment.fileName),
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      ...(record.kind === 'session' ? { 'Content-Security-Policy': "sandbox; default-src 'none'" } : {}),
+    };
+    const propagated = await maybePropagateAigcMetadata(
+      resolved.path,
+      fileStat.size,
+      resolved.attachment.mimeType,
+      compliancePolicy,
+      record.id,
+      `${record.id}:${record.snapshotRevision}:${resolved.attachment.id}`,
+    );
+    if (propagated) {
+      return new Response(new Uint8Array(propagated), {
+        status: 200,
+        headers: { ...baseHeaders, 'Content-Length': String(propagated.length) },
+      });
+    }
     const stream = createReadStream(resolved.path);
     return new Response(Readable.toWeb(stream) as ReadableStream, {
       status: 200,
-      headers: {
-        'Content-Type': shareResponseContentType(resolved.attachment.mimeType),
-        'Content-Disposition': rfc5987ContentDisposition(inline ? 'inline' : 'attachment', resolved.attachment.fileName),
-        'Content-Length': String(fileStat.size),
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Frame-Options': 'DENY',
-        'Referrer-Policy': 'no-referrer',
-        ...(record.kind === 'session' ? { 'Content-Security-Policy': "sandbox; default-src 'none'" } : {}),
-      },
+      headers: { ...baseHeaders, 'Content-Length': String(fileStat.size) },
     });
   });
 
@@ -468,12 +518,51 @@ export function registerSharePublicFileAndSnapshotRoutes(
   });
 }
 
+const MAX_PROPAGATE_METADATA_BYTES = 24 * 1024 * 1024;
+const PROPAGATABLE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'video/mp4',
+  'text/html',
+]);
+
+async function maybePropagateAigcMetadata(
+  filePath: string,
+  fileSize: number,
+  mimeType: string,
+  policy: ResolvedCompliancePolicy | undefined,
+  produceId: string,
+  propagateId: string,
+): Promise<Buffer | null> {
+  if (!policy?.share.propagatorMetadataOnDownload) return null;
+  const normalizedMime = mimeType.split(';')[0]!.trim().toLowerCase();
+  if (fileSize <= 0 || fileSize > MAX_PROPAGATE_METADATA_BYTES || !PROPAGATABLE_MIMES.has(normalizedMime)) {
+    return null;
+  }
+  const raw = await readFile(filePath).catch(() => null);
+  if (!raw) return null;
+  const result = applyAigcComplianceToMediaBuffer(raw, normalizedMime, {
+    policy,
+    produceId,
+    propagateId,
+  });
+  return result.modified ? result.buffer : null;
+}
+
 async function handleFileDownload(
   _c: Context,
   store: ShareStoreInstance,
   record: WorkspaceShareRecord,
   clientIp: string,
   inline = false,
+  compliancePolicy?: ResolvedCompliancePolicy,
 ): Promise<Response> {
   if (!acquireDownloadSlot(record.token)) {
     return new Response('Too many concurrent downloads for this share', { status: 429 });
@@ -502,22 +591,38 @@ async function handleFileDownload(
     );
 
     const fileStat = await stat(record.absolutePath);
+    const disposition = rfc5987ContentDisposition(inline ? 'inline' : 'attachment', record.fileName);
+    const baseHeaders: Record<string, string> = {
+      'Content-Type': shareResponseContentType(record.mimeType),
+      ...(inline && record.mimeType === 'text/html' ? { 'Content-Security-Policy': SHARED_HTML_CSP } : {}),
+      'Content-Disposition': disposition,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    };
+
+    const propagated = await maybePropagateAigcMetadata(
+      record.absolutePath,
+      fileStat.size,
+      record.mimeType,
+      compliancePolicy,
+      record.id,
+      `${record.id}:${record.downloadCount}`,
+    );
+    if (propagated) {
+      return new Response(new Uint8Array(propagated), {
+        status: 200,
+        headers: { ...baseHeaders, 'Content-Length': String(propagated.length) },
+      });
+    }
+
     const stream = createReadStream(record.absolutePath);
     const webStream = Readable.toWeb(stream) as ReadableStream;
-    const disposition = rfc5987ContentDisposition(inline ? 'inline' : 'attachment', record.fileName);
 
     return new Response(webStream, {
       status: 200,
-      headers: {
-        'Content-Type': shareResponseContentType(record.mimeType),
-        ...(inline && record.mimeType === 'text/html' ? { 'Content-Security-Policy': SHARED_HTML_CSP } : {}),
-        'Content-Disposition': disposition,
-        'Content-Length': String(fileStat.size),
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Frame-Options': 'DENY',
-        'Referrer-Policy': 'no-referrer',
-      },
+      headers: { ...baseHeaders, 'Content-Length': String(fileStat.size) },
     });
   } finally {
     releaseDownloadSlot(record.token);

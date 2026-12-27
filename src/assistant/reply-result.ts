@@ -3,6 +3,7 @@ import { lstat, readFile } from 'node:fs/promises';
 
 import type { TaskResultDelivery, TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
+import { resolveCompliancePolicy, type ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { deleteMediaUris } from '../media/session-references.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath, saveMediaBuffer } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
@@ -20,6 +21,7 @@ export interface AssistantReplyPacket {
   fullReportAttached?: boolean;
   taskVersion: number;
   verificationStatus?: 'passed' | 'failed' | 'unverified';
+  compliancePolicy?: ResolvedCompliancePolicy;
 }
 
 const log = createLogger('AssistantReplyComposer');
@@ -136,6 +138,7 @@ export async function prepareAssistantReplyResult(packet: AssistantReplyPacket):
 
   // 3. Engine A: deterministic editorial Markdown -> self-contained HTML report page.
   try {
+    const compliancePolicy = packet.compliancePolicy ?? resolveCompliancePolicy();
     const rendered = renderAssistantReportHtml({
       title: displayTitle,
       markdown: cleanReport,
@@ -143,6 +146,8 @@ export async function prepareAssistantReplyResult(packet: AssistantReplyPacket):
       status: packet.delivery.outcome.status,
       createdAt: packet.delivery.createdAt,
       revision: packet.delivery.resultRevision,
+      compliancePolicy,
+      produceId: `report:${packet.delivery.taskId}:v${packet.delivery.resultRevision ?? 1}`,
     });
     const htmlSha256 = createHash('sha256').update(rendered.bytes).digest('hex');
     const media = await saveMediaBuffer(rendered.bytes, {

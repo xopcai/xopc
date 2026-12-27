@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 
+import { ChatComplianceNotice } from '@/features/compliance/aigc-disclosure';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -921,6 +922,7 @@ export function SideChatConversation({
                   </ComposerFrame>
               </form>
             )}
+            <ChatComplianceNotice compact />
           </div>
         </div>
       </div>

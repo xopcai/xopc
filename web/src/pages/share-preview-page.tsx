@@ -45,6 +45,7 @@ interface SharedSessionView {
   expiresAt: string;
   description: string | null;
   snapshotRevision: number;
+  aigcDisclosure?: { enabled: boolean; mode?: 'full' | 'partial'; label?: string };
   messages: Array<{ id: string; role: 'user' | 'assistant'; markdown: string; createdAt: string; attachmentIds: string[] }>;
   toolActivities: Array<{ id: string; messageId?: string; toolName: string; status: 'completed' | 'failed'; createdAt: string }>;
   attachments: Array<{ id: string; messageId: string; mimeType: string; fileName: string; size: number; url: string }>;
@@ -59,6 +60,7 @@ interface SharedNoteView {
   description: string | null;
   sourceVersion: number;
   snapshotRevision: number;
+  aigcDisclosure?: { enabled: boolean; mode?: 'full' | 'partial'; label?: string };
   attachments: Array<{ id: string; type: string; mimeType: string; fileName: string; size: number; duration?: number }>;
 }
 
@@ -318,6 +320,15 @@ export function SharePreviewPage() {
               {t.sharedAt}{' '}{new Date(noteView.snapshotAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
               {' · '}{t.expiresAt}{' '}{new Date(noteView.expiresAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
             </div>
+            {noteView.aigcDisclosure?.enabled ? (
+              <div
+                role="note"
+                data-aigc-share-banner="note"
+                className="mt-4 rounded-lg border border-edge border-l-2 border-l-accent bg-surface-inset px-3.5 py-2 text-xs leading-5 text-fg"
+              >
+                {noteView.aigcDisclosure.label || (language === 'zh' ? '此笔记可能包含 AI 辅助生成内容。' : 'This note may contain AI-generated or AI-assisted content.')}
+              </div>
+            ) : null}
             {noteView.description ? (
               <p className="mt-5 rounded-lg bg-surface-inset px-4 py-3 text-sm leading-6 text-fg-muted">{noteView.description}</p>
             ) : null}
@@ -332,6 +343,15 @@ export function SharePreviewPage() {
                 {t.sharedAt}{' '}{new Date(sessionView.snapshotAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
                 {' · '}{t.expiresAt}{' '}{new Date(sessionView.expiresAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
               </div>
+              {sessionView.aigcDisclosure?.enabled ? (
+                <div
+                  role="note"
+                  data-aigc-share-banner="session"
+                  className="mt-4 rounded-lg border border-edge border-l-2 border-l-accent bg-surface-inset px-3.5 py-2 text-xs leading-5 text-fg"
+                >
+                  {sessionView.aigcDisclosure.label || (language === 'zh' ? '内容包含 AI 生成回答，请注意核实。' : 'Contains AI-generated responses. Please verify key details.')}
+                </div>
+              ) : null}
               {sessionView.description ? <p className="mt-4 text-sm leading-6 text-fg-muted">{sessionView.description}</p> : null}
             </header>
             <div className="mx-auto mt-6 max-w-3xl space-y-5">

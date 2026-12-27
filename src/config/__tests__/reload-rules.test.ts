@@ -34,5 +34,8 @@ describe('matchReloadRule', () => {
     expect(matchReloadRule('gateway.siteShare')?.kind).toBe('restart');
     expect(matchReloadRule('gateway.siteShare.maxActiveSites')?.kind).toBe('restart');
     expect(matchReloadRule('tunnel.autoStart')?.kind).toBe('hot');
+    expect(matchReloadRule('compliance')?.kind).toBe('hot');
+    expect(matchReloadRule('compliance.profile')?.kind).toBe('hot');
+    expect(matchReloadRule('compliance.overrides.media.embedImplicitMetadata')?.kind).toBe('hot');
   });
 });

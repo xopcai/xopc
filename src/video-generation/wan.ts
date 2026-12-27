@@ -45,7 +45,13 @@ export async function submitWanVideo(key: string, job: VideoProviderInput): Prom
         url: `data:${job.image_mime};base64,${Buffer.from(job.image_bytes).toString('base64')}`,
       }] } : {}),
     },
-    parameters: { duration: job.duration, ratio: job.ratio, resolution: job.resolution, audio: false, watermark: true },
+    parameters: {
+      duration: job.duration,
+      ratio: job.ratio,
+      resolution: job.resolution,
+      audio: false,
+      watermark: job.watermark ?? true,
+    },
   });
   const id = result.output?.task_id;
   if (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)) throw new Error('Bailian did not return a valid task ID');

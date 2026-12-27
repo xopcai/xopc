@@ -1,3 +1,4 @@
+import { resolveComplianceConfigForWeb } from '../../../compliance/patch.js';
 import { redactEnterpriseChannelSecret } from '../../../channels/enterprise/config-surface.js';
 import { voiceSettingsRevisions } from './voice-settings-revisions.js';
 import {
@@ -242,6 +243,7 @@ export async function buildSafeWebConfigPayload(service: GatewayService, options
     update: {
       ...resolveUpdateConfigForWeb(config),
     },
+    compliance: resolveComplianceConfigForWeb(config),
     voiceSettingsRevisions: voiceSettingsRevisions(config),
     stt: maskSttConfigForWeb(config.tools?.media?.audio),
     tts: maskTtsConfigForWeb(config.messages?.tts),

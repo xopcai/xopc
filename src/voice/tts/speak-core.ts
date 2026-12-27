@@ -16,8 +16,13 @@ import { assertProviderUsage, isProviderUsageScopeError } from '../../providers/
  * as `speak`; streaming is a transport optimization, not a different semantic.
  */
 
+import { randomUUID } from 'node:crypto';
+
+import { applyAigcComplianceToMediaBuffer } from '../../compliance/aigc-metadata.js';
+import { resolveCompliancePolicy } from '../../compliance/profiles.js';
 import type { Config } from '../../config/schema.js';
 import { createLogger } from '../../utils/logger.js';
+import { prependAigcAudioCueToWav } from '../audio/aigc-audio-cue.js';
 
 import { parseTtsDirectives } from './directives.js';
 import { resolveSpeechProviderChain, resolveSpeechProvider, type ResolvedSpeechProvider } from './factory.js';
@@ -50,6 +55,8 @@ export interface SpeakOptions {
   parseDirectives?: boolean;
   modelOverrides?: TTSModelOverrideConfig;
   appConfig?: Config;
+  /** True when audio is destined for an audio-only / screen-off channel (enables TC260 §8.2 audio cue). */
+  audioOnly?: boolean;
   /** Optional caller-supplied cancellation signal. */
   signal?: AbortSignal;
 }
@@ -287,7 +294,30 @@ export async function speak(
         options?.signal,
       );
       assertProviderUsage(resolved.providerId, resolved.providerConfig?.baseUrl as string | undefined);
-      const result = await resolved.plugin.synthesize(request);
+      const rawResult = await resolved.plugin.synthesize(request);
+      let finalBuffer = rawResult.audioBuffer;
+      if (options?.appConfig) {
+        const compliancePolicy = resolveCompliancePolicy(options.appConfig);
+        if (options.audioOnly && rawResult.outputFormat === 'wav') {
+          finalBuffer = prependAigcAudioCueToWav(finalBuffer, compliancePolicy).buffer;
+        }
+        const mimeType = rawResult.outputFormat === 'wav'
+          ? 'audio/wav'
+          : rawResult.outputFormat === 'mp3'
+            ? 'audio/mpeg'
+            : '';
+        if (mimeType) {
+          finalBuffer = applyAigcComplianceToMediaBuffer(finalBuffer, mimeType, {
+            policy: compliancePolicy,
+            produceId: `tts:${randomUUID()}`,
+            isCloudOrigin: resolved.providerId === 'xopc-cloud',
+            contentProducerOverride: resolved.providerId,
+          }).buffer;
+        }
+      }
+      const result: SpeechSynthesisResult = finalBuffer === rawResult.audioBuffer
+        ? rawResult
+        : { ...rawResult, audioBuffer: finalBuffer };
       const durationSeconds = (Date.now() - startTime) / 1000;
       attempts.push({
         provider: resolved.providerId,

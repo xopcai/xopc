@@ -3,6 +3,11 @@ import { link, mkdir, open, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { imageFileExtensionForMimeType } from '../agent/image/generation/image-assets.js';
+import {
+  applyAigcComplianceToMediaBuffer,
+  type AigcCreationKind,
+} from '../compliance/aigc-metadata.js';
+import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { fileRangeResponse } from '../media-shared/http/file-response.js';
 import { deleteMediaUris } from '../media/session-references.js';
 import { resolveMediaBufferPath } from '../media/store.js';
@@ -24,8 +29,21 @@ export async function saveImageArtifact(
   index: number,
   buffer: Buffer,
   mimeType: string,
+  compliance?: {
+    policy: ResolvedCompliancePolicy;
+    isCloudOrigin?: boolean;
+    contentProducerOverride?: string;
+  },
 ): Promise<string> {
-  if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+  const prepared = compliance
+    ? applyAigcComplianceToMediaBuffer(buffer, mimeType, {
+        policy: compliance.policy,
+        produceId: `image:${jobId}:${index}`,
+        isCloudOrigin: compliance.isCloudOrigin,
+        contentProducerOverride: compliance.contentProducerOverride,
+      }).buffer
+    : buffer;
+  if (!prepared.length || prepared.length > MAX_IMAGE_BYTES) {
     throw new Error('Generated image is empty or exceeds the size limit.');
   }
   const artifactId = imageArtifactId(jobId, index, mimeType);
@@ -34,7 +52,7 @@ export async function saveImageArtifact(
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const handle = await open(temporary, 'wx', 0o600);
   try {
-    await handle.writeFile(buffer);
+    await handle.writeFile(prepared);
     await handle.sync();
   } finally {
     await handle.close();
@@ -60,6 +78,7 @@ export async function readImageArtifact(
   rangeHeader?: string,
   download = false,
   headOnly = false,
+  options?: { aigcKind?: AigcCreationKind },
 ): Promise<Response> {
   const parsed = tryParseMediaUri(mediaUri);
   if (!parsed || parsed.bucket !== 'outbound') return new Response(null, { status: 404 });
@@ -75,6 +94,7 @@ export async function readImageArtifact(
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
   });
+  if (options?.aigcKind) headers.set('X-XOPC-AIGC-Kind', options.aigcKind);
   if (download) headers.set('Content-Disposition', `attachment; filename="image.${ext}"`);
   return fileRangeResponse(path, file.size, rangeHeader, headers, headOnly);
 }

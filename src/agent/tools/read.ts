@@ -13,6 +13,8 @@ import { MEDIA_MAX_BYTES, mimeTypeFromMediaPath } from '../../media/store.js';
 import { runWithImageModelFallback } from '../image/image-model-fallback.js';
 import { MODEL_IMAGE_MAX_BYTES, prepareImageForModel } from '../image/prepare-image-for-model.js';
 import { resolveImageModelConfigForTool } from '../image/tool-model-config.js';
+import { inspectInboundAigcMetadata } from '../../compliance/inbound-inspection.js';
+import { resolveCompliancePolicy } from '../../compliance/profiles.js';
 import { describeImages } from '../image/understanding/runtime.js';
 import { checkFileSafety } from '../prompt/safety.js';
 import { checkedFilePath, readWorkspaceFileAsync } from '../sandbox/fileAccess.js';
@@ -135,6 +137,8 @@ async function renderImageBuffer(
   options: CreateReadFileToolOptions | undefined,
   extraDetails: Record<string, unknown>,
 ): Promise<AgentToolResult<Record<string, unknown>>> {
+  const compliancePolicy = resolveCompliancePolicy(options?.config);
+  const inboundAigc = inspectInboundAigcMetadata(buffer, mimeType, compliancePolicy);
   const prepared = await prepareImageForModel(buffer, mimeType, MODEL_IMAGE_MAX_BYTES);
   const metadata = {
     ...extraDetails,
@@ -142,12 +146,14 @@ async function renderImageBuffer(
     mimeType: prepared.mimeType,
     size: prepared.buffer.byteLength,
     originalBytes: prepared.originalBytes,
+    ...(inboundAigc.detected && inboundAigc.metadata ? { aigcMetadata: inboundAigc.metadata } : {}),
   };
 
   if (options?.modelHasVision !== false) {
+    const baseText = `Image loaded: ${label} (${prepared.mimeType}, ${formatSize(prepared.buffer.byteLength)})`;
     return {
       content: [
-        { type: 'text', text: `Image loaded: ${label} (${prepared.mimeType}, ${formatSize(prepared.buffer.byteLength)})` },
+        { type: 'text', text: inboundAigc.provenanceHint ? `${baseText}\n${inboundAigc.provenanceHint}` : baseText },
         { type: 'image', data: prepared.buffer.toString('base64'), mimeType: prepared.mimeType },
       ],
       details: metadata,
@@ -178,7 +184,10 @@ async function renderImageBuffer(
     }),
   });
   return {
-    content: [{ type: 'text', text: result.text }],
+    content: [{
+      type: 'text',
+      text: inboundAigc.provenanceHint ? `${result.text}\n${inboundAigc.provenanceHint}` : result.text,
+    }],
     details: { ...metadata, provider: result.provider, model: result.model },
   };
 }

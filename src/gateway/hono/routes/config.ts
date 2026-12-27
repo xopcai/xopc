@@ -84,7 +84,7 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
 
     const miscResult = await applyMiscPatch(config, body);
     if (miscResult.ok === false) {
-      return c.json({ ok: false, error: miscResult.error }, miscResult.status as 400 | 500);
+      return c.json({ ok: false, error: miscResult.error }, miscResult.status as 400 | 403 | 500);
     }
 
     const finalGwCheck = validateGatewayAfterPatch(config, body);

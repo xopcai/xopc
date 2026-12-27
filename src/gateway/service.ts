@@ -355,9 +355,9 @@ export class GatewayService {
   readonly chatPreviews: ChatPreviewService;
 
   private readonly spaceWorker = new SpaceWorker();
-  private readonly musicGenerationWorker = new MusicGenerationWorker();
+  private readonly musicGenerationWorker = new MusicGenerationWorker(() => this.currentConfig);
   private readonly imageGenerationWorker = new ImageGenerationWorker(() => this.currentConfig);
-  private readonly videoGenerationWorker = new VideoGenerationWorker();
+  private readonly videoGenerationWorker = new VideoGenerationWorker(() => this.currentConfig);
   private readonly mediaGenerationDelivery = new MediaGenerationDeliveryService({
     publishRealtime: (topic, event, data) => {
       this.realtime.broker.publish(topic, event, data);
@@ -849,6 +849,7 @@ export class GatewayService {
       this.notificationService = new NotificationService({
         publish: (type, payload) => this.realtime.broker.publish('gateway', type, payload),
         allowsNotification: allowsAssistantTaskNotification,
+        getConfig: () => this.currentConfig,
       });
     }
     return this.notificationService;

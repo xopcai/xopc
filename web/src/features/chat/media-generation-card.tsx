@@ -3,6 +3,8 @@ import { ChevronRight, X } from 'lucide-react';
 import { type ReactElement, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { AigcBadgePill } from '@/features/compliance/aigc-disclosure';
+import type { AigcCreationKind } from '@/features/compliance/compliance-api';
 import { cn } from '@/lib/cn';
 
 export function MediaGenerationCard({ children, className }: { children: ReactNode; className?: string }) {
@@ -11,11 +13,12 @@ export function MediaGenerationCard({ children, className }: { children: ReactNo
   </article>;
 }
 
-export function MediaGenerationPreview({ kind, language, title, trigger, children }: {
+export function MediaGenerationPreview({ kind, language, title, trigger, aigcKind = 'generate', children }: {
   kind: 'image' | 'music' | 'video';
   language: 'zh' | 'en';
   title: string;
   trigger: ReactElement;
+  aigcKind?: AigcCreationKind;
   children: ReactNode;
 }) {
   return <Dialog.Root>
@@ -27,7 +30,10 @@ export function MediaGenerationPreview({ kind, language, title, trigger, childre
         kind === 'music' ? 'h-[min(26rem,calc(100dvh-2rem))] max-w-md' : 'h-[min(42rem,calc(100dvh-2rem))] max-w-4xl',
       )}>
         <header className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-edge py-1 pe-1 ps-4">
-          <Dialog.Title className="line-clamp-2 wrap-anywhere text-sm font-semibold" title={title}>{title}</Dialog.Title>
+          <div className="flex min-w-0 items-center gap-2">
+            <Dialog.Title className="line-clamp-2 wrap-anywhere text-sm font-semibold" title={title}>{title}</Dialog.Title>
+            <AigcBadgePill variant="media" kind={aigcKind} language={language} />
+          </div>
           <Dialog.Close asChild>
             <Button variant="ghost" className="size-11 shrink-0 p-0" aria-label={language === 'zh' ? '关闭预览' : 'Close preview'}>
               <X size={18} aria-hidden />

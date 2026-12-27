@@ -4,6 +4,8 @@ export type VideoProviderInput = Pick<VideoGenerationJob, 'prompt' | 'duration' 
   model_ref: VideoModelRef;
   image_bytes: Uint8Array | null;
   image_mime: string | null;
+  /** Upstream watermark preference resolved from compliance policy (defaults to true). */
+  watermark?: boolean;
 };
 
 export type VideoProviderStatus =

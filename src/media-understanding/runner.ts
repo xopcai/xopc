@@ -28,6 +28,8 @@ import { assertProviderUsage, isProviderUsageScopeError } from '../providers/mod
  *     does this before invoking the runner).
  */
 
+import { inspectInboundAigcMetadata } from '../compliance/inbound-inspection.js';
+import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { createLogger } from '../utils/logger.js';
 
 import { listProvidersForCapability } from './registry.js';
@@ -73,6 +75,8 @@ export interface RunCapabilityOptions {
     | ImageDescriptionRequest
     | VideoDescriptionRequest
     | undefined;
+  /** Optional compliance policy for zero-ML inbound GB 45438 AIGC header inspection. */
+  compliancePolicy?: ResolvedCompliancePolicy;
   /** Optional global timeout signal (e.g. from agent-level cancellation). */
   signal?: AbortSignal;
 }
@@ -236,10 +240,16 @@ export async function runCapability(
           latencyMs: Date.now() - startedAt,
         };
         attempts.push(chosen);
+        const inboundAigc = options.compliancePolicy && attachment.mime
+          ? inspectInboundAigcMetadata(attachment.buffer, attachment.mime, options.compliancePolicy)
+          : null;
+        const enrichedText = inboundAigc?.provenanceHint
+          ? `${text}\n${inboundAigc.provenanceHint}`
+          : text;
         outputs.push({
           kind: KIND_BY_CAPABILITY[options.capability],
           attachmentIndex: attachment.attachmentIndex,
-          text,
+          text: enrichedText,
           provider: provider.id,
           model: callResult.model,
           ...(callResult.language ? { language: callResult.language } : {}),

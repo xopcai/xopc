@@ -12,6 +12,7 @@
  * Final validation (resolveGatewayAuth + assertGatewayRuntimeConfig) runs
  * after every gateway-touching patch lands, so it sees the merged shape.
  */
+import { mergeComplianceConfigPatch } from '../../../../compliance/patch.js';
 import type { Config } from '../../../../config/schema.js';
 import { BrowserConfigSchema, McpConfigSchema, VoiceConfigSchema } from '../../../../config/schema.js';
 import { BindingsSchema } from '../../../../routing/binding-schema.js';
@@ -37,6 +38,16 @@ import {
 import { type PatchResult, PATCH_OK, patchError } from './result.js';
 
 export async function applyMiscPatch(config: Config, body: any): Promise<PatchResult> {
+  if (body.compliance !== undefined) {
+    if (typeof body.compliance !== 'object' || body.compliance === null || Array.isArray(body.compliance)) {
+      return patchError('compliance must be an object');
+    }
+    const complianceResult = mergeComplianceConfigPatch(config, body.compliance as Record<string, unknown>);
+    if (complianceResult.ok === false) {
+      return patchError(complianceResult.message, complianceResult.status);
+    }
+  }
+
   if (body.update !== undefined && typeof body.update === 'object' && body.update !== null) {
     const updateResult = mergeUpdateConfigPatch(config, body.update as Record<string, unknown>);
     if (updateResult.ok === false) {

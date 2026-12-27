@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 
+import { AigcBadgePill } from '@/features/compliance/aigc-disclosure';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { taskDetailHref } from '@/features/tasks/task-detail-route';
 import { messages } from '@/i18n/messages';
@@ -26,6 +27,7 @@ export function TaskTriggerCard({ trigger }: { trigger: NonNullable<Message['tas
         <span className="truncate">「{displayTaskTitle(trigger.taskTitle)}」</span>
       </Link>
       <span className="shrink-0 whitespace-nowrap">· {copy[trigger.kind]}</span>
+      <AigcBadgePill variant="task" language={language} className="ml-auto" />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { isVideoDurationSupported, VIDEO_IMAGE_MAX_BYTES, VIDEO_MODEL_REFS, VIDE
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
+import { resolveCompliancePolicy } from '../../../compliance/profiles.js';
 import { readMediaReference } from '../../../media/media-reference.js';
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { readVideoArtifact } from '../../../video-generation/artifact.js';
@@ -184,6 +185,17 @@ export function registerVideoGenerationRoutes(app: Hono, deps: AuthenticatedRout
   app.get(`${path}/:jobId/video`, async c => {
     const job = getVideoJob(c.req.param('conversationId'), c.req.param('jobId'));
     if (job?.state !== 'completed') return c.json({ error: 'Video not found' }, 404);
-    return readVideoArtifact(job.id, c.req.header('Range'), c.req.query('download') === '1', c.req.method === 'HEAD');
+    const compliancePolicy = resolveCompliancePolicy(deps.service.currentConfig);
+    const isSynthesis = Boolean(job.image_name || job.image_bytes);
+    const aigcKind = compliancePolicy.media.distinguishSynthesisFromGeneration && isSynthesis
+      ? 'synthesize'
+      : 'generate';
+    return readVideoArtifact(
+      job.id,
+      c.req.header('Range'),
+      c.req.query('download') === '1',
+      c.req.method === 'HEAD',
+      { aigcKind },
+    );
   });
 }

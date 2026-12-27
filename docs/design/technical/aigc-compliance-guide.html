@@ -1,0 +1,1092 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>xopc AIGC 内容标识与 Compliance Profile 功能与配置指南</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-subtle: #f1f5f9;
+  --surface-inset: #eef2f6;
+  --fg: #0f172a;
+  --fg-muted: #475569;
+  --fg-subtle: #64748b;
+  --edge: #e2e8f0;
+  --edge-strong: #cbd5e1;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+  --ok-bg: #ecfdf5;
+  --ok-fg: #047857;
+  --ok-border: #a7f3d0;
+  --warn-bg: #fffbeb;
+  --warn-fg: #b45309;
+  --warn-border: #fde68a;
+  --code-bg: #0f172a;
+  --code-fg: #e2e8f0;
+  --radius: 14px;
+  --radius-sm: 9px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-subtle: #1e293b;
+    --surface-inset: #0f172a;
+    --fg: #f1f5f9;
+    --fg-muted: #cbd5e1;
+    --fg-subtle: #94a3b8;
+    --edge: #1e293b;
+    --edge-strong: #334155;
+    --accent: #60a5fa;
+    --accent-hover: #93c5fd;
+    --accent-soft: rgba(37, 99, 235, 0.16);
+    --accent-border: rgba(96, 165, 250, 0.35);
+    --ok-bg: rgba(16, 185, 129, 0.14);
+    --ok-fg: #6ee7b7;
+    --ok-border: rgba(16, 185, 129, 0.3);
+    --warn-bg: rgba(245, 158, 11, 0.14);
+    --warn-fg: #fcd34d;
+    --warn-border: rgba(245, 158, 11, 0.32);
+    --code-bg: #020617;
+    --code-fg: #e2e8f0;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-subtle: #1e293b;
+  --surface-inset: #0f172a;
+  --fg: #f1f5f9;
+  --fg-muted: #cbd5e1;
+  --fg-subtle: #94a3b8;
+  --edge: #1e293b;
+  --edge-strong: #334155;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(37, 99, 235, 0.16);
+  --accent-border: rgba(96, 165, 250, 0.35);
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --ok-fg: #6ee7b7;
+  --ok-border: rgba(16, 185, 129, 0.3);
+  --warn-bg: rgba(245, 158, 11, 0.14);
+  --warn-fg: #fcd34d;
+  --warn-border: rgba(245, 158, 11, 0.32);
+  --code-bg: #020617;
+  --code-fg: #e2e8f0;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86em;
+  background: var(--surface-subtle);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+pre {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  border: 1px solid var(--edge);
+}
+pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+/* Sticky top nav */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border-bottom: 1px solid var(--edge);
+}
+.topbar-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: -0.01em;
+}
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav-links::-webkit-scrollbar { display: none; }
+.nav-links a {
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.nav-links a:hover { background: var(--surface-subtle); color: var(--fg); text-decoration: none; }
+.theme-btn {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--fg-muted);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.theme-btn:hover { color: var(--fg); border-color: var(--edge-strong); }
+
+.wrap {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 16px 64px;
+}
+
+/* Hero */
+.hero {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 24px 20px;
+  margin-bottom: 20px;
+}
+@media (min-width: 640px) { .hero { padding: 32px 32px; } }
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.hero h1 {
+  margin: 12px 0 8px;
+  font-size: clamp(1.4rem, 3.6vw, 2rem);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  margin: 0;
+  color: var(--fg-muted);
+  max-width: 72ch;
+}
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 20px;
+}
+@media (min-width: 640px) { .kpi-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.kpi {
+  background: var(--surface-subtle);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.kpi-val { font-size: 1.15rem; font-weight: 700; color: var(--fg); }
+.kpi-lbl { font-size: 12px; color: var(--fg-subtle); margin-top: 2px; }
+
+/* Sections */
+.section {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 20px 18px;
+  margin-bottom: 18px;
+  scroll-margin-top: 64px;
+}
+@media (min-width: 640px) { .section { padding: 26px 28px; } }
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.section h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  letter-spacing: -0.015em;
+}
+.section-sub {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  color: var(--fg-muted);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--edge);
+  background: var(--surface-subtle);
+  color: var(--fg-muted);
+}
+.tag-accent { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.tag-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-fg); }
+.tag-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
+
+/* Interactive Profile Configurator */
+.profile-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+@media (min-width: 640px) { .profile-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.profile-btn {
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.profile-btn:hover { border-color: var(--edge-strong); }
+.profile-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.profile-btn strong { display: block; font-size: 13.5px; }
+.profile-btn span { display: block; font-size: 11.5px; color: var(--fg-subtle); margin-top: 2px; line-height: 1.35; }
+.profile-btn.active span { color: var(--fg-muted); }
+
+.controls-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+@media (min-width: 640px) { .controls-grid { grid-template-columns: 1fr 1fr auto; align-items: end; } }
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  margin-bottom: 5px;
+}
+.field input[type="text"] {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--edge-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  outline: none;
+}
+.field input[type="text"]:focus { border-color: var(--accent); }
+.switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+.switch-row input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+.cap-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+@media (min-width: 640px) { .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.cap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--surface-inset);
+  font-size: 12.5px;
+}
+.cap-name { color: var(--fg-muted); }
+.cap-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.cap-on { background: var(--ok-bg); color: var(--ok-fg); border: 1px solid var(--ok-border); }
+.cap-off { background: var(--surface-subtle); color: var(--fg-subtle); border: 1px solid var(--edge); }
+.cap-mid { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+
+.snippet-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tab-group { display: inline-flex; gap: 4px; background: var(--surface-subtle); padding: 3px; border-radius: 10px; border: 1px solid var(--edge); }
+.tab-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.tab-btn.active { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.copy-btn {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Precedence Stack */
+.stack { display: grid; gap: 8px; }
+.stack-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--edge);
+  background: var(--surface-inset);
+}
+.step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.step-body strong { display: block; font-size: 13.5px; }
+.step-body p { margin: 2px 0 0; font-size: 12.5px; color: var(--fg-muted); }
+
+/* Feature cards */
+.phase-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 720px) { .phase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.card {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--surface-inset);
+}
+.card h3 {
+  margin: 0 0 8px;
+  font-size: 14.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.card li { margin: 5px 0; }
+
+/* Table */
+.table-wrap { overflow-x: auto; border: 1px solid var(--edge); border-radius: 12px; margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--edge); vertical-align: top; }
+th { background: var(--surface-subtle); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+
+/* Morse Cue Live Demo */
+.morse-box {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+.morse-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.play-btn:hover { background: var(--accent-hover); }
+.play-btn:disabled { opacity: 0.65; cursor: wait; }
+.morse-bars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  height: 36px;
+}
+.morse-seg {
+  height: 16px;
+  border-radius: 999px;
+  background: var(--edge-strong);
+  transition: transform .08s, background .08s;
+}
+.morse-seg.tone { background: color-mix(in srgb, var(--accent) 40%, var(--edge-strong)); }
+.morse-seg.gap { background: transparent; border: 1px dashed var(--edge-strong); height: 8px; }
+.morse-seg.active { background: var(--accent); transform: scaleY(1.45); }
+.morse-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* Activation methods */
+.method-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+@media (min-width: 720px) { .method-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.method-card {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 15px;
+  background: var(--surface-inset);
+}
+.method-card h3 { margin: 8px 0 6px; font-size: 14px; }
+.method-card p { margin: 0; font-size: 12.5px; color: var(--fg-muted); }
+
+/* UI Preview Mock */
+.preview-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 12px; }
+@media (min-width: 640px) { .preview-grid { grid-template-columns: 1fr 1fr; } }
+.mock-pane {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--surface);
+}
+.mock-title { font-size: 11.5px; color: var(--fg-subtle); margin-bottom: 8px; display: flex; justify-content: space-between; }
+.mock-banner {
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--accent);
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--fg);
+}
+.mock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--edge);
+  background: var(--surface-subtle);
+  color: var(--fg-muted);
+}
+.mock-pill-ai {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.footer {
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-top: 24px;
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><span class="brand-dot"></span><span>xopc · AIGC 合规与标识指南</span></div>
+    <nav class="nav-links" aria-label="章节导航">
+      <a href="#simulator">交互配置器</a>
+      <a href="#activation">如何生效</a>
+      <a href="#p0">P0 媒体与分享</a>
+      <a href="#p1">P1 对话与办公</a>
+      <a href="#p2">P2 语音与入站</a>
+    </nav>
+    <button class="theme-btn" id="themeToggle" type="button">深浅色</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- Hero -->
+  <section class="hero">
+    <span class="eyebrow">GB 45438—2025 · TC260 2026-12 四项实践指南全覆盖</span>
+    <h1>xopc AIGC 内容标识与 Compliance Profile 全景指南</h1>
+    <p>
+      通过统一的 <strong>Compliance Profile（合规配置层）</strong>，在不破坏本地开源极简体验的前提下，按区域与发布渠道一键切换完整的显式标识、文件隐式元数据、公开分享传播追踪、后台通知打标、纯语音 800Hz 节奏提示音与入站 AI 溯源能力。
+    </p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="kpi-val">4 档策略</div><div class="kpi-lbl">auto / off / minimal / cn-gb45438</div></div>
+      <div class="kpi"><div class="kpi-val">7 种容器</div><div class="kpi-lbl">PNG / JPEG / WebP / MP3 / WAV / MP4 / HTML</div></div>
+      <div class="kpi"><div class="kpi-val">热重载生效</div><div class="kpi-lbl">无需重启 Gateway，支持环境强制锁定</div></div>
+      <div class="kpi"><div class="kpi-val">800Hz “AI”</div><div class="kpi-lbl">纯 TS 合成 TC260 §8.2b 摩尔斯节奏音</div></div>
+    </div>
+  </section>
+
+  <!-- Interactive Configurator -->
+  <section class="section" id="simulator">
+    <div class="section-head">
+      <h2>1. 交互式 Compliance Profile 配置模拟器</h2>
+      <span class="tag tag-accent" id="effectiveBadge">当前生效: minimal</span>
+    </div>
+    <p class="section-sub">点击下方配置档，实时查看所有 P0–P2 能力开关状态，并自动生成可直接使用的 <code>xopc.json</code>、环境变量与 <code>PATCH /api/config</code> 命令。</p>
+
+    <div class="profile-tabs" role="tablist" aria-label="合规配置档">
+      <button type="button" class="profile-btn" data-profile="auto">
+        <strong>auto（默认）</strong>
+        <span>按环境变量 / 平台区域自动解析，独立部署回退 minimal</span>
+      </button>
+      <button type="button" class="profile-btn active" data-profile="minimal">
+        <strong>minimal（精简）</strong>
+        <span>保留上游水印与轻量提示，适合个人本地开源使用</span>
+      </button>
+      <button type="button" class="profile-btn" data-profile="cn-gb45438">
+        <strong>cn-gb45438（国标全量）</strong>
+        <span>完整显隐式标识、分享传播标、后台通知标与纯语音音</span>
+      </button>
+      <button type="button" class="profile-btn" data-profile="off">
+        <strong>off（关闭）</strong>
+        <span>关闭内置标识与元数据注入，仅用于本地调试</span>
+      </button>
+    </div>
+
+    <div class="controls-grid">
+      <div class="field">
+        <label for="producerInput">ContentProducer（生成服务提供者）</label>
+        <input id="producerInput" type="text" maxlength="128" value="xopc" placeholder="如备案主体编码或 xopc">
+      </div>
+      <div class="field">
+        <label for="propagatorInput">ContentPropagator（传播服务提供者）</label>
+        <input id="propagatorInput" type="text" maxlength="128" value="xopc-share" placeholder="如 share.xopc.ai">
+      </div>
+      <label class="switch-row" title="企业或国内应用商店发行版启用：禁止运行时通过设置页/API 降级">
+        <input id="lockToggle" type="checkbox">
+        <span>环境变量锁定 (<code>403</code>)</span>
+      </label>
+    </div>
+
+    <div class="cap-grid" id="capGrid"></div>
+
+    <div class="snippet-tabs">
+      <div class="tab-group" role="tablist">
+        <button type="button" class="tab-btn active" data-snippet="json">xopc.json</button>
+        <button type="button" class="tab-btn" data-snippet="env">环境变量</button>
+        <button type="button" class="tab-btn" data-snippet="curl">PATCH /api/config</button>
+      </div>
+      <button type="button" class="copy-btn" id="copySnippet">复制代码</button>
+    </div>
+    <pre><code id="snippetOutput"></code></pre>
+  </section>
+
+  <!-- How to Configure & Activate -->
+  <section class="section" id="activation">
+    <div class="section-head">
+      <h2>2. 如何配置并让策略生效？</h2>
+      <span class="tag tag-ok">支持热重载 · 零停机</span>
+    </div>
+    <p class="section-sub">支持 3 种配置入口，全部由后端单一策略引擎 <code>resolveCompliancePolicy()</code> 计算后经 <code>GET /api/config</code> 下发给 Web / Desktop / iOS / Android / HarmonyOS 五端同步生效。</p>
+
+    <div class="method-grid">
+      <div class="method-card">
+        <span class="tag tag-accent">方式 A · 推荐</span>
+        <h3>控制台 / 桌面端设置页</h3>
+        <p>打开 <strong>系统设置 → AIGC 内容标识与合规策略</strong>，下拉选择配置档并可折叠填写 <code>ContentProducer</code> / <code>ContentPropagator</code>，点击保存后立即通过 <code>PATCH /api/config</code> 写入并热生效，无需重启 Gateway。</p>
+      </div>
+      <div class="method-card">
+        <span class="tag">方式 B · 本地文件</span>
+        <h3>直接编辑 <code>~/.xopc/xopc.json</code></h3>
+        <p>修改顶层 <code>compliance</code> 字段并保存。由于 <code>src/config/rules.ts</code> 已注册 <code>compliance: hot</code>，<code>ConfigHotReloader</code> 监听到文件变更后会立即热更新，并广播 <code>config.reload</code> 事件刷新前端。</p>
+      </div>
+      <div class="method-card">
+        <span class="tag tag-warn">方式 C · 发行版 / 企业锁定</span>
+        <h3>环境变量注入与防降级锁定</h3>
+        <p>国内应用商店（鸿蒙/国区 iOS/安卓）或企业部署可在启动环境设置 <code>XOPC_COMPLIANCE_PROFILE=cn-gb45438</code> 与 <code>XOPC_COMPLIANCE_LOCKED=1</code>：强制覆盖用户配置，并让 <code>PATCH /api/config</code> 返回 <code>HTTP 403</code>。</p>
+      </div>
+    </div>
+
+    <h3 style="margin:20px 0 10px;font-size:14px;">解析优先级链（从高到低）</h3>
+    <div class="stack">
+      <div class="stack-step">
+        <span class="step-num">1</span>
+        <div class="step-body">
+          <strong>环境强制锁定（<code>source: "env_locked"</code>）</strong>
+          <p>同时设置 <code>XOPC_COMPLIANCE_PROFILE</code> 与 <code>XOPC_COMPLIANCE_LOCKED=1</code> 时最高优，忽略用户 <code>overrides</code> 弱化项，设置页自动切换只读锁定态。</p>
+        </div>
+      </div>
+      <div class="stack-step">
+        <span class="step-num">2</span>
+        <div class="step-body">
+          <strong>环境变量覆盖（<code>source: "env"</code>）</strong>
+          <p>仅设置 <code>XOPC_COMPLIANCE_PROFILE</code> 时生效，仍允许叠加 <code>xopc.json</code> 中的细粒度 <code>overrides</code>。</p>
+        </div>
+      </div>
+      <div class="stack-step">
+        <span class="step-num">3</span>
+        <div class="step-body">
+          <strong>配置文件显式指定（<code>source: "config"</code>）</strong>
+          <p>当 <code>xopc.json</code> 中 <code>compliance.profile</code> 为 <code>off</code> / <code>minimal</code> / <code>cn-gb45438</code>（非 <code>auto</code>）时生效。</p>
+        </div>
+      </div>
+      <div class="stack-step">
+        <span class="step-num">4</span>
+        <div class="step-body">
+          <strong>连接平台区域自动识别（<code>source: "platform_region"</code>）</strong>
+          <p>当配置为 <code>auto</code> 且已连接 <code>platform.discovery.region</code> 匹配 <code>cn*</code>（如 <code>cn-hangzhou</code>）时，自动启用 <code>cn-gb45438</code>。</p>
+        </div>
+      </div>
+      <div class="stack-step">
+        <span class="step-num">5</span>
+        <div class="step-body">
+          <strong>本地独立运行默认回退（<code>source: "default"</code>）</strong>
+          <p>默认回退为 <code>minimal</code>：保留上游水印与轻量声明，不打扰个人开发与自托管体验。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- P0 -->
+  <section class="section" id="p0">
+    <div class="section-head">
+      <h2>3. Phase 1（P0）：多模态媒体元数据与公开分享</h2>
+      <span class="tag tag-ok">已落地</span>
+    </div>
+    <div class="phase-grid">
+      <div class="card">
+        <h3>零重编码容器元数据 & “生成 vs 合成” <span class="tag">P0-1</span></h3>
+        <ul>
+          <li><strong>图片 / 视频 / 音乐全接入</strong>：在落盘管线自动写入标准 GB 45438 <code>{"AIGC":{...}}</code> JSON；不重编码像素/音频帧，256MB 视频通过 <code>FileHandle</code> 流式写入 O(1) 内存。</li>
+          <li><strong>严格区分“AI 生成”与“AI 合成”</strong>：文生图/文生视频/音乐返回 <code>X-XOPC-AIGC-Kind: generate</code>；图生视频（首帧参考图）与图片二次编辑返回 <code>synthesize</code>。</li>
+          <li><strong>上游水印动态策略</strong>：<code>wan.ts</code> 与 <code>seedance.ts</code> 不再硬编码 <code>watermark: true</code>，由 <code>media.preferUpstreamWatermark</code> 统一驱动。</li>
+          <li><strong>上游元数据不可洗白</strong>：若上游厂商已写入 <code>ContentProducer</code> / <code>ProduceID</code>，保存与二次流转时强制保留。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>公开分享页、传播追踪与独立 HTML 报告 <span class="tag">P0-2</span></h3>
+        <ul>
+          <li><strong>公开落地页 & SPA 显式横幅</strong>：文件分享、目录分享、共享会话/笔记页及独立 HTML 任务报告按 <code>share.explicitBanner</code> 渲染高对比度显式声明。</li>
+          <li><strong>下载自动追加传播者字段</strong>：<code>cn-gb45438</code> 下通过 <code>/s/:token/download</code> 或快照附件下载已含 <code>AIGC</code> 标记的媒体时，自动追加 <code>ContentPropagator</code> + <code>PropagateID</code>，无 AI 标记的普通人类文件原样零拷贝流式返回。</li>
+          <li><strong>未编辑 HTML 隐式元数据</strong>：独立 AI 报告与快照壳页自动注入 <code>&lt;meta name="AIGC" ...&gt;</code>。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>格式</th><th>写入位置（零重编码）</th><th>兼容读取扩展</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>PNG</code></td><td><code>iTXt</code> chunk（关键词 <code>AIGC</code>，CRC32 校验）</td><td>兼读 <code>tEXt</code>、压缩 <code>iTXt</code> 与 <code>zTXt</code></td></tr>
+          <tr><td><code>JPEG</code></td><td><code>APP1</code> XMP 段（<code>aigc:AIGC</code>）</td><td>兼读 <code>EXIF APP1</code> 与 <code>COM</code>，更新时清理旧 COM</td></tr>
+          <tr><td><code>WebP</code></td><td>RIFF <code>XMP </code> chunk（自动升级 <code>VP8X</code>）</td><td>标准 RIFF XMP 解析</td></tr>
+          <tr><td><code>MP3</code></td><td><code>ID3v2.4</code> <code>TXXX</code> UTF-8 帧</td><td>支持 ID3v2.3/2.4 扩展头跳过与 UTF-16 BOM/BE</td></tr>
+          <tr><td><code>WAV</code></td><td>RIFF <code>AIGC</code> chunk（自动偶数字节补零对齐）</td><td>兼读 <code>iXML</code> 与 <code>AIGC</code></td></tr>
+          <tr><td><code>MP4</code></td><td>末尾 ISO/Adobe XMP <code>uuid</code> box（不改 <code>stco</code> 偏移）</td><td><code>FileHandle</code> O(1) 内存流式扫描/原地替换</td></tr>
+          <tr><td><code>HTML</code></td><td><code>&lt;head&gt;</code> 内 <code>&lt;meta name="AIGC"&gt;</code></td><td>自动反转义解析 JSON 5 要素</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- P1 -->
+  <section class="section" id="p1">
+    <div class="section-head">
+      <h2>4. Phase 2（P1）：对话界面、后台通知与辅助办公</h2>
+      <span class="tag tag-ok">已落地</span>
+    </div>
+    <div class="phase-grid">
+      <div class="card">
+        <h3>智能对话 & 多窗格常驻声明 <span class="tag">P1-1</span></h3>
+        <ul>
+          <li><strong>窗格级绑定</strong>：主对话（<code>ChatComposerDock</code>）与 <code>SideChatConversation</code> 各自在所属窗格底部独立渲染声明，分屏无歧义。</li>
+          <li><strong>窄窗自适应不截断</strong>：利用 CSS <code>@container</code> 在 <code>&lt;360px</code> 窗格自动切换为完整“AI 生成”，宽屏展示“内容由 AI 生成，请注意核实”。</li>
+          <li><strong>未鉴权保护</strong>：前端 <code>useComplianceConfig()</code> 严格按登录态 <code>hasToken</code> 门控请求，不会在登录前或公开页触发 401。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>后台通知打标、辅助办公与豁免边界 <span class="tag">P1-2</span></h3>
+        <ul>
+          <li><strong>后台任务 / 自动化通知标</strong>：<code>cn-gb45438</code> 下为携带 AI 摘录的完成通知自动加 <code>[AI生成]</code> / <code>[AI-generated]</code> 前缀与 <code>payload.aigc=true</code>；<code>task.needs_input</code> 与 <code>expired</code> 系统到期提示不误标。</li>
+          <li><strong>媒体预览 & 辅助办公分层</strong>：图片/视频预览显示“AI 生成 / AI 合成”；文案优化弹窗（<code>AiTextAssistButton</code>）显示语义蓝 <code>AI</code> 徽标。</li>
+          <li><strong>机械操作豁免表</strong>：<code>isExemptFromAigcLabeling()</code> 豁免文件搜索、裁剪旋转、格式转换、未开启润色的纯语音听写。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="preview-grid">
+      <div class="mock-pane">
+        <div class="mock-title"><span>效果预览 · 公开分享页 / 独立报告</span><span class="mock-pill">share.explicitBanner</span></div>
+        <div class="mock-banner">内容由 AI 生成，请结合实际情况核实。</div>
+      </div>
+      <div class="mock-pane">
+        <div class="mock-title"><span>效果预览 · 媒体预览 & 局部办公辅助</span><span class="mock-pill">双层视觉</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <span class="mock-pill">AI 生成</span>
+          <span class="mock-pill">AI 合成</span>
+          <span class="mock-pill mock-pill-ai">✦ AI</span>
+          <span class="mock-pill">[AI生成] 每日简报已就绪</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- P2 -->
+  <section class="section" id="p2">
+    <div class="section-head">
+      <h2>5. Phase 3（P2）：纯语音 800Hz 节奏提示音与入站溯源</h2>
+      <span class="tag tag-ok">已落地</span>
+    </div>
+    <div class="phase-grid">
+      <div class="card">
+        <h3>纯语音 800Hz “AI” 摩尔斯提示音 <span class="tag">P2-1</span></h3>
+        <ul>
+          <li><strong>后端 PCM/WAV 合成</strong>：<code>src/voice/audio/aigc-audio-cue.ts</code> 严格按 TC260 §8.2b 合成“短长、短短”序列，自动测量语音首窗 RMS 将响度对齐在 <code>-1.5dB</code>（标准要求 <code>-3dB..0dB</code>）。</li>
+          <li><strong>TTS 接入</strong>：<code>speak()</code> 在 <code>audioOnly: true</code> 且开启 <code>morse-ai</code> 时自动前置提示音，并按策略写入 WAV/MP3 隐式元数据。</li>
+          <li><strong>朗读播放器界面标</strong>：<code>GlobalReadAloudPlayer</code> 标题旁持续显示 <code>AI 生成</code> 徽标。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>零成本入站 AIGC 元数据溯源 <span class="tag">P2-2</span></h3>
+        <ul>
+          <li><strong>纯文件头扫描（&lt;2ms）</strong>：<code>inspectInboundAigcMetadata()</code> 无需调用检测大模型，直接提取入站文件的 GB 45438 元数据。</li>
+          <li><strong>原图优先扫描</strong>：<code>read_file</code> 在图片送入视觉模型缩放重编码<strong>之前</strong>先解析原图 <code>AIGC</code> 头，防止元数据丢失。</li>
+          <li><strong>Agent 防幻觉提示</strong>：开启 <code>surfaceProvenanceHint</code> 后自动在上下文注入 <code>[AIGC Provenance: ContentProducer=..., ProduceID=...]</code>。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="morse-box">
+      <div class="morse-top">
+        <div>
+          <strong style="font-size:14px;">现场试听：TC260 §8.2b “AI” 音频节奏标识</strong>
+          <div style="font-size:12px;color:var(--fg-muted);margin-top:2px;">800Hz 平滑正弦单音 · 短音 t = 120ms · 长音 3t = 360ms · 字母间距 3t · 总时长 1.32s</div>
+        </div>
+        <button type="button" class="play-btn" id="playMorseBtn">▶ 试听 800Hz “AI” 提示音</button>
+      </div>
+      <div class="morse-bars" id="morseBars" aria-label="摩尔斯节奏可视化"></div>
+      <div class="morse-legend">
+        <span><strong>A</strong> = 短 (1t) + 间隔 (1t) + 长 (3t)</span>
+        <span><strong>字间</strong> = 3t</span>
+        <span><strong>I</strong> = 短 (1t) + 间隔 (1t) + 短 (1t)</span>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    xopc Technical Guide · 基于 GB 45438—2025 与 TC260 2026-12 实践指南构建 · 离线单文件 HTML
+  </footer>
+</main>
+
+<script>
+(function () {
+  const PRESETS = {
+    off: {
+      media: { preferUpstreamWatermark: false, preserveUpstreamMetadata: false, embedImplicitMetadata: 'off', explicitPreviewBadge: false, explicitDownloadWatermark: false, distinguishSynthesisFromGeneration: false },
+      share: { explicitBanner: false, propagatorMetadataOnDownload: false, unmodifiedExportImplicitMetadata: false },
+      chat: { persistentNotice: 'off', backgroundNotificationTag: false, preserveOnCancelled: false, distinguishVerbatimQuotes: false },
+      office: { fullGenerationBadge: false, partialAssistIndicator: false, exemptMechanicalActions: true },
+      voice: { screenBadge: false, audioOnlyCue: 'off' },
+      inbound: { inspectAigcMetadata: false, surfaceProvenanceHint: false },
+    },
+    minimal: {
+      media: { preferUpstreamWatermark: true, preserveUpstreamMetadata: true, embedImplicitMetadata: 'cloud-only', explicitPreviewBadge: true, explicitDownloadWatermark: false, distinguishSynthesisFromGeneration: true },
+      share: { explicitBanner: true, propagatorMetadataOnDownload: false, unmodifiedExportImplicitMetadata: false },
+      chat: { persistentNotice: 'subtle', backgroundNotificationTag: false, preserveOnCancelled: true, distinguishVerbatimQuotes: true },
+      office: { fullGenerationBadge: true, partialAssistIndicator: true, exemptMechanicalActions: true },
+      voice: { screenBadge: true, audioOnlyCue: 'off' },
+      inbound: { inspectAigcMetadata: true, surfaceProvenanceHint: false },
+    },
+    'cn-gb45438': {
+      media: { preferUpstreamWatermark: true, preserveUpstreamMetadata: true, embedImplicitMetadata: 'all', explicitPreviewBadge: true, explicitDownloadWatermark: true, distinguishSynthesisFromGeneration: true },
+      share: { explicitBanner: true, propagatorMetadataOnDownload: true, unmodifiedExportImplicitMetadata: true },
+      chat: { persistentNotice: 'prominent', backgroundNotificationTag: true, preserveOnCancelled: true, distinguishVerbatimQuotes: true },
+      office: { fullGenerationBadge: true, partialAssistIndicator: true, exemptMechanicalActions: true },
+      voice: { screenBadge: true, audioOnlyCue: 'morse-ai' },
+      inbound: { inspectAigcMetadata: true, surfaceProvenanceHint: true },
+    },
+  };
+
+  let selectedProfile = 'minimal';
+  let activeSnippet = 'json';
+
+  const producerInput = document.getElementById('producerInput');
+  const propagatorInput = document.getElementById('propagatorInput');
+  const lockToggle = document.getElementById('lockToggle');
+  const capGrid = document.getElementById('capGrid');
+  const effectiveBadge = document.getElementById('effectiveBadge');
+  const snippetOutput = document.getElementById('snippetOutput');
+  const copyBtn = document.getElementById('copySnippet');
+
+  function resolvedProfileId() {
+    if (selectedProfile === 'auto') return 'minimal';
+    return selectedProfile;
+  }
+
+  function badgeClass(val) {
+    if (val === true || val === 'all' || val === 'prominent' || val === 'morse-ai') return 'cap-on';
+    if (val === false || val === 'off') return 'cap-off';
+    return 'cap-mid';
+  }
+
+  function render() {
+    const resolved = resolvedProfileId();
+    const p = PRESETS[resolved];
+    const locked = lockToggle.checked;
+    const producer = producerInput.value.trim() || 'xopc';
+    const propagator = propagatorInput.value.trim() || 'xopc-share';
+
+    effectiveBadge.textContent = selectedProfile === 'auto'
+      ? `配置: auto → 独立默认生效: ${resolved}（连接 cn* 平台时自动切 cn-gb45438）`
+      : `当前生效: ${resolved}${locked ? ' · 环境锁定 (403)' : ''}`;
+
+    const rows = [
+      ['P0 · 上游视频水印 preferUpstreamWatermark', p.media.preferUpstreamWatermark],
+      ['P0 · 媒体隐式元数据 embedImplicitMetadata', p.media.embedImplicitMetadata],
+      ['P0 · 区分 AI 生成 / AI 合成', p.media.distinguishSynthesisFromGeneration],
+      ['P0 · 公开分享显式横幅 share.explicitBanner', p.share.explicitBanner],
+      ['P0 · 下载追加传播者 propagatorMetadataOnDownload', p.share.propagatorMetadataOnDownload],
+      ['P0 · 未编辑导出隐式标 unmodifiedExportImplicitMetadata', p.share.unmodifiedExportImplicitMetadata],
+      ['P1 · 对话常驻声明 chat.persistentNotice', p.chat.persistentNotice],
+      ['P1 · 后台通知 [AI生成] 标 backgroundNotificationTag', p.chat.backgroundNotificationTag],
+      ['P1 · 辅助办公双层标识 office.partialAssistIndicator', p.office.partialAssistIndicator],
+      ['P2 · 语音屏显标 / 纯语音提示音 audioOnlyCue', p.voice.audioOnlyCue],
+      ['P2 · 入站元数据扫描 inspectAigcMetadata', p.inbound.inspectAigcMetadata],
+      ['P2 · 入站溯源注入上下文 surfaceProvenanceHint', p.inbound.surfaceProvenanceHint],
+    ];
+
+    capGrid.innerHTML = rows.map(([label, val]) => {
+      const text = typeof val === 'boolean' ? (val ? 'ON' : 'OFF') : String(val);
+      return `<div class="cap-item"><span class="cap-name">${label}</span><span class="cap-val ${badgeClass(val)}">${text}</span></div>`;
+    }).join('');
+
+    if (activeSnippet === 'json') {
+      const cfg = {
+        compliance: {
+          profile: selectedProfile,
+          identity: {
+            contentProducer: producer,
+            contentPropagator: propagator,
+          },
+        },
+      };
+      snippetOutput.textContent = JSON.stringify(cfg, null, 2);
+    } else if (activeSnippet === 'env') {
+      const envProfile = selectedProfile === 'auto' ? 'cn-gb45438' : selectedProfile;
+      const lines = [
+        `export XOPC_COMPLIANCE_PROFILE="${envProfile}"`,
+        ...(locked ? ['export XOPC_COMPLIANCE_LOCKED="1"'] : ['# export XOPC_COMPLIANCE_LOCKED="1"  # 取消注释可锁定策略，禁止 UI/API 降级']),
+        `export XOPC_COMPLIANCE_CONTENT_PRODUCER="${producer}"`,
+        `export XOPC_COMPLIANCE_CONTENT_PROPAGATOR="${propagator}"`,
+      ];
+      snippetOutput.textContent = lines.join('\n');
+    } else {
+      const body = JSON.stringify({
+        compliance: {
+          profile: selectedProfile,
+          identity: { contentProducer: producer, contentPropagator: propagator },
+        },
+      });
+      snippetOutput.textContent =
+`curl -X PATCH "http://127.0.0.1:18790/api/config" \\
+  -H "Authorization: Bearer <GATEWAY_TOKEN>" \\
+  -H "Content-Type: application/json" \\
+  -d '${body}'`;
+    }
+  }
+
+  document.querySelectorAll('.profile-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedProfile = btn.dataset.profile;
+      document.querySelectorAll('.profile-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeSnippet = btn.dataset.snippet;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+
+  [producerInput, propagatorInput, lockToggle].forEach((el) => el.addEventListener('input', render));
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(snippetOutput.textContent || '');
+      const prev = copyBtn.textContent;
+      copyBtn.textContent = '已复制 ✓';
+      setTimeout(() => { copyBtn.textContent = prev; }, 1400);
+    } catch {
+      copyBtn.textContent = '请手动复制';
+    }
+  });
+
+  // Theme toggle
+  const themeToggle = document.getElementById('themeToggle');
+  themeToggle.addEventListener('click', () => {
+    const root = document.documentElement;
+    const cur = root.getAttribute('data-theme');
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const next = cur ? (cur === 'dark' ? 'light' : 'dark') : (prefersDark ? 'light' : 'dark');
+    root.setAttribute('data-theme', next);
+  });
+
+  // Morse 800Hz live demo
+  const SEGMENTS = [
+    { tone: true, units: 1 },
+    { tone: false, units: 1 },
+    { tone: true, units: 3 },
+    { tone: false, units: 3 },
+    { tone: true, units: 1 },
+    { tone: false, units: 1 },
+    { tone: true, units: 1 },
+  ];
+  const morseBars = document.getElementById('morseBars');
+  const barEls = SEGMENTS.map((seg) => {
+    const el = document.createElement('div');
+    el.className = `morse-seg ${seg.tone ? 'tone' : 'gap'}`;
+    el.style.flex = String(seg.units);
+    morseBars.appendChild(el);
+    return el;
+  });
+
+  const playMorseBtn = document.getElementById('playMorseBtn');
+  playMorseBtn.addEventListener('click', async () => {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      alert('当前浏览器不支持 Web Audio API');
+      return;
+    }
+    playMorseBtn.disabled = true;
+    playMorseBtn.textContent = '♪ 正在播放 800Hz “AI”…';
+    const ctx = new AudioCtx();
+    try {
+      if (ctx.state === 'suspended') await ctx.resume();
+      const unitSec = 0.12;
+      const fadeSec = 0.005;
+      const startBase = ctx.currentTime + 0.03;
+      let cursor = startBase;
+      SEGMENTS.forEach((seg, idx) => {
+        const dur = seg.units * unitSec;
+        const startMs = Math.max(0, (cursor - ctx.currentTime) * 1000);
+        const endMs = Math.max(0, (cursor + dur - ctx.currentTime) * 1000);
+        if (seg.tone) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(800, cursor);
+          gain.gain.setValueAtTime(0.0001, cursor);
+          gain.gain.linearRampToValueAtTime(0.18, cursor + fadeSec);
+          gain.gain.setValueAtTime(0.18, cursor + dur - fadeSec);
+          gain.gain.linearRampToValueAtTime(0.0001, cursor + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(cursor);
+          osc.stop(cursor + dur + 0.005);
+          setTimeout(() => barEls[idx].classList.add('active'), startMs);
+          setTimeout(() => barEls[idx].classList.remove('active'), endMs);
+        }
+        cursor += dur;
+      });
+      await new Promise((r) => setTimeout(r, Math.ceil((cursor - ctx.currentTime + 0.08) * 1000)));
+    } finally {
+      barEls.forEach((el) => el.classList.remove('active'));
+      void ctx.close().catch(() => {});
+      playMorseBtn.disabled = false;
+      playMorseBtn.textContent = '▶ 试听 800Hz “AI” 提示音';
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

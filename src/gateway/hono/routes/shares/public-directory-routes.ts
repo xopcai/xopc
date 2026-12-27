@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 
+import { resolveCompliancePolicy } from '../../../../compliance/profiles.js';
 import { logShareAudit } from '../../../../share/share-audit.js';
 import {
   renderFolderLandingPage,
@@ -140,8 +141,12 @@ export async function renderDirectoryLanding(
     }
   }
   const og = buildLandingOg(service, record);
+  const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
+  const aigcDisclosure = compliancePolicy.share.explicitBanner
+    ? { text: '此目录分享可能包含由 AI 生成或辅助生成的内容。' }
+    : null;
   c.header('Content-Security-Policy', SHARE_LANDING_CSP);
-  return c.html(renderFolderLandingPage(record, listing, urls, { og })) as unknown as Response;
+  return c.html(renderFolderLandingPage(record, listing, urls, { og, aigcDisclosure })) as unknown as Response;
 }
 
 async function handleDirectoryFile(

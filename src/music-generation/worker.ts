@@ -1,3 +1,5 @@
+import { resolveCompliancePolicy } from '../compliance/profiles.js';
+import type { Config } from '../config/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { deleteMusicArtifact, musicArtifactExists, saveMusicArtifact } from './artifact.js';
 import { MusicRequestRejected } from './provider.js';
@@ -12,6 +14,8 @@ const lifetimeMs = 12 * 60 * 60_000;
 export class MusicGenerationWorker {
   private timer?: ReturnType<typeof setInterval>;
   private work?: Promise<void>;
+
+  constructor(private readonly getConfig?: () => Config | undefined) {}
 
   start(): void {
     if (this.timer) return;
@@ -93,7 +97,18 @@ export class MusicGenerationWorker {
         case 'completed':
           if (!updateMusicJob(id, token, 'saving', { durationMs: result.durationMs, keepLease: true })) return;
           saving = true;
-          await saveMusicArtifact(id, provider, result.url, () => updateMusicJob(id, token, 'saving', { keepLease: true }), key);
+          await saveMusicArtifact(
+            id,
+            provider,
+            result.url,
+            () => updateMusicJob(id, token, 'saving', { keepLease: true }),
+            key,
+            {
+              policy: resolveCompliancePolicy(this.getConfig?.()),
+              isCloudOrigin: row.model_ref.startsWith('xopc-cloud/'),
+              contentProducerOverride: provider.id,
+            },
+          );
           if (await musicArtifactExists(id)) updateMusicJob(id, token, 'completed');
           if (!getMusicJob(row.conversation_id, id)) await deleteMusicArtifact(id);
       }
