@@ -1,7 +1,7 @@
 import { assertProviderUsage } from '../providers/model-usage.js';
 import WebSocket from 'ws';
 import type { StreamingSttOpenRequest, StreamingSttSession } from '../media-understanding/types.js';
-import type { SpeechStreamSession, SpeechSynthesisStreamResult } from './tts/speech-provider-types.js';
+import type { SpeechSynthesisStreamResult } from './tts/speech-provider-types.js';
 
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const MAX_ERROR_BODY_BYTES = 16 * 1024;
@@ -108,8 +108,7 @@ export async function openPlatformStt(request: StreamingSttOpenRequest): Promise
       if (!ready || typeof event.item_id !== 'string' || typeof event.text !== 'string') throw new Error('Invalid platform transcript');
       let sentence = sentences.get(event.item_id);
       if (sentence?.final) return;
-      // Cloud ASR can emit empty hypotheses for silence during startup. They
-      // must not become speech_started and interrupt the opening greeting.
+      // Cloud ASR can emit empty hypotheses for silence during startup; ignore until text appears.
       if (!sentence && !event.text.trim()) return;
       if (!sentence) {
         if (sentences.size >= 10000) throw new Error('Transcript limit exceeded');
@@ -151,55 +150,18 @@ type PlatformTtsRequest = {
   baseUrl: string; apiKey: string; voice: string; text: string; instructions?: string; signal: AbortSignal; timeoutMs: number;
 };
 
+interface PlatformTtsConnection {
+  synthesize(text: string): Promise<SpeechSynthesisStreamResult>;
+  close(): Promise<void>;
+}
+
 export async function openPlatformTts(request: PlatformTtsRequest): Promise<SpeechSynthesisStreamResult> {
   const session = await openPlatformTtsConnection(request);
   try { return await session.synthesize(request.text); }
   catch (error) { await session.close(); throw error; }
 }
 
-/** Hides the first cloud handshake behind Agent generation without sending speculative text. */
-export async function openPlatformTtsSession(request: Omit<PlatformTtsRequest, 'text'>): Promise<SpeechStreamSession> {
-  const abort = new AbortController();
-  request = { ...request, signal: AbortSignal.any([request.signal, abort.signal]) };
-  let prepared: SpeechStreamSession | undefined = await openPlatformTtsConnection(request);
-  const active = new Set<SpeechStreamSession>([prepared]);
-  let closed = false;
-  return {
-    supportsConcurrentSynthesis: true,
-    async synthesize(text) {
-      request.signal.throwIfAborted();
-      if (closed) throw new Error('Platform TTS session closed');
-      // Cloud adapters have different flush boundaries. Keep each segment on its
-      // own connection rather than treating a text acknowledgement as audio done.
-      const initial = prepared;
-      prepared = undefined;
-      let session: SpeechStreamSession | undefined;
-      try {
-        session = initial ?? await openPlatformTtsConnection(request);
-        if (closed || request.signal.aborted) throw new Error('Platform TTS session closed');
-        active.add(session);
-        const result = await session.synthesize(text);
-        return { ...result, release: async () => {
-          try { await result.release?.(); }
-          finally { active.delete(session!); }
-        } };
-      } catch (error) {
-        await session?.close();
-        if (session) active.delete(session);
-        throw error;
-      }
-    },
-    async close() {
-      closed = true;
-      abort.abort(new DOMException('Platform TTS session closed', 'AbortError'));
-      await Promise.all([...active].map(session => session.close()));
-      prepared = undefined;
-      active.clear();
-    },
-  };
-}
-
-async function openPlatformTtsConnection(request: Omit<PlatformTtsRequest, 'text'>): Promise<SpeechStreamSession> {
+async function openPlatformTtsConnection(request: Omit<PlatformTtsRequest, 'text'>): Promise<PlatformTtsConnection> {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let resolveReady!: () => void, rejectReady!: (error: Error) => void;
   let ready = false, ended = false, finishSent = false, submitted = false;

@@ -1,3 +1,6 @@
+mod voice_bridge;
+mod webrtc_str0m;
+
 use std::{
     net::SocketAddr,
     path::PathBuf,
@@ -16,9 +19,13 @@ use tokio::{
 };
 use tracing::{info, warn};
 use url::Url;
+use voice_bridge::{VoiceDaemonManager, VoiceDaemonMediaMode};
+use webrtc_str0m::WebRtcSignalPayload;
 use xopc_link_core::{
-    ALPN_HTTP1, LinkEndpointConfig, PeerPathSnapshot, XopcLinkServer, load_or_create_secret_key,
+    ALPN_HTTP1, ALPN_VOICE_MEDIA_V4, LinkEndpointConfig, PeerPathSnapshot, XopcLinkServer,
+    load_or_create_secret_key,
 };
+use xopc_voice_media::{OpusConfig, SemanticEouRequest, SemanticEouResponse, VoiceMediaStats};
 
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_secs(8);
 const HEALTH_WATCHDOG_INTERVAL: Duration = Duration::from_secs(15);
@@ -87,7 +94,39 @@ enum AdminCommand {
     ClosePairingWindow,
     NetworkChanged,
     Status,
+    VoiceOpenSession {
+        session_id: String,
+        media_token: String,
+        mode: VoiceDaemonMediaMode,
+        #[serde(default)]
+        ipc_socket_path: Option<PathBuf>,
+        #[serde(default = "default_voice_epoch")]
+        connection_epoch: u16,
+        #[serde(default)]
+        opus_config: OpusConfig,
+    },
+    VoiceUpdateEpoch {
+        session_id: String,
+        connection_epoch: u16,
+    },
+    VoiceWebRtcSignal {
+        session_id: String,
+        signal: WebRtcSignalPayload,
+    },
+    VoiceCloseSession {
+        session_id: String,
+    },
+    VoiceSessionStats {
+        session_id: String,
+    },
+    VoiceEvalTurn {
+        request: SemanticEouRequest,
+    },
     Shutdown,
+}
+
+fn default_voice_epoch() -> u16 {
+    1
 }
 
 #[derive(Debug, Serialize)]
@@ -105,6 +144,24 @@ enum DaemonEvent {
         active_peers: Vec<PeerPathSnapshot>,
         uptime_secs: u64,
         relay_connected: bool,
+    },
+    VoiceWebRtcSignal {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<serde_json::Value>,
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal: Option<WebRtcSignalPayload>,
+    },
+    VoiceStats {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<serde_json::Value>,
+        session_id: String,
+        stats: VoiceMediaStats,
+    },
+    VoiceTurnEvaluated {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<serde_json::Value>,
+        result: SemanticEouResponse,
     },
     Ok {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -311,13 +368,14 @@ async fn main() -> Result<()> {
         pkarr_relay_url: pkarr_relay_urls.first().cloned(),
         pkarr_relay_urls,
         disable_relays: args.disable_relays,
-        alpns: vec![ALPN_HTTP1.to_vec()],
+        alpns: vec![ALPN_HTTP1.to_vec(), ALPN_VOICE_MEDIA_V4.to_vec()],
     };
 
     let started_at = Instant::now();
     let server =
         XopcLinkServer::start_with_allowed_peers(cfg, args.gateway_target, initial_allowed_peers)
             .await?;
+    let voice_manager = VoiceDaemonManager::new(server.voice_registry().clone());
 
     if let Some(secs) = args.pairing_ttl_secs {
         server.open_pairing_window(Duration::from_secs(secs));
@@ -434,6 +492,7 @@ async fn main() -> Result<()> {
                         }
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::Status }) => {
+                        let _ = voice_manager.reap_idle_sessions().await;
                         let relay_connected =
                             is_relay_connected(&server.endpoint_addr(), args.disable_relays);
                         emit(&mut stdout, &DaemonEvent::Status {
@@ -444,6 +503,55 @@ async fn main() -> Result<()> {
                             uptime_secs: started_at.elapsed().as_secs(),
                             relay_connected,
                         }).await?;
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceOpenSession { session_id, media_token, mode, ipc_socket_path, connection_epoch, opus_config } }) => {
+                        match voice_manager.open_session(session_id.clone(), media_token, mode, ipc_socket_path, connection_epoch, opus_config).await {
+                            Ok(tag) => {
+                                let detail = tag.map(|t| format!("session_tag={t}"));
+                                emit(&mut stdout, &DaemonEvent::Ok { id, cmd: "voice_open_session".into(), detail }).await?;
+                            }
+                            Err(err) => {
+                                emit(&mut stdout, &DaemonEvent::Error { id, message: format!("voice_open_session failed: {err}") }).await?;
+                            }
+                        }
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceUpdateEpoch { session_id, connection_epoch } }) => {
+                        match voice_manager.update_epoch(&session_id, connection_epoch).await {
+                            Ok(()) => {
+                                emit(&mut stdout, &DaemonEvent::Ok { id, cmd: "voice_update_epoch".into(), detail: Some(format!("epoch={connection_epoch}")) }).await?;
+                            }
+                            Err(err) => {
+                                emit(&mut stdout, &DaemonEvent::Error { id, message: format!("voice_update_epoch failed: {err}") }).await?;
+                            }
+                        }
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceWebRtcSignal { session_id, signal } }) => {
+                        match voice_manager.handle_webrtc_signal(&session_id, signal).await {
+                            Ok(reply_signal) => {
+                                emit(&mut stdout, &DaemonEvent::VoiceWebRtcSignal { id, session_id, signal: reply_signal }).await?;
+                            }
+                            Err(err) => {
+                                emit(&mut stdout, &DaemonEvent::Error { id, message: format!("voice_web_rtc_signal failed: {err}") }).await?;
+                            }
+                        }
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceCloseSession { session_id } }) => {
+                        let closed = voice_manager.close_session(&session_id).await;
+                        emit(&mut stdout, &DaemonEvent::Ok { id, cmd: "voice_close_session".into(), detail: Some(format!("closed={closed}")) }).await?;
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceSessionStats { session_id } }) => {
+                        match voice_manager.stats(&session_id).await {
+                            Ok(stats) => {
+                                emit(&mut stdout, &DaemonEvent::VoiceStats { id, session_id, stats }).await?;
+                            }
+                            Err(err) => {
+                                emit(&mut stdout, &DaemonEvent::Error { id, message: format!("voice_session_stats failed: {err}") }).await?;
+                            }
+                        }
+                    }
+                    Ok(AdminEnvelope { id, command: AdminCommand::VoiceEvalTurn { request } }) => {
+                        let result = voice_manager.eval_turn(&request);
+                        emit(&mut stdout, &DaemonEvent::VoiceTurnEvaluated { id, result }).await?;
                     }
                     Ok(AdminEnvelope { id, command: AdminCommand::Shutdown }) => {
                         emit(&mut stdout, &DaemonEvent::Ok { id, cmd: "shutdown".into(), detail: None }).await?;
@@ -458,6 +566,7 @@ async fn main() -> Result<()> {
         }
     }
 
+    voice_manager.shutdown_all().await;
     let _ = watchdog_shutdown_tx.send(true);
     if let Some(handle) = watchdog_handle {
         let _ = tokio::time::timeout(Duration::from_millis(200), handle).await;

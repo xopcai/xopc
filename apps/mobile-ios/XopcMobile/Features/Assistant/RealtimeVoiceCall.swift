@@ -12,8 +12,14 @@ final class RealtimeVoiceCall {
     private(set) var mode: RealtimeVoiceMode = .automatic
     private(set) var name = ""
     private(set) var startedAt = Date()
+    private(set) var connectedDuration: TimeInterval = 0
+    private(set) var connectedAt: Date?
     private(set) var muted = false
+    private(set) var held = false
     private(set) var speaker = false
+    private(set) var hardwareAecEnabled = false
+    private(set) var usingQuicVoiceMedia = false
+    private(set) var callKitActive = false
     private(set) var expanded = true
     private(set) var userText = ""
     private(set) var assistantText = ""
@@ -24,14 +30,37 @@ final class RealtimeVoiceCall {
     private(set) var taskID = ""
     private(set) var taskCancelling = false
     private(set) var networkQuality = "good"
+    private(set) var mediaQuality: RealtimeVoiceMediaQuality?
     private(set) var route = "system"
+    private(set) var bargeInConfig: RealtimeVoiceSession.BargeInConfig?
     private(set) var clarification: ClarificationRequest?
     private var clarificationAttempt: (id: String, command: ClarificationResponseCommand)?
-    private(set) var approval: RealtimeVoiceApproval?
+    private(set) var pendingApprovals: [RealtimeVoiceApprovalRequest] = []
+    private(set) var resolvingApprovalIDs: Set<String> = []
+    private(set) var artifacts: [RealtimeVoiceArtifact] = []
+    private(set) var transcriptItems: [RealtimeVoiceTranscriptItem] = []
+    private(set) var unreadWorkspaceCount = 0
     private(set) var respondingToIntervention = false
+    private(set) var sendingAttachment = false
+
+    var approval: RealtimeVoiceApprovalRequest? {
+        pendingApprovals.first
+    }
+
+    var workspaceBadgeCount: Int {
+        max(pendingApprovals.count, unreadWorkspaceCount)
+    }
+
+    func isResolvingApproval(_ requestId: String) -> Bool {
+        resolvingApprovalIDs.contains(requestId)
+    }
+
+    typealias ControlSender = @Sendable (String, RealtimeVoiceControlPayload) async throws -> Void
 
     private let audio = RealtimeVoiceAudio()
     private let transport = RealtimeVoiceTransport()
+    private let callKit: CallKitCoordinator
+    private let sendControlOverride: ControlSender?
     private var gateway: GatewayClient?
     private var conversationID: String?
     private var session: RealtimeVoiceSession?
@@ -39,25 +68,54 @@ final class RealtimeVoiceCall {
     private var receiveTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var connectTimeoutTask: Task<Void, Never>?
-    private var approvalTask: Task<Void, Never>?
     private var limitTask: Task<Void, Never>?
+    private var playbackStallTask: Task<Void, Never>?
+    private var quicDrainTask: Task<Void, Never>?
     private var generation = 0
     private var appliedSpeaker = false
     private var speakerTask: Task<Void, Never>?
     private var muteTask: Task<Void, Never>?
     private var reconnectAttempt = 0
-    private var connectedAt: Date?
     private var responseDone = false
     private var supportedTimingMetrics: Set<String> = []
     private var firstAudioTiming = RealtimeVoiceFirstAudioTiming()
     private var speakingUtteranceIDs: Set<String> = []
     private var receivedMilliseconds = 0
     private var playedMilliseconds = 0
+    private var lastReportedPlayedMilliseconds = 0
+    private var lastQuicAudioActivity: TimeInterval?
+    private var deferredReplies = RealtimeVoiceDeferredReplies<DeferredItem>()
+    private var isReplayingDeferred = false
+    private var replayGeneration = 0
+    private var replayIncomingBuffer: [DeferredItem] = []
     private var congested = false
     private var disconnectReason: String?
     private var releaseInProgress = false
+    private var workspaceDrawerOpen = false
 
-    private var logicalCallID = UUID().uuidString
+    private enum DeferredItem: Sendable {
+        case event(RealtimeVoiceEvent)
+        case audio(RealtimeVoiceDownlinkFrame)
+    }
+
+    private static let playbackStallTimeoutSeconds = 15
+    private static let quicDrainQuietWindowSeconds: TimeInterval = 0.25
+    private static let quicActivityWindowSeconds: TimeInterval = 0.5
+    private static let maxArtifacts = 32
+    private static let maxTranscriptItems = 100
+
+    init(sendControl: ControlSender? = nil, callKit: CallKitCoordinator = CallKitCoordinator()) {
+        sendControlOverride = sendControl
+        self.callKit = callKit
+        bindCallKitCallbacks()
+    }
+
+    func elapsedDuration(at date: Date = Date()) -> TimeInterval {
+        if phase == .connected, let connectedAt {
+            return connectedDuration + max(0, date.timeIntervalSince(connectedAt))
+        }
+        return connectedDuration
+    }
 
     func start(conversationID: String, mode: RealtimeVoiceMode, name: String, gateway: GatewayClient) async {
         guard phase == .idle else { expanded = true; return }
@@ -65,15 +123,27 @@ final class RealtimeVoiceCall {
         self.mode = mode
         self.name = name
         self.gateway = gateway
-        logicalCallID = UUID().uuidString
         startedAt = Date()
+        connectedDuration = 0
+        connectedAt = nil
         expanded = true
         muted = false
+        held = false
         speaker = false
         appliedSpeaker = false
+        hardwareAecEnabled = false
+        usingQuicVoiceMedia = false
+        callKitActive = false
         reconnectAttempt = 0
         userText = ""
         assistantText = ""
+        mediaQuality = nil
+        bargeInConfig = nil
+        pendingApprovals = []
+        resolvingApprovalIDs = []
+        artifacts = []
+        transcriptItems = []
+        unreadWorkspaceCount = 0
         await open(recovering: false)
     }
 
@@ -83,6 +153,13 @@ final class RealtimeVoiceCall {
 
     func expand() {
         expanded = true
+    }
+
+    func setWorkspaceDrawerOpen(_ isOpen: Bool) {
+        workspaceDrawerOpen = isOpen
+        if isOpen {
+            unreadWorkspaceCount = 0
+        }
     }
 
     func resume() async {
@@ -103,17 +180,12 @@ final class RealtimeVoiceCall {
 
     func setMuted(_ value: Bool) {
         guard phase == .connected, muted != value else { return }
-        muted = value
-        audio.setMuted(value)
-        let previous = muteTask
-        let current = generation
-        muteTask = Task {
-            await previous?.value
-            guard current == generation, !Task.isCancelled else { return }
-            try? await transport.send("input.mute", payload: .init(
-                muted: value || congested || clarification != nil || approval != nil
-            ))
-        }
+        applyMuteChange(value, syncToCallKit: true)
+    }
+
+    func setHeld(_ value: Bool) {
+        guard phase == .connected || phase == .recovering, held != value else { return }
+        applyHoldChange(value, syncToCallKit: true)
     }
 
     func setSpeaker(_ value: Bool) {
@@ -146,39 +218,59 @@ final class RealtimeVoiceCall {
     func stopReply() async {
         guard !responseID.isEmpty else { return }
         let id = responseID
-        responseID = ""
-        responseStage = ""
-        audio.flush()
-        try? await transport.send("response.stop_playback", payload: .init(responseId: id))
+        let fadeMs = UInt16(clamping: bargeInConfig?.localFadeMs ?? Int(RealtimeVoiceAudio.defaultBargeInFadeMs))
+        let playedFromAudio = audio.bargeInFadeOut(responseID: id, fadeMs: fadeMs)
+        let playedMs = max(playedMilliseconds, playedFromAudio)
+        clearActiveReplyState()
+        try? await sendControl(
+            "barge_in.local",
+            payload: .init(
+                responseId: id,
+                playedDurationMs: playedMs,
+                detectedAtMs: Int(Date().timeIntervalSince1970 * 1000)
+            )
+        )
     }
 
     func cancelTask() async {
         guard !taskID.isEmpty, !taskCancelling else { return }
         taskCancelling = true
-        do { try await transport.send("task.cancel", payload: .init(taskId: taskID)) }
+        do { try await sendControl("task.cancel", payload: .init(taskId: taskID)) }
         catch { taskCancelling = false; errorCode = "NETWORK" }
     }
 
     func end() async {
         guard phase != .idle else { return }
+        freezeConnectedDuration()
         phase = .ending
         generation += 1
         reconnectTask?.cancel()
         reconnectTask = nil
-        try? await transport.send("session.stop", payload: .init(reason: "user_finished"))
+        try? await sendControl("session.stop", payload: .init(reason: "user_finished"))
+        await callKit.endCall(reason: .localHangup)
+        callKitActive = false
+        held = false
         await release()
         conversationID = nil
         gateway = nil
         phase = .idle
+        connectedDuration = 0
+        connectedAt = nil
         errorCode = nil
         responseID = ""
         taskID = ""
         taskCancelling = false
         clarification = nil
-        approval = nil
+        pendingApprovals = []
+        resolvingApprovalIDs = []
+        artifacts = []
+        transcriptItems = []
+        unreadWorkspaceCount = 0
+        mediaQuality = nil
+        bargeInConfig = nil
     }
 
-    // swiftlint:disable:next function_body_length
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func open(recovering: Bool) async {
         guard let gateway, let conversationID else { return }
         generation += 1
@@ -191,28 +283,43 @@ final class RealtimeVoiceCall {
             try await audio.requestMicrophonePermission()
             guard generation == current else { return }
             scheduleConnectTimeout(for: current)
-            let greeting: RealtimeVoiceSessionRequest.OpeningGreetingRequest? = mode != .natural
-                ? .init(logicalCallId: logicalCallID, initiation: recovering ? "recovery" : "user") : nil
-            let session = try await gateway.createRealtimeVoiceSession(conversationID: conversationID, mode: mode, openingGreeting: greeting)
+            let preferQuicOpus = XopcVoiceMediaBridge.isNativeAvailable
+                && gateway.configuration.localIdentity.flatMap { GatewayPairingService.shared.p2pLink(profileID: $0) } != nil
+            let session = try await gateway.createRealtimeVoiceSession(
+                conversationID: conversationID,
+                hardwareAec: true,
+                preferQuicOpus: preferQuicOpus
+            )
             guard generation == current else {
                 try? await gateway.cancelRealtimeVoiceSession(session)
                 return
             }
             self.session = session
+            bargeInConfig = session.bargeIn
             supportedTimingMetrics = Set(session.timingMetrics ?? [])
-            let stream = try await transport.connect(
-                origin: gateway.configuration.baseURL,
-                session: session,
-                networkSession: gateway.session,
-                preferProxy: recovering && reconnectAttempt % 2 == 1,
-                authorizationToken: gateway.configuration.isCloud ? gateway.configuration.token : nil,
-                isCloud: gateway.configuration.isCloud
-            )
+            if callKit.isEffectivelyEnabled {
+                if !callKit.isActive {
+                    audio.configureAudioSessionForCall()
+                    callKitActive = await callKit.startOutgoingCall(
+                        handle: conversationID,
+                        displayName: name.isEmpty ? "xopc" : name
+                    )
+                } else {
+                    callKitActive = true
+                }
+            } else {
+                callKitActive = false
+            }
             guard generation == current else {
-                await transport.close(sessionID: session.sessionId)
+                if callKitActive {
+                    await callKit.endCall(reason: .failed)
+                    callKitActive = false
+                }
                 return
             }
             let input = try audio.start(
+                manageAudioSessionActivation: !callKitActive,
+                callKitAudioSessionActivated: callKit.isAudioSessionActive,
                 onPlayed: { [weak self] id, milliseconds in self?.played(id: id, milliseconds: milliseconds) },
                 onInterrupted: { [weak self] in Task { await self?.pause(reason: "AUDIO_INTERRUPTED") } },
                 onRoute: { [weak self] route in self?.route = route },
@@ -220,6 +327,23 @@ final class RealtimeVoiceCall {
                     Task { await self?.pause(reason: "route_lost", reconnect: true) }
                 }
             )
+            hardwareAecEnabled = audio.hardwareAecEnabled
+            if held {
+                audio.setHeld(true)
+            }
+            let stream = try await transport.connect(
+                origin: gateway.configuration.baseURL,
+                session: session,
+                networkSession: gateway.session,
+                preferProxy: recovering && reconnectAttempt % 2 == 1,
+                authorizationToken: gateway.configuration.isCloud ? gateway.configuration.token : nil,
+                isCloud: gateway.configuration.isCloud,
+                clientCapabilities: audio.clientCapabilities
+            )
+            guard generation == current else {
+                await transport.close(sessionID: session.sessionId)
+                return
+            }
             appliedSpeaker = false
             if speaker {
                 do {
@@ -240,12 +364,31 @@ final class RealtimeVoiceCall {
     }
 
     private func handleOpenFailure(_ error: any Error, recovering: Bool) async {
-        if recovering, case .voiceSessionConflict = error as? GatewayClientError {
-            await pause(reason: "NETWORK", reconnect: true)
-            return
+        if let gatewayError = error as? GatewayClientError {
+            switch gatewayError {
+            case .voiceSessionConflict:
+                if recovering {
+                    await pause(reason: "NETWORK", reconnect: true)
+                } else {
+                    await pause(reason: "SESSION_CONFLICT", reconnect: false)
+                }
+                return
+            case let .voiceError(code, _):
+                if recovering, code == "SESSION_CONFLICT" || code == "SESSION_PREPARING" {
+                    await pause(reason: "NETWORK", reconnect: true)
+                } else {
+                    await pause(reason: code, reconnect: VoiceRecoveryPolicy.shouldReconnect(code))
+                }
+                return
+            case .transport:
+                await pause(reason: "NETWORK", reconnect: true)
+                return
+            default:
+                break
+            }
         }
         let reason = (error as? RealtimeVoiceAudioError)?.code
-            ?? (error is URLError || error as? GatewayClientError == .transport ? "NETWORK" : error.localizedDescription)
+            ?? (error is URLError ? "NETWORK" : error.localizedDescription)
         await pause(reason: reason, reconnect: VoiceRecoveryPolicy.shouldReconnect(reason))
     }
 
@@ -266,16 +409,27 @@ final class RealtimeVoiceCall {
                 guard await transport.inputQueueDurationMs() < 80 else { continue }
                 congested = false
                 networkQuality = "good"
-                try? await transport.send("input.mute", payload: .init(muted: muted || clarification != nil || approval != nil))
+                try? await sendControl("input.mute", payload: .init(muted: isInputEffectivelyMuted))
             }
-            guard phase == .connected, !muted, clarification == nil, approval == nil else { continue }
+            guard phase == .connected, !muted, !held, clarification == nil else { continue }
+            if usingQuicVoiceMedia, let pushResult = audio.pushCaptureToVoiceMedia(bytes) {
+                if case .failed = pushResult {
+                    await fallbackFromQuicVoiceMedia(reason: "uplink_push_failed")
+                } else {
+                    continue
+                }
+            }
             do {
                 // A burst from the audio tap measures buffered audio, not time spent waiting to send.
                 try await transport.sendAudio(bytes)
             } catch RealtimeVoiceTransportError.inputBackpressure {
                 congested = true
+                clearSpeakingStateForBlockedInput()
                 networkQuality = "critical"
-                try? await transport.send("input.mute", payload: .init(muted: true))
+                try? await sendControl("input.mute", payload: .init(muted: true))
+            } catch RealtimeVoiceTransportError.disconnected {
+                // Transport may be performing seamless v4 session.resume; drop capture until ready.
+                continue
             } catch {
                 await pause(reason: "NETWORK", reconnect: true)
                 return
@@ -289,11 +443,25 @@ final class RealtimeVoiceCall {
             for try await incoming in stream {
                 guard generation == self.generation else { return }
                 switch incoming {
-                case let .event(event): await handle(event)
-                case let .audio(frame): await handle(frame)
+                case let .event(event):
+                    if isReplayingDeferred {
+                        replayIncomingBuffer.append(.event(event))
+                    } else {
+                        await handle(event)
+                    }
+                case let .audio(frame):
+                    if isReplayingDeferred {
+                        replayIncomingBuffer.append(.audio(frame))
+                    } else {
+                        await handle(frame)
+                    }
                 case let .latency(milliseconds):
-                    if !congested {
+                    if !congested, mediaQuality == nil {
                         networkQuality = milliseconds > 800 ? "degraded" : "good"
+                    }
+                case .reconnecting:
+                    if phase == .connected {
+                        phase = .recovering
                     }
                 }
             }
@@ -321,6 +489,7 @@ final class RealtimeVoiceCall {
         if let connectedAt, Date().timeIntervalSince(connectedAt) >= 30 {
             reconnectAttempt = 0
         }
+        freezeConnectedDuration()
         generation += 1
         let pausedGeneration = generation
         errorCode = reason
@@ -331,6 +500,11 @@ final class RealtimeVoiceCall {
         guard generation == pausedGeneration, phase != .idle, phase != .ending else { return }
         guard reconnect, reconnectAttempt < 5 else {
             phase = .paused
+            if callKitActive {
+                await callKit.endCall(reason: .failed)
+                callKitActive = false
+            }
+            held = false
             return
         }
         let delay = [500, 1000, 2000, 4000, 8000][reconnectAttempt]
@@ -350,13 +524,14 @@ final class RealtimeVoiceCall {
             nil
         }
         session = nil
-        let tasks = [connectTimeoutTask, approvalTask, limitTask, captureTask, receiveTask]
+        let tasks = [connectTimeoutTask, limitTask, playbackStallTask, quicDrainTask, captureTask, receiveTask]
         defer { for task in tasks {
             task?.cancel()
         } }
         connectTimeoutTask = nil
-        approvalTask = nil
         limitTask = nil
+        playbackStallTask = nil
+        quicDrainTask = nil
         captureTask = nil
         receiveTask = nil
         muteTask?.cancel()
@@ -364,10 +539,18 @@ final class RealtimeVoiceCall {
         await transport.close()
         await speakerTask?.value
         audio.stop()
+        usingQuicVoiceMedia = false
+        hardwareAecEnabled = false
         congested = false
         receivedMilliseconds = 0
         playedMilliseconds = 0
+        lastReportedPlayedMilliseconds = 0
+        lastQuicAudioActivity = nil
         responseDone = false
+        replayGeneration += 1
+        isReplayingDeferred = false
+        replayIncomingBuffer.removeAll()
+        deferredReplies.reset()
         firstAudioTiming.reset()
         supportedTimingMetrics.removeAll()
         speakingUtteranceIDs.removeAll()
@@ -377,9 +560,36 @@ final class RealtimeVoiceCall {
         taskCancelling = false
         activity = ""
         clarification = nil
-        approval = nil
+        pendingApprovals = []
+        resolvingApprovalIDs = []
         if waitForSessionCancellation {
             await cancellation?.value
+        }
+    }
+
+    private func clearActiveReplyState() {
+        playbackStallTask?.cancel()
+        playbackStallTask = nil
+        quicDrainTask?.cancel()
+        quicDrainTask = nil
+        replayGeneration += 1
+        isReplayingDeferred = false
+        replayIncomingBuffer.removeAll()
+        deferredReplies.reset()
+        responseID = ""
+        responseStage = ""
+        responseDone = false
+        receivedMilliseconds = 0
+        playedMilliseconds = 0
+        lastReportedPlayedMilliseconds = 0
+        lastQuicAudioActivity = nil
+        audio.setDucking(false)
+    }
+
+    private func freezeConnectedDuration(at now: Date = Date()) {
+        if let connectedAt {
+            connectedDuration += max(0, now.timeIntervalSince(connectedAt))
+            self.connectedAt = nil
         }
     }
 }
@@ -388,11 +598,21 @@ extension RealtimeVoiceCall {
     func submitClarification(action: String, submission: ClarificationSubmission? = nil) async {
         guard let clarification, let gateway, !respondingToIntervention, !clarification.isExpired else { return }
         let previous = clarificationAttempt
-        let candidate = ClarificationResponseCommand(action: action, response: submission?.response, decision: submission?.decision,
-                                                     expectedVersion: clarification.version, idempotencyKey: previous?.command.idempotencyKey ?? UUID().uuidString.lowercased())
+        let candidate = ClarificationResponseCommand(
+            action: action,
+            response: submission?.response,
+            decision: submission?.decision,
+            expectedVersion: clarification.version,
+            idempotencyKey: previous?.command.idempotencyKey ?? UUID().uuidString.lowercased()
+        )
         let command = previous?.id == clarification.id && previous?.command == candidate ? candidate
-            : ClarificationResponseCommand(action: action, response: submission?.response, decision: submission?.decision,
-                                           expectedVersion: clarification.version, idempotencyKey: UUID().uuidString.lowercased())
+            : ClarificationResponseCommand(
+                action: action,
+                response: submission?.response,
+                decision: submission?.decision,
+                expectedVersion: clarification.version,
+                idempotencyKey: UUID().uuidString.lowercased()
+            )
         clarificationAttempt = (clarification.id, command)
         let current = generation
         respondingToIntervention = true
@@ -403,24 +623,77 @@ extension RealtimeVoiceCall {
             )
             guard generation == current else { return }
             self.clarification = nil
-            try? await transport.send("input.mute", payload: .init(muted: muted || congested || approval != nil))
+            try? await sendControl("input.mute", payload: .init(muted: isInputEffectivelyMuted))
         } catch {
             errorCode = error.localizedDescription
         }
     }
 
-    func respondToApproval(approved: Bool) async {
-        guard let approval, let gateway, !respondingToIntervention else { return }
+    func respondToApproval(requestId: String? = nil, approved: Bool) async {
+        let target: RealtimeVoiceApprovalRequest? = if let requestId {
+            pendingApprovals.first(where: { $0.requestId == requestId })
+        } else {
+            pendingApprovals.first
+        }
+        guard let target, !resolvingApprovalIDs.contains(target.requestId) else { return }
         let current = generation
-        respondingToIntervention = true
-        defer { respondingToIntervention = false }
+        resolvingApprovalIDs.insert(target.requestId)
+        if errorCode == "APPROVAL_FAILED" || errorCode == "VOICE_CONFIRM_NOT_ALLOWED" {
+            errorCode = nil
+        }
         do {
-            try await gateway.respondToRealtimeVoiceApproval(approval, approved: approved)
-            guard generation == current else { return }
-            self.approval = nil
-            try? await transport.send("input.mute", payload: .init(muted: muted || congested || clarification != nil))
+            try await sendControl(
+                "approval.decision",
+                payload: .init(
+                    requestId: target.requestId,
+                    decision: approved ? "approve" : "reject",
+                    source: "tap"
+                )
+            )
         } catch {
+            guard generation == current else { return }
+            resolvingApprovalIDs.remove(target.requestId)
             errorCode = error.localizedDescription
+        }
+    }
+
+    /// Compresses and sends a photo as `input.multimodal_attachment` over the active v4 session
+    /// without interrupting ongoing audio capture or playback.
+    @discardableResult
+    func sendImageAttachment(_ rawImageData: Data, caption: String? = nil) async -> Bool {
+        guard phase == .connected, !sendingAttachment else { return false }
+        sendingAttachment = true
+        defer { sendingAttachment = false }
+        let current = generation
+        guard let encoded = RealtimeVoiceImageEncoder.encodeJPEGDataURL(from: rawImageData) else {
+            errorCode = "ATTACHMENT_FAILED"
+            return false
+        }
+        let attachmentID = UUID().uuidString.lowercased()
+        let trimmedCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await sendControl(
+                "input.multimodal_attachment",
+                payload: .init(
+                    attachmentId: attachmentID,
+                    mimeType: encoded.mimeType,
+                    kind: "image",
+                    urlOrBase64Ref: encoded.dataURL,
+                    caption: trimmedCaption?.isEmpty == false ? trimmedCaption : nil
+                )
+            )
+            guard generation == current else { return false }
+            if errorCode == "ATTACHMENT_FAILED" {
+                errorCode = nil
+            }
+            let summary = (trimmedCaption?.isEmpty == false ? trimmedCaption : nil) ?? "已发送图片"
+            appendTranscriptItem(id: "img:\(attachmentID)", role: .attachment, text: summary, isFinal: true)
+            return true
+        } catch {
+            if generation == current {
+                errorCode = "ATTACHMENT_FAILED"
+            }
+            return false
         }
     }
 }
@@ -428,32 +701,89 @@ extension RealtimeVoiceCall {
 private extension RealtimeVoiceCall {
     func handle(_ event: RealtimeVoiceEvent) async {
         let payload = event.payload
+        if !deferredReplies.responseID.isEmpty, payload.responseId == deferredReplies.responseID {
+            let estimatedSize = (payload.delta?.utf8.count ?? payload.text?.utf8.count ?? 0) + 128
+            guard deferredReplies.append(.event(event), byteSize: estimatedSize) else {
+                await pause(reason: "PLAYBACK_FAILED", reconnect: true)
+                return
+            }
+            return
+        }
         if event.type.hasPrefix("session.") {
             await handleSession(event.type, payload: payload)
         } else if event.type.hasPrefix("response.") {
-            await handleResponse(event.type, payload: payload)
+            await handleResponse(event)
         } else if event.type.hasPrefix("task.") {
             handleTask(event.type, payload: payload)
-        } else if event.type == "input.speech_started", !muted, !congested, clarification == nil, approval == nil {
+        } else if event.type.hasPrefix("input.") {
+            await handleInput(event.type, payload: payload)
+        } else if event.type.hasPrefix("approval.") {
+            handleApproval(event.type, payload: payload)
+        } else if event.type == "agent.artifact" {
+            handleArtifact(payload: payload)
+        } else if event.type == "media.quality" {
+            handleMediaQuality(payload: payload)
+        }
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity
+    func handleInput(_ type: String, payload: RealtimeVoiceEvent.Payload) async {
+        let inputAllowed = !muted && !held && !congested && clarification == nil
+        switch type {
+        case "input.speech_started" where inputAllowed:
             if let id = payload.utteranceId {
                 speakingUtteranceIDs.insert(id)
             }
             firstAudioTiming.speechStarted()
-        } else if event.type == "input.speech_stopped", !muted, !congested, clarification == nil, approval == nil {
+            if !responseID.isEmpty, hasActivePlaybackForCurrentResponse {
+                if bargeInConfig?.enabled == true, bargeInConfig?.mode == "acoustic_instant" {
+                    await stopReply()
+                } else {
+                    audio.setDucking(true)
+                }
+            }
+        case "input.speech_stopped" where inputAllowed:
             if let id = payload.utteranceId, speakingUtteranceIDs.remove(id) != nil, speakingUtteranceIDs.isEmpty {
                 firstAudioTiming.speechStopped(Self.monotonicMilliseconds)
+                audio.setDucking(false)
             }
-        } else if event.type == "input.transcript.final" {
-            userText = payload.text ?? ""
+        case "input.transcript.delta":
+            if let text = payload.text, !text.isEmpty {
+                userText = text
+                let itemID = "u:\(payload.utteranceId ?? "live")"
+                upsertTranscriptItem(id: itemID, role: .user, text: text, isFinal: false)
+            }
+        case "input.transcript.final":
+            let text = payload.text ?? ""
+            userText = text
+            if !text.isEmpty {
+                let itemID = "u:\(payload.utteranceId ?? UUID().uuidString.lowercased())"
+                upsertTranscriptItem(id: itemID, role: .user, text: text, isFinal: true)
+            }
+        default: break
         }
     }
 
     func handleSession(_ type: String, payload: RealtimeVoiceEvent.Payload) async {
         switch type {
         case "session.ready":
+            if let bargeIn = payload.bargeIn {
+                bargeInConfig = bargeIn
+            }
             await handleSessionReady()
+        case "session.resumed":
+            if let bargeIn = payload.bargeIn {
+                bargeInConfig = bargeIn
+            }
+            if usingQuicVoiceMedia, let newEpoch = payload.connectionEpoch {
+                audio.updateVoiceMediaEpoch(newEpoch)
+            }
+            phase = .connected
+            errorCode = nil
+            try? await sendControl("input.mute", payload: .init(muted: isInputEffectivelyMuted))
         case "session.error":
             let reason = payload.code ?? "SERVICE_UNAVAILABLE"
+            clearResolvingApprovalsOnError(code: reason, requestId: payload.requestId)
             if payload.recoverable == true {
                 errorCode = reason
             } else {
@@ -467,11 +797,29 @@ private extension RealtimeVoiceCall {
         }
     }
 
+    func clearResolvingApprovalsOnError(code: String, requestId: String?) {
+        guard code == "APPROVAL_FAILED" || code == "VOICE_CONFIRM_NOT_ALLOWED" else { return }
+        if let requestId, !requestId.isEmpty {
+            resolvingApprovalIDs.remove(requestId)
+        } else {
+            resolvingApprovalIDs.removeAll()
+        }
+    }
+
     func handleSessionReady() async {
         do { try audio.ensurePlaybackReady() }
         catch {
             await pause(reason: (error as? RealtimeVoiceAudioError)?.code ?? "AUDIO_UNAVAILABLE")
             return
+        }
+        let current = generation
+        if let session, let gateway {
+            await attachQuicVoiceMediaIfNegotiated(
+                session: session,
+                gateway: gateway,
+                expectedGeneration: current
+            )
+            guard generation == current else { return }
         }
         connectTimeoutTask?.cancel()
         connectTimeoutTask = nil
@@ -479,86 +827,235 @@ private extension RealtimeVoiceCall {
         connectedAt = Date()
         errorCode = nil
         networkQuality = "good"
-        if let session, session.openingGreeting?.accepted == true {
-            try? await transport.send("session.output_ready", payload: .init(connectionEpoch: session.connectionEpoch))
+        if callKitActive {
+            callKit.reportConnected(at: connectedAt ?? Date())
         }
-        try? await transport.send("input.mute", payload: .init(muted: muted))
+        if held {
+            audio.setHeld(true)
+        }
+        try? await sendControl("input.mute", payload: .init(muted: isInputEffectivelyMuted))
         if let maximum = session?.limits.maxSessionMs, maximum > 0 {
-            let current = generation
             limitTask = Task {
                 try? await Task.sleep(for: .milliseconds(maximum))
                 guard !Task.isCancelled, generation == current else { return }
                 await pause(reason: "TIME_LIMIT")
             }
         }
-        if mode == .assistant {
-            let current = generation
-            approvalTask = Task {
-                while !Task.isCancelled, generation == current, phase == .connected {
-                    await loadApproval()
-                    try? await Task.sleep(for: .seconds(3))
-                }
+    }
+
+    func handleApproval(_ type: String, payload: RealtimeVoiceEvent.Payload) {
+        switch type {
+        case "approval.requested":
+            guard let requestId = payload.requestId, !requestId.isEmpty else { return }
+            let risk = RealtimeVoiceApprovalRequest.RiskLevel(rawValue: payload.riskLevel ?? "") ?? .medium
+            let request = RealtimeVoiceApprovalRequest(
+                requestId: requestId,
+                taskId: payload.taskId,
+                responseId: payload.responseId,
+                kind: payload.kind ?? "approval",
+                title: payload.title ?? payload.operation ?? requestId,
+                summary: payload.summary ?? "",
+                operation: payload.operation ?? "agent.action",
+                target: payload.target,
+                impact: payload.impact,
+                riskLevel: risk,
+                allowVoiceConfirm: payload.allowVoiceConfirm ?? (risk == .low),
+                choices: payload.choices,
+                recommendedChoiceId: payload.recommendedChoiceId,
+                argumentsPreview: payload.argumentsPreview,
+                version: payload.version ?? 1,
+                createdAt: payload.createdAt,
+                expiresAt: payload.expiresAt
+            )
+            pendingApprovals.removeAll { $0.requestId == requestId }
+            resolvingApprovalIDs.remove(requestId)
+            pendingApprovals.insert(request, at: 0)
+            if !workspaceDrawerOpen {
+                unreadWorkspaceCount += 1
             }
+        case "approval.resolved":
+            guard let requestId = payload.requestId else { return }
+            pendingApprovals.removeAll { $0.requestId == requestId }
+            resolvingApprovalIDs.remove(requestId)
+            if clarification?.id == requestId {
+                clarification = nil
+            }
+        default: break
         }
     }
 
-    func loadApproval() async {
-        guard let gateway, let conversationID else { return }
-        do {
-            let next = try await gateway.fetchRealtimeVoiceApprovals(conversationID: conversationID).first
-            guard phase == .connected else { return }
-            if next?.id != approval?.id {
-                approval = next
-                try? await transport.send("input.mute", payload: .init(muted: muted || congested || clarification != nil || next != nil))
-            }
-        } catch {
-            // Approval polling is best-effort; a transient fetch failure does not end a call.
+    func handleArtifact(payload: RealtimeVoiceEvent.Payload) {
+        guard let artifactId = payload.artifactId, !artifactId.isEmpty else { return }
+        let rawKind = payload.kind ?? "card"
+        let artifact = RealtimeVoiceArtifact(
+            artifactId: artifactId,
+            taskId: payload.taskId,
+            kind: RealtimeVoiceArtifact.Kind(rawValue: rawKind) ?? .unknown,
+            rawKind: rawKind,
+            title: payload.title ?? artifactId,
+            content: payload.preview ?? payload.content ?? "",
+            mimeType: payload.mimeType,
+            url: payload.openUri ?? payload.url,
+            receivedAt: Date()
+        )
+        artifacts.removeAll { $0.artifactId == artifactId }
+        artifacts.insert(artifact, at: 0)
+        if artifacts.count > Self.maxArtifacts {
+            artifacts = Array(artifacts.prefix(Self.maxArtifacts))
+        }
+        if !workspaceDrawerOpen {
+            unreadWorkspaceCount += 1
+        }
+    }
+
+    func handleMediaQuality(payload: RealtimeVoiceEvent.Payload) {
+        guard let level = payload.level else { return }
+        mediaQuality = RealtimeVoiceMediaQuality(
+            rttMs: payload.rttMs ?? 0,
+            jitterMs: payload.jitterMs ?? 0,
+            packetLossPct: payload.packetLossPct ?? 0,
+            plcRatePct: payload.plcRatePct ?? 0,
+            pathKind: payload.pathKind ?? "unknown",
+            level: level
+        )
+        guard !congested else { return }
+        switch level {
+        case "poor": networkQuality = "critical"
+        case "fair": networkQuality = "degraded"
+        default: networkQuality = "good"
+        }
+    }
+
+    func upsertTranscriptItem(id: String, role: RealtimeVoiceTranscriptItem.Role, text: String, isFinal: Bool) {
+        if let index = transcriptItems.firstIndex(where: { $0.id == id }) {
+            transcriptItems[index].text = text
+            transcriptItems[index].isFinal = isFinal
+        } else {
+            appendTranscriptItem(id: id, role: role, text: text, isFinal: isFinal)
+        }
+    }
+
+    func appendTranscriptItem(id: String, role: RealtimeVoiceTranscriptItem.Role, text: String, isFinal: Bool) {
+        transcriptItems.append(RealtimeVoiceTranscriptItem(
+            id: id,
+            role: role,
+            text: text,
+            timestamp: Date(),
+            isFinal: isFinal
+        ))
+        if transcriptItems.count > Self.maxTranscriptItems {
+            transcriptItems.removeFirst(transcriptItems.count - Self.maxTranscriptItems)
         }
     }
 
     // Protocol dispatch keeps each response event explicit.
-    // swiftlint:disable:next cyclomatic_complexity
-    func handleResponse(_ type: String, payload: RealtimeVoiceEvent.Payload) async {
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    func handleResponse(_ event: RealtimeVoiceEvent) async {
+        let type = event.type
+        let payload = event.payload
         switch type {
         case "response.created":
+            let incomingID = payload.responseId ?? ""
+            switch RealtimeVoiceReplyDisposition.resolve(
+                activeID: responseID,
+                activeDone: responseDone,
+                incomingID: incomingID,
+                pendingID: deferredReplies.responseID
+            ) {
+            case .deferReply:
+                firstAudioTiming.created(incomingID)
+                deferredReplies.begin(incomingID)
+                guard deferredReplies.append(.event(event), byteSize: 128) else {
+                    await pause(reason: "PLAYBACK_FAILED", reconnect: true)
+                    return
+                }
+                return
+            case .reject:
+                if !incomingID.isEmpty {
+                    try? await sendControl("response.stop_playback", payload: .init(responseId: incomingID))
+                }
+                return
+            case .start:
+                break
+            }
             if let errorCode, ["INPUT_DROPPED", "INPUT_BACKPRESSURE", "EMPTY_UTTERANCE", "RESPONSE_FAILED", "NO_RESPONSE_AUDIO"].contains(errorCode) {
                 self.errorCode = nil
             }
-            guard responseID.isEmpty || responseID == payload.responseId else {
-                if let id = payload.responseId {
-                    try? await transport.send("response.stop_playback", payload: .init(responseId: id))
-                }
-                return
-            }
-            responseID = payload.responseId ?? ""
+            responseID = incomingID
             firstAudioTiming.created(responseID)
             assistantText = ""
             activity = ""
             responseStage = "thinking"
             receivedMilliseconds = 0
             playedMilliseconds = 0
+            lastReportedPlayedMilliseconds = 0
+            lastQuicAudioActivity = nil
             responseDone = false
+            playbackStallTask?.cancel()
+            playbackStallTask = nil
+            quicDrainTask?.cancel()
+            quicDrainTask = nil
         case "response.text.delta" where payload.responseId == responseID:
             assistantText = String((assistantText + (payload.delta ?? "")).suffix(32000))
-        case "response.audio.started" where payload.format?.sampleRate != 24000:
-            await pause(reason: "UNSUPPORTED_FORMAT")
+            if !assistantText.isEmpty {
+                upsertTranscriptItem(id: "a:\(responseID)", role: .assistant, text: assistantText, isFinal: false)
+            }
+        case "response.text.done" where payload.responseId == responseID:
+            if !assistantText.isEmpty {
+                upsertTranscriptItem(id: "a:\(responseID)", role: .assistant, text: assistantText, isFinal: true)
+            }
+        case "response.audio.started":
+            let sampleRate = payload.format?.sampleRate ?? (usingQuicVoiceMedia ? Int(payload.opus?.sampleRate ?? 24000) : nil)
+            if sampleRate != 24000 {
+                await pause(reason: "UNSUPPORTED_FORMAT")
+            } else if usingQuicVoiceMedia, payload.responseId == responseID {
+                lastQuicAudioActivity = ProcessInfo.processInfo.systemUptime
+            }
         case "response.clarification" where payload.responseId == responseID:
-            clarification = ClarificationRequest(id: payload.requestId ?? "", conversationId: conversationID ?? "",
-                                                 kind: payload.kind ?? "input", status: "open", question: payload.question ?? "",
-                                                 choiceDetails: payload.choiceDetails, interactionMode: payload.interactionMode,
-                                                 recommendedChoiceId: payload.recommendedChoiceId, approval: payload.approval,
-                                                 version: payload.version ?? 1, expiresAt: payload.expiresAt)
-            try? await transport.send("input.mute", payload: .init(muted: true))
+            clarification = ClarificationRequest(
+                id: payload.requestId ?? "",
+                conversationId: conversationID ?? "",
+                kind: payload.kind ?? "input",
+                status: "open",
+                question: payload.question ?? "",
+                choiceDetails: payload.choiceDetails,
+                interactionMode: payload.interactionMode,
+                recommendedChoiceId: payload.recommendedChoiceId,
+                approval: payload.approval,
+                version: payload.version ?? 1,
+                expiresAt: payload.expiresAt
+            )
+            clearSpeakingStateForBlockedInput()
+            try? await sendControl("input.mute", payload: .init(muted: true))
         case "response.cancelled" where payload.responseId == responseID:
-            audio.flush()
-            finishResponse()
+            if !assistantText.isEmpty {
+                upsertTranscriptItem(id: "a:\(responseID)", role: .assistant, text: assistantText, isFinal: true)
+            }
+            audio.setDucking(false)
+            let fadeMs = UInt16(clamping: bargeInConfig?.localFadeMs ?? Int(RealtimeVoiceAudio.defaultBargeInFadeMs))
+            _ = audio.bargeInFadeOut(responseID: responseID, fadeMs: fadeMs)
+            await finishResponse()
         case "response.done" where payload.responseId == responseID:
+            if !assistantText.isEmpty {
+                upsertTranscriptItem(id: "a:\(responseID)", role: .assistant, text: assistantText, isFinal: true)
+            }
             responseDone = true
-            if payload.audio == false, !assistantText.isEmpty, responseID != session?.openingGreeting?.greetingResponseId {
+            audio.flushPreroll()
+            if payload.audio == false, !assistantText.isEmpty {
                 errorCode = "NO_RESPONSE_AUDIO"
             }
-            if playedMilliseconds >= receivedMilliseconds {
-                finishResponse()
+            if usingQuicVoiceMedia {
+                if payload.audio != false, isQuicAudioStillPlaying {
+                    scheduleQuicDrainCheck(for: responseID)
+                } else {
+                    flushPlayedProgressIfNeeded(id: responseID, milliseconds: playedMilliseconds)
+                    await finishResponse()
+                }
+            } else if playedMilliseconds >= receivedMilliseconds {
+                flushPlayedProgressIfNeeded(id: responseID, milliseconds: playedMilliseconds)
+                await finishResponse()
+            } else {
+                armPlaybackStallWatchdog(for: responseID)
             }
         default: break
         }
@@ -580,8 +1077,20 @@ private extension RealtimeVoiceCall {
     }
 
     func handle(_ frame: RealtimeVoiceDownlinkFrame) async {
-        guard !responseID.isEmpty, frame.responseID == responseID else { return }
+        if !deferredReplies.responseID.isEmpty, frame.responseID == deferredReplies.responseID {
+            let receivedMs = firstAudioTiming.received(frame.responseID, now: Self.monotonicMilliseconds)
+            reportFirstAudioMetrics(id: frame.responseID, receivedMs: receivedMs, bufferedMs: nil)
+            guard deferredReplies.append(.audio(frame), byteSize: frame.audio.count) else {
+                await pause(reason: "PLAYBACK_FAILED", reconnect: true)
+                return
+            }
+            return
+        }
+        guard !responseID.isEmpty, frame.responseID == responseID, !responseDone else { return }
         let receivedMs = firstAudioTiming.received(frame.responseID, now: Self.monotonicMilliseconds)
+        if receivedMilliseconds == 0, !speakingUtteranceIDs.isEmpty {
+            audio.setDucking(true)
+        }
         receivedMilliseconds += 20
         responseStage = playedMilliseconds > 0 ? "speaking" : "buffering"
         do {
@@ -589,7 +1098,7 @@ private extension RealtimeVoiceCall {
             let bufferedMs = firstAudioTiming.buffered(frame.responseID, now: Self.monotonicMilliseconds)
             reportFirstAudioMetrics(id: frame.responseID, receivedMs: receivedMs, bufferedMs: bufferedMs)
         } catch {
-            await pause(reason: "PLAYBACK_FAILED")
+            await pause(reason: "PLAYBACK_FAILED", reconnect: true)
         }
     }
 
@@ -605,44 +1114,372 @@ private extension RealtimeVoiceCall {
         Task {
             guard generation == current, phase == .connected else { return }
             if let receivedMs {
-                try? await transport.send("session.metric", payload: .init(
+                try? await sendControl("session.metric", payload: .init(
                     responseId: id, metric: "speech_end_to_audio_received", durationMs: min(600_000, max(0, receivedMs))
                 ))
             }
             guard generation == current, phase == .connected else { return }
             if let bufferedMs {
-                try? await transport.send("session.metric", payload: .init(
+                try? await sendControl("session.metric", payload: .init(
                     responseId: id, metric: "speech_end_to_audio_buffered", durationMs: min(600_000, max(0, bufferedMs))
                 ))
             }
         }
     }
 
+    func clearSpeakingStateForBlockedInput() {
+        speakingUtteranceIDs.removeAll()
+        audio.setDucking(false)
+    }
+
+    func sendControl(_ type: String, payload: RealtimeVoiceControlPayload = .init()) async throws {
+        if let sendControlOverride {
+            try await sendControlOverride(type, payload)
+        } else {
+            try await transport.send(type, payload: payload)
+        }
+    }
+
+    var hasActivePlaybackForCurrentResponse: Bool {
+        if receivedMilliseconds > 0 {
+            return true
+        }
+        guard usingQuicVoiceMedia else { return false }
+        if playedMilliseconds > 0 || responseStage == "speaking" {
+            return true
+        }
+        if let lastQuicAudioActivity,
+           ProcessInfo.processInfo.systemUptime - lastQuicAudioActivity <= Self.quicActivityWindowSeconds
+        {
+            return true
+        }
+        if let queued = audio.voiceMediaStatsSnapshot()?.stats?.queuedFrames, queued > 0 {
+            return true
+        }
+        return false
+    }
+
+    var isQuicAudioStillPlaying: Bool {
+        guard usingQuicVoiceMedia else { return false }
+        if let queued = audio.voiceMediaStatsSnapshot()?.stats?.queuedFrames, queued > 0 {
+            return true
+        }
+        if let lastQuicAudioActivity,
+           ProcessInfo.processInfo.systemUptime - lastQuicAudioActivity < Self.quicDrainQuietWindowSeconds
+        {
+            return true
+        }
+        return false
+    }
+
+    func handleQuicDownlinkPlayed(streamId _: UInt32, playedMs: Int) {
+        guard !responseID.isEmpty else { return }
+        lastQuicAudioActivity = ProcessInfo.processInfo.systemUptime
+        played(id: responseID, milliseconds: playedMs)
+    }
+
     func played(id: String, milliseconds: Int) {
         guard id == responseID else { return }
-        playedMilliseconds = milliseconds
+        playedMilliseconds = max(playedMilliseconds, milliseconds)
         responseStage = "speaking"
+        flushPlayedProgressIfNeeded(id: id, milliseconds: playedMilliseconds)
+        if usingQuicVoiceMedia {
+            if responseDone {
+                scheduleQuicDrainCheck(for: id)
+            }
+            return
+        }
+        let isFinal = responseDone && playedMilliseconds >= receivedMilliseconds
+        if isFinal {
+            let expectedID = id
+            let expectedGeneration = generation
+            Task {
+                guard generation == expectedGeneration,
+                      responseID == expectedID,
+                      responseDone,
+                      playedMilliseconds >= receivedMilliseconds
+                else { return }
+                await finishResponse()
+            }
+        } else if responseDone {
+            armPlaybackStallWatchdog(for: id)
+        }
+    }
+
+    func scheduleQuicDrainCheck(for expectedResponseID: String) {
+        quicDrainTask?.cancel()
+        let current = generation
+        let deadline = ProcessInfo.processInfo.systemUptime + TimeInterval(Self.playbackStallTimeoutSeconds)
+        quicDrainTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled,
+                      generation == current,
+                      phase == .connected,
+                      responseDone,
+                      responseID == expectedResponseID
+                else { return }
+                if !isQuicAudioStillPlaying || ProcessInfo.processInfo.systemUptime >= deadline {
+                    flushPlayedProgressIfNeeded(id: expectedResponseID, milliseconds: playedMilliseconds)
+                    await finishResponse()
+                    return
+                }
+            }
+        }
+    }
+
+    func flushPlayedProgressIfNeeded(id: String, milliseconds: Int) {
+        guard !id.isEmpty, milliseconds > lastReportedPlayedMilliseconds else { return }
+        lastReportedPlayedMilliseconds = milliseconds
+        let current = generation
         Task {
-            try? await transport.send(
+            guard generation == current, phase == .connected else { return }
+            try? await sendControl(
                 "response.audio.played", payload: .init(responseId: id, playedDurationMs: milliseconds)
             )
         }
-        if responseDone, milliseconds >= receivedMilliseconds {
-            finishResponse()
+    }
+
+    func armPlaybackStallWatchdog(for expectedResponseID: String) {
+        playbackStallTask?.cancel()
+        let current = generation
+        playbackStallTask = Task {
+            try? await Task.sleep(for: .seconds(Self.playbackStallTimeoutSeconds))
+            guard !Task.isCancelled, generation == current, phase == .connected,
+                  responseDone, responseID == expectedResponseID,
+                  playedMilliseconds < receivedMilliseconds else { return }
+            audio.setDucking(false)
+            audio.flush()
+            await pause(reason: "PLAYBACK_STALLED", reconnect: true)
         }
     }
 
-    func finishResponse() {
+    func finishResponse() async {
+        playbackStallTask?.cancel()
+        playbackStallTask = nil
+        quicDrainTask?.cancel()
+        quicDrainTask = nil
         firstAudioTiming.finish(responseID)
+        audio.setDucking(false)
+        speakingUtteranceIDs.removeAll()
         responseID = ""
         responseStage = ""
         activity = ""
+        responseDone = false
+        receivedMilliseconds = 0
+        playedMilliseconds = 0
+        lastReportedPlayedMilliseconds = 0
+        lastQuicAudioActivity = nil
+        let queued = deferredReplies.takeAll()
+        guard !queued.isEmpty, phase == .connected else { return }
+        if isReplayingDeferred {
+            replayIncomingBuffer.insert(contentsOf: queued, at: 0)
+            return
+        }
+        await replayDeferred(queued)
+    }
+
+    private func replayDeferred(_ queued: [DeferredItem]) async {
+        let current = generation
+        replayGeneration += 1
+        let activeReplay = replayGeneration
+        isReplayingDeferred = true
+        defer {
+            if generation == current, replayGeneration == activeReplay {
+                isReplayingDeferred = false
+                replayIncomingBuffer.removeAll()
+            }
+        }
+        var pending = queued
+        while !pending.isEmpty {
+            let batch = pending
+            pending.removeAll()
+            for item in batch {
+                guard generation == current, replayGeneration == activeReplay, phase == .connected else { return }
+                switch item {
+                case let .event(event): await handle(event)
+                case let .audio(frame): await handle(frame)
+                }
+            }
+            guard generation == current, replayGeneration == activeReplay, phase == .connected else { return }
+            if !replayIncomingBuffer.isEmpty {
+                pending = replayIncomingBuffer
+                replayIncomingBuffer.removeAll()
+            }
+        }
     }
 }
 
+private extension RealtimeVoiceCall {
+    var isInputEffectivelyMuted: Bool {
+        muted || held || congested || clarification != nil
+    }
+
+    func bindCallKitCallbacks() {
+        callKit.onMuteChanged = { [weak self] isMuted in
+            self?.applyMuteChange(isMuted, syncToCallKit: false)
+        }
+        callKit.onHoldChanged = { [weak self] isOnHold in
+            self?.applyHoldChange(isOnHold, syncToCallKit: false)
+        }
+        callKit.onEndedBySystem = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.end()
+            }
+        }
+        callKit.onAudioSessionActivated = { [weak self] in
+            self?.audio.handleCallKitAudioSessionActivated()
+        }
+        callKit.onAudioSessionDeactivated = { [weak self] in
+            self?.audio.handleCallKitAudioSessionDeactivated()
+        }
+    }
+
+    func applyMuteChange(_ value: Bool, syncToCallKit: Bool) {
+        guard muted != value else { return }
+        muted = value
+        audio.setMuted(value)
+        if value {
+            clearSpeakingStateForBlockedInput()
+        }
+        if syncToCallKit, callKitActive {
+            Task { await callKit.syncMuted(value) }
+        }
+        guard phase == .connected else { return }
+        enqueueMuteControlSync()
+    }
+
+    func applyHoldChange(_ value: Bool, syncToCallKit: Bool) {
+        guard held != value else { return }
+        held = value
+        audio.setHeld(value)
+        if value {
+            clearSpeakingStateForBlockedInput()
+        }
+        if syncToCallKit, callKitActive {
+            Task { await callKit.syncHeld(value) }
+        }
+        guard phase == .connected else { return }
+        enqueueMuteControlSync()
+    }
+
+    func enqueueMuteControlSync() {
+        let previous = muteTask
+        let current = generation
+        let shouldMute = isInputEffectivelyMuted
+        muteTask = Task {
+            await previous?.value
+            guard current == generation, !Task.isCancelled else { return }
+            try? await sendControl("input.mute", payload: .init(muted: shouldMute))
+        }
+    }
+
+    func attachQuicVoiceMediaIfNegotiated(
+        session: RealtimeVoiceSession,
+        gateway: GatewayClient,
+        expectedGeneration: Int
+    ) async {
+        usingQuicVoiceMedia = false
+        guard session.supportsQuicOpus,
+              let quicMedia = session.media.quicMedia,
+              let profileID = gateway.configuration.localIdentity
+        else { return }
+        do {
+            guard let bridge = try await GatewayPairingService.shared.openVoiceMediaBridge(
+                profileID: profileID,
+                sessionId: session.sessionId,
+                mediaToken: quicMedia.mediaToken,
+                connectionEpoch: session.connectionEpoch,
+                opus: session.media.opus
+            ) else {
+                await fallbackFromQuicVoiceMedia(reason: "peer_unavailable")
+                return
+            }
+            guard generation == expectedGeneration else {
+                bridge.close()
+                return
+            }
+            audio.attachVoiceMediaSession(bridge) { [weak self] streamId, playedMs in
+                self?.handleQuicDownlinkPlayed(streamId: streamId, playedMs: Int(playedMs))
+            }
+            usingQuicVoiceMedia = true
+        } catch {
+            guard generation == expectedGeneration else { return }
+            await fallbackFromQuicVoiceMedia(reason: "open_failed")
+        }
+    }
+
+    func fallbackFromQuicVoiceMedia(reason: String) async {
+        quicDrainTask?.cancel()
+        quicDrainTask = nil
+        lastQuicAudioActivity = nil
+        audio.detachVoiceMediaSession()
+        usingQuicVoiceMedia = false
+        try? await sendControl("media.transport.fallback", payload: .init(
+            reason: reason,
+            from: "quic-opus",
+            to: "websocket-pcm"
+        ))
+    }
+}
+
+#if DEBUG
+extension RealtimeVoiceCall {
+    var speakingUtteranceCountForTesting: Int {
+        speakingUtteranceIDs.count
+    }
+
+    func prepareConnectedResponseForTesting(
+        responseID: String,
+        receivedMilliseconds: Int,
+        responseDone: Bool = false
+    ) {
+        phase = .connected
+        self.responseID = responseID
+        self.receivedMilliseconds = receivedMilliseconds
+        self.responseDone = responseDone
+        playedMilliseconds = 0
+        lastReportedPlayedMilliseconds = 0
+    }
+
+    func markCallKitActiveForTesting(_ active: Bool) {
+        callKitActive = active
+    }
+
+    func configureQuicVoiceMediaForTesting(
+        active: Bool,
+        bargeIn: RealtimeVoiceSession.BargeInConfig? = nil,
+        lastAudioActivityOffset: TimeInterval? = nil
+    ) {
+        usingQuicVoiceMedia = active
+        if let bargeIn {
+            bargeInConfig = bargeIn
+        }
+        if let offset = lastAudioActivityOffset {
+            lastQuicAudioActivity = ProcessInfo.processInfo.systemUptime + offset
+        } else {
+            lastQuicAudioActivity = nil
+        }
+    }
+
+    func reportQuicDownlinkPlayedForTesting(streamId: UInt32 = 1, playedMs: Int) {
+        handleQuicDownlinkPlayed(streamId: streamId, playedMs: playedMs)
+    }
+
+    func reportPlayedForTesting(id: String, milliseconds: Int) {
+        played(id: id, milliseconds: milliseconds)
+    }
+
+    func handleEventForTesting(_ event: RealtimeVoiceEvent) async {
+        await handle(event)
+    }
+}
+#endif
+
 enum VoiceRecoveryPolicy {
     static func shouldReconnect(_ reason: String) -> Bool {
-        ["NETWORK", "network", "CONNECT_TIMEOUT", "route_lost", "CAPTURE_FAILED", "PLAYBACK_FAILED", "CAPTURE_INTERRUPTED",
+        ["NETWORK", "network", "CONNECT_TIMEOUT", "route_lost", "CAPTURE_FAILED", "PLAYBACK_FAILED",
+         "PLAYBACK_STALLED", "INPUT_DROPPED", "CAPTURE_INTERRUPTED",
          "OMNI_CONNECTION_CLOSED", "OMNI_CONNECTION_FAILED"].contains(reason)
     }
 }

@@ -1051,6 +1051,7 @@ private struct ConversationRow: View {
         ConversationsView(configuration: .local, onSelect: { _ in }, onStartNew: {},
                           assistantConversationID: nil, onOpenSettings: {})
     }
+    .environment(RealtimeVoiceCall())
 }
 
 private extension ConversationSummary {

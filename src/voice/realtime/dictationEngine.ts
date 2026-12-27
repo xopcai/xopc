@@ -19,18 +19,11 @@ export function createDictationVoiceEngine(options: {
   let closed = false;
   let sttSession: StreamingSttSession | undefined;
   let closing: Promise<void> | undefined;
-  let muted = false;
-  let sttGeneration = 0;
-  let sttAbort = new AbortController();
-  let inputReset: Promise<void> | undefined;
-  let bufferedAudio: Uint8Array[] = [];
-  let bufferedBytes = 0;
   let finalCount = 0;
   let committing = false;
   const finalizedUtterances = new Set<string>();
 
   async function openSttSession(consumed: VoiceTicketClaim): Promise<StreamingSttSession> {
-    const generation = sttGeneration;
     return stt!.plugin.openAudioStream({
       model: stt!.model,
       inputFormat: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 },
@@ -40,12 +33,13 @@ export function createDictationVoiceEngine(options: {
       ...(stt!.language ? { language: stt!.language } : {}),
       ...(stt!.prompt ? { prompt: stt!.prompt } : {}),
       turnDetection: {
-        mode: consumed.inputMode,
+        mode: 'server_vad',
         silenceDurationMs: consumed.silenceDurationMs,
+        ...(stt!.speechNoiseThreshold !== undefined ? { speechNoiseThreshold: stt!.speechNoiseThreshold } : {}),
       },
       timeoutMs: 15_000,
-      signal: AbortSignal.any([options.signal, sttAbort.signal]),
-      onEvent: (event) => { if (generation === sttGeneration) onSttEvent(event); },
+      signal: options.signal,
+      onEvent: (event) => onSttEvent(event),
     });
   }
 
@@ -59,7 +53,7 @@ export function createDictationVoiceEngine(options: {
       void options.onClose('provider_error', true);
       return;
     }
-    if (muted || finalizedUtterances.has(event.utteranceId)) return;
+    if (finalizedUtterances.has(event.utteranceId)) return;
     if (event.type === 'speech_started') {
       send('input.speech_started', { utteranceId: event.utteranceId });
       return;
@@ -94,24 +88,6 @@ export function createDictationVoiceEngine(options: {
     }
   }
 
-  function discardInput(): Promise<void> {
-    bufferedAudio = [];
-    bufferedBytes = 0;
-    const generation = ++sttGeneration;
-    sttAbort.abort('input_discarded');
-    sttAbort = new AbortController();
-    sttSession?.abort('input_discarded');
-    sttSession = undefined;
-    inputReset = openSttSession(claim).then((opened) => {
-      if (closed || generation !== sttGeneration) { opened.abort('input_replaced'); return; }
-      sttSession = opened;
-      for (const bytes of bufferedAudio) opened.appendAudio(bytes);
-      bufferedAudio = [];
-      bufferedBytes = 0;
-    }).catch((error) => { if (!closed && generation === sttGeneration) throw error; });
-    return inputReset;
-  }
-
   return {
     async start() {
       const opened = await openSttSession(claim);
@@ -121,20 +97,8 @@ export function createDictationVoiceEngine(options: {
       }
       sttSession = opened;
     },
-    async setInputMuted(next) {
-      if (closed || muted === next) return;
-      muted = next;
-      if (!next) return inputReset;
-      return discardInput();
-    },
+    setInputMuted() {},
     appendAudio(bytes) {
-      if (muted) return;
-      if (!closed && !sttSession && inputReset) {
-        if (bufferedBytes + bytes.byteLength > 64_000) throw new Error('Voice input reset exceeded audio buffer');
-        bufferedAudio.push(Uint8Array.from(bytes));
-        bufferedBytes += bytes.byteLength;
-        return;
-      }
       if (closed || !sttSession || committing) throw new Error('Voice input is not ready');
       sttSession.appendAudio(bytes);
     },
@@ -156,9 +120,8 @@ export function createDictationVoiceEngine(options: {
     close() {
       if (closing) return closing;
       closed = true;
-      sttAbort.abort('session_closed');
       sttSession?.abort('session_closed');
-      closing = Promise.resolve(inputReset).then(() => {}, () => {});
+      closing = Promise.resolve();
       return closing;
     },
   };

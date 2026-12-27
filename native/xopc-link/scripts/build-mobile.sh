@@ -7,6 +7,7 @@ set -euo pipefail
 shopt -s nullglob
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
 HEADER="$ROOT_DIR/crates/xopc-link-mobile-ffi/include/xopc_link_ffi.h"
 DEFAULT_OUT_DIR="$ROOT_DIR/dist-mobile"
 OUT_DIR="${OUT_DIR:-$DEFAULT_OUT_DIR}"

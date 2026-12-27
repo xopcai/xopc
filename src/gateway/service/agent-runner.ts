@@ -822,11 +822,23 @@ export class GatewayAgentRunner {
       idempotencyKey, action: 'answer', response: { choiceId: choice.id } }).ok;
   }
 
-  answerClarificationDecision(requestId: string, decision: 'approve' | 'deny', idempotencyKey: string): boolean {
+  answerClarificationDecision(
+    requestId: string,
+    decision: 'approve' | 'deny',
+    idempotencyKey: string,
+    options?: { conversationId?: string; responseActor?: GatewayPrincipal },
+  ): boolean {
     const wait = getClarification(requestId);
     if (!wait || wait.kind !== 'approval' || wait.status !== 'open') return false;
-    return this.resolveClarificationResponse({ id: wait.id, expectedVersion: wait.version,
-      idempotencyKey, action: 'answer', decision }).ok;
+    if (options?.conversationId && wait.conversationId !== options.conversationId) return false;
+    return this.resolveClarificationResponse({
+      id: wait.id,
+      expectedVersion: wait.version,
+      idempotencyKey,
+      action: 'answer',
+      decision,
+      ...(options?.responseActor ? { responseActor: options.responseActor } : {}),
+    }).ok;
   }
 
   answerClarificationText(conversationId: string, text: string, idempotencyKey: string): boolean {

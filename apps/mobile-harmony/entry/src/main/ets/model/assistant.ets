@@ -1,6 +1,37 @@
-export type XopcAssistantCallMode = 'auto' | 'natural' | 'assistant';
-export interface XopcAssistantVoiceCallPreferences { openingGreetingEnabled: boolean; enginePreference?: XopcAssistantCallMode; }
-export interface XopcAssistantVoiceCallPatch { openingGreetingEnabled?: boolean; enginePreference?: XopcAssistantCallMode; }
+export const XOPC_HIGGS_REALTIME_REF: string = 'boson/higgs-realtime';
+export type XopcHiggsVoice = 'default' | 'chloe' | 'oliver';
+export const XOPC_HIGGS_REALTIME_VOICES: XopcHiggsVoice[] = ['default', 'chloe', 'oliver'];
+
+export interface XopcAssistantVoiceCallPreferences {
+  naturalModel?: string;
+  higgsVoice?: XopcHiggsVoice;
+}
+
+export interface XopcAssistantVoiceCallPatch {
+  naturalModel?: string | null;
+  higgsVoice?: XopcHiggsVoice | null;
+}
+
+export interface XopcNaturalVoiceModelOption {
+  id: string;
+  name: string;
+  tools?: boolean;
+}
+
+export interface XopcBosonVoiceSettings {
+  credentialSource: string | null;
+  defaultForNatural: boolean;
+  voice: XopcHiggsVoice;
+  legacyModel: string | null;
+  legacyModelLabel?: string;
+  naturalModels?: XopcNaturalVoiceModelOption[];
+}
+
+export interface XopcBosonVoiceSettingsResponse {
+  ok: boolean;
+  payload: XopcBosonVoiceSettings | null;
+  error?: string;
+}
 
 export interface XopcAssistantRecord {
   messageReactionsEnabled?: boolean;
@@ -14,7 +45,6 @@ export interface XopcAssistantRecord {
   errorMessage: string | null;
   revision?: number;
   userCallName?: string | null;
-  voicePreference?: XopcAssistantVoicePreference | null;
 }
 
 export interface XopcAssistantResponse {
@@ -85,20 +115,15 @@ export interface XopcAssistantReadRequest {
   lastSeq: number;
 }
 
-export interface XopcAssistantVoicePreference { provider: string; model: string; voice: string; }
-export interface XopcAssistantVoiceOption { id: string; name: string; displayNames?: Record<string, string>; }
 export interface XopcProactivitySettings {
   revision: number; mode: string; timezone: string; quietStart: number; quietEnd: number;
   dailyMessages: number; dailyModelCalls: number;
 }
 export interface XopcProactivitySettingsResponse { ok: boolean; payload: XopcProactivitySettings; error?: string; }
-export interface XopcAssistantVoiceStatus { payload: XopcAssistantVoiceRoute; }
-export interface XopcAssistantVoiceRoute { tts?: XopcAssistantVoicePreference; }
-export interface XopcAssistantVoicesResponse { ok: boolean; payload: XopcAssistantVoices; error?: string; }
-export interface XopcAssistantVoices { voices: XopcAssistantVoiceOption[]; }
 export interface XopcAssistantProfilePatch {
   messageReactionsEnabled?: boolean;
   voiceCallPreferences?: XopcAssistantVoiceCallPatch;
-  revision: number; displayName: string; appearance: string;
-  voicePreference?: XopcAssistantVoicePreference | null;
+  revision: number;
+  displayName: string;
+  appearance: string;
 }

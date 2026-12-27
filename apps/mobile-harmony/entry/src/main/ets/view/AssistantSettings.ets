@@ -5,7 +5,13 @@ import { userErrorMessage } from '../common/userError';
 import { appSettings } from '../service/settings';
 import { gatewaySession } from '../service/gatewaySession';
 import { pickChatPhoto } from '../service/chatPhotoPicker';
-import { XopcAssistantRecord, XopcAssistantCallMode, XopcAssistantVoiceOption } from '../model/assistant';
+import {
+  XOPC_HIGGS_REALTIME_REF,
+  XOPC_HIGGS_REALTIME_VOICES,
+  XopcAssistantRecord,
+  XopcHiggsVoice,
+  XopcNaturalVoiceModelOption,
+} from '../model/assistant';
 import { XopcAssistantSettingsViewModel } from '../viewmodel/assistantSettingsViewModel';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcHubRow, XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
@@ -22,8 +28,6 @@ interface XopcAssistantSettingChoice {
   onSelect: (index: number) => void;
 }
 
-const ASSISTANT_CALL_MODES: XopcAssistantCallMode[] = ['auto', 'natural', 'assistant'];
-
 @ComponentV2
 export struct XopcAssistantSettings {
   @Param chatOptions: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
@@ -36,11 +40,9 @@ export struct XopcAssistantSettings {
   @Local model: XopcAssistantSettingsViewModel = new XopcAssistantSettingsViewModel();
   @Local assistantName: string = '';
   @Local appearance: string = 'loopi';
-  @Local callMode: XopcAssistantCallMode = 'auto';
-  @Local voiceExpanded: boolean = false;
-  @Local greetingEnabled: boolean = true;
+  @Local naturalModel: string = '';
+  @Local higgsVoice: string = '';
   @Local messageReactionsEnabled: boolean = true;
-  @Local voiceId: string = '';
   @Local uploading: boolean = false;
   @Local avatarPreview: string = '';
   @Local modelPickerOpen: boolean = false;
@@ -50,41 +52,55 @@ export struct XopcAssistantSettings {
   private label(zh: string, en: string): string { return appSettings.effectiveLanguage().startsWith('zh') ? zh : en; }
   aboutToAppear(): void { void this.reload(); this.onReloadModels(); }
   aboutToDisappear(): void { clearTimeout(this.nameSaveTimer); this.model.dispose(); }
+
+  private syncFromRecord(current: XopcAssistantRecord): void {
+    this.assistantName = current.displayName;
+    this.appearance = current.appearance;
+    this.naturalModel = current.voiceCallPreferences?.naturalModel ?? '';
+    this.higgsVoice = current.voiceCallPreferences?.higgsVoice ?? '';
+    this.messageReactionsEnabled = current.messageReactionsEnabled ?? true;
+  }
+
   private async reload(): Promise<void> {
     if (!this.record) return;
     await this.model.load(this.record);
     const current = this.model.record;
     if (!current) return;
-    this.assistantName = current.displayName; this.appearance = current.appearance;
-    this.callMode = current.voiceCallPreferences?.enginePreference ?? 'auto';
-    this.greetingEnabled = current.voiceCallPreferences?.openingGreetingEnabled ?? true;
-    this.messageReactionsEnabled = current.messageReactionsEnabled ?? true;
-    this.voiceId = current.voicePreference?.voice === 'default' ? '' : current.voicePreference?.voice ?? '';
+    this.syncFromRecord(current);
   }
+
   private scheduleNameSave(): void {
     clearTimeout(this.nameSaveTimer);
     if (!this.assistantName.trim() || this.assistantName.trim() === this.model.record?.displayName) return;
     this.nameSaveTimer = setTimeout((): void => { void this.save(); }, 700);
   }
+
   private async save(): Promise<void> {
     clearTimeout(this.nameSaveTimer);
     const record = this.model.record;
     if (!record || this.model.loading || this.model.saving) return;
     const name = this.assistantName.trim() || record.displayName;
-    const savedVoice = record.voicePreference?.voice === 'default' ? '' : record.voicePreference?.voice ?? '';
+    const savedModel = record.voiceCallPreferences?.naturalModel ?? '';
+    const savedVoice = record.voiceCallPreferences?.higgsVoice ?? '';
     if (name === record.displayName && this.appearance === record.appearance &&
-      this.callMode === (record.voiceCallPreferences?.enginePreference ?? 'auto') &&
-      this.greetingEnabled === (record.voiceCallPreferences?.openingGreetingEnabled ?? true) && this.voiceId === savedVoice &&
+      this.naturalModel === savedModel && this.higgsVoice === savedVoice &&
       this.messageReactionsEnabled === (record.messageReactionsEnabled ?? true)) return;
-    const updated = await this.model.saveProfile(name, this.appearance, this.voiceId, this.greetingEnabled, this.callMode, this.messageReactionsEnabled);
-    if (updated) this.onSaved(updated);
+    const nextModel: string | null = this.naturalModel ? this.naturalModel : null;
+    const nextVoice: XopcHiggsVoice | null = this.higgsVoice ? this.higgsVoice as XopcHiggsVoice : null;
+    const updated = await this.model.saveProfile(name, this.appearance, nextModel, nextVoice, this.messageReactionsEnabled);
+    if (updated) {
+      this.syncFromRecord(updated);
+      this.onSaved(updated);
+    }
   }
+
   private async close(): Promise<void> {
     if (this.model.saving || this.uploading) return;
     if (this.model.error) { this.onClose(); return; }
     await this.save();
     if (!this.model.error) this.onClose();
   }
+
   private async uploadAvatar(): Promise<void> {
     if (this.uploading || !this.model.record) return;
     this.uploading = true; this.model.error = '';
@@ -106,17 +122,96 @@ export struct XopcAssistantSettings {
     finally { this.uploading = false; }
   }
 
-  private availableVoices(): XopcAssistantVoiceOption[] {
-    const options = this.model.voices.filter((voice: XopcAssistantVoiceOption): boolean => voice.id !== 'default');
-    const current = this.model.record?.voicePreference;
-    if (current && current.voice !== 'default' && !options.some((voice: XopcAssistantVoiceOption): boolean => voice.id === current.voice)) {
-      options.push({ id: current.voice, name: current.voice });
-    }
-    return options;
+  private defaultNaturalModel(): string {
+    const settings = this.model.bosonSettings;
+    if (!settings) return '';
+    return settings.defaultForNatural ? XOPC_HIGGS_REALTIME_REF : (settings.legacyModel ?? '');
   }
-  private voiceOptions(): SelectOption[] {
-    const options: SelectOption[] = [{ value: this.label('默认声音', 'Default voice') }];
-    return options.concat(this.availableVoices().map((voice: XopcAssistantVoiceOption): SelectOption => { return { value: appSettings.effectiveLanguage().startsWith('zh') ? voice.displayNames?.['zh-CN'] ?? voice.name : voice.displayNames?.['en'] ?? voice.name }; }));
+
+  private effectiveNaturalModel(): string {
+    return this.naturalModel || this.defaultNaturalModel();
+  }
+
+  private isHiggsEffective(): boolean {
+    return this.effectiveNaturalModel() === XOPC_HIGGS_REALTIME_REF;
+  }
+
+  private naturalModels(): XopcNaturalVoiceModelOption[] {
+    const settings = this.model.bosonSettings;
+    if (!settings) return [];
+    if (settings.naturalModels) return settings.naturalModels;
+    if (settings.legacyModel) {
+      return [{ id: settings.legacyModel, name: settings.legacyModelLabel ?? settings.legacyModel }];
+    }
+    return [];
+  }
+
+  private callModelValues(): string[] {
+    const settings = this.model.bosonSettings;
+    const values: string[] = [''];
+    const models = this.naturalModels();
+    for (const item of models) {
+      if (!values.includes(item.id)) values.push(item.id);
+    }
+    if ((settings?.credentialSource || this.naturalModel === XOPC_HIGGS_REALTIME_REF) && !values.includes(XOPC_HIGGS_REALTIME_REF)) {
+      values.push(XOPC_HIGGS_REALTIME_REF);
+    }
+    if (this.naturalModel && !values.includes(this.naturalModel)) {
+      values.push(this.naturalModel);
+    }
+    return values;
+  }
+
+  private callModelOptions(): SelectOption[] {
+    const settings = this.model.bosonSettings;
+    const defaultModel = this.defaultNaturalModel();
+    const defaultName = defaultModel === XOPC_HIGGS_REALTIME_REF
+      ? 'Higgs Realtime'
+      : (settings?.legacyModelLabel ?? defaultModel);
+    const followLabel = defaultName
+      ? this.label('跟随系统', 'Follow system') + ' · ' + defaultName
+      : this.label('跟随系统', 'Follow system');
+    const models = this.naturalModels();
+    return this.callModelValues().map((id: string): SelectOption => {
+      if (!id) return { value: followLabel };
+      if (id === XOPC_HIGGS_REALTIME_REF) return { value: 'Higgs Realtime' };
+      const match = models.find((item: XopcNaturalVoiceModelOption): boolean => item.id === id);
+      if (match) {
+        return {
+          value: match.tools === false
+            ? match.name + this.label(' · 仅对话', ' · Conversation only')
+            : match.name,
+        };
+      }
+      return { value: id + ' · ' + this.label('不可用', 'Unavailable') };
+    });
+  }
+
+  private selectedModelConversationOnly(): boolean {
+    const effective = this.effectiveNaturalModel();
+    if (!effective || effective === XOPC_HIGGS_REALTIME_REF) return false;
+    const match = this.naturalModels().find((item: XopcNaturalVoiceModelOption): boolean => item.id === effective);
+    return match?.tools === false;
+  }
+
+  private higgsVoiceValues(): string[] {
+    const values: string[] = [''];
+    for (const id of XOPC_HIGGS_REALTIME_VOICES) values.push(id);
+    return values;
+  }
+
+  private higgsVoiceLabel(voice: string): string {
+    if (voice === 'default') return this.label('模型默认', 'Model default');
+    return voice;
+  }
+
+  private higgsVoiceOptions(): SelectOption[] {
+    const systemVoice = this.model.bosonSettings?.voice ?? 'default';
+    const followLabel = this.label('跟随系统音色', 'Follow system voice') + ' · ' + this.higgsVoiceLabel(systemVoice);
+    return this.higgsVoiceValues().map((id: string): SelectOption => {
+      if (!id) return { value: followLabel };
+      return { value: this.higgsVoiceLabel(id) };
+    });
   }
 
   @Builder
@@ -196,32 +291,37 @@ export struct XopcAssistantSettings {
                 }.width('100%')
               }
               Text(this.label('语音通话', 'Voice calls')).fontSize(13).fontColor(this.colors.secondary).width('100%')
-              this.settingChoice({ heading: this.label('通话模式', 'Call mode'), options: [
-                { value: this.label('自动选择', 'Automatic') }, { value: this.label('直接对话', 'Direct conversation') },
-                { value: this.label('语音助手', 'Voice assistant') }],
-                selectedIndex: ASSISTANT_CALL_MODES.indexOf(this.callMode), controlId: 'assistant-setting-call-mode',
-                available: !!this.model.record, onSelect: (index: number): void => {
-                  this.callMode = ASSISTANT_CALL_MODES[index] ?? 'auto';
+              this.settingChoice({
+                heading: this.label('通话模型', 'Call model'),
+                options: this.callModelOptions(),
+                selectedIndex: Math.max(0, this.callModelValues().indexOf(this.naturalModel)),
+                controlId: 'assistant-setting-call-model',
+                available: !!this.model.record && !!this.model.bosonSettings,
+                onSelect: (index: number): void => {
+                  this.naturalModel = this.callModelValues()[index] ?? '';
                   void this.save();
-                } })
-              if (this.callMode !== 'natural') {
-                XopcHubRow({ heading: this.label('声音与问候', 'Voice and greeting'), compact: true, showChevron: false,
-                  symbol: this.voiceExpanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'),
-                  onOpen: (): void => { this.voiceExpanded = !this.voiceExpanded; } }).id('assistant-setting-voice-details')
-                if (this.voiceExpanded) {
-                  if (this.model.record?.voiceCallPreferences) {
-                    Row() {
-                      Text(this.label('连接时打招呼', 'Greet me when connected')).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
-                      Toggle({ type: ToggleType.Switch, isOn: this.greetingEnabled })
-                        .onChange((enabled: boolean): void => { this.greetingEnabled = enabled; void this.save(); })
-                    }.width('100%')
-                  }
-                  this.settingChoice({ heading: this.label('通话声音', 'Call voice'), options: this.voiceOptions(),
-                    selectedIndex: this.availableVoices().findIndex((voice: XopcAssistantVoiceOption): boolean => voice.id === this.voiceId) + 1,
-                    controlId: 'assistant-setting-voice', available: !!this.model.voiceRoute,
-                    onSelect: (index: number): void => { this.voiceId = index === 0 ? '' : this.availableVoices()[index - 1]?.id ?? ''; void this.save(); } })
-                  if (this.model.voiceError) { Text(this.model.voiceError).fontColor(this.colors.danger) }
-                }
+                },
+              })
+              if (this.selectedModelConversationOnly()) {
+                Text(this.label('此模型仅支持语音交流，不能交办任务。', 'This model supports conversation only and cannot delegate tasks.'))
+                  .fontSize(12).fontColor(this.colors.secondary).width('100%')
+              }
+              if (this.isHiggsEffective()) {
+                this.settingChoice({
+                  heading: this.label('声音', 'Voice'),
+                  options: this.higgsVoiceOptions(),
+                  selectedIndex: Math.max(0, this.higgsVoiceValues().indexOf(this.higgsVoice)),
+                  controlId: 'assistant-setting-voice',
+                  available: !!this.model.record && !!this.model.bosonSettings,
+                  onSelect: (index: number): void => {
+                    this.higgsVoice = this.higgsVoiceValues()[index] ?? '';
+                    void this.save();
+                  },
+                })
+              }
+              if (this.model.voiceError) {
+                Text(this.label('无法读取自然语音模型。', 'Could not load natural voice models.'))
+                  .fontSize(13).fontColor(this.colors.danger).width('100%')
               }
               if (this.model.error) {
                 Text(this.model.error.includes('CONFLICT') || this.model.error.includes('HTTP_409')

@@ -92,7 +92,6 @@ describe('chat-native AssistantOnboarding', () => {
             state: 'ready',
             displayName: body.displayName ?? 'Ada',
             appearance: 'loopi',
-            voicePreference: null,
             revision: 1,
             errorMessage: null,
           },

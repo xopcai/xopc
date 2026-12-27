@@ -9,6 +9,7 @@ export class PcmPlayer {
   private readonly ringbackOutput = this.context.createGain();
   private readonly limiter = this.context.createDynamicsCompressor();
   private readonly sources = new Set<AudioBufferSourceNode>();
+  private readonly fadingSources = new Set<AudioBufferSourceNode>();
   private readonly ringbackSources = new Map<OscillatorNode, GainNode>();
   private ringbackDelay: ReturnType<typeof setTimeout> | null = null;
   private ringbackInterval: ReturnType<typeof setInterval> | null = null;
@@ -17,6 +18,7 @@ export class PcmPlayer {
   private hasStartedAudio = false;
   private confirmedSpeech = false;
   private tentativeDuckTimer?: ReturnType<typeof setTimeout>;
+  private fadeStopTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     this.output.gain.value = REALTIME_VOICE_OUTPUT_GAIN;
@@ -155,7 +157,71 @@ export class PcmPlayer {
     this.nextStartTime = this.context.currentTime;
   }
 
+  async setSinkId(deviceId: string): Promise<boolean> {
+    if (this.context.state === 'closed') return false;
+    const ctx = this.context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof ctx.setSinkId !== 'function') return false;
+    try {
+      await ctx.setSinkId(deviceId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private stopAndDisconnectFading(): void {
+    for (const source of this.fadingSources) {
+      source.onended = null;
+      try { source.stop(); } catch { /* already stopped */ }
+      source.disconnect();
+    }
+    this.fadingSources.clear();
+  }
+
+  /**
+   * Pop-free instant local barge-in fade-out (default 15 ms ramp to zero before stopping sources).
+   */
+  fadeOutAndClear(fadeMs = 15): void {
+    clearTimeout(this.fadeStopTimer);
+    this.fadeStopTimer = undefined;
+    this.stopAndDisconnectFading();
+    const activeSources = [...this.sources];
+    this.sources.clear();
+    for (const source of activeSources) source.onended = null;
+    this.nextStartTime = this.context.currentTime;
+    this.hasStartedAudio = false;
+    if (this.context.state === 'closed' || activeSources.length === 0 || fadeMs <= 0) {
+      for (const source of activeSources) {
+        try { source.stop(); } catch { /* already stopped */ }
+        source.disconnect();
+      }
+      this.duck(false);
+      return;
+    }
+    for (const source of activeSources) {
+      this.fadingSources.add(source);
+    }
+    const now = this.context.currentTime;
+    const fadeSec = Math.min(0.1, Math.max(0.005, fadeMs / 1_000));
+    this.output.gain.cancelScheduledValues(now);
+    this.output.gain.setValueAtTime(this.output.gain.value, now);
+    this.output.gain.linearRampToValueAtTime(0, now + fadeSec);
+    this.fadeStopTimer = setTimeout(() => {
+      this.fadeStopTimer = undefined;
+      this.stopAndDisconnectFading();
+      if (this.context.state !== 'closed') {
+        const restoreAt = this.context.currentTime;
+        this.output.gain.cancelScheduledValues(restoreAt);
+        this.output.gain.setValueAtTime(REALTIME_VOICE_OUTPUT_GAIN, restoreAt);
+      }
+      this.confirmedSpeech = false;
+    }, Math.ceil(fadeSec * 1_000) + 2);
+  }
+
   clear(): void {
+    clearTimeout(this.fadeStopTimer);
+    this.fadeStopTimer = undefined;
+    this.stopAndDisconnectFading();
     for (const source of this.sources) {
       source.onended = null;
       try { source.stop(); } catch { /* already stopped */ }

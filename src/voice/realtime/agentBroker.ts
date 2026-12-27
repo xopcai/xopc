@@ -22,6 +22,8 @@ type BrokerDependencies = {
   submit(input: SubmitSessionInput): Promise<SubmitResult>;
   find(conversationId: string, clientMessageId: string): SessionInput | undefined;
   snapshot(conversationId: string): SessionInputState;
+  /** Optional zero-polling wake subscription notified whenever session_inputs changes for a conversation. */
+  onInputStateChange?: (conversationId: string, listener: () => void) => () => void;
   runTopic?: (conversationId: string, runId: string) => string;
   currentSequence(topic: string): number;
   subscribe(topic: string, afterSeq: number, listener: (event: RealtimeEvent) => void): RealtimeSubscriptionHandle;
@@ -83,14 +85,51 @@ export class DurableVoiceAgentBroker implements VoiceAgentBroker {
 
     const deadline = Date.now() + RUN_ASSIGNMENT_TIMEOUT_MS;
     let row = this.deps.find(input.conversationId, clientMessageId);
-    while (!row?.runId && !row?.targetRunId) {
-      if (row && ['completed', 'cancelled', 'failed', 'interrupted'].includes(row.status)) {
-        throw new Error(row.error ?? `Voice task ended before assignment: ${row.status}`);
+    if (!row?.runId && !row?.targetRunId) {
+      if (this.deps.onInputStateChange) {
+        row = await new Promise<SessionInput | undefined>((resolve, reject) => {
+          let settled = false;
+          const finish = (value?: SessionInput, err?: unknown) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            input.signal.removeEventListener('abort', onAbort);
+            unsubscribe();
+            if (err !== undefined) reject(err);
+            else resolve(value);
+          };
+          const check = () => {
+            const latest = this.deps.find(input.conversationId, clientMessageId);
+            if (latest?.runId || latest?.targetRunId) {
+              finish(latest);
+              return;
+            }
+            if (latest && ['completed', 'cancelled', 'failed', 'interrupted'].includes(latest.status)) {
+              finish(undefined, new Error(latest.error ?? `Voice task ended before assignment: ${latest.status}`));
+            }
+          };
+          const onAbort = () => finish(undefined, input.signal.reason ?? new Error('Voice task subscription cancelled'));
+          const timeout = setTimeout(
+            () => finish(undefined, new Error('Voice task run assignment timed out')),
+            Math.max(1, deadline - Date.now()),
+          );
+          const unsubscribe = this.deps.onInputStateChange!(input.conversationId, check);
+          input.signal.addEventListener('abort', onAbort, { once: true });
+          if (input.signal.aborted) { onAbort(); return; }
+          check();
+        });
+      } else {
+        while (!row?.runId && !row?.targetRunId) {
+          if (row && ['completed', 'cancelled', 'failed', 'interrupted'].includes(row.status)) {
+            throw new Error(row.error ?? `Voice task ended before assignment: ${row.status}`);
+          }
+          if (Date.now() >= deadline) throw new Error('Voice task run assignment timed out');
+          await sleep(RUN_ASSIGNMENT_POLL_MS, input.signal);
+          row = this.deps.find(input.conversationId, clientMessageId);
+        }
       }
-      if (Date.now() >= deadline) throw new Error('Voice task run assignment timed out');
-      await sleep(RUN_ASSIGNMENT_POLL_MS, input.signal);
-      row = this.deps.find(input.conversationId, clientMessageId);
     }
+    if (!row?.runId && !row?.targetRunId) throw new Error('Voice task run assignment timed out');
     const runId = row.runId ?? row.targetRunId!;
     this.runByTask.set(row.id, runId);
     if (this.runByTask.size > MAX_TRACKED_TASKS) this.runByTask.delete(this.runByTask.keys().next().value!);

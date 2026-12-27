@@ -10,10 +10,10 @@ struct TaskConversationView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(RealtimeVoiceCall.self) private var voiceCall
     @State private var detail: TaskDetailEnvelope?
     @State private var conversation: ConversationSelection?
     @State private var nestedTaskID: String?
-    @State private var voiceCall = RealtimeVoiceCall()
     @State private var error: String?
     @State private var showingDetails = false
     @State private var showingConversation = false
@@ -174,11 +174,6 @@ struct TaskConversationView: View {
             }
             .mobileSheetPreset(.large)
         }
-        .fullScreenCover(isPresented: Binding(get: { voiceCall.phase != .idle && voiceCall.expanded }, set: {
-            if !$0 {
-                voiceCall.minimize()
-            }
-        })) { RealtimeVoiceCallView(call: voiceCall) }
         .alert("操作失败", isPresented: Binding(get: { conversation != nil && error != nil }, set: {
             if !$0 {
                 error = nil

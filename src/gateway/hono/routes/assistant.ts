@@ -13,6 +13,7 @@ import { countPendingProactiveItems } from '../../../proactive-hub/repository.js
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { listDeliverables } from '../../../tasks/task-deliverables.js';
 import { legacyNaturalModel } from '../../../voice/realtime/omniRoute.js';
+import { naturalVoiceModelOptions } from '../../../voice/platform-settings.js';
 import { finishAssistantWelcome, getAssistantOnboarding, AssistantOnboardingDraftSchema, AssistantOnboardingStepSchema, saveAssistantOnboarding } from '../../../assistant/onboarding.js';
 import { TaskOriginRepository } from '../../../tasks/task-origin-repository.js';
 import { resetAssistantConversation } from '../../../assistant/conversation-reset.js';
@@ -261,7 +262,9 @@ export function registerAssistantRoutes(authenticated: Hono, deps: Authenticated
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid profile' }, 400);
     const { revision, displayName, appearance, voiceCallPreferences, messageReactionsEnabled } = parsed.data;
     const naturalModel = voiceCallPreferences?.naturalModel;
+    const allowedNaturalModels = new Set(naturalVoiceModelOptions(deps.service.currentConfig).map(model => model.id));
     if (naturalModel && naturalModel !== HIGGS_REALTIME_REF && naturalModel !== legacyNaturalModel(deps.service.currentConfig)
+      && !allowedNaturalModels.has(naturalModel)
       && naturalModel !== getAssistant(ownerId)?.voiceCallPreferences.naturalModel) {
       return c.json({ ok: false, error: 'Selected natural voice model is unavailable' }, 400);
     }

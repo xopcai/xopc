@@ -140,6 +140,7 @@ dependencies {
 
   // Core Android dependencies
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.core.telecom)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.okhttp)
   implementation(libs.androidx.lifecycle.runtime.ktx)

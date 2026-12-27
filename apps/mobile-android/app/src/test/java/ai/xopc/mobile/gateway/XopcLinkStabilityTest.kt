@@ -399,13 +399,61 @@ class XopcLinkStabilityTest {
     }
   }
 
+  @Test
+  fun openVoiceMediaBridgeBindsToActiveRuntimeHandleAndPeerPathHandlesNull() {
+    val bridge = FakeXopcLinkNativeBridge(
+      clientEndpointId = "fedcba9876543210".repeat(4),
+      guardToken = "0123456789abcdef".repeat(4),
+      onPeerPath = { null },
+    )
+    var openedLinkHandle = -1L
+    val voiceNative = object : XopcVoiceNativeBridge {
+      override fun open(linkHandle: Long, configJson: String, output: Array<String?>): Long {
+        openedLinkHandle = linkHandle
+        output[0] = JSONObject().put("ok", true).put("datagram", true).put("sessionTag", 77L).toString()
+        return 505L
+      }
+      override fun pushCapture(voiceHandle: Long, streamId: Int, pcm: ShortArray, flags: Int, timestampMs: Int): Int = 0
+      override fun pollPlayback(voiceHandle: Long, outPcm: ShortArray, outMeta: Array<String?>): Int = 0
+      override fun bargeInFade(voiceHandle: Long, streamId: Int, fadeMs: Int): Int = 0
+      override fun updateEpoch(voiceHandle: Long, epoch: Int): Int = 0
+      override fun getStats(voiceHandle: Long): String? = null
+      override fun close(voiceHandle: Long) {}
+    }
+
+    val transport = XopcLinkTransport(
+      context = null,
+      store = null,
+      nativeBridge = bridge,
+      secretProvider = { "33".repeat(32) },
+    )
+    try {
+      val media = transport.openVoiceMediaBridge(
+        peer = samplePeer,
+        config = XopcVoiceOpenConfig(
+          peerEndpointId = sampleEndpointId,
+          sessionId = "sess-voice-1",
+          mediaToken = "m".repeat(32),
+        ),
+        voiceNativeBridge = voiceNative,
+      )
+      assertTrue(openedLinkHandle > 0L)
+      assertTrue(media.datagram)
+      assertEquals(77L, media.sessionTag)
+      assertNull(transport.peerPath(samplePeer))
+      media.close()
+    } finally {
+      transport.close()
+    }
+  }
+
   private class FakeXopcLinkNativeBridge(
     private val clientEndpointId: String,
     private val guardToken: String,
     private val onEnsurePeerProxy: (String) -> String = {
       JSONObject().put("ok", true).put("localBaseUrl", "http://127.0.0.1:49152").toString()
     },
-    private val onPeerPath: (String) -> String = { """{"ok":true,"path":null}""" },
+    private val onPeerPath: (String) -> String? = { """{"ok":true,"path":null}""" },
     private val onNetworkChanged: () -> Unit = {},
   ) : XopcLinkNativeBridge {
     private val nextHandle = AtomicInteger(100)
@@ -421,7 +469,7 @@ class XopcLinkStabilityTest {
 
     override fun ensurePeerProxy(handle: Long, request: String): String = onEnsurePeerProxy(request)
 
-    override fun peerPath(handle: Long, endpointId: String): String = onPeerPath(endpointId)
+    override fun peerPath(handle: Long, endpointId: String): String? = onPeerPath(endpointId)
 
     override fun networkChanged(handle: Long) = onNetworkChanged()
 

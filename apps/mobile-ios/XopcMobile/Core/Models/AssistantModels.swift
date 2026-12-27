@@ -9,7 +9,6 @@ struct AssistantRecord: Decodable, Equatable, Sendable {
     let revision: Int?
     let userCallName: String?
     var voiceCallPreferences: AssistantVoiceCallPreferences?
-    let voicePreference: AssistantVoicePreference?
     let errorMessage: String?
 
     var isReady: Bool {
@@ -18,86 +17,216 @@ struct AssistantRecord: Decodable, Equatable, Sendable {
 }
 
 struct AssistantVoiceCallPreferences: Codable, Equatable, Sendable {
-    let openingGreetingEnabled: Bool
-    let enginePreference: AssistantCallMode?
+    static let higgsRealtimeRef = "boson/higgs-realtime"
+    static let higgsVoices = ["default", "chloe", "oliver"]
+
+    let naturalModel: String?
+    let higgsVoice: String?
 
     enum CodingKeys: String, CodingKey {
-        case openingGreetingEnabled
-        case enginePreference
+        case naturalModel
+        case higgsVoice
     }
 
-    init(openingGreetingEnabled: Bool = true, enginePreference: AssistantCallMode? = nil) {
-        self.openingGreetingEnabled = openingGreetingEnabled
-        self.enginePreference = enginePreference
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        openingGreetingEnabled = try container.decodeIfPresent(Bool.self, forKey: .openingGreetingEnabled) ?? true
-        enginePreference = try container.decodeIfPresent(String.self, forKey: .enginePreference)
-            .flatMap(AssistantCallMode.init(rawValue:))
+    init(naturalModel: String? = nil, higgsVoice: String? = nil) {
+        self.naturalModel = naturalModel
+        self.higgsVoice = higgsVoice
     }
 }
 
-enum AssistantCallMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case auto, natural, assistant
-
-    var id: Self {
-        self
+struct AssistantVoiceCallPatch: Encodable, Equatable, Sendable {
+    enum Value<T: Encodable & Equatable & Sendable>: Equatable, Sendable {
+        case set(T)
+        case clear
     }
-}
 
-private struct AssistantVoiceCallPatch: Encodable {
-    let openingGreetingEnabled: Bool?
-    let enginePreference: AssistantCallMode?
-}
+    var naturalModel: Value<String>?
+    var higgsVoice: Value<String>?
 
-struct AssistantVoicePreference: Codable, Equatable, Sendable {
-    let provider: String
-    let model: String
-    let voice: String
-}
-
-private struct AssistantProfileUpdate: Encodable {
-    let revision: Int
-    let displayName: String
-    let appearance: String
-    let voicePreference: AssistantVoicePreference?
-
-    let voiceCallPreferences: AssistantVoiceCallPatch?
+    var isEmpty: Bool {
+        naturalModel == nil && higgsVoice == nil
+    }
 
     enum CodingKeys: String, CodingKey {
-        case revision, displayName, appearance, voicePreference, voiceCallPreferences
+        case naturalModel
+        case higgsVoice
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(voiceCallPreferences, forKey: .voiceCallPreferences)
-        try container.encode(revision, forKey: .revision)
-        try container.encode(displayName, forKey: .displayName)
-        try container.encode(appearance, forKey: .appearance)
-        if let voicePreference {
-            try container.encode(voicePreference, forKey: .voicePreference)
-        } else {
-            try container.encodeNil(forKey: .voicePreference)
+        switch naturalModel {
+        case let .set(value):
+            try container.encode(value, forKey: .naturalModel)
+        case .clear:
+            try container.encodeNil(forKey: .naturalModel)
+        case nil:
+            break
+        }
+        switch higgsVoice {
+        case let .set(value):
+            try container.encode(value, forKey: .higgsVoice)
+        case .clear:
+            try container.encodeNil(forKey: .higgsVoice)
+        case nil:
+            break
         }
     }
 }
 
-struct AssistantVoiceOption: Decodable, Identifiable, Sendable {
+struct AssistantProfileUpdate: Encodable, Equatable, Sendable {
+    let revision: Int
+    let displayName: String
+    let appearance: String
+    let voiceCallPreferences: AssistantVoiceCallPatch?
+
+    enum CodingKeys: String, CodingKey {
+        case revision, displayName, appearance, voiceCallPreferences
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(revision, forKey: .revision)
+        try container.encode(displayName, forKey: .displayName)
+        try container.encode(appearance, forKey: .appearance)
+        if let voiceCallPreferences, !voiceCallPreferences.isEmpty {
+            try container.encode(voiceCallPreferences, forKey: .voiceCallPreferences)
+        }
+    }
+}
+
+struct BosonNaturalModelOption: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
-    let displayNames: [String: String]?
+    let tools: Bool?
 }
 
-struct AssistantVoiceSelection: Sendable {
-    let provider: String
-    let model: String
-    let voices: [AssistantVoiceOption]
+struct BosonVoiceSettings: Decodable, Equatable, Sendable {
+    let credentialSource: String?
+    let defaultForNatural: Bool
+    let voice: String
+    let legacyModel: String?
+    let legacyModelLabel: String?
+    let naturalModels: [BosonNaturalModelOption]?
+
+    var resolvedNaturalModels: [BosonNaturalModelOption] {
+        if let naturalModels {
+            return naturalModels
+        }
+        if let legacyModel, !legacyModel.isEmpty {
+            return [BosonNaturalModelOption(id: legacyModel, name: legacyModelLabel ?? legacyModel, tools: nil)]
+        }
+        return []
+    }
+
+    var defaultModelID: String? {
+        defaultForNatural ? AssistantVoiceCallPreferences.higgsRealtimeRef : legacyModel
+    }
+
+    /// Deduplicated model options for the Call Model picker, including Higgs Realtime at most once.
+    func pickerNaturalModels(selectedModelID: String?) -> [BosonNaturalModelOption] {
+        var seen = Set<String>()
+        var options: [BosonNaturalModelOption] = []
+        for model in resolvedNaturalModels where seen.insert(model.id).inserted {
+            options.append(model)
+        }
+        let higgsRef = AssistantVoiceCallPreferences.higgsRealtimeRef
+        let includeHiggs = credentialSource != nil || selectedModelID == higgsRef
+        if includeHiggs, !seen.contains(higgsRef) {
+            options.append(BosonNaturalModelOption(id: higgsRef, name: "Higgs Realtime", tools: nil))
+        }
+        return options
+    }
 }
 
-private struct AssistantVoiceOptions: Decodable, Sendable {
-    let voices: [AssistantVoiceOption]
+struct AssistantProfileDraft: Equatable, Sendable {
+    var displayName: String
+    var appearance: String
+    var naturalModel: String?
+    var higgsVoice: String?
+
+    init(record: AssistantRecord) {
+        displayName = record.displayName
+        appearance = record.appearance
+        naturalModel = record.voiceCallPreferences?.naturalModel
+        higgsVoice = record.voiceCallPreferences?.higgsVoice
+    }
+
+    init(displayName: String, appearance: String, naturalModel: String?, higgsVoice: String?) {
+        self.displayName = displayName
+        self.appearance = appearance
+        self.naturalModel = naturalModel
+        self.higgsVoice = higgsVoice
+    }
+
+    func hasChanges(from base: AssistantRecord) -> Bool {
+        displayName != base.displayName
+            || appearance != base.appearance
+            || naturalModel != base.voiceCallPreferences?.naturalModel
+            || higgsVoice != base.voiceCallPreferences?.higgsVoice
+    }
+
+    func voiceCallPatch(from base: AssistantRecord) -> AssistantVoiceCallPatch? {
+        var patch = AssistantVoiceCallPatch()
+        if naturalModel != base.voiceCallPreferences?.naturalModel {
+            patch.naturalModel = naturalModel.map { .set($0) } ?? .clear
+        }
+        if higgsVoice != base.voiceCallPreferences?.higgsVoice {
+            patch.higgsVoice = higgsVoice.map { .set($0) } ?? .clear
+        }
+        return patch.isEmpty ? nil : patch
+    }
+
+    func rebased(from base: AssistantRecord, onto latest: AssistantRecord) -> AssistantProfileDraft {
+        AssistantProfileDraft(
+            displayName: displayName != base.displayName ? displayName : latest.displayName,
+            appearance: appearance != base.appearance ? appearance : latest.appearance,
+            naturalModel: naturalModel != base.voiceCallPreferences?.naturalModel
+                ? naturalModel
+                : latest.voiceCallPreferences?.naturalModel,
+            higgsVoice: higgsVoice != base.voiceCallPreferences?.higgsVoice
+                ? higgsVoice
+                : latest.voiceCallPreferences?.higgsVoice
+        )
+    }
+}
+
+struct AssistantProfileSaveResult: Equatable, Sendable {
+    let record: AssistantRecord
+    let draft: AssistantProfileDraft
+}
+
+@MainActor
+enum AssistantProfileSaver {
+    static func isRevisionConflict(_ error: Error) -> Bool {
+        if case .http(statusCode: 409, message: _) = error as? GatewayClientError {
+            return true
+        }
+        return false
+    }
+
+    static func save(
+        base: AssistantRecord,
+        draft: AssistantProfileDraft,
+        fetchLatest: () async throws -> AssistantRecord?,
+        onRebased: ((AssistantRecord, AssistantProfileDraft) -> Void)? = nil,
+        update: (AssistantRecord, AssistantProfileDraft, AssistantVoiceCallPatch?) async throws -> AssistantRecord
+    ) async throws -> AssistantProfileSaveResult {
+        do {
+            let updated = try await update(base, draft, draft.voiceCallPatch(from: base))
+            return AssistantProfileSaveResult(record: updated, draft: AssistantProfileDraft(record: updated))
+        } catch {
+            guard isRevisionConflict(error), let latest = try await fetchLatest() else {
+                throw error
+            }
+            let rebased = draft.rebased(from: base, onto: latest)
+            onRebased?(latest, rebased)
+            guard rebased.hasChanges(from: latest) else {
+                return AssistantProfileSaveResult(record: latest, draft: rebased)
+            }
+            let updated = try await update(latest, rebased, rebased.voiceCallPatch(from: latest))
+            return AssistantProfileSaveResult(record: updated, draft: AssistantProfileDraft(record: updated))
+        }
+    }
 }
 
 struct AssistantUnreadSnapshot: Decodable, Hashable, Sendable {
@@ -231,22 +360,15 @@ extension GatewayClient {
         record: AssistantRecord,
         displayName: String,
         appearance: String,
-        voicePreference: AssistantVoicePreference?,
-        openingGreetingEnabled: Bool? = nil,
-        callMode: AssistantCallMode? = nil
+        voiceCallPreferences: AssistantVoiceCallPatch? = nil
     ) async throws -> AssistantRecord {
         guard let revision = record.revision else { throw GatewayClientError.invalidResponse }
-        let greeting = openingGreetingEnabled.flatMap { value in
-            record.voiceCallPreferences.map { $0.openingGreetingEnabled != value } == true ? value : nil
-        }
-        let engine = callMode == (record.voiceCallPreferences?.enginePreference ?? .auto) ? nil : callMode
+        let patch = voiceCallPreferences?.isEmpty == false ? voiceCallPreferences : nil
         let body = try JSONEncoder().encode(AssistantProfileUpdate(
             revision: revision,
             displayName: displayName,
             appearance: appearance,
-            voicePreference: voicePreference,
-            voiceCallPreferences: greeting != nil || engine != nil
-                ? AssistantVoiceCallPatch(openingGreetingEnabled: greeting, enginePreference: engine) : nil
+            voiceCallPreferences: patch
         ))
         let response: GatewayEnvelope<AssistantRecord> = try await request(
             path: "/api/assistant/profile", method: "PATCH", body: body
@@ -257,35 +379,12 @@ extension GatewayClient {
         return updated
     }
 
-    func assistantVoiceOptions() async throws -> AssistantVoiceSelection? {
-        let status: AssistantVoiceStatusEnvelope = try await request(path: "/api/voice/realtime/status")
-        guard let route = status.payload.tts else { return nil }
-        let response: GatewayEnvelope<AssistantVoiceOptions> = try await request(
-            path: "/api/voice/tts-voices",
-            queryItems: [URLQueryItem(name: "provider", value: route.provider),
-                         URLQueryItem(name: "model", value: route.model),
-                         URLQueryItem(name: "purpose", value: "realtime")]
-        )
-        guard response.isSuccessful else {
-            throw GatewayClientError.server(response.error?.message ?? "无法获取声音列表")
+    func fetchBosonVoiceSettings() async throws -> BosonVoiceSettings {
+        let response: GatewayEnvelope<BosonVoiceSettings> = try await request(path: "/api/voice/boson")
+        guard response.isSuccessful, let payload = response.payload else {
+            throw GatewayClientError.server(response.error?.message ?? "无法读取语音通话设置")
         }
-        return AssistantVoiceSelection(
-            provider: route.provider,
-            model: route.model,
-            voices: response.payload?.voices ?? []
-        )
-    }
-}
-
-private struct AssistantVoiceStatusEnvelope: Decodable, Sendable {
-    let payload: AssistantVoiceStatus
-}
-
-private struct AssistantVoiceStatus: Decodable, Sendable {
-    let tts: Route?
-    struct Route: Decodable, Sendable {
-        let provider: String
-        let model: String
+        return payload
     }
 }
 

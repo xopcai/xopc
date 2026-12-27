@@ -50,10 +50,15 @@ import ai.xopc.mobile.gateway.NoteShare
 import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.ShareItem
 import ai.xopc.mobile.gateway.AssistantRecord
-import ai.xopc.mobile.gateway.AssistantVoiceChoices
+import ai.xopc.mobile.gateway.BosonVoiceSettings
 import ai.xopc.mobile.gateway.BlockedReason
 import ai.xopc.mobile.gateway.SubscriptionSyncState
 import ai.xopc.mobile.gateway.TransportPhase
+import ai.xopc.mobile.gateway.VoiceAgentArtifact
+import ai.xopc.mobile.gateway.VoiceApprovalRequest
+import ai.xopc.mobile.gateway.VoiceMediaQuality
+import ai.xopc.mobile.gateway.VoiceSentAttachment
+import ai.xopc.mobile.gateway.VoiceTranscriptEntry
 import android.graphics.Bitmap
 import java.io.IOException
 
@@ -192,7 +197,9 @@ data class MeUiState(
   val unreadCount: Int = 0,
   val agentProfileSaving: Boolean = false,
   val agentProfileError: Boolean = false,
-  val agentVoiceChoices: AssistantVoiceChoices? = null,
+  val bosonVoiceSettings: BosonVoiceSettings? = null,
+  val bosonVoiceLoading: Boolean = false,
+  val bosonVoiceError: Boolean = false,
   val agentAvatar: Bitmap? = null,
   val loading: Boolean = false,
   val error: Boolean = false,
@@ -587,4 +594,74 @@ internal data class PendingNoteDeletion(val gatewayId: String, val id: String,
 internal data class RestoredComposer(val draft: LocalConversationDraft?, val text: String,
   val refs: List<ConversationContextRef>, val attachments: List<ChatAttachment>,
   val pending: PendingInput?, val replyTo: MessageReplyTo? = null)
+
+/** Live Voice SOTA v4 workspace drawer state (zero-polling approvals, artifacts, transcripts, attachments). */
+data class VoiceWorkspaceUiState(
+  val artifacts: List<VoiceAgentArtifact> = emptyList(),
+  val pendingApprovals: List<VoiceApprovalRequest> = emptyList(),
+  val transcriptEntries: List<VoiceTranscriptEntry> = emptyList(),
+  val sentAttachments: List<VoiceSentAttachment> = emptyList(),
+  val mediaQuality: VoiceMediaQuality? = null,
+  val drawerExpanded: Boolean = false,
+  val attachmentSending: Boolean = false,
+  val resolvingApprovalIds: Set<String> = emptySet(),
+) {
+  val badgeCount: Int
+    get() = pendingApprovals.size + artifacts.size
+
+  val hasContent: Boolean
+    get() = pendingApprovals.isNotEmpty() || artifacts.isNotEmpty() ||
+      sentAttachments.isNotEmpty() || transcriptEntries.isNotEmpty()
+
+  fun withApprovalRequested(request: VoiceApprovalRequest): VoiceWorkspaceUiState {
+    val updated = pendingApprovals.filterNot { it.requestId == request.requestId } + request
+    return copy(
+      pendingApprovals = updated.takeLast(MAX_PENDING_APPROVALS),
+      resolvingApprovalIds = resolvingApprovalIds - request.requestId,
+    )
+  }
+
+  fun withApprovalResolving(requestId: String): VoiceWorkspaceUiState =
+    copy(resolvingApprovalIds = resolvingApprovalIds + requestId)
+
+  fun withApprovalResolveFailed(requestId: String): VoiceWorkspaceUiState =
+    copy(resolvingApprovalIds = resolvingApprovalIds - requestId)
+
+  fun withApprovalResolved(requestId: String): VoiceWorkspaceUiState =
+    copy(
+      pendingApprovals = pendingApprovals.filterNot { it.requestId == requestId },
+      resolvingApprovalIds = resolvingApprovalIds - requestId,
+    )
+
+  fun withArtifact(artifact: VoiceAgentArtifact): VoiceWorkspaceUiState {
+    val updated = artifacts.filterNot { it.artifactId == artifact.artifactId } + artifact
+    return copy(artifacts = updated.takeLast(MAX_ARTIFACTS))
+  }
+
+  fun withTranscriptEntry(entry: VoiceTranscriptEntry): VoiceWorkspaceUiState {
+    if (entry.text.isBlank()) return this
+    val updated = transcriptEntries.filterNot { it.id == entry.id } + entry
+    return copy(transcriptEntries = updated.takeLast(MAX_TRANSCRIPT_ENTRIES))
+  }
+
+  fun withSentAttachment(attachment: VoiceSentAttachment): VoiceWorkspaceUiState {
+    val updated = sentAttachments.filterNot { it.attachmentId == attachment.attachmentId } + attachment
+    return copy(
+      sentAttachments = updated.takeLast(MAX_SENT_ATTACHMENTS),
+      attachmentSending = false,
+    )
+  }
+
+  fun canConfirmByVoice(requestId: String): Boolean {
+    val request = pendingApprovals.firstOrNull { it.requestId == requestId } ?: return false
+    return !request.requiresExplicitTap
+  }
+
+  companion object {
+    const val MAX_PENDING_APPROVALS = 16
+    const val MAX_ARTIFACTS = 32
+    const val MAX_TRANSCRIPT_ENTRIES = 120
+    const val MAX_SENT_ATTACHMENTS = 16
+  }
+}
 

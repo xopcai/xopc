@@ -202,4 +202,63 @@ describe('natural voice Agent actions', () => {
     expect(broken.bridge.ownedRunIds().has('run-broken')).toBe(false);
     broken.bridge.close();
   });
+
+  it('emits approval.requested only for kind=approval and keeps kind=input on response.clarification only', async () => {
+    const test = setup();
+    const clarification = vi.fn();
+    const approvalRequested = vi.fn();
+    const bridge = new NaturalAgentTools({
+      broker: test.broker,
+      conversationId: 'chat',
+      transcriptId: 'transcript',
+      callId: 'call',
+      send: test.send,
+      clarification,
+      approvalRequested,
+      output: test.output,
+      result: test.result,
+    });
+    await bridge.handle(execute);
+
+    // kind: 'input' must emit response.clarification ONLY (no approval.requested)
+    test.emit({
+      type: 'clarify_request',
+      payload: {
+        requestId: 'input-1',
+        kind: 'input',
+        question: 'Which branch should I check?',
+        schemaVersion: 2,
+        questions: [{ id: 'branch', header: 'Branch', question: 'Which branch?', type: 'text' }],
+      },
+    });
+    await vi.waitFor(() => expect(clarification).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: 'input-1',
+      kind: 'input',
+      schemaVersion: 2,
+    })));
+    expect(approvalRequested).not.toHaveBeenCalled();
+
+    // kind: 'approval' with tier3 emits BOTH response.clarification and high-risk approval.requested
+    test.emit({
+      type: 'clarify_request',
+      payload: {
+        requestId: 'approval-tier3',
+        kind: 'approval',
+        question: 'Delete temp artifacts?',
+        approval: {
+          operation: 'cleanup.run',
+          riskTier: 'tier3',
+          allowedDecisions: ['approve', 'deny'],
+        },
+      },
+    });
+    await vi.waitFor(() => expect(approvalRequested).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: 'approval-tier3',
+      kind: 'approval',
+      riskLevel: 'high',
+      allowVoiceConfirm: false,
+    })));
+    bridge.close();
+    test.bridge.close();
+  });
 });

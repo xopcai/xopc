@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// Primary ALPN for transparent HTTP/1.1 + WebSocket-over-QUIC BiStream tunneling.
 pub const ALPN_HTTP1: &[u8] = b"xopc/tunnel/http1/1";
 
+/// Unreliable QUIC Datagram (+ framed BiStream fallback) media ALPN for Voice Protocol v4.
+pub const ALPN_VOICE_MEDIA_V4: &[u8] = b"xopc/voice/media/4";
+
 /// Per-launch local proxy guard header required on mobile/local loopback bridges.
 pub const LOCAL_GUARD_HEADER: &str = "x-xopc-link-guard";
 

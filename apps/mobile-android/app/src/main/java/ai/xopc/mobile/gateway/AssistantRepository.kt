@@ -2,13 +2,44 @@ package ai.xopc.mobile.gateway
 
 import org.json.JSONObject
 
-data class AssistantRecord(val agentId: String, val conversationId: String,
-  val state: String, val displayName: String, val appearance: String, val errorMessage: String?,
-  val revision: Int = 0,
-  val voicePreference: AssistantVoicePreference? = null, val userCallName: String? = null, val openingGreetingEnabled: Boolean = true, val supportsOpeningGreeting: Boolean = false, val callEngine: String? = null)
+const val HIGGS_REALTIME_REF = "boson/higgs-realtime"
+val HIGGS_REALTIME_VOICES = listOf("default", "chloe", "oliver")
 
-data class AssistantVoicePreference(val provider: String, val model: String, val voice: String)
-data class AssistantVoiceOption(val id: String, val name: String, val displayNames: Map<String, String> = emptyMap())
+data class AssistantRecord(
+  val agentId: String,
+  val conversationId: String,
+  val state: String,
+  val displayName: String,
+  val appearance: String,
+  val errorMessage: String?,
+  val revision: Int = 0,
+  val userCallName: String? = null,
+  val naturalModel: String? = null,
+  val higgsVoice: String? = null,
+)
+
+data class NaturalVoiceModelOption(
+  val id: String,
+  val name: String,
+  val tools: Boolean? = null,
+)
+
+data class BosonVoiceSettings(
+  val credentialSource: String? = null,
+  val defaultForNatural: Boolean = false,
+  val voice: String = "default",
+  val legacyModel: String? = null,
+  val legacyModelLabel: String? = null,
+  val naturalModels: List<NaturalVoiceModelOption> = emptyList(),
+) {
+  val defaultModel: String?
+    get() = if (defaultForNatural) HIGGS_REALTIME_REF else legacyModel
+
+  val resolvedModels: List<NaturalVoiceModelOption>
+    get() = if (naturalModels.isNotEmpty()) naturalModels
+      else legacyModel?.let { listOf(NaturalVoiceModelOption(it, legacyModelLabel ?: it, null)) }.orEmpty()
+}
+
 internal data class AssistantUnreadSnapshot(val conversationId: String, val transcriptId: String,
   val lastSeq: Long, val unreadCount: Int)
 
@@ -27,9 +58,6 @@ data class ConversationUnreadSummary(
   val activeRunCount: Int,
   val byConversation: Map<String, ConversationUnreadItem>,
 )
-
-data class AssistantVoiceChoices(val provider: String, val model: String,
-  val voices: List<AssistantVoiceOption>)
 
 data class ProactivitySettings(val revision: Int, val mode: String, val timezone: String,
   val quietStart: Int, val quietEnd: Int, val dailyMessages: Int, val dailyModelCalls: Int) {
@@ -141,46 +169,21 @@ class AssistantRepository(private val gateway: GatewaySession) {
     return created
   }
 
-  fun updateProfile(record: AssistantRecord, name: String, appearance: String,
-    voice: AssistantVoicePreference? = record.voicePreference, openingGreetingEnabled: Boolean = record.openingGreetingEnabled, callEngine: String? = null): AssistantRecord {
-    require(record.revision > 0 && name.isNotBlank() && name.length <= 60) { "INVALID_ASSISTANT_PROFILE" }
-    require(callEngine == null || callEngine in listOf("auto", "natural", "assistant"))
-    val callPreferences = JSONObject()
-    if (record.supportsOpeningGreeting && openingGreetingEnabled != record.openingGreetingEnabled)
-      callPreferences.put("openingGreetingEnabled", openingGreetingEnabled)
-    if (callEngine != null && callEngine != (record.callEngine ?: "auto"))
-      callPreferences.put("enginePreference", callEngine)
-    val body = JSONObject().put("revision", record.revision).put("displayName", name)
-      .apply { if (callPreferences.length() > 0) put("voiceCallPreferences", callPreferences) }
-      .put("appearance", appearance)
-      .put("voicePreference", voice?.let {
-        JSONObject().put("provider", it.provider).put("model", it.model).put("voice", it.voice)
-      } ?: JSONObject.NULL)
+  fun updateProfile(
+    record: AssistantRecord,
+    name: String,
+    appearance: String,
+    naturalModel: String? = record.naturalModel,
+    higgsVoice: String? = record.higgsVoice,
+  ): AssistantRecord {
+    val body = buildProfilePatchBody(record, name, appearance, naturalModel, higgsVoice)
     return requireNotNull(parse(gateway.request("/api/assistant/profile", "PATCH", body.toString()))) {
       "ASSISTANT_UNAVAILABLE"
     }
   }
 
-  fun voiceChoices(): AssistantVoiceChoices? {
-    val status = JSONObject(gateway.request("/api/voice/realtime/status"))
-    val route = status.optJSONObject("payload")?.optJSONObject("tts") ?: return null
-    val provider = route.optString("provider").takeIf { it.isNotBlank() } ?: return null
-    val model = route.optString("model").takeIf { it.isNotBlank() } ?: return null
-    val query = "provider=${java.net.URLEncoder.encode(provider, "UTF-8")}" +
-      "&model=${java.net.URLEncoder.encode(model, "UTF-8")}&purpose=realtime"
-    val response = JSONObject(gateway.request("/api/voice/tts-voices?$query"))
-    require(response.optBoolean("ok")) { "ASSISTANT_VOICE_UNAVAILABLE" }
-    val voices = response.optJSONObject("payload")?.optJSONArray("voices") ?: return AssistantVoiceChoices(
-      provider, model, emptyList())
-    return AssistantVoiceChoices(provider, model, (0 until voices.length()).mapNotNull { index ->
-      voices.optJSONObject(index)?.let { voice ->
-        val id = voice.optString("id")
-        if (id.isBlank()) null else AssistantVoiceOption(id, voice.optString("name").ifBlank { id },
-          voice.optJSONObject("displayNames")?.let { names -> names.keys().asSequence()
-            .mapNotNull { key -> names.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }.toMap() }.orEmpty())
-      }
-    })
-  }
+  fun bosonVoiceSettings(): BosonVoiceSettings =
+    parseBosonVoiceSettings(gateway.request("/api/voice/boson"))
 
   fun proactivity(): ProactivitySettings = parseProactivity(gateway.request("/api/proactivity/settings"))
 
@@ -208,6 +211,68 @@ class AssistantRepository(private val gateway: GatewaySession) {
         value.getInt("quietStart"), value.getInt("quietEnd"), value.getInt("dailyMessages"), value.getInt("dailyModelCalls"))
     }
 
+    fun buildProfilePatchBody(
+      record: AssistantRecord,
+      name: String,
+      appearance: String,
+      naturalModel: String? = record.naturalModel,
+      higgsVoice: String? = record.higgsVoice,
+    ): JSONObject {
+      val trimmedName = name.trim()
+      require(record.revision > 0 && trimmedName.isNotEmpty() && trimmedName.length <= 60) {
+        "INVALID_ASSISTANT_PROFILE"
+      }
+      val normalizedNatural = naturalModel?.trim()?.takeIf { it.isNotEmpty() }
+      val normalizedHiggs = higgsVoice?.trim()?.takeIf { it.isNotEmpty() }
+      require(normalizedNatural == null || normalizedNatural.length <= 300) { "INVALID_ASSISTANT_PROFILE" }
+      require(normalizedHiggs == null || normalizedHiggs in HIGGS_REALTIME_VOICES) { "INVALID_ASSISTANT_PROFILE" }
+      val callPreferences = JSONObject()
+      if (normalizedNatural != record.naturalModel) {
+        callPreferences.put("naturalModel", normalizedNatural ?: JSONObject.NULL)
+      }
+      if (normalizedHiggs != record.higgsVoice) {
+        callPreferences.put("higgsVoice", normalizedHiggs ?: JSONObject.NULL)
+      }
+      return JSONObject()
+        .put("revision", record.revision)
+        .put("displayName", trimmedName)
+        .put("appearance", appearance)
+        .apply { if (callPreferences.length() > 0) put("voiceCallPreferences", callPreferences) }
+    }
+
+    fun parseBosonVoiceSettings(raw: String): BosonVoiceSettings {
+      val response = JSONObject(raw)
+      require(response.optBoolean("ok")) { "BOSON_VOICE_UNAVAILABLE" }
+      val payload = response.getJSONObject("payload")
+      val credentialSource = payload.optString("credentialSource")
+        .takeIf { !payload.isNull("credentialSource") && it.isNotBlank() }
+      val defaultForNatural = payload.optBoolean("defaultForNatural", false)
+      val voice = payload.optString("voice").takeIf { it in HIGGS_REALTIME_VOICES } ?: "default"
+      val legacyModel = payload.optString("legacyModel")
+        .takeIf { !payload.isNull("legacyModel") && it.isNotBlank() }
+      val legacyModelLabel = payload.optString("legacyModelLabel")
+        .takeIf { !payload.isNull("legacyModelLabel") && it.isNotBlank() }
+      val modelsArray = payload.optJSONArray("naturalModels")
+      val naturalModels = (0 until (modelsArray?.length() ?: 0)).mapNotNull { index ->
+        modelsArray?.optJSONObject(index)?.let { item ->
+          val id = item.optString("id").takeIf { !item.isNull("id") }?.trim().orEmpty()
+          if (id.isEmpty()) null else NaturalVoiceModelOption(
+            id = id,
+            name = item.optString("name").takeIf { !item.isNull("name") }?.trim().orEmpty().ifBlank { id },
+            tools = if (item.has("tools") && !item.isNull("tools")) item.optBoolean("tools") else null,
+          )
+        }
+      }
+      return BosonVoiceSettings(
+        credentialSource = credentialSource,
+        defaultForNatural = defaultForNatural,
+        voice = voice,
+        legacyModel = legacyModel,
+        legacyModelLabel = legacyModelLabel,
+        naturalModels = naturalModels,
+      )
+    }
+
     fun parse(raw: String): AssistantRecord? {
       val response = JSONObject(raw)
       require(response.optBoolean("ok")) { response.optString("error", "ASSISTANT_UNAVAILABLE") }
@@ -217,17 +282,23 @@ class AssistantRepository(private val gateway: GatewaySession) {
       val conversationId = payload.getString("conversationId")
       require(state in setOf("provisioning", "ready", "error") && agentId.isNotBlank() &&
         conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_ASSISTANT" }
-      val voice = payload.optJSONObject("voicePreference")?.let {
-        AssistantVoicePreference(it.optString("provider"), it.optString("model"), it.optString("voice"))
-      }
       val call = payload.optJSONObject("voiceCallPreferences")
-      return AssistantRecord(agentId, conversationId, state,
-        payload.optString("displayName").ifBlank { "Ada" },
-        payload.optString("appearance").ifBlank { "loopi" },
-        payload.optString("errorMessage").takeIf { !payload.isNull("errorMessage") && it.isNotBlank() },
-        payload.optInt("revision"), voice, payload.optString("userCallName").takeIf { !payload.isNull("userCallName") && it.isNotBlank() },
-        call?.optBoolean("openingGreetingEnabled", true) ?: true, call != null,
-        call?.optString("enginePreference")?.takeIf { it in listOf("auto", "natural", "assistant") })
+      val naturalModel = call?.optString("naturalModel")
+        ?.takeIf { !call.isNull("naturalModel") && it.isNotBlank() }
+      val higgsVoice = call?.optString("higgsVoice")
+        ?.takeIf { !call.isNull("higgsVoice") && it in HIGGS_REALTIME_VOICES }
+      return AssistantRecord(
+        agentId = agentId,
+        conversationId = conversationId,
+        state = state,
+        displayName = payload.optString("displayName").ifBlank { "Ada" },
+        appearance = payload.optString("appearance").ifBlank { "loopi" },
+        errorMessage = payload.optString("errorMessage").takeIf { !payload.isNull("errorMessage") && it.isNotBlank() },
+        revision = payload.optInt("revision"),
+        userCallName = payload.optString("userCallName").takeIf { !payload.isNull("userCallName") && it.isNotBlank() },
+        naturalModel = naturalModel,
+        higgsVoice = higgsVoice,
+      )
     }
   }
 }

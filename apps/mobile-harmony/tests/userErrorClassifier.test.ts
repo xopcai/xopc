@@ -12,7 +12,21 @@ describe('user-facing error classification', () => {
     expect(classifyUserError('HTTP_429')).toBe('rate_limited');
     expect(classifyUserError('HTTP_503')).toBe('unavailable');
     expect(classifyUserError('OMNI_PROVIDER_ERROR')).toBe('unavailable');
+    expect(classifyUserError('VOICE_DISABLED')).toBe('unavailable');
+    expect(classifyUserError('PROVIDER_UNAVAILABLE')).toBe('unavailable');
+    expect(classifyUserError('SESSION_PREPARING')).toBe('unavailable');
+    expect(classifyUserError('SESSION_CONFLICT')).toBe('conflict');
+    expect(classifyUserError('TIME_LIMIT')).toBe('unavailable');
+    expect(classifyUserError('AUDIO_INTERRUPTED')).toBe('unavailable');
+    expect(classifyUserError('CAPTURE_FAILED')).toBe('unavailable');
+    expect(classifyUserError('PLAYBACK_FAILED')).toBe('unavailable');
+    expect(classifyUserError('AUDIO_UNAVAILABLE')).toBe('unavailable');
     expect(classifyUserError('NETWORK_TIMEOUT')).toBe('offline');
+    expect(classifyUserError('NETWORK_UNREACHABLE')).toBe('offline');
+    expect(classifyUserError('NO_VERIFIED_ROUTE')).toBe('offline');
+    expect(classifyUserError('INPUT_DROPPED')).toBe('offline');
+    expect(classifyUserError('INPUT_BACKPRESSURE')).toBe('offline');
+    expect(classifyUserError('route_lost')).toBe('offline');
     expect(classifyUserError('INVALID_API_PATH')).toBe('invalid');
   });
 

@@ -38,7 +38,7 @@ export function AssistantSettingsPanel() {
         showLabel={zh ? '语音服务设置' : 'Voice service settings'}
         hideLabel={zh ? '收起语音服务设置' : 'Hide voice service settings'}
       >
-        {servicesMounted ? <VoiceSettingsPanel capability="conversation" /> : null}
+        {servicesMounted ? <VoiceSettingsPanel capability="conversation" assistantName={profile?.displayName?.trim() || undefined} /> : null}
       </SettingsCollapsibleSection>
 
       <ProactivitySetting zh={zh} />

@@ -4,6 +4,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalAttentionColors
+import ai.xopc.mobile.theme.LocalStatusColors
 
 
 import android.graphics.Bitmap
@@ -11,7 +12,13 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.playback.MusicTrack
 import ai.xopc.mobile.gateway.TaskWelcomeInfo
 import ai.xopc.mobile.gateway.ProjectWelcomeInfo
+import ai.xopc.mobile.gateway.VoiceAgentArtifact
+import ai.xopc.mobile.gateway.VoiceApprovalRequest
+import ai.xopc.mobile.gateway.VoiceMediaQuality
 import ai.xopc.mobile.gateway.isBrowserTakeoverTarget
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,7 +46,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -75,6 +84,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +96,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.graphics.Color
@@ -349,6 +361,54 @@ internal fun DesktopTargetCollarChip(
 }
 
 @Composable
+private fun voiceCallErrorStringRes(errorCode: String, phase: String): Int = when (errorCode) {
+  "VOICE_DISABLED" -> R.string.voice_error_disabled
+  "PROVIDER_UNAVAILABLE" -> R.string.voice_error_provider_unavailable
+  "SESSION_PREPARING" -> R.string.voice_error_session_preparing
+  "SESSION_CONFLICT" -> R.string.voice_error_session_conflict
+  "MICROPHONE_PERMISSION_REQUIRED" -> R.string.voice_permission_denied
+  "AUDIO_FOCUS_UNAVAILABLE" -> R.string.voice_error_audio_focus
+  "NETWORK", "CONNECT_TIMEOUT", "route_lost", "OMNI_CONNECTION_CLOSED", "OMNI_CONNECTION_FAILED" ->
+    R.string.voice_error_network
+  "CAPTURE_FAILED", "CAPTURE_INTERRUPTED" -> R.string.voice_error_microphone
+  "PLAYBACK_FAILED", "PLAYBACK_STALLED", "AUDIO_QUEUE_FULL" -> R.string.voice_error_playback
+  "NO_RESPONSE_AUDIO" -> R.string.voice_reply_text_only
+  "RESPONSE_FAILED" -> R.string.voice_reply_interrupted
+  "INPUT_BACKPRESSURE", "EMPTY_UTTERANCE" -> R.string.voice_repeat_input
+  "INPUT_DROPPED" -> if (phase == "connected") R.string.voice_repeat_input else R.string.voice_error_input_dropped
+  "ROUTE_CHANGE_FAILED" -> R.string.voice_error_route
+  "TIME_LIMIT" -> R.string.voice_error_time_limit
+  "background" -> R.string.voice_error_background
+  "VOICE_CONFIRM_NOT_ALLOWED" -> R.string.voice_error_voice_confirm_not_allowed
+  "APPROVAL_FAILED" -> R.string.voice_error_approval_failed
+  "MULTIMODAL_UNAVAILABLE" -> R.string.voice_error_multimodal_unavailable
+  else -> R.string.voice_error_generic
+}
+
+@Composable
+private fun voiceAudioRouteLabel(route: String): String = stringResource(when (route) {
+  "bluetooth" -> R.string.voice_route_bluetooth
+  "headset" -> R.string.voice_route_headset
+  "speaker" -> R.string.voice_route_speaker
+  "earpiece" -> R.string.voice_route_earpiece
+  else -> R.string.voice_route_system
+})
+
+@Composable
+private fun voiceCallStatusLabel(voiceCall: RealtimeVoiceController): String = stringResource(when (voiceCall.phase) {
+  "connecting" -> R.string.voice_connecting
+  "recovering" -> R.string.voice_reconnecting
+  "connected" -> when {
+    voiceCall.held -> R.string.voice_on_hold
+    voiceCall.requestedMute -> R.string.voice_muted_status
+    voiceCall.speaking -> R.string.voice_speaking
+    voiceCall.activity.isNotBlank() || voiceCall.taskId.isNotBlank() -> R.string.voice_working
+    else -> R.string.voice_listening
+  }
+  else -> R.string.voice_paused
+})
+
+@Composable
 internal fun VoiceCallOverlay(
   voiceCall: RealtimeVoiceController,
   voiceScope: kotlinx.coroutines.CoroutineScope,
@@ -356,149 +416,539 @@ internal fun VoiceCallOverlay(
   onExpandedChange: (Boolean) -> Unit,
   activeVoiceConversationId: String?,
   voicePermissionDenied: Boolean,
+  onDismissPermissionDenied: () -> Unit = {},
 ) {
   var voiceMiniX by remember(voiceCall) { mutableStateOf(0f) }
   var voiceMiniY by remember(voiceCall) { mutableStateOf(0f) }
+  val overlayContext = LocalContext.current
   val miniDensity = LocalDensity.current
   val miniConfiguration = LocalConfiguration.current
   val voiceMiniMaxX = with(miniDensity) { miniConfiguration.screenWidthDp.dp.toPx() * 0.05f }
   val voiceMiniMaxY = with(miniDensity) { miniConfiguration.screenHeightDp.dp.toPx() * 0.75f }
-  LaunchedEffect(voiceCall.phase) { if (voiceCall.phase == "idle") onExpandedChange(true) }
-  if (voiceCall.phase != "idle" && voiceExpanded) AlertDialog(
-    onDismissRequest = { onExpandedChange(false) },
-    modifier = Modifier.testTag("voice-call-dialog"),
-    title = { Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically) {
-      Text(stringResource(if (voiceCall.mode == "natural")
-        R.string.assistant_action_voice_natural else R.string.assistant_action_voice_assistant))
-      TextButton(onClick = { onExpandedChange(false) }, modifier = Modifier.testTag("voice-minimize")) {
-        Text(stringResource(R.string.voice_minimize))
-      }
-    } },
-    text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      val orbView = LocalView.current
-      VoiceCallOrb(
-        speaking = voiceCall.speaking,
-        active = voiceCall.phase == "connected" && !voiceCall.requestedMute,
-        muted = voiceCall.requestedMute,
-        hasError = voiceCall.error.isNotBlank(),
-      )
-      Text(when (voiceCall.phase) {
-        "connecting" -> stringResource(R.string.voice_connecting)
-        "recovering" -> stringResource(R.string.voice_reconnecting)
-        "connected" -> stringResource(if (voiceCall.requestedMute) R.string.voice_muted_status
-          else if (voiceCall.speaking) R.string.voice_speaking
-          else if (voiceCall.activity.isNotBlank() || voiceCall.taskId.isNotBlank()) R.string.voice_working
-          else R.string.voice_listening)
-        else -> stringResource(R.string.voice_paused)
-      }, style = MaterialTheme.typography.titleMedium)
-      if (voiceCall.phase == "paused") {
-        Text(
-          stringResource(R.string.voice_paused_hint),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+  val voiceMiniBottomOffsetPx = with(miniDensity) { 60.dp.roundToPx() }
+  val voiceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    voiceCall.updatePickingVisualMedia(false)
+    if (uri != null) {
+      voiceScope.launch {
+        val sent = voiceCall.sendVoiceImageUri(uri)
+        xopcShowToast(
+          overlayContext,
+          if (sent) R.string.voice_image_sent else R.string.voice_image_send_failed,
         )
       }
-      if (voiceCall.userText.isNotBlank()) Text(voiceCall.userText,
-        modifier = Modifier.testTag("voice-user-transcript"))
-      if (voiceCall.assistantText.isNotBlank()) MarkdownContent(voiceCall.assistantText,
-        modifier = Modifier.testTag("voice-assistant-transcript"))
-      voiceCall.clarification?.let { pending ->
-        ClarificationCard(pending, voiceCall.clarificationBusy, voiceCall.error.ifBlank { null },
-          onCommand = { command -> voiceScope.launch { voiceCall.answerClarification(command) } }, modifier = Modifier.fillMaxWidth())
+    }
+  }
+  LaunchedEffect(voiceCall.phase) { if (voiceCall.phase == "idle") onExpandedChange(true) }
+
+  if (voicePermissionDenied && voiceCall.phase == "idle") {
+    AlertDialog(
+      onDismissRequest = onDismissPermissionDenied,
+      modifier = Modifier.testTag("voice-permission-denied"),
+      title = { Text(stringResource(R.string.voice_call_title)) },
+      text = {
+        Text(
+          stringResource(R.string.voice_permission_denied),
+          color = MaterialTheme.colorScheme.error,
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = onDismissPermissionDenied) {
+          Text(stringResource(R.string.voice_permission_dismiss))
+        }
+      },
+    )
+  }
+
+  if (voiceCall.phase != "idle" && voiceExpanded) {
+    Dialog(
+      onDismissRequest = { onExpandedChange(false) },
+      properties = DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
+    ) {
+      val scheme = MaterialTheme.colorScheme
+      val orbView = LocalView.current
+      val transcriptScroll = rememberScrollState()
+      LaunchedEffect(
+        voiceCall.userText,
+        voiceCall.assistantText,
+        voiceCall.clarification?.id,
+        voiceCall.pendingApprovals.size,
+        voiceCall.artifacts.size,
+        voiceCall.error,
+        voiceCall.phase,
+      ) {
+        transcriptScroll.animateScrollTo(transcriptScroll.maxValue)
       }
-      voiceCall.approval?.let { approval ->
-        Text(stringResource(R.string.voice_approval_needed),
-          style = MaterialTheme.typography.titleSmall)
-        Text(approval.actionId)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button(onClick = { voiceScope.launch { voiceCall.answerApproval(true) } },
-            enabled = !voiceCall.approvalBusy,
-            modifier = Modifier.testTag("voice-approval-allow")) {
-            Text(stringResource(R.string.voice_approval_allow))
+      Surface(
+        modifier = Modifier.fillMaxSize().testTag("voice-call-dialog"),
+        color = scheme.background,
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          // Top bar: Minimize, elapsed call timer, audio route pill
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            TextButton(
+              onClick = { onExpandedChange(false) },
+              modifier = Modifier.heightIn(min = 44.dp).testTag("voice-minimize"),
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+              Icon(
+                painter = painterResource(R.drawable.action_chevron_down),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                stringResource(R.string.voice_minimize),
+                modifier = Modifier.padding(start = 4.dp),
+              )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text(
+                stringResource(R.string.voice_call_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (voiceCall.phase == "connected" || voiceCall.connectedDurationMs > 0L) {
+                Text(
+                  formatVoiceCallDuration(voiceCall.connectedDurationMs),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = scheme.onSurfaceVariant,
+                  modifier = Modifier.testTag("voice-call-timer"),
+                )
+              }
+            }
+            Surface(
+              shape = CircleShape,
+              color = scheme.surfaceContainerHigh,
+              modifier = Modifier.testTag("voice-audio-route"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  painter = painterResource(
+                    if (voiceCall.audioRoute == "speaker") R.drawable.action_speaker_fill
+                    else R.drawable.action_speaker,
+                  ),
+                  contentDescription = null,
+                  tint = scheme.onSurfaceVariant,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  voiceAudioRouteLabel(voiceCall.audioRoute),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = scheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
           }
-          OutlinedButton(onClick = { voiceScope.launch { voiceCall.answerApproval(false) } },
-            enabled = !voiceCall.approvalBusy,
-            modifier = Modifier.testTag("voice-approval-deny")) {
-            Text(stringResource(R.string.voice_approval_deny))
+
+          // Orb + status + tool activity badge
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            VoiceCallOrb(
+              speaking = voiceCall.speaking && !voiceCall.held,
+              active = voiceCall.phase == "connected" && !voiceCall.requestedMute && !voiceCall.held,
+              muted = voiceCall.requestedMute,
+              hasError = voiceCall.error.isNotBlank(),
+            )
+            Text(
+              voiceCallStatusLabel(voiceCall),
+              style = MaterialTheme.typography.titleMedium,
+              textAlign = TextAlign.Center,
+            )
+            if (voiceCall.activity.isNotBlank()) {
+              Surface(
+                shape = CircleShape,
+                color = scheme.secondaryContainer,
+                modifier = Modifier.testTag("voice-activity-badge"),
+              ) {
+                Text(
+                  voiceCall.activity,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = scheme.onSecondaryContainer,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+              }
+            }
+            if (voiceCall.phase == "paused") {
+              Text(
+                stringResource(R.string.voice_paused_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+            }
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              voiceCall.mediaQuality?.let { quality ->
+                VoiceMediaQualityBadge(quality)
+              }
+              val badgeCount = voiceCall.workspace.badgeCount
+              Surface(
+                onClick = {
+                  XopcHaptics.selection(orbView)
+                  voiceCall.setDrawerExpanded(true)
+                },
+                shape = CircleShape,
+                color = if (badgeCount > 0) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                modifier = Modifier.testTag("voice-workspace-toggle"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    painter = painterResource(R.drawable.action_task_list),
+                    contentDescription = null,
+                    tint = if (badgeCount > 0) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                  )
+                  Text(
+                    text = if (badgeCount > 0) {
+                      stringResource(R.string.voice_workspace_button_count, badgeCount)
+                    } else {
+                      stringResource(R.string.voice_workspace_button)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (badgeCount > 0) scheme.onSecondaryContainer else scheme.onSurface,
+                  )
+                }
+              }
+            }
+          }
+
+          // Scrollable captions, clarification, approval, and errors
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth()
+              .verticalScroll(transcriptScroll)
+              .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            if (voiceCall.userText.isNotBlank()) {
+              Surface(
+                shape = themedCorners(XopcDesignTokens.RadiusMd),
+                color = scheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  voiceCall.userText,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = scheme.onSurfaceVariant,
+                  modifier = Modifier.padding(14.dp).testTag("voice-user-transcript"),
+                )
+              }
+            }
+            if (voiceCall.assistantText.isNotBlank()) {
+              Surface(
+                shape = themedCorners(XopcDesignTokens.RadiusMd),
+                color = scheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Box(Modifier.padding(14.dp)) {
+                  MarkdownContent(
+                    voiceCall.assistantText,
+                    modifier = Modifier.testTag("voice-assistant-transcript"),
+                  )
+                }
+              }
+            }
+            voiceCall.clarification?.let { pending ->
+              ClarificationCard(
+                pending,
+                voiceCall.clarificationBusy,
+                voiceCall.error.ifBlank { null },
+                onCommand = { command -> voiceScope.launch { voiceCall.answerClarification(command) } },
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+            for (pendingApproval in voiceCall.pendingApprovals) {
+              VoiceApprovalCard(
+                approval = pendingApproval,
+                busy = pendingApproval.requestId in voiceCall.resolvingApprovalIds,
+                onApprove = {
+                  XopcHaptics.selection(orbView)
+                  voiceCall.submitApprovalDecision(pendingApproval.requestId, allow = true, source = "tap")
+                },
+                onDeny = {
+                  XopcHaptics.selection(orbView)
+                  voiceCall.submitApprovalDecision(pendingApproval.requestId, allow = false, source = "tap")
+                },
+              )
+            }
+            voiceCall.artifacts.lastOrNull()?.let { latestArtifact ->
+              VoiceArtifactCard(
+                artifact = latestArtifact,
+                onClick = { voiceCall.setDrawerExpanded(true) },
+              )
+            }
+            if (voiceCall.error.isNotBlank()) {
+              Surface(
+                shape = themedCorners(XopcDesignTokens.RadiusMd),
+                color = scheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  stringResource(voiceCallErrorStringRes(voiceCall.error, voiceCall.phase)),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = scheme.onErrorContainer,
+                  modifier = Modifier.padding(14.dp).testTag("voice-call-error"),
+                )
+              }
+            }
+            if (voiceCall.phase == "paused" && activeVoiceConversationId != null) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Button(
+                  onClick = {
+                    voiceScope.launch { voiceCall.start(requireNotNull(activeVoiceConversationId)) }
+                  },
+                  modifier = Modifier.testTag("voice-retry"),
+                ) {
+                  Text(stringResource(R.string.voice_retry))
+                }
+              }
+            }
+            if (voicePermissionDenied) {
+              Text(
+                stringResource(R.string.voice_permission_denied),
+                color = scheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          }
+
+          // Bottom circular action controls
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+          ) {
+            VoiceCallToggle(
+              label = if (voiceCall.requestedMute) R.string.voice_unmute else R.string.voice_mute,
+              icon = R.drawable.action_microphone,
+              active = voiceCall.requestedMute,
+              enabled = voiceCall.phase == "connected",
+              tag = "voice-mute",
+            ) {
+              XopcHaptics.selection(orbView)
+              voiceCall.changeMuted(!voiceCall.requestedMute)
+            }
+            VoiceCallToggle(
+              label = R.string.voice_speaker,
+              icon = if (voiceCall.speaker) R.drawable.action_speaker_fill else R.drawable.action_speaker,
+              active = voiceCall.speaker,
+              enabled = voiceCall.phase == "connected",
+              tag = "voice-speaker",
+            ) {
+              XopcHaptics.selection(orbView)
+              voiceCall.changeSpeaker(!voiceCall.speaker)
+            }
+            VoiceCallToggle(
+              label = R.string.voice_send_image,
+              icon = R.drawable.action_photo,
+              active = voiceCall.attachmentSending,
+              enabled = voiceCall.phase == "connected" && !voiceCall.attachmentSending,
+              tag = "voice-send-image",
+            ) {
+              XopcHaptics.selection(orbView)
+              voiceCall.updatePickingVisualMedia(true)
+              voiceImagePicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            }
+            val stopEnabled = voiceCall.phase == "connected" &&
+              (if (voiceCall.taskId.isNotBlank()) !voiceCall.taskCancelling else voiceCall.hasReply)
+            VoiceCallToggle(
+              label = if (voiceCall.taskId.isNotBlank()) R.string.voice_cancel_task else R.string.voice_stop_reply,
+              icon = R.drawable.action_stop,
+              active = false,
+              enabled = stopEnabled,
+              tag = "voice-stop-reply",
+            ) {
+              XopcHaptics.heavy(orbView)
+              voiceCall.stopReply()
+            }
+            TextButton(
+              onClick = {
+                XopcHaptics.heavy(orbView)
+                voiceScope.launch { voiceCall.stop() }
+              },
+              contentPadding = PaddingValues(4.dp),
+              modifier = Modifier.testTag("voice-end"),
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Box(
+                  modifier = Modifier.size(44.dp).background(scheme.error, CircleShape),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    painter = painterResource(R.drawable.action_close),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = scheme.onError,
+                  )
+                }
+                Text(
+                  stringResource(R.string.voice_end),
+                  color = scheme.error,
+                  fontWeight = FontWeight.Medium,
+                )
+              }
+            }
           }
         }
       }
-      if (voiceCall.error.isNotBlank()) Text(stringResource(when (voiceCall.error) {
-        "NETWORK", "route_lost", "OMNI_CONNECTION_CLOSED", "OMNI_CONNECTION_FAILED" ->
-          R.string.voice_error_network
-        "CAPTURE_FAILED", "CAPTURE_INTERRUPTED" -> R.string.voice_error_microphone
-        "PLAYBACK_FAILED", "PLAYBACK_STALLED", "AUDIO_QUEUE_FULL" -> R.string.voice_error_playback
-        "NO_RESPONSE_AUDIO" -> R.string.voice_reply_text_only
-        "RESPONSE_FAILED" -> R.string.voice_reply_interrupted
-        "INPUT_BACKPRESSURE", "EMPTY_UTTERANCE" -> R.string.voice_repeat_input
-        "INPUT_DROPPED" -> if (voiceCall.phase == "connected") R.string.voice_repeat_input else R.string.voice_error_input_dropped
-        "ROUTE_CHANGE_FAILED" -> R.string.voice_error_route
-        "TIME_LIMIT" -> R.string.voice_error_time_limit
-        "background" -> R.string.voice_error_background
-        else -> R.string.voice_error_generic
-      }),
-        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("voice-call-error"))
-      if (voiceCall.phase == "paused" && activeVoiceConversationId != null)
-        Button(onClick = { voiceScope.launch {
-          voiceCall.start(requireNotNull(activeVoiceConversationId), voiceCall.mode)
-        } }, modifier = Modifier.testTag("voice-retry")) {
-          Text(stringResource(R.string.voice_retry))
-        }
-      if (voicePermissionDenied) Text(stringResource(R.string.voice_permission_denied),
-        color = MaterialTheme.colorScheme.error)
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        VoiceCallToggle(R.string.voice_mute, R.drawable.action_microphone, voiceCall.requestedMute, voiceCall.phase == "connected", "voice-mute") {
-          XopcHaptics.selection(orbView)
-          voiceCall.changeMuted(!voiceCall.requestedMute)
-        }
-        VoiceCallToggle(R.string.voice_speaker, R.drawable.action_speaker, voiceCall.speaker, voiceCall.phase == "connected", "voice-speaker") {
-          XopcHaptics.selection(orbView)
-          voiceCall.changeSpeaker(!voiceCall.speaker)
-        }
-        TextButton(onClick = { XopcHaptics.heavy(orbView); voiceCall.stopReply() },
-          enabled = voiceCall.phase == "connected" &&
-            (if (voiceCall.taskId.isNotBlank()) !voiceCall.taskCancelling else voiceCall.hasReply),
-          modifier = Modifier.testTag("voice-stop-reply")) {
-          Text(stringResource(if (voiceCall.taskId.isNotBlank()) R.string.voice_cancel_task
-            else R.string.voice_stop_reply))
-        }
+      if (voiceCall.drawerExpanded) {
+        VoiceWorkspaceDrawerSheet(
+          voiceCall = voiceCall,
+          onDismiss = { voiceCall.setDrawerExpanded(false) },
+        )
       }
-    } },
-    confirmButton = {
-      val endView = LocalView.current
-      TextButton(onClick = { XopcHaptics.heavy(endView); voiceScope.launch { voiceCall.stop() } },
-        modifier = Modifier.testTag("voice-end")) { Text(stringResource(R.string.voice_end)) }
-    })
+    }
+  }
+
   if (voiceCall.phase != "idle" && !voiceExpanded) Popup(
     alignment = Alignment.BottomCenter,
-    offset = IntOffset(voiceMiniX.roundToInt(), voiceMiniY.roundToInt() - 110),
-    properties = PopupProperties(focusable = false)) {
-    Card(onClick = { onExpandedChange(true) },
-      modifier = Modifier.fillMaxWidth(0.9f).navigationBarsPadding()
-        .pointerInput(voiceCall) { detectDragGestures { change, drag ->
-          change.consume()
-          voiceMiniX = (voiceMiniX + drag.x).coerceIn(-voiceMiniMaxX, voiceMiniMaxX)
-          voiceMiniY = (voiceMiniY + drag.y).coerceIn(-voiceMiniMaxY, 0f)
-        } }.testTag("voice-call-mini")) {
-      Row(modifier = Modifier.fillMaxWidth().padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text("◉", color = MaterialTheme.colorScheme.primary)
-        Column(modifier = Modifier.weight(1f)) {
-          Text(stringResource(if (voiceCall.mode == "natural")
-            R.string.assistant_action_voice_natural else R.string.assistant_action_voice_assistant),
-            maxLines = 1)
-          Text(stringResource(when (voiceCall.phase) {
-            "connecting" -> R.string.voice_connecting
-            "recovering" -> R.string.voice_reconnecting
-            "paused" -> R.string.voice_paused
-            else -> if (voiceCall.requestedMute) R.string.voice_muted_status
-              else if (voiceCall.speaking) R.string.voice_speaking else R.string.voice_listening
-          }), style = MaterialTheme.typography.bodySmall)
+    offset = IntOffset(voiceMiniX.roundToInt(), voiceMiniY.roundToInt() - voiceMiniBottomOffsetPx),
+    properties = PopupProperties(focusable = false),
+  ) {
+    val scheme = MaterialTheme.colorScheme
+    val miniView = LocalView.current
+    Surface(
+      onClick = { onExpandedChange(true) },
+      shape = CircleShape,
+      color = scheme.surfaceContainerHigh,
+      modifier = Modifier
+        .widthIn(min = 240.dp, max = 360.dp)
+        .padding(horizontal = 16.dp)
+        .navigationBarsPadding()
+        .pointerInput(voiceCall) {
+          detectDragGestures { change, drag ->
+            change.consume()
+            voiceMiniX = (voiceMiniX + drag.x).coerceIn(-voiceMiniMaxX, voiceMiniMaxX)
+            voiceMiniY = (voiceMiniY + drag.y).coerceIn(-voiceMiniMaxY, 0f)
+          }
         }
-        TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
-          modifier = Modifier.testTag("voice-mini-end")) { Text(stringResource(R.string.voice_end)) }
+        .testTag("voice-call-mini"),
+    ) {
+      Row(
+        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(10.dp)
+            .background(
+              when {
+                voiceCall.error.isNotBlank() -> scheme.error
+                voiceCall.phase == "connected" && !voiceCall.requestedMute && !voiceCall.held -> scheme.primary
+                else -> scheme.onSurfaceVariant
+              },
+              CircleShape,
+            ),
+        )
+        Column(modifier = Modifier.weight(1f).padding(start = 6.dp, end = 2.dp)) {
+          val timerSuffix = if (voiceCall.phase == "connected" || voiceCall.connectedDurationMs > 0L) {
+            " · ${formatVoiceCallDuration(voiceCall.connectedDurationMs)}"
+          } else ""
+          Text(
+            stringResource(R.string.voice_call_title) + timerSuffix,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            voiceCallStatusLabel(voiceCall),
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        IconButton(
+          onClick = {
+            XopcHaptics.selection(miniView)
+            voiceCall.changeMuted(!voiceCall.requestedMute)
+          },
+          enabled = voiceCall.phase == "connected",
+          modifier = Modifier
+            .size(44.dp)
+            .testTag("voice-mini-mute"),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(36.dp)
+              .background(
+                if (voiceCall.requestedMute) scheme.primary else scheme.surfaceContainerHighest,
+                CircleShape,
+              ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.action_microphone),
+              contentDescription = stringResource(if (voiceCall.requestedMute) R.string.voice_unmute else R.string.voice_mute),
+              tint = if (voiceCall.requestedMute) scheme.onPrimary else scheme.onSurface,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        IconButton(
+          onClick = {
+            XopcHaptics.heavy(miniView)
+            voiceScope.launch { voiceCall.stop() }
+          },
+          modifier = Modifier
+            .size(44.dp)
+            .testTag("voice-mini-end"),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(36.dp)
+              .background(scheme.error, CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.action_close),
+              contentDescription = stringResource(R.string.voice_end),
+              tint = scheme.onError,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
       }
     }
   }
@@ -857,6 +1307,381 @@ private fun VoiceCallOrb(
           contentDescription = null,
           tint = tint,
           modifier = Modifier.size(30.dp).alpha(if (muted) 0.55f else 1f),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun VoiceMediaQualityBadge(quality: VoiceMediaQuality) {
+  val scheme = MaterialTheme.colorScheme
+  val statusColors = LocalStatusColors.current
+  val attentionColors = LocalAttentionColors.current
+  val (containerColor, contentColor, labelRes) = when (quality.level) {
+    "good" -> Triple(statusColors.successSoft, statusColors.success, R.string.voice_quality_good)
+    "fair" -> Triple(attentionColors.fill, attentionColors.foreground, R.string.voice_quality_fair)
+    else -> Triple(scheme.errorContainer, scheme.onErrorContainer, R.string.voice_quality_poor)
+  }
+  val rttLabel = if (quality.rttMs > 0.0) " · ${quality.rttMs.roundToInt()}ms" else ""
+  Surface(
+    shape = CircleShape,
+    color = containerColor,
+    modifier = Modifier.testTag("voice-media-quality"),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      Box(Modifier.size(7.dp).background(contentColor, CircleShape))
+      Text(
+        text = stringResource(labelRes) + rttLabel,
+        style = MaterialTheme.typography.labelSmall,
+        color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun VoiceApprovalCard(
+  approval: VoiceApprovalRequest,
+  busy: Boolean,
+  onApprove: () -> Unit,
+  onDeny: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val statusColors = LocalStatusColors.current
+  val attentionColors = LocalAttentionColors.current
+  val (badgeBg, badgeFg, riskRes) = when (approval.riskLevel) {
+    "low" -> Triple(statusColors.successSoft, statusColors.success, R.string.voice_risk_low)
+    "high" -> Triple(scheme.errorContainer, scheme.onErrorContainer, R.string.voice_risk_high)
+    else -> Triple(attentionColors.fill, attentionColors.foreground, R.string.voice_risk_medium)
+  }
+  Surface(
+    shape = themedCorners(XopcDesignTokens.RadiusMd),
+    color = scheme.surfaceContainerHigh,
+    modifier = Modifier.fillMaxWidth().testTag("voice-approval-card-${approval.requestId}"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = approval.title.ifBlank { stringResource(R.string.voice_approval_needed) },
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurface,
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+          shape = CircleShape,
+          color = badgeBg,
+          modifier = Modifier.testTag("voice-approval-risk-${approval.riskLevel}"),
+        ) {
+          Text(
+            text = stringResource(riskRes),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = badgeFg,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+      }
+      if (approval.summary.isNotBlank()) {
+        Text(
+          text = approval.summary,
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurface,
+        )
+      }
+      if (approval.target.isNotBlank()) {
+        Text(
+          text = stringResource(R.string.voice_approval_target, approval.target),
+          style = MaterialTheme.typography.labelSmall,
+          color = scheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (approval.impact.isNotBlank()) {
+        Text(
+          text = stringResource(R.string.voice_approval_impact, approval.impact),
+          style = MaterialTheme.typography.labelSmall,
+          color = scheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Text(
+        text = stringResource(
+          if (approval.requiresExplicitTap) R.string.voice_approval_tap_required
+          else R.string.voice_approval_voice_allowed,
+        ),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (approval.requiresExplicitTap) scheme.error else scheme.onSurfaceVariant,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+          onClick = onApprove,
+          enabled = !busy,
+          modifier = Modifier.testTag("voice-approval-allow"),
+        ) {
+          Text(stringResource(R.string.voice_approval_allow))
+        }
+        OutlinedButton(
+          onClick = onDeny,
+          enabled = !busy,
+          modifier = Modifier.testTag("voice-approval-deny"),
+        ) {
+          Text(stringResource(R.string.voice_approval_deny))
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VoiceArtifactCard(
+  artifact: VoiceAgentArtifact,
+  onClick: (() -> Unit)? = null,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val kindRes = when (artifact.kind) {
+    "table" -> R.string.voice_artifact_kind_table
+    "code" -> R.string.voice_artifact_kind_code
+    "file" -> R.string.voice_artifact_kind_file
+    "link" -> R.string.voice_artifact_kind_link
+    "summary" -> R.string.voice_artifact_kind_summary
+    else -> R.string.voice_artifact_kind_card
+  }
+  val contentSlot: @Composable () -> Unit = {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = artifact.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Medium,
+          color = scheme.onSurface,
+          modifier = Modifier.weight(1f).padding(end = 8.dp),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+          shape = CircleShape,
+          color = scheme.secondaryContainer,
+        ) {
+          Text(
+            text = stringResource(kindRes),
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+      }
+      if (artifact.content.isNotBlank()) {
+        if (artifact.kind == "code") {
+          Surface(
+            shape = themedCorners(XopcDesignTokens.RadiusSm),
+            color = scheme.surfaceContainerLowest,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = artifact.content.take(1_500),
+              style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+              color = scheme.onSurface,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        } else {
+          MarkdownContent(artifact.content.take(2_000))
+        }
+      }
+      if (artifact.openUri.isNotBlank()) {
+        Text(
+          text = artifact.openUri,
+          style = MaterialTheme.typography.labelSmall,
+          color = scheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+  if (onClick != null) {
+    Surface(
+      onClick = onClick,
+      shape = themedCorners(XopcDesignTokens.RadiusMd),
+      color = scheme.surfaceContainer,
+      modifier = Modifier.fillMaxWidth().testTag("voice-artifact-card-${artifact.artifactId}"),
+      content = contentSlot,
+    )
+  } else {
+    Surface(
+      shape = themedCorners(XopcDesignTokens.RadiusMd),
+      color = scheme.surfaceContainer,
+      modifier = Modifier.fillMaxWidth().testTag("voice-artifact-card-${artifact.artifactId}"),
+      content = contentSlot,
+    )
+  }
+}
+
+@Composable
+private fun VoiceWorkspaceDrawerSheet(
+  voiceCall: RealtimeVoiceController,
+  onDismiss: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val view = LocalView.current
+  XopcBottomSheet(
+    drawerHeightFraction = 0.78f,
+    onDismissRequest = onDismiss,
+  ) {
+    XopcSheetHeader(
+      title = stringResource(R.string.voice_workspace_title),
+      onClose = onDismiss,
+      closeTag = "voice-workspace-close",
+    )
+    Column(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = XopcDesignTokens.SheetPaddingX, vertical = 10.dp)
+        .testTag("voice-workspace-drawer"),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      if (voiceCall.pendingApprovals.isNotEmpty()) {
+        Text(
+          text = stringResource(R.string.voice_workspace_approvals),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurfaceVariant,
+        )
+        for (pending in voiceCall.pendingApprovals) {
+          VoiceApprovalCard(
+            approval = pending,
+            busy = pending.requestId in voiceCall.resolvingApprovalIds,
+            onApprove = {
+              XopcHaptics.selection(view)
+              voiceCall.submitApprovalDecision(pending.requestId, allow = true, source = "tap")
+            },
+            onDeny = {
+              XopcHaptics.selection(view)
+              voiceCall.submitApprovalDecision(pending.requestId, allow = false, source = "tap")
+            },
+          )
+        }
+      }
+
+      if (voiceCall.artifacts.isNotEmpty()) {
+        Text(
+          text = stringResource(R.string.voice_workspace_artifacts),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurfaceVariant,
+        )
+        for (artifact in voiceCall.artifacts.asReversed()) {
+          VoiceArtifactCard(artifact = artifact)
+        }
+      }
+
+      if (voiceCall.sentAttachments.isNotEmpty()) {
+        Text(
+          text = stringResource(R.string.voice_workspace_attachments),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurfaceVariant,
+        )
+        for (attachment in voiceCall.sentAttachments.asReversed()) {
+          Surface(
+            shape = themedCorners(XopcDesignTokens.RadiusSm),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth().testTag("voice-sent-attachment-${attachment.attachmentId}"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                painter = painterResource(R.drawable.action_photo),
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = attachment.caption.ifBlank { stringResource(R.string.voice_image_sent) },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+
+      if (voiceCall.transcriptEntries.isNotEmpty() || voiceCall.userText.isNotBlank() || voiceCall.assistantText.isNotBlank()) {
+        Text(
+          text = stringResource(R.string.voice_workspace_transcript),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = scheme.onSurfaceVariant,
+        )
+        for (entry in voiceCall.transcriptEntries) {
+          val isUser = entry.role == "user"
+          Surface(
+            shape = themedCorners(XopcDesignTokens.RadiusMd),
+            color = if (isUser) scheme.surfaceContainerLow else scheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = stringResource(if (isUser) R.string.voice_transcript_you else R.string.voice_transcript_assistant),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isUser) scheme.primary else scheme.onSurfaceVariant,
+              )
+              if (isUser) {
+                Text(
+                  text = entry.text,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = scheme.onSurface,
+                )
+              } else {
+                MarkdownContent(entry.text)
+              }
+            }
+          }
+        }
+      } else if (!voiceCall.workspace.hasContent) {
+        Text(
+          text = stringResource(R.string.voice_workspace_empty),
+          style = MaterialTheme.typography.bodyMedium,
+          color = scheme.onSurfaceVariant,
+          modifier = Modifier.padding(vertical = 24.dp),
         )
       }
     }

@@ -43,7 +43,8 @@ export function VoiceSetup({ section, v, form, pending, onChange }: {
   const updateRealtime = (patch: Partial<typeof realtime>) => onChange({
     ...form, voice: { ...form.voice, realtime: { ...realtime, ...patch } },
   });
-  const statusLabel = (configured: boolean, passed: boolean) => !realtime.enabled ? s.disabled : pending ? s.pending : configured ? passed && verified.signature === signature ? s.verified : s.unverified : s.needsSetup;
+  const statusLabel = (configured: boolean, passed: boolean, disabled = !realtime.enabled) =>
+    pending ? s.pending : configured ? passed && verified.signature === signature ? s.verified : s.unverified : disabled ? s.disabled : s.needsSetup;
 
   return (
     <section className="space-y-5 rounded-xl bg-surface-hover/20 p-4 sm:p-5" aria-label={s.service}>
@@ -55,7 +56,7 @@ export function VoiceSetup({ section, v, form, pending, onChange }: {
           if (realtime.omni) updateRealtime({ omni: { ...realtime.omni, voice: e.target.value } });
         }}>
           {currentVoice && !voiceOptions.some((voice) => voice.id === currentVoice) ? <SelectOption value={currentVoice}>{currentVoice}</SelectOption> : null}
-          {voiceOptions.map((voice) => <SelectOption key={voice.id} value={voice.id}>{modelDisplayName(voice, language)}{'gender' in voice && voice.gender ? ` · ${voice.gender === 'female' ? '女声' : '男声'}` : ''}{'style' in voice && voice.style ? ` · ${voice.style}` : ''}</SelectOption>)}
+          {voiceOptions.map((voice) => <SelectOption key={voice.id} value={voice.id}>{modelDisplayName(voice, language)}{'gender' in voice && voice.gender ? ` · ${voice.gender === 'female' ? (language === 'zh' ? '女声' : 'Female') : (language === 'zh' ? '男声' : 'Male')}` : ''}{'style' in voice && voice.style ? ` · ${voice.style}` : ''}</SelectOption>)}
         </Select>
         {(() => {
           const selected = voiceOptions.find((voice) => voice.id === currentVoice);

@@ -5,13 +5,15 @@ import WebSocket from 'ws';
 import { createLogger } from '../../utils/logger.js';
 import { AudioPlaybackWindow } from './audio-playback-window.js';
 import { PlaybackEchoCandidates } from './playback-echo.js';
-import { hasContinuationHint, TurnCoordinator } from './turnPolicy.js';
+import { TurnCoordinator } from './turnPolicy.js';
+import { createSemanticTurnPolicy, type SemanticTurnEvaluator } from './semanticTurnDetector.js';
 import { PcmFrameBuffer } from './pcmFrameBuffer.js';
 import type { VoiceEngine, VoiceEventSink } from './engine.js';
 import type { OmniRoute } from './omniRoute.js';
 import { NaturalAgentTools, naturalAgentTools, type NaturalToolCall } from './naturalAgentTools.js';
 import type { VoiceAgentBroker } from './agentBroker.js';
-import type { VoiceServerEvent } from '@xopcai/realtime-protocol/voice';
+import type { VoiceBargeInMode } from '@xopcai/realtime-protocol/voice';
+import { voiceTelemetry } from './telemetry.js';
 import { formatVoiceReferenceText } from './voice-reference-text.js';
 
 const log = createLogger('Voice:Omni');
@@ -26,9 +28,9 @@ const CANCELLATION_ERROR_GRACE_MS = 5_000;
 const PLAYBACK_ECHO_TAIL_MS = 3_000;
 const HIGGS_ENDPOINT_MS = 180;
 const HIGGS_TRANSCRIPT_TIMEOUT_MS = 1_500;
-const HIGGS_GREETING_GRACE_MS = 1_100;
-const HIGGS_CONTINUATION_GRACE_MS = 1_800;
 const HIGGS_RECENT_EVENT_LIMIT = 4_096;
+const ECHO_DOWNGRADE_WINDOW_MS = 30_000;
+const ECHO_DOWNGRADE_THRESHOLD = 2;
 const STALE_PENDING_INPUT_MS = 5_000;
 const STALE_ACTIVE_SPEECH_MS = 30_000;
 const STALE_HIGGS_UNCOMMITTED_MS = 3_000;
@@ -104,6 +106,8 @@ export function createOmniVoiceEngine(options: {
   restoreHistory?: () => string;
   silenceDurationMs: number;
   bargeIn: boolean;
+  bargeInMode?: VoiceBargeInMode;
+  semanticTurnEvaluator?: SemanticTurnEvaluator;
   send: VoiceEventSink;
   sendAudio: (responseId: string, bytes: Uint8Array) => void;
   onUserInput?: () => void;
@@ -113,6 +117,17 @@ export function createOmniVoiceEngine(options: {
   onClose: (reason: string, notify: boolean) => Promise<void>;
 }): VoiceEngine {
   const higgs = options.route.route.provider === 'boson';
+  let currentSend: VoiceEventSink = options.send;
+  let currentSendAudio = options.sendAudio;
+  let effectiveBargeInMode: VoiceBargeInMode = options.bargeInMode ?? (higgs ? 'acoustic_instant' : 'transcript_guarded');
+  const recentEchoSuspects: number[] = [];
+  const recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  const pushRecentTurn = (role: 'user' | 'assistant', text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    recentTurns.push({ role, text: trimmed.slice(0, 500) });
+    if (recentTurns.length > 6) recentTurns.shift();
+  };
   let socket: WebSocket | undefined;
   let closed = false;
   let ready = false;
@@ -122,12 +137,13 @@ export function createOmniVoiceEngine(options: {
   let clearingInput = false;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
   const discardedInputs = new Set<string>();
-  const pendingInputs = new Map<string, { startedAt: number; stoppedAt?: number }>();
+  const pendingInputs = new Map<string, { startedAt: number; stoppedAt?: number; interruptedPlayback?: boolean }>();
   let failed = false;
   let lastInstructions = '';
   let platformRequestId: string | undefined;
   let lastInputAt = 0;
   let active: ResponseState | undefined;
+  const drainingResponses = new Map<string, ResponseState>();
   const echoCandidates = new PlaybackEchoCandidates();
   let recentPlayback: { text: string; expiresAt: number } | undefined;
   let waitingForCancellation: string | undefined;
@@ -156,12 +172,36 @@ export function createOmniVoiceEngine(options: {
   const seenHiggsEvents = new Set<string>();
   let lastSpeechStoppedAt: number | undefined;
   let currentTurnId: string | undefined;
-  let pendingClarification: Extract<VoiceServerEvent, { type: 'response.clarification' }>['payload'] | undefined;
+  const semanticPolicy = createSemanticTurnPolicy({
+    evaluator: options.semanticTurnEvaluator,
+    getRecentTurns: () => recentTurns,
+  });
+  const isAssistantPlaying = () => Boolean(active?.audio || drainingResponses.size > 0);
+  const recordEchoSuspect = (now = Date.now()) => {
+    voiceTelemetry.recordTurn(true);
+    if (effectiveBargeInMode !== 'acoustic_instant') return;
+    recentEchoSuspects.push(now);
+    while (recentEchoSuspects.length > 0 && now - recentEchoSuspects[0]! > ECHO_DOWNGRADE_WINDOW_MS) {
+      recentEchoSuspects.shift();
+    }
+    if (recentEchoSuspects.length >= ECHO_DOWNGRADE_THRESHOLD) {
+      effectiveBargeInMode = 'transcript_guarded';
+      voiceTelemetry.recordBargeInAutoDowngrade();
+      log.warn({ sessionId: options.callId, suspectsInWindow: recentEchoSuspects.length },
+        'Auto-downgraded barge-in from acoustic_instant to transcript_guarded after repeated echo triggers');
+    }
+  };
   const agentTools = options.agent && options.route.tools ? new NaturalAgentTools({
-    ...options.agent, callId: options.callId, send: options.send,
+    ...options.agent, callId: options.callId,
+    send: ((type, payload) => (currentSend as (t: string, p: unknown) => void)(type, payload)) as VoiceEventSink,
     hasSpokenResponse: id => spokenResponses.has(id),
-    // Native clients bind questions to the current spoken response, not an old tool-only response.
-    clarification: payload => { pendingClarification = payload; },
+    // Push clarifications & rich approvals immediately instead of stalling until the model speaks.
+    clarification: payload => currentSend('response.clarification', {
+      ...payload,
+      responseId: active?.published ? active.id : payload.responseId,
+    }),
+    approvalRequested: payload => currentSend('approval.requested', payload),
+    artifact: payload => currentSend('agent.artifact', payload),
     output: (callId, output, respond) => enqueueActionItem({ type: 'function_call_output', call_id: callId, output: JSON.stringify(output) }, respond),
     result: (taskId, result) => enqueueActionItem({ type: 'message', role: 'user', content: [{ type: 'input_text',
       text: formatAgentTaskResultMessage(taskId, result as Record<string, unknown>) }] }),
@@ -246,8 +286,9 @@ export function createOmniVoiceEngine(options: {
     return { id: item.call_id, name: item.name, arguments: item.arguments, responseId };
   }
   function writeInputTranscript(id: string, text: string) {
+    pushRecentTurn('user', text);
     save({ itemId: id, role: 'user', text, interrupted: false });
-    options.send('input.transcript.final', { utteranceId: id, revision: 1, text });
+    currentSend('input.transcript.final', { utteranceId: id, revision: 1, text });
   }
   function settleHiggsEndpoint() {
     const endpoint = higgsEndpoint;
@@ -259,28 +300,63 @@ export function createOmniVoiceEngine(options: {
       higgsEndpointTimer = setTimeout(() => {
         if (closed || failed || higgsEndpoint !== endpoint) return;
         discardInput();
-        options.send('session.error', { code: 'INPUT_DROPPED', message: 'Could not confirm this voice turn. Please repeat it.', recoverable: true });
+        currentSend('session.error', { code: 'INPUT_DROPPED', message: 'Could not confirm this voice turn. Please repeat it.', recoverable: true });
       }, Math.max(0, endpoint.committedAt + HIGGS_TRANSCRIPT_TIMEOUT_MS - Date.now()));
       return;
     }
-    let graceMs = 0;
-    if (hasContinuationHint(endpoint.text) || /(?:我想问(?:一下)?|等一下|等等|等一等)[\s。！？、，；：,.!?;:]*$/u.test(endpoint.text)) {
-      graceMs = HIGGS_CONTINUATION_GRACE_MS;
-    } else if (/^(?:你好|您好|嗨|哈喽|喂|hello|hi|hey)[\s。！？、，；：,.!?;:]*$/iu.test(endpoint.text)) {
-      graceMs = HIGGS_GREETING_GRACE_MS;
-    }
-    const release = () => {
+    const pending = pendingInputs.get(endpoint.id);
+    const speechDurationMs = pending ? Math.max(0, endpoint.stoppedAt - pending.startedAt) : undefined;
+    const silenceDurationMs = Math.max(0, Date.now() - endpoint.stoppedAt);
+    const applyDecision = (decision: import('./turnPolicy.js').TurnDecision) => {
       if (closed || failed || higgsEndpoint !== endpoint) return;
-      resetHiggsEndpoint();
-      if (endpoint.text !== undefined) writeInputTranscript(endpoint.id, endpoint.text);
-      turnSettled = true;
-      currentTurnId = endpoint.id;
-      options.send('turn.committed', { turnId: endpoint.id });
-      if (active) publish(active);
+      if (decision.disposition === 'backchannel') {
+        currentSend('turn.decision', {
+          turnId: endpoint.id,
+          disposition: decision.disposition,
+          confidence: decision.confidence,
+          source: decision.source,
+          committed: false,
+          ...(decision.latencyMs !== undefined ? { latencyMs: decision.latencyMs } : {}),
+        });
+        resetHiggsEndpoint();
+        higgsReplyExpected = false;
+        if (active && !active.published) cancel('barge_in');
+        return;
+      }
+      const graceMs = decision.disposition === 'complete' ? 0 : decision.holdMs;
+      const release = () => {
+        if (closed || failed || higgsEndpoint !== endpoint) return;
+        resetHiggsEndpoint();
+        if (endpoint.text !== undefined) writeInputTranscript(endpoint.id, endpoint.text);
+        turnSettled = true;
+        currentTurnId = endpoint.id;
+        currentSend('turn.decision', {
+          turnId: endpoint.id,
+          disposition: decision.disposition,
+          confidence: decision.confidence,
+          source: decision.source,
+          committed: true,
+          ...(decision.latencyMs !== undefined ? { latencyMs: decision.latencyMs } : {}),
+        });
+        currentSend('turn.committed', { turnId: endpoint.id });
+        if (active) publish(active);
+      };
+      const remainingMs = endpoint.stoppedAt! + graceMs - Date.now();
+      if (remainingMs > 0) higgsEndpointTimer = setTimeout(release, remainingMs);
+      else release();
     };
-    const remainingMs = endpoint.stoppedAt + graceMs - Date.now();
-    if (remainingMs > 0) higgsEndpointTimer = setTimeout(release, remainingMs);
-    else release();
+    const decisionOrPromise = semanticPolicy.decide({
+      text: endpoint.text,
+      silenceDurationMs,
+      speechDurationMs,
+      isAssistantSpeaking: isAssistantPlaying(),
+      vadMode: 'fast_semantic',
+    });
+    if (typeof (decisionOrPromise as Promise<unknown>).then === 'function') {
+      void (decisionOrPromise as Promise<import('./turnPolicy.js').TurnDecision>).then(applyDecision);
+    } else {
+      applyDecision(decisionOrPromise as import('./turnPolicy.js').TurnDecision);
+    }
   }
   function maybeCreateResponse() {
     if (!responseCreateQueued || active || waitingForCancellation || closed || failed || muted || inputBlocked) return;
@@ -292,25 +368,28 @@ export function createOmniVoiceEngine(options: {
   }
   const turn = new TurnCoordinator((_text, decision, turnId) => {
     if (closed || failed || muted || inputBlocked) return;
-    options.send('turn.decision', { turnId, disposition: decision.disposition, confidence: decision.confidence, source: decision.source, committed: true });
-    options.send('turn.committed', { turnId });
+    currentSend('turn.decision', {
+      turnId,
+      disposition: decision.disposition,
+      confidence: decision.confidence,
+      source: decision.source,
+      committed: true,
+      ...(decision.latencyMs !== undefined ? { latencyMs: decision.latencyMs } : {}),
+    });
+    currentSend('turn.committed', { turnId });
     turnSettled = true;
     currentTurnId = turnId;
     const preparedReply = Boolean(active && !active.published);
     if (active && !active.published) publish(active);
     responseCreateQueued = !preparedReply;
     maybeCreateResponse();
-  });
+  }, semanticPolicy, isAssistantPlaying);
   function publish(response: ResponseState) {
     if (response.published || active !== response) return;
     response.published = true;
     response.turnId ??= currentTurnId;
-    options.send('response.created', { responseId: response.id });
-    if (pendingClarification) {
-      options.send('response.clarification', { ...pendingClarification, responseId: response.id });
-      pendingClarification = undefined;
-    }
-    if (response.text) options.send('response.text.delta', { responseId: response.id, delta: response.text });
+    currentSend('response.created', { responseId: response.id });
+    if (response.text) currentSend('response.text.delta', { responseId: response.id, delta: response.text });
     response.release();
   }
   const send = (type: string, fields: Record<string, unknown> = {}) => {
@@ -319,8 +398,17 @@ export function createOmniVoiceEngine(options: {
   };
   function pumpInput() {
     if (closed || failed || uploadingBytes || muted || clearingInput) return;
-    const bytes = inputQueue.shift();
-    if (!bytes) return;
+    const first = inputQueue.shift();
+    if (!first) return;
+    const batch: Buffer[] = [first];
+    let batchBytes = first.length;
+    // Coalesce backlogged 20 ms frames up to 100 ms (3200 B) while keeping small chunks discardable.
+    while (inputQueue.length > 0 && batchBytes + inputQueue[0]!.length <= 3_200) {
+      const next = inputQueue.shift()!;
+      batch.push(next);
+      batchBytes += next.length;
+    }
+    const bytes = batch.length === 1 ? first : Buffer.concat(batch, batchBytes);
     queuedInputBytes -= bytes.length;
     uploadingBytes = bytes.length;
     uploadTimer = setTimeout(() => fail('OMNI_UPLOAD_TIMEOUT'), UPLOAD_TIMEOUT_MS);
@@ -352,16 +440,16 @@ export function createOmniVoiceEngine(options: {
     cancellationPendingUntil = Date.now() + CANCELLATION_ERROR_GRACE_MS;
     send('response.cancel', higgs ? { response_id: responseId } : {});
   }
-  const cancel = (reason: 'barge_in' | 'client_cancelled' | 'session_closed', upstreamStopped = false) => {
-    const response = active;
-    if (!response) return false;
+  const cancelResponseState = (response: ResponseState, reason: 'barge_in' | 'client_cancelled' | 'session_closed', upstreamStopped = false) => {
     if (response.audio && response.text) recentPlayback = { text: response.text, expiresAt: Date.now() + PLAYBACK_ECHO_TAIL_MS };
-    active = undefined;
+    if (active === response) active = undefined;
+    drainingResponses.delete(response.id);
     response.abort.abort(reason);
     response.release();
     if (response.published) {
+      pushRecentTurn('assistant', response.text);
       save({ itemId: response.id, role: 'assistant', text: response.text, interrupted: true });
-      options.send('response.cancelled', { responseId: response.id, reason });
+      currentSend('response.cancelled', { responseId: response.id, reason });
     }
     if (reason !== 'session_closed' && socket?.readyState === WebSocket.OPEN) {
       if (response.generating && !upstreamStopped) {
@@ -375,36 +463,60 @@ export function createOmniVoiceEngine(options: {
     }
     return true;
   };
+  const cancel = (reason: 'barge_in' | 'client_cancelled' | 'session_closed', upstreamStopped = false) => {
+    let cancelledAny = false;
+    if (active) {
+      cancelledAny = cancelResponseState(active, reason, upstreamStopped) || cancelledAny;
+    }
+    for (const draining of [...drainingResponses.values()]) {
+      cancelledAny = cancelResponseState(draining, reason, true) || cancelledAny;
+    }
+    return cancelledAny;
+  };
   const finish = async (response: ResponseState) => {
     await response.settled;
     if (active !== response || closed) return;
-    options.send('response.text.done', { responseId: response.id });
+    currentSend('response.text.done', { responseId: response.id });
     await response.tail;
     if (active !== response || closed) return;
     const finalFrame = response.pcm.finish();
     if (finalFrame) {
       await response.playback.reserve(finalFrame.byteLength, response.abort.signal);
       if (active !== response || closed) return;
-      if (!response.audio) { response.audio = true; options.send('response.audio.started', { responseId: response.id, format: { encoding: 'pcm_s16le', channels: 1, sampleRate: 24_000 } }); }
-      options.sendAudio(response.id, finalFrame);
+      if (!response.audio) { response.audio = true; currentSend('response.audio.started', { responseId: response.id, format: { encoding: 'pcm_s16le', channels: 1, sampleRate: 24_000 } }); }
+      currentSendAudio(response.id, finalFrame);
     }
+    // Decouple client speaker drain from upstream next-turn generation so the next turn
+    // can begin streaming immediately while tail audio finishes playing out.
+    if (active === response) active = undefined;
+    drainingResponses.set(response.id, response);
+    maybeCreateResponse();
+    continueActions();
+
     await response.playback.drain(response.abort.signal);
-    if (active !== response || closed) return;
+    if (!drainingResponses.has(response.id) || closed) return;
+    drainingResponses.delete(response.id);
+    pushRecentTurn('assistant', response.text);
     save({ itemId: response.id, role: 'assistant', text: response.text, interrupted: false });
     if (response.audio && response.text) recentPlayback = { text: response.text, expiresAt: Date.now() + PLAYBACK_ECHO_TAIL_MS };
-    options.send('response.audio.done', { responseId: response.id });
-    options.send('response.done', { responseId: response.id, audio: response.audio, finishReason: response.audio ? 'completed' : 'text_only' });
-    active = undefined;
+    currentSend('response.audio.done', { responseId: response.id });
+    currentSend('response.done', { responseId: response.id, audio: response.audio, finishReason: response.audio ? 'completed' : 'text_only' });
     maybeCreateResponse();
     continueActions();
   };
   const stopReply = (response: ResponseState, code: string) => {
-    if (closed || active !== response) return;
+    if (closed || (active !== response && !drainingResponses.has(response.id))) return;
     log.warn({ sessionId: options.callId, platformRequestId, responseId: response.id, code, queuedBytes: response.queuedBytes }, 'Native voice reply stopped; call remains connected');
-    cancel('client_cancelled');
-    options.send('session.error', { code: 'RESPONSE_FAILED', message: 'Voice playback could not keep up. This reply was stopped; you can continue speaking.', recoverable: true });
+    cancelResponseState(response, 'client_cancelled');
+    currentSend('session.error', { code: 'RESPONSE_FAILED', message: 'Voice playback could not keep up. This reply was stopped; you can continue speaking.', recoverable: true });
   };
-  function fail(code: string, details: { closeCode?: number; upstreamStatus?: number; err?: unknown; phase?: string } = {}) {
+  function fail(code: string, details: {
+    closeCode?: number;
+    upstreamStatus?: number;
+    err?: unknown;
+    providerError?: { type?: string; code?: string; message?: string };
+    phase?: string;
+  } = {}) {
     if (closed || failed) return;
     failed = true;
     agentTools?.close();
@@ -421,13 +533,15 @@ export function createOmniVoiceEngine(options: {
     log.warn({ sessionId: options.callId, platformRequestId, responseId: active?.id, code,
       provider: options.route.route.provider, upstreamHost: new URL(options.route.url).hostname,
       ready, queuedInputBytes, uploadingBytes, bufferedAmount: socket?.bufferedAmount, ...details,
-      ...(details.err !== undefined && !(details.err instanceof Error) ? { errorMessage: String(details.err) } : {}) }, `Native voice conversation failed: ${code}`);
+      ...(details.err !== undefined && !(details.err instanceof Error)
+        ? { errorMessage: typeof details.err === 'string' ? details.err.slice(0, 500) : details.providerError?.message ?? String(details.err).slice(0, 500) }
+        : {}) }, `Native voice conversation failed: ${code}`);
     rejectStart?.(new Error(code));
     const reference = platformRequestId ?? options.callId;
     const message = code === 'OMNI_CONNECTION_FAILED' && ready
       ? 'The connection to the voice service was lost. Reconnect to continue.'
       : FAILURE_MESSAGES[code] ?? 'Natural conversation failed.';
-    options.send('session.error', { code, message: `${message} (${code}; reference: ${reference})`, recoverable: false });
+    currentSend('session.error', { code, message: `${message} (${code}; reference: ${reference})`, recoverable: false });
     void options.onClose('omni_error', true);
   }
   function discardInput() {
@@ -499,6 +613,7 @@ export function createOmniVoiceEngine(options: {
           fail(higgs && (status === 401 || status === 403) ? 'BOSON_AUTH_FAILED'
             : higgs && status === 429 ? 'BOSON_QUOTA_EXCEEDED' : 'OMNI_CONNECTION_REJECTED', { upstreamStatus: status });
         });
+        const instructionsPromise = options.restoreInstructions?.() ?? Promise.resolve(options.route.instructions);
         const initializeHiggs = (instructions: string) => {
           lastInstructions = instructions;
           send('session.update', { session: {
@@ -518,9 +633,8 @@ export function createOmniVoiceEngine(options: {
         } });
         };
         if (higgs) {
-          const instructions = options.restoreInstructions?.() ?? Promise.resolve(options.route.instructions);
           const connected = new Promise<void>(resolve => socket!.once('open', resolve));
-          void Promise.all([instructions, connected]).then(([text]) => {
+          void Promise.all([instructionsPromise, connected]).then(([text]) => {
             if (!closed && !failed) initializeHiggs(text);
           }).catch(() => fail('OMNI_CONTEXT_FAILED'));
         }
@@ -549,19 +663,28 @@ export function createOmniVoiceEngine(options: {
                 maybeCreateResponse();
                 return;
               }
+              const rawError = event.error && typeof event.error === 'object' ? event.error as Record<string, unknown> : undefined;
+              const providerError = rawError ? {
+                ...(typeof rawError.type === 'string' ? { type: rawError.type.slice(0, 120) } : {}),
+                ...(typeof rawError.code === 'string' ? { code: rawError.code.slice(0, 120) } : {}),
+                ...(typeof rawError.message === 'string' ? { message: rawError.message.slice(0, 500) } : {}),
+              } : undefined;
               fail(higgs && [event.error?.code, event.error?.type].includes('insufficient_quota')
-                ? 'BOSON_QUOTA_EXCEEDED' : 'OMNI_PROVIDER_ERROR'); return;
+                ? 'BOSON_QUOTA_EXCEEDED' : 'OMNI_PROVIDER_ERROR', { providerError, phase: 'provider_error' }); return;
             }
             if (event.type === 'session.created' && !higgs) {
-              lastInstructions = options.route.instructions;
-              send('session.update', { session: {
-                modalities: ['text', 'audio'], voice: options.route.voice,
-                instructions: options.route.instructions,
-                ...(agentTools ? { tools: options.route.route.managed ? naturalAgentTools : naturalAgentTools.map(({ type, ...definition }) => ({ type, function: definition })),
-                  ...(options.route.route.managed ? { tool_choice: 'auto' } : {}) } : {}),
-                ...(!options.route.route.managed ? { input_audio_format: 'pcm', output_audio_format: 'pcm', input_audio_transcription: { model: 'gummy-realtime-v1' } } : {}),
-                turn_detection: { type: 'server_vad', threshold: 0.5, silence_duration_ms: options.silenceDurationMs, create_response: options.route.route.managed, interrupt_response: false },
-              } });
+              void instructionsPromise.then((resolvedInstructions) => {
+                if (closed || failed) return;
+                lastInstructions = resolvedInstructions;
+                send('session.update', { session: {
+                  modalities: ['text', 'audio'], voice: options.route.voice,
+                  instructions: resolvedInstructions,
+                  ...(agentTools ? { tools: options.route.route.managed ? naturalAgentTools : naturalAgentTools.map(({ type, ...definition }) => ({ type, function: definition })),
+                    ...(options.route.route.managed ? { tool_choice: 'auto' } : {}) } : {}),
+                  ...(!options.route.route.managed ? { input_audio_format: 'pcm', output_audio_format: 'pcm', input_audio_transcription: { model: 'gummy-realtime-v1' } } : {}),
+                  turn_detection: { type: 'server_vad', threshold: 0.5, silence_duration_ms: options.silenceDurationMs, create_response: options.route.route.managed, interrupt_response: false },
+                } });
+              }).catch(() => fail('OMNI_CONTEXT_FAILED'));
             } else if (event.type === (higgs ? 'session.created' : 'session.updated') && !ready && !restoringHistory) {
               if (options.route.route.managed && (event.session?.input_sample_rate !== 16000 || event.session?.output_sample_rate !== 24000)) throw new Error('Unsupported platform audio format');
               const history = options.restoreHistory?.();
@@ -607,19 +730,25 @@ export function createOmniVoiceEngine(options: {
                 }
                 resetHiggsEndpoint();
               }
-              pendingInputs.set(id, { startedAt: lastInputAt });
+              const wasPlaying = isAssistantPlaying();
+              pendingInputs.set(id, { startedAt: lastInputAt, interruptedPlayback: wasPlaying });
               clearTimeout(responseStartTimer);
               turnSettled = false;
               speaking.add(id);
               if (!higgs) {
                 turn.start(id);
                 if (active && !active.published) cancel('barge_in');
+                else if (options.bargeIn && effectiveBargeInMode === 'acoustic_instant' && wasPlaying) {
+                  cancel('barge_in');
+                }
               }
-              options.send('input.speech_started', { utteranceId: id });
+              currentSend('input.speech_started', { utteranceId: id });
               if (higgs) {
                 higgsEndpoint = { id };
                 higgsReplyExpected = true;
-                cancel('barge_in', true);
+                if (effectiveBargeInMode === 'acoustic_instant' || !active?.published) {
+                  cancel('barge_in', true);
+                }
               }
             } else if (event.type === 'input_audio_buffer.speech_stopped') {
               lastInputAt = Date.now();
@@ -634,7 +763,7 @@ export function createOmniVoiceEngine(options: {
               if (pending) pending.stoppedAt = lastInputAt;
               speaking.delete(id);
               if (!higgs) turn.stop(id);
-              options.send('input.speech_stopped', { utteranceId: id });
+              currentSend('input.speech_stopped', { utteranceId: id });
               if (higgs) settleHiggsEndpoint();
             } else if (higgs && event.type === 'input_audio_buffer.committed') {
               if (higgsEndpoint && higgsEndpoint.id === event.item_id) {
@@ -650,6 +779,7 @@ export function createOmniVoiceEngine(options: {
               // A resumed item can receive the previous segment's final transcript
               // before Boson commits the extended utterance.
               if (endpoint && endpoint.committedAt === undefined) return;
+              const pendingInput = pendingInputs.get(event.item_id);
               pendingInputs.delete(event.item_id);
               speaking.delete(event.item_id);
               const text = event.transcript.trim();
@@ -658,12 +788,18 @@ export function createOmniVoiceEngine(options: {
               const playbackText = active?.audio ? active.text
                 : recentPlayback && recentPlayback.expiresAt >= Date.now() ? recentPlayback.text : undefined;
               if (!higgs && echoCandidates.matches(event.item_id, text, playbackText)) {
+                recordEchoSuspect();
                 turn.final(event.item_id, '');
                 log.debug({ sessionId: options.callId, responseId: active?.id, transcriptCharacters: text.length }, 'Ignored native voice playback echo');
                 return;
               }
-              if (!higgs && text && active?.published && options.bargeIn) {
-                log.info({ sessionId: options.callId, responseId: active.id, utteranceId: event.item_id,
+              if (!text && pendingInput?.interruptedPlayback) {
+                recordEchoSuspect();
+              } else if (text) {
+                voiceTelemetry.recordTurn(false);
+              }
+              if (!higgs && text && (active?.published || drainingResponses.size > 0) && options.bargeIn) {
+                log.info({ sessionId: options.callId, responseId: active?.id, utteranceId: event.item_id,
                   transcriptCharacters: text.length }, 'Confirmed user speech interrupted native voice playback');
                 cancel('barge_in');
               }
@@ -677,7 +813,7 @@ export function createOmniVoiceEngine(options: {
               if (muted || inputBlocked || discardedInputs.has(String(event.item_id))) return;
               // An endpoint cannot be certified without its transcript. Discard this turn, not the call.
               discardInput();
-              options.send('session.error', { code: 'INPUT_DROPPED', message: 'Could not transcribe this voice turn. Please repeat it.', recoverable: true });
+              currentSend('session.error', { code: 'INPUT_DROPPED', message: 'Could not transcribe this voice turn. Please repeat it.', recoverable: true });
             } else if (event.type === 'response.created') {
               const id = event.response?.id;
               if (typeof id !== 'string' || !id.length || id.length > 160) throw new Error('Invalid response ID');
@@ -722,7 +858,7 @@ export function createOmniVoiceEngine(options: {
             } else if (active && event.response_id === active.id && event.type === (higgs ? 'response.output_audio_transcript.delta' : 'response.audio_transcript.delta')) {
               if (typeof event.delta !== 'string' || active.text.length + event.delta.length > 32_000) { fail('OMNI_TRANSCRIPT_LIMIT'); return; }
               active.text += event.delta;
-              if (active.published) options.send('response.text.delta', { responseId: active.id, delta: event.delta });
+              if (active.published) currentSend('response.text.delta', { responseId: active.id, delta: event.delta });
             } else if (active && event.response_id === active.id && event.type === (higgs ? 'response.output_audio.delta' : 'response.audio.delta')) {
               // Boson can emit an empty delta in the middle of an otherwise valid audio stream.
               if (higgs && event.delta === '') return;
@@ -749,11 +885,13 @@ export function createOmniVoiceEngine(options: {
                   if (closed || active !== response) return;
                   if (!response.audio) {
                     response.audio = true;
+                    const ttfaMs = lastSpeechStoppedAt === undefined ? undefined : Date.now() - lastSpeechStoppedAt;
+                    if (ttfaMs !== undefined) voiceTelemetry.recordTiming('ttfa_ms', ttfaMs);
                     log.info({ sessionId: options.callId, responseId: response.id, phase: 'natural_first_audio',
-                      ...(lastSpeechStoppedAt === undefined ? {} : { speechStoppedToAudioMs: Date.now() - lastSpeechStoppedAt }) }, 'Natural voice first audio ready');
-                    options.send('response.audio.started', { responseId: response.id, format: { encoding: 'pcm_s16le', channels: 1, sampleRate: 24_000 } });
+                      ...(ttfaMs === undefined ? {} : { speechStoppedToAudioMs: ttfaMs }) }, 'Natural voice first audio ready');
+                    currentSend('response.audio.started', { responseId: response.id, format: { encoding: 'pcm_s16le', channels: 1, sampleRate: 24_000 } });
                   }
-                  options.sendAudio(response.id, chunk);
+                  currentSendAudio(response.id, chunk);
                 }
               }).catch(() => { if (!response.abort.signal.aborted) stopReply(response, 'OMNI_PLAYBACK_FAILED'); }).finally(() => { response.queuedBytes -= audio.length; });
             } else if (event.type === 'response.done' && active && active.id === event.response?.id) {
@@ -805,7 +943,7 @@ export function createOmniVoiceEngine(options: {
           upstreamHost: new URL(options.route.url).hostname, queuedInputBytes, uploadingBytes,
           bufferedAmount: socket?.bufferedAmount }, 'Native voice input discarded after upload congestion; call remains connected');
         discardInput();
-        options.send('session.error', { code: 'INPUT_DROPPED', message: 'The voice connection is slow. This microphone input was discarded; please repeat it once the connection recovers.', recoverable: true });
+        currentSend('session.error', { code: 'INPUT_DROPPED', message: 'The voice connection is slow. This microphone input was discarded; please repeat it once the connection recovers.', recoverable: true });
         return;
       }
       for (let offset = 0; offset < bytes.length; offset += 24_000) {
@@ -815,9 +953,40 @@ export function createOmniVoiceEngine(options: {
       }
       pumpInput();
     },
+    reattach(sinks) {
+      currentSend = sinks.send;
+      currentSendAudio = sinks.sendAudio;
+    },
+    activeResponseId() {
+      return active?.id ?? drainingResponses.keys().next().value;
+    },
+    submitMultimodalAttachment(input) {
+      // Boson Higgs is audio-only; report unavailable rather than faking vision understanding.
+      if (!ready || closed || failed || higgs) return false;
+      const raw = input.urlOrBase64Ref.trim();
+      const dataUrlMatch = /^data:[^;,]+;base64,(.+)$/is.exec(raw);
+      const base64Data = (dataUrlMatch ? dataUrlMatch[1]! : raw).replace(/\s+/g, '');
+      if (!base64Data || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64Data) || base64Data.length % 4 !== 0) {
+        return false;
+      }
+      try {
+        send('input_image_buffer.append', { image: base64Data });
+      } catch {
+        return false;
+      }
+      const summary = input.caption?.trim()
+        ? `[User shared a ${input.kind} (${input.mimeType}, id=${input.attachmentId}) during the voice call: ${input.caption.trim()}]`
+        : `[User shared a ${input.kind} (${input.mimeType}, id=${input.attachmentId}) during the voice call.]`;
+      enqueueActionItem({
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: summary }],
+      }, true);
+      return true;
+    },
     isConversationIdle() {
       pruneStaleInputs();
-      return ready && !closed && !failed && !active && !speaking.size && !pendingInputs.size
+      return ready && !closed && !failed && !active && !drainingResponses.size && !speaking.size && !pendingInputs.size
         && !responseCreateQueued && !waitingForCancellation && !clearingInput && !inputBlocked
         && !actionResponseRequested && !actionItems.length && !pendingActionResponse && !pendingItemAcks
         && !higgsEndpoint && !higgsReplyExpected && turn.isIdle()
@@ -834,15 +1003,24 @@ export function createOmniVoiceEngine(options: {
     },
     async commit() { throw new Error('Natural conversation uses automatic turn detection'); },
     cancel(responseId, reason) {
-      if (active?.id !== responseId) return false;
+      const target = active?.id === responseId ? active : drainingResponses.get(responseId);
+      if (!target) return false;
       if (reason === 'client_cancelled') discardInput();
-      return cancel(reason);
+      return cancelResponseState(target, reason, target !== active);
+    },
+    localBargeIn(responseId, playedDurationMs) {
+      const target = active?.id === responseId ? active : drainingResponses.get(responseId);
+      if (!target) return false;
+      target.playback.acknowledge(playedDurationMs * 48);
+      if (target.higgsAudio) target.higgsAudio.playedMs = Math.max(target.higgsAudio.playedMs, playedDurationMs);
+      return cancelResponseState(target, 'barge_in', target !== active);
     },
     async cancelTask(taskId) { return agentTools?.cancel(taskId) ?? false; },
     acknowledge(responseId, playedDurationMs) {
-      if (active?.id !== responseId) return;
-      active.playback.acknowledge(playedDurationMs * 48);
-      if (active.higgsAudio) active.higgsAudio.playedMs = Math.max(active.higgsAudio.playedMs, playedDurationMs);
+      const target = active?.id === responseId ? active : drainingResponses.get(responseId);
+      if (!target) return;
+      target.playback.acknowledge(playedDurationMs * 48);
+      if (target.higgsAudio) target.higgsAudio.playedMs = Math.max(target.higgsAudio.playedMs, playedDurationMs);
     },
     close() {
       if (closed) return writes;

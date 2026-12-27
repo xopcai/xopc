@@ -17,11 +17,17 @@ describe('createDictationVoiceEngine', () => {
     const onClose = vi.fn(async () => {});
     const claim: VoiceTicketClaim = {
       sessionId: crypto.randomUUID(),
+      protocolVersion: 4,
       connectionEpoch: 1,
+      resumeToken: 'r'.repeat(32),
+      resumeGraceMs: 30_000,
+      negotiatedTransport: 'websocket-pcm',
+      negotiatedMediaV4: { transport: 'websocket-pcm', codec: 'pcm_s16le', frameDurationMs: 20 },
+      bargeInConfig: { enabled: true, mode: 'transcript_guarded', localFadeMs: 15 },
       principalId: 'owner',
       request: {
         purpose: 'dictation',
-        supportedProtocolVersions: [3],
+        supportedProtocolVersions: [4],
         mediaPreferences: ['websocket-pcm'],
       },
       inputMode: 'server_vad',

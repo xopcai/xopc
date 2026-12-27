@@ -4,6 +4,8 @@ import org.json.JSONObject
 
 
 import ai.xopc.mobile.gateway.VoiceCallConnection
+import ai.xopc.mobile.gateway.VoiceClientCapabilities
+import ai.xopc.mobile.gateway.parseVoiceSessionResponseV4
 import ai.xopc.mobile.gateway.voiceConversationRequest
 import ai.xopc.mobile.gateway.ChatScheduleRepository
 import ai.xopc.mobile.gateway.ConversationUnreadItem
@@ -11,7 +13,6 @@ import ai.xopc.mobile.gateway.ConversationUnreadSummary
 import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
 import ai.xopc.mobile.gateway.AssistantRecord
-import ai.xopc.mobile.gateway.AssistantVoicePreference
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.lifecycle.viewModelScope
@@ -570,21 +571,40 @@ suspend fun GatewayViewModel.uploadAssistantAvatar(bytes: ByteArray) {
   check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
 }
 
-fun GatewayViewModel.loadAssistantVoiceChoices() {
+fun GatewayViewModel.loadAssistantVoiceSettings() {
   loadAssistant()
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
+  mutableState.update {
+    it.copy(me = it.me.copy(bosonVoiceLoading = true, bosonVoiceError = false))
+  }
   viewModelScope.launch {
-    val choices = runCatching { runInterruptible(Dispatchers.IO) {
-      assistantRepository.voiceChoices()
-    } }.getOrNull()
-    if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-      it.copy(me = it.me.copy(agentVoiceChoices = choices))
+    try {
+      val settings = runInterruptible(Dispatchers.IO) {
+        assistantRepository.bosonVoiceSettings()
+      }
+      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+        it.copy(me = it.me.copy(
+          bosonVoiceSettings = settings,
+          bosonVoiceLoading = false,
+          bosonVoiceError = false,
+        ))
+      }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+        it.copy(me = it.me.copy(bosonVoiceLoading = false, bosonVoiceError = true))
+      }
     }
   }
 }
 
-fun GatewayViewModel.updateAssistantProfile(name: String, appearance: String,
-  voiceId: String?, openingGreetingEnabled: Boolean, callEngine: String) {
+fun GatewayViewModel.updateAssistantProfile(
+  name: String,
+  appearance: String,
+  naturalModel: String?,
+  higgsVoice: String?,
+) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
   val agent = mutableState.value.me.agent?.takeIf { it.state == "ready" } ?: return
   if (mutableState.value.me.agentProfileSaving) return
@@ -592,13 +612,8 @@ fun GatewayViewModel.updateAssistantProfile(name: String, appearance: String,
     agentProfileError = false)) }
   viewModelScope.launch {
     try {
-      val route = mutableState.value.me.agentVoiceChoices
-      val voice = if (route == null || voiceId == null || voiceId == agent.voicePreference?.voice ||
-          (voiceId.isEmpty() && agent.voicePreference?.voice == "default")) agent.voicePreference
-        else if (voiceId.isEmpty()) null
-        else AssistantVoicePreference(route.provider, route.model, voiceId)
       val updated = runInterruptible(Dispatchers.IO) {
-        assistantRepository.updateProfile(agent, name, appearance, voice, openingGreetingEnabled, callEngine)
+        assistantRepository.updateProfile(agent, name, appearance, naturalModel, higgsVoice)
       }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
       mutableState.update { it.copy(me = it.me.copy(agent = updated,
@@ -627,25 +642,27 @@ internal fun GatewayViewModel.loadAssistantAvatar(agent: AssistantRecord): Bitma
 }.getOrNull()
 
 
-suspend fun GatewayViewModel.createVoiceCall(conversationId: String, mode: String, logicalCallId: String, recovery: Boolean): VoiceCallConnection =
+suspend fun GatewayViewModel.createVoiceCall(conversationId: String): VoiceCallConnection =
   runInterruptible(Dispatchers.IO) {
-    require(mode == "auto" || mode == "natural" || mode == "assistant") { "INVALID_VOICE_MODE" }
     conversations.materializeForVoice(conversationId)
-    val body = voiceConversationRequest(conversationId, mode,
-      if (java.util.Locale.getDefault().language == "zh") "zh" else "en", logicalCallId, recovery).toString()
+    val hardwareAec = RealtimeVoiceController.detectHardwareAecAvailable()
+    val capabilities = VoiceClientCapabilities(hardwareAec = hardwareAec)
+    val preferQuicOpus = session.supportsP2pQuicVoice()
+    val body = voiceConversationRequest(
+      conversationId = conversationId,
+      language = if (java.util.Locale.getDefault().language == "zh") "zh" else "en",
+      hardwareAec = hardwareAec,
+      preferQuicOpus = preferQuicOpus,
+    ).toString()
     val result = org.json.JSONObject(session.request("/api/voice/realtime/sessions?include=timingMetrics", "POST", body))
       .getJSONObject("payload")
-    val timing = result.optJSONArray("timingMetrics")
-    val timingMetrics = (0 until (timing?.length() ?: 0)).map { timing!!.getString(it) }
-    require(result.getInt("protocolVersion") == 3 &&
-      result.getJSONObject("inputFormat").getInt("sampleRate") == 16_000 &&
-      result.getString("websocketPath") == "/api/voice/realtime/v3/ws") { "UNSUPPORTED_VOICE_SESSION" }
     val auth = session.voiceAuth()
-    VoiceCallConnection(result.getString("sessionId"), result.getString("ticket"),
-      result.getString("websocketPath"), result.getInt("connectionEpoch"), auth.origin,
-      auth.bearer, result.getJSONObject("limits").getLong("maxSessionMs"),
-      result.getJSONObject("route").getString("engine"), result.optBoolean("bargeIn", true), timingMetrics,
-      result.optJSONObject("openingGreeting")?.takeIf { it.optBoolean("accepted") }?.optString("greetingResponseId")?.takeIf { it.isNotBlank() })
+    parseVoiceSessionResponseV4(
+      payload = result,
+      origin = auth.origin,
+      bearer = auth.bearer,
+      clientCapabilities = capabilities,
+    )
   }
 
 suspend fun GatewayViewModel.cancelVoiceCall(call: VoiceCallConnection) = runInterruptible(Dispatchers.IO) {
@@ -662,26 +679,4 @@ suspend fun GatewayViewModel.respondToVoiceClarification(requestId: String, vers
   session.request("/api/clarifications/$requestId/responses", "POST", body.toString())
   Unit
 }
-
-suspend fun GatewayViewModel.pendingVoiceApproval(conversationId: String): VoiceApproval? =
-  runInterruptible(Dispatchers.IO) {
-    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    val rows = org.json.JSONObject(session.request(
-      "/api/connectors/approvals?status=pending&conversationId=$conversationId"))
-      .getJSONObject("payload").getJSONArray("approvals")
-    (0 until rows.length()).asSequence().map(rows::getJSONObject).firstOrNull { row ->
-      row.optString("conversationId") == conversationId && row.optString("status") == "pending" &&
-        runCatching { java.time.Instant.parse(row.getString("expiresAt"))
-          .isAfter(java.time.Instant.now()) }.getOrDefault(false)
-    }?.let { VoiceApproval(it.getString("id"), it.optString("actionId"), conversationId) }
-  }
-
-suspend fun GatewayViewModel.respondToVoiceApproval(approval: VoiceApproval, allow: Boolean) =
-  runInterruptible(Dispatchers.IO) {
-    val body = org.json.JSONObject().put("id", approval.id)
-      .put("decision", if (allow) "approved" else "denied")
-      .put("conversationId", approval.conversationId)
-    session.request("/api/connectors/approvals/respond", "POST", body.toString())
-    Unit
-  }
 

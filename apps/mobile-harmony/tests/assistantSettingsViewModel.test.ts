@@ -8,51 +8,96 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySess
 vi.mock('@kit.NetworkKit', () => ({ http: {} }));
 import { XopcHttpError } from '../entry/src/main/ets/service/transport.ets';
 import { XopcAssistantSettingsViewModel } from '../entry/src/main/ets/viewmodel/assistantSettingsViewModel.ets';
+import { XOPC_HIGGS_REALTIME_REF, type XopcAssistantRecord, type XopcBosonVoiceSettings } from '../entry/src/main/ets/model/assistant.ets';
 
-const record = { agentId: 'assistant', conversationId: 'fixed', state: 'ready' as const, displayName: 'Ada',
-  appearance: 'loopi', errorMessage: null, revision: 7,
-  voiceCallPreferences: { openingGreetingEnabled: true },
-  voicePreference: { provider: 'old', model: 'old-tts', voice: 'existing' } };
-const outreach = { revision: 3, mode: 'balanced', timezone: 'Asia/Shanghai', quietStart: 22, quietEnd: 8,
-  dailyMessages: 4, dailyModelCalls: 20 };
+const record: XopcAssistantRecord = {
+  agentId: 'assistant',
+  conversationId: 'fixed',
+  state: 'ready',
+  displayName: 'Ada',
+  appearance: 'loopi',
+  errorMessage: null,
+  revision: 7,
+  voiceCallPreferences: { naturalModel: 'xopc-cloud/omni-fast', higgsVoice: 'chloe' },
+  messageReactionsEnabled: true,
+};
+
+const bosonSettings: XopcBosonVoiceSettings = {
+  credentialSource: 'credential',
+  defaultForNatural: false,
+  voice: 'default',
+  legacyModel: 'xopc-cloud/omni-fast',
+  legacyModelLabel: 'Omni Fast',
+  naturalModels: [
+    { id: 'xopc-cloud/omni-fast', name: 'Omni Fast', tools: true },
+    { id: 'xopc-cloud/omni-chat', name: 'Omni Chat', tools: false },
+  ],
+};
 
 describe('Assistant settings on HarmonyOS', () => {
   beforeEach(() => {
-    vi.resetAllMocks(); mocks.connectionRevision.mockReturnValue(1);
+    vi.resetAllMocks();
+    mocks.connectionRevision.mockReturnValue(1);
     mocks.request.mockImplementation(async (path: string) => {
       if (path === '/api/assistant') return JSON.stringify({ ok: true, payload: record });
-      if (path === '/api/proactivity/settings') return JSON.stringify({ ok: true, payload: outreach });
-      if (path === '/api/voice/realtime/status') return JSON.stringify({ payload: { tts: { provider: 'new', model: 'tts' } } });
-      return JSON.stringify({ ok: true, payload: { voices: [{ id: 'other', name: 'Other', displayNames: { 'zh-CN': '温暖', en: 'Other' } }] } });
+      if (path === '/api/voice/boson') return JSON.stringify({ ok: true, payload: bosonSettings });
+      return JSON.stringify({ ok: true, payload: record });
     });
   });
 
-  it('loads each capability and preserves the existing voice when the default route changes', async () => {
+  it('loads assistant profile and /api/voice/boson without calling legacy voice endpoints', async () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
-    expect(model.voices).toEqual([{ id: 'other', name: 'Other', displayNames: { 'zh-CN': '温暖', en: 'Other' } }]);
-    mocks.request.mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...record, revision: 8 } }));
-    await model.saveProfile('Ada', 'loopi', 'existing');
-    const patch = JSON.parse(mocks.request.mock.calls.at(-1)![2]);
-    expect(patch).toMatchObject({ revision: 7, voicePreference: record.voicePreference });
+    expect(model.bosonSettings).toEqual(bosonSettings);
+    expect(mocks.request.mock.calls.map(([path]) => path)).toEqual(['/api/assistant', '/api/voice/boson']);
+    expect(mocks.request.mock.calls.some(([path]) => path.includes('tts-voices') || path.includes('/realtime/status'))).toBe(false);
+  });
+
+  it('sends strict profile PATCH payload without legacy fields', async () => {
+    const model = new XopcAssistantSettingsViewModel();
+    await model.load(record);
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: { ...record, revision: 8, displayName: 'Nova' },
+    }));
+    await model.saveProfile('Nova', 'loopi', 'xopc-cloud/omni-fast', 'chloe', true);
+    const patch = JSON.parse(mocks.request.mock.calls.at(-1)![2]) as Record<string, unknown>;
+    expect(patch).toEqual({ revision: 7, displayName: 'Nova', appearance: 'loopi' });
+    expect(patch).not.toHaveProperty('voicePreference');
+    expect(patch).not.toHaveProperty('openingGreetingEnabled');
+    expect(patch).not.toHaveProperty('enginePreference');
     expect(model.record?.revision).toBe(8);
   });
 
-  it('persists the opening preference separately from response style', async () => {
-    const model = new XopcAssistantSettingsViewModel(); await model.load(record);
-    mocks.request.mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...record,
-      voiceCallPreferences: { openingGreetingEnabled: false } } }));
-    await model.saveProfile('Ada', 'loopi', 'existing', false);
-    const patch = JSON.parse(mocks.request.mock.calls.at(-1)![2]);
-    expect(patch.voiceCallPreferences).toEqual({ openingGreetingEnabled: false });
-    expect(patch).not.toHaveProperty('preferences');
+  it('persists naturalModel and higgsVoice changes including null reset to system', async () => {
+    const model = new XopcAssistantSettingsViewModel();
+    await model.load(record);
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: { ...record, revision: 8, voiceCallPreferences: { naturalModel: XOPC_HIGGS_REALTIME_REF, higgsVoice: 'oliver' } },
+    }));
+    await model.saveProfile('Ada', 'loopi', XOPC_HIGGS_REALTIME_REF, 'oliver');
+    expect(JSON.parse(mocks.request.mock.calls.at(-1)![2]).voiceCallPreferences).toEqual({
+      naturalModel: XOPC_HIGGS_REALTIME_REF,
+      higgsVoice: 'oliver',
+    });
+
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: { ...record, revision: 9, voiceCallPreferences: {} },
+    }));
+    await model.saveProfile('Ada', 'loopi', null, null);
+    expect(JSON.parse(mocks.request.mock.calls.at(-1)![2]).voiceCallPreferences).toEqual({
+      naturalModel: null,
+      higgsVoice: null,
+    });
   });
 
   it('does not load or write advanced outreach settings while editing a profile', async () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
     mocks.request.mockResolvedValueOnce(JSON.stringify({ ok: true, payload: record }));
-    await model.saveProfile('Ada', 'loopi', 'existing');
+    await model.saveProfile('Ada', 'loopi');
     expect(mocks.request.mock.calls.some(([path]) => path.includes('/proactivity'))).toBe(false);
   });
 
@@ -60,7 +105,7 @@ describe('Assistant settings on HarmonyOS', () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
     mocks.request.mockRejectedValueOnce(new Error('Settings changed; reload before saving'));
-    expect(await model.saveProfile('Changed', 'loopi', '')).toBeNull();
+    expect(await model.saveProfile('Changed', 'loopi')).toBeNull();
     expect(model.record).toEqual(record);
     expect(model.error).toContain('reload');
     expect(model.saving).toBe(false);
@@ -69,14 +114,13 @@ describe('Assistant settings on HarmonyOS', () => {
   it('rebases a stale save once while preserving unchanged remote fields', async () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
-    const latest = { ...record, revision: 8, appearance: 'loopi-care' };
+    const latest: XopcAssistantRecord = { ...record, revision: 8, appearance: 'loopi-care' };
     mocks.request.mockRejectedValueOnce(new XopcHttpError(409))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: latest }))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...latest, revision: 9, displayName: 'Nova' } }));
-    expect((await model.saveProfile('Nova', 'loopi', 'existing'))?.revision).toBe(9);
+    expect((await model.saveProfile('Nova', 'loopi'))?.revision).toBe(9);
     const patch = JSON.parse(mocks.request.mock.calls.at(-1)![2]);
-    expect(patch).toMatchObject({ revision: 8, displayName: 'Nova', appearance: 'loopi-care',
-      voicePreference: record.voicePreference });
+    expect(patch).toEqual({ revision: 8, displayName: 'Nova', appearance: 'loopi-care' });
     expect(model.error).toBe('');
     expect(model.saving).toBe(false);
   });
@@ -87,7 +131,7 @@ describe('Assistant settings on HarmonyOS', () => {
     mocks.request.mockRejectedValueOnce(new XopcHttpError(409))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...record, revision: 8, displayName: 'Web name' } }));
     const before = mocks.request.mock.calls.length;
-    expect(await model.saveProfile('Phone name', 'loopi', 'existing')).toBeNull();
+    expect(await model.saveProfile('Phone name', 'loopi')).toBeNull();
     expect(mocks.request.mock.calls.length - before).toBe(2);
     expect(model.error).toBe('ASSISTANT_PROFILE_CONFLICT');
     expect(model.record?.displayName).toBe('Ada');
@@ -100,25 +144,35 @@ describe('Assistant settings on HarmonyOS', () => {
     mocks.request.mockRejectedValueOnce(new XopcHttpError(409))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...record, revision: 8 } }))
       .mockRejectedValueOnce(new XopcHttpError(409));
-    expect(await model.saveProfile('Nova', 'loopi', 'existing')).toBeNull();
+    expect(await model.saveProfile('Nova', 'loopi')).toBeNull();
     expect(model.error).toBe('HTTP_409');
     expect(model.saving).toBe(false);
   });
 
-  it('retries a call mode edit without overwriting a greeting changed on Web', async () => {
+  it('retries a naturalModel edit without overwriting a higgsVoice changed on Web', async () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
-    const latest = { ...record, revision: 8, voiceCallPreferences: { openingGreetingEnabled: false } };
+    const latest: XopcAssistantRecord = {
+      ...record,
+      revision: 8,
+      voiceCallPreferences: { naturalModel: 'xopc-cloud/omni-fast', higgsVoice: 'oliver' },
+    };
     mocks.request.mockRejectedValueOnce(new XopcHttpError(409))
       .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: latest }))
-      .mockResolvedValueOnce(JSON.stringify({ ok: true, payload: { ...latest, revision: 9,
-        voiceCallPreferences: { openingGreetingEnabled: false, enginePreference: 'natural' } } }));
-    expect((await model.saveProfile('Ada', 'loopi', 'existing', true, 'natural'))
-      ?.voiceCallPreferences).toEqual({ openingGreetingEnabled: false, enginePreference: 'natural' });
-    expect(JSON.parse(mocks.request.mock.calls.at(-1)![2]).voiceCallPreferences).toEqual({ enginePreference: 'natural' });
+      .mockResolvedValueOnce(JSON.stringify({
+        ok: true,
+        payload: { ...latest, revision: 9, voiceCallPreferences: { naturalModel: XOPC_HIGGS_REALTIME_REF, higgsVoice: 'oliver' } },
+      }));
+    expect((await model.saveProfile('Ada', 'loopi', XOPC_HIGGS_REALTIME_REF, 'chloe'))?.voiceCallPreferences).toEqual({
+      naturalModel: XOPC_HIGGS_REALTIME_REF,
+      higgsVoice: 'oliver',
+    });
+    expect(JSON.parse(mocks.request.mock.calls.at(-1)![2]).voiceCallPreferences).toEqual({
+      naturalModel: XOPC_HIGGS_REALTIME_REF,
+    });
   });
 
-  it('keeps profile editing available when voice is unavailable', async () => {
+  it('keeps profile editing available when /api/voice/boson is unavailable', async () => {
     mocks.request.mockImplementation(async (path: string) => {
       if (path === '/api/assistant') return JSON.stringify({ ok: true, payload: record });
       throw new Error('Unavailable');
@@ -126,6 +180,7 @@ describe('Assistant settings on HarmonyOS', () => {
     const model = new XopcAssistantSettingsViewModel();
     await model.load(record);
     expect(model.record).toEqual(record);
+    expect(model.bosonSettings).toBeNull();
     expect(model.loading).toBe(false);
     expect(model.voiceError).toBe('Unavailable');
   });
@@ -135,7 +190,7 @@ describe('Assistant settings on HarmonyOS', () => {
     await model.load(record);
     let resolve!: (value: string) => void;
     mocks.request.mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }));
-    const pending = model.saveProfile('Changed', 'loopi', 'existing');
+    const pending = model.saveProfile('Changed', 'loopi');
     model.dispose();
     resolve(JSON.stringify({ ok: true, payload: { ...record, displayName: 'Changed' } }));
     expect(await pending).toBeNull();

@@ -200,7 +200,7 @@ struct AppRootView: View {
             .onChange(of: unreadState.spacesSyncRevision) { _, _ in
                 Task { await appState.refreshSpaces() }
             }
-            .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: !linkedProjectChat))
+            .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: !linkedProjectChat && !linkedTaskChat))
         )
     }
 
@@ -276,6 +276,7 @@ struct AppRootView: View {
                     return nil
                 }, set: { messageLinks.destination = $0 })) { link in
                     ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
+                        .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: linkedTaskChat))
                 }
                 .alert("无法打开链接", isPresented: Binding(get: { messageLinks.errorMessage != nil }, set: {
                     if !$0 {
@@ -2533,6 +2534,11 @@ struct AppRootView: View {
         return projectChat.conversationID != nil
     }
 
+    private var linkedTaskChat: Bool {
+        guard case .route("tasks", _) = messageLinks.destination else { return false }
+        return true
+    }
+
     private var sidebarPresented: Bool {
         sidebarOpen || projectChat.sidebarOpen
     }
@@ -2603,11 +2609,11 @@ private struct VoiceCallPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if active, call.phase != .idle, !call.expanded {
                     RealtimeVoiceMiniBar(call: call)
-                        .padding(.top, 58)
-                        .zIndex(10)
+                        .padding(.top, 6)
+                        .padding(.bottom, 6)
                 }
             }
             .fullScreenCover(isPresented: Binding(

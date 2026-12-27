@@ -90,6 +90,21 @@ interface XopcLinkPathResponse {
 }
 
 /**
+ * Native NAPI bridge contract for Voice Protocol v4 QUIC-Opus + OHAudio engine.
+ */
+export interface XopcVoiceNativeBridge {
+  isVoiceAvailable(): boolean;
+  voiceOpen(configJson: string, runtimeKey?: string): Promise<string>;
+  voiceStartAudio(sampleRateIn?: number, sampleRateOut?: number): Promise<string>;
+  voiceStopAudio(): Promise<void>;
+  voiceSetMuted(muted: boolean): boolean;
+  voiceBargeInFade(streamId: number, fadeMs?: number): number;
+  voiceUpdateEpoch(epoch: number): number;
+  voiceGetStats(): string;
+  voiceClose(): Promise<void>;
+}
+
+/**
  * Native NAPI bridge contract implemented by `libxopc_link_napi.so`
  * (wrapping `libxopc_link_mobile_ffi.so` compiled for `aarch64-unknown-linux-ohos`).
  */
@@ -101,6 +116,14 @@ export interface XopcLinkNativeModule {
   peerPath(endpointId: string, runtimeKey?: string): Promise<string>;
   generateSecretKeyHex?: () => string;
   close(runtimeKey?: string): Promise<void>;
+  voiceOpen?: (configJson: string, runtimeKey?: string) => Promise<string>;
+  voiceStartAudio?: (sampleRateIn?: number, sampleRateOut?: number) => Promise<string>;
+  voiceStopAudio?: () => Promise<void>;
+  voiceSetMuted?: (muted: boolean) => boolean;
+  voiceBargeInFade?: (streamId: number, fadeMs?: number) => number;
+  voiceUpdateEpoch?: (epoch: number) => number;
+  voiceGetStats?: () => string;
+  voiceClose?: () => Promise<void>;
 }
 
 function cloneHeaders(headers: Record<string, string>): Record<string, string> {
@@ -156,6 +179,10 @@ export class XopcLinkTransport {
 
   hasActiveRuntime(): boolean {
     return this.runtimes.size > 0;
+  }
+
+  activeRuntimeKey(): string | undefined {
+    return this.lastRuntimeKey || undefined;
   }
 
   getLocalGuardToken(runtimeKey?: string): string | null {

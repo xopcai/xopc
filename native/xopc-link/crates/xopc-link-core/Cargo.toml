@@ -18,3 +18,4 @@ subtle.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+xopc-voice-media = { path = "../xopc-voice-media" }

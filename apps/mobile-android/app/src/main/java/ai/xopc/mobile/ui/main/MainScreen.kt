@@ -330,13 +330,11 @@ internal fun MainScreen(
   onTranscribeAudio: suspend (ByteArray, String) -> String = { _, _ ->
     throw IllegalStateException("TRANSCRIPTION_UNAVAILABLE")
   },
-  onCreateVoiceCall: suspend (String, String, String, Boolean) -> VoiceCallConnection = { _, _, _, _ ->
+  onCreateVoiceCall: suspend (String) -> VoiceCallConnection = { _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
   onCancelVoiceCall: suspend (VoiceCallConnection) -> Unit = {},
   onVoiceClarification: suspend (String, Int, String, String) -> Unit = { _, _, _, _ -> },
-  onPendingVoiceApproval: suspend (String) -> VoiceApproval? = { null },
-  onRespondVoiceApproval: suspend (VoiceApproval, Boolean) -> Unit = { _, _ -> },
   onSendVoiceRecording: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
@@ -382,8 +380,8 @@ internal fun MainScreen(
   memoryRepository: MemoryRepository? = null,
   onLoadAssistant: () -> Unit = {},
   onOpenAssistant: () -> Unit = {},
-  onLoadAssistantVoiceChoices: () -> Unit = {},
-  onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  onLoadAssistantVoiceSettings: () -> Unit = {},
+  onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
   onLoadAssistantModel: LoadAssistantModel? = null,
   onSaveAssistantModel: SaveAssistantModel? = null,
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -737,8 +735,6 @@ internal fun MainScreen(
     onTranscribeAudio = onTranscribeAudio,
     onCreateVoiceCall = onCreateVoiceCall, onCancelVoiceCall = onCancelVoiceCall,
     onVoiceClarification = onVoiceClarification,
-    onPendingVoiceApproval = onPendingVoiceApproval,
-    onRespondVoiceApproval = onRespondVoiceApproval,
     onSendVoiceRecording = onSendVoiceRecording,
     onCopyMessageText = { value ->
       (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -771,7 +767,7 @@ internal fun MainScreen(
     memoryRepository = memoryRepository,
     onLoadAssistant = onLoadAssistant,
     onOpenAssistant = onOpenAssistant,
-    onLoadAssistantVoiceChoices = onLoadAssistantVoiceChoices,
+    onLoadAssistantVoiceSettings = onLoadAssistantVoiceSettings,
     onUpdateAssistantProfile = onUpdateAssistantProfile,
     onLoadAssistantModel = onLoadAssistantModel, onSaveAssistantModel = onSaveAssistantModel,
     onLoadProactivity = onLoadProactivity,
@@ -982,13 +978,11 @@ internal fun MainContent(
   onTranscribeAudio: suspend (ByteArray, String) -> String = { _, _ ->
     throw IllegalStateException("TRANSCRIPTION_UNAVAILABLE")
   },
-  onCreateVoiceCall: suspend (String, String, String, Boolean) -> VoiceCallConnection = { _, _, _, _ ->
+  onCreateVoiceCall: suspend (String) -> VoiceCallConnection = { _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
   onCancelVoiceCall: suspend (VoiceCallConnection) -> Unit = {},
   onVoiceClarification: suspend (String, Int, String, String) -> Unit = { _, _, _, _ -> },
-  onPendingVoiceApproval: suspend (String) -> VoiceApproval? = { null },
-  onRespondVoiceApproval: suspend (VoiceApproval, Boolean) -> Unit = { _, _ -> },
   onSendVoiceRecording: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
@@ -1034,8 +1028,8 @@ internal fun MainContent(
   memoryRepository: MemoryRepository? = null,
   onLoadAssistant: () -> Unit = {},
   onOpenAssistant: () -> Unit = {},
-  onLoadAssistantVoiceChoices: () -> Unit = {},
-  onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  onLoadAssistantVoiceSettings: () -> Unit = {},
+  onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
   onLoadAssistantModel: LoadAssistantModel? = null,
   onSaveAssistantModel: SaveAssistantModel? = null,
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -1204,8 +1198,6 @@ internal fun MainContent(
     onCreateVoiceCall = onCreateVoiceCall,
     onCancelVoiceCall = onCancelVoiceCall,
     onVoiceClarification = onVoiceClarification,
-    onPendingVoiceApproval = onPendingVoiceApproval,
-    onRespondVoiceApproval = onRespondVoiceApproval,
     onSendVoiceRecording = onSendVoiceRecording,
     onCopyMessageText = onCopyMessageText,
     onLoadNotes = onLoadNotes,
@@ -1247,7 +1239,7 @@ internal fun MainContent(
     memoryRepository = memoryRepository,
     onLoadAssistant = onLoadAssistant,
     onOpenAssistant = onOpenAssistant,
-    onLoadAssistantVoiceChoices = onLoadAssistantVoiceChoices,
+    onLoadAssistantVoiceSettings = onLoadAssistantVoiceSettings,
     onUpdateAssistantProfile = onUpdateAssistantProfile,
     onLoadAssistantModel = onLoadAssistantModel,
     onSaveAssistantModel = onSaveAssistantModel,
@@ -1423,13 +1415,11 @@ private class MainContentScope(
   val onTranscribeAudio: suspend (ByteArray, String) -> String = { _, _ ->
     throw IllegalStateException("TRANSCRIPTION_UNAVAILABLE")
   },
-  val onCreateVoiceCall: suspend (String, String, String, Boolean) -> VoiceCallConnection = { _, _, _, _ ->
+  val onCreateVoiceCall: suspend (String) -> VoiceCallConnection = { _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
   val onCancelVoiceCall: suspend (VoiceCallConnection) -> Unit = {},
   val onVoiceClarification: suspend (String, Int, String, String) -> Unit = { _, _, _, _ -> },
-  val onPendingVoiceApproval: suspend (String) -> VoiceApproval? = { null },
-  val onRespondVoiceApproval: suspend (VoiceApproval, Boolean) -> Unit = { _, _ -> },
   val onSendVoiceRecording: suspend (ByteArray, Int) -> Unit = { _, _ ->
     throw IllegalStateException("VOICE_UNAVAILABLE")
   },
@@ -1475,8 +1465,8 @@ private class MainContentScope(
   val memoryRepository: MemoryRepository?,
   val onLoadAssistant: () -> Unit = {},
   val onOpenAssistant: () -> Unit = {},
-  val onLoadAssistantVoiceChoices: () -> Unit = {},
-  val onUpdateAssistantProfile: (String, String, String?, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+  val onLoadAssistantVoiceSettings: () -> Unit = {},
+  val onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
   val onLoadAssistantModel: LoadAssistantModel?,
   val onSaveAssistantModel: SaveAssistantModel?,
   val onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -1587,19 +1577,29 @@ private class MainContentScope(
   val currentVoiceCreate by rememberUpdatedState(onCreateVoiceCall)
   val currentVoiceCancel by rememberUpdatedState(onCancelVoiceCall)
   val currentVoiceClarification by rememberUpdatedState(onVoiceClarification)
-  val currentPendingVoiceApproval by rememberUpdatedState(onPendingVoiceApproval)
-  val currentRespondVoiceApproval by rememberUpdatedState(onRespondVoiceApproval)
   val voiceCall = remember(gatewayId) {
     RealtimeVoiceController(voiceContext, voiceScope,
-      { id, mode, callId, recovery -> currentVoiceCreate(id, mode, callId, recovery) }, { call -> currentVoiceCancel(call) },
-      { id, version, action, answer -> currentVoiceClarification(id, version, action, answer) },
-      { id -> currentPendingVoiceApproval(id) },
-      { approval, allow -> currentRespondVoiceApproval(approval, allow) })
+      { id -> currentVoiceCreate(id) }, { call -> currentVoiceCancel(call) },
+      { id, version, action, answer -> currentVoiceClarification(id, version, action, answer) })
   }
 
+  val voiceCallActive = isActiveVoicePhase(voiceCall.phase)
+  var voiceForegroundActive by remember(voiceCall) { mutableStateOf(false) }
+  LaunchedEffect(voiceCallActive) {
+    if (voiceCallActive) {
+      val isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+      voiceForegroundActive = VoiceCallForegroundController.start(voiceContext, isForeground = isForeground)
+    } else {
+      VoiceCallForegroundController.stop(voiceContext)
+      voiceForegroundActive = false
+    }
+  }
   LaunchedEffect(voiceCall) {
     try { awaitCancellation() }
-    finally { withContext(NonCancellable) { voiceCall.stop() } }
+    finally {
+      VoiceCallForegroundController.stop(voiceContext)
+      withContext(NonCancellable) { voiceCall.stop() }
+    }
   }
   val inputVoice = remember(gatewayId, conversationId, activeTab, topRoute?.routeKey) {
     VoiceMemoRecorder(voiceContext)
@@ -1636,7 +1636,9 @@ private class MainContentScope(
       if (event == Lifecycle.Event.ON_STOP) {
         permissionTarget = null; inputVoiceNotice.clear()
         onDismissComposerErrors(gatewayId, conversationId)
-        if (voiceCall.phase != "idle") voiceCall.onBackground()
+        val keepAliveInBackground = (voiceForegroundActive && VoiceCallForegroundController.running) ||
+          voiceCall.pickingVisualMedia
+        if (isActiveVoicePhase(voiceCall.phase) && !keepAliveInBackground) voiceCall.onBackground()
         if (inputVoice.phase != "idle") {
           inputVoice.cancel(); inputVoiceHeld = false
         }
@@ -1647,33 +1649,58 @@ private class MainContentScope(
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
-  var pendingVoiceMode by remember(gatewayId) { mutableStateOf<String?>(null) }
+  var awaitingVoicePermission by remember(gatewayId) { mutableStateOf(false) }
+  var startVoiceWhenConversationReady by remember(gatewayId) { mutableStateOf(false) }
   var activeVoiceConversationId by remember(gatewayId) { mutableStateOf<String?>(null) }
   var voicePermissionDenied by remember(gatewayId) { mutableStateOf(false) }
-  val voicePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    if (granted) {
-      pendingVoiceMode = pendingVoiceMode ?: "auto"
-      if (conversationId == null) onCreateConversation()
-    }
-    else { pendingVoiceMode = null; voicePermissionDenied = true }
-  }
-  fun requestVoice(mode: String) {
-    pendingVoiceMode = mode
-    voicePermissionDenied = false
-    if (ContextCompat.checkSelfPermission(voiceContext, Manifest.permission.RECORD_AUDIO) !=
-      PackageManager.PERMISSION_GRANTED) voicePermission.launch(Manifest.permission.RECORD_AUDIO)
-    else if (conversationId == null) onCreateConversation()
-  }
-  LaunchedEffect(pendingVoiceMode, conversationId) {
-    val mode = pendingVoiceMode ?: return@LaunchedEffect
-    val id = conversationId ?: return@LaunchedEffect
-    if (ContextCompat.checkSelfPermission(voiceContext, Manifest.permission.RECORD_AUDIO) !=
-      PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
-    pendingVoiceMode = null
+  val latestVoiceConversationId by rememberUpdatedState(conversationId)
+  fun launchVoiceCall(id: String) {
+    startVoiceWhenConversationReady = false
     MusicPlayback.pause()
     reader.stop()
     activeVoiceConversationId = id
-    voiceCall.start(id, mode)
+    voiceScope.launch { voiceCall.start(id) }
+  }
+  val voicePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    awaitingVoicePermission = false
+    if (granted) {
+      val id = latestVoiceConversationId
+      if (id != null) {
+        launchVoiceCall(id)
+      } else {
+        startVoiceWhenConversationReady = true
+        onCreateConversation()
+      }
+    } else {
+      startVoiceWhenConversationReady = false
+      voicePermissionDenied = true
+    }
+  }
+  fun requestVoice() {
+    voicePermissionDenied = false
+    if (ContextCompat.checkSelfPermission(voiceContext, Manifest.permission.RECORD_AUDIO) !=
+      PackageManager.PERMISSION_GRANTED) {
+      awaitingVoicePermission = true
+      voicePermission.launch(Manifest.permission.RECORD_AUDIO)
+    } else {
+      val id = latestVoiceConversationId
+      if (id != null) {
+        launchVoiceCall(id)
+      } else {
+        startVoiceWhenConversationReady = true
+        onCreateConversation()
+      }
+    }
+  }
+  LaunchedEffect(startVoiceWhenConversationReady, conversationId) {
+    if (!startVoiceWhenConversationReady) return@LaunchedEffect
+    val id = conversationId ?: return@LaunchedEffect
+    if (ContextCompat.checkSelfPermission(voiceContext, Manifest.permission.RECORD_AUDIO) !=
+      PackageManager.PERMISSION_GRANTED) {
+      startVoiceWhenConversationReady = false
+      return@LaunchedEffect
+    }
+    launchVoiceCall(id)
   }
 
   var taskDetailsOpen by rememberSaveable(gatewayId, connection.taskConversationTaskId) { mutableStateOf(false) }
@@ -2754,13 +2781,14 @@ private class MainContentScope(
                       },
                       showsVoiceCall = !showingAssistantVoiceHeader &&
                         topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
-                      canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
+                      canStartVoiceCall = voiceCall.phase == "idle" &&
+                        !awaitingVoicePermission && !startVoiceWhenConversationReady &&
                         !activeChatConnection.creatingConversation &&
                         activeChatConnection.selectedConversationId != null && !activeChatConnection.sending,
                       onStartVoiceCall = {
                         assistantActionsOpen = false
                         closeKeyboard()
-                        requestVoice("auto")
+                        requestVoice()
                       },
                       canReference = !activeChatConnection.sending,
                       canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
@@ -3070,13 +3098,14 @@ private class MainContentScope(
                   openTaskConversation(taskId)
                 },
                 sidebarGesture = if (isAdaRootSurface || isOrdinaryRootSurface) sidebarGesture else Modifier,
-                canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
+                canStartVoiceCall = voiceCall.phase == "idle" &&
+                  !awaitingVoicePermission && !startVoiceWhenConversationReady &&
                   !chatConn.creatingConversation && chatConn.selectedConversationId != null && !chatConn.sending,
                 voiceBusy = voiceCall.phase != "idle" || inputVoice.phase != "idle",
                 onReselectConnectedComputer = onReselectConnectedComputer,
                 onStartVoiceCall = {
                   assistantActionsOpen = false
-                  requestVoice("auto")
+                  requestVoice()
                 },
                 generatedMediaAccess = generatedMediaAccess,
                 activeMusic = activeMusic,
@@ -3335,7 +3364,7 @@ private class MainContentScope(
                     Spacer(Modifier.navigationBarsPadding())
                   }
                   if (editingOverviewProfile) AssistantProfileSheet(connection.me, { editingOverviewProfile = false },
-                    onLoadAssistantVoiceChoices, onUpdateAssistantProfile,
+                    onLoadAssistantVoiceSettings, onUpdateAssistantProfile,
                     onUploadAvatar = onUploadAssistantAvatar, onLoadModel = onLoadAssistantModel, onSaveModel = onSaveAssistantModel,
                     modelBusy = connection.sending || connection.activeRunId != null || connection.pendingInput != null,
                     onShare = { onBeginConversationShare(overviewAgent.conversationId) }.takeIf {
@@ -3755,7 +3784,7 @@ private class MainContentScope(
                     assistantSettings = {
                       AssistantSettings(meState, {
                         navState.openPushTarget(PushNavTarget.AdaHome)
-                      }, onLoadAssistantVoiceChoices,
+                      }, onLoadAssistantVoiceSettings,
                         onUpdateAssistantProfile, onUploadAssistantAvatar, onLoadAssistantModel, onSaveAssistantModel)
                     },
                     onOpenSharing = { navState.push(MobileRoute.ShareCenter) },
@@ -3957,8 +3986,13 @@ private class MainContentScope(
     }, onDownload = { downloadMusic(activeMusic) })
   LaunchedEffect(activeMusic) { if (activeMusic == null) musicPlayerOpen = false }
   VoiceCallOverlay(
-    voiceCall, voiceScope, voiceExpanded, { voiceExpanded = it },
-    activeVoiceConversationId, voicePermissionDenied,
+    voiceCall = voiceCall,
+    voiceScope = voiceScope,
+    voiceExpanded = voiceExpanded,
+    onExpandedChange = { voiceExpanded = it },
+    activeVoiceConversationId = activeVoiceConversationId,
+    voicePermissionDenied = voicePermissionDenied,
+    onDismissPermissionDenied = { voicePermissionDenied = false },
   )
 }
 }

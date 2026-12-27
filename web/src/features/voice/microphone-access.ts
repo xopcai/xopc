@@ -40,14 +40,24 @@ export async function ensureElectronMicrophonePermission(options?: {
  * default microphone and clears the stale preference so future starts stay fast.
  */
 export async function requestPreferredMicrophoneStream(signal?: AbortSignal): Promise<MediaStream> {
+  signal?.throwIfAborted();
   const constraints = voiceInputConstraints();
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: constraints });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+    if (signal?.aborted) {
+      stream.getTracks().forEach((track) => track.stop());
+      signal.throwIfAborted();
+    }
+    return stream;
   } catch (cause) {
     const name = errorName(cause);
     if (!signal?.aborted && constraints.deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) {
       const { deviceId: _deviceId, ...fallbackConstraints } = constraints;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: fallbackConstraints });
+      if (signal?.aborted) {
+        stream.getTracks().forEach((track) => track.stop());
+        signal.throwIfAborted();
+      }
       useVoicePreferencesStore.getState().setMicrophoneId('');
       return stream;
     }

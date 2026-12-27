@@ -1,6 +1,7 @@
 #ifndef XOPC_LINK_FFI_H
 #define XOPC_LINK_FFI_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -8,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct XopcLinkHandle XopcLinkHandle;
+typedef struct XopcVoiceHandle XopcVoiceHandle;
 
 /**
  * Starts a userspace Iroh QUIC mobile client runtime.
@@ -61,9 +63,89 @@ char *xopc_link_generate_secret_key_hex(void);
 void xopc_link_client_close(XopcLinkHandle *handle);
 
 /**
- * Frees any string returned by `xopc_link_*` functions.
+ * Frees any string returned by `xopc_link_*` or `xopc_voice_*` functions.
  */
 void xopc_link_string_free(char *ptr);
+
+/* ── Voice Protocol v4 QUIC-Opus Media FFI ───────────────────────────────── */
+
+/**
+ * Opens a Voice Protocol v4 QUIC-Opus media session on an existing `XopcLinkHandle`.
+ * `config_json`:
+ *   {
+ *     "peerEndpointId": "<64-hex>",
+ *     "relayUrl": "https://relay.xopc.ai/",
+ *     "directAddrs": ["192.168.1.46:50411"],
+ *     "sessionId": "v4_...",
+ *     "mediaToken": "...",
+ *     "connectionEpoch": 1,
+ *     "sampleRateIn": 16000,
+ *     "sampleRateOut": 24000,
+ *     "codec": "opus"
+ *   }
+ * Writes JSON result to `*out_result_json` (free via `xopc_link_string_free`).
+ */
+XopcVoiceHandle *xopc_voice_open(
+    XopcLinkHandle *link_handle,
+    const char *config_json,
+    char **out_result_json
+);
+
+/**
+ * Encodes one 20ms PCM16 capture frame (FIR resample + Opus DTX/FEC) and sends over QUIC.
+ * Returns: 0 = sent, 1 = DTX suppressed, <0 = error.
+ */
+int32_t xopc_voice_push_capture_pcm(
+    XopcVoiceHandle *voice_handle,
+    uint32_t stream_id,
+    const int16_t *pcm_samples,
+    size_t sample_count,
+    uint8_t flags,
+    uint32_t timestamp_ms
+);
+
+/**
+ * Drains incoming QUIC downlink frames into the adaptive jitter buffer and outputs one 20ms PCM16 frame.
+ * `out_state`: 0 = silence, 1 = audio, 2 = plc_concealed, 3 = fading_out.
+ * Returns samples written (>= 0) or <0 on error.
+ */
+int32_t xopc_voice_poll_playback_pcm(
+    XopcVoiceHandle *voice_handle,
+    int16_t *out_pcm_buffer,
+    size_t expected_samples,
+    uint32_t *out_stream_id,
+    uint32_t *out_played_ms,
+    uint8_t *out_state
+);
+
+/**
+ * Immediately triggers a pop-free cosine fade-out (e.g., 15ms) on local barge-in.
+ * Returns played duration in milliseconds for `barge_in.local` truncation.
+ */
+uint32_t xopc_voice_barge_in_fade(
+    XopcVoiceHandle *voice_handle,
+    uint32_t stream_id,
+    uint16_t fade_ms
+);
+
+/**
+ * Advances the active media epoch on `session.resume` without tearing down the audio pipeline.
+ * Returns 0 on success, <0 on error.
+ */
+int32_t xopc_voice_update_epoch(
+    XopcVoiceHandle *voice_handle,
+    uint16_t new_connection_epoch
+);
+
+/**
+ * Returns newly allocated JSON string with live voice media stats (free via `xopc_link_string_free`).
+ */
+char *xopc_voice_get_stats_json(XopcVoiceHandle *voice_handle);
+
+/**
+ * Closes and frees a `XopcVoiceHandle`. Double-close is a safe no-op.
+ */
+void xopc_voice_close(XopcVoiceHandle *voice_handle);
 
 #ifdef __cplusplus
 }

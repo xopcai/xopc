@@ -6,6 +6,44 @@ import type { P2pPeerPathSnapshot } from './p2p-link-types.js';
 
 const log = createLogger('P2pLink:Process');
 
+export type DaemonVoiceSignalPayload = {
+  kind: 'offer' | 'answer' | 'candidate';
+  sdp?: string;
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+};
+
+export type DaemonVoiceStats = {
+  rttMs: number;
+  jitterMs: number;
+  packetLossPct: number;
+  plcRatePct: number;
+  targetJitterMs: number;
+  queuedFrames: number;
+  underrunCount: number;
+  fecRecoveredCount: number;
+  plcFrames: number;
+  framesPlayed: number;
+  level: 'good' | 'fair' | 'poor';
+};
+
+export type DaemonVoiceEouRequest = {
+  text: string;
+  silenceDurationMs: number;
+  speechDurationMs?: number;
+  isAssistantSpeaking?: boolean;
+  vadMode?: string;
+  recentTurns?: ReadonlyArray<{ role: string; text: string }>;
+};
+
+export type DaemonVoiceEouResponse = {
+  pEndOfTurn: number;
+  pBackchannel: number;
+  source: string;
+  latencyMs: number;
+};
+
 export type DaemonAdminCommand =
   | { cmd: 'allow_peer'; endpoint_id: string }
   | { cmd: 'revoke_peer'; endpoint_id: string }
@@ -14,6 +52,27 @@ export type DaemonAdminCommand =
   | { cmd: 'close_pairing_window' }
   | { cmd: 'network_changed' }
   | { cmd: 'status' }
+  | {
+      cmd: 'voice_open_session';
+      session_id: string;
+      media_token: string;
+      mode: 'quic_opus' | 'webrtc_opus';
+      ipc_socket_path?: string;
+      connection_epoch?: number;
+      opus_config?: {
+        sampleRate: number;
+        channels: number;
+        uplinkBitrateBps: number;
+        downlinkBitrateBps: number;
+        dtx: boolean;
+        inbandFec: boolean;
+      };
+    }
+  | { cmd: 'voice_update_epoch'; session_id: string; connection_epoch: number }
+  | { cmd: 'voice_web_rtc_signal'; session_id: string; signal: DaemonVoiceSignalPayload }
+  | { cmd: 'voice_close_session'; session_id: string }
+  | { cmd: 'voice_session_stats'; session_id: string }
+  | { cmd: 'voice_eval_turn'; request: DaemonVoiceEouRequest }
   | { cmd: 'shutdown' };
 
 export type DaemonEvent =
@@ -27,6 +86,9 @@ export type DaemonEvent =
       uptime_secs?: number;
       relay_connected?: boolean;
     }
+  | { id?: number; event: 'voice_web_rtc_signal'; session_id: string; signal?: DaemonVoiceSignalPayload }
+  | { id?: number; event: 'voice_stats'; session_id: string; stats: DaemonVoiceStats }
+  | { id?: number; event: 'voice_turn_evaluated'; result: DaemonVoiceEouResponse }
   | { id?: number; event: 'ok'; cmd: string; detail?: string | null }
   | { id?: number; event: 'error'; message: string };
 
@@ -110,6 +172,15 @@ export async function spawnP2pLinkDaemon(
     throw new Error('xopc-link-daemon spawned without stdio pipes');
   }
 
+  let closed = false;
+  child.stdin.on('error', (err: NodeJS.ErrnoException) => {
+    if (closed || err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED') {
+      log.debug({ pid: child.pid, code: err.code, errorMessage: err.message }, 'xopc-link-daemon stdin pipe closed');
+      return;
+    }
+    log.warn({ pid: child.pid, code: err.code, errorMessage: err.message }, `xopc-link-daemon stdin error: ${err.message}`);
+  });
+
   const stderrLines = createInterface({ input: child.stderr });
   stderrLines.on('line', (line) => {
     const trimmed = line.trim();
@@ -125,7 +196,6 @@ export async function spawnP2pLinkDaemon(
 
   const pendingReplies = new Map<number, PendingReply>();
   let nextCmdId = 1;
-  let closed = false;
   let readyReceived = false;
 
   const failAllPending = (reason: string) => {
@@ -244,7 +314,15 @@ export async function spawnP2pLinkDaemon(
       timer.unref?.();
       pendingReplies.set(id, { resolve, reject, timer });
       try {
-        child.stdin!.write(`${JSON.stringify({ id, ...cmd })}\n`);
+        child.stdin!.write(`${JSON.stringify({ id, ...cmd })}\n`, (err) => {
+          if (!err) return;
+          const waiter = pendingReplies.get(id);
+          if (waiter) {
+            pendingReplies.delete(id);
+            clearTimeout(waiter.timer);
+            waiter.reject(err);
+          }
+        });
       } catch (err) {
         pendingReplies.delete(id);
         clearTimeout(timer);

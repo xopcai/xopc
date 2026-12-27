@@ -7,7 +7,7 @@ import { messages } from '@/i18n/messages';
 import { CapabilitySettingsSheet } from '@/features/settings/models-hub/capability-settings-sheet';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useVoicePreferencesStore } from '@/stores/voice-preferences-store';
-import { VoiceCallProvider } from '../voice-call-provider';
+import { VoiceCallProvider, encodeImageAttachment } from '../voice-call-provider';
 import { useVoiceCall, type VoiceCallContextValue } from '../voice-call-context';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,9 +29,11 @@ const mocks = vi.hoisted(() => ({
   playerEnqueue: vi.fn(),
   playerResetTurn: vi.fn(),
   playerClear: vi.fn(),
+  playerFadeOutAndClear: vi.fn(),
   playerDuck: vi.fn(),
   playerDuckForVoiceOnset: vi.fn(),
   playerSetMuted: vi.fn(),
+  playerSetSinkId: vi.fn(async () => true),
   playerClose: vi.fn(async () => undefined),
   playerStartRingback: vi.fn(),
   playerStopRingback: vi.fn(),
@@ -54,9 +56,11 @@ vi.mock('@/features/voice/realtime/pcm-player', () => ({
     enqueue = mocks.playerEnqueue;
     resetTurn = mocks.playerResetTurn;
     clear = mocks.playerClear;
+    fadeOutAndClear = mocks.playerFadeOutAndClear;
     duck = mocks.playerDuck;
     duckForVoiceOnset = mocks.playerDuckForVoiceOnset;
     setMuted = mocks.playerSetMuted;
+    setSinkId = mocks.playerSetSinkId;
     close = mocks.playerClose;
     startRingback = mocks.playerStartRingback;
     stopRingback = mocks.playerStopRingback;
@@ -98,8 +102,13 @@ describe('useRealtimeVoice', () => {
   const cancelResponse = vi.fn();
   const cancelTask = vi.fn();
   const acknowledgeAudio = vi.fn();
+  const reportLocalBargeIn = vi.fn();
+  const reportMetricsBatch = vi.fn();
+  const submitApprovalDecision = vi.fn();
+  const sendMultimodalAttachment = vi.fn();
   let onAudioLevel: (level: { level: number; speaking: boolean }) => void;
   let bargeIn = true;
+  let bargeInMode: 'acoustic_instant' | 'transcript_guarded' = 'transcript_guarded';
   let onSamples: (samples: Float32Array) => void;
   const track = { enabled: true, stop: vi.fn(), getSettings: vi.fn<() => MediaTrackSettings>() };
   const cancelCapture = vi.fn();
@@ -114,6 +123,7 @@ describe('useRealtimeVoice', () => {
     mocks.recordedStart.mockResolvedValue({ stop: mocks.recordedStop, cancel: mocks.recordedCancel });
     mocks.transcribe.mockResolvedValue({ text: 'recorded words' });
     bargeIn = true;
+    bargeInMode = 'transcript_guarded';
     track.enabled = true;
     track.getSettings.mockReturnValue({});
     const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
@@ -128,14 +138,23 @@ describe('useRealtimeVoice', () => {
       onAudio = options.onAudio;
       return {
         session: {
-          inputMode: 'server_vad',
-          get bargeIn() { return bargeIn; },
+          inputMode: 'hybrid_eou',
+          get bargeIn() {
+            return { enabled: bargeIn, mode: bargeInMode, localFadeMs: 15 };
+          },
           inputFormat: { sampleRate: 16_000 },
           limits: { maxSessionMs: 600_000 },
         },
+        get bargeInEnabled() { return bargeIn; },
+        get bargeInMode() { return bargeInMode; },
+        localBargeInFadeMs: 15,
         sendAudio,
         setInputMuted,
         reportMetric: vi.fn(),
+        reportMetricsBatch,
+        reportLocalBargeIn,
+        submitApprovalDecision,
+        sendMultimodalAttachment,
         commit,
         stop,
         cancelResponse,
@@ -587,6 +606,24 @@ describe('useRealtimeVoice', () => {
     expect(sendAudio).toHaveBeenCalledOnce();
   });
 
+  it('applies persisted speaker output device on call start and mid-call change', async () => {
+    useVoicePreferencesStore.setState({ speakerId: 'spk-initial' });
+    try {
+      render();
+      await act(async () => voice.startVoiceConversation('same-session'));
+      expect(mocks.playerSetSinkId).toHaveBeenCalledWith('spk-initial');
+      mocks.playerSetSinkId.mockClear();
+      await act(async () => {
+        useVoicePreferencesStore.getState().setSpeakerId('spk-switched');
+      });
+      expect(mocks.playerSetSinkId).toHaveBeenCalledWith('spk-switched');
+    } finally {
+      act(() => {
+        useVoicePreferencesStore.setState({ speakerId: '' });
+      });
+    }
+  });
+
   it('reuses the same conversation key after ending and reconnecting', async () => {
     render();
     await act(async () => voice.startVoiceConversation('same-session'));
@@ -934,6 +971,218 @@ describe('useRealtimeVoice', () => {
     act(() => voice.toggleMute());
     act(() => onEvent({ type: 'response.created', payload: { responseId: 'next' } }));
     expect(voice.responsePhase).toBe('thinking');
+  });
+
+  it('tracks live transcriptHistory across turns, records sent multimodal attachments, and clears on new call start', async () => {
+    render();
+    await act(async () => voice.startVoiceConversation('conv-v4'));
+
+    act(() => {
+      onEvent({ type: 'input.transcript.final', payload: { utteranceId: 'u1', revision: 1, text: 'Check the build status' } });
+      onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
+      onEvent({ type: 'response.text.delta', payload: { responseId: 'r1', delta: 'All checks passed.' } });
+      onEvent({ type: 'response.text.done', payload: { responseId: 'r1' } });
+      onEvent({ type: 'response.done', payload: { responseId: 'r1', finishReason: 'completed', audio: false } });
+    });
+
+    expect(voice.transcriptHistory).toHaveLength(2);
+    expect(voice.transcriptHistory[0]).toMatchObject({ role: 'user', text: 'Check the build status' });
+    expect(voice.transcriptHistory[1]).toMatchObject({ role: 'assistant', text: 'All checks passed.' });
+
+    act(() => {
+      voice.sendAttachment({ mimeType: 'image/jpeg', dataBase64: 'YWJj', caption: 'screen.jpg' });
+    });
+    expect(sendMultimodalAttachment).toHaveBeenCalledOnce();
+    expect(sendMultimodalAttachment).toHaveBeenCalledWith(expect.objectContaining({
+      mimeType: 'image/jpeg',
+      kind: 'image',
+      urlOrBase64Ref: 'data:image/jpeg;base64,YWJj',
+      caption: 'screen.jpg',
+    }));
+    expect(voice.sentAttachments).toHaveLength(1);
+    expect(voice.sentAttachments[0]).toMatchObject({
+      mimeType: 'image/jpeg',
+      caption: 'screen.jpg',
+      previewUrl: 'data:image/jpeg;base64,YWJj',
+    });
+
+    act(() => voice.cancelVoiceInput());
+    expect(voice.transcriptHistory).toEqual([]);
+    expect(voice.sentAttachments).toEqual([]);
+  });
+
+  it('toggles the Live Workspace Drawer with unread badge and opens approvals/artifacts inside VoiceCallProvider', async () => {
+    useLocaleStore.setState({ language: 'en' });
+    let call!: VoiceCallContextValue;
+    function Page() { call = useVoiceCall(); return <p>Page</p>; }
+    act(() => root.render(<MemoryRouter><VoiceCallProvider><Page /></VoiceCallProvider></MemoryRouter>));
+    await act(async () => call.open({ conversationId: 'conv-drawer', name: 'Ada' }));
+
+    act(() => {
+      onEvent({
+        type: 'agent.artifact',
+        payload: {
+          taskId: 't1',
+          artifactId: 'art-1',
+          kind: 'code',
+          title: 'patch.ts',
+          preview: 'export const ok = true;',
+        },
+      });
+      onEvent({
+        type: 'approval.requested',
+        payload: {
+          requestId: 'apr-1',
+          kind: 'approval',
+          title: 'Delete production bucket',
+          summary: 'Removes bucket assets permanently',
+          operation: 'storage.delete',
+          riskLevel: 'high',
+          allowVoiceConfirm: false,
+          version: 1,
+          createdAt: Date.now(),
+        },
+      });
+    });
+
+    const badge = document.querySelector('[data-voice-drawer-badge]');
+    expect(badge?.textContent).toBe('2');
+
+    const toggle = document.querySelector<HTMLButtonElement>('[data-voice-drawer-toggle]')!;
+    await act(async () => toggle.click());
+
+    const drawer = document.querySelector('[data-voice-call-drawer]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain('patch.ts');
+    expect(drawer?.textContent).toContain('Delete production bucket');
+    expect(document.querySelector('[data-voice-drawer-badge]')).toBeNull();
+
+    const approveBtn = [...drawer!.querySelectorAll('button')].find((b) => b.textContent === messages('en').chat.callApprove)!;
+    await act(async () => approveBtn.click());
+    expect(submitApprovalDecision).toHaveBeenCalledExactlyOnceWith('apr-1', 'approve', 'tap');
+
+    // Sending an image from the call footer forwards input.multimodal_attachment and lists it in the drawer.
+    class FakeFileReader {
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = 'data:image/jpeg;base64,RkFLRV9JTUc=';
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('FileReader', FakeFileReader);
+    vi.stubGlobal('Image', class {
+      naturalWidth = 0;
+      naturalHeight = 0;
+      onload: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    });
+    const fileInput = document.querySelector<HTMLInputElement>('[data-voice-image-input]')!;
+    const file = new File(['fake'], 'diagram.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(sendMultimodalAttachment).toHaveBeenCalledWith(expect.objectContaining({
+      mimeType: 'image/jpeg',
+      kind: 'image',
+      urlOrBase64Ref: 'data:image/jpeg;base64,RkFLRV9JTUc=',
+      caption: 'diagram.jpg',
+    }));
+    expect(drawer?.textContent).toContain('diagram.jpg');
+    vi.unstubAllGlobals();
+  });
+
+  it('handles overlapping response.created during tail-drain without cancelling Response B and commits partial transcript on acoustic_instant barge-in', async () => {
+    track.getSettings.mockReturnValue({ echoCancellation: true });
+    bargeInMode = 'acoustic_instant';
+    render();
+    await act(async () => voice.startVoiceConversation('conv-overlap'));
+
+    // Response A finishes text (tail-draining audio on speaker), then server starts Response B
+    mocks.pendingAudio = true;
+    const onPlayedCallbacks: Array<() => void> = [];
+    mocks.playerEnqueue.mockImplementation((_audio: ArrayBuffer, onPlayed: () => void) => {
+      onPlayedCallbacks.push(onPlayed);
+      return 48;
+    });
+    act(() => {
+      onEvent({ type: 'response.created', payload: { responseId: 'resp-a' } });
+      onEvent({ type: 'response.text.delta', payload: { responseId: 'resp-a', delta: 'First sentence.' } });
+      onEvent({ type: 'response.text.done', payload: { responseId: 'resp-a' } });
+      onAudio(new ArrayBuffer(960), 'resp-a');
+      onEvent({ type: 'response.created', payload: { responseId: 'resp-b' } });
+      onEvent({ type: 'response.text.delta', payload: { responseId: 'resp-b', delta: 'Second sentence partial' } });
+      onAudio(new ArrayBuffer(960), 'resp-b');
+    });
+
+    // Must NOT have cancelled resp-b because resp-a was already text-done / draining!
+    expect(cancelResponse).not.toHaveBeenCalled();
+
+    // Draining callback for resp-a still sends acknowledgeAudio for resp-a
+    mocks.pendingAudio = false;
+    act(() => onPlayedCallbacks[0]?.());
+    expect(acknowledgeAudio).toHaveBeenCalledWith('resp-a', 960, 24_000);
+
+    // Acoustic instant barge-in commits partial transcript of resp-b before clearing activeResponseIdRef
+    mocks.pendingAudio = true;
+    act(() => {
+      onAudioLevel({ level: 0.25, speaking: true });
+      onAudioLevel({ level: 0.28, speaking: true });
+      onAudioLevel({ level: 0.3, speaking: true });
+    });
+    expect(reportLocalBargeIn).toHaveBeenCalledWith('resp-b', 0, 24_000, 0.3);
+    expect(voice.transcriptHistory.some((entry) => entry.id === 'assistant:resp-b' && entry.text === 'Second sentence partial')).toBe(true);
+
+    // dismissClarification clears both clarification and pendingApproval for the same requestId
+    act(() => {
+      onEvent({
+        type: 'response.clarification',
+        payload: { responseId: 'resp-b', requestId: 'req-both', kind: 'approval', question: 'Confirm?', version: 1, createdAt: 1 },
+      });
+      onEvent({
+        type: 'approval.requested',
+        payload: {
+          requestId: 'req-both', kind: 'approval', title: 'Confirm', summary: 'Confirm?',
+          operation: 'op', riskLevel: 'medium', allowVoiceConfirm: false, version: 1, createdAt: 1,
+        },
+      });
+    });
+    expect(voice.clarification?.requestId).toBe('req-both');
+    expect(voice.pendingApproval?.requestId).toBe('req-both');
+    act(() => voice.dismissClarification('req-both'));
+    expect(voice.clarification).toBeNull();
+    expect(voice.pendingApproval).toBeNull();
+  });
+
+  it('rejects oversized image attachments > 128 KB instead of falling back to raw oversized data URL', async () => {
+    const oversized = `data:image/jpeg;base64,${'A'.repeat(140 * 1024)}`;
+    class OversizedFileReader {
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = oversized;
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal('FileReader', OversizedFileReader);
+    vi.stubGlobal('Image', class {
+      naturalWidth = 0;
+      naturalHeight = 0;
+      onload: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    });
+    const file = new File(['huge'], 'huge.jpg', { type: 'image/jpeg' });
+    await expect(encodeImageAttachment(file)).rejects.toThrow(/128 KB/);
+    vi.unstubAllGlobals();
   });
 
 });

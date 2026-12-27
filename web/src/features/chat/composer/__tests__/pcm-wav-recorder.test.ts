@@ -217,6 +217,24 @@ describe('PCM WAV recorder helpers', () => {
     expect(actual).toEqual(expected);
   });
 
+  it('attenuates high-frequency alias energy above 8 kHz while preserving 1 kHz speech when downsampling 48 kHz to 16 kHz', () => {
+    const sampleRate = 48_000;
+    const len = 4_800; // 100 ms
+    const speech = Float32Array.from({ length: len }, (_, i) => 0.6 * Math.sin((2 * Math.PI * 1_000 * i) / sampleRate));
+    const aliasTone = Float32Array.from({ length: len }, (_, i) => 0.6 * Math.sin((2 * Math.PI * 14_000 * i) / sampleRate));
+
+    const speechOut = new Int16Array(new PcmStreamEncoder(sampleRate, 16_000).push(speech));
+    const aliasOut = new Int16Array(new PcmStreamEncoder(sampleRate, 16_000).push(aliasTone));
+
+    const rms = (arr: Int16Array) => {
+      let sum = 0;
+      for (let i = 16; i < arr.length; i += 1) sum += (arr[i] / 32_768) ** 2;
+      return Math.sqrt(sum / Math.max(1, arr.length - 16));
+    };
+    expect(rms(speechOut)).toBeGreaterThan(0.35);
+    expect(rms(aliasOut)).toBeLessThan(0.05);
+  });
+
   it('calculates a stable normalized RMS level for local VAD', () => {
     expect(calculateRmsLevel(new Float32Array([]))).toBe(0);
     expect(calculateRmsLevel(new Float32Array([0, 0, 0]))).toBe(0);

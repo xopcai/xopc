@@ -30,7 +30,7 @@ function config() {
 
 describe('VoiceRealtimeRuntime session creation', () => {
   let runtime: VoiceRealtimeRuntime | undefined;
-  const negotiation = { supportedProtocolVersions: [3] as [3], mediaPreferences: ['websocket-pcm'] as ['websocket-pcm'] };
+  const negotiation = { supportedProtocolVersions: [4] as [4], mediaPreferences: ['websocket-pcm'] as ['websocket-pcm'] };
 
   afterEach(() => { runtime?.close(); vi.restoreAllMocks(); });
 

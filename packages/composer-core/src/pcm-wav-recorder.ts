@@ -98,23 +98,75 @@ export function encodePcm16(samples: Float32Array): ArrayBuffer {
   return buffer;
 }
 
-/** Stateful linear resampler for continuous microphone chunks. */
+const FIR_DOWNSAMPLE_TAPS = 15;
+
+function buildLowPassFirKernel(cutoffRatio: number, taps = FIR_DOWNSAMPLE_TAPS): Float32Array {
+  const kernel = new Float32Array(taps);
+  const center = (taps - 1) / 2;
+  let sum = 0;
+  for (let i = 0; i < taps; i += 1) {
+    const n = i - center;
+    const sinc = n === 0 ? 2 * cutoffRatio : Math.sin(2 * Math.PI * cutoffRatio * n) / (Math.PI * n);
+    const hamming = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (taps - 1));
+    kernel[i] = sinc * hamming;
+    sum += kernel[i]!;
+  }
+  if (sum > 0) {
+    for (let i = 0; i < taps; i += 1) kernel[i] = kernel[i]! / sum;
+  }
+  return kernel;
+}
+
+/**
+ * Stateful anti-aliasing resampler for continuous microphone chunks.
+ * Applies a causal Hamming-windowed sinc FIR low-pass filter before downsampling
+ * (e.g., 48 kHz -> 16 kHz) to prevent sibilant/high-frequency aliasing while
+ * preserving exact bit-for-bit continuity across arbitrary chunk boundaries.
+ */
 export class PcmStreamEncoder {
   private pending = new Float32Array(0);
   private position = 0;
+  private readonly firKernel?: Float32Array;
+  private firTail?: Float32Array;
 
   constructor(
     private readonly sourceRate: number,
     private readonly targetRate = TARGET_SAMPLE_RATE,
   ) {
     if (sourceRate <= 0 || targetRate <= 0) throw new Error('PCM sample rates must be positive');
+    if (sourceRate > targetRate) {
+      const cutoffRatio = Math.min(0.45, 0.45 * (targetRate / sourceRate));
+      this.firKernel = buildLowPassFirKernel(cutoffRatio);
+      this.firTail = new Float32Array(this.firKernel.length - 1);
+    }
+  }
+
+  private applyAntiAliasing(chunk: Float32Array): Float32Array {
+    if (!this.firKernel || !this.firTail) return chunk;
+    const taps = this.firKernel.length;
+    const tailLen = taps - 1;
+    const extended = new Float32Array(tailLen + chunk.length);
+    extended.set(this.firTail, 0);
+    extended.set(chunk, tailLen);
+    const filtered = new Float32Array(chunk.length);
+    for (let i = 0; i < chunk.length; i += 1) {
+      let acc = 0;
+      const base = i + tailLen;
+      for (let k = 0; k < taps; k += 1) {
+        acc += extended[base - k]! * this.firKernel[k]!;
+      }
+      filtered[i] = acc;
+    }
+    this.firTail = extended.slice(extended.length - tailLen);
+    return filtered;
   }
 
   push(chunk: Float32Array): ArrayBuffer {
     if (chunk.length === 0) return new ArrayBuffer(0);
-    const input = new Float32Array(this.pending.length + chunk.length);
+    const conditioned = this.applyAntiAliasing(chunk);
+    const input = new Float32Array(this.pending.length + conditioned.length);
     input.set(this.pending);
-    input.set(chunk, this.pending.length);
+    input.set(conditioned, this.pending.length);
     const ratio = this.sourceRate / this.targetRate;
     const output: number[] = [];
     while (this.position + 1 < input.length) {
@@ -134,6 +186,7 @@ export class PcmStreamEncoder {
     const sample = this.pending[Math.min(this.pending.length - 1, Math.floor(this.position))];
     this.pending = new Float32Array(0);
     this.position = 0;
+    if (this.firTail) this.firTail.fill(0);
     return encodePcm16(Float32Array.of(sample));
   }
 }

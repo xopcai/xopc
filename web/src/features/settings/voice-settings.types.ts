@@ -104,7 +104,7 @@ export interface VoiceSettingsState {
       maxDictationMs: number;
       maxConversationMs: number;
       bargeIn: boolean;
-      stt?: { provider: 'alibaba' | 'xopc-cloud'; model: string };
+      stt?: { provider: 'alibaba' | 'xopc-cloud'; model: string; speechNoiseThreshold?: number };
       omni?: {
         provider: 'alibaba' | 'xopc-cloud' | 'qwen-token-plan-cn';
         model: string;

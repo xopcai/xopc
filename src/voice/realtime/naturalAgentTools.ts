@@ -1,11 +1,32 @@
 import { readClarificationPresentation } from '@xopcai/gateway-contract';
-import type { VoiceServerEvent } from '@xopcai/realtime-protocol/voice';
+import type { VoiceServerEvent, VoiceServerEventV4 } from '@xopcai/realtime-protocol/voice';
 
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceAgentBroker, VoiceAgentTask } from './agentBroker.js';
 import type { VoiceEventSink } from './engine.js';
 import type { VoiceChatPublication } from './chat-publication.js';
+import { voiceTelemetry } from './telemetry.js';
 import { formatVoiceReferenceText } from './voice-reference-text.js';
+
+const HIGH_RISK_OPERATION_RE =
+  /(?:delete|remove|rm|exec|shell|bash|terminal|mail\.send|send_email|pay|payment|transfer|billing|secret|credential|browser_act|write_file|push|deploy|publish|grant|revoke)/i;
+
+function classifyApprovalRisk(
+  kind: 'approval' | 'input',
+  operation: string,
+  impact?: string,
+  riskTier?: 'tier2' | 'tier3',
+): { riskLevel: 'low' | 'medium' | 'high'; allowVoiceConfirm: boolean } {
+  if (kind === 'input') {
+    return { riskLevel: 'low', allowVoiceConfirm: true };
+  }
+  const combined = `${operation} ${impact ?? ''}`;
+  if (riskTier === 'tier3' || HIGH_RISK_OPERATION_RE.test(combined)) {
+    return { riskLevel: 'high', allowVoiceConfirm: false };
+  }
+  // Default approval actions require explicit tap confirmation unless low-risk input.
+  return { riskLevel: 'medium', allowVoiceConfirm: false };
+}
 
 const log = createLogger('Voice:NaturalAgent');
 const MAX_CALLS = 256;
@@ -44,7 +65,21 @@ export class NaturalAgentTools {
   private readonly tasks = new Map<string, TaskState>();
   private readonly ownedRuns = new Set<string>();
   private readonly submissions = new Map<string, Promise<VoiceAgentTask>>();
+  private readonly submissionKeysByTaskId = new Map<string, Set<string>>();
   private readonly abort = new AbortController();
+
+  private pruneCompletedTasks(): void {
+    for (const [taskId, state] of this.tasks) {
+      if (this.tasks.size < MAX_TASKS && this.submissions.size < MAX_TASKS) break;
+      if (state.status === 'running') continue;
+      this.tasks.delete(taskId);
+      const keys = this.submissionKeysByTaskId.get(taskId);
+      if (keys) {
+        this.submissionKeysByTaskId.delete(taskId);
+        for (const key of keys) this.submissions.delete(key);
+      }
+    }
+  }
 
   constructor(private readonly options: {
     broker: VoiceAgentBroker;
@@ -53,6 +88,8 @@ export class NaturalAgentTools {
     callId: string;
     send: VoiceEventSink;
     clarification?: (payload: Extract<VoiceServerEvent, { type: 'response.clarification' }>['payload']) => void;
+    approvalRequested?: (payload: Extract<VoiceServerEventV4, { type: 'approval.requested' }>['payload']) => void;
+    artifact?: (payload: Extract<VoiceServerEventV4, { type: 'agent.artifact' }>['payload']) => void;
     publish?: (publication: VoiceChatPublication) => Promise<void>;
     hasSpokenResponse?: (responseId: string) => boolean;
     output: (callId: string, output: object, respond?: boolean) => void;
@@ -122,16 +159,36 @@ export class NaturalAgentTools {
       const key = `${call.turnId ?? call.responseId}:${values.task.trim()}`;
       let submission = this.submissions.get(key);
       if (!submission) {
-        if (this.submissions.size >= MAX_TASKS) throw new Error('Task limit reached');
+        if (this.submissions.size >= MAX_TASKS || this.tasks.size >= MAX_TASKS) this.pruneCompletedTasks();
+        if (this.submissions.size >= MAX_TASKS || this.tasks.size >= MAX_TASKS) throw new Error('Task limit reached');
         submission = this.options.broker.delegate({ conversationId: this.options.conversationId,
           expectedTranscriptId: this.options.transcriptId, turnId: call.id, text: values.task.trim(),
           clientMessageId: `voice-action:${this.options.transcriptId}:${call.id}`, signal: this.abort.signal });
         this.submissions.set(key, submission);
       }
-      const task = await submission;
-      if (this.abort.signal.aborted) return;
+      let task: VoiceAgentTask;
+      try {
+        task = await submission;
+      } catch (error) {
+        if (this.submissions.get(key) === submission) this.submissions.delete(key);
+        throw error;
+      }
+      if (this.abort.signal.aborted) {
+        if (this.submissions.get(key) === submission) this.submissions.delete(key);
+        return;
+      }
       const existing = this.tasks.get(task.taskId);
-      if (existing) { this.options.output(call.id, this.snapshot(existing)); return; }
+      if (existing) {
+        let keys = this.submissionKeysByTaskId.get(task.taskId);
+        if (!keys) { keys = new Set(); this.submissionKeysByTaskId.set(task.taskId, keys); }
+        keys.add(key);
+        this.options.output(call.id, this.snapshot(existing));
+        return;
+      }
+      if (this.tasks.size >= MAX_TASKS) this.pruneCompletedTasks();
+      let keys = this.submissionKeysByTaskId.get(task.taskId);
+      if (!keys) { keys = new Set(); this.submissionKeysByTaskId.set(task.taskId, keys); }
+      keys.add(key);
       const state: TaskState = { task, responseId: call.responseId, status: 'running', text: '' };
       this.tasks.set(task.taskId, state);
       this.ownedRuns.add(task.runId);
@@ -229,16 +286,60 @@ export class NaturalAgentTools {
           state.text = clarificationText;
           state.truncated = false;
           if (typeof event.payload.requestId === 'string') {
+            const presentation = readClarificationPresentation(event.payload);
+            const createdAt = typeof event.payload.createdAt === 'number' ? event.payload.createdAt : Date.now();
+            const requestId = event.payload.requestId.slice(0, 160);
+            const kind = event.payload.kind === 'approval' ? 'approval' : 'input';
+            const version = typeof event.payload.version === 'number' ? event.payload.version : 1;
+            const expiresAt = typeof event.payload.expiresAt === 'number' ? event.payload.expiresAt : undefined;
             const payload: Extract<VoiceServerEvent, { type: 'response.clarification' }>['payload'] = {
-            ...readClarificationPresentation(event.payload), responseId: state.responseId,
-            requestId: event.payload.requestId.slice(0, 160), question: state.text,
-            kind: event.payload.kind === 'approval' ? 'approval' : 'input',
-            version: typeof event.payload.version === 'number' ? event.payload.version : 1,
-            createdAt: typeof event.payload.createdAt === 'number' ? event.payload.createdAt : Date.now(),
-            ...(typeof event.payload.expiresAt === 'number' ? { expiresAt: event.payload.expiresAt } : {}),
+              ...presentation,
+              responseId: state.responseId,
+              requestId,
+              question: state.text,
+              kind,
+              version,
+              createdAt,
+              ...(expiresAt !== undefined ? { expiresAt } : {}),
             };
             if (this.options.clarification) this.options.clarification(payload);
             else this.options.send('response.clarification', payload);
+
+            if (kind === 'approval') {
+              const operation = presentation.approval?.operation || 'agent.action';
+              const { riskLevel, allowVoiceConfirm } = classifyApprovalRisk(
+                kind,
+                operation,
+                presentation.approval?.impact,
+                presentation.approval?.riskTier,
+              );
+              const approvalPayload: Extract<VoiceServerEventV4, { type: 'approval.requested' }>['payload'] = {
+                requestId,
+                taskId: state.task.taskId,
+                responseId: state.responseId,
+                kind,
+                title: (presentation.approval?.operation || 'Action approval required').slice(0, 300),
+                summary: state.text,
+                operation: operation.slice(0, 200),
+                ...(presentation.approval?.target ? { target: presentation.approval.target.slice(0, 1_000) } : {}),
+                ...(presentation.approval?.impact ? { impact: presentation.approval.impact.slice(0, 1_000) } : {}),
+                riskLevel,
+                allowVoiceConfirm,
+                ...(presentation.choiceDetails?.length ? {
+                  choices: presentation.choiceDetails.map((choice) => ({
+                    id: choice.id.slice(0, 120),
+                    label: choice.label.slice(0, 300),
+                    ...(choice.description ? { description: choice.description.slice(0, 600) } : {}),
+                  })),
+                } : {}),
+                ...(presentation.recommendedChoiceId ? { recommendedChoiceId: presentation.recommendedChoiceId.slice(0, 120) } : {}),
+                version,
+                createdAt,
+                ...(expiresAt !== undefined ? { expiresAt } : {}),
+              };
+              voiceTelemetry.recordTiming('approval_push_ms', Math.max(0, Date.now() - createdAt));
+              if (this.options.approvalRequested) this.options.approvalRequested(approvalPayload);
+            }
           }
         }
         if (event.type === 'error') state.error = 'The Agent reported an execution error.';
@@ -280,6 +381,17 @@ export class NaturalAgentTools {
       log.warn({ err, conversationId: this.options.conversationId, taskId: state.task.taskId }, 'Natural voice task delivery failed');
     }
     this.options.send('task.done', { taskId: state.task.taskId, status: state.status === 'running' ? 'failed' : state.status });
+    if (state.status === 'completed' && state.text.trim() && this.options.artifact) {
+      const preview = state.text.trim().slice(0, 8_000);
+      const kind = /```/.test(preview) ? 'code' : /\|.+\|/.test(preview) ? 'table' : 'summary';
+      this.options.artifact({
+        taskId: state.task.taskId,
+        artifactId: `artifact:${state.task.taskId}`,
+        kind,
+        title: preview.split(/\r?\n/)[0]?.slice(0, 120) || 'Task result',
+        preview,
+      });
+    }
     this.options.result(state.task.taskId, this.snapshot(state));
   }
 }

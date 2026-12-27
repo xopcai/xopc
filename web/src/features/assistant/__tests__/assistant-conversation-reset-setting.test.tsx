@@ -63,7 +63,6 @@ describe('AssistantConversationResetSetting', () => {
       state: 'ready' as const,
       displayName: 'Ada',
       appearance: 'loopi' as const,
-      voicePreference: null,
       revision: 1,
       errorMessage: null,
     };

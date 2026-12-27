@@ -21,8 +21,16 @@ describe('realtime voice output gain', () => {
     expect(samples(input)).toEqual([0, 10_000, -10_000]);
   });
 
-  it('limits amplified peaks to valid signed PCM', () => {
-    expect(samples(applyVoiceOutputGain(pcm(25_000, -25_000)))).toEqual([32_767, -32_768]);
+  it('soft-limits amplified peaks cleanly within valid signed PCM without flat hard clipping', () => {
+    const [pos, neg] = samples(applyVoiceOutputGain(pcm(25_000, -25_000)));
+    expect(pos).toBeGreaterThan(24_000);
+    expect(pos).toBeLessThanOrEqual(32_767);
+    expect(neg).toBeLessThan(-24_000);
+    expect(neg).toBeGreaterThanOrEqual(-32_768);
+    expect(pos).toBe(-neg);
+    const [higher] = samples(applyVoiceOutputGain(pcm(32_000)));
+    expect(higher).toBeGreaterThan(pos);
+    expect(higher).toBeLessThanOrEqual(32_767);
   });
 
   it('rejects incomplete samples', () => {

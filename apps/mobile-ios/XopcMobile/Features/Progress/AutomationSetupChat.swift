@@ -97,7 +97,7 @@ struct ScopedAssistantChat: View {
     var automationSetup = false
     let onMaterialized: (ConversationSelection) -> Void
     @State private var selection: ConversationSelection
-    @State private var voiceCall = RealtimeVoiceCall()
+    @Environment(RealtimeVoiceCall.self) private var voiceCall
     @State private var readAloudOwner = UUID()
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.dismiss) private var dismiss

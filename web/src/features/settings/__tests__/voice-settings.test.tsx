@@ -68,3 +68,37 @@ it('saves text processing through the recognition scope', async () => {
   expect(mocks.patch.mock.calls[0][0].voice.input.refinement.mode).toBe('punctuation');
   expect(mocks.patch.mock.calls[0][1]).toBe('transcription');
 });
+
+it('renders English gender labels in TTS voice select and accurate Boson copy without hardcoded Ada', async () => {
+  useLocaleStore.setState({ language: 'en' });
+  mocks.responses.set('/api/voice/models', {
+    stt: {},
+    tts: {},
+    ttsVoices: {
+      'xopc-cloud': [
+        { id: 'voice-a', name: 'Clara', gender: 'female' },
+        { id: 'voice-b', name: 'Leo', gender: 'male' },
+      ],
+    },
+  });
+  mocks.responses.set('/api/voice/boson', {
+    credentialSource: 'env',
+    defaultForNatural: false,
+    voice: 'default',
+    legacyModel: null,
+  });
+
+  await render('speech');
+  const voiceLabels = [...container.querySelectorAll('#voice-tts-xopc-cloud-voice option')].map(el => el.textContent);
+  expect(voiceLabels).toEqual(['Clara · Female', 'Leo · Male']);
+
+  await act(async () => root.render(<MemoryRouter><VoiceSettingsPanel capability="conversation" /></MemoryRouter>));
+  expect(container.textContent).toContain('Open assistant');
+  expect(container.textContent).not.toContain('Open Ada');
+  expect(container.textContent).toContain('Choose the global natural voice model in Models & capabilities');
+  expect(container.textContent).not.toContain('Choose the global natural voice model above');
+
+  await act(async () => root.render(<MemoryRouter><VoiceSettingsPanel capability="conversation" modelSelectorAbove assistantName="Nova" /></MemoryRouter>));
+  expect(container.textContent).toContain('Open Nova');
+  expect(container.textContent).toContain('Choose the global natural voice model above');
+});

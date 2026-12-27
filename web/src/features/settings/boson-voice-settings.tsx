@@ -16,7 +16,15 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 import { bosonVoiceSettingsUrl, fetchBosonVoiceSettings, revealBosonApiKey, saveBosonVoiceSettings } from './voice-config-api';
 
-export function BosonVoiceSettings({ disabled = false }: { disabled?: boolean }) {
+export function BosonVoiceSettings({
+  disabled = false,
+  modelSelectorAbove = false,
+  assistantName,
+}: {
+  disabled?: boolean;
+  modelSelectorAbove?: boolean;
+  assistantName?: string;
+}) {
   const language = useLocaleStore(state => state.language);
   const zh = language === 'zh';
   const { data, error: loadError, mutate } = useSWR(apiUrl(bosonVoiceSettingsUrl), fetchBosonVoiceSettings);
@@ -118,7 +126,9 @@ export function BosonVoiceSettings({ disabled = false }: { disabled?: boolean })
             onClick={() => void save({ voice })}>{zh ? '保存音色' : 'Save voice'}</Button>
           <span className="text-sm text-fg-muted">{data.defaultForNatural
             ? (zh ? '当前全局自然语音模型' : 'Current global natural voice model')
-            : (zh ? '在上方选择全局自然语音模型' : 'Choose the global natural voice model above')}</span>
+            : modelSelectorAbove
+              ? (zh ? '在上方选择全局自然语音模型' : 'Choose the global natural voice model above')
+              : (zh ? '可在「模型与能力」中选择全局自然语音模型' : 'Choose the global natural voice model in Models & capabilities')}</span>
         </div>
       </fieldset>
       <div className="space-y-2 border-t border-edge pt-3">
@@ -132,7 +142,7 @@ export function BosonVoiceSettings({ disabled = false }: { disabled?: boolean })
               setError('');
               void test.startHiggsTest(voice);
             }}>{zh ? '测试通话' : 'Test call'}</Button>}
-          {data.credentialSource && !disabled && !busy && !testing && <Link className="px-2 text-sm text-accent-fg hover:underline" to="/assistant" onClick={closeCapabilitySettings}>{zh ? '打开 Ada' : 'Open Ada'}</Link>}
+          {data.credentialSource && !disabled && !busy && !testing && <Link className="px-2 text-sm text-accent-fg hover:underline" to="/assistant" onClick={closeCapabilitySettings}>{assistantName ? (zh ? `打开 ${assistantName}` : `Open ${assistantName}`) : (zh ? '打开助手' : 'Open assistant')}</Link>}
         </div>
         {testing && <p role="status" className="text-sm text-fg-muted">
           {test.phase !== 'recording' ? (zh ? '正在连接测试通话…' : 'Connecting test call…')

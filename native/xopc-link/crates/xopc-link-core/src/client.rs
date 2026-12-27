@@ -117,6 +117,23 @@ impl XopcLinkClient {
         Ok(addr)
     }
 
+    /// Opens a dedicated Voice Protocol v4 QUIC Datagram (+ BiStream fallback) media channel
+    /// directly to an authorized desktop peer on `ALPN_VOICE_MEDIA_V4`.
+    pub async fn open_voice_media(
+        &self,
+        peer_addr: EndpointAddr,
+        session_id: String,
+        media_token: String,
+    ) -> Result<crate::voice_media::VoiceClientMediaChannel> {
+        crate::voice_media::VoiceClientMediaChannel::connect(
+            &self.endpoint,
+            peer_addr,
+            session_id,
+            media_token,
+        )
+        .await
+    }
+
     async fn peer_proxy(
         &self,
         peer_addr: EndpointAddr,

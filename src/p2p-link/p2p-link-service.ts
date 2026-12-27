@@ -11,7 +11,15 @@ import {
   resolveP2pLinkPeersPath,
   unbindDeviceP2pEndpoint,
 } from './p2p-link-peers.js';
-import { spawnP2pLinkDaemon, type DaemonEvent, type P2pLinkProcessHandle } from './p2p-link-process.js';
+import {
+  spawnP2pLinkDaemon,
+  type DaemonEvent,
+  type DaemonVoiceEouRequest,
+  type DaemonVoiceEouResponse,
+  type DaemonVoiceSignalPayload,
+  type DaemonVoiceStats,
+  type P2pLinkProcessHandle,
+} from './p2p-link-process.js';
 import type {
   P2pLinkPairedPeer,
   P2pLinkServiceConfig,
@@ -619,6 +627,117 @@ export class P2pLinkService extends EventEmitter {
       }
     }
     return this.getStatus();
+  }
+
+  /** Returns true when xopc-link-daemon is running and ready to serve Voice v4 media & EOU IPC. */
+  isVoiceMediaAvailable(): boolean {
+    return this.state === 'running' && this.handle !== null;
+  }
+
+  async openVoiceMediaSession(input: {
+    sessionId: string;
+    mediaToken: string;
+    mode: 'quic_opus' | 'webrtc_opus';
+    ipcSocketPath?: string;
+    connectionEpoch?: number;
+    opusConfig?: {
+      sampleRate: number;
+      channels: number;
+      uplinkBitrateBps: number;
+      downlinkBitrateBps: number;
+      dtx: boolean;
+      inbandFec: boolean;
+    };
+  }): Promise<boolean> {
+    if (!this.handle) return false;
+    try {
+      const reply = await this.handle.sendCommand({
+        cmd: 'voice_open_session',
+        session_id: input.sessionId,
+        media_token: input.mediaToken,
+        mode: input.mode,
+        ...(input.ipcSocketPath ? { ipc_socket_path: input.ipcSocketPath } : {}),
+        ...(input.connectionEpoch !== undefined ? { connection_epoch: input.connectionEpoch } : {}),
+        ...(input.opusConfig ? { opus_config: input.opusConfig } : {}),
+      });
+      return reply.event === 'ok';
+    } catch (err) {
+      const em = err instanceof Error ? err.message : String(err);
+      log.warn({ sessionId: input.sessionId, mode: input.mode, errorMessage: em }, `Failed to open daemon voice media session: ${em}`);
+      return false;
+    }
+  }
+
+  async updateVoiceMediaEpoch(sessionId: string, connectionEpoch: number): Promise<boolean> {
+    if (!this.handle) return false;
+    try {
+      const reply = await this.handle.sendCommand({
+        cmd: 'voice_update_epoch',
+        session_id: sessionId,
+        connection_epoch: connectionEpoch,
+      });
+      return reply.event === 'ok';
+    } catch {
+      return false;
+    }
+  }
+
+  async sendVoiceWebRtcSignal(
+    sessionId: string,
+    signal: DaemonVoiceSignalPayload,
+  ): Promise<DaemonVoiceSignalPayload | null> {
+    if (!this.handle) return null;
+    const reply = await this.handle.sendCommand({
+      cmd: 'voice_web_rtc_signal',
+      session_id: sessionId,
+      signal,
+    });
+    if (reply.event === 'voice_web_rtc_signal') {
+      return reply.signal ?? null;
+    }
+    if (reply.event === 'error') {
+      throw new Error(reply.message);
+    }
+    return null;
+  }
+
+  async closeVoiceMediaSession(sessionId: string): Promise<boolean> {
+    if (!this.handle) return false;
+    try {
+      const reply = await this.handle.sendCommand({
+        cmd: 'voice_close_session',
+        session_id: sessionId,
+      });
+      return reply.event === 'ok';
+    } catch {
+      return false;
+    }
+  }
+
+  async getVoiceMediaStats(sessionId: string): Promise<DaemonVoiceStats | null> {
+    if (!this.handle) return null;
+    try {
+      const reply = await this.handle.sendCommand({
+        cmd: 'voice_session_stats',
+        session_id: sessionId,
+      });
+      return reply.event === 'voice_stats' ? reply.stats : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async evaluateVoiceTurn(request: DaemonVoiceEouRequest): Promise<DaemonVoiceEouResponse | null> {
+    if (!this.handle) return null;
+    try {
+      const reply = await this.handle.sendCommand({
+        cmd: 'voice_eval_turn',
+        request,
+      });
+      return reply.event === 'voice_turn_evaluated' ? reply.result : null;
+    } catch {
+      return null;
+    }
   }
 }
 

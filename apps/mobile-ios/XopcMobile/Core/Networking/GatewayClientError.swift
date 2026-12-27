@@ -7,6 +7,7 @@ enum GatewayClientError: LocalizedError, Equatable {
     case http(statusCode: Int, message: String?)
     case insufficientCredits(message: String?)
     case voiceSessionConflict(message: String?)
+    case voiceError(code: String, message: String?)
     case server(String)
     case transport
 
@@ -31,6 +32,8 @@ enum GatewayClientError: LocalizedError, Equatable {
             message ?? AppLocalization.resolve("cloud_credits_insufficient_message")
         case let .voiceSessionConflict(message):
             message ?? AppLocalization.resolve("Gateway 请求失败（\(409)）")
+        case let .voiceError(_, message):
+            message ?? AppLocalization.resolve("语音通话失败，请重试")
         case let .server(message):
             NSLocalizedString(message, comment: "Gateway error returned or generated at runtime")
         case .transport:

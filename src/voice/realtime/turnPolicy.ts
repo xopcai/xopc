@@ -5,12 +5,19 @@ const MAX_TRANSCRIPT_CHARACTERS = 32_000;
 const MAX_UTTERANCES = 256;
 
 export type TurnDisposition = 'complete' | 'incomplete' | 'backchannel' | 'wait';
-export interface TurnSnapshot { text: string; silenceDurationMs: number }
+export interface TurnSnapshot {
+  text: string;
+  silenceDurationMs: number;
+  speechDurationMs?: number;
+  isAssistantSpeaking?: boolean;
+  vadMode?: 'server_vad' | 'fast_semantic';
+}
 export interface TurnDecision {
   disposition: TurnDisposition;
   confidence: number;
   holdMs: number;
   source: 'provider' | 'semantic' | 'heuristic';
+  latencyMs?: number;
 }
 export interface TurnPolicy { decide(snapshot: TurnSnapshot): TurnDecision | Promise<TurnDecision> }
 
@@ -41,15 +48,18 @@ export class TurnCoordinator {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stoppedAt = 0;
   private decisionGeneration = 0;
+  private waitEscalations = 0;
 
   constructor(
     private readonly onCommit: (text: string, decision: TurnDecision, turnId: string) => void,
     private readonly policy: TurnPolicy = heuristicTurnPolicy,
+    private readonly isAssistantSpeaking: () => boolean = () => false,
   ) {}
 
   start(id: string): void {
     if (this.parts.has(id)) return;
     this.invalidatePendingDecision();
+    this.waitEscalations = 0;
     this.parts.set(id, { stopped: false, startedAt: Date.now() });
   }
 
@@ -91,7 +101,7 @@ export class TurnCoordinator {
     return pruned;
   }
 
-  reset(): void { this.invalidatePendingDecision(); this.parts.clear(); }
+  reset(): void { this.invalidatePendingDecision(); this.waitEscalations = 0; this.parts.clear(); }
   restore(id: string, text: string): void {
     this.invalidatePendingDecision();
     const now = Date.now();
@@ -109,7 +119,15 @@ export class TurnCoordinator {
     const text = this.text();
     if (!text) { this.reset(); return; }
     const generation = this.decisionGeneration;
-    const snapshot = { text, silenceDurationMs: Math.max(0, Date.now() - this.stoppedAt) };
+    const parts = [...this.parts.values()];
+    const firstStartedAt = parts.reduce((min, part) => Math.min(min, part.startedAt), parts[0]!.startedAt);
+    const speechDurationMs = Math.max(0, this.stoppedAt - firstStartedAt);
+    const snapshot: TurnSnapshot = {
+      text,
+      silenceDurationMs: Math.max(0, Date.now() - this.stoppedAt),
+      speechDurationMs,
+      isAssistantSpeaking: this.isAssistantSpeaking(),
+    };
     let result: TurnDecision | Promise<TurnDecision>;
     try { result = this.policy.decide(snapshot); }
     catch { this.schedule(text, heuristicTurnPolicy.decide(snapshot) as TurnDecision, generation); return; }
@@ -138,7 +156,11 @@ export class TurnCoordinator {
     this.timer = setTimeout(() => {
       if (generation !== this.decisionGeneration) return;
       const turnId = [...this.parts.keys()][0]!;
-      if (decision.disposition === 'wait') { this.evaluate(); return; }
+      if (decision.disposition === 'wait' && this.waitEscalations < 2) {
+        this.waitEscalations += 1;
+        this.evaluate();
+        return;
+      }
       this.reset();
       if (decision.disposition !== 'backchannel') this.onCommit(text, decision, turnId);
     }, Math.max(decision.disposition === 'wait' ? FINAL_SETTLE_MS : 0, this.stoppedAt + holdMs - Date.now()));

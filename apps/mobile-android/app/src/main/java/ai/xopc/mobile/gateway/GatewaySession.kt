@@ -372,6 +372,18 @@ class GatewaySession internal constructor(
     linkTransport.reprobeNetwork()
   }
 
+  /**
+   * Returns `true` only when the active Gateway route is a P2P XOPC Link session and the native
+   * QUIC FFI library is loaded, so non-P2P/cloud sessions default to `["websocket-pcm"]`.
+   */
+  fun supportsP2pQuicVoice(): Boolean {
+    if (!AndroidXopcLinkNative.isAvailable) return false
+    val active = synchronized(this) { profile } ?: return false
+    if (active.isCloud || active.p2pLink == null) return false
+    val activeRoute = active.routes.firstOrNull { it.id == active.activeRouteId }
+    return activeRoute?.kind == "p2p"
+  }
+
   fun voiceAuth(): VoiceGatewayAuth {
     val (current, route) = synchronized(this) {
       val active = profile ?: throw IllegalStateException("NOT_PAIRED")

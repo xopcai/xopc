@@ -28,8 +28,8 @@ import androidx.compose.ui.unit.dp
 internal fun AssistantSettings(
   state: MeUiState,
   onOpenAgent: () -> Unit,
-  onLoadAgentVoices: () -> Unit,
-  onUpdateAgentProfile: (String, String, String?, Boolean, String) -> Unit,
+  onLoadVoiceSettings: () -> Unit,
+  onUpdateAgentProfile: (String, String, String?, String?) -> Unit,
   onUploadAvatar: suspend (ByteArray) -> Unit,
   onLoadModel: LoadAssistantModel?,
   onSaveModel: SaveAssistantModel?,
@@ -75,7 +75,7 @@ internal fun AssistantSettings(
     AssistantProfileSheet(
       state,
       { agentEditorOpen = false },
-      onLoadAgentVoices,
+      onLoadVoiceSettings,
       onUpdateAgentProfile,
       onUploadAvatar,
       onLoadModel,
