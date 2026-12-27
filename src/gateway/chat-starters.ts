@@ -623,11 +623,10 @@ function buildCloudColdStartCards(readiness: WelcomeReadinessSnapshot, locale: '
     },
   ];
 
-  const ordered = [
-    ...definitions.filter((item) => item.unexplored),
-    ...definitions.filter((item) => !item.unexplored),
-  ];
-  return ordered.slice(0, 4).map((item) => item.card);
+  return definitions
+    .filter((item) => item.unexplored)
+    .slice(0, 4)
+    .map((item) => item.card);
 }
 
 function buildColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' | 'en'): MobileChatStarterCard[] {
