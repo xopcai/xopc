@@ -60,19 +60,37 @@ describe('cloud-onboarding-concierge', () => {
     // Minimal prompt mode skips onboarding concierge
     expect(buildCloudOnboardingConciergeContext({ promptMode: 'minimal' })).toBeUndefined();
 
-    // Graduates once the user creates their first automation
+    // Built-in system-managed automations (e.g. proactivity.tick) must NOT suppress Day-1 onboarding
+    saveAutomation({
+      id: 'system-proactivity',
+      name: 'Personal AI attention checks',
+      enabled: true,
+      trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000, anchorMs: 1_700_000_000_000 } },
+      action: { kind: 'system', capability: 'proactivity.tick' },
+      conversationMode: 'continuous',
+      delivery: { notificationPolicy: 'none', destinations: [] },
+      management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+      state: { nextRunAtMs: Date.now() + 60_000 },
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    });
+    expect(
+      buildCloudOnboardingConciergeContext({ promptMode: 'full', toolNames: ['clarify', 'emit_a2ui_surface'] }),
+    ).toContain('<cloud_onboarding_concierge>');
+
+    // Graduates once the user creates their first real automation
     saveAutomation({
       id: 'auto-day1-1',
       name: 'Morning AI Brief',
       enabled: true,
       trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'Asia/Shanghai' } },
-      action: { kind: 'agent_turn', message: 'Summarize top AI news' },
+      action: { kind: 'agent', instruction: 'Summarize top AI news' },
       conversationMode: 'new_session',
-      delivery: { mode: 'none' },
+      delivery: { notificationPolicy: 'all', destinations: [] },
       state: {},
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
-    } as never);
+    });
     expect(buildCloudOnboardingConciergeContext({ promptMode: 'full', toolNames: ['clarify', 'emit_a2ui_surface'] })).toBeUndefined();
   });
 

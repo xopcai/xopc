@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MobileChatStartersResponseSchema } from '@xopcai/gateway-contract';
 
+import { saveAutomation } from '../../../../automations/storage/index.js';
 import { openXopcDatabase, closeXopcDatabase } from '../../../../storage/sqlite/index.js';
 import { ConfigSchema } from '../../../../config/schema.js';
 import * as proactiveHub from '../../../../proactive-hub/index.js';
@@ -229,7 +230,27 @@ describe('Chat starter routes', () => {
       vi.spyOn(proactiveHub, 'listProactiveInboxItems').mockReturnValue([]);
       vi.spyOn(proactiveHub, 'listPulseDigests').mockReturnValue([]);
 
+      // Seed internal system-managed automations (proactivity tick & pulse flush)
+      // exactly like a freshly booted Cloud Cell — these must NOT hide cloud:day1-concierge.
+      saveAutomation({
+        id: 'system-proactivity',
+        name: 'Personal AI attention checks',
+        enabled: true,
+        trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 60_000, anchorMs: 1_700_000_000_000 } },
+        action: { kind: 'system', capability: 'proactivity.tick' },
+        conversationMode: 'continuous',
+        delivery: { notificationPolicy: 'none', destinations: [] },
+        management: { owner: 'proactivity', editable: ['enabled', 'trigger'], runnable: true, deletable: false },
+        state: { nextRunAtMs: Date.now() + 60_000 },
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      });
+
       const app = createApp();
+      const readinessRes = await app.request('/api/chat/welcome-readiness');
+      expect(readinessRes.status).toBe(200);
+      expect(((await readinessRes.json()) as { payload: { hasAutomations: boolean } }).payload.hasAutomations).toBe(false);
+
       const res = await app.request('/api/chat/starters?locale=zh');
       expect(res.status).toBe(200);
       const body = (await res.json()) as { ok: boolean; payload: unknown };

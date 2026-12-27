@@ -1,3 +1,4 @@
+import { isUserAutomation } from '../../automations/domain/defaults.js';
 import { listAutomations } from '../../automations/storage/index.js';
 import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { getSqliteDatabase, isXopcDatabaseOpen, listConnectorConnections } from '../../storage/sqlite/index.js';
@@ -24,7 +25,7 @@ export function buildCloudOnboardingConciergeContext(
   if (!isXopcDatabaseOpen()) return undefined;
 
   try {
-    if (listAutomations().length > 0) return undefined;
+    if (listAutomations().some(isUserAutomation)) return undefined;
   } catch {
     return undefined;
   }
