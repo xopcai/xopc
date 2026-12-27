@@ -92,6 +92,10 @@ import { ExecutionContextCoordinator, type ExecutionContextPlan } from './contex
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { createAgentTurnToolPolicy } from './authorization/tool-authorizer.js';
 import { WorkspaceRuntimeRegistry, type WorkspaceRuntime } from './workspace-runtime/registry.js';
+import {
+  buildHybridCompanionPromptContext,
+  getHybridCompanionContextVersion,
+} from '../endpoint-tools/hybrid-companion-context.js';
 import { replaceAgentSystemPrompt } from './prompt/agent-system-prompt.js';
 import type { SystemPromptBuildOptions } from './prompt/service-prompt-builder.js';
 import type { AgentTurnPolicy } from './orchestration/agent-turn-policy.js';
@@ -197,6 +201,7 @@ export interface AgentInstance {
   activeProjectContext?: string;
   interactionStateVersion?: number;
   userContextAccessVersion: string;
+  companionContextVersion?: string;
   executionToolPolicyVersion: string;
   toolAvailabilityVersion: string;
   pluginRuntimeAccessVersion?: string;
@@ -735,6 +740,7 @@ export class AgentManager implements AgentInstanceGateway {
       activeProjectContext: this.composeDynamicProjectContext(
         baseProjectContext,
         this.buildActiveCapabilityContext(instance, activeCapabilityNames, registeredToolNames),
+        buildHybridCompanionPromptContext(this.config.endpointTools),
       ),
       ...promptOverrides,
     };
@@ -1250,7 +1256,10 @@ export class AgentManager implements AgentInstanceGateway {
           modelRef,
           agentId: profile.agentId,
           thinkingLevel,
-          activeProjectContext,
+          activeProjectContext: this.composeDynamicProjectContext(
+            activeProjectContext,
+            buildHybridCompanionPromptContext(this.config.endpointTools),
+          ),
         }),
         model,
         thinkingLevel,
@@ -1301,15 +1310,18 @@ export class AgentManager implements AgentInstanceGateway {
     const nextProjectContext = this.buildExecutionScopeContext(instance.conversationId);
     const interactionStateVersion = this.getInteractionStateVersion(instance.conversationId);
     const userContextAccessVersion = this.getUserContextAccessVersion(instance.conversationId);
+    const companionContextVersion = getHybridCompanionContextVersion(this.config.endpointTools);
 
     if (!force && nextProjectContext === instance.activeProjectContext
       && interactionStateVersion === instance.interactionStateVersion
-      && userContextAccessVersion === instance.userContextAccessVersion) {
+      && userContextAccessVersion === instance.userContextAccessVersion
+      && companionContextVersion === instance.companionContextVersion) {
       return;
     }
     instance.activeProjectContext = nextProjectContext;
     instance.interactionStateVersion = interactionStateVersion;
     instance.userContextAccessVersion = userContextAccessVersion;
+    instance.companionContextVersion = companionContextVersion;
     replaceAgentSystemPrompt(instance.agent, this.buildSystemPromptForInstance(instance));
     log.debug({ conversationId: instance.conversationId }, 'Dynamic agent context changed; system prompt refreshed');
   }

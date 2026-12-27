@@ -7,12 +7,15 @@ const log = createLogger('CloudStandbyClient');
 
 export const CLOUD_CELL_HIBERNATED_CLOSE_CODE = 4100;
 
+export type CloudCompanionUnattendedMode = 'locked_block' | 'locked_projects_only';
+
 export interface CloudStandbyProjectSummary {
   id: string;
   label: string;
   tier: 'read_only' | 'code_edit' | 'dev_exec';
   gitBranch?: string;
   summary?: string;
+  allowCodingAgent?: boolean;
 }
 
 export interface CloudStandbyPayload {
@@ -21,17 +24,24 @@ export interface CloudStandbyPayload {
   displayName: string;
   platform: string;
   paused: boolean;
+  screenLocked: boolean;
+  unattendedMode: CloudCompanionUnattendedMode;
+  activeToolLabel?: string | null;
   chromeConnected: boolean;
   chromeTabsCount: number;
   projects: CloudStandbyProjectSummary[];
   capabilities: string[];
+  codingAgents: string[];
 }
 
 export interface CloudStandbyClientOptions {
   getTarget: () => DesktopGatewayTarget | undefined;
+  getAuthToken?: () => Promise<string | undefined>;
+  onAuthRejected?: () => Promise<void>;
   getPayload: () => Promise<CloudStandbyPayload>;
   onCellAwake: (info: { cellEndpointId?: string; cellGeneration: number }) => void;
   onCellHibernated: () => void;
+  onRemotePausedChanged?: (paused: boolean) => void;
   onStateChange?: (connected: boolean, cellLifecycle?: string) => void;
 }
 
@@ -108,14 +118,22 @@ export class CloudStandbyClient {
     const target = this.options.getTarget();
     if (!target?.isCloud) return;
 
-    const wsUrl = `${target.origin.replace(/^http/i, 'ws')}/api/cloud/companion/ws`;
-    const ws = new WebSocket(wsUrl, {
-      headers: {
-        Authorization: `Bearer ${target.token}`,
-        'x-xopc-client-kind': 'electron',
-      },
-      handshakeTimeout: 12_000,
-    });
+    void (async () => {
+      const resolvedToken = (await this.options.getAuthToken?.().catch(() => undefined)) || target.token;
+      if (this.stopped || this.ws) return;
+      const wsUrl = `${target.origin.replace(/^http/i, 'ws')}/api/cloud/companion/ws`;
+      const ws = new WebSocket(wsUrl, {
+        headers: {
+          Authorization: `Bearer ${resolvedToken}`,
+          'x-xopc-client-kind': 'electron',
+        },
+        handshakeTimeout: 12_000,
+      });
+      this.attachSocket(ws, target);
+    })();
+  }
+
+  private attachSocket(ws: WebSocket, target: DesktopGatewayTarget): void {
     this.ws = ws;
 
     ws.once('open', () => {
@@ -173,6 +191,8 @@ export class CloudStandbyClient {
         this.lastCellLifecycle = 'wakeable';
         this.options.onStateChange?.(true, 'wakeable');
         this.options.onCellHibernated();
+      } else if (type === 'companion.set_paused' && typeof msg.paused === 'boolean') {
+        this.options.onRemotePausedChanged?.(msg.paused);
       }
     });
 
@@ -181,10 +201,13 @@ export class CloudStandbyClient {
       this.connected = false;
       clearInterval(this.pingTimer);
       this.options.onStateChange?.(false, this.lastCellLifecycle);
-      if (res.statusCode === 401 && target.onCloudUnauthorized) {
-        void target.onCloudUnauthorized().finally(() => {
-          this.scheduleReconnect(1_000);
-        });
+      if (res.statusCode === 401) {
+        void Promise.resolve(this.options.onAuthRejected?.())
+          .then(() => target.onCloudUnauthorized?.())
+          .catch(() => {})
+          .finally(() => {
+            this.scheduleReconnect(2_000);
+          });
       } else {
         this.scheduleReconnect();
       }

@@ -269,6 +269,22 @@ export class EndpointRegistry {
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
   }
 
+  /**
+   * Produces a per-connection HMAC-SHA256 signature bound to the endpoint's secret `turnToken`
+   * (never exposed to the LLM) so remote mobile/web command approvals cannot be forged by tool args.
+   */
+  signRemoteApproval(
+    endpointId: string,
+    payload: { approvalId: string; argsHash: string; approvedAt: number },
+  ): string | undefined {
+    const connection = this.connectionByEndpointId.get(endpointId);
+    if (!connection || connection.transport.readyState !== 1) return undefined;
+    return crypto
+      .createHmac('sha256', connection.turnToken)
+      .update(`remote-approval:v1:${payload.approvalId}:${payload.argsHash}:${payload.approvedAt}`)
+      .digest('hex');
+  }
+
   send(endpointId: string, type: ServerEndpointMessage['type'], payload: unknown): void {
     const connection = this.connectionByEndpointId.get(endpointId);
     if (!connection || connection.transport.readyState !== 1) {

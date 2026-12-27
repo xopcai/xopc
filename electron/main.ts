@@ -691,6 +691,12 @@ function createWindow(): void {
         focusOrCreateMainWindow();
         toggleMainWindowDevTools(mainWindow);
       },
+      toggleCompanionPaused: () => {
+        const host = gatewayCoordinator.getDesktopEndpointHost();
+        if (host) {
+          host.setPaused(!host.isPaused());
+        }
+      },
       quit: () => {
         app.quit();
       },
@@ -826,6 +832,7 @@ app.whenReady().then(async () => {
     assertMainRenderer,
     getEndpointHost: () => gatewayCoordinator.getDesktopEndpointHost(),
     getProjectMountStore: () => gatewayCoordinator.getProjectMountStore(),
+    getCompanionAuditLog: (limit?: number) => gatewayCoordinator.getCompanionAuditLog(limit),
     externalIntake,
   });
 

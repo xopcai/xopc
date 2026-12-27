@@ -30,6 +30,8 @@ const mountedProjectRecordSchema = z.strictObject({
   identity: z.string().min(1),
   tier: desktopProjectPermissionTierSchema,
   addedAt: z.number().int().nonnegative(),
+  allowCodingAgent: z.boolean().optional(),
+  isolateWorktree: z.boolean().optional(),
 });
 
 const projectMountStateSchema = z.strictObject({
@@ -48,9 +50,28 @@ export interface ProjectCommandConfirmationRequest {
   reason: string;
 }
 
+export interface ProjectAuditEntry {
+  ts: number;
+  toolName: string;
+  projectId?: string;
+  projectLabel?: string;
+  summary: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface ProjectMountStoreOptions {
   settingsPath: () => string;
   confirmCommand?: (req: ProjectCommandConfirmationRequest, signal: AbortSignal) => Promise<boolean>;
+  isDesktopInteractive?: () => boolean;
+  /** Cryptographic verifier bound to the active EndpointTurnClaim secret so LLMs cannot forge remoteApproval. */
+  verifyRemoteApprovalSignature?: (input: {
+    approvalId: string;
+    argsHash: string;
+    approvedAt: number;
+    signature: string;
+  }) => boolean;
+  onAudit?: (entry: ProjectAuditEntry) => void;
   onChanged?: () => void;
 }
 
@@ -302,6 +323,7 @@ function jsonErr(error: string, message?: string) {
 
 export class ProjectMountStore {
   private updates = Promise.resolve();
+  private readonly consumedApprovalIds = new Set<string>();
 
   constructor(private readonly options: ProjectMountStoreOptions) {}
 
@@ -370,7 +392,12 @@ export class ProjectMountStore {
       const state = await this.load();
       const existing = state.projects.find((p) => p.id === projectId);
       if (!existing) throw new Error('PROJECT_NOT_FOUND');
-      const updated: MountedProjectRecord = { ...existing, tier: validTier };
+      const updated: MountedProjectRecord = {
+        ...existing,
+        tier: validTier,
+        // Downgrading below dev_exec automatically disables coding agent execution
+        ...(validTier !== 'dev_exec' ? { allowCodingAgent: false } : {}),
+      };
       await this.save({
         revision: state.revision + 1,
         projects: state.projects.map((p) => (p.id === projectId ? updated : p)),
@@ -379,6 +406,37 @@ export class ProjectMountStore {
     });
     this.updates = task.then(() => undefined, () => undefined);
     return task;
+  }
+
+  async updateCodingPolicy(
+    projectId: string,
+    patch: { allowCodingAgent?: boolean; isolateWorktree?: boolean },
+  ): Promise<MountedProjectRecord> {
+    const task = this.updates.then(async () => {
+      const state = await this.load();
+      const existing = state.projects.find((p) => p.id === projectId);
+      if (!existing) throw new Error('PROJECT_NOT_FOUND');
+      const allowCodingAgent = patch.allowCodingAgent ?? existing.allowCodingAgent ?? false;
+      if (allowCodingAgent && existing.tier !== 'dev_exec') {
+        throw new Error('PROJECT_DEV_EXEC_REQUIRED_FOR_CODING_AGENT');
+      }
+      const updated: MountedProjectRecord = {
+        ...existing,
+        allowCodingAgent,
+        isolateWorktree: patch.isolateWorktree ?? existing.isolateWorktree ?? true,
+      };
+      await this.save({
+        revision: state.revision + 1,
+        projects: state.projects.map((p) => (p.id === projectId ? updated : p)),
+      });
+      return updated;
+    });
+    this.updates = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  async getVerifiedMount(projectId: string): Promise<MountedProjectRecord> {
+    return this.verifyMount(projectId);
   }
 
   async removeProject(projectId: string): Promise<boolean> {
@@ -454,6 +512,7 @@ export class ProjectMountStore {
         tier: rec.tier,
         ...(gitBranch ? { gitBranch } : {}),
         ...(summaryParts.length ? { summary: summaryParts.join('\n').slice(0, 2_048) } : {}),
+        ...(rec.allowCodingAgent ? { allowCodingAgent: true } : {}),
       });
     }
     return summaries;
@@ -846,28 +905,76 @@ export class ProjectMountStore {
     const argv = Array.isArray(args.argv) ? args.argv.map(String) : [];
     if (argv.length === 0 || !argv[0]) return jsonErr('PROJECT_INVALID_COMMAND');
 
-    const cwd =
-      typeof args.relativeCwd === 'string' && args.relativeCwd.trim()
-        ? (await this.resolveConfinedPath(mount, args.relativeCwd, { allowRoot: true })).absPath
-        : mount.path;
+    const relativeCwd = typeof args.relativeCwd === 'string' && args.relativeCwd.trim()
+      ? args.relativeCwd.trim()
+      : undefined;
+    const cwd = relativeCwd
+      ? (await this.resolveConfinedPath(mount, relativeCwd, { allowRoot: true })).absPath
+      : mount.path;
 
     const safety = classifyCommandSafety(argv);
     if (!safety.autoAllow) {
-      if (!this.options.confirmCommand) {
-        return jsonErr('PROJECT_COMMAND_CONFIRMATION_REQUIRED', safety.reason);
-      }
-      const approved = await this.options.confirmCommand(
-        {
-          projectId: mount.id,
-          projectLabel: mount.label,
-          argv,
-          cwd,
-          reason: safety.reason,
-        },
-        signal,
+      // Check for a fresh, single-use, HMAC-signed remote approval bound to this exact command & endpoint session
+      const remoteApproval = args.remoteApproval && typeof args.remoteApproval === 'object'
+        ? (args.remoteApproval as {
+            approvalId?: unknown;
+            approved?: unknown;
+            argsHash?: unknown;
+            approvedAt?: unknown;
+            signature?: unknown;
+          })
+        : undefined;
+      const expectedArgsHash = sha256Hex(JSON.stringify([mount.id, argv, relativeCwd ?? '']));
+      const nowMs = Date.now();
+      const approvalId = typeof remoteApproval?.approvalId === 'string' ? remoteApproval.approvalId : '';
+      const signature = typeof remoteApproval?.signature === 'string' ? remoteApproval.signature : '';
+      const approvedAt = typeof remoteApproval?.approvedAt === 'number' ? remoteApproval.approvedAt : 0;
+      const signatureValid = Boolean(
+        this.options.verifyRemoteApprovalSignature
+        && approvalId
+        && signature
+        && this.options.verifyRemoteApprovalSignature({
+          approvalId,
+          argsHash: expectedArgsHash,
+          approvedAt,
+          signature,
+        }),
       );
-      if (!approved) {
-        return jsonErr('PROJECT_COMMAND_DENIED', 'Command was declined by the desktop user.');
+      const remoteApprovedValid = Boolean(
+        remoteApproval?.approved === true
+        && approvalId
+        && !this.consumedApprovalIds.has(approvalId)
+        && typeof remoteApproval.argsHash === 'string'
+        && remoteApproval.argsHash === expectedArgsHash
+        && nowMs - approvedAt <= 120_000
+        && approvedAt - nowMs <= 15_000
+        && signatureValid,
+      );
+
+      if (remoteApprovedValid) {
+        this.consumedApprovalIds.add(approvalId);
+        if (this.consumedApprovalIds.size > 500) {
+          const oldest = this.consumedApprovalIds.values().next().value;
+          if (oldest) this.consumedApprovalIds.delete(oldest);
+        }
+      } else {
+        const interactive = this.options.isDesktopInteractive ? this.options.isDesktopInteractive() : Boolean(this.options.confirmCommand);
+        if (!interactive || !this.options.confirmCommand) {
+          return jsonErr('PROJECT_REMOTE_APPROVAL_REQUIRED', safety.reason);
+        }
+        const approved = await this.options.confirmCommand(
+          {
+            projectId: mount.id,
+            projectLabel: mount.label,
+            argv,
+            cwd,
+            reason: safety.reason,
+          },
+          signal,
+        );
+        if (!approved) {
+          return jsonErr('PROJECT_COMMAND_DENIED', 'Command was declined by the desktop user.');
+        }
       }
     }
 
@@ -961,10 +1068,39 @@ export class ProjectMountStore {
       return {
         descriptor,
         execute: async (args, context) => {
+          const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
+          const summary = name === 'desktop.project.run_command' && Array.isArray(args.argv)
+            ? args.argv.map(String).join(' ').slice(0, 160)
+            : typeof args.relativePath === 'string'
+              ? args.relativePath.slice(0, 160)
+              : typeof args.query === 'string'
+                ? `grep: ${args.query.slice(0, 120)}`
+                : name;
           try {
-            return await handler(args, context.signal);
+            const res = await handler(args, context.signal);
+            const first = res.content[0];
+            const val = first && first.type === 'json' && first.value && typeof first.value === 'object'
+              ? (first.value as { ok?: boolean; error?: string })
+              : undefined;
+            this.options.onAudit?.({
+              ts: Date.now(),
+              toolName: name,
+              projectId,
+              summary,
+              ok: val?.ok !== false,
+              ...(val?.ok === false && val.error ? { error: val.error } : {}),
+            });
+            return res;
           } catch (err) {
             const code = err instanceof Error ? err.message : 'PROJECT_OPERATION_FAILED';
+            this.options.onAudit?.({
+              ts: Date.now(),
+              toolName: name,
+              projectId,
+              summary,
+              ok: false,
+              error: code,
+            });
             if (/^PROJECT_[A-Z_]+$/.test(code)) {
               return jsonErr(code);
             }

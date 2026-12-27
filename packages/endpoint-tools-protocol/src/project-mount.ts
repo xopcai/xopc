@@ -407,6 +407,18 @@ export function desktopProjectDescriptors(): EndpointToolDescriptor[] {
         },
         relativeCwd: relPathSchema,
         timeoutMs: { type: 'integer', minimum: 1_000, maximum: 120_000 },
+        remoteApproval: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['approvalId', 'approved', 'argsHash', 'approvedAt', 'signature'],
+          properties: {
+            approvalId: projectIdSchema,
+            approved: { type: 'boolean' },
+            argsHash: sha256Schema,
+            approvedAt: { type: 'integer', minimum: 0 },
+            signature: sha256Schema,
+          },
+        },
       },
     },
     outputSchema: jsonOutputEnvelope({

@@ -13,9 +13,12 @@ import {
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
 import type { EmbeddedOutboundProxyConfig } from '../browser/profile-store.js';
 import type { EmbeddedBrowserService } from '../browser/browser-host.js';
+import { appendFile } from 'node:fs/promises';
 import { ChromeBridgeRelay } from '../browser/chrome-bridge-relay.js';
+import { LocalCodingRunner } from '../coding/local-coding-runner.js';
 import { DesktopEndpointHost } from '../endpoint/desktop-host.js';
-import { ProjectMountStore } from '../files/project-mount-store.js';
+import { ProjectMountStore, type ProjectAuditEntry } from '../files/project-mount-store.js';
+import { updateTrayCompanionStatus } from '../tray.js';
 import {
   ensureGatewayConfigForElectron,
   getElectronUserPaths,
@@ -135,8 +138,22 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let activeGateway: DesktopGatewayTarget | undefined;
   let desktopEndpointHost: DesktopEndpointHost | undefined;
   let chromeBridgeRelay: ChromeBridgeRelay | undefined;
+  const companionAuditEntries: ProjectAuditEntry[] = [];
+  const recordCompanionAudit = (entry: ProjectAuditEntry) => {
+    companionAuditEntries.unshift(entry);
+    if (companionAuditEntries.length > 100) companionAuditEntries.length = 100;
+    const auditFile = join(app.getPath('userData'), 'companion-audit.jsonl');
+    void appendFile(auditFile, `${JSON.stringify(entry)}\n`, 'utf8').catch(() => {});
+  };
+
   const projectMountStore = new ProjectMountStore({
     settingsPath: () => join(app.getPath('userData'), 'cloud-project-mounts.json'),
+    isDesktopInteractive: () => {
+      const win = deps.getMainWindow();
+      return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !desktopEndpointHost?.isScreenLocked());
+    },
+    verifyRemoteApprovalSignature: (input) => Boolean(desktopEndpointHost?.verifyRemoteApprovalSignature(input)),
+    onAudit: recordCompanionAudit,
     confirmCommand: async (req, signal) => {
       const win = deps.getMainWindow();
       if (!win || win.isDestroyed() || signal.aborted) return false;
@@ -156,6 +173,11 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     onChanged: () => {
       desktopEndpointHost?.notifyStandbyMetadataChanged();
     },
+  });
+  const localCodingRunner = new LocalCodingRunner({
+    projectMountStore,
+    jobsDir: () => join(app.getPath('userData'), 'coding-jobs'),
+    onAudit: recordCompanionAudit,
   });
   let cachedVerifiedGatewayId: string | undefined;
   let cachedOutboundProxy: EmbeddedOutboundProxyConfig | undefined;
@@ -182,14 +204,26 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
       extraTools: () => [
         ...projectMountStore.definitions(),
+        ...localCodingRunner.definitions(),
         ...(chromeBridgeRelay?.getStatus().connected ? [chromeBridgeRelay.toolDefinition()] : []),
       ],
       getStandbyProjects: () => projectMountStore.collectSummaries(),
+      getCodingAgents: () => localCodingRunner.listAvailableAgentNames(),
       getChromeBridgeStatus: () => {
         const status = chromeBridgeRelay?.getStatus();
         return status ? { connected: status.connected, tabsCount: status.tabsCount } : { connected: false, tabsCount: 0 };
       },
       onCompanionStateChange: (state) => {
+        if (activeGateway?.isCloud) {
+          updateTrayCompanionStatus({
+            connected: state.cellAttached,
+            standbyConnected: state.standbyConnected,
+            paused: state.paused,
+            activeToolLabel: state.activeToolLabel,
+          });
+        } else {
+          updateTrayCompanionStatus(undefined);
+        }
         const win = deps.getMainWindow();
         if (win && !win.isDestroyed()) {
           win.webContents.send('desktop-endpoint:companion-state', state);
@@ -1011,6 +1045,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     getActiveGateway: () => activeGateway,
     getDesktopEndpointHost: () => desktopEndpointHost,
     getProjectMountStore: () => projectMountStore,
+    getCompanionAuditLog: (limit = 20) => companionAuditEntries.slice(0, Math.max(1, Math.min(100, limit))),
     getVerifiedGatewayId,
     getOutboundProxy,
     getDesktopFileRoots: () => desktopFileRoots,
@@ -1026,6 +1061,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
         desktopPowerBridge.detach({ notifyDisconnect: !isEmbeddedGatewayRegistered() }),
         desktopEndpointHost?.close(),
         chromeBridgeRelay?.close(),
+        Promise.resolve(localCodingRunner.dispose()),
       ]);
       chromeBridgeRelay = undefined;
     },

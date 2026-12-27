@@ -1,0 +1,269 @@
+import { z } from 'zod';
+import type { EndpointToolDescriptor } from './index.js';
+
+export const desktopCodingDriverSchema = z.enum(['claude', 'codex']);
+export type DesktopCodingDriver = z.infer<typeof desktopCodingDriverSchema>;
+
+export const desktopCodingPermissionModeSchema = z.enum(['plan', 'auto_edit', 'default']);
+export type DesktopCodingPermissionMode = z.infer<typeof desktopCodingPermissionModeSchema>;
+
+export const desktopCodingJobStatusSchema = z.enum([
+  'running',
+  'waiting_permission',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+export type DesktopCodingJobStatus = z.infer<typeof desktopCodingJobStatusSchema>;
+
+export const DESKTOP_CODING_READ_POLICY_ID = 'device.desktop-coding-read' as const;
+export const DESKTOP_CODING_WRITE_POLICY_ID = 'device.desktop-coding-write' as const;
+
+const uuidSchema = {
+  type: 'string',
+  pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
+} as const;
+
+const jsonOutputEnvelope = (resultSchema: Record<string, unknown>) => ({
+  type: 'array',
+  minItems: 1,
+  maxItems: 1,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['type', 'value'],
+    properties: {
+      type: { const: 'json' },
+      value: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['ok', 'error'],
+            properties: {
+              ok: { const: false },
+              error: { type: 'string', maxLength: 160 },
+              message: { type: 'string', maxLength: 1000 },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['ok', 'result'],
+            properties: {
+              ok: { const: true },
+              result: resultSchema,
+            },
+          },
+        ],
+      },
+    },
+  },
+});
+
+export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
+  const probe: EndpointToolDescriptor = {
+    name: 'desktop.coding.probe',
+    title: 'Probe local coding CLI agents',
+    description:
+      'Reports locally installed coding CLI agents (such as claude or codex) available on the desktop host without exposing any credentials.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['agents'],
+      properties: {
+        agents: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'available'],
+            properties: {
+              id: { enum: ['claude', 'codex'] },
+              available: { type: 'boolean' },
+              version: { type: 'string', maxLength: 120 },
+            },
+          },
+        },
+      },
+    }),
+    policyId: DESKTOP_CODING_READ_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'read',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-read'],
+    timeoutMs: 15_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: true,
+    resultKinds: ['json'],
+  };
+
+  const start: EndpointToolDescriptor = {
+    name: 'desktop.coding.start',
+    title: 'Start durable local coding agent job',
+    description:
+      'Starts a durable asynchronous local coding agent session (Claude Code or Codex) inside a dev_exec mounted project with allowCodingAgent enabled. Returns a jobId immediately for progress streaming and remote permission handling.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['projectId', 'driver', 'prompt'],
+      properties: {
+        projectId: uuidSchema,
+        driver: { enum: ['claude', 'codex'] },
+        prompt: { type: 'string', minLength: 1, maxLength: 32_768 },
+        resumeSessionId: { type: 'string', minLength: 1, maxLength: 200 },
+        permissionMode: { enum: ['plan', 'auto_edit', 'default'] },
+        model: { type: 'string', maxLength: 120 },
+        isolateWorktree: { type: 'boolean' },
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'driver', 'status', 'projectId', 'startedAt'],
+      properties: {
+        jobId: uuidSchema,
+        driver: { enum: ['claude', 'codex'] },
+        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        projectId: uuidSchema,
+        worktreeBranch: { type: 'string', maxLength: 160 },
+        gitBaselineSha: { type: 'string', maxLength: 64 },
+        startedAt: { type: 'integer', minimum: 0 },
+      },
+    }),
+    policyId: DESKTOP_CODING_WRITE_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'write',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-exec'],
+    timeoutMs: 30_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: false,
+    resultKinds: ['json'],
+  };
+
+  const status: EndpointToolDescriptor = {
+    name: 'desktop.coding.status',
+    title: 'Poll durable local coding agent job status',
+    description:
+      'Returns incremental streaming events, pending remote permission prompts, git diff summary, and final output for a local coding agent job.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId'],
+      properties: {
+        jobId: uuidSchema,
+        sinceSeq: { type: 'integer', minimum: 0 },
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'driver', 'status', 'events', 'nextSeq'],
+      properties: {
+        jobId: uuidSchema,
+        driver: { enum: ['claude', 'codex'] },
+        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        nextSeq: { type: 'integer', minimum: 0 },
+        events: {
+          type: 'array',
+          maxItems: 100,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['seq', 'ts', 'kind', 'text'],
+            properties: {
+              seq: { type: 'integer', minimum: 0 },
+              ts: { type: 'integer', minimum: 0 },
+              kind: { enum: ['status', 'text', 'tool_start', 'tool_result', 'permission_request', 'error'] },
+              text: { type: 'string', maxLength: 2_048 },
+              toolName: { type: 'string', maxLength: 120 },
+            },
+          },
+        },
+        pendingPermission: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['requestId', 'toolName', 'summary'],
+          properties: {
+            requestId: { type: 'string', maxLength: 160 },
+            toolName: { type: 'string', maxLength: 120 },
+            summary: { type: 'string', maxLength: 1_000 },
+          },
+        },
+        externalSessionId: { type: 'string', maxLength: 200 },
+        worktreeBranch: { type: 'string', maxLength: 160 },
+        summary: { type: 'string', maxLength: 16_384 },
+        gitDiffStat: { type: 'string', maxLength: 8_192 },
+        changedFiles: {
+          type: 'array',
+          maxItems: 100,
+          items: { type: 'string', maxLength: 512 },
+        },
+        error: { type: 'string', maxLength: 1_000 },
+        finishedAt: { type: 'integer', minimum: 0 },
+      },
+    }),
+    policyId: DESKTOP_CODING_READ_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'read',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-read'],
+    timeoutMs: 15_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: true,
+    resultKinds: ['json'],
+  };
+
+  const control: EndpointToolDescriptor = {
+    name: 'desktop.coding.control',
+    title: 'Control durable local coding agent job',
+    description:
+      'Cancels a running local coding agent job or delivers an explicit approve/deny decision for a pending permission request.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'action'],
+      properties: {
+        jobId: uuidSchema,
+        action: { enum: ['cancel', 'approve_permission', 'deny_permission'] },
+        requestId: { type: 'string', maxLength: 160 },
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'status', 'applied'],
+      properties: {
+        jobId: uuidSchema,
+        status: { enum: ['running', 'waiting_permission', 'completed', 'failed', 'cancelled'] },
+        applied: { type: 'boolean' },
+      },
+    }),
+    policyId: DESKTOP_CODING_WRITE_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'write',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-exec'],
+    timeoutMs: 15_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: false,
+    resultKinds: ['json'],
+  };
+
+  return [probe, start, status, control];
+}

@@ -9,10 +9,18 @@ const showDeveloperTrayItems =
 
 export type TrayTunnelStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
 
+export type TrayCompanionStatus = {
+  connected: boolean;
+  standbyConnected?: boolean;
+  paused: boolean;
+  activeToolLabel?: string;
+};
+
 export type TrayMenuState = {
   tunnelStatus: TrayTunnelStatus;
   toggleWindowAccelerator?: string;
   screenshotAccelerator?: string;
+  companion?: TrayCompanionStatus;
 };
 
 let tray: Tray | null = null;
@@ -31,6 +39,7 @@ export type TrayActions = {
   screenshot?: () => void;
   /** Main-process DevTools (works when the page is blank). */
   openDevTools: () => void;
+  toggleCompanionPaused?: () => void;
   quit: () => void;
 };
 
@@ -91,6 +100,33 @@ export function buildTrayMenuTemplate(
         ]
       : []),
     { type: 'separator' },
+    ...(state.companion
+      ? [
+          {
+            label: state.companion.paused
+              ? 'Cloud Companion: Paused'
+              : state.companion.activeToolLabel
+                ? `Cloud Companion: Running ${state.companion.activeToolLabel}`
+                : state.companion.connected
+                  ? 'Cloud Companion: Attached'
+                  : state.companion.standbyConnected
+                    ? 'Cloud Companion: Standby'
+                    : 'Cloud Companion: Connecting…',
+            enabled: false,
+          },
+          ...(actions.toggleCompanionPaused
+            ? [
+                {
+                  label: state.companion.paused ? 'Resume Cloud Companion' : 'Pause Cloud Companion (Kill Switch)',
+                  click: () => {
+                    actions.toggleCompanionPaused?.();
+                  },
+                },
+              ]
+            : []),
+          { type: 'separator' as const },
+        ]
+      : []),
     {
       label: tunnelStatusLabel(t, state.tunnelStatus),
       click: () => {
@@ -132,6 +168,20 @@ function buildContextMenu(actions: TrayActions, t: ElectronMenuMessages): Menu {
 export function updateTrayTunnelStatus(status: TrayTunnelStatus): void {
   if (status === currentState.tunnelStatus) return;
   currentState = { ...currentState, tunnelStatus: status };
+  refreshTrayMenu();
+}
+
+export function updateTrayCompanionStatus(companion: TrayCompanionStatus | undefined): void {
+  const prev = currentState.companion;
+  if (
+    prev?.connected === companion?.connected
+    && prev?.standbyConnected === companion?.standbyConnected
+    && prev?.paused === companion?.paused
+    && prev?.activeToolLabel === companion?.activeToolLabel
+  ) {
+    return;
+  }
+  currentState = { ...currentState, companion };
   refreshTrayMenu();
 }
 

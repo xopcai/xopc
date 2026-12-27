@@ -1,0 +1,157 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  clearCloudCellCompanionHintsForTests,
+  ingestCloudCellCompanionHint,
+} from '../../../gateway/cloud-cell-companion-hint.js';
+import { buildHybridCompanionPromptContext } from '../../../endpoint-tools/hybrid-companion-context.js';
+import { createCompanionProjectTools } from '../companion-project-tools.js';
+import type { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';
+import { runWithEmbeddedExecutionSession } from '../../embedded/execution-context.js';
+
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
+
+function encodeHint(devices: unknown[]): string {
+  return Buffer.from(JSON.stringify({ v: 1, devices }), 'utf8').toString('base64url');
+}
+
+function createFakeRuntime(options: {
+  attachedDesktop?: boolean;
+  invokeImpl?: (req: { toolName: string; arguments: Record<string, unknown> }) => Promise<unknown>;
+}) {
+  const attached = options.attachedDesktop !== false
+    ? [
+        {
+          endpointId: 'mac-1:ep',
+          principalId: 'mac-1',
+          displayName: 'Mic MacBook Pro',
+          kind: 'desktop',
+          platform: 'darwin',
+          tools: [
+            { descriptor: { name: 'desktop.project.list_mounts' }, revision: 'r1' },
+            { descriptor: { name: 'desktop.project.read' }, revision: 'r1' },
+            { descriptor: { name: 'desktop.project.run_command' }, revision: 'r1' },
+          ],
+        },
+      ]
+    : [];
+
+  return {
+    registry: {
+      list: () => attached,
+      getTool: (endpointId: string, toolName: string) =>
+        attached.find((e) => e.endpointId === endpointId)?.tools.find((t) => t.descriptor.name === toolName),
+      signRemoteApproval: (_endpointId: string, payload: { approvalId: string; argsHash: string; approvedAt: number }) =>
+        'a'.repeat(64) + payload.approvalId.slice(0, 0),
+    },
+    invocations: {
+      invoke: vi.fn(async (req: { toolName: string; arguments: Record<string, unknown> }) => {
+        if (options.invokeImpl) return options.invokeImpl(req);
+        if (req.toolName === 'desktop.project.list_mounts') {
+          return {
+            content: [{ type: 'json', value: { ok: true, result: { projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'dev_exec', gitBranch: 'main' }] } } }],
+          };
+        }
+        return { content: [{ type: 'json', value: { ok: true, result: {} } }] };
+      }),
+    },
+  } as unknown as EndpointToolRuntime;
+}
+
+describe('Hybrid Companion prompt context & project tools', () => {
+  beforeEach(() => {
+    clearCloudCellCompanionHintsForTests();
+  });
+
+  it('builds Hybrid Execution Targets prompt context with mounted projects and fallback rules', () => {
+    ingestCloudCellCompanionHint(
+      encodeHint([
+        {
+          deviceId: 'dsk_1',
+          principalId: 'mac-1',
+          kind: 'desktop',
+          displayName: 'Mic MacBook Pro',
+          platform: 'darwin',
+          paused: false,
+          screenLocked: true,
+          unattendedMode: 'locked_projects_only',
+          chromeConnected: true,
+          chromeTabsCount: 3,
+          codingAgents: ['claude'],
+          capabilities: ['desktop.workspace', 'desktop.coding'],
+          projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'dev_exec', gitBranch: 'main', allowCodingAgent: true }],
+        },
+      ]),
+      { force: true },
+    );
+
+    const runtime = createFakeRuntime({ attachedDesktop: true });
+    const prompt = buildHybridCompanionPromptContext(runtime, { forceCloudMode: true });
+    expect(prompt).toContain('Mic MacBook Pro');
+    expect(prompt).toContain('unattended projects-only while locked');
+    expect(prompt).toContain('Project `xopc`');
+    expect(prompt).toContain('coding_agents: [claude]');
+    expect(prompt).toContain('Hybrid Routing & Fallback Rules');
+  });
+
+  it('returns structured offline fallback guidance when Mac is offline', async () => {
+    const runtime = createFakeRuntime({ attachedDesktop: false });
+    const tools = createCompanionProjectTools({ runtime, getConversationId: () => 'conv-1' });
+    const readTool = tools.find((t) => t.name === 'companion_project_read')!;
+
+    const res = await readTool.execute('call-1', { project: 'xopc', relativePath: 'README.md' });
+    const parsed = JSON.parse((res.content[0] as { text: string }).text);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toBe('COMPANION_OFFLINE');
+    expect(parsed.fallbackHint).toContain('Cloud Sandbox');
+  });
+
+  it('bridges PROJECT_REMOTE_APPROVAL_REQUIRED to mobile/web clarification and re-invokes with bound argsHash', async () => {
+    let execAttempt = 0;
+    const runtime = createFakeRuntime({
+      attachedDesktop: true,
+      invokeImpl: async (req) => {
+        if (req.toolName === 'desktop.project.list_mounts') {
+          return {
+            content: [{ type: 'json', value: { ok: true, result: { projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'dev_exec' }] } } }],
+          };
+        }
+        if (req.toolName === 'desktop.project.run_command') {
+          execAttempt += 1;
+          if (execAttempt === 1) {
+            return {
+              content: [{ type: 'json', value: { ok: false, error: 'PROJECT_REMOTE_APPROVAL_REQUIRED', message: 'git push requires confirmation' } }],
+            };
+          }
+          expect(req.arguments.remoteApproval).toBeDefined();
+          const approval = req.arguments.remoteApproval as { approvalId: string; approved: boolean; argsHash: string; signature: string };
+          expect(approval.approved).toBe(true);
+          expect(approval.approvalId).toMatch(/^[a-f0-9-]{36}$/i);
+          expect(approval.argsHash).toMatch(/^[a-f0-9]{64}$/);
+          expect(approval.signature).toMatch(/^[a-f0-9]{64}$/);
+          return {
+            content: [{ type: 'json', value: { ok: true, result: { exitCode: 0, stdout: 'pushed', stderr: '', truncated: false, durationMs: 42 } } }],
+          };
+        }
+        return { content: [{ type: 'json', value: { ok: true, result: {} } }] };
+      },
+    });
+
+    const requestClarification = vi.fn(async () => ({ status: 'answered' as const, answer: 'approve_once' }));
+    const tools = createCompanionProjectTools({
+      runtime,
+      getConversationId: () => 'conv-1',
+      requestClarification,
+    });
+    const execTool = tools.find((t) => t.name === 'companion_project_exec')!;
+
+    const res = await runWithEmbeddedExecutionSession('conv-1', () =>
+      execTool.execute('call-2', { project: 'xopc', argv: ['git', 'push'] }),
+    'run-1');
+    expect(requestClarification).toHaveBeenCalledTimes(1);
+    expect(execAttempt).toBe(2);
+    const parsed = JSON.parse((res.content[0] as { text: string }).text);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.result.stdout).toBe('pushed');
+  });
+});

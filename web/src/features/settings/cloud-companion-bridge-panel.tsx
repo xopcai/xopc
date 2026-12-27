@@ -4,11 +4,14 @@ import {
   FolderGit2,
   FolderPlus,
   Globe,
+  History,
   KeyRound,
   Loader2,
+  Lock,
   Pause,
   Play,
   ShieldAlert,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -22,7 +25,11 @@ import {
   type PairedCloudChromeDevice,
 } from '@/lib/cloud-mode';
 import { useLocaleStore } from '@/stores/locale-store';
-import type { ElectronDesktopEndpointStatus, ElectronMountedProject } from '@/types/electron';
+import type {
+  ElectronCompanionAuditEntry,
+  ElectronDesktopEndpointStatus,
+  ElectronMountedProject,
+} from '@/types/electron';
 
 type ProjectTier = 'read_only' | 'code_edit' | 'dev_exec';
 
@@ -34,6 +41,7 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
   const [status, setStatus] = useState<ElectronDesktopEndpointStatus | undefined>();
   const [projects, setProjects] = useState<ElectronMountedProject[]>([]);
   const [pairedChrome, setPairedChrome] = useState<PairedCloudChromeDevice[]>([]);
+  const [auditEntries, setAuditEntries] = useState<ElectronCompanionAuditEntry[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
@@ -46,6 +54,10 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
       if (endpointApi) {
         const s = await endpointApi.status();
         setStatus(s);
+        if (endpointApi.listAuditLog) {
+          const logs = await endpointApi.listAuditLog(10);
+          setAuditEntries(logs ?? []);
+        }
       }
       if (projectApi) {
         const list = await projectApi.list();
@@ -82,6 +94,35 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
       if (next) setStatus(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const toggleUnattendedMode = async () => {
+    if (!endpointApi?.setUnattendedMode) return;
+    setError('');
+    try {
+      const nextMode = status?.unattendedMode === 'locked_projects_only' ? 'locked_block' : 'locked_projects_only';
+      const next = await endpointApi.setUnattendedMode(nextMode);
+      if (next) setStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCodingPolicyChange = async (
+    projectId: string,
+    patch: { allowCodingAgent?: boolean; isolateWorktree?: boolean },
+  ) => {
+    if (!projectApi?.updateCodingPolicy) return;
+    setBusyId(projectId);
+    setError('');
+    try {
+      await projectApi.updateCodingPolicy({ projectId, ...patch });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -227,6 +268,33 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
         </div>
       ) : null}
 
+      {/* Unattended Lock-Screen Policy */}
+      {endpointApi?.setUnattendedMode ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge/80 bg-surface-panel/70 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+              <Lock className="size-3.5 text-fg-muted" aria-hidden />
+              <span>{zh ? '出门无值守模式（锁屏允许项目读写）' : 'Unattended mode (allow mounted projects while locked)'}</span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-fg-muted">
+              {zh
+                ? '开启后，Mac 锁屏时手机端仍可访问已授权项目与本机 Claude Code；截屏、剪贴板与 Chrome 仍保持强制拦截，高危命令自动转手机审批。'
+                : 'Allow remote access to authorized projects & local coding agents while screen-locked; screen capture, clipboard & Chrome remain blocked and sensitive commands route to mobile approval.'}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant={status?.unattendedMode === 'locked_projects_only' ? 'primary' : 'tonal'}
+            className="h-7 px-2.5 text-xs shrink-0"
+            onClick={() => void toggleUnattendedMode()}
+          >
+            {status?.unattendedMode === 'locked_projects_only'
+              ? (zh ? '已开启' : 'Enabled')
+              : (zh ? '已关闭' : 'Disabled')}
+          </Button>
+        </div>
+      ) : null}
+
       {/* Phase 2: Authorized Local Projects */}
       {projectApi ? (
         <div className="space-y-2.5 border-t border-edge/70 pt-3.5">
@@ -291,6 +359,33 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
                       <Trash2 className="size-3.5 text-fg-muted hover:text-danger-fg" aria-hidden />
                     </Button>
                   </div>
+                  {proj.tier === 'dev_exec' && projectApi?.updateCodingPolicy ? (
+                    <div className="mt-1 flex w-full flex-wrap items-center gap-3 border-t border-edge/50 pt-1.5 text-[11px] text-fg-muted">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          className="accent-accent"
+                          disabled={busyId === proj.id}
+                          checked={Boolean(proj.allowCodingAgent)}
+                          onChange={(e) => void handleCodingPolicyChange(proj.id, { allowCodingAgent: e.target.checked })}
+                        />
+                        <Terminal className="size-3 text-fg-subtle" aria-hidden />
+                        <span>{zh ? '允许云端调度本机 Claude Code / Codex' : 'Allow local Claude Code / Codex'}</span>
+                      </label>
+                      {proj.allowCodingAgent ? (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            className="accent-accent"
+                            disabled={busyId === proj.id}
+                            checked={proj.isolateWorktree !== false}
+                            onChange={(e) => void handleCodingPolicyChange(proj.id, { isolateWorktree: e.target.checked })}
+                          />
+                          <span>{zh ? 'Git Worktree 隔离改动' : 'Isolate in Git Worktree'}</span>
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -378,6 +473,30 @@ export function CloudCompanionBridgePanel({ isCloudMode }: { isCloudMode: boolea
           </ul>
         ) : null}
       </div>
+
+      {auditEntries.length > 0 ? (
+        <div className="space-y-2 border-t border-edge/70 pt-3.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+            <History className="size-3.5 text-fg-muted" aria-hidden />
+            <span>{zh ? '最近云端本机调用审计' : 'Recent local execution audit'}</span>
+          </div>
+          <ul className="max-h-36 space-y-1 overflow-y-auto">
+            {auditEntries.map((entry, idx) => (
+              <li
+                key={`${entry.ts}-${idx}`}
+                className="flex items-center justify-between gap-2 rounded border border-edge/60 bg-surface-panel/60 px-2.5 py-1 text-[11px]"
+              >
+                <span className="truncate font-mono text-fg">
+                  {entry.toolName.replace(/^desktop\./, '')}: {entry.summary}
+                </span>
+                <span className={`shrink-0 ${entry.ok ? 'text-success-fg' : 'text-warning-fg'}`}>
+                  {entry.ok ? (zh ? '完成' : 'OK') : entry.error ?? (zh ? '拦截' : 'Blocked')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-danger-fg">

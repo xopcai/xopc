@@ -19,6 +19,7 @@ export interface CloudCompanionProjectSummary {
   tier: 'read_only' | 'code_edit' | 'dev_exec';
   gitBranch?: string;
   summary?: string;
+  allowCodingAgent?: boolean;
 }
 
 export interface CloudCompanionDevice {
@@ -28,10 +29,14 @@ export interface CloudCompanionDevice {
   displayName: string;
   platform: string;
   paused: boolean;
+  screenLocked?: boolean;
+  unattendedMode?: 'locked_block' | 'locked_projects_only';
+  activeToolLabel?: string;
   chromeConnected: boolean;
   chromeTabsCount: number;
   projects: CloudCompanionProjectSummary[];
   capabilities: string[];
+  codingAgents?: string[];
   connectedAt: number;
   lastHeartbeatAt: number;
 }
@@ -287,6 +292,18 @@ export async function revokePairedCloudChromeDevice(deviceId: string): Promise<b
     method: 'DELETE',
     credentials: 'same-origin',
     redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  return res.ok;
+}
+
+export async function setCloudCompanionPaused(deviceId: string, paused: boolean): Promise<boolean> {
+  const res = await fetch(`/api/cloud/companion/devices/${encodeURIComponent(deviceId)}/pause`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paused }),
     signal: AbortSignal.timeout(10_000),
   });
   return res.ok;
