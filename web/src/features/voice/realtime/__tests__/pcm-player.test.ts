@@ -107,13 +107,21 @@ describe('PcmPlayer', () => {
     await player.close();
   });
 
-  it('reports the scheduled start delay including buffered audio', () => {
+  it('reports the scheduled start delay including jitter pre-roll and buffered audio', () => {
     const player = new PcmPlayer();
     const played = vi.fn();
-    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(20);
-    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(40);
+    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(48);
+    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(68);
     player.clear();
-    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(20);
+    expect(player.enqueue(new ArrayBuffer(960), played)).toBeCloseTo(48);
+  });
+
+  it('respects custom sampleRate when scheduling PCM chunks', () => {
+    const player = new PcmPlayer();
+    const played = vi.fn();
+    // 16_000 Hz * 2 bytes/sample * 0.5s = 16_000 bytes
+    expect(player.enqueue(new ArrayBuffer(16_000), played, 16_000)).toBeCloseTo(48);
+    expect(player.enqueue(new ArrayBuffer(16_000), played, 16_000)).toBeCloseTo(548);
   });
 
   it('keeps a fast audio burst and acknowledges only completed playback', () => {
@@ -121,7 +129,7 @@ describe('PcmPlayer', () => {
     const played = vi.fn();
     for (let i = 0; i < 4; i += 1) player.enqueue(new ArrayBuffer(48_000), played);
     expect(context.sources).toHaveLength(4);
-    expect(context.sources[3].start).toHaveBeenCalledWith(3.02);
+    expect(context.sources[3].start).toHaveBeenCalledWith(3.048);
     expect(played).not.toHaveBeenCalled();
     expect(player.hasPendingAudio).toBe(true);
     context.sources.forEach((source) => source.onended?.());
@@ -129,10 +137,11 @@ describe('PcmPlayer', () => {
     expect(player.hasPendingAudio).toBe(false);
   });
 
-  it('boosts conversation loudness through a peak limiter and preserves relative ducking', () => {
+  it('uses unity output gain through a protective peak limiter and preserves relative ducking', () => {
     const player = new PcmPlayer();
     const gain = context.gains[0];
     const limiter = context.compressors[0];
+    expect(REALTIME_VOICE_OUTPUT_GAIN).toBe(1.0);
     expect(gain.gain.value).toBe(REALTIME_VOICE_OUTPUT_GAIN);
     expect(gain.connect).toHaveBeenCalledWith(limiter);
     expect(limiter.connect).toHaveBeenCalledWith(context.destination);
@@ -184,12 +193,24 @@ describe('PcmPlayer', () => {
     expect(played).not.toHaveBeenCalled();
   });
 
-  it('restarts quickly after a real queue underrun', () => {
+  it('recovers smoothly with pre-roll lead after a real queue underrun', () => {
     const player = new PcmPlayer();
     player.enqueue(new ArrayBuffer(48_000), vi.fn());
     context.sources[0].onended?.();
     context.currentTime = 1.5;
     player.enqueue(new ArrayBuffer(48_000), vi.fn());
-    expect(context.sources[1].start).toHaveBeenCalledWith(1.515);
+    expect(context.sources[1].start).toHaveBeenCalledWith(1.535);
+  });
+
+  it('restores initial 48ms pre-roll on the next turn after resetTurn()', () => {
+    const player = new PcmPlayer();
+    player.enqueue(new ArrayBuffer(48_000), vi.fn());
+    // While audio is still playing, resetTurn() is a no-op so active playback is undisturbed.
+    player.resetTurn();
+    context.sources[0].onended?.();
+    player.resetTurn();
+    context.currentTime = 1.5;
+    player.enqueue(new ArrayBuffer(48_000), vi.fn());
+    expect(context.sources[1].start).toHaveBeenCalledWith(1.548);
   });
 });

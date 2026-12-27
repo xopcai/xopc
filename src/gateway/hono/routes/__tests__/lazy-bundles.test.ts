@@ -860,12 +860,12 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory-other/item-1/review')).toBeUndefined();
   });
 
-  it('uses distinct bundles for voice models vs voice settings', () => {
-    for (const path of ['/api/voice/catalog', '/api/voice/catalog/refresh', '/api/voice/selection', '/api/voice/boson', '/api/voice/boson/reveal-api-key']) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('voice');
+  it('routes all voice endpoints including voice models to the voice bundle without swallowing neighbors', () => {
+    for (const path of ['/api/voice/catalog', '/api/voice/catalog/refresh', '/api/voice/selection', '/api/voice/boson', '/api/voice/boson/reveal-api-key', '/api/voice/models', '/api/voice/providers', '/api/voice/realtime/sessions/cancel']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('voice');
+    }
     expect(findAuthenticatedLazyRouteBundle('/api/voice-other/boson/reveal-api-key')).toBeUndefined();
-    expect(findAuthenticatedLazyRouteBundle('/api/voice/models')?.id).toBe('agents');
-    expect(findAuthenticatedLazyRouteBundle('/api/voice/providers')?.id).toBe('voice');
-    expect(findAuthenticatedLazyRouteBundle('/api/voice/realtime/sessions/cancel')?.id).toBe('voice');
+    expect(findAuthenticatedLazyRouteBundle('/api/agents')?.id).toBe('agents');
   });
 
   it('routes browser install SSE streams to browser-install, not the broader browser bundle', () => {

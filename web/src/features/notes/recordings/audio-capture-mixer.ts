@@ -1,3 +1,5 @@
+import { ensureElectronMicrophonePermission, requestPreferredMicrophoneStream } from '@/features/voice/microphone-access';
+import { acquireMicrophoneLease, releaseMicrophoneLease } from '@/features/voice/microphone-lease';
 import { isElectron } from '@/lib/electron-env';
 
 export type NoteAudioCaptureMode = 'microphone' | 'system_mix';
@@ -136,6 +138,10 @@ export async function createNoteAudioCaptureSession(
   options: CreateNoteAudioCaptureSessionOptions = {},
 ): Promise<NoteAudioCaptureSession> {
   const initialMode = options.mode ?? 'microphone';
+  const leaseOwner = Symbol('note-audio-capture');
+  if (!acquireMicrophoneLease(leaseOwner)) {
+    throw new Error('Microphone is currently in use by another voice feature.');
+  }
   let displayStream: MediaStream | null = null;
   let systemAudioTracks: MediaStreamTrack[] = [];
   let micStream: MediaStream | null = null;
@@ -150,13 +156,8 @@ export async function createNoteAudioCaptureSession(
       systemAudioTracks = acquired.systemAudioTracks;
     }
 
-    micStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    await ensureElectronMicrophonePermission();
+    micStream = await requestPreferredMicrophoneStream();
 
     // Fallback when AudioContext is unavailable (only possible in microphone-only environments).
     if (!canUsePersistentWebAudioMixer()) {
@@ -165,6 +166,7 @@ export async function createNoteAudioCaptureSession(
       const cleanup = () => {
         if (cleanedUp) return;
         cleanedUp = true;
+        releaseMicrophoneLease(leaseOwner);
         fallbackMic.getTracks().forEach((t) => t.stop());
       };
       return {
@@ -287,6 +289,7 @@ export async function createNoteAudioCaptureSession(
     const cleanup = () => {
       if (cleanedUp) return;
       cleanedUp = true;
+      releaseMicrophoneLease(leaseOwner);
       micAudioTracks.forEach((t) => t.removeEventListener('ended', handleMicEnded));
       detachSystemAudio();
       try {
@@ -350,6 +353,7 @@ export async function createNoteAudioCaptureSession(
       cleanup,
     };
   } catch (err) {
+    releaseMicrophoneLease(leaseOwner);
     micStream?.getTracks().forEach((t) => t.stop());
     displayStream?.getTracks().forEach((t) => t.stop());
     if (audioContext && audioContext.state !== 'closed') {

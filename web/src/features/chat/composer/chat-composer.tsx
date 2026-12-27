@@ -67,7 +67,7 @@ import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcr
 import { ComposerReplyBar } from '@/features/chat/reply/composer-reply-bar';
 import type { ComposerReplyTarget } from '@/features/chat/reply/message-reply-utils';
 import { ComposerVoiceInputBar } from '@/features/chat/composer/composer-voice-input-bar';
-import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
+import { useVoiceDictation } from '@/features/voice/dictation/use-voice-dictation';
 import { useVoiceCall } from '@/features/voice/realtime/voice-call-context';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { ReviewLauncherDialog } from '@/features/chat/review/review-launcher-dialog';
@@ -569,7 +569,7 @@ export const ChatComposer = memo(function ChatComposer({
 
   shouldSyncSelectionRef.current = pickers.shouldSyncSelection;
 
-  const voice = useRealtimeVoice({
+  const voice = useVoiceDictation({
     disabled: disabled || call.active,
     chat: m.chat,
     onTranscript: (text) => {
@@ -584,6 +584,7 @@ export const ChatComposer = memo(function ChatComposer({
     startVoiceInput,
     cancelVoiceInput: cancelVoiceCapture,
     confirmVoiceInput,
+    retryVoiceInput,
   } = voice;
 
   useEffect(() => {
@@ -621,17 +622,31 @@ export const ChatComposer = memo(function ChatComposer({
 
   useEffect(() => {
     const toggleVoiceInput = (event?: Event) => {
-      const target = (event as CustomEvent<{ target?: VoiceInputShortcutTarget }> | undefined)?.detail?.target;
-      if (target && target !== 'chat') return;
+      const detail = (event as CustomEvent<{ target?: VoiceInputShortcutTarget; action?: 'toggle' | 'press' | 'release' }> | undefined)?.detail;
+      if (detail?.target && detail.target !== 'chat') return;
       event?.preventDefault();
       if (disabled) return;
-      if (voicePhase === 'recording') {
-        confirmVoiceInput();
+      const action = detail?.action ?? 'toggle';
+      const pendingStartup = voicePhase === 'requesting' || voicePhase === 'connecting' || voicePhase === 'starting';
+      if (action === 'release') {
+        if (voicePhase === 'recording') confirmVoiceInput();
+        else if (pendingStartup) cancelVoiceCapture();
         return;
       }
-      if (voicePhase === 'idle' || voicePhase === 'error') {
+      if (voicePhase === 'recording') {
+        if (action === 'toggle') confirmVoiceInput();
+        return;
+      }
+      if (pendingStartup) {
+        if (action === 'toggle') cancelVoiceCapture();
+        return;
+      }
+      if (voicePhase === 'idle') {
         editor.editorRef.current?.focus({ preventScroll: true });
         void startVoiceInput();
+      } else if (voicePhase === 'error') {
+        editor.editorRef.current?.focus({ preventScroll: true });
+        retryVoiceInput();
       }
     };
     const cancelVoiceInput = (event: Event) => {
@@ -662,6 +677,7 @@ export const ChatComposer = memo(function ChatComposer({
     confirmVoiceInput,
     disabled,
     editor.editorRef,
+    retryVoiceInput,
     startVoiceInput,
     voiceActive,
     voicePhase,

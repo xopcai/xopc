@@ -1,4 +1,7 @@
-export const REALTIME_VOICE_OUTPUT_GAIN = 1.7;
+export const REALTIME_VOICE_OUTPUT_GAIN = 1.0;
+const INITIAL_PRE_ROLL_SEC = 0.048;
+const UNDERRUN_RECOVERY_LEAD_SEC = 0.035;
+const MIN_CONTINUOUS_LEAD_SEC = 0.015;
 
 export class PcmPlayer {
   private readonly context = new AudioContext({ sampleRate: 24_000, latencyHint: 'interactive' });
@@ -104,8 +107,14 @@ export class PcmPlayer {
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     source.connect(this.output);
-    const schedulingLead = this.hasStartedAudio ? 0.015 : 0.02;
-    const startAt = Math.max(this.context.currentTime + schedulingLead, this.nextStartTime);
+    const now = this.context.currentTime;
+    const underran = this.hasStartedAudio && this.nextStartTime <= now;
+    const schedulingLead = !this.hasStartedAudio
+      ? INITIAL_PRE_ROLL_SEC
+      : underran
+        ? UNDERRUN_RECOVERY_LEAD_SEC
+        : MIN_CONTINUOUS_LEAD_SEC;
+    const startAt = Math.max(now + schedulingLead, this.nextStartTime);
     source.start(startAt);
     this.hasStartedAudio = true;
     this.nextStartTime = startAt + buffer.duration;
@@ -115,7 +124,7 @@ export class PcmPlayer {
       source.disconnect();
       onPlayed();
     };
-    return Math.max(0, startAt - this.context.currentTime) * 1_000;
+    return Math.max(0, startAt - now) * 1_000;
   }
 
   duck(active: boolean): void {
@@ -138,6 +147,12 @@ export class PcmPlayer {
     if (this.context.state === 'closed') return;
     this.output.gain.cancelScheduledValues(this.context.currentTime);
     this.output.gain.setTargetAtTime(REALTIME_VOICE_OUTPUT_GAIN * scale, this.context.currentTime, 0.015);
+  }
+
+  resetTurn(): void {
+    if (this.sources.size > 0) return;
+    this.hasStartedAudio = false;
+    this.nextStartTime = this.context.currentTime;
   }
 
   clear(): void {

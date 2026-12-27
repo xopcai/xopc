@@ -6,7 +6,6 @@ import {
   decodeVoiceAudioFrame,
   encodeVoiceUplinkAudioFrame,
   type CreateVoiceSessionResponse,
-  type NaturalVoiceBackend,
   type HiggsVoice,
   type VoiceClientMessage,
   type VoiceServerEvent,
@@ -20,7 +19,6 @@ interface VoiceSessionClientOptions {
   signal?: AbortSignal;
   timingMetrics?: readonly string[];
   purpose: 'dictation' | 'conversation';
-  naturalBackend?: NaturalVoiceBackend;
   testHiggsVoice?: HiggsVoice;
   conversationId?: string;
   language?: 'zh' | 'en';
@@ -42,6 +40,8 @@ function controlMessage(
   } as VoiceClientMessage;
 }
 
+const CANCEL_SESSION_TIMEOUT_MS = 1_200;
+
 function websocketUrl(path: string): string {
   const url = new URL(apiUrl(path));
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -61,11 +61,11 @@ export class VoiceSessionClient {
     private readonly timingMetrics: readonly string[] = [],
   ) { this.receive = new VoiceReceiveState(session); }
 
-  static async preflight(options: Pick<VoiceSessionClientOptions, 'purpose' | 'naturalBackend' | 'testHiggsVoice' | 'conversationId' | 'signal'>): Promise<string[]> {
+  static async preflight(options: Pick<VoiceSessionClientOptions, 'purpose' | 'testHiggsVoice' | 'conversationId' | 'signal'>): Promise<string[]> {
     if (options.purpose === 'conversation' && options.conversationId) await new SessionManager().materialize(options.conversationId, 'voice');
     const result = await fetchJson<{ timingMetrics?: string[] }>(apiUrl('/api/voice/realtime/preflight'), {
       method: 'POST', signal: options.signal,
-      body: JSON.stringify({ purpose: options.purpose, naturalBackend: options.naturalBackend, testHiggsVoice: options.testHiggsVoice, conversationId: options.conversationId,
+      body: JSON.stringify({ purpose: options.purpose, testHiggsVoice: options.testHiggsVoice, conversationId: options.conversationId,
         supportedProtocolVersions: [VOICE_REALTIME_PROTOCOL_VERSION], mediaPreferences: ['websocket-pcm'] }),
     });
     return result.timingMetrics ?? [];
@@ -81,7 +81,6 @@ export class VoiceSessionClient {
         body: JSON.stringify({
           purpose: options.purpose,
           ...(options.language ? { language: options.language } : {}),
-          ...(options.naturalBackend ? { naturalBackend: options.naturalBackend } : {}),
           ...(options.testHiggsVoice ? { testHiggsVoice: options.testHiggsVoice } : {}),
           ...(options.conversationId ? { conversationId: options.conversationId } : {}),
           supportedProtocolVersions: [VOICE_REALTIME_PROTOCOL_VERSION],
@@ -90,25 +89,54 @@ export class VoiceSessionClient {
       },
     );
     const session = createVoiceSessionResponseSchema.parse(response.payload);
-    options.signal?.throwIfAborted();
-    const socket = new WebSocket(websocketUrl(session.websocketPath));
+    let cancelPromise: Promise<void> | undefined;
+    const cancelPendingSession = (): Promise<void> => {
+      if (!cancelPromise) {
+        cancelPromise = new Promise<void>((resolve) => {
+          const timer = window.setTimeout(resolve, CANCEL_SESSION_TIMEOUT_MS);
+          void fetchJson(apiUrl('/api/voice/realtime/sessions/cancel'), {
+            method: 'POST',
+            body: JSON.stringify({ sessionId: session.sessionId, ticket: session.ticket }),
+          })
+            .catch(() => {})
+            .finally(() => {
+              window.clearTimeout(timer);
+              resolve();
+            });
+        });
+      }
+      return cancelPromise;
+    };
+    if (options.signal?.aborted) {
+      await cancelPendingSession();
+      options.signal.throwIfAborted();
+    }
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(websocketUrl(session.websocketPath));
+    } catch (error) {
+      await cancelPendingSession();
+      throw error;
+    }
     socket.binaryType = 'arraybuffer';
     const client = new VoiceSessionClient(socket, session, options.timingMetrics);
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let ready = false;
       let timeout: number | undefined;
       const fail = (error: Error) => {
         if (settled) return;
         settled = true;
         if (timeout !== undefined) window.clearTimeout(timeout);
+        options.signal?.removeEventListener('abort', abort);
         socket.close();
-        reject(error);
+        void cancelPendingSession().finally(() => reject(error));
       };
       timeout = window.setTimeout(() => fail(new Error('Realtime voice connection timed out')), 15_000);
       const abort = () => {
         if (!settled) fail(new Error('Realtime voice connection cancelled'));
-        else socket.close();
+        else if (ready) socket.close();
       };
       options.signal?.addEventListener('abort', abort, { once: true });
       socket.addEventListener('close', () => options.signal?.removeEventListener('abort', abort), { once: true });
@@ -116,7 +144,7 @@ export class VoiceSessionClient {
       socket.onerror = () => fail(new Error('Realtime voice connection failed'));
       socket.onclose = (event) => {
         if (!settled) fail(new Error(event.reason || 'Realtime voice connection closed'));
-        else options.onClose?.(event.reason);
+        else if (ready) options.onClose?.(event.reason);
       };
       socket.onopen = () => {
         socket.send(JSON.stringify(controlMessage('session.start', {
@@ -125,6 +153,7 @@ export class VoiceSessionClient {
         })));
       };
       socket.onmessage = (message) => {
+        if (settled && !ready) return;
         if (typeof message.data !== 'string') {
           try {
             const frame = decodeVoiceAudioFrame(new Uint8Array(message.data));
@@ -138,6 +167,7 @@ export class VoiceSessionClient {
           options.onEvent(event);
           if (event.type === 'session.ready' && !settled) {
             if (event.payload.connectionEpoch !== session.connectionEpoch) throw new Error('Voice session mismatch');
+            ready = true;
             settled = true;
             window.clearTimeout(timeout);
             client.startHeartbeat(event.payload.heartbeatIntervalMs);
@@ -193,8 +223,12 @@ export class VoiceSessionClient {
     this.sendControl('task.cancel', { taskId });
   }
 
-  acknowledgeAudio(responseId: string, playedBytes: number): void {
-    this.sendControl('response.audio.played', { responseId, playedDurationMs: Math.floor(playedBytes / 48) });
+  acknowledgeAudio(responseId: string, playedBytes: number, sampleRate = 24_000): void {
+    const bytesPerMs = (sampleRate * 2) / 1_000;
+    this.sendControl('response.audio.played', {
+      responseId,
+      playedDurationMs: bytesPerMs > 0 ? Math.floor(playedBytes / bytesPerMs) : 0,
+    });
   }
 
   stop(reason: 'user_finished' | 'surface_closed' | 'replaced' = 'user_finished'): void {

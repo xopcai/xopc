@@ -1,25 +1,31 @@
 import type { ClarificationPresentation } from '@xopcai/gateway-contract';
-import { awaitVoiceStartupStep } from './startup-step';
-import { acceptTranscriptRevision } from './transcript-revisions';
+import type { HiggsVoice } from '@xopcai/realtime-protocol/voice';
+import {
+  PcmFrameCapture,
+  PcmStreamEncoder,
+  preparePcmAudioContext,
+  type PreparedPcmAudioContext,
+} from '@xopcai/composer-core/pcm-wav-recorder';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
-import { VoiceSessionClient } from '@/features/voice/realtime/voice-session-client';
+import type { VoiceInputPhase } from '@/features/voice/dictation/use-voice-dictation';
+import {
+  ensureElectronMicrophonePermission,
+  errorName,
+  getMicrophonePermissionState,
+  requestPreferredMicrophoneStream,
+} from '@/features/voice/microphone-access';
+import { acquireMicrophoneLease, releaseMicrophoneLease } from '@/features/voice/microphone-lease';
 import { PcmPlayer } from '@/features/voice/realtime/pcm-player';
-import { voiceInputConstraints } from '@/stores/voice-preferences-store';
-import { getLanguage } from '@/lib/storage';
-import { apiUrl } from '@/lib/url';
-import { fetchJson } from '@/lib/fetch';
+import { VoiceSessionClient } from '@/features/voice/realtime/voice-session-client';
 import type { ChatMessages } from '@/i18n/messages';
-import type { HiggsVoice, NaturalVoiceBackend } from '@xopcai/realtime-protocol/voice';
+import { getLanguage } from '@/lib/storage';
 
-import { PcmFrameCapture, PcmStreamEncoder, PcmWavRecorder } from '@xopcai/composer-core/pcm-wav-recorder';
+import { awaitVoiceStartupStep } from './startup-step';
+import { acceptTranscriptRevision } from './transcript-revisions';
 
-import { fetchDictationRoute, transcribeVoiceBlob } from '@/features/chat/composer/voice-transcribe-api';
-
-import { acquireMicrophoneLease, releaseMicrophoneLease } from '../microphone-lease';
-
-export type VoiceInputPhase = 'idle' | 'requesting' | 'connecting' | 'starting' | 'recording' | 'transcribing' | 'error';
+export type { VoiceInputPhase };
 type VoiceCaptureStartStage = 'permission' | 'media' | 'session' | 'recorder';
 type VoiceCaptureFailureKind = 'permission' | 'device' | 'session' | 'recorder';
 
@@ -32,7 +38,6 @@ function isVoiceConfigurationError(error: unknown): boolean {
   return code === 'VOICE_DISABLED' || code === 'PROVIDER_UNAVAILABLE';
 }
 
-export type VoiceSessionMode = 'dictation' | 'conversation';
 export type VoiceResponsePhase = 'idle' | 'thinking' | 'speaking';
 export type CallConnectionStage = 'preparing' | 'dialing' | 'slow' | null;
 
@@ -45,19 +50,6 @@ function formatElapsed(sec: number): string {
 
 function isCapturePending(phase: VoiceInputPhase): boolean {
   return phase === 'requesting' || phase === 'connecting' || phase === 'starting';
-}
-
-async function getMicrophonePermissionState(): Promise<PermissionState | null> {
-  if (!navigator.permissions?.query) return null;
-  try {
-    return (await navigator.permissions.query({ name: 'microphone' })).state;
-  } catch {
-    return null;
-  }
-}
-
-function errorName(error: unknown): string {
-  return error instanceof DOMException || error instanceof Error ? error.name : '';
 }
 
 export function classifyVoiceCaptureFailure(
@@ -75,14 +67,13 @@ export function classifyVoiceCaptureFailure(
 export interface UseRealtimeVoiceOptions {
   disabled: boolean;
   chat: ChatMessages;
-  onTranscript: (text: string) => void;
+  onTranscript?: (text: string) => void;
   onTestAudioPlayed?: () => void;
 }
 
 export interface UseRealtimeVoiceReturn {
   phase: VoiceInputPhase;
   voiceActive: boolean;
-  recordedDictation: boolean;
   elapsedLabel: string;
   audioLevel: number;
   partialTranscript: string;
@@ -96,7 +87,6 @@ export interface UseRealtimeVoiceReturn {
     requestId: string;
     kind: 'input' | 'approval';
     question: string;
-
     version: number;
     createdAt: number;
     expiresAt?: number;
@@ -109,24 +99,17 @@ export interface UseRealtimeVoiceReturn {
   failureKind: VoiceCaptureFailureKind | null;
   settingsRequired: boolean;
   endedReason: string | null;
-  mode: VoiceSessionMode;
-  startVoiceInput: () => Promise<void>;
-  startVoiceConversation: (conversationId: string, naturalBackend?: NaturalVoiceBackend) => Promise<void>;
+  startVoiceConversation: (conversationId: string) => Promise<void>;
   startHiggsTest: (voice: HiggsVoice) => Promise<void>;
   interruptResponse: () => void;
   toggleMute: () => void;
   cancelVoiceInput: () => void;
-  confirmVoiceInput: () => void;
   retryVoiceInput: () => void;
 }
 
 export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeVoiceReturn {
-  const { disabled, chat: m, onTranscript } = options;
+  const { disabled, chat: m } = options;
   const [phase, setPhase] = useState<VoiceInputPhase>('idle');
-  const [recordedDictation, setRecordedDictation] = useState(false);
-  const recorderRef = useRef<PcmWavRecorder | null>(null);
-  const recordedBlobRef = useRef<Blob | null>(null);
-  const recordedProviderRef = useRef<string | undefined>(undefined);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
   const [partialTranscript, setPartialTranscript] = useState('');
@@ -144,21 +127,18 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
   const [endedReason, setEndedReason] = useState<string | null>(null);
   const callConversationIdRef = useRef<string | undefined>(undefined);
   const controllerRef = useRef<AbortController | null>(null);
-  const [mode, setMode] = useState<VoiceSessionMode>('dictation');
 
-  const ownerRef = useRef(Symbol('voice-capture'));
+  const ownerRef = useRef(Symbol('voice-conversation'));
   const phaseRef = useRef<VoiceInputPhase>('idle');
   const attemptRef = useRef(0);
+  const preparedContextRef = useRef<PreparedPcmAudioContext | null>(null);
   const captureRef = useRef<PcmFrameCapture | null>(null);
   const encoderRef = useRef<PcmStreamEncoder | null>(null);
   const clientRef = useRef<VoiceSessionClient | null>(null);
-  const naturalBackendRef = useRef<NaturalVoiceBackend>(undefined);
+  const testHiggsVoiceRef = useRef<HiggsVoice | undefined>(undefined);
   const playerRef = useRef<PcmPlayer | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordStartPerfRef = useRef<number | null>(null);
-  const dictationRef = useRef(new Map<string, string>());
-  const finalizingRef = useRef(false);
-  const confirmRef = useRef<() => void>(() => {});
   const transcriptRevisionsRef = useRef(new Map<string, { revision: number; final: boolean }>());
   const activeResponseIdRef = useRef<string | null>(null);
   const runningTaskIdsRef = useRef(new Set<string>());
@@ -168,11 +148,12 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
   const firstAudioRef = useRef(false);
   const speakingUtterancesRef = useRef(new Set<string>());
   const playedBytesRef = useRef(0);
+  const lastAckedBytesRef = useRef(0);
+  const lastAudioAckAtRef = useRef(0);
+  const responseAudioSampleRateRef = useRef(24_000);
   const maxSessionMsRef = useRef(600_000);
   const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const slowConnectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onTranscriptRef = useRef(onTranscript);
-  onTranscriptRef.current = onTranscript;
   const onTestAudioPlayed = useRef(options.onTestAudioPlayed);
   onTestAudioPlayed.current = options.onTestAudioPlayed;
 
@@ -198,16 +179,13 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     attemptRef.current += 1;
     controllerRef.current?.abort();
     controllerRef.current = null;
+    preparedContextRef.current?.cancel();
+    preparedContextRef.current = null;
     stopTimer();
     if (slowConnectionTimerRef.current !== null) clearTimeout(slowConnectionTimerRef.current);
     slowConnectionTimerRef.current = null;
     playerRef.current?.stopRingback();
     stopMedia();
-    recorderRef.current?.cancel();
-    recorderRef.current = null;
-    recordedBlobRef.current = null;
-    recordedProviderRef.current = undefined;
-    setRecordedDictation(false);
     captureRef.current?.cancel();
     captureRef.current = null;
     encoderRef.current = null;
@@ -231,9 +209,11 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     setMuted(false);
     setSettingsRequired(false);
     transcriptRevisionsRef.current.clear();
-    dictationRef.current.clear();
-    finalizingRef.current = false;
     activeResponseIdRef.current = null;
+    playedBytesRef.current = 0;
+    lastAckedBytesRef.current = 0;
+    lastAudioAckAtRef.current = 0;
+    responseAudioSampleRateRef.current = 24_000;
     runningTaskIdsRef.current.clear();
     setActiveTaskIds([]);
   }, [stopMedia, stopTimer]);
@@ -251,80 +231,12 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     setEndedReason(null);
   }, [finishIdle]);
 
-  const finishDictation = useCallback(async (recognizedText?: string) => {
-    if (finalizingRef.current) return;
-    finalizingRef.current = true;
-    const attempt = attemptRef.current;
-    const text = recognizedText ?? [...dictationRef.current.values()].join(' ').trim();
-    stopMedia();
-    stopTimer();
-    captureRef.current?.cancel();
-    captureRef.current = null;
-    updatePhase('transcribing');
-    if (!text) { showComposerNotification('warning', m.voiceTranscribeEmpty); finishIdle(); return; }
-    let result = text;
-    try {
-      const refined = await fetchJson<{ payload: { text: string } }>(apiUrl('/api/voice/transcriptions/refine'), {
-        method: 'POST', body: JSON.stringify({ text }),
-        signal: AbortSignal.any([controllerRef.current!.signal, AbortSignal.timeout(15_000)]),
-      });
-      if (refined.payload.text.trim()) result = refined.payload.text;
-    } catch {
-      if (attempt !== attemptRef.current) return;
-      showComposerNotification('warning', m.voiceRefinementFailed);
-    }
-    if (attempt !== attemptRef.current) return;
-    onTranscriptRef.current(result);
-    finishIdle();
-  }, [finishIdle, m.voiceRefinementFailed, m.voiceTranscribeEmpty, stopMedia, stopTimer, updatePhase]);
-
-  const finishRecordedDictation = useCallback(async () => {
-    if (finalizingRef.current) return;
-    finalizingRef.current = true;
-    const attempt = attemptRef.current;
-    stopTimer();
-    updatePhase('transcribing');
-    try {
-      const recorder = recorderRef.current;
-      if (!recordedBlobRef.current && recorder) {
-        const blob = await recorder.stop();
-        if (attempt !== attemptRef.current) return;
-        recordedBlobRef.current = blob;
-      }
-      recorderRef.current = null;
-      stopMedia();
-      if (attempt !== attemptRef.current) return;
-      const audio = recordedBlobRef.current;
-      if (!audio) throw new Error(m.voiceTranscribeEmpty);
-      const result = await transcribeVoiceBlob(audio, audio.type,
-        AbortSignal.any([controllerRef.current!.signal, AbortSignal.timeout(90_000)]), recordedProviderRef.current);
-      if (attempt !== attemptRef.current) return;
-      finalizingRef.current = false;
-      await finishDictation(result.text.trim());
-    } catch (cause) {
-      if (attempt !== attemptRef.current) return;
-      stopMedia();
-      finalizingRef.current = false;
-      setError(cause instanceof Error ? cause.message : m.voiceTranscribeFailed);
-      setFailureKind('session');
-      updatePhase('error');
-    }
-  }, [finishDictation, m.voiceTranscribeEmpty, m.voiceTranscribeFailed, stopMedia, stopTimer, updatePhase]);
-
   const handleSessionClose = useCallback((reason: string) => {
     setEndedReason(reason);
     const current = phaseRef.current;
-    if (current === 'idle' || current === 'error' || finalizingRef.current) return;
-    if (!callConversationIdRef.current) {
-      if (current === 'transcribing' && reason === 'input_committed') { void finishDictation(); return; }
-      // Keep recognized text recoverable until the user chooses Finish or Cancel.
-      stopTimer(); stopMedia(); captureRef.current?.cancel(); captureRef.current = null; clientRef.current = null;
-      setError(m.voiceTranscribeFailed);
-      updatePhase('error');
-      return;
-    }
+    if (current === 'idle' || current === 'error') return;
     finishIdle();
-  }, [finishDictation, finishIdle, m.voiceTranscribeFailed, stopMedia, stopTimer, updatePhase]);
+  }, [finishIdle]);
 
   const startTimer = useCallback(() => {
     stopTimer();
@@ -334,7 +246,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       const elapsedMs = performance.now() - startedAt;
       setElapsedSec(Math.max(0, elapsedMs / 1_000));
       if (elapsedMs >= maxSessionMsRef.current && phaseRef.current === 'recording') {
-        if (!callConversationIdRef.current) { confirmRef.current(); return; }
         setEndedReason('session_limit');
         clientRef.current?.stop('user_finished');
         finishIdle();
@@ -342,15 +253,15 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     }, 200);
   }, [finishIdle, stopTimer]);
 
-  const beginCapture = useCallback(async (purpose: VoiceSessionMode, conversationKey?: string, naturalBackend?: NaturalVoiceBackend, testHiggsVoice?: HiggsVoice) => {
+  const beginConversation = useCallback(async (conversationKey?: string, testHiggsVoice?: HiggsVoice) => {
     if (disabled || phaseRef.current !== 'idle') return;
-    if (purpose === 'conversation' && !conversationKey && !testHiggsVoice) return;
+    if (!conversationKey && !testHiggsVoice) return;
     if (!acquireMicrophoneLease(ownerRef.current)) {
       setError(m.callCaptureBusy);
-      if (purpose === 'dictation') showComposerNotification('error', m.callCaptureBusy);
       return;
     }
     callConversationIdRef.current = conversationKey;
+    testHiggsVoiceRef.current = testHiggsVoice;
     const controller = new AbortController();
     controllerRef.current = controller;
     setError(null);
@@ -358,97 +269,73 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     setEndedReason(null);
     const attempt = ++attemptRef.current;
     const isCurrent = () => attempt === attemptRef.current;
-    setMode(purpose);
-    setCallConnectionStage(purpose === 'conversation' ? 'preparing' : null);
-    naturalBackendRef.current = naturalBackend;
+    setCallConnectionStage('preparing');
     setResponseText('');
     updatePhase('connecting');
     const startedAt = performance.now();
     const wait = <T,>(pending: Promise<T>, timeoutMs: number, onLateResult?: (value: T) => void) =>
       awaitVoiceStartupStep(pending, controller.signal, timeoutMs, onLateResult);
-    let stage: VoiceCaptureStartStage = 'permission';
+    let stage: VoiceCaptureStartStage = 'recorder';
     try {
-      if (purpose === 'conversation') {
-        stage = 'recorder';
-        const player = new PcmPlayer();
-        playerRef.current = player;
-        await wait(player.start(), 10_000);
-        if (!isCurrent()) { void player.close(); return; }
-      }
+      const player = new PcmPlayer();
+      playerRef.current = player;
+      await wait(player.start(), 10_000);
+      if (!isCurrent()) { void player.close(); return; }
+
       stage = 'session';
-      const route = purpose === 'dictation' ? await wait(fetchDictationRoute(controller.signal), 20_000) : null;
-      if (!isCurrent()) return;
-      if (route?.mode === 'unavailable') {
-        const unavailable = new Error(m.voiceSttNotConfigured);
-        Object.assign(unavailable, { body: { error: { code: 'PROVIDER_UNAVAILABLE' } } });
-        throw unavailable;
-      }
-      const recorded = route?.mode === 'recorded';
-      const callTarget = purpose === 'conversation' ? {
-        ...(naturalBackend ? { naturalBackend } : {}), ...(testHiggsVoice ? { testHiggsVoice } : {}),
+      const callTarget = {
+        ...(testHiggsVoice ? { testHiggsVoice } : {}),
         conversationId: conversationKey,
-      } : {};
-      const timingMetrics = recorded ? [] : await wait(VoiceSessionClient.preflight({ purpose, ...callTarget, signal: controller.signal }), 20_000);
+      };
+      const timingMetrics = await wait(VoiceSessionClient.preflight({ purpose: 'conversation', ...callTarget, signal: controller.signal }), 20_000);
       let testAudioPlayed = false;
       if (!isCurrent()) return;
+
       stage = 'permission';
-      const electronSystem = window.electronAPI?.system;
       const permissionState = await wait(getMicrophonePermissionState(), 5_000);
       if (!isCurrent() || !isCapturePending(phaseRef.current)) return;
-      if (electronSystem && permissionState !== 'granted') {
-        updatePhase('requesting');
-        const permission = await wait(electronSystem.requestMicrophone(), 60_000);
-        if (!isCurrent()) return;
-        const requiresMacosReauthorization = window.electronAPI?.platform === 'darwin' && permission.status !== 'granted';
-        if (permission.status === 'denied' || requiresMacosReauthorization) throw new Error('Microphone permission denied');
-      } else if (!electronSystem && permissionState !== 'granted') {
-        updatePhase('requesting');
-      }
+      await wait(
+        ensureElectronMicrophonePermission({
+          permissionState,
+          onRequesting: () => { if (isCurrent()) updatePhase('requesting'); },
+        }),
+        60_000,
+      );
       if (!isCurrent() || !isCapturePending(phaseRef.current)) return;
+
       updatePhase('starting');
       window.dispatchEvent(new Event('xopc-voice-recording-start'));
+      const preparedContext = typeof preparePcmAudioContext === 'function' ? preparePcmAudioContext() : undefined;
+      preparedContextRef.current = preparedContext ?? null;
+
       stage = 'media';
-      const stream = await wait(navigator.mediaDevices.getUserMedia({
-        audio: voiceInputConstraints(),
-      }), 15_000, (lateStream) => lateStream.getTracks().forEach((track) => track.stop()));
+      const stream = await wait(
+        requestPreferredMicrophoneStream(controller.signal),
+        15_000,
+        (lateStream) => lateStream.getTracks().forEach((track) => track.stop()),
+      );
       if (!isCurrent() || !isCapturePending(phaseRef.current)) {
         stream.getTracks().forEach((track) => track.stop());
+        preparedContext?.cancel();
         return;
       }
       mediaStreamRef.current = stream;
-      if (recorded) {
-        stage = 'recorder';
-        const recorder = await wait(PcmWavRecorder.start(stream, {
-          onAudioLevel: ({ level }) => { if (isCurrent()) setAudioLevel(Math.min(1, level * 8)); },
-        }), 15_000, lateRecorder => lateRecorder.cancel());
-        if (!isCurrent()) { recorder.cancel(); return; }
-        recorderRef.current = recorder;
-        recordedProviderRef.current = route.provider;
-        setRecordedDictation(true);
-        maxSessionMsRef.current = 600_000;
-        recordStartPerfRef.current = performance.now();
-        setElapsedSec(0);
-        updatePhase('recording');
-        startTimer();
-        return;
-      }
-      if (purpose === 'conversation') {
-        setCallConnectionStage('dialing');
-        playerRef.current?.startRingback();
-        slowConnectionTimerRef.current = setTimeout(() => {
-          if (!isCurrent()) return;
-          playerRef.current?.stopRingback();
-          setCallConnectionStage('slow');
-          slowConnectionTimerRef.current = null;
-        }, 12_000);
-      }
+
+      setCallConnectionStage('dialing');
+      playerRef.current?.startRingback();
+      slowConnectionTimerRef.current = setTimeout(() => {
+        if (!isCurrent()) return;
+        playerRef.current?.stopRingback();
+        setCallConnectionStage('slow');
+        slowConnectionTimerRef.current = null;
+      }, 12_000);
+
       stage = 'session';
       updatePhase('connecting');
-      dictationRef.current.clear();
       const client = await wait(VoiceSessionClient.connect({
         timingMetrics,
         language: getLanguage(),
-        purpose,
+        purpose: 'conversation',
         signal: controller.signal,
         ...callTarget,
         onEvent: (event) => {
@@ -462,11 +349,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             const text = event.payload.text.trim();
             setPartialTranscript('');
             setFinalTranscript(text);
-            if (text && purpose === 'dictation') {
-              dictationRef.current.set(event.payload.utteranceId, text);
-              if ([...dictationRef.current.values()].join(' ').length >= 20_000 && phaseRef.current === 'recording') confirmRef.current();
-              setFinalTranscript([...dictationRef.current.values()].join(' '));
-            }
           }
           if (event.type === 'input.speech_started' && !mutedRef.current && clientRef.current?.session.bargeIn
             && activeResponseIdRef.current && firstAudioRef.current) {
@@ -481,8 +363,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
           }
           if (event.type === 'response.created') {
             if (activeResponseIdRef.current) {
-              // A new response cannot own playback until the previous one has
-              // finished or the server explicitly cancelled it.
               if (activeResponseIdRef.current !== event.payload.responseId) clientRef.current?.cancelResponse(event.payload.responseId);
               return;
             }
@@ -492,6 +372,9 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             responseDoneRef.current = false;
             firstAudioRef.current = false;
             playedBytesRef.current = 0;
+            lastAckedBytesRef.current = 0;
+            lastAudioAckAtRef.current = 0;
+            responseAudioSampleRateRef.current = 24_000;
             setResponseText('');
             if (!runningTaskIdsRef.current.size) {
               setActivities([]);
@@ -518,11 +401,21 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             setResponseText((current) => current + event.payload.delta);
           }
           if (event.type === 'response.audio.started' && activeResponseIdRef.current === event.payload.responseId) {
+            responseAudioSampleRateRef.current = event.payload.format?.sampleRate ?? 24_000;
             setResponsePhase('speaking');
           }
           if (event.type === 'response.done' && activeResponseIdRef.current === event.payload.responseId) {
             responseDoneRef.current = true;
             if (!playerRef.current?.hasPendingAudio) {
+              if (playedBytesRef.current > lastAckedBytesRef.current) {
+                lastAckedBytesRef.current = playedBytesRef.current;
+                clientRef.current?.acknowledgeAudio(
+                  event.payload.responseId,
+                  playedBytesRef.current,
+                  responseAudioSampleRateRef.current,
+                );
+              }
+              playerRef.current?.resetTurn();
               activeResponseIdRef.current = null;
               setResponsePhase('idle');
             }
@@ -549,12 +442,8 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             setError(message);
             setFailureKind('session');
             setSettingsRequired(needsSettings);
-            if (purpose === 'dictation') {
-              showComposerNotification('error', message, undefined, needsSettings ? { href: '/settings/capabilities/models?configure=transcription' } : undefined);
-            }
             clientRef.current?.stop('surface_closed');
-            if (purpose === 'conversation') reset();
-            else { stopTimer(); stopMedia(); captureRef.current?.cancel(); captureRef.current = null; clientRef.current = null; }
+            reset();
             updatePhase('error');
           }
         },
@@ -566,22 +455,32 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
           const speechStoppedAt = speechStoppedAtRef.current;
           if (firstAudio) {
             firstAudioRef.current = true;
+            lastAudioAckAtRef.current = performance.now();
             if (speechStoppedAtRef.current !== null) clientRef.current?.reportMetric(responseId, 'speech_end_to_audio_received', performance.now() - speechStoppedAtRef.current);
             speechStoppedAtRef.current = null;
           }
+          const sampleRate = responseAudioSampleRateRef.current;
           const schedulingDelayMs = playerRef.current?.enqueue(audio, () => {
             if (activeResponseIdRef.current !== responseId) return;
             playedBytesRef.current += audio.byteLength;
-            clientRef.current?.acknowledgeAudio(responseId, playedBytesRef.current);
+            const drained = !playerRef.current?.hasPendingAudio;
+            const completed = responseDoneRef.current && drained;
+            const now = performance.now();
+            if (completed || drained || now - lastAudioAckAtRef.current >= 250) {
+              lastAudioAckAtRef.current = now;
+              lastAckedBytesRef.current = playedBytesRef.current;
+              clientRef.current?.acknowledgeAudio(responseId, playedBytesRef.current, sampleRate);
+            }
             if (testHiggsVoice && !testAudioPlayed && new Int16Array(audio).some(sample => Math.abs(sample) > 96)) {
               testAudioPlayed = true;
               onTestAudioPlayed.current?.();
             }
-            if (responseDoneRef.current && !playerRef.current?.hasPendingAudio) {
+            if (completed) {
+              playerRef.current?.resetTurn();
               activeResponseIdRef.current = null;
               setResponsePhase('idle');
             }
-          });
+          }, sampleRate);
           if (firstAudio && speechStoppedAt !== null && schedulingDelayMs !== undefined) {
             clientRef.current?.reportMetric(responseId, 'speech_end_to_audio_scheduled',
               performance.now() - speechStoppedAt + schedulingDelayMs);
@@ -595,12 +494,12 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       slowConnectionTimerRef.current = null;
       clientRef.current = client;
       maxSessionMsRef.current = client.session.limits.maxSessionMs;
+
       stage = 'recorder';
       updatePhase('starting');
       let encoder: PcmStreamEncoder | undefined;
       const pendingSamples: Float32Array[] = [];
-      const localOnsetEnabled = purpose === 'conversation'
-        && stream.getAudioTracks()[0]?.getSettings?.().echoCancellation === true;
+      const localOnsetEnabled = stream.getAudioTracks()[0]?.getSettings?.().echoCancellation === true;
       let noiseFloor = 0.005;
       let loudFrames = 0;
       let quietFrames = 0;
@@ -608,6 +507,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       let meterFrame = 0;
       const capture = await wait(PcmFrameCapture.start(stream, {
         frameDurationMs: 20,
+        ...(preparedContext ? { preparedContext } : {}),
         onSamples: (samples) => {
           if (!isCurrent() || mutedRef.current) return;
           if (!encoder) {
@@ -624,7 +524,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             onsetDetected = false;
             return;
           }
-          // Keep visual meter updates at 25 Hz while onset detection uses every frame.
           if (meterFrame++ % 2 === 0) setAudioLevel(Math.min(1, level * 8));
           if (!localOnsetEnabled || !client.session.bargeIn) return;
           if (!activeResponseIdRef.current || !firstAudioRef.current || !playerRef.current?.hasPendingAudio) {
@@ -633,8 +532,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
             onsetDetected = false;
             return;
           }
-          // Echo-cancelled microphone energy can still include speaker leakage.
-          // Its only effect is a brief, reversible reduction in playback gain.
           if (level >= Math.max(0.022, noiseFloor * 3)) {
             quietFrames = 0;
             if (!onsetDetected && ++loudFrames >= 3) {
@@ -647,6 +544,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
           }
         },
       }), 15_000, (lateCapture) => lateCapture.cancel());
+      preparedContextRef.current = null;
       if (!isCurrent() || !isCapturePending(phaseRef.current)) {
         capture.cancel();
         client.stop('surface_closed');
@@ -654,12 +552,9 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
         return;
       }
       captureRef.current = capture;
-      // Starting microphone capture can interrupt output or switch the audio
-      // route. Reconfirm playback before allowing the server to send a greeting.
-      if (purpose === 'conversation') {
-        await wait(playerRef.current!.start(), 10_000);
-        if (!isCurrent()) return;
-      }
+      // Starting microphone capture can interrupt output or switch the audio route; reconfirm playback.
+      await wait(player.start(), 10_000);
+      if (!isCurrent()) return;
       encoder = new PcmStreamEncoder(capture.sampleRate, client.session.inputFormat.sampleRate);
       encoderRef.current = encoder;
       for (const samples of pendingSamples) client.sendAudio(encoder.push(samples));
@@ -670,70 +565,40 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       startTimer();
     } catch (error) {
       if (!isCurrent()) return;
-      const failureKind = classifyVoiceCaptureFailure(stage, error);
+      const kind = classifyVoiceCaptureFailure(stage, error);
       console.error('[chat:voice] realtime capture start failed', {
         stage,
         durationMs: Math.round(performance.now() - startedAt),
-        kind: failureKind,
+        kind,
         errorName: errorName(error),
         errorMessage: error instanceof Error ? error.message : String(error),
       });
       clientRef.current?.stop('surface_closed');
       reset();
-      updatePhase(failureKind === 'session' ? 'error' : 'idle');
-      const needsSettings = failureKind === 'session' && isVoiceConfigurationError(error);
+      updatePhase(kind === 'session' ? 'error' : 'idle');
+      const needsSettings = kind === 'session' && isVoiceConfigurationError(error);
       const message = errorName(error) === 'TimeoutError'
         ? stage === 'session' ? m.voiceConnectionTimeout : m.voiceMicrophoneTimeout
-        : failureKind === 'permission'
-        ? m.voiceMicDenied
-        : failureKind === 'device'
-          ? m.voiceMicUnavailable
-          : failureKind === 'recorder'
-            ? m.voiceRecorderFailed
-            : needsSettings
-              ? m.voiceSttNotConfigured
-            : error instanceof Error ? error.message : m.voiceSttNotConfigured;
+        : kind === 'permission'
+          ? m.voiceMicDenied
+          : kind === 'device'
+            ? m.voiceMicUnavailable
+            : kind === 'recorder'
+              ? m.voiceRecorderFailed
+              : needsSettings
+                ? m.voiceSttNotConfigured
+                : error instanceof Error ? error.message : m.voiceSttNotConfigured;
       setError(message);
-      setFailureKind(failureKind);
+      setFailureKind(kind);
       setSettingsRequired(needsSettings);
-      if (purpose === 'dictation') {
-        showComposerNotification('error', message, undefined, needsSettings ? { href: '/settings/capabilities/models?configure=transcription' } : undefined);
-      }
     }
-  }, [disabled, handleSessionClose, m, reset, startTimer, stopMedia, stopTimer, updatePhase]);
-
-  const confirmVoiceInput = useCallback(() => {
-    if (callConversationIdRef.current) return;
-    if (recorderRef.current || recordedBlobRef.current) { void finishRecordedDictation(); return; }
-    if (phaseRef.current === 'error' && dictationRef.current.size) { void finishDictation(); return; }
-    if (phaseRef.current !== 'recording') return;
-    updatePhase('transcribing');
-    stopTimer();
-    stopMedia();
-    const capture = captureRef.current;
-    const attempt = attemptRef.current;
-    captureRef.current = null;
-    void capture?.stop().then(() => {
-      if (attempt !== attemptRef.current) return;
-      const finalAudio = encoderRef.current?.flush();
-      if (finalAudio) clientRef.current?.sendAudio(finalAudio);
-      clientRef.current?.commit();
-    }).catch(() => {
-      if (attempt !== attemptRef.current) return;
-      showComposerNotification('error', m.voiceTranscribeFailed);
-      clientRef.current?.stop('surface_closed');
-      reset();
-      updatePhase('error');
-    });
-  }, [finishDictation, finishRecordedDictation, m.voiceTranscribeFailed, reset, stopMedia, stopTimer, updatePhase]);
-  confirmRef.current = confirmVoiceInput;
+  }, [disabled, handleSessionClose, m, reset, startTimer, updatePhase]);
 
   useEffect(() => () => {
     releaseMicrophoneLease(ownerRef.current);
     attemptRef.current += 1;
     controllerRef.current?.abort();
-    recorderRef.current?.cancel();
-    recordedBlobRef.current = null;
+    preparedContextRef.current?.cancel();
     captureRef.current?.cancel();
     clientRef.current?.stop('surface_closed');
     void playerRef.current?.close();
@@ -744,15 +609,13 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
 
   const retryVoiceInput = useCallback(() => {
     if (phaseRef.current !== 'error') return;
-    if (recordedBlobRef.current) { void finishRecordedDictation(); return; }
     reset();
     updatePhase('idle');
-    void beginCapture(mode, callConversationIdRef.current, naturalBackendRef.current);
-  }, [beginCapture, finishRecordedDictation, mode, reset, updatePhase]);
+    void beginConversation(callConversationIdRef.current, testHiggsVoiceRef.current);
+  }, [beginConversation, reset, updatePhase]);
 
-  const startVoiceInput = useCallback(() => beginCapture('dictation'), [beginCapture]);
-  const startVoiceConversation = useCallback((key: string, naturalBackend?: NaturalVoiceBackend) => beginCapture('conversation', key, naturalBackend), [beginCapture]);
-  const startHiggsTest = useCallback((voice: HiggsVoice) => beginCapture('conversation', undefined, undefined, voice), [beginCapture]);
+  const startVoiceConversation = useCallback((key: string) => beginConversation(key), [beginConversation]);
+  const startHiggsTest = useCallback((voice: HiggsVoice) => beginConversation(undefined, voice), [beginConversation]);
   const interruptResponse = useCallback(() => {
     const startedAt = performance.now();
     const responseId = activeResponseIdRef.current;
@@ -761,6 +624,14 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     activeResponseIdRef.current = null;
     setResponsePhase('idle');
     if (responseId) {
+      if (playedBytesRef.current > lastAckedBytesRef.current) {
+        lastAckedBytesRef.current = playedBytesRef.current;
+        clientRef.current?.acknowledgeAudio(
+          responseId,
+          playedBytesRef.current,
+          responseAudioSampleRateRef.current,
+        );
+      }
       clientRef.current?.reportMetric(responseId, 'local_stop', performance.now() - startedAt);
       clientRef.current?.cancelResponse(responseId);
     }
@@ -773,7 +644,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       playerRef.current?.duck(false);
     }
     mediaStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !next; });
-    // Discard partial frames so speech from before muting cannot leak on unmute.
     const capture = captureRef.current;
     const client = clientRef.current;
     if (capture && client) {
@@ -789,7 +659,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
   return {
     phase,
     voiceActive: phase !== 'idle',
-    recordedDictation,
     elapsedLabel: formatElapsed(elapsedSec),
     audioLevel,
     partialTranscript,
@@ -807,14 +676,11 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     failureKind,
     settingsRequired,
     endedReason,
-    mode,
-    startVoiceInput,
     startVoiceConversation,
     startHiggsTest,
     interruptResponse,
     toggleMute,
     cancelVoiceInput,
-    confirmVoiceInput,
     retryVoiceInput,
   };
 }

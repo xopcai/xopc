@@ -9,22 +9,68 @@ export interface VoiceTranscribeResult {
   latencyMs?: number;
 }
 
-export type VoiceReadinessState = 'ready' | 'error' | 'disabled' | 'unavailable';
-
-export interface VoiceReadiness {
-  state: VoiceReadinessState;
+export interface DictationRoute {
+  mode: 'recorded' | 'streaming' | 'unavailable';
   provider?: string;
-  modelId?: string;
-  progress?: number;
-  downloadedBytes?: number;
-  totalBytes?: number;
-  error?: string;
+  refinementEnabled?: boolean;
 }
 
-interface GatewayVoiceStatus {
-  sttAvailable?: boolean;
-  sttEnabled?: boolean;
-  sttProvider?: string | null;
+const DICTATION_ROUTE_CACHE_TTL_MS = 30_000;
+let cacheGeneration = 0;
+let cachedDictationRoute: { route: DictationRoute; expiresAt: number } | null = null;
+let inflightDictationRoute: { generation: number; promise: Promise<DictationRoute> } | null = null;
+
+export function invalidateDictationRouteCache(): void {
+  cacheGeneration += 1;
+  cachedDictationRoute = null;
+  inflightDictationRoute = null;
+}
+
+export function getCachedDictationRoute(): DictationRoute | null {
+  if (!cachedDictationRoute) return null;
+  if (Date.now() > cachedDictationRoute.expiresAt) {
+    cachedDictationRoute = null;
+    return null;
+  }
+  return cachedDictationRoute.route;
+}
+
+function cacheDictationRoute(route: DictationRoute, generation: number): void {
+  if (generation !== cacheGeneration) return;
+  if (route.mode === 'unavailable') {
+    cachedDictationRoute = null;
+    return;
+  }
+  cachedDictationRoute = {
+    route,
+    expiresAt: Date.now() + DICTATION_ROUTE_CACHE_TTL_MS,
+  };
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('voice-config-changed', invalidateDictationRouteCache);
+  window.addEventListener('config-reload', invalidateDictationRouteCache);
+  window.addEventListener('gateway-authenticated', invalidateDictationRouteCache);
 }
 
 function extensionForMime(mimeType: string): string {
@@ -35,7 +81,12 @@ function extensionForMime(mimeType: string): string {
   return 'webm';
 }
 
-export async function transcribeVoiceBlob(blob: Blob, mimeType: string, signal?: AbortSignal, expectedProvider?: string): Promise<VoiceTranscribeResult> {
+export async function transcribeVoiceBlob(
+  blob: Blob,
+  mimeType: string,
+  signal?: AbortSignal,
+  expectedProvider?: string,
+): Promise<VoiceTranscribeResult> {
   const resolvedMime = blob.type || mimeType || 'audio/webm';
   const audio = blob.type ? blob : new Blob([blob], { type: resolvedMime });
   const form = new FormData();
@@ -57,51 +108,50 @@ export async function transcribeVoiceBlob(blob: Blob, mimeType: string, signal?:
   return res.payload;
 }
 
-export async function fetchDictationRoute(signal: AbortSignal): Promise<{ mode: 'recorded' | 'streaming' | 'unavailable'; provider?: string }> {
-  const status = await fetchJson<{ voice?: { dictation?: { mode: 'recorded' | 'streaming' | 'unavailable'; provider?: string } } }>(apiUrl('/api/status'), { signal });
-  if (!status.voice?.dictation) throw new Error('Missing dictation status');
-  return status.voice.dictation;
-}
-
-const STT_AVAILABILITY_TTL_MS = 10_000;
-let sttAvailableCache: { value: boolean; expiresAt: number } | null = null;
-
-export function invalidateVoiceSttAvailabilityCache(): void {
-  sttAvailableCache = null;
-}
-
-export async function fetchVoiceReadiness(): Promise<VoiceReadiness> {
-  try {
-    const status = await fetchJson<{ voice?: GatewayVoiceStatus }>(apiUrl('/api/status'));
-    const voice = status.voice;
-    if (voice?.sttEnabled === false) return { state: 'disabled' };
-    const provider = voice?.sttProvider ?? undefined;
-    return voice?.sttAvailable === true
-      ? { state: 'ready', provider }
-      : { state: 'unavailable', provider };
-  } catch (cause) {
-    return { state: 'error', error: cause instanceof Error ? cause.message : String(cause) };
-  }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('voice-config-changed', invalidateVoiceSttAvailabilityCache);
-  window.addEventListener('config-reload', invalidateVoiceSttAvailabilityCache);
-}
-
-/** Cached read of gateway `voice.sttAvailable` from GET /api/status. */
-export async function fetchVoiceSttAvailable(): Promise<boolean> {
-  if (sttAvailableCache && sttAvailableCache.expiresAt > Date.now()) {
-    return sttAvailableCache.value;
-  }
-  try {
-    const res = await fetchJson<{ voice?: { sttAvailable?: boolean } }>(apiUrl('/api/status'));
-    sttAvailableCache = {
-      value: res.voice?.sttAvailable === true,
-      expiresAt: Date.now() + STT_AVAILABILITY_TTL_MS,
+export async function fetchDictationRoute(signal: AbortSignal): Promise<DictationRoute> {
+  const generation = cacheGeneration;
+  const status = await fetchJson<{
+    voice?: {
+      dictation?: { mode: 'recorded' | 'streaming' | 'unavailable'; provider?: string };
+      refinementEnabled?: boolean;
     };
-  } catch {
-    sttAvailableCache = { value: false, expiresAt: Date.now() + STT_AVAILABILITY_TTL_MS };
+  }>(apiUrl('/api/status'), { signal });
+  if (!status.voice?.dictation) throw new Error('Missing dictation status');
+  const route: DictationRoute = {
+    ...status.voice.dictation,
+    ...(typeof status.voice.refinementEnabled === 'boolean'
+      ? { refinementEnabled: status.voice.refinementEnabled }
+      : {}),
+  };
+  cacheDictationRoute(route, generation);
+  return route;
+}
+
+function startSharedDictationRouteFetch(): Promise<DictationRoute> {
+  const generation = cacheGeneration;
+  if (inflightDictationRoute && inflightDictationRoute.generation === generation) {
+    return inflightDictationRoute.promise;
   }
-  return sttAvailableCache.value;
+  const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(15_000)
+    : new AbortController().signal;
+  const promise = fetchDictationRoute(signal).finally(() => {
+    if (inflightDictationRoute?.promise === promise) {
+      inflightDictationRoute = null;
+    }
+  });
+  inflightDictationRoute = { generation, promise };
+  return promise;
+}
+
+export async function fetchDictationRouteCached(signal: AbortSignal): Promise<DictationRoute> {
+  const cached = getCachedDictationRoute();
+  if (cached) return cached;
+  return awaitWithSignal(startSharedDictationRouteFetch(), signal);
+}
+
+/** Best-effort background warmup so the first voice click skips the /api/status round-trip. */
+export function warmDictationRouteCache(): void {
+  if (getCachedDictationRoute()) return;
+  void startSharedDictationRouteFetch().catch(() => undefined);
 }

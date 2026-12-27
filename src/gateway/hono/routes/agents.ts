@@ -35,7 +35,6 @@ import {
   startExternalRuntimeAuth,
 } from '../../../agent/external/index.js';
 import { normalizeAgentId } from '../../../agent/agent-scope.js';
-import { getVoiceModelsConfig } from '../../../config/voice.js';
 import {
   createGatewayAgent,
   deleteAgentAvatarFile,
@@ -567,17 +566,6 @@ export function registerAgentsRoutes(authenticated: Hono, deps: AuthenticatedRou
         return c.json({ ok: false, error: { message: res.error } }, res.status ?? 400);
       }
       return c.json({ ok: true, payload: { agentId: res.data.agentId, name } });
-    },
-  });
-
-  // GET /api/voice/models - Get available STT/TTS models
-  defineGatewayRoute(authenticated, {
-    method: 'get',
-    path: '/api/voice/models',
-    bundleId: BUNDLE_ID,
-    handler: ({ c }) => {
-      const models = getVoiceModelsConfig();
-      return c.json({ ok: true, payload: { models } });
     },
   });
 }

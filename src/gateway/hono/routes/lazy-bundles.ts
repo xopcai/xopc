@@ -986,8 +986,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'agents',
-    samplePaths: ['/api/agents', '/api/agents/external-runtimes', '/api/voice/models'],
-    match: prefixPaths('/api/agents', '/api/voice/models'),
+    samplePaths: ['/api/agents', '/api/agents/external-runtimes'],
+    match: prefixPaths('/api/agents'),
     load: async () => {
       const { registerAgentsRoutes } = await import('./agents.js');
       return { register: registerAgentsRoutes };
@@ -1229,8 +1229,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'voice',
-    samplePaths: ['/api/voice/catalog', '/api/voice/providers'],
-    match: excludePaths(prefixPaths('/api/voice'), exactPaths('/api/voice/models')),
+    samplePaths: ['/api/voice/catalog', '/api/voice/providers', '/api/voice/models'],
+    match: prefixPaths('/api/voice'),
     load: async () => {
       const { registerVoiceRoutes } = await import('./voice.js');
       return { register: registerVoiceRoutes };

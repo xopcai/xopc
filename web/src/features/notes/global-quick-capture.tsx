@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcript-to-draft';
 import { createNoteAndStartRecording } from '@/features/notes/recordings/start-voice-note';
 import { ComposerVoiceInputBar } from '@/features/chat/composer/composer-voice-input-bar';
-import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
+import { useVoiceDictation } from '@/features/voice/dictation/use-voice-dictation';
 import {
   APP_SHORTCUT_RECORDING_EVENT,
   type VoiceInputShortcutTarget,
@@ -35,7 +35,7 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const voice = useRealtimeVoice({
+  const voice = useVoiceDictation({
     disabled: saving,
     chat,
     onTranscript: (transcript) => {
@@ -49,18 +49,30 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
     startVoiceInput,
     cancelVoiceInput: cancelVoiceCapture,
     confirmVoiceInput,
+    retryVoiceInput,
   } = voice;
 
   useEffect(() => {
     const toggleVoiceInput = (event: Event) => {
-      const target = (event as CustomEvent<{ target?: VoiceInputShortcutTarget }>).detail?.target;
-      if (target !== 'note') return;
+      const detail = (event as CustomEvent<{ target?: VoiceInputShortcutTarget; action?: 'toggle' | 'press' | 'release' }>).detail;
+      if (detail?.target !== 'note') return;
       event.preventDefault();
       if (saving) return;
+      const action = detail.action ?? 'toggle';
+      const pendingStartup = voicePhase === 'requesting' || voicePhase === 'connecting' || voicePhase === 'starting';
+      if (action === 'release') {
+        if (voicePhase === 'recording') confirmVoiceInput();
+        else if (pendingStartup) cancelVoiceCapture();
+        return;
+      }
       if (voicePhase === 'recording') {
-        confirmVoiceInput();
-      } else if (voicePhase === 'idle' || voicePhase === 'error') {
+        if (action === 'toggle') confirmVoiceInput();
+      } else if (pendingStartup) {
+        if (action === 'toggle') cancelVoiceCapture();
+      } else if (voicePhase === 'idle') {
         void startVoiceInput();
+      } else if (voicePhase === 'error') {
+        retryVoiceInput();
       }
     };
     const cancelVoiceInput = (event: Event) => {
@@ -76,7 +88,7 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
       window.removeEventListener(VOICE_INPUT_TOGGLE_EVENT, toggleVoiceInput);
       window.removeEventListener(VOICE_INPUT_CANCEL_EVENT, cancelVoiceInput);
     };
-  }, [cancelVoiceCapture, confirmVoiceInput, saving, startVoiceInput, voiceActive, voicePhase]);
+  }, [cancelVoiceCapture, confirmVoiceInput, retryVoiceInput, saving, startVoiceInput, voiceActive, voicePhase]);
 
   const handleSave = useCallback(
     async (shouldNavigate: boolean) => {
@@ -143,21 +155,16 @@ function GlobalQuickCaptureModal({ onClose }: { onClose: () => void }) {
             <ComposerVoiceInputBar
               phase={voice.phase}
               elapsedLabel={voice.elapsedLabel}
+              recordedDictation={voice.recordedDictation}
               audioLevel={voice.audioLevel}
               partialTranscript={voice.partialTranscript}
               finalTranscript={voice.finalTranscript}
               error={voice.error}
               settingsRequired={voice.settingsRequired}
-
-
-
-
               disabled={saving}
               chat={chat}
               onCancel={voice.cancelVoiceInput}
               onConfirm={voice.confirmVoiceInput}
-
-
               onRetry={voice.retryVoiceInput}
             />
           </div>

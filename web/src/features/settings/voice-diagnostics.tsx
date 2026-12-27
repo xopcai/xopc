@@ -2,7 +2,8 @@ import { Loader2, Mic, Square } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { VoiceCallContext } from '@/features/voice/realtime/voice-call-context';
-import { voiceInputConstraints } from '@/stores/voice-preferences-store';
+import { ensureElectronMicrophonePermission, requestPreferredMicrophoneStream } from '@/features/voice/microphone-access';
+import { acquireMicrophoneLease, releaseMicrophoneLease } from '@/features/voice/microphone-lease';
 import { Button } from '@/components/ui/button';
 import { PcmFrameCapture, PcmStreamEncoder } from '@xopcai/composer-core/pcm-wav-recorder';
 import { VoiceSessionClient } from '@/features/voice/realtime/voice-session-client';
@@ -24,6 +25,7 @@ export function VoiceDiagnostics({ v, canListen, disabled, onVerified }: {
   const [error, setError] = useState('');
   const phaseRef = useRef<Phase>('idle');
   const disposeRef = useRef<(() => void) | null>(null);
+  const leaseOwnerRef = useRef(Symbol('voice-diagnostics'));
 
   const transition = (next: Phase) => { phaseRef.current = next; setPhase(next); };
   const stop = () => {
@@ -43,10 +45,15 @@ export function VoiceDiagnostics({ v, canListen, disabled, onVerified }: {
     let capture: PcmFrameCapture | undefined;
     let client: VoiceSessionClient | undefined;
     const stopInput = () => {
+      releaseMicrophoneLease(leaseOwnerRef.current);
       capture?.cancel();
       stream?.getTracks().forEach((track) => track.stop());
       client?.stop('surface_closed');
     };
+    if (!acquireMicrophoneLease(leaseOwnerRef.current)) {
+      fail(s.testFailed);
+      return;
+    }
     const timeout = window.setTimeout(() => fail(s.timeout), 60_000);
     disposeRef.current = () => {
       controller.abort();
@@ -60,15 +67,13 @@ export function VoiceDiagnostics({ v, canListen, disabled, onVerified }: {
       stop();
     }
     try {
-      const system = window.electronAPI?.system;
-      if (system) {
-        const permission = await system.requestMicrophone();
-        controller.signal.throwIfAborted();
-        if (permission.status === 'denied') throw new Error(s.microphoneDenied);
+      try {
+        await ensureElectronMicrophonePermission();
+      } catch {
+        throw new Error(s.microphoneDenied);
       }
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: voiceInputConstraints(),
-      });
+      controller.signal.throwIfAborted();
+      stream = await requestPreferredMicrophoneStream(controller.signal);
       if (controller.signal.aborted) { stopInput(); return; }
       client = await VoiceSessionClient.connect({
         purpose: 'dictation',

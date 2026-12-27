@@ -9,7 +9,6 @@ import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import { getGatewayAgentEffectiveConfig } from '../../agents-admin.js';
 import { isSTTAvailable, mergeSttConfigFromAppConfig } from '../../../voice/stt/index.js';
 import { resolveDictationRoute } from '../../../voice/dictation.js';
-import { getDefaultModelSync, resolveModel } from '../../../providers/index.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 function stableValue(value: unknown): unknown {
@@ -62,27 +61,6 @@ export function buildEvalRuntimeIdentity(
   };
 }
 
-function isRefineAvailable(config: Config | undefined): boolean {
-  if (!config) return false;
-  for (const candidate of [
-    process.env.XOPC_VOICE_REFINE_MODEL?.trim(),
-    'openai/gpt-5.6-luna',
-    'google/gemini-3.5-flash',
-  ]) {
-    if (!candidate) continue;
-    try {
-      resolveModel(candidate);
-      return true;
-    } catch { /* next */ }
-  }
-  try {
-    resolveModel(getDefaultModelSync(config));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function buildStatusPayload(service: AuthenticatedRouteDeps['service']) {
   const health = service.getHealth();
   const rows = service.getChannelsStatus();
@@ -107,7 +85,7 @@ function buildStatusPayload(service: AuthenticatedRouteDeps['service']) {
       sttEnabled: sttConfig?.enabled === true,
       sttProvider: sttConfig?.provider ?? null,
       dictation: config ? resolveDictationRoute(config) : { mode: 'unavailable' },
-      refineAvailable: isRefineAvailable(config),
+      refinementEnabled: (config?.voice?.input?.refinement?.mode ?? 'off') !== 'off',
     },
   };
 }

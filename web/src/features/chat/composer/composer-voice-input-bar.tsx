@@ -2,7 +2,7 @@ import { openCapabilitySettings } from '@/features/settings/models-hub/open-capa
 import { Check, CircleAlert, RotateCcw, Settings2, X } from 'lucide-react';
 import { memo } from 'react';
 
-import type { VoiceInputPhase } from '@/features/voice/realtime/use-realtime-voice';
+import type { VoiceInputPhase } from '@/features/voice/dictation/use-voice-dictation';
 import type { ChatMessages } from '@/i18n/messages';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
