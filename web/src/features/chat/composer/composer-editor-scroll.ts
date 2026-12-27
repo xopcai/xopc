@@ -20,7 +20,7 @@ function isNodeVisuallyEmpty(node: Node): boolean {
     ) {
       return false;
     }
-    if (el.tagName === 'BR') return false;
+    if (el.tagName === 'BR') return el.hasAttribute('data-composer-sentinel');
     return Array.from(el.childNodes).every(isNodeVisuallyEmpty);
   }
   return true;
@@ -58,7 +58,7 @@ export function isComposerCaretAtEnd(root: HTMLElement): boolean {
   if (fragment.querySelector(PILL_SELECTOR)) return false;
   if ((fragment.textContent ?? '').replaceAll(ZWSP, '').length > 0) return false;
 
-  const breaks = fragment.querySelectorAll('br');
+  const breaks = fragment.querySelectorAll('br:not([data-composer-sentinel])');
   if (breaks.length === 0) return true;
   if (breaks.length === 1 && range.endContainer.nodeType === Node.ELEMENT_NODE) {
     const container = range.endContainer as Element;
@@ -177,6 +177,23 @@ export function insertComposerText(
   text: string,
   adjustHeight?: (options?: AdjustComposerHeightOptions) => void,
 ): void {
+  if (
+    root &&
+    root.childNodes.length === 1 &&
+    root.firstChild?.nodeType === Node.ELEMENT_NODE &&
+    (root.firstChild as HTMLElement).tagName === 'BR' &&
+    (root.firstChild as HTMLElement).hasAttribute('data-composer-sentinel')
+  ) {
+    root.replaceChildren();
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.setStart(root, 0);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
   document.execCommand('insertText', false, text);
   if (root) {
     scrollComposerCaretIntoView(root);

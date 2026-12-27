@@ -29,6 +29,7 @@ import {
   normalizeOrphanComposerDom,
   serializeEditorToWire,
   setComposerExternalTokens,
+  stripLoneBrowserEmptyBr,
   updateComposerSkillLabels,
 } from '@/features/chat/composer/composer-editor-wire';
 import type { ComposerCapabilities } from '@/features/chat/composer/composer-capabilities';
@@ -436,6 +437,7 @@ export function ScheduleSkillPromptInput({
     const hasRenderedExternalPill = Boolean(el.querySelector('[data-external-skill]'));
     if (!wire.includes('/') && !hasRenderedExternalPill) return;
     applyWireToEditor(el, wire, caret, SKILL_ONLY_CAPABILITIES, externalTokens);
+    syncComposerPlaceholderClass(el, wire);
   }, [externalTokens, isComposing]);
 
   // Refresh localized pill labels once skill metadata loads or language switches.
@@ -573,13 +575,11 @@ export function ScheduleSkillPromptInput({
                   !isComposingRef.current
                   && inputType?.startsWith('delete')
                   && wire === '\n'
-                  && el.children.length === 1
-                  && el.firstElementChild?.tagName === 'BR'
+                  && stripLoneBrowserEmptyBr(el)
                 ) {
-                  el.replaceChildren();
                   wire = '';
                 }
-                syncComposerPlaceholderClass(el, wire);
+                syncComposerPlaceholderClass(el, wire, { composing: isComposingRef.current });
                 const caret = getWireCaretOffset(el);
                 lastEmittedWireRef.current = wire;
                 valueRef.current = wire;
@@ -597,7 +597,10 @@ export function ScheduleSkillPromptInput({
                 queueMicrotask(() => {
                   const el = editorRef.current;
                   if (!el || isComposingRef.current) return;
-                  const wire = normalizeOrphanComposerDom(el);
+                  let wire = normalizeOrphanComposerDom(el);
+                  if (wire === '\n' && stripLoneBrowserEmptyBr(el)) {
+                    wire = '';
+                  }
                   syncComposerPlaceholderClass(el, wire);
                   const caret = getWireCaretOffset(el);
                   lastEmittedWireRef.current = wire;

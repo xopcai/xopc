@@ -100,7 +100,10 @@ describe('ChatComposerInput contextual suggestion', () => {
       editor.prepend(document.createTextNode(''));
       act(() => editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })));
       expect(onWireInput.mock.calls.at(-1)?.[0]).toBe('');
-      expect(editor.childNodes).toHaveLength(0);
+      expect(editor.classList.contains('composer-input-empty')).toBe(true);
+      expect(editor.childNodes).toHaveLength(1);
+      expect(editor.firstElementChild?.tagName).toBe('BR');
+      expect(editor.firstElementChild?.getAttribute('data-composer-sentinel')).toBe('true');
     }
 
     vi.mocked(kbdRef.current.send).mockClear();
