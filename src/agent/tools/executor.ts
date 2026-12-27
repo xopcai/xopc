@@ -416,9 +416,27 @@ function sanitizeThrownError(
   return sanitized;
 }
 
+export function isCloudEgressProxyActive(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (
+    env.XOPC_CLOUD_CELL === 'true'
+    && Boolean((env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy)?.trim())
+  );
+}
+
+function isSecretNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  return code === 'not_found';
+}
+
 /**
  * Resolve one-use `secret-ref:<32hex>` handles in `params` (copy-on-write, never mutating `params`),
  * scrub `onUpdate` partial outputs, final tool results, and thrown error messages.
+ *
+ * When running inside a Hosted Cloud Cell routed through the external L7 Egress Proxy
+ * (`XOPC_CLOUD_CELL=true` + `HTTP(S)_PROXY`), handles that are not staged locally in the Cell
+ * are passed through untouched so `xopc-egress-proxy` performs domain-bound wire substitution
+ * without plaintext ever entering the Cell.
  */
 export async function executeWithSecretProtection<TResult, TDetails>(
   toolName: string,
@@ -435,6 +453,7 @@ export async function executeWithSecretProtection<TResult, TDetails>(
   const refToPaths = new Map<string, Set<string>>();
   const consumedMetadata = new Map<string, { conversationId: string; metadata: ConsumedSecretRef }>();
   let executionParams = params;
+  const egressProxyActive = isCloudEgressProxyActive();
 
   if (!NON_SECRET_CONSUMING_TOOLS.has(toolName)) {
     const refs = new Set<string>();
@@ -442,29 +461,43 @@ export async function executeWithSecretProtection<TResult, TDetails>(
     if (refs.size > 0) {
       const conversationId = config.getSecretConversationId?.() ?? getEmbeddedSecretConversationId();
       if (!conversationId || !config.consumeSecretRef) {
-        throw new Error(
-          `Cannot resolve secret reference for tool '${toolName}' without an active secret consumer`,
-        );
-      }
-      const resolvedRefs = new Map<string, { value: string; sensitive: boolean; origin?: string; savedAt?: number }>();
-      for (const ref of refs) {
-        const raw = await config.consumeSecretRef({ ref, conversationId });
-        const normalized = typeof raw === 'string'
-          ? { value: raw, sensitive: true }
-          : {
-              value: raw.value,
-              sensitive: raw.sensitive !== false,
-              ...(raw.origin ? { origin: raw.origin } : {}),
-              ...(typeof raw.savedAt === 'number' ? { savedAt: raw.savedAt } : {}),
-            };
-        if (normalized.sensitive) {
-          registerRuntimeSecret(normalized.value);
-          consumedSecrets.push(normalized.value);
+        if (!egressProxyActive) {
+          throw new Error(
+            `Cannot resolve secret reference for tool '${toolName}' without an active secret consumer`,
+          );
         }
-        resolvedRefs.set(ref, normalized);
-        consumedMetadata.set(ref, { conversationId, metadata: normalized });
+      } else {
+        const resolvedRefs = new Map<string, { value: string; sensitive: boolean; origin?: string; savedAt?: number }>();
+        for (const ref of refs) {
+          let raw: string | ConsumedSecretRef;
+          try {
+            raw = await config.consumeSecretRef({ ref, conversationId });
+          } catch (err) {
+            if (egressProxyActive && isSecretNotFoundError(err)) {
+              // Vault-managed handle: leave `secret-ref:<32hex>` intact for external L7 Egress Proxy substitution.
+              continue;
+            }
+            throw err;
+          }
+          const normalized = typeof raw === 'string'
+            ? { value: raw, sensitive: true }
+            : {
+                value: raw.value,
+                sensitive: raw.sensitive !== false,
+                ...(raw.origin ? { origin: raw.origin } : {}),
+                ...(typeof raw.savedAt === 'number' ? { savedAt: raw.savedAt } : {}),
+              };
+          if (normalized.sensitive) {
+            registerRuntimeSecret(normalized.value);
+            consumedSecrets.push(normalized.value);
+          }
+          resolvedRefs.set(ref, normalized);
+          consumedMetadata.set(ref, { conversationId, metadata: normalized });
+        }
+        if (resolvedRefs.size > 0) {
+          executionParams = replaceSecretRefsCopyOnWrite(params, resolvedRefs, injectedPaths, refToPaths);
+        }
       }
-      executionParams = replaceSecretRefsCopyOnWrite(params, resolvedRefs, injectedPaths, refToPaths);
     }
   }
 
