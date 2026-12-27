@@ -1,5 +1,6 @@
 import { secretInputLabelsFromChannels } from '@/lib/secret-input-labels';
 import { TelegramSetupGuide } from './telegram-setup-guide';
+import { CloudChannelWebhookCard } from './cloud-webhook-card';
 import { channelDocsUrl } from '@/navigation';
 import { AlertTriangle, ArrowUpRight, CircleAlert, CircleCheck, ExternalLink, Loader2, RotateCcw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
@@ -961,6 +962,13 @@ export function ChannelsSettingsPanel({
             </section>
 
             <ChannelSetupReadinessBanner entry={activeEntry} ch={ch} />
+
+            <CloudChannelWebhookCard
+              channelId={activeEntry.id}
+              config={effectiveConfig}
+              language={language}
+              onConfigUpdated={onAdvancedSetupChanged}
+            />
 
             {extensionModal?.entrypoint && extensionModal.placement === 'before-config' ? (
               <ExtensionIframeHost
