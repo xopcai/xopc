@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { PlaywrightLiveHandle } from '../../engine/playwright-live-handle.js';
 import {
   findManagedChromeBinaryForConfig,
   launchManagedChromeSession,
+  resolveManagedChromeProfile,
   shutdownAllManagedChrome,
 } from '../index.js';
 
@@ -89,6 +90,38 @@ describe('Managed Real Chrome E2E (native CDP + NetworkGuardProxy + Document CDP
     await new Promise<void>((r) => oopifServer.close(() => r()));
     rmSync(tempDir, { recursive: true, force: true });
   });
+
+  it.skipIf(process.platform === 'win32')('ignores the previous DevTools endpoint when a persistent profile starts slowly', async () => {
+    const config = BrowserConfigSchema.parse({
+      enabled: true,
+      driver: { kind: 'managed_chrome', windowMode: 'headless' },
+      profile: { storage: 'named', name: 'stale-devtools' },
+    });
+    const binary = await findManagedChromeBinaryForConfig(config);
+    if (!binary) return;
+
+    const sessionId = 'stale-devtools-regression';
+    const profile = resolveManagedChromeProfile(config, sessionId, tempDir);
+    mkdirSync(profile.userDataDir, { recursive: true });
+    writeFileSync(join(profile.userDataDir, 'DevToolsActivePort'), '1\n/devtools/browser/old\n');
+    const delayedChrome = join(tempDir, 'delayed-chrome');
+    const executable = binary.executablePath.replaceAll("'", "'\\''");
+    writeFileSync(delayedChrome, `#!/bin/sh\nsleep 0.3\nexec '${executable}' "$@"\n`, { mode: 0o700 });
+
+    const managed = await launchManagedChromeSession({
+      sessionId,
+      config,
+      binary: { ...binary, executablePath: delayedChrome },
+      profileBaseDir: tempDir,
+      idleTtlMs: 0,
+    });
+    try {
+      expect(await managed.browser.version()).toMatch(/\d+\.\d+/);
+      expect(managed.instance.wsEndpoint).not.toContain('/devtools/browser/old');
+    } finally {
+      await managed.close();
+    }
+  }, 30_000);
 
   it('connects to real Chrome over native CDP with full HTTP cache, Worker, iframe, target=_blank, SSRF 403, and payment takeover', async () => {
     const config = BrowserConfigSchema.parse({

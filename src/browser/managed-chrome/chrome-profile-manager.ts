@@ -136,6 +136,9 @@ export function prepareManagedChromeProfileDir(profile: ResolvedManagedChromePro
     }
   }
 
+  // Chromium can leave this file behind after a stop. Wait for the new process to publish its endpoint.
+  rmSync(join(profile.userDataDir, 'DevToolsActivePort'), { force: true });
+
   const defaultDir = join(profile.userDataDir, 'Default');
   const prefsPath = join(defaultDir, 'Preferences');
   if (!existsSync(prefsPath)) {
