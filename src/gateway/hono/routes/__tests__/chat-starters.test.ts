@@ -243,6 +243,19 @@ describe('Chat starter routes', () => {
       ]);
       // Must never ask Cloud users to configure a web search API key
       expect(payload.cards.some((c) => c.id === 'readiness:web-search')).toBe(false);
+
+      // Once a Cloud user creates a project, the project starter graduates out instead of nagging
+      const warmApp = createApp({ projects: { total: 1, name: 'My Cloud Project' } });
+      const warmRes = await warmApp.request('/api/chat/starters?locale=zh');
+      expect(warmRes.status).toBe(200);
+      const warmPayload = MobileChatStartersResponseSchema.parse(
+        ((await warmRes.json()) as { ok: boolean; payload: unknown }).payload,
+      );
+      expect(warmPayload.cards.map((c) => c.id)).toEqual([
+        'cloud:research-note',
+        'cloud:scheduled-brief',
+        'cloud:one-click-connectors',
+      ]);
     } finally {
       if (prevCloudCell === undefined) delete process.env.XOPC_CLOUD_CELL;
       else process.env.XOPC_CLOUD_CELL = prevCloudCell;
