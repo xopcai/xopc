@@ -1588,6 +1588,8 @@
   <string name="cloud_or_email">or continue with email</string>
   <string name="cloud_otp_title">Enter verification code</string>
   <string name="cloud_otp_sent_subtitle">We sent a 6-digit code to %1$s.</string>
+  <string name="cloud_resend_code">Resend code</string>
+  <string name="cloud_resend_in">Resend (%1$ds)</string>
   <string name="cloud_companion_footnote">Signing in automatically connects your XOPC Cloud workspace. Sign in with the same account on Desktop to bridge local repos.</string>
   <string name="cloud_auth_social_unavailable">This sign-in provider isn\'t available yet. Please continue with an email verification code.</string>
   <string name="cloud_instance_online">Online</string>

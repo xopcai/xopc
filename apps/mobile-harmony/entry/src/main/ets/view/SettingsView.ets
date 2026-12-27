@@ -14,7 +14,7 @@ import { XopcCloudCompanionDevice } from '../service/cloudAuth';
 import { common } from '@kit.AbilityKit';
 import { pushNotifications, XopcPushNotifications } from '../service/pushNotifications';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcHubRow, XopcSectionLabel } from './MobileComponents';
-import { connectionModel } from '../viewmodel/connectionViewModel';
+import { connectionModel, XopcConnectionViewModel } from '../viewmodel/connectionViewModel';
 import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { XopcMobileRoute } from '../model/home';
@@ -65,6 +65,7 @@ export struct XopcSettingsView {
   @Local error: string = '';
   @Local push: XopcPushNotifications = pushNotifications;
   @Local cache: XopcMobileCacheService = mobileCacheService;
+  @Local connection: XopcConnectionViewModel = connectionModel;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local deletingCloudAccount: boolean = false;
   @Local companionDevices: XopcCloudCompanionDevice[] = [];
@@ -88,11 +89,13 @@ export struct XopcSettingsView {
   }
 
   private cloudProfile() {
-    return gatewaySession.savedProfiles().find((p): boolean => p.kind === 'cloud');
+    return this.connection.profiles.find((p): boolean => p.kind === 'cloud')
+      ?? gatewaySession.savedProfiles().find((p): boolean => p.kind === 'cloud');
   }
 
   private fallbackSelfHostedProfile() {
-    return gatewaySession.savedProfiles().find((p): boolean => p.kind !== 'cloud');
+    return this.connection.profiles.find((p): boolean => p.kind !== 'cloud')
+      ?? gatewaySession.savedProfiles().find((p): boolean => p.kind !== 'cloud');
   }
 
   private async refreshCompanions(): Promise<void> {
@@ -482,7 +485,7 @@ export struct XopcSettingsView {
         onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: '' }); } }).id('settings-privacy-memory')
     }
     XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })
-    XopcHubRow({ heading: $r('app.string.connections_title'), trailingValue: gatewaySession.currentProfile()?.name ?? '',
+    XopcHubRow({ heading: $r('app.string.connections_title'), trailingValue: this.connection.gatewayName || gatewaySession.currentProfile()?.name || '',
       symbol: $r('sys.symbol.link'), onOpen: (): void => { connectionModel.openGateways(); } }).id('settings-gateways')
     if (gatewaySession.currentProfile()) {
       if (this.useNavigation) {

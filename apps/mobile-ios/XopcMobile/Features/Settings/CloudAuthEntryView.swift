@@ -68,7 +68,8 @@ struct CloudAuthEntryView: View {
                     }
                 },
                 canCancel: true,
-                hasCloudAccount: appState.cloudProfile != nil
+                hasCloudAccount: appState.cloudProfile != nil,
+                autoResumePendingLink: !canCancel
             )
         }
     }
@@ -240,7 +241,7 @@ struct CloudSignInScreen: View {
     @State private var otpCode = ""
     @State private var codeSent = false
     @State private var resendSecondsRemaining = 0
-    @State private var busy = false
+    @State private var busyAction: BusyAction?
     @State private var errorMessage: String?
     @State private var discoveredProviders: [CloudSocialProvider]?
     @State private var resendTimerTask: Task<Void, Never>?
@@ -251,6 +252,16 @@ struct CloudSignInScreen: View {
     private enum Field {
         case email
         case otp
+    }
+
+    private enum BusyAction: Equatable {
+        case social(CloudSocialProvider)
+        case sendOTP
+        case verifyOTP
+    }
+
+    private var busy: Bool {
+        busyAction != nil
     }
 
     private let cloudClient = CloudAuthClient()
@@ -430,7 +441,7 @@ private extension CloudSignInScreen {
                         Task { await sendEmailOTP() }
                     } label: {
                         HStack(spacing: 8) {
-                            if busy { ProgressView().tint(mobileTheme.onAction) }
+                            if busyAction == .sendOTP { ProgressView().tint(mobileTheme.onAction) }
                             Text(localized("cloud_auth_send_code_button"))
                                 .font(.body.weight(.semibold))
                         }
@@ -466,7 +477,7 @@ private extension CloudSignInScreen {
                         Task { await verifyEmailOTP() }
                     } label: {
                         HStack(spacing: 8) {
-                            if busy { ProgressView().tint(mobileTheme.onAction) }
+                            if busyAction == .verifyOTP { ProgressView().tint(mobileTheme.onAction) }
                             Text(localized("cloud_auth_verify_button"))
                                 .font(.body.weight(.semibold))
                         }
@@ -544,7 +555,11 @@ private extension CloudSignInScreen {
             }
         } label: {
             HStack(spacing: 6) {
-                SocialProviderIcon(provider: provider)
+                if busyAction == .social(provider) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    SocialProviderIcon(provider: provider)
+                }
                 Text(socialLabel(for: provider))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -573,9 +588,9 @@ private extension CloudSignInScreen {
     func sendEmailOTP() async {
         guard canSendOTP else { return }
         focusedField = nil
-        busy = true
+        busyAction = .sendOTP
         errorMessage = nil
-        defer { busy = false }
+        defer { busyAction = nil }
         do {
             try await cloudClient.sendEmailOTP(email: trimmedEmail)
             MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
@@ -591,9 +606,9 @@ private extension CloudSignInScreen {
     func verifyEmailOTP() async {
         guard canVerifyOTP else { return }
         focusedField = nil
-        busy = true
+        busyAction = .verifyOTP
         errorMessage = nil
-        defer { busy = false }
+        defer { busyAction = nil }
         do {
             let tokens = try await cloudClient.signInWithEmailOTP(
                 email: trimmedEmail,
@@ -609,9 +624,9 @@ private extension CloudSignInScreen {
 
     func signInWithApple() async {
         guard !busy else { return }
-        busy = true
+        busyAction = .social(.apple)
         errorMessage = nil
-        defer { busy = false }
+        defer { busyAction = nil }
         do {
             let nonce = UUID().uuidString + UUID().uuidString
             let hashedNonce = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -640,9 +655,9 @@ private extension CloudSignInScreen {
 
     func signInWithWebOAuth(_ provider: CloudSocialProvider) async {
         guard !busy else { return }
-        busy = true
+        busyAction = .social(provider)
         errorMessage = nil
-        defer { busy = false }
+        defer { busyAction = nil }
         do {
             let authURL = try await cloudClient.startSocialSignInURL(provider: provider, redirectURI: "xopc://auth/callback")
             let callbackURL = try await webAuthCoordinator.authenticate(url: authURL, callbackURLScheme: "xopc")
