@@ -28,7 +28,8 @@ struct AppLocalizationTests {
         #expect(ClarificationApprovalLocalizer.operation("Send external message via send_media", isZh: true) == "通过 send_media 发送外部消息")
         #expect(ClarificationApprovalLocalizer.operation("Send external message via send_media", isZh: false) == "Send external message via send_media")
         #expect(ClarificationApprovalLocalizer.rationale("External message delivery affects recipients outside your local session.", isZh: true) == "对外发送消息会影响当前本地会话以外的接收者。")
-        #expect(ClarificationApprovalLocalizer.rationale("External message delivery affects recipients outside your local session.", isZh: false) == "External message delivery affects recipients outside your local session.")
+        let externalDeliveryRationale = "External message delivery affects recipients outside your local session."
+        #expect(ClarificationApprovalLocalizer.rationale(externalDeliveryRationale, isZh: false) == externalDeliveryRationale)
         #expect(ClarificationApprovalLocalizer.impact("Sends content to an external recipient or channel.", isZh: true) == "将向外部接收者或渠道发送内容。")
         #expect(ClarificationApprovalLocalizer.impact("Sends content to an external recipient or channel.", isZh: false) == "Sends content to an external recipient or channel.")
 

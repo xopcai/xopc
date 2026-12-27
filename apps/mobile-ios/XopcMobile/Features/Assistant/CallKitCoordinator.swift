@@ -1,9 +1,9 @@
 import AVFAudio
+import Foundation
+import os
 #if !XOPC_DISABLE_CALLKIT
     import CallKit
 #endif
-import Foundation
-import os
 
 /// Persistent configuration and region/build guard for foreground-initiated VoIP CallKit integration.
 /// Never uses PushKit or `voip` background mode; when disabled or restricted, callers silently fall back
@@ -231,7 +231,9 @@ protocol CallKitBackend: AnyObject {
                 self.emit = emit
             }
 
-            func providerDidReset(_: CXProvider) { emit(.providerReset) }
+            func providerDidReset(_: CXProvider) {
+                emit(.providerReset)
+            }
 
             func provider(_: CXProvider, perform action: CXStartCallAction) {
                 let uuid = action.callUUID
@@ -259,8 +261,13 @@ protocol CallKitBackend: AnyObject {
                 emit(.endedBySystem(uuid))
             }
 
-            func provider(_: CXProvider, didActivate _: AVAudioSession) { emit(.audioSessionActivated) }
-            func provider(_: CXProvider, didDeactivate _: AVAudioSession) { emit(.audioSessionDeactivated) }
+            func provider(_: CXProvider, didActivate _: AVAudioSession) {
+                emit(.audioSessionActivated)
+            }
+
+            func provider(_: CXProvider, didDeactivate _: AVAudioSession) {
+                emit(.audioSessionDeactivated)
+            }
         }
     }
 #else

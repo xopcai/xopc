@@ -21,7 +21,10 @@ final class AssistantState {
     private(set) var historyBeforeCursor: String?
     private(set) var isLoadingOlderHistory = false
     private(set) var olderHistoryError = false
-    var hasOlderHistory: Bool { historyBeforeCursor != nil }
+    var hasOlderHistory: Bool {
+        historyBeforeCursor != nil
+    }
+
     private(set) var isSending = false
     private(set) var isStopping = false
     private(set) var runID: String?
@@ -732,14 +735,13 @@ final class AssistantState {
             let live = retainedLiveMessages(saved: saved, retainLive: retainLive)
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
             let savedIDs = Set(saved.map(\.id))
-            let preservedOlder: [TimelineMessage]
-            if let firstSavedID = saved.first?.id,
-               let splitIndex = messages.firstIndex(where: { $0.id == firstSavedID }),
-               splitIndex > 0
+            let preservedOlder: [TimelineMessage] = if let firstSavedID = saved.first?.id,
+                                                       let splitIndex = messages.firstIndex(where: { $0.id == firstSavedID }),
+                                                       splitIndex > 0
             {
-                preservedOlder = messages[..<splitIndex].filter { !$0.isPending && !savedIDs.contains($0.id) }
+                messages[..<splitIndex].filter { !$0.isPending && !savedIDs.contains($0.id) }
             } else {
-                preservedOlder = []
+                []
             }
             messages = preservedOlder + saved + live
             loadedHistorySeq = history.pagination.revision
@@ -775,7 +777,9 @@ final class AssistantState {
         isLoadingOlderHistory = true
         olderHistoryError = false
         defer {
-            if generation == historyGeneration { isLoadingOlderHistory = false }
+            if generation == historyGeneration {
+                isLoadingOlderHistory = false
+            }
         }
         do {
             let older = try await gateway.fetchOlderHistory(conversationID: conversationID, before: before)

@@ -53,7 +53,7 @@ struct RealtimeVoiceLiveness {
 
 // swiftlint:disable:next type_body_length
 actor RealtimeVoiceTransport {
-    static let resumeRetryDelaysMs: [Int] = [300, 600, 1_200, 2_400, 4_000, 5_000]
+    static let resumeRetryDelaysMs: [Int] = [300, 600, 1200, 2400, 4000, 5000]
     private static let bootstrapControlTypes: Set<String> = ["session.start", "session.resume"]
 
     private var socket: URLSessionWebSocketTask?
@@ -70,7 +70,7 @@ actor RealtimeVoiceTransport {
     private var continuation: AsyncThrowingStream<RealtimeVoiceIncoming, Error>.Continuation?
     private var session: RealtimeVoiceSession?
     private var currentConnectionEpoch: UInt16 = 1
-    private var heartbeatIntervalMs = 15_000
+    private var heartbeatIntervalMs = 15000
     private var eventSequence = 0
     private var audioSequence: UInt32 = 0
     private var uplinkStreamId: UInt32 = 1
@@ -102,7 +102,7 @@ actor RealtimeVoiceTransport {
     }
 
     static func resumeDeadlineOffsetMs(graceMs: Int) -> Int {
-        max(5_000, graceMs - 1_500)
+        max(5000, graceMs - 1500)
     }
 
     func connect(
@@ -122,7 +122,7 @@ actor RealtimeVoiceTransport {
         let currentEpoch = streamEpoch
         self.session = session
         currentConnectionEpoch = session.connectionEpoch
-        heartbeatIntervalMs = 15_000
+        heartbeatIntervalMs = 15000
         sessionStartSent = false
         hasBeenReady = false
         explicitlyStopped = false
@@ -310,7 +310,7 @@ actor RealtimeVoiceTransport {
 
     private func registerStream(streamId: UInt32, responseId: String) {
         if streamToResponse[streamId] == nil {
-            if streamOrder.count >= 1_024, let oldest = streamOrder.first {
+            if streamOrder.count >= 1024, let oldest = streamOrder.first {
                 streamOrder.removeFirst()
                 streamToResponse.removeValue(forKey: oldest)
             }
@@ -320,7 +320,7 @@ actor RealtimeVoiceTransport {
     }
 
     private func recordCancelledResponse(_ responseId: String) {
-        if cancelledResponses.count >= 2_048 {
+        if cancelledResponses.count >= 2048 {
             cancelledResponses.removeAll()
         }
         cancelledResponses.insert(responseId)
@@ -635,7 +635,7 @@ actor RealtimeVoiceTransport {
         hasBeenReady = true
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
-        heartbeatIntervalMs = event.payload.heartbeatIntervalMs ?? 15_000
+        heartbeatIntervalMs = event.payload.heartbeatIntervalMs ?? 15000
         liveness = RealtimeVoiceLiveness(now: uptime)
         startHeartbeat(intervalMs: heartbeatIntervalMs)
         startPathMonitoring(epoch: streamEpoch)
@@ -760,8 +760,7 @@ actor RealtimeVoiceTransport {
         let activeSocket = socket
         pathProbeTask = Task {
             try? await Task.sleep(for: .milliseconds(probeGraceMs))
-            guard !Task.isCancelled, streamEpoch == epoch, !closed, ready else { return }
-            guard liveness.lastActivity <= baselineActivity else { return }
+            guard !Task.isCancelled, streamEpoch == epoch, !closed, ready, liveness.lastActivity <= baselineActivity else { return }
             if let activeSocket {
                 triggerSocketDisconnect(socket: activeSocket, epoch: epoch)
             }
@@ -770,7 +769,7 @@ actor RealtimeVoiceTransport {
 
     static func pathSignature(status: NWPath.Status, interfaces: [(type: NWInterface.InterfaceType, name: String)]) -> String {
         let list = interfaces.map { "\($0.type):\($0.name)" }.joined(separator: ",")
-        let statusName: String = switch status {
+        let statusName = switch status {
         case .satisfied: "satisfied"
         case .unsatisfied: "unsatisfied"
         case .requiresConnection: "requiresConnection"
@@ -841,26 +840,31 @@ extension RealtimeVoiceTransport {
 }
 
 #if DEBUG
-extension RealtimeVoiceTransport {
-    func prepareForSequenceTesting(
-        session: RealtimeVoiceSession,
-        eventSequence: Int,
-        hasBeenReady: Bool,
-        ready: Bool
-    ) {
-        self.session = session
-        currentConnectionEpoch = session.connectionEpoch
-        self.eventSequence = eventSequence
-        self.hasBeenReady = hasBeenReady
-        self.ready = ready
-        closed = false
-    }
+    extension RealtimeVoiceTransport {
+        func prepareForSequenceTesting(
+            session: RealtimeVoiceSession,
+            eventSequence: Int,
+            hasBeenReady: Bool,
+            ready: Bool
+        ) {
+            self.session = session
+            currentConnectionEpoch = session.connectionEpoch
+            self.eventSequence = eventSequence
+            self.hasBeenReady = hasBeenReady
+            self.ready = ready
+            closed = false
+        }
 
-    func receiveEventForTesting(_ event: RealtimeVoiceEvent, session: RealtimeVoiceSession) throws {
-        try receiveEvent(event, session: session)
-    }
+        func receiveEventForTesting(_ event: RealtimeVoiceEvent, session: RealtimeVoiceSession) throws {
+            try receiveEvent(event, session: session)
+        }
 
-    var isReadyForTesting: Bool { ready }
-    var eventSequenceForTesting: Int { eventSequence }
-}
+        var isReadyForTesting: Bool {
+            ready
+        }
+
+        var eventSequenceForTesting: Int {
+            eventSequence
+        }
+    }
 #endif

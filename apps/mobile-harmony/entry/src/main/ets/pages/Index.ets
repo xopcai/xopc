@@ -389,7 +389,7 @@ struct XopcIndex {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 13 }) {
           Column() {
-            SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(20).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.computer')).fontSize(20).fontColor([this.colors.foreground])
           }.width(40).height(40).justifyContent(FlexAlign.Center)
             .backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
           Column({ space: 3 }) {

@@ -622,8 +622,8 @@ final class GatewayPairingService {
             sessionId: sessionId,
             mediaToken: mediaToken,
             connectionEpoch: connectionEpoch,
-            sampleRateIn: 16_000,
-            sampleRateOut: 24_000,
+            sampleRateIn: 16000,
+            sampleRateOut: 24000,
             codec: "opus",
             opus: opus ?? XopcVoiceOpusConfig()
         )

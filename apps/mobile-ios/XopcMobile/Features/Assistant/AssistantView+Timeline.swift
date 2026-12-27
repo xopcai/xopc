@@ -244,7 +244,6 @@ extension AssistantView {
         Task { await state.loadOlderHistory(using: gateway) }
     }
 
-    @ViewBuilder
     private var olderHistoryIndicator: some View {
         HStack {
             Spacer()

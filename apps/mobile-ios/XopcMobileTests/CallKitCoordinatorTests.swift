@@ -233,14 +233,14 @@ struct CallKitCoordinatorTests {
 
 extension CallKitCoordinatorTests {
     @Test func cosineFadeOutAppliesFifteenMillisecondPopFreeRamp() {
-        let expectedFadeSamples = RealtimeVoiceAudio.fadeSampleCount(fadeMs: 15, sampleRate: 24_000)
+        let expectedFadeSamples = RealtimeVoiceAudio.fadeSampleCount(fadeMs: 15, sampleRate: 24000)
         #expect(expectedFadeSamples == 360)
 
-        var samples = [Int16](repeating: 20_000, count: 480)
+        var samples = [Int16](repeating: 20000, count: 480)
         RealtimeVoiceAudio.applyCosineFadeOut(to: &samples, fadeSampleCount: expectedFadeSamples)
 
-        #expect(samples[0] > 19_900)
-        #expect(samples[179] >= 9_000 && samples[179] <= 11_000)
+        #expect(samples[0] > 19900)
+        #expect(samples[179] >= 9000 && samples[179] <= 11000)
         #expect(samples[359] == 0)
         for sampleIndex in 1 ..< expectedFadeSamples {
             #expect(samples[sampleIndex] <= samples[sampleIndex - 1])
@@ -258,14 +258,14 @@ extension CallKitCoordinatorTests {
             sessionId: "v4_session_1",
             mediaToken: String(repeating: "t", count: 32),
             connectionEpoch: 2,
-            sampleRateIn: 16_000,
-            sampleRateOut: 24_000,
+            sampleRateIn: 16000,
+            sampleRateOut: 24000,
             codec: "opus",
             opus: XopcVoiceOpusConfig(
-                sampleRate: 24_000,
+                sampleRate: 24000,
                 channels: 1,
-                uplinkBitrateBps: 24_000,
-                downlinkBitrateBps: 32_000,
+                uplinkBitrateBps: 24000,
+                downlinkBitrateBps: 32000,
                 dtx: true,
                 inbandFec: true
             )
@@ -279,15 +279,15 @@ extension CallKitCoordinatorTests {
         #expect(json["sessionId"] as? String == "v4_session_1")
         #expect(json["mediaToken"] as? String == String(repeating: "t", count: 32))
         #expect(json["connectionEpoch"] as? Int == 2)
-        #expect(json["sampleRateIn"] as? Int == 16_000)
-        #expect(json["sampleRateOut"] as? Int == 24_000)
+        #expect(json["sampleRateIn"] as? Int == 16000)
+        #expect(json["sampleRateOut"] as? Int == 24000)
         #expect(json["codec"] as? String == "opus")
 
         let opus = try #require(json["opus"] as? [String: Any])
-        #expect(opus["sampleRate"] as? Int == 24_000)
+        #expect(opus["sampleRate"] as? Int == 24000)
         #expect(opus["channels"] as? Int == 1)
-        #expect(opus["uplinkBitrateBps"] as? Int == 24_000)
-        #expect(opus["downlinkBitrateBps"] as? Int == 32_000)
+        #expect(opus["uplinkBitrateBps"] as? Int == 24000)
+        #expect(opus["downlinkBitrateBps"] as? Int == 32000)
         #expect(opus["dtx"] as? Bool == true)
         #expect(opus["inbandFec"] as? Bool == true)
     }
@@ -366,15 +366,15 @@ extension CallKitCoordinatorTests {
         let decoded = try JSONDecoder().decode(RealtimeVoiceSession.self, from: Data(sessionJSON.utf8))
         #expect(decoded.supportsQuicOpus)
         #expect(decoded.supportsVoiceMedia)
-        #expect(decoded.resumeGraceMs == 30_000)
+        #expect(decoded.resumeGraceMs == 30000)
         #expect(decoded.bargeIn.mode == "acoustic_instant")
         #expect(decoded.media.quicMedia?.alpn == "xopc/voice/media/4")
         #expect(decoded.media.opus?.inbandFec == true)
     }
 
-    @Test func unalignedDataSliceDecodesPCM16SamplesSafelyWithoutTrapping() throws {
+    @Test func unalignedDataSliceDecodesPCM16SamplesSafelyWithoutTrapping() {
         let expectedSamples: [Int16] = (0 ..< 320).map { index in
-            Int16(truncatingIfNeeded: (index * 137) - 16_000)
+            Int16(truncatingIfNeeded: (index * 137) - 16000)
         }
         var raw = Data([0xAA])
         expectedSamples.withUnsafeBufferPointer { buffer in
@@ -663,7 +663,7 @@ private final class MockVoiceMediaSession: XopcVoiceMediaSession, @unchecked Sen
         guard let next else { return nil }
         let count = min(next.samplesWritten, buffer.count)
         for sampleIndex in 0 ..< count {
-            buffer[sampleIndex] = 1_000
+            buffer[sampleIndex] = 1000
         }
         return next
     }
@@ -675,8 +675,13 @@ private final class MockVoiceMediaSession: XopcVoiceMediaSession, @unchecked Sen
         }
     }
 
-    func updateEpoch(_: UInt16) -> Bool { true }
-    func statsSnapshot() -> XopcVoiceMediaStatsSnapshot? { nil }
+    func updateEpoch(_: UInt16) -> Bool {
+        true
+    }
+
+    func statsSnapshot() -> XopcVoiceMediaStatsSnapshot? {
+        nil
+    }
 
     func close() {
         state.withLock { $0.closed = true }

@@ -779,48 +779,7 @@ final class BrowserLiveStore {
                 snapshotPollTask = nil
                 leaseRenewTask?.cancel()
                 leaseRenewTask = nil
-                if ownsControlLease {
-                    let category = activeStatus?.assistanceCategory
-                    let allowBackgroundGrace = (category == .login || category == .mfa || category == .captcha || category == .payment)
-                        && activeStatus?.controlEpoch != nil
-                        && activeConversationID != nil
-                        && configuration != nil
-                    if allowBackgroundGrace {
-                        self.controlHeartbeatTask?.cancel()
-                        self.controlHeartbeatTask = nil
-                    }
-                    var bgTaskID: UIBackgroundTaskIdentifier = .invalid
-                    bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "xopc.browser.release") {
-                        if bgTaskID != .invalid {
-                            UIApplication.shared.endBackgroundTask(bgTaskID)
-                            bgTaskID = .invalid
-                        }
-                    }
-                    Task {
-                        defer {
-                            if bgTaskID != .invalid {
-                                UIApplication.shared.endBackgroundTask(bgTaskID)
-                                bgTaskID = .invalid
-                            }
-                        }
-                        if allowBackgroundGrace,
-                           let conversationID = self.activeConversationID,
-                           let epoch = self.activeStatus?.controlEpoch,
-                           let configuration = self.configuration,
-                           let graced = try? await GatewayClient(configuration: configuration).pauseManagedBrowserForBackgroundGrace(
-                               conversationID: conversationID,
-                               clientID: self.clientID,
-                               epoch: epoch,
-                               graceMs: 60_000
-                           )
-                        {
-                            self.applyAuthoritativeStatus(graced, for: conversationID)
-                            return
-                        }
-                        self.backgroundReleasedForPrivacy = true
-                        await self.release(minimizeAfter: false)
-                    }
-                }
+                releaseOrPauseForBackground()
             }
         } else {
             webBridge.sendPrivacy(active: shouldShowPrivacyShield)
@@ -840,6 +799,50 @@ final class BrowserLiveStore {
             } else if let observedConversationID {
                 Task { await refreshStatus(for: observedConversationID) }
             }
+        }
+    }
+
+    private func releaseOrPauseForBackground() {
+        guard ownsControlLease else { return }
+        let category = activeStatus?.assistanceCategory
+        let allowBackgroundGrace = (category == .login || category == .mfa || category == .captcha || category == .payment)
+            && activeStatus?.controlEpoch != nil
+            && activeConversationID != nil
+            && configuration != nil
+        if allowBackgroundGrace {
+            controlHeartbeatTask?.cancel()
+            controlHeartbeatTask = nil
+        }
+        var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "xopc.browser.release") {
+            if bgTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskID)
+                bgTaskID = .invalid
+            }
+        }
+        Task {
+            defer {
+                if bgTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskID)
+                    bgTaskID = .invalid
+                }
+            }
+            if allowBackgroundGrace,
+               let conversationID = self.activeConversationID,
+               let epoch = self.activeStatus?.controlEpoch,
+               let configuration = self.configuration,
+               let graced = try? await GatewayClient(configuration: configuration).pauseManagedBrowserForBackgroundGrace(
+                   conversationID: conversationID,
+                   clientID: self.clientID,
+                   epoch: epoch,
+                   graceMs: 60000
+               )
+            {
+                self.applyAuthoritativeStatus(graced, for: conversationID)
+                return
+            }
+            self.backgroundReleasedForPrivacy = true
+            await self.release(minimizeAfter: false)
         }
     }
 
@@ -1271,7 +1274,9 @@ final class BrowserLiveStore {
         switch message.type {
         case "status":
             if let snapshot = message.snapshot, let conversationID = activeConversationID {
-                if snapshot.looksResolved == true { looksResolved = true }
+                if snapshot.looksResolved == true {
+                    looksResolved = true
+                }
                 applyAuthoritativeStatus(snapshot, for: conversationID)
             }
         case "takeover_hint":
@@ -1424,6 +1429,15 @@ final class BrowserLiveStore {
         maybeAutoOpenMiniPiP(for: conversationID, status: status)
         guard activeConversationID == conversationID else { return }
 
+        updateAuthoritativeControl(status)
+
+        if !status.isPrivacyPaused, streamPhase == .privacyPaused {
+            streamPhase = .connecting
+        }
+        webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
+    }
+
+    private func updateAuthoritativeControl(_ status: BrowserPreviewStatus) {
         if status.isOwnControl {
             ownsControlLease = true
             if let epoch = status.controlEpoch, epoch > 0 {
@@ -1435,11 +1449,6 @@ final class BrowserLiveStore {
         } else if ownsControlLease {
             handleControlLost(message: nil)
         }
-
-        if !status.isPrivacyPaused, streamPhase == .privacyPaused {
-            streamPhase = .connecting
-        }
-        webBridge.sendPrivacy(active: isAppInactive || shouldShowPrivacyShield)
     }
 
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {

@@ -1424,56 +1424,56 @@ private extension RealtimeVoiceCall {
 }
 
 #if DEBUG
-extension RealtimeVoiceCall {
-    var speakingUtteranceCountForTesting: Int {
-        speakingUtteranceIDs.count
-    }
-
-    func prepareConnectedResponseForTesting(
-        responseID: String,
-        receivedMilliseconds: Int,
-        responseDone: Bool = false
-    ) {
-        phase = .connected
-        self.responseID = responseID
-        self.receivedMilliseconds = receivedMilliseconds
-        self.responseDone = responseDone
-        playedMilliseconds = 0
-        lastReportedPlayedMilliseconds = 0
-    }
-
-    func markCallKitActiveForTesting(_ active: Bool) {
-        callKitActive = active
-    }
-
-    func configureQuicVoiceMediaForTesting(
-        active: Bool,
-        bargeIn: RealtimeVoiceSession.BargeInConfig? = nil,
-        lastAudioActivityOffset: TimeInterval? = nil
-    ) {
-        usingQuicVoiceMedia = active
-        if let bargeIn {
-            bargeInConfig = bargeIn
+    extension RealtimeVoiceCall {
+        var speakingUtteranceCountForTesting: Int {
+            speakingUtteranceIDs.count
         }
-        if let offset = lastAudioActivityOffset {
-            lastQuicAudioActivity = ProcessInfo.processInfo.systemUptime + offset
-        } else {
-            lastQuicAudioActivity = nil
+
+        func prepareConnectedResponseForTesting(
+            responseID: String,
+            receivedMilliseconds: Int,
+            responseDone: Bool = false
+        ) {
+            phase = .connected
+            self.responseID = responseID
+            self.receivedMilliseconds = receivedMilliseconds
+            self.responseDone = responseDone
+            playedMilliseconds = 0
+            lastReportedPlayedMilliseconds = 0
+        }
+
+        func markCallKitActiveForTesting(_ active: Bool) {
+            callKitActive = active
+        }
+
+        func configureQuicVoiceMediaForTesting(
+            active: Bool,
+            bargeIn: RealtimeVoiceSession.BargeInConfig? = nil,
+            lastAudioActivityOffset: TimeInterval? = nil
+        ) {
+            usingQuicVoiceMedia = active
+            if let bargeIn {
+                bargeInConfig = bargeIn
+            }
+            if let offset = lastAudioActivityOffset {
+                lastQuicAudioActivity = ProcessInfo.processInfo.systemUptime + offset
+            } else {
+                lastQuicAudioActivity = nil
+            }
+        }
+
+        func reportQuicDownlinkPlayedForTesting(streamId: UInt32 = 1, playedMs: Int) {
+            handleQuicDownlinkPlayed(streamId: streamId, playedMs: playedMs)
+        }
+
+        func reportPlayedForTesting(id: String, milliseconds: Int) {
+            played(id: id, milliseconds: milliseconds)
+        }
+
+        func handleEventForTesting(_ event: RealtimeVoiceEvent) async {
+            await handle(event)
         }
     }
-
-    func reportQuicDownlinkPlayedForTesting(streamId: UInt32 = 1, playedMs: Int) {
-        handleQuicDownlinkPlayed(streamId: streamId, playedMs: playedMs)
-    }
-
-    func reportPlayedForTesting(id: String, milliseconds: Int) {
-        played(id: id, milliseconds: milliseconds)
-    }
-
-    func handleEventForTesting(_ event: RealtimeVoiceEvent) async {
-        await handle(event)
-    }
-}
 #endif
 
 enum VoiceRecoveryPolicy {

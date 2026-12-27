@@ -104,7 +104,7 @@ export struct XopcChatMessageDetailSheet {
         .width('100%')
         .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 12, bottom: 10 })
         .alignItems(VerticalAlign.Center)
-      Divider().color(this.colors.border).strokeWidth(0.5)
+      Row().width('100%').height(0.5).backgroundColor(this.colors.border)
       Scroll() {
         Column() {
           if (this.contentReady) {

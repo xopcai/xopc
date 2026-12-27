@@ -614,7 +614,7 @@ export struct XopcBrowserTakeoverWorkbench {
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
         .backgroundColor((this.live.looksResolved || this.live.status?.looksResolved === true)
-          ? '#16A34A'
+          ? this.colors.success
           : this.colors.accent)
         .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '')

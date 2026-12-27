@@ -293,29 +293,33 @@ private extension ClarificationCard {
 
     private func approvalTitle(operation: String?, command: ClarificationApprovalCommand?, actionKind: String?) -> String {
         if let command {
-            let outside = command.outsideWorkspace == true
-            if actionKind == "delete" || command.removalTargets != nil {
-                return AppLocalization.resolve("确认删除本地文件", locale: locale)
-            }
-            if actionKind == "read" {
-                return AppLocalization.resolve(outside ? "读取工作区外的本地文件" : "读取本地文件信息", locale: locale)
-            }
-            if actionKind == "write" {
-                return AppLocalization.resolve(outside ? "修改工作区外的文件" : "修改本地文件", locale: locale)
-            }
-            if actionKind == "network" {
-                return AppLocalization.resolve("执行联网操作", locale: locale)
-            }
-            return AppLocalization.resolve("运行本地命令", locale: locale)
+            return commandTitle(command, actionKind: actionKind)
         }
         return switch operation {
         case "Fill saved login": AppLocalization.resolve("确认使用密码本填入", locale: locale)
         case "Open website": AppLocalization.resolve("确认打开网页", locale: locale)
         case "Submit form": AppLocalization.resolve("确认提交网页表单", locale: locale)
         case "Upload files": AppLocalization.resolve("确认上传文件", locale: locale)
-        case let op?: ClarificationApprovalLocalizer.operation(op, isZh: isZh)
+        case let value?: ClarificationApprovalLocalizer.operation(value, isZh: isZh)
         case nil: ClarificationApprovalLocalizer.question(clarification.question, isZh: isZh)
         }
+    }
+
+    private func commandTitle(_ command: ClarificationApprovalCommand, actionKind: String?) -> String {
+        let outside = command.outsideWorkspace == true
+        if actionKind == "delete" || command.removalTargets != nil {
+            return AppLocalization.resolve("确认删除本地文件", locale: locale)
+        }
+        if actionKind == "read" {
+            return AppLocalization.resolve(outside ? "读取工作区外的本地文件" : "读取本地文件信息", locale: locale)
+        }
+        if actionKind == "write" {
+            return AppLocalization.resolve(outside ? "修改工作区外的文件" : "修改本地文件", locale: locale)
+        }
+        if actionKind == "network" {
+            return AppLocalization.resolve("执行联网操作", locale: locale)
+        }
+        return AppLocalization.resolve("运行本地命令", locale: locale)
     }
 
     private func approvalButton(

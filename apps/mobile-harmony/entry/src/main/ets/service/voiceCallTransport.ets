@@ -493,8 +493,8 @@ export class XopcVoiceCallTransport {
 
   private registerStream(streamId: number, responseId: string): void {
     if (this.streamToResponse.size >= 1024) {
-      const oldest = this.streamToResponse.keys().next().value;
-      if (oldest !== undefined) this.streamToResponse.delete(oldest);
+      const oldest = this.streamToResponse.keys().next();
+      if (!oldest.done) this.streamToResponse.delete(oldest.value);
     }
     this.streamToResponse.set(streamId, responseId);
   }

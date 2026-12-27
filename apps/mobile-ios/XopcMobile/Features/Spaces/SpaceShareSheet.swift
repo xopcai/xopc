@@ -28,10 +28,21 @@ struct SpaceShareSheet: View {
     @State var errorBanner: String?
     @State var showRevokeConfirm = false
 
-    var binding: SpaceShareBinding? { status?.binding }
-    var collections: [SpaceShareCollectionInfo] { status?.collections ?? [] }
-    var collaborators: [SpaceShareCollaborator] { status?.collaborators ?? [] }
-    var hostedConnected: Bool { status?.hostedShareConnected ?? true }
+    var binding: SpaceShareBinding? {
+        status?.binding
+    }
+
+    var collections: [SpaceShareCollectionInfo] {
+        status?.collections ?? []
+    }
+
+    var collaborators: [SpaceShareCollaborator] {
+        status?.collaborators ?? []
+    }
+
+    var hostedConnected: Bool {
+        status?.hostedShareConnected ?? true
+    }
 
     var body: some View {
         VStack(spacing: 0) {
