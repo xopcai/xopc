@@ -178,6 +178,7 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
   private inboundCoalescer = createTelegramInboundCoalescer();
   private execApprovalUnregister: (() => void) | null = null;
   private readonly webhookUnregisters = new Map<string, () => void>();
+  private readonly pendingDeleteWebhookAccounts = new Set<string>();
   private notifyStatusChanged?: () => void;
 
   readonly actions = {
@@ -308,7 +309,7 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
 
     this.gateway = createTelegramGatewayAdapter({
       startAccount: (account) => this.startAccount(account),
-      stopAccount: (accountId) => this.accountManager.stopRunner(accountId),
+      stopAccount: (accountId) => this.stop(accountId),
     });
     this.streaming = createTelegramStreamingAdapter({ accountManager: this.accountManager });
     this.commands = createTelegramCommandAdapter();
@@ -341,16 +342,25 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
   }
 
   private async reapplyFromConfig(cfg: Config): Promise<void> {
+    const prevWebhookAccounts = new Set(this.webhookUnregisters.keys());
     this.cfg = cfg;
     await this.stop();
     this.accountManager.reset();
     const telegramCfg = cfg.channels?.telegram as Record<string, unknown> | undefined;
     const channelOn = telegramCfg != null && telegramCfg.enabled === true;
     if (!channelOn) {
+      this.pendingDeleteWebhookAccounts.clear();
       this.bindOutboundComponents();
       return;
     }
     this.loadAccounts();
+    for (const accountId of prevWebhookAccounts) {
+      const nextAccount = this.accountManager.getAccount(accountId);
+      if (nextAccount && !nextAccount.webhookUrl?.trim()) {
+        // Account explicitly transitioned from webhook mode -> polling mode; clear remote webhook before getUpdates.
+        this.pendingDeleteWebhookAccounts.add(accountId);
+      }
+    }
     this.bindOutboundComponents();
     await this.start();
   }
@@ -617,6 +627,18 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
           'Telegram account started in webhook mode',
         );
         return;
+      }
+
+      if (this.pendingDeleteWebhookAccounts.delete(account.accountId)) {
+        try {
+          await bot.api.deleteWebhook({ drop_pending_updates: false });
+          log.info({ accountId: account.accountId }, 'Cleared Telegram webhook before switching back to polling');
+        } catch (deleteErr) {
+          log.warn(
+            { err: deleteErr, accountId: account.accountId },
+            'Failed to clear Telegram webhook before switching to polling',
+          );
+        }
       }
 
       const session = startTelegramPollingSession({

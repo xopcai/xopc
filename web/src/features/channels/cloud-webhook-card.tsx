@@ -1,5 +1,5 @@
 import { Check, CloudLightning, Copy, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -64,15 +64,28 @@ function generateWebhookSecret(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function readTelegramDefaultAccount(config: Record<string, unknown>): Record<string, unknown> {
-  const accounts = config.accounts;
-  if (accounts && typeof accounts === 'object' && !Array.isArray(accounts)) {
-    const def = (accounts as Record<string, unknown>).default;
-    if (def && typeof def === 'object' && !Array.isArray(def)) {
-      return def as Record<string, unknown>;
+function resolveTelegramTargetAccount(config: Record<string, unknown>): {
+  accountId: string;
+  accounts: Record<string, Record<string, unknown>>;
+  account: Record<string, unknown>;
+} {
+  const rawAccounts = config.accounts;
+  const accounts: Record<string, Record<string, unknown>> = {};
+  if (rawAccounts && typeof rawAccounts === 'object' && !Array.isArray(rawAccounts)) {
+    for (const [id, value] of Object.entries(rawAccounts as Record<string, unknown>)) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        accounts[id] = value as Record<string, unknown>;
+      }
     }
   }
-  return {};
+  const accountId = Object.hasOwn(accounts, 'default')
+    ? 'default'
+    : Object.keys(accounts)[0] ?? 'default';
+  return {
+    accountId,
+    accounts,
+    account: accounts[accountId] ?? {},
+  };
 }
 
 export interface CloudChannelWebhookCardProps {
@@ -92,50 +105,74 @@ export function CloudChannelWebhookCard({
   const cloudMode = isCloudModeEnabled();
   const zh = language === 'zh';
 
+  const telegramTarget = spec?.autoApplyTelegramConfig ? resolveTelegramTargetAccount(config) : null;
+  const effectiveTargetPath = spec
+    ? spec.autoApplyTelegramConfig && telegramTarget && telegramTarget.accountId !== 'default'
+      ? `/webhooks/telegram/${telegramTarget.accountId}`
+      : spec.targetPath
+    : '';
+
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'enable' | 'disable' | null>(null);
   const [route, setRoute] = useState<CloudWebhookRouteItem | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
-  const loadRoutes = useCallback(async () => {
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const loadRoutes = useCallback(async (signal?: AbortSignal) => {
     if (!cloudMode || !spec) {
       setLoading(false);
       return;
     }
     setLoading(true);
+    setRoute(null);
+    setCopied(false);
     setError(null);
     try {
       const res = await fetch('/api/cloud/webhooks', {
         method: 'GET',
         credentials: 'same-origin',
         redirect: 'error',
+        ...(signal ? { signal } : {}),
       });
+      if (signal?.aborted) return;
       if (!res.ok) {
         setRoute(null);
         return;
       }
       const body = (await res.json()) as { ok?: boolean; routes?: CloudWebhookRouteItem[] };
+      if (signal?.aborted) return;
       const match = (body.routes ?? []).find(
-        (item) => item.channel === channelId && item.targetPath === spec.targetPath,
+        (item) => item.channel === channelId && item.targetPath === effectiveTargetPath,
       );
       setRoute(match ?? null);
     } catch {
-      setRoute(null);
+      if (!signal?.aborted) setRoute(null);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [channelId, cloudMode, spec]);
+  }, [channelId, cloudMode, effectiveTargetPath, spec]);
 
   useEffect(() => {
-    void loadRoutes();
+    const controller = new AbortController();
+    void loadRoutes(controller.signal);
+    return () => controller.abort();
   }, [loadRoutes]);
 
   if (!cloudMode || !spec) return null;
 
-  const telegramDefault = spec.autoApplyTelegramConfig ? readTelegramDefaultAccount(config) : null;
   const telegramConfiguredUrl =
-    typeof telegramDefault?.webhookUrl === 'string' ? telegramDefault.webhookUrl.trim() : '';
+    typeof telegramTarget?.account.webhookUrl === 'string'
+      ? telegramTarget.account.webhookUrl.trim()
+      : '';
   const telegramSynced = Boolean(
     spec.autoApplyTelegramConfig && route && telegramConfiguredUrl === route.publicUrl,
   );
@@ -151,7 +188,7 @@ export function CloudChannelWebhookCard({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channel: channelId,
-          targetPath: spec.targetPath,
+          targetPath: effectiveTargetPath,
           label: `${channelId} Cloud Wake`,
           reuseExisting: true,
         }),
@@ -163,9 +200,11 @@ export function CloudChannelWebhookCard({
         throw new Error(createBody?.error?.message ?? (zh ? '生成云端 Webhook 失败' : 'Failed to create cloud webhook'));
       }
       const nextRoute = createBody.route;
+      // Persist route immediately so a transient config PATCH failure still lets the user retry sync.
+      setRoute(nextRoute);
 
-      if (spec.autoApplyTelegramConfig) {
-        const existingAccount = readTelegramDefaultAccount(config);
+      if (spec.autoApplyTelegramConfig && telegramTarget) {
+        const existingAccount = telegramTarget.account;
         const existingSecret =
           typeof existingAccount.webhookSecret === 'string' && existingAccount.webhookSecret.trim().length > 0
             ? existingAccount.webhookSecret.trim()
@@ -176,7 +215,8 @@ export function CloudChannelWebhookCard({
             channels: {
               telegram: {
                 accounts: {
-                  default: {
+                  ...telegramTarget.accounts,
+                  [telegramTarget.accountId]: {
                     ...existingAccount,
                     webhookUrl: nextRoute.publicUrl,
                     webhookSecret: existingSecret,
@@ -192,8 +232,6 @@ export function CloudChannelWebhookCard({
         }
         await onConfigUpdated?.();
       }
-
-      setRoute(nextRoute);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -216,15 +254,16 @@ export function CloudChannelWebhookCard({
         throw new Error(body?.error?.message ?? (zh ? '停用云端 Webhook 失败' : 'Failed to revoke cloud webhook'));
       }
 
-      if (spec.autoApplyTelegramConfig && telegramConfiguredUrl) {
-        const existingAccount = readTelegramDefaultAccount(config);
+      if (spec.autoApplyTelegramConfig && telegramTarget && telegramConfiguredUrl) {
+        const existingAccount = telegramTarget.account;
         const patchRes = await apiFetch(apiUrl('/api/config'), {
           method: 'PATCH',
           body: JSON.stringify({
             channels: {
               telegram: {
                 accounts: {
-                  default: {
+                  ...telegramTarget.accounts,
+                  [telegramTarget.accountId]: {
                     ...existingAccount,
                     webhookUrl: '',
                     webhookSecret: '',
@@ -254,7 +293,13 @@ export function CloudChannelWebhookCard({
     try {
       await navigator.clipboard.writeText(route.publicUrl);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       // Clipboard may be unavailable in restricted contexts
     }

@@ -6,8 +6,9 @@ import {
   listRegisteredChannelWebhooks,
 } from '@xopcai/xopc/channels/channel-webhook-bridge.js';
 
-const { setWebhookMock, getMeMock, handleUpdateMock } = vi.hoisted(() => ({
+const { setWebhookMock, deleteWebhookMock, getMeMock, handleUpdateMock } = vi.hoisted(() => ({
   setWebhookMock: vi.fn(async () => true),
+  deleteWebhookMock: vi.fn(async () => true),
   getMeMock: vi.fn(async () => ({ id: 999, is_bot: true, first_name: 'TestBot', username: 'xopc_test_bot' })),
   handleUpdateMock: vi.fn(async () => {}),
 }));
@@ -19,6 +20,8 @@ vi.mock('grammy', async (importOriginal) => {
     api = {
       getMe: getMeMock,
       setWebhook: setWebhookMock,
+      deleteWebhook: deleteWebhookMock,
+      getUpdates: vi.fn(async () => []),
     };
     on = vi.fn();
     handleUpdate = handleUpdateMock;
@@ -120,9 +123,34 @@ describe('TelegramChannelPlugin webhook mode', () => {
     expect(handleUpdateMock).toHaveBeenCalledTimes(1);
     expect(handleUpdateMock).toHaveBeenCalledWith(expect.objectContaining({ update_id: 42 }));
 
-    // 5. Stop cleans up registered webhook route
+    // 5. Normal stop (e.g. hibernation) unregisters local route WITHOUT deleting remote webhook
+    await plugin.stop();
+    expect(deleteWebhookMock).not.toHaveBeenCalled();
+    expect(listRegisteredChannelWebhooks().some((entry) => entry.path === '/webhooks/telegram')).toBe(false);
+
+    // 6. Restart in webhook mode then switch to polling via config reload -> clears remote webhook before getUpdates
+    await plugin.start();
+    expect(listRegisteredChannelWebhooks().some((entry) => entry.path === '/webhooks/telegram')).toBe(true);
+    const pollingCfg = {
+      channels: {
+        telegram: {
+          enabled: true,
+          accounts: {
+            default: {
+              accountId: 'default',
+              enabled: true,
+              botToken: '123456:TEST_WEBHOOK_TOKEN',
+              webhookUrl: '',
+              webhookSecret: '',
+            },
+          },
+        },
+      },
+    } as unknown as Config;
+    await plugin.onConfigUpdated(pollingCfg);
+    expect(deleteWebhookMock).toHaveBeenCalledWith({ drop_pending_updates: false });
+    expect(listRegisteredChannelWebhooks().some((entry) => entry.path === '/webhooks/telegram')).toBe(false);
     await plugin.stop();
     plugin = undefined;
-    expect(listRegisteredChannelWebhooks().some((entry) => entry.path === '/webhooks/telegram')).toBe(false);
   });
 });
