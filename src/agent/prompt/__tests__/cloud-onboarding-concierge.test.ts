@@ -29,12 +29,33 @@ describe('cloud-onboarding-concierge', () => {
     expect(buildCloudOnboardingConciergeContext({ promptMode: 'full' })).toBeUndefined();
   });
 
-  it('emits Day-1 Concierge instructions for a fresh Cloud Cell user and graduates once an automation is created or sessions exceed 3', () => {
+  it('emits zero-typing clarify + inline A2UI delivery card instructions when clarify and emit_a2ui_surface are registered', () => {
     process.env.XOPC_CLOUD_CELL = 'true';
 
-    const fresh = buildCloudOnboardingConciergeContext({ promptMode: 'full' });
-    expect(fresh).toContain('<cloud_onboarding_concierge>');
-    expect(fresh).toContain('2-turn Onboarding Concierge');
+    const rich = buildCloudOnboardingConciergeContext({
+      promptMode: 'full',
+      toolNames: ['clarify', 'automation', 'emit_a2ui_surface', 'xopc_require_connection'],
+    });
+    expect(rich).toContain('<cloud_onboarding_concierge>');
+    expect(rich).toContain('Turn 1 (Zero-Typing Picker)');
+    expect(rich).toContain('`clarify` tool');
+    expect(rich).toContain('`emit_a2ui_surface`');
+    expect(rich).toContain('run_day1_brief:');
+    expect(rich).toContain('capabilities/connectors:composio-gmail');
+    expect(rich).toContain('Instant Test-Run Follow-Up');
+  });
+
+  it('falls back cleanly to concise text Q&A when clarify and emit_a2ui_surface are unavailable and graduates once an automation exists', () => {
+    process.env.XOPC_CLOUD_CELL = 'true';
+
+    const fallback = buildCloudOnboardingConciergeContext({
+      promptMode: 'full',
+      toolNames: ['automation', 'xopc_require_connection'],
+    });
+    expect(fallback).toContain('<cloud_onboarding_concierge>');
+    expect(fallback).not.toContain('Turn 1 (Zero-Typing Picker)');
+    expect(fallback).not.toContain('`emit_a2ui_surface`');
+    expect(fallback).toContain('`xopc_require_connection`');
 
     // Minimal prompt mode skips onboarding concierge
     expect(buildCloudOnboardingConciergeContext({ promptMode: 'minimal' })).toBeUndefined();
@@ -52,7 +73,7 @@ describe('cloud-onboarding-concierge', () => {
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
     } as never);
-    expect(buildCloudOnboardingConciergeContext({ promptMode: 'full' })).toBeUndefined();
+    expect(buildCloudOnboardingConciergeContext({ promptMode: 'full', toolNames: ['clarify', 'emit_a2ui_surface'] })).toBeUndefined();
   });
 
   it('graduates automatically once the user has more than 3 conversations', () => {
@@ -60,6 +81,6 @@ describe('cloud-onboarding-concierge', () => {
     for (let i = 0; i < 4; i += 1) {
       createConversation({ agentId: 'main', channel: 'webchat', chatId: `day1-chat-${i}` });
     }
-    expect(buildCloudOnboardingConciergeContext({ promptMode: 'full' })).toBeUndefined();
+    expect(buildCloudOnboardingConciergeContext({ promptMode: 'full', toolNames: ['clarify', 'emit_a2ui_surface'] })).toBeUndefined();
   });
 });

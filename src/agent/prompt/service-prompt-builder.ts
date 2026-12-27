@@ -99,6 +99,7 @@ export class SystemPromptBuilder {
     const configGuide = getConversationalConfigurationGuide(reg);
     const cloudConciergeContext = buildCloudOnboardingConciergeContext({
       promptMode: options.promptMode ?? 'full',
+      toolNames: reg,
     });
     const conversationContext = [
       options.conversationContext,

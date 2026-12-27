@@ -76,6 +76,7 @@ ENV NODE_ENV=production \
     XDG_CONFIG_HOME=/home/node/.config \
     XDG_CACHE_HOME=/home/node/.cache \
     XOPC_CLOUD_CELL=true \
+    XOPC_ENABLE_A2UI=1 \
     XOPC_DISABLE_AUTO_TUNNEL=1 \
     XOPC_STATE_DIR=/home/node/.xopc \
     XOPC_CONFIG_PATH=/home/node/.xopc/xopc.json \

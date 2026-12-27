@@ -544,16 +544,16 @@ function buildCloudColdStartCards(readiness: WelcomeReadinessSnapshot, locale: '
         id: 'cloud:day1-concierge',
         source: 'welcome_readiness',
         iconKind: 'digest',
-        title: locale === 'zh' ? '2 分钟配好你的云端助手' : 'Set up your Cloud assistant in 2 minutes',
-        teaser: locale === 'zh' ? '落地首个定时简报 + 一键授权常用工具' : 'Launch your 1st daily brief + 1-click connector',
+        title: locale === 'zh' ? '1 分钟配好你的云端助手' : 'Set up your Cloud assistant in 1 minute',
+        teaser: locale === 'zh' ? '点选配置首个定时简报 + 立即试跑 + 一键连接器' : 'Tap to launch your 1st daily brief + instant test-run + 1-click connector',
         summary: locale === 'zh'
-          ? '只需 2 轮简短问答，我就能帮你配好每天准点唤醒并推送到手机的云端简报，同时一键免配授权 Gmail、日历或 GitHub。'
-          : 'In 2 quick turns, I will set up your first daily cloud brief (wakes automatically and pushes to your phone) and connect Gmail, Calendar, or GitHub in one click.',
+          ? '不用打字，点选卡片即可配好每天准点唤醒并推送到手机的云端简报，还能一键试跑体验首份简报并免配授权 Gmail、日历或 GitHub。'
+          : 'No typing needed—pick from quick cards to launch your first auto-waking daily cloud brief, run an instant live test to your phone, and connect Gmail, Calendar, or GitHub in one click.',
         citations: [],
-        ctaLabel: locale === 'zh' ? '立即开始引导' : 'Start 2-min setup',
+        ctaLabel: locale === 'zh' ? '立即点选配置' : 'Start 1-min setup',
         prefillPrompt: locale === 'zh'
-          ? '帮我用 2 轮简短问答快速配好我的云端助手：先帮我落地第 1 个每天准点唤醒并推送到手机的定时简报，再帮我一键连接最常用的外部工具（如 Gmail、日历或 GitHub）。'
-          : 'Walk me through a quick 2-turn setup for my Cloud assistant: first create my 1st daily cloud briefing that wakes automatically and pushes to my phone, then help me connect my 1st everyday tool (like Gmail, Calendar, or GitHub) in one click.',
+          ? '帮我快速配好我的云端助手：用点选方式让我选好每天准点唤醒并推送到手机的定时简报和首个要一键连接的常用工具（Gmail / 日历 / GitHub），配好后给我一张带「立即试跑一次」和「一键授权」按钮的结果卡片。'
+          : 'Set up my Cloud assistant with quick tap choices: pick my 1st auto-waking daily cloud brief and my 1st everyday connector (Gmail / Calendar / GitHub), then give me an interactive card with "Run brief now" and 1-click OAuth connect.',
         feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:day1-concierge' },
       },
     },
