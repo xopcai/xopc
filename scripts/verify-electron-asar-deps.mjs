@@ -68,6 +68,7 @@ function verifyUnpackedAppLayout(asarPath) {
     'out/server/index.js',
     'out/server/gateway.js',
     'out/server/codemode-worker.js',
+    'out/server/worker.js',
     ...runtimeFiles.map(name => `out/server/runtime/${name}`),
     'node_modules/quickjs-wasi/quickjs.wasm',
     'dist/electron/extensions',
