@@ -180,8 +180,14 @@ export function isCloudInviteRequiredError(status: number, body: string): boolea
   return lower.includes('invite_required') || lower.includes('access_revoked');
 }
 
+interface CloudErrorDetails { code?: string; message?: string; }
+interface CloudUserPayload { id?: string; email?: string; name?: string; }
+interface CloudAccessPayload { allowed?: boolean; status?: string; waitlistStatus?: string; reason?: string; }
+interface CloudCreditsPayload { balance?: number; available?: number; }
+interface CloudCellPayload { state?: string; status?: string; lifecycle?: string; ready?: boolean; }
+
 interface CloudErrorBody {
-  error?: string | { code?: string; message?: string };
+  error?: string | CloudErrorDetails;
   code?: string;
   message?: string;
 }
@@ -193,15 +199,15 @@ interface CloudTokenPayload {
   refreshTokenExpiresAt?: number;
   expiresIn?: number;
   refreshExpiresIn?: number;
-  user?: { id?: string; email?: string; name?: string };
+  user?: CloudUserPayload;
 }
 
 interface CloudBootstrapPayload {
-  user?: { id?: string; email?: string; name?: string };
-  access?: { allowed?: boolean; status?: string; waitlistStatus?: string; reason?: string };
-  credits?: { balance?: number; available?: number };
+  user?: CloudUserPayload;
+  access?: CloudAccessPayload;
+  credits?: CloudCreditsPayload;
   creditsBalance?: number;
-  cell?: { state?: string; status?: string; lifecycle?: string; ready?: boolean };
+  cell?: CloudCellPayload;
 }
 
 function normalizeEpochMs(raw: number): number {
@@ -261,10 +267,20 @@ export class XopcCloudAuthClient {
     this.clockMs = clockMs;
   }
 
+  private request(
+    origin: string,
+    path: string,
+    method: string,
+    body: string | undefined,
+    headers: Record<string, string>,
+  ): Promise<XopcCloudHttpResponse> {
+    return this.transport(origin, path, method, body, headers);
+  }
+
   async sendEmailOtp(email: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail.includes('@') || cleanEmail.length > 254) throw new Error('INVALID_EMAIL');
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/auth/email-otp/send-verification-otp',
       'POST',
@@ -283,7 +299,7 @@ export class XopcCloudAuthClient {
     const cleanEmail = email.trim().toLowerCase();
     const cleanOtp = otp.trim();
     if (!cleanEmail.includes('@') || cleanOtp.length < 4 || cleanOtp.length > 12) throw new Error('INVALID_OTP');
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/mobile/auth/email-otp',
       'POST',
@@ -301,7 +317,7 @@ export class XopcCloudAuthClient {
 
   async refresh(refreshToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudTokens> {
     if (!refreshToken.trim()) throw new Error('MISSING_REFRESH_TOKEN');
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/mobile/auth/refresh',
       'POST',
@@ -317,14 +333,14 @@ export class XopcCloudAuthClient {
     if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
     const payload = refreshToken ? JSON.stringify({ refreshToken }) : '{}';
     try {
-      await this.transport(secureOrigin(origin), '/api/cloud/mobile/auth/logout', 'POST', payload, headers);
+      await this.request(secureOrigin(origin), '/api/cloud/mobile/auth/logout', 'POST', payload, headers);
     } catch (_) {
       // Best-effort remote revocation
     }
   }
 
   async bootstrap(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudBootstrap> {
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/bootstrap',
       'GET',
@@ -361,7 +377,7 @@ export class XopcCloudAuthClient {
   async redeemInviteCode(accessToken: string, code: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
     const cleaned = code.trim();
     if (!cleaned) throw new Error('INVALID_INVITE_CODE');
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/access/redeem',
       'POST',
@@ -377,7 +393,7 @@ export class XopcCloudAuthClient {
   async joinWaitlist(accessToken: string, note: string = '', origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
     const cleanNote = note.trim().slice(0, 500);
     const body = cleanNote ? JSON.stringify({ note: cleanNote }) : '{}';
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/access/waitlist',
       'POST',
@@ -392,7 +408,7 @@ export class XopcCloudAuthClient {
 
   async prewarm(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
     try {
-      await this.transport(
+      await this.request(
         secureOrigin(origin),
         '/api/cloud/prewarm?wait=false',
         'POST',
@@ -408,7 +424,7 @@ export class XopcCloudAuthClient {
   }
 
   async deleteAccount(accessToken: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
-    const res = await this.transport(
+    const res = await this.request(
       secureOrigin(origin),
       '/api/cloud/account/delete',
       'POST',

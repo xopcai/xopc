@@ -11,6 +11,8 @@ import { xopcAppVersion } from '../common/appInfo';
 
 interface PushRegistration { platform: string; pushToken: string; permissions: string; locale: string; appVersion: string; }
 
+interface PushRegistrationResponse { gatewayId?: string; }
+
 @ObservedV2
 export class XopcPushNotifications {
   @Trace enabled: boolean = false;
@@ -86,7 +88,7 @@ export class XopcPushNotifications {
       if (generation !== this.generation) return;
       if (profile.kind === 'cloud') {
         try {
-          const parsed = JSON.parse(raw) as { gatewayId?: string };
+          const parsed = JSON.parse(raw) as PushRegistrationResponse;
           if (parsed.gatewayId) {
             await this.store.write('cloud-cell-gw.' + profile.gatewayId, parsed.gatewayId);
           }

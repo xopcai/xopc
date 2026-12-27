@@ -417,6 +417,12 @@ export struct XopcPageBottomSearchBar {
   @Event onCollapse: () => void = (): void => {};
   @Event onClose: () => void = (): void => {};
   @Local measuredHeight: number = 0;
+  private searchAccessibilityLabel(): string {
+    const label = this.searchLabel;
+    if (typeof label === 'string') return label;
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
+  }
+
   private focusTimer: number = -1;
   private keyboardSeenWhileOpen: boolean = false;
 
@@ -545,7 +551,7 @@ export struct XopcPageBottomSearchBar {
                 Blank().layoutWeight(1)
               }.width('100%').padding({ left: 14, right: 14 })
             }.width('100%')
-          }.id(this.openId).accessibilityText(this.searchLabel)
+          }.id(this.openId).accessibilityText(this.searchAccessibilityLabel())
             .layoutWeight(1).height(ROOT_DOCK_CONTROL_HEIGHT_VP).padding(0)
             .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(XOPC_RADIUS_COMPOSER))
             .clip(true).hitTestBehavior(HitTestMode.Default)
