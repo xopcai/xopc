@@ -230,4 +230,119 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
     expect(ok.status).toBe(200);
     expect(order).toEqual(['close_browsers', 'wal_checkpoint']);
   });
+
+  it('serves Zero-PII /internal/diagnostics, sanitized /internal/logs, and /internal/recover actions', async () => {
+    const prevCell = process.env.XOPC_CLOUD_CELL;
+    process.env.XOPC_CLOUD_CELL = 'true';
+    __resetCloudCellModelAuthForTests();
+    try {
+      let pinned = 2;
+      const checkpointStorage = vi.fn(() => true);
+      const clearStaleRuns = vi.fn(() => 1);
+      const control = createCloudCellControlApp({
+        env: {
+          XOPC_CLOUD_CELL: 'true',
+          XOPC_CLOUD_TENANT_ID: 'ws_diag',
+          XOPC_CLOUD_INSTANCE_ID: 'cw_ws_diag:cell',
+          XOPC_CLOUD_CONTROL_TOKEN: 'ctrl-diag-tok',
+        },
+        hooks: {
+          getActiveRunsCount: () => 0,
+          getPinnedBrowserSessionsCount: () => pinned,
+          onBeforeQuiesce: async () => {
+            pinned = 0;
+          },
+          checkpointStorage,
+          clearStaleRuns,
+          queryLogs: async () => [
+            {
+              timestamp: '2026-12-27T08:00:00.000Z',
+              level: 'error',
+              module: 'AgentService',
+              message: 'Upstream failed with Bearer supersecret123456 and sk-secretapikey999999',
+              phase: 'llm_request',
+              requestId: 'req_1',
+              content: 'SHOULD_NOT_LEAK_USER_CHAT',
+            } as unknown as import('../../utils/logger/types.js').LogEntry,
+          ],
+        },
+      });
+      const authHeaders = { authorization: 'Bearer ctrl-diag-tok', 'content-type': 'application/json' };
+
+      // Unauthorized rejected
+      expect((await control.request('/internal/diagnostics')).status).toBe(401);
+      expect((await control.request('/internal/logs')).status).toBe(401);
+      expect((await control.request('/internal/recover', { method: 'POST', body: '{}' })).status).toBe(401);
+
+      // Diagnostics snapshot
+      const diagRes = await control.request('/internal/diagnostics', { headers: authHeaders });
+      expect(diagRes.status).toBe(200);
+      const diag = await diagRes.json();
+      expect(diag).toMatchObject({
+        ok: true,
+        status: { tenantId: 'ws_diag', instanceId: 'cw_ws_diag:cell', pinnedBrowserSessions: 2 },
+        modelAuth: { injected: false, valid: false },
+      });
+      expect(typeof diag.memory.rssMb).toBe('number');
+      expect(typeof diag.storage.dbOpen).toBe('boolean');
+
+      // Sanitized logs omit raw content and redact tokens
+      const logsRes = await control.request('/internal/logs?levels=error&limit=10', { headers: authHeaders });
+      expect(logsRes.status).toBe(200);
+      const logsBody = await logsRes.json();
+      expect(logsBody.items).toHaveLength(1);
+      expect(logsBody.items[0].msg).toContain('[REDACTED]');
+      expect(logsBody.items[0].msg).not.toContain('supersecret123456');
+      expect(logsBody.items[0].msg).not.toContain('sk-secretapikey999999');
+      expect(logsBody.items[0].content).toBeUndefined();
+
+      // Recovery actions
+      const walRes = await control.request('/internal/recover', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'wal_checkpoint' }),
+      });
+      expect(walRes.status).toBe(200);
+      expect(await walRes.json()).toEqual({ ok: true, action: 'wal_checkpoint', walCheckpointed: true });
+      expect(checkpointStorage).toHaveBeenCalledTimes(1);
+
+      const browserRes = await control.request('/internal/recover', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'close_browsers' }),
+      });
+      expect(browserRes.status).toBe(200);
+      expect(await browserRes.json()).toEqual({
+        ok: true,
+        action: 'close_browsers',
+        beforePinnedBrowsers: 2,
+        afterPinnedBrowsers: 0,
+      });
+
+      const staleRes = await control.request('/internal/recover', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'clear_stale_runs', staleRunMinAgeSec: 300 }),
+      });
+      expect(staleRes.status).toBe(200);
+      expect(await staleRes.json()).toEqual({
+        ok: true,
+        action: 'clear_stale_runs',
+        minAgeSec: 300,
+        clearedRuns: 1,
+      });
+      expect(clearStaleRuns).toHaveBeenCalledWith(300);
+
+      const badRes = await control.request('/internal/recover', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'drop_database' }),
+      });
+      expect(badRes.status).toBe(400);
+    } finally {
+      __resetCloudCellModelAuthForTests();
+      if (prevCell === undefined) delete process.env.XOPC_CLOUD_CELL;
+      else process.env.XOPC_CLOUD_CELL = prevCell;
+    }
+  });
 });

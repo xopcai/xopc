@@ -378,18 +378,13 @@ function collectRuntimeDiagnostics(
   try {
     const autoRows = db
       .prepare(
-        "SELECT id, json_extract(state_json, '$.runningRunId') AS run_id, updated_at FROM automations WHERE enabled = 1",
+        "SELECT automation_id, json_extract(state_json, '$.runningRunId') AS run_id, updated_at_ms FROM automations WHERE enabled = 1",
       )
-      .all() as Array<{ id: string; run_id?: string | null; updated_at?: number | string | null }>;
+      .all() as Array<{ automation_id: string; run_id?: string | null; updated_at_ms?: number | null }>;
     enabledAutomationsCount = autoRows.length;
     for (const row of autoRows) {
       if (row.run_id) {
-        const updatedMs =
-          typeof row.updated_at === 'number'
-            ? row.updated_at
-            : typeof row.updated_at === 'string'
-              ? Date.parse(row.updated_at)
-              : Number.NaN;
+        const updatedMs = typeof row.updated_at_ms === 'number' ? row.updated_at_ms : Number.NaN;
         activeRuns.push({
           kind: 'automation',
           id: String(row.run_id),

@@ -114,6 +114,55 @@ export function getCloudCellModelRouterUrl(): string | undefined {
   return injectedModelToken?.routerUrl;
 }
 
+export interface CloudCellModelTokenStatus {
+  injected: boolean;
+  valid: boolean;
+  expiresAtMs: number | null;
+  remainingSec: number | null;
+  routerUrl: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Returns non-sensitive metadata about the currently injected tenant model token
+ * for internal Cloud Ops diagnostics (never exposes the raw JWT).
+ */
+export function getCloudCellModelTokenStatus(nowMs = Date.now()): CloudCellModelTokenStatus {
+  if (!isCloudCellMode()) {
+    return {
+      injected: false,
+      valid: false,
+      expiresAtMs: null,
+      remainingSec: null,
+      routerUrl: null,
+      updatedAt: null,
+    };
+  }
+  hydrateFromEnvIfNeeded();
+  if (!injectedModelToken) {
+    return {
+      injected: false,
+      valid: false,
+      expiresAtMs: null,
+      remainingSec: null,
+      routerUrl: null,
+      updatedAt: null,
+    };
+  }
+  const expiresAtMs = injectedModelToken.expiresAt ?? null;
+  const remainingSec =
+    expiresAtMs !== null ? Math.floor((expiresAtMs - nowMs) / 1000) : null;
+  const valid = expiresAtMs === null || expiresAtMs > nowMs;
+  return {
+    injected: true,
+    valid,
+    expiresAtMs,
+    remainingSec,
+    routerUrl: injectedModelToken.routerUrl ?? null,
+    updatedAt: injectedModelToken.updatedAt,
+  };
+}
+
 export function ingestCloudCellShareToken(
   token: string | null | undefined,
   shareUrl?: string | null,
