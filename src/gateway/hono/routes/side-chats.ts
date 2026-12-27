@@ -412,6 +412,13 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
           c.req.param('sideChatId'),
           readClientInstanceId(c),
         );
+        if (result.created) {
+          service.emit?.('session.created', {
+            key: result.conversationId,
+            conversationId: result.conversationId,
+            projectId: result.session?.projectId ?? null,
+          });
+        }
         return c.json({ ok: true, ...result }, result.created ? 201 : 200);
       } catch (error) {
         return respondSideChatError(c, error);

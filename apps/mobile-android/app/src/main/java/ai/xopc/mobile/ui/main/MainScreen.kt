@@ -1912,15 +1912,18 @@ private class MainContentScope(
     }
   }
 
-  fun openConversationRoute(id: String) {
+  fun openConversationRoute(id: String, fallbackAgentId: String? = null, fallbackTitle: String? = null) {
     if (id == assistantConversationId) {
       navState.openPushTarget(PushNavTarget.AdaHome)
       onOpenAssistant()
     } else {
       navState.openOrdinaryChat(
         conversationId = id,
-        agentId = connection.conversationSummary(id)?.agentId ?: connection.defaultAgentId,
-        title = connection.conversationSummary(id)?.title,
+        agentId = connection.conversationSummary(id)?.agentId
+          ?: fallbackAgentId?.takeIf(String::isNotBlank)
+          ?: connection.defaultAgentId,
+        title = connection.conversationSummary(id)?.title
+          ?: fallbackTitle?.takeIf(String::isNotBlank),
       )
       onSelectConversation(id)
     }
@@ -2699,7 +2702,7 @@ private class MainContentScope(
                     parentConversationId = activeChatConnection.selectedConversationId,
                     isZh = dockLocaleIsZh,
                     onBeforeOpen = { closeKeyboard() },
-                    onOpenConversation = { cid -> openConversationRoute(cid) },
+                    onOpenConversation = { cid, agentId, title -> openConversationRoute(cid, agentId, title) },
                   )
                 }
                 starterContextBinding?.let { binding ->
@@ -3977,7 +3980,7 @@ private class MainContentScope(
       assistantComposerValue = TextFieldValue(next, selection = TextRange(next.length))
       onDraftChange(next)
     },
-    onOpenConversation = { cid -> openConversationRoute(cid) },
+    onOpenConversation = { cid, agentId, title -> openConversationRoute(cid, agentId, title) },
   )
   if (musicPlayerOpen && activeMusic != null) MusicPlayerSheet(activeMusic, { musicPlayerOpen = false },
     onSource = {

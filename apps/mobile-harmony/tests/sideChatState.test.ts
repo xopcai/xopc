@@ -5,8 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { historyRows } from '../entry/src/main/ets/common/chatProtocol';
 import {
   buildSideChatReadingSnapshot,
+  canPromoteSideChat,
   formatQuoteForMainChat,
   formatSideChatRemaining,
+  hasSideChatDraft,
+  hasSideChatMessages,
   isSideChatDisplayableRow,
   isSideChatEmpty,
   isSideChatExpiringSoon,
@@ -202,5 +205,34 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(projected[1].text).toContain('大约需要 3 - 4.5 小时');
     expect(isSideChatDisplayableRow({ id: 'live-1', role: 'assistant', text: '', live: true })).toBe(true);
     expect(isSideChatDisplayableRow({ id: 'empty-1', role: 'assistant', text: '', blocks: [{ id: 't1', kind: 'tool', text: '' }] })).toBe(false);
+  });
+
+  it('evaluates promote readiness, unsent drafts, and wires direct save-as-chat UI on HarmonyOS', () => {
+    const emptyIdle = makeView({ id: 'empty', status: 'idle', messageCount: 0 });
+    const busyWithMsgs = makeView({ id: 'busy', status: 'running', runId: 'run-1', messageCount: 2 });
+    const waitingWithMsgs = makeView({ id: 'waiting', status: 'waiting-input', messageCount: 2 });
+    const ready = makeView({ id: 'ready', status: 'idle', messageCount: 2 });
+
+    expect(hasSideChatMessages(emptyIdle, [])).toBe(false);
+    expect(canPromoteSideChat(emptyIdle, [], false, false)).toBe(false);
+    expect(hasSideChatMessages(busyWithMsgs, [])).toBe(true);
+    expect(canPromoteSideChat(busyWithMsgs, [], false, false)).toBe(false);
+    expect(canPromoteSideChat(waitingWithMsgs, [], false, false)).toBe(false);
+    expect(canPromoteSideChat(ready, [], false, false)).toBe(true);
+    expect(canPromoteSideChat(ready, [], false, false, true)).toBe(false);
+    expect(canPromoteSideChat(ready, [], false, true)).toBe(false);
+    expect(canPromoteSideChat(ready, [], true, false)).toBe(false);
+    expect(hasSideChatDraft({ text: '  ', attachments: [] })).toBe(false);
+    expect(hasSideChatDraft({ text: 'unsent', attachments: [] })).toBe(true);
+
+    const viewDir = join(__dirname, '../entry/src/main/ets/view');
+    const sideChatSheet = readFileSync(join(viewDir, 'SideChatSheet.ets'), 'utf8');
+    const settingsSheet = readFileSync(join(viewDir, 'SideChatSettingsSheet.ets'), 'utf8');
+    expect(sideChatSheet).toContain("id('side-chat-save-pill')");
+    expect(sideChatSheet).toContain('side_chat_save_draft_title');
+    expect(sideChatSheet).toContain('side_chat_save_busy');
+    expect(settingsSheet).toContain("id('side-chat-settings-save')");
+    expect(settingsSheet).toContain('side_chat_save_busy');
+    expect(settingsSheet).toContain('side_chat_save_draft_title');
   });
 });

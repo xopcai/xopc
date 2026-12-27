@@ -112,14 +112,21 @@ describe('side chat lifecycle routes', () => {
   });
 
   it('promotes a side chat with client ownership and preserves idempotent status', async () => {
-    const promote = vi.fn(async () => ({
-      conversationId: 'side-1',
-      created: true,
-      session: { key: 'side-1' },
-    }));
+    const promote = vi.fn()
+      .mockResolvedValueOnce({
+        conversationId: 'side-1',
+        created: true,
+        session: { key: 'side-1', projectId: 'proj-1' },
+      })
+      .mockResolvedValueOnce({
+        conversationId: 'side-1',
+        created: false,
+        session: { key: 'side-1', projectId: 'proj-1' },
+      });
+    const emit = vi.fn();
     const app = new Hono();
     registerSideChatRoutes(app, {
-      service: { sideChatPromotions: { promote } },
+      service: { sideChatPromotions: { promote }, emit },
       chatRateLimitMiddleware: async (_c, next) => { await next(); },
     } as unknown as AuthenticatedRouteDeps);
 
@@ -130,7 +137,20 @@ describe('side chat lifecycle routes', () => {
 
     expect(response.status).toBe(201);
     expect(promote).toHaveBeenCalledWith('side-1', 'owner');
+    expect(emit).toHaveBeenCalledOnce();
+    expect(emit).toHaveBeenCalledWith('session.created', {
+      key: 'side-1',
+      conversationId: 'side-1',
+      projectId: 'proj-1',
+    });
     expect(await response.json()).toMatchObject({ ok: true, conversationId: 'side-1', created: true });
+
+    const duplicate = await app.request('/api/side-chats/side-1/promote', {
+      method: 'POST',
+      headers: { 'x-xopc-client-instance-id': 'owner' },
+    });
+    expect(duplicate.status).toBe(200);
+    expect(emit).toHaveBeenCalledOnce();
   });
 
   it('patches side chat agentId through /api/side-chats/:sideChatId/config', async () => {

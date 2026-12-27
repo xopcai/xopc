@@ -1452,6 +1452,13 @@
     <string name="side_chat_keep_alive">继续保留</string>
     <string name="side_chat_keep_alive_6h">继续保留 6 小时</string>
     <string name="side_chat_save_as_chat">保存为正式对话</string>
+    <string name="side_chat_save_short">保存为对话</string>
+    <string name="side_chat_saving_chat">正在保存…</string>
+    <string name="side_chat_save_busy">回答完成后可保存</string>
+    <string name="side_chat_save_empty">发送消息后可保存</string>
+    <string name="side_chat_save_draft_title">保存已发送的内容？</string>
+    <string name="side_chat_save_draft_desc">当前未发送草稿不会保存。你可以取消并先发送草稿。</string>
+    <string name="side_chat_save_draft_action">仍然保存</string>
     <string name="side_chat_saved_title">已保存为正式对话</string>
     <string name="side_chat_saved_desc">这段侧边对话已保存，可以独立继续。主任务不会被修改。</string>
     <string name="side_chat_open_saved">打开对话</string>

@@ -9,6 +9,7 @@ final class SideChatModelsTests: XCTestCase {
         lastActiveAt: String = "2026-12-10T10:00:00.000Z",
         expiresAt: String? = "2026-12-10T16:00:00.000Z",
         runId: String? = nil,
+        messageCount: Int = 0,
         selections: [SideChatSelection] = []
     ) -> SideChatView {
         SideChatView(
@@ -25,7 +26,7 @@ final class SideChatModelsTests: XCTestCase {
             serverNow: nil,
             runId: runId,
             clarification: nil,
-            messageCount: 0,
+            messageCount: messageCount,
             context: SideChatContextSnapshot(
                 parentConversationId: "parent-1",
                 parentTranscriptId: "t-1",
@@ -63,5 +64,37 @@ final class SideChatModelsTests: XCTestCase {
     func testFormatQuoteForMainChat() {
         XCTAssertEqual(SideChatPresentation.formatQuoteForMainChat("a\nb", existingDraft: ""), "> a\n> b\n\n")
         XCTAssertEqual(SideChatPresentation.formatQuoteForMainChat("ans", existingDraft: "hi"), "hi\n\n> ans\n\n")
+    }
+
+    @MainActor
+    func testPromoteReadinessAndDraftDetection() {
+        let store = SideChatStore()
+        store.items = [
+            makeView(id: "empty", status: "idle", messageCount: 0),
+            makeView(id: "busy", status: "running", runId: "run-1", messageCount: 2),
+            makeView(id: "waiting", status: "waiting-input", runId: nil, messageCount: 2),
+            makeView(id: "ready", status: "idle", messageCount: 2),
+        ]
+        store.draftsByID["ready"] = SideChatDraft(text: "unsent", attachments: [])
+
+        XCTAssertFalse(store.hasMessages(for: "empty"))
+        XCTAssertFalse(store.canPromote("empty"))
+        XCTAssertTrue(store.hasMessages(for: "busy"))
+        XCTAssertFalse(store.canPromote("busy"))
+        XCTAssertTrue(store.isBusyForPromote("waiting"))
+        XCTAssertFalse(store.canPromote("waiting"))
+        XCTAssertTrue(store.hasMessages(for: "ready"))
+        XCTAssertTrue(store.canPromote("ready"))
+        XCTAssertTrue(store.hasDraft(for: "ready"))
+        XCTAssertFalse(store.hasDraft(for: "empty"))
+
+        store.sendingIDs.insert("ready")
+        XCTAssertFalse(store.canPromote("ready"))
+        store.sendingIDs.remove("ready")
+        store.promotingIDs.insert("ready")
+        XCTAssertFalse(store.canPromote("ready"))
+        store.promotingIDs.remove("ready")
+        store.endedByID["ready"] = .promoted
+        XCTAssertFalse(store.canPromote("ready"))
     }
 }

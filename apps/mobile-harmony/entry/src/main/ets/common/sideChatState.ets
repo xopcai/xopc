@@ -108,6 +108,38 @@ export function isSideChatEmpty(
   return true;
 }
 
+export function hasSideChatMessages(
+  item: XopcSideChatView | undefined,
+  rows: XopcChatRow[],
+): boolean {
+  return rows.length > 0 || (item !== undefined && item.messageCount > 0);
+}
+
+export function hasSideChatDraft(draft?: XopcSideChatDraft): boolean {
+  if (!draft) return false;
+  return draft.text.trim().length > 0 || draft.attachments.length > 0;
+}
+
+export function sideChatIsBusyForPromote(
+  item: XopcSideChatView | undefined,
+  sending: boolean = false,
+): boolean {
+  if (!item) return false;
+  return sideChatIsRunning(item) || sideChatNeedsAttention(item) || item.status !== 'idle' || sending;
+}
+
+export function canPromoteSideChat(
+  item: XopcSideChatView | undefined,
+  rows: XopcChatRow[],
+  ended: boolean,
+  promoting: boolean,
+  sending: boolean = false,
+): boolean {
+  if (!item || ended || promoting) return false;
+  if (sideChatIsBusyForPromote(item, sending)) return false;
+  return hasSideChatMessages(item, rows);
+}
+
 export function estimateTextBytes(text: string): number {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {

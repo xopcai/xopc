@@ -111,9 +111,25 @@ export struct XopcSideChatSettingsSheet {
   }
 
   private async handlePromote(): Promise<void> {
-    if (!this.sideChatId || this.busy) return;
+    if (!this.sideChatId || this.busy || this.store.isPromoting(this.sideChatId)) return;
     const item = this.item;
-    if (!item || sideChatIsRunning(item)) return;
+    if (!item) return;
+    if (this.store.isBusyForPromote(this.sideChatId)) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_save_busy'));
+      return;
+    }
+    if (!this.store.hasMessages(this.sideChatId)) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_save_empty'));
+      return;
+    }
+    if (this.store.hasDraft(this.sideChatId)) {
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.side_chat_save_draft_title'),
+        message: $r('app.string.side_chat_save_draft_desc'),
+        confirmLabel: $r('app.string.side_chat_save_draft_action'),
+      });
+      if (!confirmed) return;
+    }
     this.busy = true;
     try {
       const conversationId = await this.store.promote(this.sideChatId);
@@ -121,6 +137,8 @@ export struct XopcSideChatSettingsSheet {
         xopcToast(this.getUIContext(), $r('app.string.side_chat_saved_title'));
         this.onClose();
         this.onPromoted(conversationId);
+      } else if (this.store.endedReason(this.sideChatId)) {
+        this.onClose();
       } else {
         xopcToast(this.getUIContext(), $r('app.string.side_chat_save_failed'));
       }
@@ -403,12 +421,35 @@ export struct XopcSideChatSettingsSheet {
             // 3. Save as formal chat & Manage all temporary chats
             Column() {
               if (this.item && !this.store.endedReason(this.sideChatId)) {
-                this.settingRow(
-                  $r('app.string.side_chat_save_as_chat'),
-                  '',
-                  !this.busy && !sideChatIsRunning(this.item) && this.store.rowsFor(this.sideChatId).length > 0,
-                  (): void => { void this.handlePromote(); },
-                )
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 8 }) {
+                    Column({ space: 2 }) {
+                      Text($r('app.string.side_chat_save_as_chat'))
+                        .fontSize(15)
+                        .fontColor(this.store.canPromote(this.sideChatId) && !this.busy
+                          ? this.colors.foreground : this.colors.secondary)
+                      if (this.store.isPromoting(this.sideChatId)) {
+                        Text($r('app.string.side_chat_saving_chat')).fontSize(12).fontColor(this.colors.secondary)
+                      } else if (this.store.isBusyForPromote(this.sideChatId)) {
+                        Text($r('app.string.side_chat_save_busy')).fontSize(12).fontColor(this.colors.secondary)
+                      } else if (!this.store.hasMessages(this.sideChatId)) {
+                        Text($r('app.string.side_chat_save_empty')).fontSize(12).fontColor(this.colors.secondary)
+                      }
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                    if (this.store.isPromoting(this.sideChatId)) {
+                      LoadingProgress().width(16).height(16).color(this.colors.secondary)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+                    }
+                  }.width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 }).alignItems(VerticalAlign.Center)
+                }
+                .id('side-chat-settings-save')
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .enabled(!this.busy && !this.store.isPromoting(this.sideChatId))
+                .opacity(this.store.canPromote(this.sideChatId) && !this.busy ? 1 : 0.65)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { void this.handlePromote(); })
                 Column().width('100%').height(0.5).backgroundColor(this.colors.border)
               }
               this.settingRow(

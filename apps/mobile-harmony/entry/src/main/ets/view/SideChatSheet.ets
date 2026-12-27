@@ -22,7 +22,7 @@ import {
   composerExpanded,
   composerHasPayload,
 } from '../common/composerLayout';
-import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import {
   formatSideChatRemaining,
@@ -138,6 +138,33 @@ export struct XopcSideChatSheet {
     return this.item ? sideChatIsRunning(this.item) : false;
   }
 
+  @Computed get isPromoting(): boolean {
+    const _rev = this.store.revision;
+    if (_rev < 0 || !this.sideChatId) return false;
+    return this.store.isPromoting(this.sideChatId);
+  }
+
+  @Computed get isPromoteBusy(): boolean {
+    const _rev = this.store.revision;
+    if (_rev < 0 || !this.sideChatId) return false;
+    return this.store.isBusyForPromote(this.sideChatId);
+  }
+
+  @Computed get hasMessages(): boolean {
+    const _rev = this.store.revision;
+    if (_rev < 0 || !this.sideChatId) return false;
+    return this.store.hasMessages(this.sideChatId);
+  }
+
+  @Computed get showSavePill(): boolean {
+    if (!this.item || !!this.endedReason || !this.hasMessages) return false;
+    return !(this.store.isSending(this.sideChatId) && this.item.messageCount === 0);
+  }
+
+  @Computed get canSaveNow(): boolean {
+    return this.showSavePill && !this.isPromoteBusy && !this.isPromoting;
+  }
+
   @Computed get endedReason(): string {
     const _rev = this.store.revision;
     if (_rev < 0 || !this.sideChatId) return '';
@@ -230,7 +257,7 @@ export struct XopcSideChatSheet {
   }
 
   private async handleSend(): Promise<void> {
-    if (!this.sideChatId || !this.hasPayload) return;
+    if (!this.sideChatId || !this.hasPayload || this.isPromoting) return;
     this.followBottom = true;
     const sent = await this.store.sendMessage(this.sideChatId);
     if (sent) {
@@ -239,7 +266,7 @@ export struct XopcSideChatSheet {
   }
 
   private async handleAttach(kind: 'photos' | 'document'): Promise<void> {
-    if (!this.sideChatId || this.draftAttachments.length >= MAX_ATTACHMENTS) return;
+    if (!this.sideChatId || this.isPromoting || this.draftAttachments.length >= MAX_ATTACHMENTS) return;
     this.dismissKeyboard();
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!context) return;
@@ -275,6 +302,63 @@ export struct XopcSideChatSheet {
       xopcToast(this.getUIContext(), (error as Error)?.message || (this.isZh ? '创建失败' : 'Failed to create'));
     } finally {
       this.recreating = false;
+    }
+  }
+
+  private async handleRequestPromote(): Promise<void> {
+    if (!this.sideChatId || this.isPromoting) return;
+    if (this.isPromoteBusy) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_save_busy'));
+      return;
+    }
+    if (!this.hasMessages) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_save_empty'));
+      return;
+    }
+    if (this.store.hasDraft(this.sideChatId)) {
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.side_chat_save_draft_title'),
+        message: $r('app.string.side_chat_save_draft_desc'),
+        confirmLabel: $r('app.string.side_chat_save_draft_action'),
+      });
+      if (!confirmed) return;
+    }
+    const conversationId = await this.store.promote(this.sideChatId);
+    if (conversationId) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_saved_title'));
+    } else if (!this.store.endedReason(this.sideChatId)) {
+      xopcToast(this.getUIContext(), $r('app.string.side_chat_save_failed'));
+    }
+  }
+
+  @Builder
+  private saveAsChatPillOverlay() {
+    if (this.showSavePill) {
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: 6 }) {
+          if (this.isPromoting) {
+            LoadingProgress().width(14).height(14).color(this.colors.secondary)
+          } else {
+            SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
+              .fontSize(13)
+              .fontColor([this.canSaveNow ? this.colors.foreground : this.colors.secondary])
+          }
+          Text(this.isPromoting ? $r('app.string.side_chat_saving_chat') : $r('app.string.side_chat_save_short'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.canSaveNow ? this.colors.foreground : this.colors.secondary)
+        }.alignItems(VerticalAlign.Center)
+      }
+      .id('side-chat-save-pill')
+      .height(32)
+      .padding({ left: 11, right: 11 })
+      .margin({ top: 8, right: 12 })
+      .backgroundColor(this.colors.panel)
+      .opacity(this.canSaveNow ? 1 : 0.65)
+      .enabled(!this.isPromoting)
+      .clickEffect(xopcClickEffect())
+      .accessibilityText($r('app.string.side_chat_save_short'))
+      .onClick((): void => { void this.handleRequestPromote(); })
     }
   }
 
@@ -359,7 +443,7 @@ export struct XopcSideChatSheet {
     }.id('side-chat-attach').width(COMPOSER_ADD_ACTION_SIZE_VP).height(COMPOSER_ADD_ACTION_SIZE_VP).padding(0)
       .backgroundColor(Color.Transparent)
       .accessibilityText($r('app.string.add_attachment'))
-      .enabled(this.draftAttachments.length < MAX_ATTACHMENTS && !this.store.isSending(this.sideChatId))
+      .enabled(this.draftAttachments.length < MAX_ATTACHMENTS && !this.store.isSending(this.sideChatId) && !this.isPromoting)
       .bindMenu([
         { value: this.isZh ? '照片' : 'Photos', action: (): void => { void this.handleAttach('photos'); } },
         { value: this.isZh ? '本地文件' : 'Local files', action: (): void => { void this.handleAttach('document'); } },
@@ -371,7 +455,7 @@ export struct XopcSideChatSheet {
     Row({ space: 4 }) {
       XopcChatComposerSendButton({
         buttonId: 'side-chat-send',
-        buttonEnabled: this.hasPayload,
+        buttonEnabled: this.hasPayload && !this.isPromoting,
         dimmedWhenDisabled: true,
         onSend: (): void => { void this.handleSend(); },
       })
@@ -431,10 +515,8 @@ export struct XopcSideChatSheet {
       models: this.models,
       onClose: (): void => { this.settingsOpen = false; },
       onOpenSideChat: (id: string): void => { this.store.openSheet(id); },
-      onPromoted: (conversationId: string): void => {
+      onPromoted: (_conversationId: string): void => {
         this.settingsOpen = false;
-        this.onCollapse();
-        this.onOpenPromotedChat(conversationId);
       },
     })
   }
@@ -603,9 +685,10 @@ export struct XopcSideChatSheet {
               Text($r('app.string.side_chat_partial_reading'))
                 .fontSize(12).fontColor(this.colors.tertiary).width('100%').textAlign(TextAlign.Center)
             }
-          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 16 })
+          }.width('100%').padding({ left: 16, right: 16, top: this.showSavePill ? 48 : 12, bottom: 16 })
         }
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
+        .overlay(this.saveAsChatPillOverlay(), { align: Alignment.TopEnd })
         .onWillScroll((_xOffset: number, yOffset: number, _state: ScrollState, source: ScrollSource): void => {
           if (source === ScrollSource.DRAG && yOffset < 0) {
             this.followBottom = false;
