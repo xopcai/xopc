@@ -48,13 +48,35 @@ export function useChatTimelineScrollSync({
   onInitialTurnLocated?: (found: boolean) => void;
   chatLabels: ChatMessages;
 }) {
-  const activeIndexRef = useRef(0);
+  const activeStateRef = useRef<{ conversationId: string | null; index: number | null }>({
+    conversationId,
+    index: null,
+  });
+  const currentConversationIdRef = useRef(conversationId);
+  currentConversationIdRef.current = conversationId;
+  const latestMessageIndexRef = useRef(Math.max(0, messages.length - 1));
+  latestMessageIndexRef.current = Math.max(0, messages.length - 1);
   const activeIndexListenersRef = useRef(new Set<() => void>());
-  const setActiveMessageIndex = useCallback((next: number) => {
-    if (activeIndexRef.current === next) return;
-    activeIndexRef.current = next;
-    for (const listener of activeIndexListenersRef.current) listener();
+  const getActiveMessageIndex = useCallback(() => {
+    const state = activeStateRef.current;
+    if (state.conversationId === currentConversationIdRef.current && state.index !== null) {
+      return state.index;
+    }
+    return latestMessageIndexRef.current;
   }, []);
+  const setActiveMessageIndex = useCallback((next: number) => {
+    const prev = getActiveMessageIndex();
+    const convId = currentConversationIdRef.current;
+    if (
+      activeStateRef.current.conversationId === convId &&
+      activeStateRef.current.index === next
+    ) {
+      return;
+    }
+    activeStateRef.current = { conversationId: convId, index: next };
+    if (prev === next) return;
+    for (const listener of activeIndexListenersRef.current) listener();
+  }, [getActiveMessageIndex]);
   const timelineRafRef = useRef<number | null>(null);
   const pendingTimelineDisplayIndexRef = useRef<number | null>(null);
   const jumpCancelRef = useRef<(() => void) | null>(null);
@@ -84,7 +106,7 @@ export function useChatTimelineScrollSync({
       cancelActiveJump();
       const targetSelector = `[data-chat-message-index="${localMessageIndex}"], [data-chat-timeline-index="${localMessageIndex}"]`;
       const target = root.querySelector<HTMLElement>(targetSelector);
-      const travelDirection: -1 | 1 = localMessageIndex < activeIndexRef.current ? -1 : 1;
+      const travelDirection: -1 | 1 = localMessageIndex < getActiveMessageIndex() ? -1 : 1;
       const topInset = chatScrollTopInset(root, 16);
 
       if (!target) {
@@ -146,13 +168,14 @@ export function useChatTimelineScrollSync({
       });
       return true;
     },
-    [cancelActiveJump, messages.length, scrollRef, setActiveMessageIndex],
+    [cancelActiveJump, getActiveMessageIndex, messages.length, scrollRef, setActiveMessageIndex],
   );
 
   const updateActiveMessageIndex = useCallback(() => {
     if (jumpingActiveRef.current) return;
     const root = scrollRef.current;
     if (!root) return;
+    if (!root.querySelector('[data-chat-message-index]')) return;
     const next = chatTimelineAnchorIndex(root);
     setActiveMessageIndex(next);
   }, [scrollRef, setActiveMessageIndex]);
@@ -166,7 +189,7 @@ export function useChatTimelineScrollSync({
   }, [updateActiveMessageIndex]);
 
   const activeMessageIndexSource = useMemo<ActiveMessageIndexSource>(() => ({
-    getSnapshot: () => activeIndexRef.current,
+    getSnapshot: getActiveMessageIndex,
     subscribe: (listener) => {
       activeIndexListenersRef.current.add(listener);
       scheduleTimelineActiveUpdate();
@@ -174,7 +197,7 @@ export function useChatTimelineScrollSync({
         activeIndexListenersRef.current.delete(listener);
       };
     },
-  }), [scheduleTimelineActiveUpdate]);
+  }), [getActiveMessageIndex, scheduleTimelineActiveUpdate]);
 
   const handleChatScroll = useCallback(() => {
     onChatViewportScroll();
@@ -233,6 +256,7 @@ export function useChatTimelineScrollSync({
 
   useEffect(() => {
     pendingTimelineDisplayIndexRef.current = null;
+    activeStateRef.current = { conversationId, index: null };
     cancelActiveJump();
   }, [cancelActiveJump, conversationId]);
 

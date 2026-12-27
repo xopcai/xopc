@@ -1,10 +1,11 @@
 import { Wrench } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Virtuoso } from 'react-virtuoso';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
 import type { ActiveMessageIndexSource } from '@/features/chat/use-chat-timeline-scroll-sync';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
+import { chatScrollBehavior } from '@/features/chat/scroll/chat-scroll-geometry';
 
 import {
   activeTimelineIndex,
@@ -16,6 +17,63 @@ import {
 import { cn } from '@/lib/cn';
 
 const noopSubscribe = () => () => {};
+const TICK_SCROLL_MARGIN_PX = 42;
+const RAIL_BOTTOM_SNAP_TURNS = 4;
+
+function scrollElementTo(container: HTMLElement, top: number, instant: boolean) {
+  if (instant || chatScrollBehavior() === 'auto' || typeof container.scrollTo !== 'function') {
+    container.scrollTop = top;
+    return;
+  }
+  container.scrollTo({ top, behavior: 'smooth' });
+}
+
+function scrollRailTickIntoView(
+  container: HTMLElement,
+  index: number,
+  total: number,
+  instant: boolean,
+) {
+  const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+  if (maxScrollTop <= 0) return;
+
+  if (index >= total - 1) {
+    if (Math.abs(maxScrollTop - container.scrollTop) > 0.5) {
+      scrollElementTo(container, maxScrollTop, instant);
+    }
+    return;
+  }
+
+  const tick = container.querySelector<HTMLElement>(`[data-timeline-turn-index="${index}"]`);
+  if (!tick) return;
+
+  const containerRect = container.getBoundingClientRect();
+  const tickRect = tick.getBoundingClientRect();
+  let tickTop: number;
+  let tickBottom: number;
+  if (containerRect.height > 0 && tickRect.height > 0) {
+    tickTop = container.scrollTop + (tickRect.top - containerRect.top);
+    tickBottom = tickTop + tickRect.height;
+  } else {
+    tickTop = tick.offsetTop;
+    tickBottom = tick.offsetTop + (tick.offsetHeight || 14);
+  }
+
+  const margin = Math.min(TICK_SCROLL_MARGIN_PX, container.clientHeight * 0.2);
+  const viewTop = container.scrollTop;
+  const viewBottom = viewTop + container.clientHeight;
+
+  let nextScrollTop: number | null = null;
+  if (tickTop < viewTop + margin) {
+    nextScrollTop = Math.max(0, tickTop - margin);
+  } else if (tickBottom > viewBottom - margin) {
+    nextScrollTop = Math.min(maxScrollTop, tickBottom + margin - container.clientHeight);
+  }
+
+  if (nextScrollTop !== null && Math.abs(nextScrollTop - container.scrollTop) > 0.5) {
+    scrollElementTo(container, nextScrollTop, instant);
+  }
+}
 
 function tickClass(opts: {
   active: boolean;
@@ -138,6 +196,14 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
   const [previewOffsetY, setPreviewOffsetY] = useState<number | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
   const railInnerRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const virtuosoRef = useRef<VirtuosoHandle | null>(null);
+  const pointerInsideRailRef = useRef(false);
+  const scrubbingRef = useRef(false);
+  const lastTimelineSyncRef = useRef<{ timelineKey: string | null; windowed: boolean }>({
+    timelineKey: null,
+    windowed: false,
+  });
   const isSource = typeof activeMessageIndex !== 'number';
   // Moving from a question to its reply leaves the same tick selected.
   const readTurn = () => activeTimelineIndex(turns,
@@ -146,6 +212,12 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
     isSource && turns.length >= 4 ? activeMessageIndex.subscribe : noopSubscribe,
     readTurn, readTurn,
   );
+  const visible = turns.length >= 4;
+  const windowed = turns.length > 80;
+  const timelineKey = visible ? turns[0].id : null;
+  const previewIndex = previewTurnId ? turns.findIndex(turn => turn.id === previewTurnId) : -1;
+  const scrubbing = previewIndex >= 0;
+  scrubbingRef.current = scrubbing;
 
   const clearPreview = () => {
     setPreviewTurnId(null);
@@ -183,22 +255,79 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
     };
   }, [previewTurnId]);
 
-  if (turns.length < 4) return null;
+  useLayoutEffect(() => {
+    if (!visible) {
+      lastTimelineSyncRef.current = { timelineKey: null, windowed: false };
+      return;
+    }
+
+    const isNewTimeline =
+      lastTimelineSyncRef.current.timelineKey !== timelineKey ||
+      lastTimelineSyncRef.current.windowed !== windowed;
+    lastTimelineSyncRef.current = { timelineKey, windowed };
+
+    if (!isNewTimeline && (scrubbingRef.current || pointerInsideRailRef.current)) {
+      return;
+    }
+
+    if (!windowed) {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      if (isNewTimeline) {
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      }
+      scrollRailTickIntoView(container, activeIndex, turns.length, isNewTimeline);
+      return;
+    }
+
+    if (isNewTimeline) return;
+
+    const handle = virtuosoRef.current;
+    if (!handle) return;
+    const behavior: 'auto' | 'smooth' = chatScrollBehavior() === 'smooth' ? 'smooth' : 'auto';
+    if (activeIndex >= turns.length - 1) {
+      handle.scrollToIndex({ index: turns.length - 1, align: 'end', behavior });
+    } else {
+      handle.scrollIntoView({
+        index: activeIndex,
+        behavior,
+        calculateViewLocation: ({
+          itemTop,
+          itemBottom,
+          viewportTop,
+          viewportBottom,
+          locationParams,
+        }) => {
+          const margin = Math.min(TICK_SCROLL_MARGIN_PX, (viewportBottom - viewportTop) * 0.2);
+          if (itemTop < viewportTop + margin) {
+            return { ...locationParams, align: 'start', offset: -margin };
+          }
+          if (itemBottom > viewportBottom - margin) {
+            return { ...locationParams, align: 'end', offset: margin };
+          }
+          return null;
+        },
+      });
+    }
+  }, [activeIndex, timelineKey, turns.length, visible, windowed]);
+
+  if (!visible) return null;
 
   const activeTurnId = turns[activeIndex].id;
-  const previewIndex = previewTurnId ? turns.findIndex(turn => turn.id === previewTurnId) : -1;
   const previewTurn = turns[previewIndex];
-  const scrubbing = previewIndex >= 0;
   const selectedTurnIndex = scrubbing ? previewIndex : activeIndex;
   const selectedTurnId = turns[selectedTurnIndex].id;
-  const windowed = turns.length > 80;
   const Tick = windowed ? 'div' : 'li';
+  const initialVirtuosoLocation = activeIndex >= turns.length - RAIL_BOTTOM_SNAP_TURNS
+    ? { index: turns.length - 1, align: 'end' as const }
+    : { index: activeIndex, align: 'center' as const };
   const renderTick = (index: number, turn: TimelineTurn) => {
     const active = turn.id === selectedTurnId;
     const distance = Math.abs(index - selectedTurnIndex);
     return (
       <Tick
         key={turn.id}
+        data-timeline-turn-index={index}
         className="group relative flex h-3.5 w-full shrink-0 items-center justify-start"
         onMouseEnter={(event) => handlePreviewTurn(turn.id, event.currentTarget)}
         onFocus={(event) => handlePreviewTurn(turn.id, event.currentTarget)}
@@ -230,7 +359,13 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
       ref={railRef}
       className="pointer-events-auto flex max-h-full w-12 shrink-0 items-center overflow-visible py-4"
       aria-label={labels.title}
-      onMouseLeave={clearPreview}
+      onMouseEnter={() => {
+        pointerInsideRailRef.current = true;
+      }}
+      onMouseLeave={() => {
+        pointerInsideRailRef.current = false;
+        clearPreview();
+      }}
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
@@ -244,14 +379,20 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
       >
         {windowed ? (
           <Virtuoso
+            key={timelineKey}
+            ref={virtuosoRef}
             className="chat-timeline-scroll h-[min(32rem,calc(100dvh-10rem))]"
             data={turns}
+            initialTopMostItemIndex={initialVirtuosoLocation}
             increaseViewportBy={140}
             computeItemKey={(_, turn) => turn.id}
             itemContent={renderTick}
           />
         ) : (
-          <div className="chat-timeline-scroll flex min-h-0 w-full flex-col">
+          <div
+            ref={scrollContainerRef}
+            className="chat-timeline-scroll flex min-h-0 w-full flex-col"
+          >
             <ol
               className="my-auto flex w-full shrink-0 flex-col items-start py-1"
               onMouseEnter={() => setPreviewTurnId((current) => current ?? activeTurnId ?? null)}

@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom';
 
 import { APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
-import { CloudCompanionPill } from '@/components/shell/cloud-companion-pill';
 import { MainRailExpandWhenCollapsed } from '@/components/shell/main-rail-expand-when-collapsed';
 import { MobileNavMenuButton } from '@/components/shell/mobile-nav-menu-button';
 import { ShellQuickActions } from '@/components/shell/shell-quick-actions';
@@ -166,7 +165,6 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
         </div>
       </div>
       <div className={cn('flex min-w-0 shrink-0 items-center justify-end gap-2', personal && 'self-start pt-2', slotNoDragClass)}>
-        <CloudCompanionPill />
         {end}
       </div>
     </header>

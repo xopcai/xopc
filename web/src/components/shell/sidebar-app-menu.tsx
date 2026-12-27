@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Globe,
   Info,
+  Laptop,
   LogOut,
   Palette,
   MessageSquareWarning,
@@ -17,11 +18,13 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
+import { useCloudCompanionDevices } from '@/features/gateway/use-cloud-companion-devices';
 import type { DevicePairingDevicesSummary } from '@/features/endpoint-tools/device-access-api';
 import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
 import type { StoredLanguage } from '@/lib/storage';
 import { cn } from '@/lib/cn';
 import { helpDocsHomeUrl } from '@/navigation';
+import { capabilityPath } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { type FontScalePreference, useFontScaleStore } from '@/stores/font-scale-store';
@@ -94,6 +97,7 @@ export function SidebarAppMenu({
   const cloudMode = useGatewayStore((s) => s.cloudMode);
   const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
   const clearBrowserSession = useGatewayStore((s) => s.clearBrowserSession);
+  const { cloudEnabled: cloudBridgeEnabled, devices: companionDevices } = useCloudCompanionDevices();
   const themePref = useThemeStore((s) => s.preference);
   const setThemePref = useThemeStore((s) => s.setPreference);
   const fontPref = useFontScaleStore((s) => s.preference);
@@ -280,6 +284,37 @@ export function SidebarAppMenu({
           </span>
         </button>
       )}
+
+      {cloudBridgeEnabled ? (
+        <Link
+          to={capabilityPath('devices')}
+          className={rowClass}
+          onMouseEnter={() => setOpenFlyout(null)}
+          onFocus={() => setOpenFlyout(null)}
+          onClick={() => onNavigate?.()}
+        >
+          <Laptop className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 flex-1 text-left">
+            {language === 'zh' ? '本机桥接' : 'Local bridge'}
+          </span>
+          <span
+            className={cn(
+              'max-w-24 shrink-0 truncate text-xs font-medium',
+              companionDevices.length === 0
+                ? 'text-fg-subtle'
+                : companionDevices.every((d) => d.paused)
+                  ? 'text-warning-fg'
+                  : 'text-success-fg',
+            )}
+          >
+            {companionDevices.length === 0
+              ? (language === 'zh' ? '未连接' : 'Offline')
+              : companionDevices.every((d) => d.paused)
+                ? (language === 'zh' ? '已暂停' : 'Paused')
+                : (language === 'zh' ? `${companionDevices.length} 在线` : `${companionDevices.length} online`)}
+          </span>
+        </Link>
+      ) : null}
 
       <div className="my-2 h-px bg-edge-subtle" role="separator" />
 
