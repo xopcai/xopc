@@ -65,9 +65,20 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (captureCloudOAuthCallback(intent)) return
     if (captureShortcut(intent)) return
     capturePush(intent)
     captureExternalIntent(intent)
+  }
+
+  private fun captureCloudOAuthCallback(intent: Intent?): Boolean {
+    if (intent?.action != Intent.ACTION_VIEW) return false
+    val uri = intent.data ?: return false
+    if (uri.scheme == "xopc" && uri.host == "auth") {
+      ai.xopc.mobile.gateway.CloudSocialAuthInbox.deliver(uri.toString())
+      return true
+    }
+    return false
   }
 
   private fun captureShortcut(intent: Intent?): Boolean {
@@ -132,9 +143,10 @@ class MainActivity : ComponentActivity() {
 
     ai.xopc.mobile.gateway.createPushChannel(this)
     publishLauncherShortcuts()
-    val handledShortcut = captureShortcut(intent)
+    val handledOAuth = captureCloudOAuthCallback(intent)
+    val handledShortcut = !handledOAuth && captureShortcut(intent)
     capturePush(intent)
-    captureExternalIntent(if (savedInstanceState == null && !handledShortcut) intent else null)
+    captureExternalIntent(if (savedInstanceState == null && !handledOAuth && !handledShortcut) intent else null)
     enableEdgeToEdge()
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }

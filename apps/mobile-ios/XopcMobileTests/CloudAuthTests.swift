@@ -181,6 +181,44 @@ struct CloudAuthTests {
         #expect(creditsFlag)
         await MainActor.run { CloudRuntimeStatus.shared.reset() }
     }
+
+    @Test func cloudAuthClientDiscoversSocialProvidersAndParsesCallbackTokens() async throws {
+        let client = try CloudAuthClient(baseURL: #require(URL(string: "https://cloud.test.invalid")), session: makeMockSession())
+        CloudMockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/cloud/auth/providers" {
+                let json = #"{"ok":true,"emailOtp":true,"passkey":false,"providers":["apple","google","github"]}"#
+                return (httpResponse(request.url!, status: 200), Data(json.utf8))
+            }
+            if path == "/api/auth/sign-in/social" {
+                let body = try #require(requestBodyData(request))
+                let parsed = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                #expect(parsed["provider"] as? String == "github")
+                let json = #"{"url":"https://github.com/login/oauth/authorize?client_id=test"}"#
+                return (httpResponse(request.url!, status: 200), Data(json.utf8))
+            }
+            if path == "/api/cloud/mobile/auth/oauth-exchange" {
+                return (httpResponse(request.url!, status: 200), Data(Self.sampleTokenJSON.utf8))
+            }
+            return (httpResponse(request.url!, status: 404), Data())
+        }
+        defer { CloudMockURLProtocol.handler = nil }
+
+        let discovery = try #require(await client.fetchAuthProviders())
+        #expect(discovery.socialProviders == [.apple, .google, .github])
+
+        let oauthURL = try await client.startSocialSignInURL(provider: .github)
+        #expect(oauthURL.host == "github.com")
+
+        let callbackWithCode = try #require(URL(string: "xopc://auth/callback?code=oauth_code_1"))
+        let exchanged = try await client.completeSocialSignIn(provider: .github, callbackURL: callbackWithCode, deviceName: "Test iPhone")
+        #expect(exchanged.accessToken == "cm_access_123")
+
+        let directCallback = try #require(URL(string: "xopc://auth/callback?accessToken=tok_a&refreshToken=tok_r"))
+        let direct = try await client.completeSocialSignIn(provider: .google, callbackURL: directCallback, deviceName: "Test iPhone")
+        #expect(direct.accessToken == "tok_a")
+        #expect(direct.refreshToken == "tok_r")
+    }
 }
 
 private extension CloudAuthTests {

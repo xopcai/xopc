@@ -3,7 +3,7 @@ import { xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { connectionModel, XopcConnectionViewModel } from '../viewmodel/connectionViewModel';
-import { CLOUD_CONSOLE_BILLING_URL } from '../service/cloudAuth';
+import { CLOUD_CONSOLE_BILLING_URL, cloudSocialAuthInbox } from '../service/cloudAuth';
 import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { common } from '@kit.AbilityKit';
 import { XopcGatewayProfilesView } from '../view/GatewayProfilesView';
@@ -33,9 +33,13 @@ struct XopcIndex {
   @Local settingsSection: string = '';
   @Local manualEntry: boolean = false;
   @Local cloudEntry: boolean = false;
+  @Local selfHostedEntry: boolean = false;
   @Local cloudEmail: string = '';
   @Local cloudOtp: string = '';
   @Local cloudOtpSent: boolean = false;
+  @Local cloudProviders: string[] = ['google', 'github'];
+  @Local pendingSocialProvider: string = '';
+  private unsubscribeCloudOAuth?: () => void;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local cloudInviteCode: string = '';
   @Local cloudInviteError: string = '';
@@ -57,10 +61,23 @@ struct XopcIndex {
   aboutToAppear(): void {
     this.restoreConnection();
     this.syncCloudWakeTimer();
+    this.unsubscribeCloudOAuth = cloudSocialAuthInbox.subscribe((uri: string): void => {
+      if (!uri || !this.pendingSocialProvider) return;
+      const provider = this.pendingSocialProvider;
+      this.pendingSocialProvider = '';
+      cloudSocialAuthInbox.consume();
+      void this.connection.completeCloudSocialSignIn(provider, uri).then((): void => {
+        this.cloudEntry = false;
+        this.cloudOtpSent = false;
+        this.cloudOtp = '';
+      }).catch((): void => {});
+    });
   }
 
   aboutToDisappear(): void {
     this.stopCloudWakeTimer();
+    this.unsubscribeCloudOAuth?.();
+    this.unsubscribeCloudOAuth = undefined;
   }
 
   @Computed get cloudBannerTopOffset(): number {
@@ -116,11 +133,57 @@ struct XopcIndex {
   @Monitor('music.openRevision')
   onOpenMusic(): void { if (!this.connection.busy) this.music.consumeOpenRequest(); }
 
-  @Monitor('connection.gatewayPage')
+  @Monitor('connection.gatewayPage', 'connection.gatewayAddMode')
   onGatewayPageChanged(): void {
     if (this.connection.gatewayPage === 'add') {
-      this.invitation = ''; this.manualEntry = false; this.cloudEntry = false; this.cloudOtpSent = false; this.cloudOtp = ''; this.showHelp = false;
+      this.invitation = '';
+      this.cloudOtpSent = false;
+      this.cloudOtp = '';
+      this.showHelp = false;
+      const mode = this.connection.gatewayAddMode;
+      this.cloudEntry = mode === 'cloud';
+      this.manualEntry = mode === 'paste-link';
+      this.selfHostedEntry = mode === 'self-hosted' || mode === 'scan';
+      if (mode === 'cloud') {
+        void this.loadCloudProviders();
+      } else if (mode === 'scan') {
+        void this.scan();
+      }
     }
+  }
+
+  @Monitor('connection.accountSettingsTrigger')
+  onAccountSettingsTriggered(): void {
+    if (this.connection.accountSettingsTrigger > 0 && !this.connection.connected) {
+      this.settingsSection = 'account';
+      this.showSettings = true;
+    }
+  }
+
+  private async loadCloudProviders(): Promise<void> {
+    try {
+      this.cloudProviders = await this.connection.fetchCloudAuthProviders();
+    } catch (_) {
+      this.cloudProviders = ['google', 'github'];
+    }
+  }
+
+  private async launchSocialOAuth(provider: string): Promise<void> {
+    if (this.connection.busy) return;
+    try {
+      const authUrl = await this.connection.startCloudSocialSignIn(provider);
+      this.pendingSocialProvider = provider;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (context) {
+        await context.openLink(authUrl, { appLinkingOnly: false });
+      }
+    } catch (_) {
+      this.pendingSocialProvider = '';
+    }
+  }
+
+  private hasCloudProfile(): boolean {
+    return this.connection.profiles.some((p): boolean => p.kind === 'cloud');
   }
   onBackPress(): boolean {
     if (this.browserLive.displayMode === 'takeover') { void this.browserLive.pauseTakeover('watch'); return true; }
@@ -129,7 +192,7 @@ struct XopcIndex {
     if (this.music.expanded) { this.music.expanded = false; return true; }
     if (this.connection.gatewayPage !== 'hidden') { this.backFromGatewayFlow(); return true; }
     if (!this.connection.connected && this.showSettings) { this.backFromSettings(); return true; }
-    if (!this.connection.connected && !this.connection.busy && (this.manualEntry || this.cloudEntry || this.showHelp)) {
+    if (!this.connection.connected && !this.connection.busy && (this.manualEntry || this.cloudEntry || this.selfHostedEntry || this.showHelp)) {
       this.closeSecondary(); return true;
     }
     if (this.connection.connected && layoutState.handleBackPress) {
@@ -146,18 +209,41 @@ struct XopcIndex {
   private backFromGatewayFlow(): void {
     if (this.connection.busy || this.scanning) return;
     if (this.connection.gatewayPage === 'add') {
-      if (this.manualEntry || this.cloudEntry || this.showHelp) this.closeSecondary(); else void this.connection.cancel();
+      if (this.manualEntry || this.showHelp) {
+        if (this.connection.gatewayAddMode === 'paste-link') {
+          void this.connection.cancel();
+        } else {
+          this.invitationEditor.stopEditing();
+          this.manualEntry = false;
+          this.showHelp = false;
+          this.connection.errorMessage = '';
+        }
+      } else {
+        void this.connection.cancel();
+      }
     } else {
       this.connection.closeGateways();
     }
   }
 
   private closeSecondary(): void {
-    this.invitationEditor.stopEditing(); this.manualEntry = false; this.cloudEntry = false; this.cloudOtpSent = false; this.cloudOtp = ''; this.showHelp = false; this.connection.errorMessage = '';
+    this.invitationEditor.stopEditing();
+    if (this.manualEntry || this.showHelp) {
+      this.manualEntry = false;
+      this.showHelp = false;
+      this.connection.errorMessage = '';
+      return;
+    }
+    this.cloudEntry = false;
+    this.selfHostedEntry = false;
+    this.cloudOtpSent = false;
+    this.cloudOtp = '';
+    this.connection.errorMessage = '';
   }
 
   private errorText(): Resource {
     const error = this.connection.errorMessage;
+    if (error.includes('SOCIAL_UNAVAILABLE')) return $r('app.string.cloud_auth_social_unavailable');
     if (error.includes('EXPIRED')) return $r('app.string.pair_error_expired');
     if (error.includes('REJECTED')) return $r('app.string.pair_error_rejected');
     if (error.includes('IDENTITY') || error.includes('SIGNATURE')) return $r('app.string.pair_error_identity');
@@ -191,7 +277,7 @@ struct XopcIndex {
   @Builder
   connectionHeader() {
     Row({ space: 10 }) {
-      if (this.manualEntry || this.cloudEntry || this.showHelp || this.connection.gatewayPage === 'add') {
+      if (this.manualEntry || this.cloudEntry || this.selfHostedEntry || this.showHelp || this.connection.gatewayPage === 'add') {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
         }.id('pairing-back').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
@@ -200,29 +286,107 @@ struct XopcIndex {
             if (this.connection.gatewayPage === 'add') this.backFromGatewayFlow(); else this.closeSecondary();
           })
       } else {
-        Image($r('app.media.brand_logo')).width(32).height(32).objectFit(ImageFit.Contain).accessibilityText('xopc')
-        Text('xopc').fontSize(22).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+        Image($r('app.media.brand_logo')).width(30).height(30).objectFit(ImageFit.Contain).accessibilityText('xopc')
+        Text('xopc').fontSize(21).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
       }
       Blank().layoutWeight(1)
-      if (this.connection.gatewayPage !== 'add') {
+      if (this.connection.gatewayPage !== 'add' && !this.cloudEntry && !this.selfHostedEntry && !this.manualEntry && !this.showHelp) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.slider_horizontal_2')).fontSize(22).fontColor([this.colors.secondary])
         }.id('open-settings').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.settings')).enabled(!this.connection.busy && !this.scanning)
           .onClick((): void => { this.invitationEditor.stopEditing(); this.showSettings = true; })
       }
-    }.width('100%').height(56).padding({ left: 24, right: 16 })
+    }.width('100%').height(56).padding({ left: 20, right: 16 })
+  }
+
+  @Builder
+  welcomeSplitContent() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Text($r('app.string.onboarding_welcome_title'))
+          .id('connect-title').fontSize(30).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
+        Text($r('app.string.onboarding_welcome_subtitle'))
+          .fontSize(15).lineHeight(23).fontColor(this.colors.secondary).width('100%')
+      }.width('100%').padding({ top: 20, bottom: 16 }).alignItems(HorizontalAlign.Start)
+
+      // Primary Cloud Card
+      Column({ space: 16 }) {
+        Row({ space: 13 }) {
+          Column() {
+            SymbolGlyph($r('sys.symbol.cloud')).fontSize(20).fontColor([this.colors.accent])
+          }.width(40).height(40).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(12))
+          Column({ space: 4 }) {
+            Row({ space: 6 }) {
+              Text('XOPC Cloud').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              Text($r('app.string.onboarding_recommended_badge')).fontSize(11).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.accent).padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor(this.colors.accentSoft).borderRadius(999)
+            }
+            Text($r('app.string.onboarding_cloud_card_desc'))
+              .fontSize(13).lineHeight(20).fontColor(this.colors.secondary).width('100%')
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').alignItems(VerticalAlign.Top)
+
+        Button($r('app.string.onboarding_cloud_cta'))
+          .id('pairing-cloud').height(48).width('100%').fontSize(16).fontWeight(FontWeight.Medium)
+          .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+          .enabled(!this.scanning)
+          .onClick((): void => {
+            this.cloudEntry = true;
+            this.selfHostedEntry = false;
+            this.connection.errorMessage = '';
+            void this.loadCloudProviders();
+          })
+      }.width('100%').padding(18).borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
+
+      // Secondary Self-Hosted Card
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 13 }) {
+          Column() {
+            SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(20).fontColor([this.colors.foreground])
+          }.width(40).height(40).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
+          Column({ space: 3 }) {
+            Text($r('app.string.onboarding_self_hosted_title'))
+              .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            Text($r('app.string.onboarding_self_hosted_subtitle'))
+              .fontSize(12).lineHeight(18).fontColor(this.colors.secondary).maxLines(2)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+        }.width('100%').padding(18)
+      }.id('welcome-self-hosted-card').width('100%').padding(0)
+        .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(20)).clipShape(this.colors.cornerClip(20))
+        .clickEffect(xopcClickEffect()).enabled(!this.scanning)
+        .onClick((): void => {
+          this.selfHostedEntry = true;
+          this.cloudEntry = false;
+          this.connection.errorMessage = '';
+        })
+
+      Blank().layoutWeight(1)
+      Text($r('app.string.onboarding_legal_footer'))
+        .fontSize(12).fontColor(this.colors.tertiary).textAlign(TextAlign.Center)
+        .width('100%').padding({ top: 24, bottom: 20 })
+    }.width('100%').constraintSize({ minHeight: this.contentHeight })
   }
 
   @Builder
   connectionIntro() {
     Column({ space: 16 }) {
       Text(this.connection.busy ? (this.connection.confirmationCode ? $r('app.string.pair_waiting') : $r('app.string.pair_connecting'))
-        : this.showHelp ? $r('app.string.pair_help_title') : this.cloudEntry ? $r('app.string.cloud_signin_title') : this.manualEntry ? $r('app.string.pair_manual_title') : $r('app.string.pair_title'))
-        .id('connect-title').fontSize(32).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
+        : this.showHelp ? $r('app.string.pair_help_title')
+          : this.cloudEntry ? (this.cloudOtpSent ? $r('app.string.cloud_otp_title') : $r('app.string.cloud_signin_title'))
+            : this.manualEntry ? $r('app.string.pair_manual_title')
+              : $r('app.string.pair_title'))
+        .id('connect-title').fontSize(30).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
       Text(this.connection.busy ? (this.connection.confirmationCode ? $r('app.string.pair_approve_hint') : $r('app.string.pair_connecting_hint'))
-        : this.showHelp ? $r('app.string.pair_help_steps') : this.cloudEntry ? $r('app.string.cloud_signin_hint') : this.manualEntry ? $r('app.string.pair_manual_hint') : $r('app.string.pair_hint'))
-        .fontSize(16).lineHeight(26).fontColor(this.colors.secondary).width('100%')
+        : this.showHelp ? $r('app.string.pair_help_steps')
+          : this.cloudEntry ? $r('app.string.cloud_signin_hint')
+            : this.manualEntry ? $r('app.string.pair_manual_hint')
+              : $r('app.string.pair_hint'))
+        .fontSize(15).lineHeight(24).fontColor(this.colors.secondary).width('100%')
       if (this.connection.confirmationCode) {
         Column({ space: 12 }) {
           Text(this.connection.confirmationCode).id('pairing-confirmation-code').fontSize(40).fontWeight(FontWeight.Medium)
@@ -230,26 +394,71 @@ struct XopcIndex {
           Text($r('app.string.pair_compare')).fontSize(13).lineHeight(20).fontColor(this.colors.secondary).textAlign(TextAlign.Center)
         }.width('100%').padding(24).margin({ top: 16 }).borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
       }
+      if (!this.cloudEntry && !this.manualEntry && !this.showHelp && !this.connection.busy && this.hasCloudProfile()) {
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.info_circle')).fontSize(16).fontColor([this.colors.accent])
+          Text($r('app.string.pair_cloud_companion_callout'))
+            .fontSize(13).lineHeight(19).fontColor(this.colors.accent).layoutWeight(1)
+        }.width('100%').padding(13).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accentSoft)
+          .alignItems(VerticalAlign.Top)
+      }
       if (this.cloudEntry && !this.connection.busy) {
-        Column({ space: 12 }) {
-          TextInput({ text: this.cloudEmail, placeholder: $r('app.string.cloud_email_placeholder') })
-            .id('cloud-email-input').width('100%').height(48).fontSize(15).padding({ left: 16, right: 16 })
-            .type(InputType.Email).enabled(!this.cloudOtpSent)
-            .backgroundColor(this.colors.input).fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
-            .borderRadius(this.colors.corner(14))
-            .onChange((text: string): void => { this.cloudEmail = text; this.connection.errorMessage = ''; })
-          if (this.cloudOtpSent) {
-            TextInput({ text: this.cloudOtp, placeholder: $r('app.string.cloud_otp_placeholder') })
-              .id('cloud-otp-input').width('100%').height(48).fontSize(16).padding({ left: 16, right: 16 })
-              .type(InputType.Number).maxLength(6)
+        Column({ space: 14 }) {
+          if (!this.cloudOtpSent && this.cloudProviders.length > 0) {
+            Row({ space: 8 }) {
+              ForEach(this.cloudProviders, (provider: string) => {
+                Button({ type: ButtonType.Normal }) {
+                  Text(provider === 'google' ? 'Google' : 'GitHub')
+                    .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                }.id('cloud-oauth-' + provider).layoutWeight(1).height(48)
+                  .backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
+                  .clipShape(this.colors.cornerClip(14)).clickEffect(xopcClickEffect())
+                  .onClick((): void => { void this.launchSocialOAuth(provider); })
+              }, (provider: string): string => provider)
+            }.width('100%')
+            Row({ space: 10 }) {
+              Row().height(0.5).layoutWeight(1).backgroundColor(this.colors.border)
+              Text($r('app.string.cloud_or_email')).fontSize(12).fontColor(this.colors.tertiary)
+              Row().height(0.5).layoutWeight(1).backgroundColor(this.colors.border)
+            }.width('100%')
+          }
+          if (!this.cloudOtpSent) {
+            TextInput({ text: this.cloudEmail, placeholder: $r('app.string.cloud_email_placeholder') })
+              .id('cloud-email-input').width('100%').height(48).fontSize(15).padding({ left: 14, right: 14 })
+              .type(InputType.Email)
               .backgroundColor(this.colors.input).fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
-              .borderRadius(this.colors.corner(14))
+              .borderRadius(this.colors.corner(13))
+              .onChange((text: string): void => { this.cloudEmail = text; this.connection.errorMessage = ''; })
+            Button($r('app.string.cloud_send_otp')).id('cloud-send-otp').height(48).width('100%').fontSize(16)
+              .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+              .enabled(this.cloudEmail.trim().includes('@'))
+              .onClick((): void => {
+                void this.connection.sendCloudOtp(this.cloudEmail.trim()).then((): void => {
+                  this.cloudOtpSent = true;
+                }).catch((): void => {});
+              })
+          } else {
+            TextInput({ text: this.cloudOtp, placeholder: $r('app.string.cloud_otp_placeholder') })
+              .id('cloud-otp-input').width('100%').height(48).fontSize(17).padding({ left: 14, right: 14 })
+              .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center)
+              .backgroundColor(this.colors.input).fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
+              .borderRadius(this.colors.corner(13))
               .onChange((text: string): void => { this.cloudOtp = text.replace(/[^0-9]/g, '').slice(0, 6); this.connection.errorMessage = ''; })
+            Button($r('app.string.cloud_verify_and_start')).id('cloud-verify-otp').height(48).width('100%').fontSize(16)
+              .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+              .enabled(this.cloudOtp.trim().length >= 6)
+              .onClick((): void => {
+                void this.connection.signInCloudWithOtp(this.cloudEmail.trim(), this.cloudOtp.trim()).then((): void => {
+                  this.cloudEntry = false; this.cloudOtpSent = false; this.cloudOtp = '';
+                }).catch((): void => {});
+              })
             Button($r('app.string.cloud_change_email'), { type: ButtonType.Normal })
               .height(40).backgroundColor(Color.Transparent).fontColor(this.colors.secondary).fontSize(14)
               .onClick((): void => { this.cloudOtpSent = false; this.cloudOtp = ''; this.connection.errorMessage = ''; })
           }
-        }.width('100%').margin({ top: 12 })
+        }.width('100%').padding(18).borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
+        Text($r('app.string.cloud_companion_footnote'))
+          .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4 })
       }
       if (this.manualEntry && !this.connection.busy) {
         TextArea({ text: this.invitation, placeholder: $r('app.string.invitation_hint'), controller: this.invitationEditor })
@@ -260,69 +469,46 @@ struct XopcIndex {
       }
       if (this.connection.errorMessage) {
         Text(this.errorText()).id('pairing-error').fontSize(14).lineHeight(22).width('100%')
-          .fontColor(this.colors.danger).padding({ top: 8 })
+          .fontColor(this.colors.danger).padding({ top: 4 })
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 40, bottom: 32 })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 24, bottom: 24 })
   }
 
   @Builder
   connectionActions() {
-    Column({ space: 8 }) {
+    Column({ space: 6 }) {
       if (this.connection.busy) {
         Button($r('app.string.cancel')).id('pairing-cancel').height(48).width('100%')
           .backgroundColor(this.colors.input).fontColor(this.colors.secondary).onClick((): void => { this.connection.cancel(); })
       } else if (this.showHelp) {
-        Button($r('app.string.pair_ready')).height(52).width('100%').fontSize(16)
-          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).onClick((): void => { this.closeSecondary(); })
-      } else if (this.cloudEntry) {
-        if (!this.cloudOtpSent) {
-          Button($r('app.string.cloud_send_otp')).id('cloud-send-otp').height(52).width('100%').fontSize(16)
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-            .enabled(this.cloudEmail.trim().includes('@'))
-            .onClick((): void => {
-              void this.connection.sendCloudOtp(this.cloudEmail.trim()).then((): void => {
-                this.cloudOtpSent = true;
-              }).catch((): void => {});
-            })
-        } else {
-          Button($r('app.string.cloud_verify_and_start')).id('cloud-verify-otp').height(52).width('100%').fontSize(16)
-            .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-            .enabled(this.cloudOtp.trim().length >= 6)
-            .onClick((): void => {
-              void this.connection.signInCloudWithOtp(this.cloudEmail.trim(), this.cloudOtp.trim()).then((): void => {
-                this.cloudEntry = false; this.cloudOtpSent = false; this.cloudOtp = '';
-              }).catch((): void => {});
-            })
-        }
-        Button($r('app.string.cancel')).height(44).width('100%').fontSize(14)
-          .backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
+        Button($r('app.string.pair_ready')).height(48).width('100%').fontSize(16)
+          .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
           .onClick((): void => { this.closeSecondary(); })
+      } else if (this.cloudEntry) {
+        Blank().height(12)
       } else if (this.manualEntry) {
-        Button($r('app.string.connect')).id('pairing-connect').height(52).width('100%').fontSize(16)
-          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(this.invitation.trim().length > 0)
+        Button($r('app.string.connect')).id('pairing-connect').height(48).width('100%').fontSize(16)
+          .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+          .enabled(this.invitation.trim().length > 0)
           .onClick((): void => { this.invitationEditor.stopEditing(); this.connection.connect(this.invitation); })
       } else {
-        Button($r('app.string.cloud_signin_cta')).id('pairing-cloud').height(52).width('100%').fontSize(16)
-          .fontWeight(FontWeight.Medium).borderRadius(this.colors.corner(16))
-          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-          .enabled(!this.scanning)
-          .onClick((): void => { this.cloudEntry = true; this.connection.errorMessage = ''; })
         Button({ type: ButtonType.Normal }) {
-          Row({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.qrcode')).fontSize(22).fontColor([this.colors.foreground])
-            Text($r('app.string.pair_scan')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.qrcode')).fontSize(20).fontColor([this.colors.onAccent])
+            Text($r('app.string.pair_scan')).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.onAccent)
           }.justifyContent(FlexAlign.Center).width('100%')
-        }.id('pairing-scan').height(52).width('100%').borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).backgroundColor(this.colors.panel)
-          .enabled(!this.scanning).accessibilityText($r('app.string.pair_scan')).onClick((): void => { this.scan(); })
-        Button($r('app.string.pair_manual')).id('pairing-manual').height(48).width('100%').fontSize(15)
-          .backgroundColor(Color.Transparent).fontColor(this.colors.secondary).enabled(!this.scanning)
+        }.id('pairing-scan').height(48).width('100%').borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
+          .backgroundColor(this.colors.accent).enabled(!this.scanning).accessibilityText($r('app.string.pair_scan'))
+          .onClick((): void => { this.scan(); })
+        Button($r('app.string.pair_manual')).id('pairing-manual').height(44).width('100%').fontSize(15)
+          .backgroundColor(Color.Transparent).fontColor(this.colors.accent).enabled(!this.scanning)
           .onClick((): void => { this.manualEntry = true; this.connection.errorMessage = ''; })
-        Button($r('app.string.pair_help')).id('pairing-help').height(44).width('100%').fontSize(14)
-          .backgroundColor(Color.Transparent).fontColor(this.colors.tertiary).enabled(!this.scanning)
+        Button($r('app.string.pair_help')).id('pairing-help').height(40).width('100%').fontSize(14)
+          .backgroundColor(Color.Transparent).fontColor(this.colors.secondary).enabled(!this.scanning)
           .onClick((): void => { this.showHelp = true; this.connection.errorMessage = ''; })
+        Text($r('app.string.pair_requirement')).fontSize(12).fontColor(this.colors.tertiary).textAlign(TextAlign.Center)
+          .width('100%').margin({ top: 10 })
       }
-      Text($r('app.string.pair_requirement')).fontSize(12).fontColor(this.colors.tertiary).textAlign(TextAlign.Center)
-        .width('100%').margin({ top: 20 })
     }.width('100%').padding({ bottom: 24 })
   }
 
@@ -330,11 +516,17 @@ struct XopcIndex {
   pairingContent() {
     this.connectionHeader()
     Scroll() {
-      Column() {
-        this.connectionIntro()
-        this.connectionActions()
-      }.width('100%').constraintSize({ minHeight: this.contentHeight }).justifyContent(FlexAlign.SpaceBetween)
-        .padding({ left: 24, right: 24 })
+      if (!this.connection.busy && this.connection.gatewayPage !== 'add' && !this.cloudEntry && !this.selfHostedEntry && !this.manualEntry && !this.showHelp) {
+        Column() {
+          this.welcomeSplitContent()
+        }.width('100%').padding({ left: 20, right: 20 })
+      } else {
+        Column() {
+          this.connectionIntro()
+          this.connectionActions()
+        }.width('100%').constraintSize({ minHeight: this.contentHeight }).justifyContent(FlexAlign.SpaceBetween)
+          .padding({ left: 20, right: 20 })
+      }
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
       .onAreaChange((_previous: Area, current: Area): void => { this.contentHeight = Number(current.height); })
   }
@@ -424,8 +616,6 @@ struct XopcIndex {
             .width('100%').alignItems(HorizontalAlign.Start)
             .padding({ left: 14, right: 14, top: 12, bottom: 12 })
             .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
-            .border({ width: 0.5, color: this.colors.line })
-            .shadow({ radius: 10, color: '#14000000', offsetY: 3 })
         } else if (this.cloudRuntime.insufficientCredits) {
           Row({ space: 10 }) {
             Column({ space: 2 }) {
@@ -443,10 +633,8 @@ struct XopcIndex {
               })
           }.id('cloud-credits-banner')
             .width('100%').padding({ left: 14, right: 8, top: 9, bottom: 9 })
-            .backgroundColor(this.colors.panel)
+            .backgroundColor(this.colors.dangerSoft)
             .borderRadius(this.colors.corner(14))
-            .border({ width: 0.5, color: this.colors.danger })
-            .shadow({ radius: 10, color: '#14000000', offsetY: 2 })
         } else if (this.cloudRuntime.isWaking) {
           Row({ space: 8 }) {
             LoadingProgress().width(14).height(14).color(this.colors.accent)
@@ -460,8 +648,6 @@ struct XopcIndex {
             .padding({ left: 14, right: 14, top: 7, bottom: 7 })
             .backgroundColor(this.colors.panel)
             .borderRadius(999)
-            .border({ width: 0.5, color: this.colors.line })
-            .shadow({ radius: 8, color: '#14000000', offsetY: 2 })
         }
       }.width('100%')
         .alignItems(HorizontalAlign.Center)

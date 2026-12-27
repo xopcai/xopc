@@ -3,6 +3,27 @@ import Foundation
     import UIKit
 #endif
 
+enum CloudSocialProvider: String, Codable, Equatable, Hashable, CaseIterable, Sendable, Identifiable {
+    case apple
+    case google
+    case github
+    case oidc
+
+    var id: String { rawValue }
+}
+
+struct CloudAuthProvidersResponse: Decodable, Equatable, Sendable {
+    let ok: Bool?
+    let emailOtp: Bool?
+    let passkey: Bool?
+    let providers: [String]
+    let accessMode: String?
+
+    var socialProviders: [CloudSocialProvider] {
+        providers.compactMap { CloudSocialProvider(rawValue: $0.lowercased()) }
+    }
+}
+
 struct CloudUserSummary: Codable, Equatable, Sendable {
     let id: String
     let email: String?
@@ -151,6 +172,7 @@ enum CloudAuthError: LocalizedError, Equatable, Sendable {
     case unauthorized(String?)
     case server(String)
     case transport
+    case socialUnsupported(String)
 
     var errorDescription: String? {
         switch self {
@@ -166,6 +188,8 @@ enum CloudAuthError: LocalizedError, Equatable, Sendable {
             message
         case .transport:
             AppLocalization.resolve("cloud_auth_error_network")
+        case let .socialUnsupported(message):
+            message
         }
     }
 }
@@ -191,6 +215,121 @@ struct CloudAuthClient: Sendable {
         #else
             return "iOS"
         #endif
+    }
+
+    func fetchAuthProviders() async -> CloudAuthProvidersResponse? {
+        var request = makeJSONRequest(path: "/api/cloud/auth/providers", method: "GET", body: nil)
+        request.timeoutInterval = 8
+        guard let (data, response) = try? await perform(request),
+              (200 ..< 300).contains(response.statusCode)
+        else {
+            return nil
+        }
+        return try? JSONDecoder().decode(CloudAuthProvidersResponse.self, from: data)
+    }
+
+    func startSocialSignInURL(
+        provider: CloudSocialProvider,
+        redirectURI: String = "xopc://auth/callback"
+    ) async throws -> URL {
+        struct SocialStartRequest: Encodable {
+            let provider: String
+            let callbackURL: String
+        }
+        struct SocialStartResponse: Decodable {
+            let url: String?
+        }
+
+        var callbackComponents = URLComponents(
+            url: baseURL.appending(path: "/api/cloud/mobile/auth/social-callback"),
+            resolvingAgainstBaseURL: false
+        )
+        callbackComponents?.queryItems = [
+            URLQueryItem(name: "clientKind", value: Self.clientKindValue),
+            URLQueryItem(name: "redirectUri", value: redirectURI)
+        ]
+        let callbackURL = callbackComponents?.url?.absoluteString ?? redirectURI
+        let body = try JSONEncoder().encode(SocialStartRequest(provider: provider.rawValue, callbackURL: callbackURL))
+        var request = makeJSONRequest(path: "/api/auth/sign-in/social", method: "POST", body: body)
+        request.setValue(baseURL.absoluteString, forHTTPHeaderField: "Origin")
+        let (data, response) = try await perform(request)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            if response.statusCode == 404 || response.statusCode == 400 {
+                throw CloudAuthError.socialUnsupported(AppLocalization.resolve("cloud_auth_social_unavailable"))
+            }
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+        let parsed = try decode(SocialStartResponse.self, from: data)
+        guard let rawURL = parsed.url, let targetURL = URL(string: rawURL) else {
+            throw CloudAuthError.socialUnsupported(AppLocalization.resolve("cloud_auth_social_unavailable"))
+        }
+        return targetURL
+    }
+
+    func completeSocialSignIn(
+        provider: CloudSocialProvider,
+        callbackURL: URL,
+        deviceName: String? = nil
+    ) async throws -> CloudMobileTokenResponse {
+        let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let query = Dictionary(items.compactMap { item in
+            item.value.map { (item.name, $0) }
+        }, uniquingKeysWith: { _, latest in latest })
+
+        if let errorText = query["error_description"] ?? query["error"], !errorText.isEmpty {
+            throw CloudAuthError.server(errorText)
+        }
+        if let accessToken = query["accessToken"] ?? query["access_token"],
+           let refreshToken = query["refreshToken"] ?? query["refresh_token"],
+           !accessToken.isEmpty,
+           !refreshToken.isEmpty
+        {
+            let expiresIn = Int(query["expiresIn"] ?? query["expires_in"] ?? "") ?? 3600
+            let refreshExpiresAt = Int64(query["refreshExpiresAt"] ?? query["refresh_expires_at"] ?? "")
+                ?? Int64(Date().addingTimeInterval(30 * 86400).timeIntervalSince1970 * 1000)
+            let resolvedBase = query["baseUrl"] ?? query["base_url"] ?? baseURL.absoluteString
+            return CloudMobileTokenResponse(
+                ok: true,
+                accessToken: accessToken,
+                refreshToken: refreshToken,
+                tokenType: "Bearer",
+                expiresIn: expiresIn,
+                refreshExpiresAt: refreshExpiresAt,
+                grantId: query["grantId"] ?? UUID().uuidString,
+                baseUrl: resolvedBase,
+                user: nil,
+                tenant: nil
+            )
+        }
+        if let sessionToken = query["sessionToken"] ?? query["session_token"] ?? query["cookie"],
+           !sessionToken.isEmpty
+        {
+            let cookieHeader = sessionToken.contains("=")
+                ? sessionToken
+                : "__Secure-xopc.session_token=\(sessionToken)"
+            return try await exchangeSessionCookie(cookieHeader, deviceName: deviceName)
+        }
+        if let code = query["code"], !code.isEmpty {
+            struct ExchangePayload: Encodable {
+                let provider: String
+                let code: String
+                let clientKind: String
+                let deviceName: String?
+            }
+            let body = try JSONEncoder().encode(ExchangePayload(
+                provider: provider.rawValue,
+                code: code,
+                clientKind: Self.clientKindValue,
+                deviceName: deviceName
+            ))
+            let request = makeJSONRequest(path: "/api/cloud/mobile/auth/oauth-exchange", method: "POST", body: body)
+            let (data, response) = try await perform(request)
+            guard (200 ..< 300).contains(response.statusCode) else {
+                throw mapError(statusCode: response.statusCode, data: data)
+            }
+            return try decode(CloudMobileTokenResponse.self, from: data)
+        }
+        throw CloudAuthError.invalidResponse
     }
 
     func sendEmailOTP(email: String) async throws {

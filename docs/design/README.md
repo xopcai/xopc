@@ -14,7 +14,7 @@ See [Documentation information architecture](./documentation-information-archite
 
 ## Active designs
 
-- **移动端与浏览器：** [移动端 WebRTC 接管基线](./mobile-browser-sota-webrtc-takeover.md)
+- **移动端与浏览器：** [移动端连接、网关与账号统一设计规范](./mobile-connection-and-account-architecture.md) · [移动端 WebRTC 接管基线](./mobile-browser-sota-webrtc-takeover.md)
 - **TUI 终端交互：** [TUI 终端交互 Playbook](./tui-interaction-playbook.md)（10 个场景，保留 `TuiMainScreen` 架构与 SOTA 演进路线）
 - [过夜委托与晨间交付：内部狗粮闭环技术方案](./overnight-delegation-dogfood-design-2026-12-15.md) · [演进路线图](./delegation-overnight-delivery-roadmap-2026-12-15.md)
 - [Spaces（自定义空间）：移动端与 WebUI 产品与技术设计方案](./spaces-customizable-mobile-and-web-design.md) · [Living Spaces 扩展平台](./living-spaces-extension-platform-design.md) · [应用商店与官方目录](./apps-store-and-official-catalog.md) · [移动端丝滑应用创作 PRD](./mobile-app-creation-ux-prd.md)

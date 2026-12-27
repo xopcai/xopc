@@ -5,7 +5,46 @@ import { rawHttpRequest } from './transport';
 export const DEFAULT_CLOUD_ORIGIN: string = 'https://app.xopc.ai';
 export const CLOUD_CLIENT_KIND: string = 'harmony';
 export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/billing';
+export const CLOUD_MOBILE_OAUTH_REDIRECT_URI: string = 'xopc://auth/callback';
 export const CLOUD_MICRO_PER_CREDIT: number = 10_000;
+
+export interface XopcCloudAuthProviders {
+  emailOtp: boolean;
+  passkey: boolean;
+  providers: string[];
+  accessMode?: string;
+}
+
+type CloudOAuthCallbackListener = (uri: string) => void;
+
+class XopcCloudSocialAuthInbox {
+  private pendingUri: string = '';
+  private listeners: CloudOAuthCallbackListener[] = [];
+
+  deliver(uri: string): void {
+    if (!uri) return;
+    this.pendingUri = uri;
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i](uri);
+    }
+  }
+
+  consume(): string {
+    const uri = this.pendingUri;
+    this.pendingUri = '';
+    return uri;
+  }
+
+  subscribe(listener: CloudOAuthCallbackListener): () => void {
+    this.listeners.push(listener);
+    if (this.pendingUri) listener(this.pendingUri);
+    return (): void => {
+      this.listeners = this.listeners.filter((fn: CloudOAuthCallbackListener): boolean => fn !== listener);
+    };
+  }
+}
+
+export const cloudSocialAuthInbox: XopcCloudSocialAuthInbox = new XopcCloudSocialAuthInbox();
 
 export interface XopcCloudTokens {
   accessToken: string;
@@ -321,6 +360,135 @@ export class XopcCloudAuthClient {
     return this.transport(origin, path, method, body, headers);
   }
 
+  async fetchAuthProviders(origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudAuthProviders | undefined> {
+    try {
+      const res = await this.request(
+        secureOrigin(origin),
+        '/api/cloud/auth/providers',
+        'GET',
+        undefined,
+        { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
+      );
+      if (res.status < 200 || res.status >= 300) return undefined;
+      const data = JSON.parse(res.body) as Record<string, Object>;
+      const rawProviders = Array.isArray(data['providers']) ? (data['providers'] as Object[]) : [];
+      const providers: string[] = [];
+      for (let i = 0; i < rawProviders.length; i++) {
+        const item = String(rawProviders[i] ?? '').trim().toLowerCase();
+        if (item) providers.push(item);
+      }
+      return {
+        emailOtp: data['emailOtp'] !== false,
+        passkey: data['passkey'] === true,
+        providers,
+        accessMode: typeof data['accessMode'] === 'string' ? (data['accessMode'] as string) : undefined,
+      };
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  async startSocialSignInUrl(
+    provider: string,
+    redirectUri: string = CLOUD_MOBILE_OAUTH_REDIRECT_URI,
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<string> {
+    const cleanOrigin = secureOrigin(origin);
+    const callbackUrl = cleanOrigin.replace(/\/+$/, '') +
+      '/api/cloud/mobile/auth/social-callback?clientKind=' + CLOUD_CLIENT_KIND +
+      '&redirectUri=' + encodeURIComponent(redirectUri);
+    const res = await this.request(
+      cleanOrigin,
+      '/api/auth/sign-in/social',
+      'POST',
+      JSON.stringify({ provider: provider.toLowerCase(), callbackURL: callbackUrl }),
+      {
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+        'Origin': cleanOrigin,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) {
+      if (res.status === 400 || res.status === 404) {
+        throw new XopcCloudAuthError(res.status, 'SOCIAL_UNAVAILABLE', 'SOCIAL_UNAVAILABLE');
+      }
+      throw parseCloudError(res);
+    }
+    const parsed = JSON.parse(res.body) as Record<string, Object>;
+    const url = typeof parsed['url'] === 'string' ? (parsed['url'] as string).trim() : '';
+    if (!url) throw new XopcCloudAuthError(502, 'SOCIAL_UNAVAILABLE', 'SOCIAL_UNAVAILABLE');
+    return url;
+  }
+
+  async completeSocialSignIn(
+    provider: string,
+    callbackUri: string,
+    deviceName: string = 'HarmonyOS',
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<XopcCloudTokens> {
+    const cleanOrigin = secureOrigin(origin);
+    const query = parseQueryParams(callbackUri);
+    const err = query['error_description'] || query['error'];
+    if (err) throw new XopcCloudAuthError(400, 'OAUTH_ERROR', err);
+
+    const access = query['accessToken'] || query['access_token'];
+    const refresh = query['refreshToken'] || query['refresh_token'];
+    if (access && refresh) {
+      const now = this.clockMs();
+      const expiresIn = Number(query['expiresIn'] || query['expires_in'] || '3600') || 3600;
+      const rawRefreshExp = Number(query['refreshExpiresAt'] || query['refresh_expires_at'] || '0');
+      const refreshExp = rawRefreshExp > 0
+        ? (rawRefreshExp < 100_000_000_000 ? rawRefreshExp * 1000 : rawRefreshExp)
+        : now + 30 * 24 * 3600 * 1000;
+      return {
+        accessToken: access,
+        refreshToken: refresh,
+        accessTokenExpiresAt: now + expiresIn * 1000,
+        refreshTokenExpiresAt: refreshExp,
+        email: query['email'] || undefined,
+      };
+    }
+
+    const sessionToken = query['sessionToken'] || query['session_token'] || query['cookie'];
+    if (sessionToken) {
+      const cookieHeader = sessionToken.includes('=') ? sessionToken : '__Secure-xopc.session_token=' + sessionToken;
+      const res = await this.request(
+        cleanOrigin,
+        '/api/cloud/mobile/auth/session-token',
+        'POST',
+        JSON.stringify({
+          clientKind: CLOUD_CLIENT_KIND,
+          deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
+        }),
+        {
+          'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+          'Cookie': cookieHeader,
+        },
+      );
+      if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+      return this.parseTokens(res.body);
+    }
+
+    const code = query['code'];
+    if (code) {
+      const res = await this.request(
+        cleanOrigin,
+        '/api/cloud/mobile/auth/oauth-exchange',
+        'POST',
+        JSON.stringify({
+          provider: provider.toLowerCase(),
+          code,
+          clientKind: CLOUD_CLIENT_KIND,
+          deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
+        }),
+        { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
+      );
+      if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+      return this.parseTokens(res.body);
+    }
+
+    throw new XopcCloudAuthError(400, 'INVALID_CALLBACK', 'Invalid OAuth callback');
+  }
+
   async sendEmailOtp(email: string, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail.includes('@') || cleanEmail.length > 254) throw new Error('INVALID_EMAIL');
@@ -590,4 +758,28 @@ export class XopcCloudAuthClient {
       displayName: data.user?.name,
     };
   }
+}
+
+function parseQueryParams(uri: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const qIdx = uri.indexOf('?');
+  if (qIdx < 0) return out;
+  const hashIdx = uri.indexOf('#', qIdx + 1);
+  const queryPart = hashIdx >= 0 ? uri.slice(qIdx + 1, hashIdx) : uri.slice(qIdx + 1);
+  const pairs = queryPart.split('&');
+  for (let i = 0; i < pairs.length; i++) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
+    const rawVal = eq >= 0 ? pair.slice(eq + 1) : '';
+    try {
+      const key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+      const val = decodeURIComponent(rawVal.replace(/\+/g, ' '));
+      if (key) out[key] = val;
+    } catch (_) {
+      if (rawKey) out[rawKey] = rawVal;
+    }
+  }
+  return out;
 }

@@ -14,7 +14,30 @@ import org.json.JSONObject
 const val DEFAULT_CLOUD_ORIGIN = "https://app.xopc.ai"
 const val CLOUD_CLIENT_KIND = "android"
 const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/billing"
+const val CLOUD_MOBILE_OAUTH_REDIRECT_URI = "xopc://auth/callback"
 internal const val CLOUD_MICRO_PER_CREDIT = 10_000L
+
+data class CloudAuthProviders(
+  val emailOtp: Boolean = true,
+  val passkey: Boolean = false,
+  val providers: List<String> = listOf("google", "github"),
+  val accessMode: String? = null,
+)
+
+object CloudSocialAuthInbox {
+  private val pendingCallback = MutableStateFlow<String?>(null)
+  val callbackUri: StateFlow<String?> = pendingCallback.asStateFlow()
+
+  fun deliver(uri: String) {
+    if (uri.isNotBlank()) pendingCallback.value = uri
+  }
+
+  fun consume(): String? {
+    val current = pendingCallback.value
+    pendingCallback.value = null
+    return current
+  }
+}
 
 data class CloudTokens(
   val accessToken: String,
@@ -202,6 +225,154 @@ class CloudAuthClient(
   private val transport: CloudHttpTransport = DefaultCloudHttpTransport,
   private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
+  fun fetchAuthProviders(origin: String = DEFAULT_CLOUD_ORIGIN): CloudAuthProviders? {
+    return runCatching {
+      val res = transport.execute(
+        PairingProtocol.secureOrigin(origin),
+        "/api/cloud/auth/providers",
+        "GET",
+        null,
+        mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
+      )
+      if (res.status !in 200..299) return@runCatching null
+      val json = JSONObject(res.body)
+      val arr = json.optJSONArray("providers")
+      val providers = buildList {
+        if (arr != null) {
+          for (i in 0 until arr.length()) {
+            arr.optString(i)?.trim()?.lowercase()?.takeIf(String::isNotEmpty)?.let(::add)
+          }
+        }
+      }
+      CloudAuthProviders(
+        emailOtp = json.optBoolean("emailOtp", true),
+        passkey = json.optBoolean("passkey", false),
+        providers = providers,
+        accessMode = json.optString("accessMode").takeIf(String::isNotBlank),
+      )
+    }.getOrNull()
+  }
+
+  fun startSocialSignInUrl(
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    provider: String,
+    redirectUri: String = CLOUD_MOBILE_OAUTH_REDIRECT_URI,
+  ): String {
+    val cleanOrigin = PairingProtocol.secureOrigin(origin)
+    val encodedRedirect = java.net.URLEncoder.encode(redirectUri, "UTF-8")
+    val callbackUrl = "${cleanOrigin.trimEnd('/')}/api/cloud/mobile/auth/social-callback?clientKind=$CLOUD_CLIENT_KIND&redirectUri=$encodedRedirect"
+    val payload = JSONObject()
+      .put("provider", provider.lowercase())
+      .put("callbackURL", callbackUrl)
+      .toString()
+    val res = transport.execute(
+      cleanOrigin,
+      "/api/auth/sign-in/social",
+      "POST",
+      payload,
+      mapOf(
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+        "Origin" to cleanOrigin,
+      ),
+    )
+    if (res.status !in 200..299) {
+      if (res.status == 400 || res.status == 404) {
+        throw CloudAuthException(res.status, "SOCIAL_UNAVAILABLE", "SOCIAL_UNAVAILABLE")
+      }
+      throw parseCloudError(res)
+    }
+    val url = runCatching { JSONObject(res.body).optString("url") }.getOrNull()?.trim()
+    if (url.isNullOrBlank()) {
+      throw CloudAuthException(502, "SOCIAL_UNAVAILABLE", "SOCIAL_UNAVAILABLE")
+    }
+    return url
+  }
+
+  fun completeSocialSignIn(
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    provider: String,
+    callbackUri: String,
+    deviceName: String? = null,
+  ): CloudTokens {
+    val cleanOrigin = PairingProtocol.secureOrigin(origin)
+    val query = parseUriQuery(callbackUri)
+    val err = query["error_description"] ?: query["error"]
+    if (!err.isNullOrBlank()) {
+      throw CloudAuthException(400, "OAUTH_ERROR", err)
+    }
+    val access = query["accessToken"] ?: query["access_token"]
+    val refresh = query["refreshToken"] ?: query["refresh_token"]
+    if (!access.isNullOrBlank() && !refresh.isNullOrBlank()) {
+      val now = clockMs()
+      val expiresIn = (query["expiresIn"] ?: query["expires_in"])?.toLongOrNull() ?: 3600L
+      val refreshExp = (query["refreshExpiresAt"] ?: query["refresh_expires_at"])?.toLongOrNull()
+        ?.let(::normalizeEpochMs) ?: (now + 30L * 24L * 3_600_000L)
+      return CloudTokens(
+        accessToken = access,
+        refreshToken = refresh,
+        accessTokenExpiresAt = now + expiresIn * 1_000L,
+        refreshTokenExpiresAt = refreshExp,
+        email = query["email"]?.takeIf(String::isNotBlank),
+      )
+    }
+    val sessionToken = query["sessionToken"] ?: query["session_token"] ?: query["cookie"]
+    if (!sessionToken.isNullOrBlank()) {
+      val cookieHeader = if (sessionToken.contains("=")) sessionToken else "__Secure-xopc.session_token=$sessionToken"
+      val body = JSONObject().put("clientKind", CLOUD_CLIENT_KIND).apply {
+        deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
+      }.toString()
+      val res = transport.execute(
+        cleanOrigin,
+        "/api/cloud/mobile/auth/session-token",
+        "POST",
+        body,
+        mapOf(
+          "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+          "Cookie" to cookieHeader,
+        ),
+      )
+      if (res.status !in 200..299) throw parseCloudError(res)
+      return parseTokens(JSONObject(res.body))
+    }
+    val code = query["code"]
+    if (!code.isNullOrBlank()) {
+      val body = JSONObject()
+        .put("provider", provider.lowercase())
+        .put("code", code)
+        .put("clientKind", CLOUD_CLIENT_KIND)
+        .apply {
+          deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
+        }
+        .toString()
+      val res = transport.execute(
+        cleanOrigin,
+        "/api/cloud/mobile/auth/oauth-exchange",
+        "POST",
+        body,
+        mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
+      )
+      if (res.status !in 200..299) throw parseCloudError(res)
+      return parseTokens(JSONObject(res.body))
+    }
+    throw CloudAuthException(400, "INVALID_CALLBACK", "Invalid OAuth callback")
+  }
+
+  private fun parseUriQuery(uri: String): Map<String, String> {
+    val queryPart = uri.substringAfter('?', "").substringBefore('#')
+    if (queryPart.isEmpty()) return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    for (pair in queryPart.split('&')) {
+      if (pair.isEmpty()) continue
+      val eq = pair.indexOf('=')
+      val rawKey = if (eq >= 0) pair.substring(0, eq) else pair
+      val rawVal = if (eq >= 0) pair.substring(eq + 1) else ""
+      val key = java.net.URLDecoder.decode(rawKey, "UTF-8")
+      val value = java.net.URLDecoder.decode(rawVal, "UTF-8")
+      if (key.isNotEmpty()) out[key] = value
+    }
+    return out
+  }
+
   fun sendEmailOtp(origin: String = DEFAULT_CLOUD_ORIGIN, email: String) {
     val cleanEmail = email.trim().lowercase()
     require(cleanEmail.contains("@") && cleanEmail.length <= 254) { "INVALID_EMAIL" }

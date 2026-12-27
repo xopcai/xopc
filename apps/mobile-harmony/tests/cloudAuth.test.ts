@@ -275,4 +275,52 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     const subOne = await client.bootstrap('acc-1');
     expect(subOne.creditsBalance).toBe(0.5);
   });
+
+  it('discovers social OAuth providers and exchanges callback tokens', async () => {
+    const client = new XopcCloudAuthClient(
+      async (_origin, path): Promise<XopcCloudHttpResponse> => {
+        if (path === '/api/cloud/auth/providers') {
+          return {
+            status: 200,
+            body: JSON.stringify({ ok: true, emailOtp: true, passkey: false, providers: ['google', 'github'] }),
+          };
+        }
+        if (path === '/api/auth/sign-in/social') {
+          return {
+            status: 200,
+            body: JSON.stringify({ url: 'https://github.com/login/oauth/authorize?client_id=test' }),
+          };
+        }
+        if (path === '/api/cloud/mobile/auth/oauth-exchange') {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              accessToken: 'acc-social',
+              refreshToken: 'ref-social',
+              expiresIn: 3600,
+              user: { id: 'u9', email: 'dev@github.com', name: 'Dev' },
+            }),
+          };
+        }
+        return { status: 404, body: '{}' };
+      },
+      () => 1_700_000_000_000,
+    );
+
+    const discovered = await client.fetchAuthProviders();
+    expect(discovered?.providers).toEqual(['google', 'github']);
+
+    const authUrl = await client.startSocialSignInUrl('github');
+    expect(authUrl.startsWith('https://github.com/login/oauth/authorize')).toBe(true);
+
+    const exchanged = await client.completeSocialSignIn('github', 'xopc://auth/callback?code=code_99', 'Mate 70');
+    expect(exchanged.accessToken).toBe('acc-social');
+    expect(exchanged.refreshToken).toBe('ref-social');
+    expect(exchanged.email).toBe('dev@github.com');
+
+    const direct = await client.completeSocialSignIn('google', 'xopc://auth/callback?accessToken=d_acc&refreshToken=d_ref&email=u@gmail.com');
+    expect(direct.accessToken).toBe('d_acc');
+    expect(direct.refreshToken).toBe('d_ref');
+    expect(direct.email).toBe('u@gmail.com');
+  });
 });

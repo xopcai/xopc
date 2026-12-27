@@ -75,14 +75,24 @@ export struct XopcSettingsView {
     this.selectedTheme = this.preferences.theme;
     this.selectedScheme = this.preferences.colorScheme;
     if (this.section === 'notifications') void this.push.restore();
-    if (!this.section) {
-      if (gatewaySession.currentProfile()?.kind === 'cloud') {
+    if (!this.section || this.section === 'account') {
+      if (this.cloudProfile()) {
         void connectionModel.refreshCloudBootstrap();
         void this.refreshCompanions();
       }
-      const context = this.getUIContext().getHostContext();
-      if (context) void this.cache.refresh(context).catch((): void => {});
+      if (!this.section) {
+        const context = this.getUIContext().getHostContext();
+        if (context) void this.cache.refresh(context).catch((): void => {});
+      }
     }
+  }
+
+  private cloudProfile() {
+    return gatewaySession.savedProfiles().find((p): boolean => p.kind === 'cloud');
+  }
+
+  private fallbackSelfHostedProfile() {
+    return gatewaySession.savedProfiles().find((p): boolean => p.kind !== 'cloud');
   }
 
   private async refreshCompanions(): Promise<void> {
@@ -125,6 +135,7 @@ export struct XopcSettingsView {
 
   private sectionTitle(): Resource {
     switch (this.section) {
+      case 'account': return $r('app.string.cloud_account_section');
       case 'about': return $r('app.string.settings_about_xopc');
       case 'language': return $r('app.string.language');
       case 'appearance': return $r('app.string.appearance');
@@ -275,6 +286,23 @@ export struct XopcSettingsView {
       onOpen: (): void => { void this.openAboutLink('/terms'); } }).id('settings-about-terms')
   }
 
+  private async confirmSignOutCloudAccount(gatewayId: string): Promise<void> {
+    const fallback = this.fallbackSelfHostedProfile();
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: $r('app.string.cloud_sign_out_confirm_title'),
+      message: fallback
+        ? $r('app.string.cloud_sign_out_fallback_message', fallback.name)
+        : $r('app.string.cloud_sign_out_empty_message'),
+      confirmLabel: $r('app.string.cloud_sign_out'),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await connectionModel.remove(gatewayId);
+    if (this.section === 'account') {
+      this.onExit();
+    }
+  }
+
   private async confirmDeleteCloudAccount(gatewayId: string): Promise<void> {
     if (this.deletingCloudAccount) return;
     const confirmed = await xopcConfirmDialog(this.getUIContext(), {
@@ -295,15 +323,60 @@ export struct XopcSettingsView {
   }
 
   @Builder
-  rootSettings() {
-    if (gatewaySession.currentProfile()?.kind === 'cloud') {
-      XopcSectionLabel({ heading: $r('app.string.cloud_account_section') })
+  accountHeaderCard() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 13 }) {
+        if (this.cloudProfile()) {
+          Column() {
+            Text(((this.cloudProfile()?.cloudEmail || this.cloudRuntime.email || 'X').trim().slice(0, 1) || 'X').toUpperCase())
+              .fontSize(17).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+          }.width(44).height(44).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.accentSoft).borderRadius(22)
+          Column({ space: 3 }) {
+            Row({ space: 6 }) {
+              Text('XOPC Cloud').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              Text($r('app.string.cloud_badge')).fontSize(11).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.accent).padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor(this.colors.accentSoft).borderRadius(999)
+            }
+            Text(this.cloudProfile()?.cloudEmail || this.cloudRuntime.email || '—')
+              .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        } else {
+          Column() {
+            SymbolGlyph($r('sys.symbol.cloud')).fontSize(20).fontColor([this.colors.accent])
+          }.width(44).height(44).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.accentSoft).borderRadius(22)
+          Column({ space: 2 }) {
+            Text($r('app.string.settings_account_signin_title'))
+              .fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+            Text($r('app.string.settings_account_signin_subtitle'))
+              .fontSize(12).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.tertiary])
+      }.width('100%').padding({ left: 15, right: 14, top: 14, bottom: 14 })
+    }.id('settings-account-card').width('100%').padding(0)
+      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18)).clipShape(this.colors.cornerClip(18))
+      .margin({ top: 6, bottom: 8 }).clickEffect(xopcClickEffect())
+      .onClick((): void => {
+        if (this.cloudProfile()) {
+          this.onOpenSection('account');
+        } else {
+          connectionModel.openCloudSignIn();
+        }
+      })
+  }
+
+  @Builder
+  accountSettingsSection() {
+    if (this.cloudProfile()) {
       Column({ space: 10 }) {
         Row({ space: 12 }) {
           Column({ space: 2 }) {
             Text('XOPC Cloud').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-            if (gatewaySession.currentProfile()?.cloudEmail || this.cloudRuntime.email) {
-              Text(gatewaySession.currentProfile()?.cloudEmail || this.cloudRuntime.email)
+            if (this.cloudProfile()?.cloudEmail || this.cloudRuntime.email) {
+              Text(this.cloudProfile()?.cloudEmail || this.cloudRuntime.email)
                 .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -318,8 +391,8 @@ export struct XopcSettingsView {
             .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(14)
             .enabled(!this.deletingCloudAccount)
             .onClick((): void => {
-              const id = gatewaySession.currentProfile()?.gatewayId;
-              if (id) void connectionModel.remove(id);
+              const id = this.cloudProfile()?.gatewayId;
+              if (id) void this.confirmSignOutCloudAccount(id);
             })
           Blank().layoutWeight(1)
           Button(this.deletingCloudAccount ? $r('app.string.cloud_deleting_account') : $r('app.string.cloud_delete_account'),
@@ -328,7 +401,7 @@ export struct XopcSettingsView {
             .backgroundColor(Color.Transparent).fontColor(this.colors.danger).fontSize(14)
             .enabled(!this.deletingCloudAccount)
             .onClick((): void => {
-              const id = gatewaySession.currentProfile()?.gatewayId;
+              const id = this.cloudProfile()?.gatewayId;
               if (id) void this.confirmDeleteCloudAccount(id);
             })
         }.width('100%')
@@ -382,7 +455,14 @@ export struct XopcSettingsView {
         }
       }.id('cloud-companion-section').width('100%').padding(16).margin({ bottom: 8 })
         .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+    } else {
+      this.accountHeaderCard()
     }
+  }
+
+  @Builder
+  rootSettings() {
+    this.accountHeaderCard()
     if (gatewaySession.currentProfile()) {
       XopcSectionLabel({ heading: $r('app.string.personalization') })
       Button({ type: ButtonType.Normal }) {
@@ -402,7 +482,7 @@ export struct XopcSettingsView {
         onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: '' }); } }).id('settings-privacy-memory')
     }
     XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })
-    XopcHubRow({ heading: $r('app.string.gateways_title'), trailingValue: gatewaySession.currentProfile()?.name ?? '',
+    XopcHubRow({ heading: $r('app.string.connections_title'), trailingValue: gatewaySession.currentProfile()?.name ?? '',
       symbol: $r('sys.symbol.link'), onOpen: (): void => { connectionModel.openGateways(); } }).id('settings-gateways')
     if (gatewaySession.currentProfile()) {
       if (this.useNavigation) {
@@ -463,6 +543,7 @@ export struct XopcSettingsView {
       Scroll() {
         Column() {
           if (!this.section) { this.rootSettings() }
+          else if (this.section === 'account') { this.accountSettingsSection() }
           else if (this.section === 'about') { this.aboutSettings() }
           else if (this.section === 'language') {
             XopcPreferenceOption({ label: $r('app.string.system'), selected: !this.selectedLanguage,

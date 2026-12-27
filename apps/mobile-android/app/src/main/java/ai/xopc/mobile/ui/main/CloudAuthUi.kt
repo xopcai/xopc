@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.CLOUD_CONSOLE_BILLING_URL
+import ai.xopc.mobile.gateway.CloudAuthProviders
 import ai.xopc.mobile.gateway.CloudBootstrap
 import ai.xopc.mobile.gateway.CloudCompanionDevice
 import ai.xopc.mobile.gateway.CloudRuntimeStatus
@@ -12,8 +13,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,9 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +58,9 @@ import kotlinx.coroutines.launch
 
 internal data class CloudAuthActions(
   val enabled: Boolean = false,
+  val fetchAuthProviders: suspend () -> CloudAuthProviders? = { null },
+  val startSocialSignIn: suspend (String) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
+  val completeSocialSignIn: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val sendOtp: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signInWithOtp: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val refreshBootstrap: suspend () -> CloudBootstrap? = { null },
@@ -108,44 +113,36 @@ internal fun CloudRuntimeBanner(
         )
       }
       runtime.insufficientCredits -> {
-        Surface(
+        Row(
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(themedCorners(16))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
             .testTag("cloud-credits-banner"),
-          shape = themedCorners(16),
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          tonalElevation = 2.dp,
-          shadowElevation = 2.dp,
-          border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = stringResource(R.string.cloud_credits_exhausted_title),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(R.string.cloud_credits_exhausted_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            TextButton(onClick = { runCatching { uriHandler.openUri(CLOUD_CONSOLE_BILLING_URL) } }) {
-              Text(stringResource(R.string.cloud_open_console), color = MaterialTheme.colorScheme.primary)
-            }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = stringResource(R.string.cloud_credits_exhausted_title),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.error,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = stringResource(R.string.cloud_credits_exhausted_hint),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          TextButton(onClick = { runCatching { uriHandler.openUri(CLOUD_CONSOLE_BILLING_URL) } }) {
+            Text(stringResource(R.string.cloud_open_console), color = MaterialTheme.colorScheme.primary)
           }
         }
       }
@@ -156,34 +153,29 @@ internal fun CloudRuntimeBanner(
             .padding(horizontal = 16.dp, vertical = 2.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Surface(
-            modifier = Modifier.testTag("cloud-waking-banner"),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 2.dp,
-            shadowElevation = 2.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+          Row(
+            modifier = Modifier
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
+              .padding(horizontal = 14.dp, vertical = 7.dp)
+              .testTag("cloud-waking-banner"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(13.dp),
-                strokeWidth = 1.8.dp,
-                color = MaterialTheme.colorScheme.primary,
-              )
-              val label = stringResource(R.string.cloud_waking_title)
-              Text(
-                text = if (elapsedSec >= 2) "$label · ${elapsedSec}s" else label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
+            CircularProgressIndicator(
+              modifier = Modifier.size(13.dp),
+              strokeWidth = 1.8.dp,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            val label = stringResource(R.string.cloud_waking_title)
+            Text(
+              text = if (elapsedSec >= 2) "$label · ${elapsedSec}s" else label,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       }
@@ -311,13 +303,130 @@ private fun CloudInviteGateBanner(
 }
 
 @Composable
+internal fun SettingsAccountHeaderCard(
+  cloudProfile: GatewayProfile?,
+  onClick: () -> Unit,
+) {
+  val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+  val bootstrap = runtime.bootstrap
+  val email = cloudProfile?.cloudEmail ?: bootstrap?.email.orEmpty()
+  val displayName = bootstrap?.displayName?.takeIf(String::isNotBlank)
+    ?: email.substringBefore('@').takeIf(String::isNotBlank)
+    ?: "XOPC Cloud"
+  val creditsSuffix = bootstrap?.creditsBalance?.let { stringResource(R.string.cloud_credits_value, it) }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(themedCorners(18))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 15.dp, vertical = 14.dp)
+      .testTag("settings-account-card"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(13.dp),
+  ) {
+    if (cloudProfile != null) {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = displayName.firstOrNull()?.uppercase() ?: "X",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = displayName,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = "XOPC Cloud",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.primaryContainer)
+              .padding(horizontal = 7.dp, vertical = 2.dp),
+          )
+        }
+        val subtitle = listOfNotNull(
+          email.takeIf(String::isNotBlank),
+          creditsSuffix,
+        ).joinToString(" · ").ifBlank { stringResource(R.string.cloud_account_section) }
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    } else {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.ic_cloud_outline),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(22.dp),
+        )
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(R.string.settings_account_signin_title),
+          style = MaterialTheme.typography.bodyLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = stringResource(R.string.settings_account_signin_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    ActionIcon(
+      R.drawable.action_chevron_right,
+      size = 16.dp,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+@Composable
 internal fun CloudAccountSettingsSection(
   profile: GatewayProfile,
   actions: CloudAuthActions,
+  fallbackHostName: String? = null,
 ) {
   if (!profile.isCloud) return
   val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
   val scope = rememberCoroutineScope()
+  var confirmSignOut by remember { mutableStateOf(false) }
   var confirmDelete by remember { mutableStateOf(false) }
   var deleting by remember { mutableStateOf(false) }
   var deleteError by remember { mutableStateOf<String?>(null) }
@@ -391,7 +500,7 @@ internal fun CloudAccountSettingsSection(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       TextButton(
-        onClick = { actions.signOutCloud(profile.gatewayId) },
+        onClick = { confirmSignOut = true },
         enabled = !deleting,
         modifier = Modifier.testTag("cloud-sign-out"),
       ) {
@@ -552,6 +661,26 @@ internal fun CloudAccountSettingsSection(
         color = MaterialTheme.colorScheme.error,
       )
     }
+  }
+
+  if (confirmSignOut) {
+    XopcConfirmDialog(
+      onDismiss = { confirmSignOut = false },
+      onConfirm = {
+        confirmSignOut = false
+        actions.signOutCloud(profile.gatewayId)
+      },
+      title = stringResource(R.string.cloud_sign_out_confirm_title),
+      message = if (!fallbackHostName.isNullOrBlank()) {
+        stringResource(R.string.cloud_sign_out_fallback_message, fallbackHostName)
+      } else {
+        stringResource(R.string.cloud_sign_out_empty_message)
+      },
+      confirmLabel = stringResource(R.string.cloud_sign_out),
+      cancelLabel = stringResource(R.string.conversations_cancel),
+      destructive = true,
+      confirmTag = "cloud-sign-out-confirm",
+    )
   }
 
   if (confirmDelete) {

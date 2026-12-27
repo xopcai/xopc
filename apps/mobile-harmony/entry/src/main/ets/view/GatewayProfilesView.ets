@@ -1,21 +1,26 @@
-import { xopcConfirmDialog } from '../common/dialogActions';
-import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
+import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcProfile, XopcRoute } from '../model/gateway';
 import { gatewaySession } from '../service/gatewaySession';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcLinkPathKind, XopcLinkPathSnapshot } from '../service/xopcLinkTransport';
+import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { connectionModel, XopcConnectionViewModel, XopcGatewayProbeState } from '../viewmodel/connectionViewModel';
-import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
+import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcSectionLabel, XopcSheetHeader } from './MobileComponents';
 
 @ComponentV2
 export struct XopcGatewayProfilesView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
   @Local connection: XopcConnectionViewModel = connectionModel;
+  @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
+  @Local detailGatewayId: string = '';
+  @Local showDetailSheet: boolean = false;
+  @Local showAddSheet: boolean = false;
+  @Local refreshing: boolean = false;
   @Local editingId: string = '';
   @Local editedName: string = '';
-  @Local expandedId: string = '';
   @Local p2pPath?: XopcLinkPathSnapshot;
   @Local reprobingP2p: boolean = false;
   private p2pEpoch: number = 0;
@@ -34,8 +39,20 @@ export struct XopcGatewayProfilesView {
     void this.refreshP2pPath();
   }
 
+  private cloudProfile(): XopcProfile | undefined {
+    return this.connection.profiles.find((p: XopcProfile): boolean => p.kind === 'cloud');
+  }
+
+  private selfHostedProfiles(): XopcProfile[] {
+    return this.connection.profiles.filter((p: XopcProfile): boolean => p.kind !== 'cloud');
+  }
+
+  private detailProfile(): XopcProfile | undefined {
+    return this.connection.profiles.find((p: XopcProfile): boolean => p.gatewayId === this.detailGatewayId);
+  }
+
   private isActiveP2pProfile(profile: XopcProfile): boolean {
-    if (profile.gatewayId !== this.connection.activeGatewayId) return false;
+    if (profile.kind === 'cloud' || profile.gatewayId !== this.connection.activeGatewayId) return false;
     const selectedId = this.selectedRouteId(profile);
     const activeRoute = profile.routes.find((route: XopcRoute): boolean => route.id === selectedId) ?? profile.routes[0];
     return activeRoute?.kind === 'p2p' || activeRoute?.p2pLink !== undefined;
@@ -91,10 +108,6 @@ export struct XopcGatewayProfilesView {
     return url.replace(/^https:\/\//, '');
   }
 
-  private origin(profile: XopcProfile): string {
-    return this.formatRouteDisplay(this.preferredRoute(profile));
-  }
-
   private preferredRoute(profile: XopcProfile): string {
     return profile.routes.find((route: XopcRoute): boolean => route.id === this.selectedRouteId(profile))?.url ?? '';
   }
@@ -143,13 +156,26 @@ export struct XopcGatewayProfilesView {
       confirmLabel: $r('app.string.gateways_remove'),
       destructive: true,
     });
-    if (confirmed) await this.connection.remove(profile.gatewayId);
+    if (confirmed) {
+      this.showDetailSheet = false;
+      this.detailGatewayId = '';
+      await this.connection.remove(profile.gatewayId);
+    }
+  }
+
+  private openDetail(profile: XopcProfile): void {
+    this.detailGatewayId = profile.gatewayId;
+    this.editingId = '';
+    this.showDetailSheet = true;
+    if (this.isActiveP2pProfile(profile)) {
+      void this.refreshP2pPath();
+    }
   }
 
   @Builder
   header() {
     XopcPageHeader({
-      heading: $r('app.string.gateways_title'),
+      heading: $r('app.string.connections_title'),
       showStaticTitle: true,
       backVisible: true,
       backId: 'gateways-back',
@@ -160,237 +186,390 @@ export struct XopcGatewayProfilesView {
       actionId: 'gateways-add',
       actionTone: 'accent',
       actionEnabled: !this.connection.busy,
-      onAction: (): void => { this.connection.addGateway(); },
+      onAction: (): void => { this.showAddSheet = true; },
     })
   }
 
   @Builder
-  summary(profile: XopcProfile) {
-    Button({ type: ButtonType.Normal }) {
-      Column({ space: 12 }) {
+  cloudRow(profile: XopcProfile) {
+    Row({ space: 12 }) {
+      Button({ type: ButtonType.Normal }) {
         Row({ space: 12 }) {
           Column() {
-            SymbolGlyph($r('sys.symbol.link')).fontSize(20).fontColor([this.colors.accent])
+            SymbolGlyph($r('sys.symbol.cloud')).fontSize(19).fontColor([this.colors.accent])
           }.width(38).height(38).justifyContent(FlexAlign.Center)
-            .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(12))
-            .accessibilityLevel('no-hide-descendants')
+            .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
           Column({ space: 3 }) {
+            Text(profile.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Row({ space: 6 }) {
-              Text(profile.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              if (profile.kind === 'cloud') {
-                Text($r('app.string.cloud_badge')).fontSize(11).fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.accent).padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                  .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(6)).maxLines(1)
-              }
-            }
-            Text(profile.kind === 'cloud' && profile.cloudEmail ? profile.cloudEmail : this.origin(profile))
-              .fontSize(13).fontColor(this.colors.secondary)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(profile.kind === 'cloud'
-              ? this.origin(profile)
-              : $r('app.string.gateways_server_version',
-                  this.connection.probeState(profile.gatewayId)?.result?.version || '—'))
-              .id('gateway-version-' + profile.gatewayId).fontSize(12).fontColor(this.colors.secondary)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Row().width(7).height(7).borderRadius(4)
+                .backgroundColor(this.connection.probeState(profile.gatewayId)?.phase === 'offline' ? this.colors.danger : this.colors.success)
+              Text(profile.cloudEmail || this.cloudRuntime.email || this.formatRouteDisplay(this.preferredRoute(profile)))
+                .id('gateway-status-' + profile.gatewayId)
+                .fontSize(13).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+            }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          SymbolGlyph(this.expandedId === profile.gatewayId ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-            .fontSize(14).fontColor([this.colors.tertiary]).accessibilityLevel('no')
-        }.width('100%')
-        Row({ space: 8 }) {
-          Row().width(7).height(7).borderRadius(4)
-            .backgroundColor(this.statusColor(this.connection.probeState(profile.gatewayId)))
-          Text(this.statusText(this.connection.probeState(profile.gatewayId))).id('gateway-status-' + profile.gatewayId)
-            .fontSize(13).fontColor(this.statusColor(this.connection.probeState(profile.gatewayId)))
-            .layoutWeight(1).maxLines(2)
           if (profile.gatewayId === this.connection.activeGatewayId) {
-            Text($r('app.string.gateways_current')).fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.accent).padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(10)).maxLines(1)
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(17).fontColor([this.colors.accent])
           }
-        }.width('100%').constraintSize({ minHeight: 24 })
-        if (this.isActiveP2pProfile(profile) && this.p2pPath) {
-          Row({ space: 6 }) {
-            Text(this.p2pPathLabel(this.p2pPath.selectedKind))
-              .id('gateway-p2p-path-' + profile.gatewayId)
-              .fontSize(12).fontWeight(FontWeight.Medium)
-              .fontColor(this.p2pPathColor(this.p2pPath.selectedKind))
-            if (this.p2pRttText(this.p2pPath)) {
-              Text('· ' + this.p2pRttText(this.p2pPath))
-                .fontSize(12).fontColor(this.colors.secondary)
+        }.width('100%').padding({ left: 14, right: 6, top: 12, bottom: 12 })
+      }.id('gateway-select-' + profile.gatewayId).layoutWeight(1).padding(0)
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .onClick((): void => {
+          if (profile.gatewayId !== this.connection.activeGatewayId) {
+            void this.connection.activate(profile.gatewayId);
+          }
+        })
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.info_circle')).fontSize(19).fontColor([this.colors.tertiary])
+      }.id('gateway-cloud-info').width(38).height(38).padding(0).margin({ right: 8 })
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .accessibilityText($r('app.string.cloud_account_section'))
+        .onClick((): void => { this.connection.requestOpenCloudAccount(); })
+    }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
+  }
+
+  @Builder
+  selfHostedRow(profile: XopcProfile) {
+    Row({ space: 8 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 12 }) {
+          Column() {
+            SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(19).fontColor([this.colors.foreground])
+          }.width(38).height(38).justifyContent(FlexAlign.Center)
+            .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
+          Column({ space: 3 }) {
+            Text(profile.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Row({ space: 6 }) {
+              Row().width(7).height(7).borderRadius(4)
+                .backgroundColor(this.statusColor(this.connection.probeState(profile.gatewayId)))
+              if (this.isActiveP2pProfile(profile) && this.p2pPath) {
+                Text(this.p2pPathLabel(this.p2pPath.selectedKind))
+                  .id('gateway-p2p-path-' + profile.gatewayId)
+                  .fontSize(13).fontColor(this.p2pPathColor(this.p2pPath.selectedKind))
+                if (this.p2pRttText(this.p2pPath)) {
+                  Text('· ' + this.p2pRttText(this.p2pPath)).fontSize(12).fontColor(this.colors.secondary)
+                }
+              } else {
+                Text(this.statusText(this.connection.probeState(profile.gatewayId)))
+                  .id('gateway-status-' + profile.gatewayId)
+                  .fontSize(13).fontColor(this.statusColor(this.connection.probeState(profile.gatewayId)))
+                if (this.connection.probeState(profile.gatewayId)?.result?.latencyMs !== undefined) {
+                  Text('· ' + (this.connection.probeState(profile.gatewayId)?.result?.latencyMs ?? 0).toString() + ' ms')
+                    .fontSize(12).fontColor(this.colors.secondary)
+                }
+              }
+            }.width('100%')
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (profile.gatewayId === this.connection.activeGatewayId) {
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(17).fontColor([this.colors.accent])
+          }
+        }.width('100%').padding({ left: 14, right: 6, top: 12, bottom: 12 })
+      }.id('gateway-select-' + profile.gatewayId).layoutWeight(1).padding(0)
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .onClick((): void => {
+          if (profile.gatewayId !== this.connection.activeGatewayId) {
+            if (this.canSwitch(profile.gatewayId)) {
+              void this.connection.activate(profile.gatewayId);
+            } else {
+              this.openDetail(profile);
+              void this.connection.probeOne(profile.gatewayId);
             }
-          }.width('100%')
-        }
-      }.width('100%').padding(14)
-    }.id('gateway-select-' + profile.gatewayId).width('100%').padding(0).backgroundColor(Color.Transparent)
-      .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-      .clickEffect(xopcClickEffect())
-      .accessibilitySelected(profile.gatewayId === this.connection.activeGatewayId)
-      .onClick((): void => {
-        const expanding = this.expandedId !== profile.gatewayId;
-        this.expandedId = expanding ? profile.gatewayId : '';
-        this.editingId = '';
-        if (expanding && this.isActiveP2pProfile(profile)) {
-          void this.refreshP2pPath();
-        }
+          }
+        })
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.info_circle')).fontSize(19).fontColor([this.colors.tertiary])
+      }.id('gateway-detail-' + profile.gatewayId).width(38).height(38).padding(0).margin({ right: 8 })
+        .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
+        .accessibilityText($r('app.string.gateways_details'))
+        .onClick((): void => { this.openDetail(profile); })
+    }.width('100%')
+  }
+
+  @Builder
+  addConnectionSheet() {
+    Column({ space: 12 }) {
+      XopcSheetHeader({
+        title: this.cloudProfile() ? $r('app.string.add_connection_sheet_title_self_hosted') : $r('app.string.add_connection_sheet_title'),
+        onClose: (): void => { this.showAddSheet = false; },
       })
+      Column() {
+        if (!this.cloudProfile()) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 12 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.cloud')).fontSize(19).fontColor([this.colors.accent])
+              }.width(38).height(38).justifyContent(FlexAlign.Center)
+                .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
+              Column({ space: 2 }) {
+                Row({ space: 6 }) {
+                  Text($r('app.string.cloud_signin_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                  Text($r('app.string.onboarding_recommended_badge')).fontSize(11).fontColor(this.colors.accent)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 }).backgroundColor(this.colors.accentSoft).borderRadius(999)
+                }
+                Text($r('app.string.add_connection_cloud_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+            }.width('100%').padding(14)
+          }.id('add-sheet-cloud').width('100%').padding(0).backgroundColor(Color.Transparent)
+            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('cloud'); })
+          Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 64, right: 14 })
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 12 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(19).fontColor([this.colors.foreground])
+              }.width(38).height(38).justifyContent(FlexAlign.Center)
+                .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
+              Column({ space: 2 }) {
+                Text($r('app.string.add_connection_self_hosted_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.add_connection_self_hosted_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+            }.width('100%').padding(14)
+          }.id('add-sheet-self-hosted').width('100%').padding(0).backgroundColor(Color.Transparent)
+            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('self-hosted'); })
+        } else {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 12 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.qrcode')).fontSize(19).fontColor([this.colors.accent])
+              }.width(38).height(38).justifyContent(FlexAlign.Center)
+                .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
+              Column({ space: 2 }) {
+                Text($r('app.string.add_connection_scan_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.add_connection_scan_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+            }.width('100%').padding(14)
+          }.id('add-sheet-scan').width('100%').padding(0).backgroundColor(Color.Transparent)
+            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('scan'); })
+          Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 64, right: 14 })
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 12 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.link')).fontSize(19).fontColor([this.colors.foreground])
+              }.width(38).height(38).justifyContent(FlexAlign.Center)
+                .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
+              Column({ space: 2 }) {
+                Text($r('app.string.pair_manual')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.add_connection_link_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+            }.width('100%').padding(14)
+          }.id('add-sheet-paste-link').width('100%').padding(0).backgroundColor(Color.Transparent)
+            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('paste-link'); })
+        }
+      }.width('100%').backgroundColor(this.colors.surface).borderRadius(this.colors.corner(18))
+
+      if (this.cloudProfile()) {
+        Text($r('app.string.add_connection_companion_note'))
+          .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4 })
+      }
+    }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 24 })
   }
 
   @Builder
   detailValue(label: Resource, content: string) {
     Row({ space: 10 }) {
-      Text(label).fontSize(12).fontColor(this.colors.secondary)
-      Text(content).fontSize(12).fontColor(this.colors.foreground).textAlign(TextAlign.End)
+      Text(label).fontSize(13).fontColor(this.colors.secondary)
+      Text(content).fontSize(13).fontColor(this.colors.foreground).textAlign(TextAlign.End)
         .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.width('100%')
   }
 
   @Builder
-  details(profile: XopcProfile) {
-    Column({ space: 8 }) {
-      if (this.connection.probeState(profile.gatewayId)?.phase === 'offline') {
-        Text(this.probeError(this.connection.probeState(profile.gatewayId)?.error ?? ''))
-          .fontSize(13).lineHeight(19).fontColor(this.colors.danger).width('100%')
-          .padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
-      } else if (this.connection.probeState(profile.gatewayId)?.result) {
-        Column({ space: 6 }) {
-          this.detailValue($r('app.string.gateways_latency'),
-            (this.connection.probeState(profile.gatewayId)?.result?.latencyMs ?? 0).toString() + ' ms')
-          this.detailValue($r('app.string.gateways_checked_at'),
-            new Date(this.connection.probeState(profile.gatewayId)?.result?.checkedAt ?? 0).toLocaleString())
-          if (this.connection.probeState(profile.gatewayId)?.result?.routeUrl !== this.preferredRoute(profile)) {
-            this.detailValue($r('app.string.gateways_route'),
-              this.formatRouteDisplay(this.connection.probeState(profile.gatewayId)?.result?.routeUrl ?? ''))
-          }
-        }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
-      }
-      if (this.isActiveP2pProfile(profile)) {
-        Row({ space: 10 }) {
-          Column({ space: 2 }) {
-            Text($r('app.string.gateways_p2p_path')).fontSize(12).fontColor(this.colors.secondary)
-            Row({ space: 6 }) {
-              Text(this.p2pPathLabel(this.p2pPath?.selectedKind ?? 'unknown'))
-                .fontSize(13).fontWeight(FontWeight.Medium)
-                .fontColor(this.p2pPathColor(this.p2pPath?.selectedKind ?? 'unknown'))
-              if (this.p2pRttText(this.p2pPath)) {
-                Text(this.p2pRttText(this.p2pPath))
-                  .fontSize(12).fontColor(this.colors.secondary)
-              }
-            }
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          Button(this.reprobingP2p ? $r('app.string.gateways_p2p_reprobing') : $r('app.string.gateways_p2p_reprobe'))
-            .id('gateway-p2p-reprobe-' + profile.gatewayId)
-            .height(36).fontSize(12).fontColor(this.colors.accent)
-            .backgroundColor(this.colors.accentSoft)
-            .padding({ left: 12, right: 12 })
-            .enabled(!this.reprobingP2p && !this.connection.busy)
-            .onClick((): void => { void this.reprobeP2p(); })
-        }.width('100%').padding(12).backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
-      }
-      if (profile.gatewayId === this.connection.activeGatewayId && profile.routes.length > 1) {
-        Text($r('app.string.gateways_routes')).width('100%').fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground)
-        ForEach(profile.routes, (item: XopcRoute) => {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 8 }) {
-              Column({ space: 3 }) {
-                Text(this.routeLabel(item.kind)).fontSize(14).fontColor(this.colors.foreground)
-                Text(this.formatRouteDisplay(item.url)).fontSize(12).fontColor(this.colors.secondary)
-                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              if (item.id === this.selectedRouteId(profile)) {
-                Text($r('app.string.gateways_route_current')).fontSize(12).fontColor(this.colors.accent)
-              }
-            }.width('100%').padding(10)
-          }.id('gateway-route-' + item.id).width('100%').constraintSize({ minHeight: 44 })
-            .backgroundColor(this.colors.input).borderRadius(this.colors.corner(12))
-            .accessibilitySelected(item.id === this.selectedRouteId(profile))
-            .enabled(!this.connection.busy && item.id !== this.selectedRouteId(profile))
-            .onClick((): void => { void this.connection.selectRoute(profile.gatewayId, item.id); })
-        }, (item: XopcRoute): string => item.id)
-      }
-      Row({ space: 8 }) {
-        if (profile.gatewayId !== this.connection.activeGatewayId) {
-          Button($r('app.string.gateways_switch')).id('gateway-switch-' + profile.gatewayId)
-            .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.onAccent)
-            .backgroundColor(this.colors.accent).enabled(this.canSwitch(profile.gatewayId))
-            .onClick((): void => { void this.connection.activate(profile.gatewayId); })
-        }
-        Button($r('app.string.gateways_check')).id('gateway-check-' + profile.gatewayId)
-          .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
-          .enabled(this.connection.probeState(profile.gatewayId)?.phase !== 'checking' && !this.connection.busy)
-          .onClick((): void => {
-            void this.connection.probeOne(profile.gatewayId).then((): void => {
-              if (this.isActiveP2pProfile(profile)) void this.refreshP2pPath();
-            });
+  hostDetailSheet() {
+    Scroll() {
+      Column({ space: 12 }) {
+        if (this.detailProfile()) {
+          XopcSheetHeader({
+            title: this.detailProfile()!.name,
+            onClose: (): void => { this.showDetailSheet = false; this.editingId = ''; },
           })
-      }.width('100%')
-      if (this.editingId === profile.gatewayId) {
-        TextInput({ text: this.editedName, placeholder: $r('app.string.gateways_name') })
-          .id('gateway-name').height(44).maxLength(80).fontColor(this.colors.foreground).backgroundColor(this.colors.input)
-          .onChange((text: string): void => { this.editedName = text; })
-        Row({ space: 8 }) {
-          Button($r('app.string.cancel')).height(44).backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
-            .enabled(!this.connection.busy).onClick((): void => { this.editingId = ''; })
-          Button($r('app.string.save')).id('gateway-rename-save').height(44).backgroundColor(this.colors.accent)
-            .fontColor(this.colors.onAccent).enabled(!this.connection.busy && !!this.editedName.trim())
-            .onClick(async (): Promise<void> => {
-              await this.connection.rename(profile.gatewayId, this.editedName);
-              if (!this.connection.errorMessage) this.editingId = '';
-            })
-        }.width('100%').justifyContent(FlexAlign.End)
-      } else {
-        Row({ space: 8 }) {
-          Button($r('app.string.gateways_rename')).height(44).fontSize(13).backgroundColor(Color.Transparent)
-            .fontColor(this.colors.secondary).enabled(!this.connection.busy)
-            .onClick((): void => { this.editingId = profile.gatewayId; this.editedName = profile.name; })
-          Blank().layoutWeight(1)
-          Button($r('app.string.gateways_remove')).height(44).fontSize(13).backgroundColor(Color.Transparent)
-            .fontColor(this.colors.danger).enabled(!this.connection.busy)
-            .onClick((): void => { void this.remove(profile); })
-        }.width('100%')
-      }
-    }.width('100%').padding({ left: 14, right: 14, bottom: 6 })
-      .transition(xopcRevealTransition(TransitionEdge.TOP, this.layout.reduceMotion))
+          Column({ space: 8 }) {
+            this.detailValue($r('app.string.gateways_server_version_label'),
+              this.connection.probeState(this.detailProfile()!.gatewayId)?.result?.version || '—')
+            this.detailValue($r('app.string.gateways_address_label'),
+              this.formatRouteDisplay(this.preferredRoute(this.detailProfile()!)))
+            if (this.connection.probeState(this.detailProfile()!.gatewayId)?.result) {
+              this.detailValue($r('app.string.gateways_latency'),
+                (this.connection.probeState(this.detailProfile()!.gatewayId)?.result?.latencyMs ?? 0).toString() + ' ms')
+            }
+            if (this.connection.probeState(this.detailProfile()!.gatewayId)?.phase === 'offline') {
+              Text(this.probeError(this.connection.probeState(this.detailProfile()!.gatewayId)?.error ?? ''))
+                .fontSize(13).lineHeight(19).fontColor(this.colors.danger).width('100%')
+            }
+          }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.surface)
+
+          if (this.isActiveP2pProfile(this.detailProfile()!)) {
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text($r('app.string.gateways_p2p_path')).fontSize(12).fontColor(this.colors.secondary)
+                Row({ space: 6 }) {
+                  Text(this.p2pPathLabel(this.p2pPath?.selectedKind ?? 'unknown'))
+                    .fontSize(13).fontWeight(FontWeight.Medium)
+                    .fontColor(this.p2pPathColor(this.p2pPath?.selectedKind ?? 'unknown'))
+                  if (this.p2pRttText(this.p2pPath)) {
+                    Text(this.p2pRttText(this.p2pPath)).fontSize(12).fontColor(this.colors.secondary)
+                  }
+                }
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Button(this.reprobingP2p ? $r('app.string.gateways_p2p_reprobing') : $r('app.string.gateways_p2p_reprobe'))
+                .id('gateway-p2p-reprobe-' + this.detailProfile()!.gatewayId)
+                .height(36).fontSize(12).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+                .padding({ left: 12, right: 12 }).enabled(!this.reprobingP2p && !this.connection.busy)
+                .onClick((): void => { void this.reprobeP2p(); })
+            }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.surface)
+          }
+
+          if (this.detailProfile()!.gatewayId === this.connection.activeGatewayId && this.detailProfile()!.routes.length > 1) {
+            XopcSectionLabel({ heading: $r('app.string.gateways_routes') })
+            Column() {
+              ForEach(this.detailProfile()!.routes, (item: XopcRoute, idx: number) => {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 8 }) {
+                    Column({ space: 3 }) {
+                      Text(this.routeLabel(item.kind)).fontSize(14).fontColor(this.colors.foreground)
+                      Text(this.formatRouteDisplay(item.url)).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                    if (item.id === this.selectedRouteId(this.detailProfile()!)) {
+                      SymbolGlyph($r('sys.symbol.checkmark')).fontSize(16).fontColor([this.colors.accent])
+                    }
+                  }.width('100%').padding(12)
+                }.id('gateway-route-' + item.id).width('100%').backgroundColor(Color.Transparent)
+                  .enabled(!this.connection.busy && item.id !== this.selectedRouteId(this.detailProfile()!))
+                  .onClick((): void => { void this.connection.selectRoute(this.detailProfile()!.gatewayId, item.id); })
+                if (idx < this.detailProfile()!.routes.length - 1) {
+                  Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 12, right: 12 })
+                }
+              }, (item: XopcRoute): string => item.id)
+            }.width('100%').backgroundColor(this.colors.surface).borderRadius(this.colors.corner(16))
+          }
+
+          Row({ space: 8 }) {
+            if (this.detailProfile()!.gatewayId !== this.connection.activeGatewayId) {
+              Button($r('app.string.gateways_switch')).id('gateway-switch-' + this.detailProfile()!.gatewayId)
+                .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.onAccent)
+                .backgroundColor(this.colors.accent).enabled(this.canSwitch(this.detailProfile()!.gatewayId))
+                .onClick((): void => {
+                  this.showDetailSheet = false;
+                  void this.connection.activate(this.detailProfile()!.gatewayId);
+                })
+            }
+            Button($r('app.string.gateways_check')).id('gateway-check-' + this.detailProfile()!.gatewayId)
+              .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
+              .enabled(this.connection.probeState(this.detailProfile()!.gatewayId)?.phase !== 'checking' && !this.connection.busy)
+              .onClick((): void => {
+                void this.connection.probeOne(this.detailProfile()!.gatewayId).then((): void => {
+                  if (this.detailProfile() && this.isActiveP2pProfile(this.detailProfile()!)) void this.refreshP2pPath();
+                });
+              })
+          }.width('100%')
+
+          if (this.editingId === this.detailProfile()!.gatewayId) {
+            TextInput({ text: this.editedName, placeholder: $r('app.string.gateways_name') })
+              .id('gateway-name').height(44).maxLength(80).fontColor(this.colors.foreground).backgroundColor(this.colors.input)
+              .onChange((text: string): void => { this.editedName = text; })
+            Row({ space: 8 }) {
+              Button($r('app.string.cancel')).height(44).backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
+                .enabled(!this.connection.busy).onClick((): void => { this.editingId = ''; })
+              Button($r('app.string.save')).id('gateway-rename-save').height(44).backgroundColor(this.colors.accent)
+                .fontColor(this.colors.onAccent).enabled(!this.connection.busy && !!this.editedName.trim())
+                .onClick(async (): Promise<void> => {
+                  await this.connection.rename(this.detailProfile()!.gatewayId, this.editedName);
+                  if (!this.connection.errorMessage) this.editingId = '';
+                })
+            }.width('100%').justifyContent(FlexAlign.End)
+          } else {
+            Row({ space: 8 }) {
+              Button($r('app.string.gateways_rename')).height(44).fontSize(14).backgroundColor(Color.Transparent)
+                .fontColor(this.colors.secondary).enabled(!this.connection.busy)
+                .onClick((): void => { this.editingId = this.detailProfile()!.gatewayId; this.editedName = this.detailProfile()!.name; })
+              Blank().layoutWeight(1)
+              if (this.detailProfile()!.kind !== 'cloud') {
+                Button($r('app.string.gateways_remove')).height(44).fontSize(14).backgroundColor(Color.Transparent)
+                  .fontColor(this.colors.danger).enabled(!this.connection.busy)
+                  .onClick((): void => { void this.remove(this.detailProfile()!); })
+              }
+            }.width('100%')
+          }
+        }
+      }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 24 })
+    }.width('100%')
   }
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      List({ space: 12 }) {
-        ForEach(this.connection.profiles, (profile: XopcProfile) => {
-          ListItem() {
-            Column() {
-              this.summary(profile)
-              if (this.expandedId === profile.gatewayId) {
-                this.details(profile)
-              }
-            }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel).clip(true)
-          }
-        }, (profile: XopcProfile): string => profile.gatewayId + ':' + profile.name)
-        if (!this.connection.profiles.length) {
-          ListItem() {
-            Column({ space: 12 }) {
-              SymbolGlyph($r('sys.symbol.link')).fontSize(24).fontColor([this.colors.accent])
-              Text($r('app.string.gateways_empty')).fontSize(15).fontColor(this.colors.secondary)
-                .textAlign(TextAlign.Center)
-              Button($r('app.string.gateways_add')).height(44).fontColor(this.colors.onAccent)
-                .backgroundColor(this.colors.accent).enabled(!this.connection.busy)
-                .onClick((): void => { this.connection.addGateway(); })
-            }.width('100%').padding(20).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
-          }
-        }
-        if (this.connection.busy) {
-          ListItem() { Text($r('app.string.gateways_working')).fontColor(this.colors.secondary).padding(12) }
-        }
-        if (this.connection.errorMessage) {
-          ListItem() {
-            Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED' ? $r('app.string.gateways_route_failed') : $r('app.string.gateways_failed'))
-              .id('gateways-error').fontColor(this.colors.danger).padding(12)
-          }
-        }
-      }.id('gateways-list').width('100%').height('100%')
-        .padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 24 }).scrollBar(BarState.Off)
+      Refresh({ refreshing: $$this.refreshing }) {
+        Scroll() {
+          Column({ space: 8 }) {
+            XopcSectionLabel({ heading: $r('app.string.connections_section_cloud') })
+            if (this.cloudProfile()) {
+              this.cloudRow(this.cloudProfile()!)
+            } else {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 12 }) {
+                  Column() {
+                    SymbolGlyph($r('sys.symbol.cloud')).fontSize(19).fontColor([this.colors.accent])
+                  }.width(38).height(38).justifyContent(FlexAlign.Center)
+                    .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
+                  Column({ space: 2 }) {
+                    Text($r('app.string.cloud_signin_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                    Text($r('app.string.connections_cloud_signin_hint')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                  SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+                }.width('100%').padding(14)
+              }.id('connections-inline-cloud-signin').width('100%').padding(0)
+                .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { this.connection.openCloudSignIn(); })
+            }
+
+            XopcSectionLabel({ heading: $r('app.string.connections_section_self_hosted') })
+            if (this.selfHostedProfiles().length === 0) {
+              Column({ space: 6 }) {
+                Text($r('app.string.connections_self_hosted_empty_title'))
+                  .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                Text($r('app.string.connections_self_hosted_empty_subtitle'))
+                  .fontSize(12).fontColor(this.colors.secondary).textAlign(TextAlign.Center)
+              }.width('100%').padding(20).backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
+            } else {
+              Column() {
+                ForEach(this.selfHostedProfiles(), (profile: XopcProfile, idx: number) => {
+                  this.selfHostedRow(profile)
+                  if (idx < this.selfHostedProfiles().length - 1) {
+                    Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 64, right: 14 })
+                  }
+                }, (profile: XopcProfile): string => profile.gatewayId + ':' + profile.name)
+              }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
+            }
+
+            Text($r('app.string.connections_footer_note'))
+              .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4, top: 4 })
+
+            if (this.connection.busy) {
+              Text($r('app.string.gateways_working')).fontColor(this.colors.secondary).padding(8)
+            }
+            if (this.connection.errorMessage) {
+              Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED' ? $r('app.string.gateways_route_failed') : $r('app.string.gateways_failed'))
+                .id('gateways-error').fontColor(this.colors.danger).padding(8)
+            }
+          }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 28 })
+        }.id('gateways-list').width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.Top)
+      }.onRefreshing((): void => {
+        void this.connection.probeAll().finally((): void => {
+          this.refreshing = false;
+          void this.refreshP2pPath();
+        });
+      })
       this.header()
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
+      .bindSheet($$this.showAddSheet, this.addConnectionSheet(), xopcSheetOptions('compact'))
+      .bindSheet($$this.showDetailSheet, this.hostDetailSheet(), xopcSheetOptions('large'))
   }
 }

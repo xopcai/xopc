@@ -1,10 +1,11 @@
-import AuthenticationServices
-import CryptoKit
 import OSLog
 import SwiftUI
 
 struct PlatformAccountLink: View {
     @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(AppState.self) private var appState
+    @Environment(PlatformAccountSession.self) private var session
 
     static var isAvailable: Bool {
         true
@@ -14,23 +15,100 @@ struct PlatformAccountLink: View {
         Bundle.main.bundleIdentifier == "ai.xopc.xopc"
     }
 
+    private var isSignedIn: Bool {
+        appState.cloudProfile != nil || session.account != nil
+    }
+
+    private var titleText: String {
+        if let name = CloudRuntimeStatus.shared.bootstrap?.user.name, !name.isEmpty {
+            return name
+        }
+        if let name = session.account?.name, !name.isEmpty {
+            return name
+        }
+        if let email = CloudRuntimeStatus.shared.bootstrap?.user.email ?? session.account?.email, !email.isEmpty {
+            return email
+        }
+        return "XOPC Cloud"
+    }
+
+    private var subtitleText: String {
+        let email = CloudRuntimeStatus.shared.bootstrap?.user.email ?? session.account?.email
+        if let credits = CloudRuntimeStatus.shared.bootstrap?.credits {
+            if let email, !email.isEmpty, email != titleText {
+                return "\(email) · \(credits.availableFormatted) Credits"
+            }
+            return "\(credits.availableFormatted) Credits"
+        }
+        if let email, !email.isEmpty, email != titleText {
+            return email
+        }
+        return AppLocalization.string("cloud_account_instance_status", locale: locale)
+    }
+
+    private var initials: String {
+        String(titleText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
+    }
+
     var body: some View {
         NavigationLink {
             PlatformAccountView()
         } label: {
-            Label(AppLocalization.string("platform_account_title", locale: locale), systemImage: "person.crop.circle")
+            HStack(spacing: 13) {
+                if isSignedIn {
+                    Text(initials.isEmpty ? "X" : initials)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.action)
+                        .frame(width: 44, height: 44)
+                        .background(mobileTheme.accentSoft, in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(verbatim: titleText)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(mobileTheme.foreground)
+                                .lineLimit(1)
+                            Text("XOPC Cloud")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.action)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(mobileTheme.accentSoft, in: Capsule())
+                        }
+                        Text(verbatim: subtitleText)
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Image(systemName: "icloud.fill")
+                        .font(.title3)
+                        .foregroundStyle(mobileTheme.action)
+                        .frame(width: 44, height: 44)
+                        .background(mobileTheme.accentSoft, in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(AppLocalization.string("settings_account_signin_title", locale: locale))
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                        Text(AppLocalization.string("settings_account_signin_subtitle", locale: locale))
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.vertical, 3)
         }
         .accessibilityIdentifier("settings-platform-account")
     }
 }
 
-private struct PlatformAccountView: View {
+struct PlatformAccountView: View {
     @Environment(\.locale) private var locale
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.mobileTheme) private var mobileTheme
     @Environment(PlatformAccountSession.self) private var session
     @Environment(AppState.self) private var appState
-    @State private var nonce: String?
     @State private var showingCloudSignIn = false
+    @State private var confirmingSignOut = false
     @State private var confirmingDeleteAccount = false
     @State private var deleteBusy = false
     @State private var refreshCreditsBusy = false
@@ -84,23 +162,17 @@ private struct PlatformAccountView: View {
                         }
                     }
                     Button(localized("platform_account_sign_out"), role: .destructive) {
-                        Task { await signOutAll() }
+                        confirmingSignOut = true
                     }
                     .disabled(session.busy || deleteBusy)
                 } else if session.busy {
                     ProgressView()
                 } else {
-                    if PlatformAccountLink.supportsAppleSignIn {
-                        SignInWithAppleButton(.signIn, onRequest: configure, onCompletion: complete)
-                            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                            .frame(height: 46)
-                            .disabled(nonce != nil)
-                            .accessibilityIdentifier("platform-account-apple-sign-in")
-                    }
                     Button {
                         showingCloudSignIn = true
                     } label: {
-                        Label(localized("cloud_auth_sign_in_with_email"), systemImage: "envelope")
+                        Label(localized("登录 XOPC Cloud"), systemImage: "icloud.fill")
+                            .font(.body.weight(.semibold))
                     }
                     .accessibilityIdentifier("platform-account-email-sign-in")
                 }
@@ -249,6 +321,22 @@ private struct PlatformAccountView: View {
                 .mobileSheetPreset(.large)
         }
         .confirmationDialog(
+            localized("cloud_sign_out_confirm_title"),
+            isPresented: $confirmingSignOut,
+            titleVisibility: .visible
+        ) {
+            Button(localized("platform_account_sign_out"), role: .destructive) {
+                Task { await signOutAll() }
+            }
+            Button(localized("取消"), role: .cancel) {}
+        } message: {
+            if let fallback = appState.gatewayProfiles.first(where: { !$0.isCloud }) {
+                Text(String(format: localized("cloud_sign_out_fallback_message"), fallback.name))
+            } else {
+                Text(localized("cloud_sign_out_empty_message"))
+            }
+        }
+        .confirmationDialog(
             localized("cloud_account_delete_confirm_title"),
             isPresented: $confirmingDeleteAccount,
             titleVisibility: .visible
@@ -260,7 +348,7 @@ private struct PlatformAccountView: View {
         } message: {
             Text(localized("cloud_account_delete_confirm_message"))
         }
-        .interactiveDismissDisabled(session.busy || deleteBusy || nonce != nil)
+        .interactiveDismissDisabled(session.busy || deleteBusy)
     }
 
     private var isZhLocale: Bool {
@@ -339,49 +427,6 @@ private struct PlatformAccountView: View {
 
     private func localized(_ key: String) -> String {
         AppLocalization.string(key, locale: locale)
-    }
-
-    private func configure(_ request: ASAuthorizationAppleIDRequest) {
-        let nonce = UUID().uuidString + UUID().uuidString
-        self.nonce = nonce
-        session.errorKey = nil
-        actionError = nil
-        request.nonce = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
-        request.requestedScopes = [.email, .fullName]
-    }
-
-    private func complete(_ result: Result<ASAuthorization, any Error>) {
-        let pendingNonce = nonce
-        nonce = nil
-        switch result {
-        case let .success(authorization):
-            guard let pendingNonce,
-                  let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-                  let data = credential.identityToken,
-                  let token = String(data: data, encoding: .utf8)
-            else {
-                session.errorKey = "platform_account_sign_in_failed"
-                return
-            }
-            let user = credential.fullName.map {
-                PlatformAuthClient.AppleUser(name: .init(firstName: $0.givenName, lastName: $0.familyName))
-            }
-            Task {
-                do {
-                    let tokens = try await session.signInAndExchangeForCloud(
-                        with: .init(token: token, nonce: pendingNonce, user: user),
-                        deviceName: CloudAuthClient.currentDeviceName()
-                    )
-                    try appState.activateCloudSession(tokens: tokens)
-                } catch {
-                    actionError = error.localizedDescription
-                }
-            }
-        case let .failure(error):
-            if (error as? ASAuthorizationError)?.code != .canceled {
-                session.errorKey = "platform_account_sign_in_failed"
-            }
-        }
     }
 }
 
