@@ -165,11 +165,7 @@ struct RealtimeVoiceApprovalCardView: View {
             }
         }
         .padding(14)
-        .background(mobileTheme.panel, in: .rect(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(approval.riskLevel == .high ? mobileTheme.danger.opacity(0.45) : mobileTheme.border, lineWidth: 1)
-        )
+        .background(approval.riskLevel == .high ? mobileTheme.dangerSoft : mobileTheme.panel, in: .rect(cornerRadius: 18))
         .accessibilityIdentifier("voice-approval-card")
     }
 
@@ -305,10 +301,6 @@ struct RealtimeVoiceArtifactCardView: View {
         }
         .padding(12)
         .background(mobileTheme.panel, in: .rect(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(mobileTheme.border, lineWidth: 1)
-        )
         .accessibilityIdentifier("voice-artifact-card")
     }
 
@@ -339,6 +331,7 @@ struct RealtimeVoiceWorkspaceDrawer: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let call: RealtimeVoiceCall
 
@@ -401,7 +394,7 @@ struct RealtimeVoiceWorkspaceDrawer: View {
                 }
                 .background(mobileTheme.canvas)
                 .onChange(of: call.transcriptItems.count) {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
                         proxy.scrollTo("workspace-transcript-bottom", anchor: .bottom)
                     }
                 }
