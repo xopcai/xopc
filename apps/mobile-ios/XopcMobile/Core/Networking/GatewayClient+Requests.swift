@@ -271,9 +271,9 @@ extension GatewayClient {
            let retryAfter = Double(retryAfterHeader.trimmingCharacters(in: .whitespacesAndNewlines)),
            retryAfter > 0
         {
-            return min(4.5, max(1.0, retryAfter))
+            return min(4.0, max(0.6, retryAfter))
         }
-        return min(4.0, 1.0 + Double(attempt) * 0.5)
+        return min(4.0, 0.6 + Double(max(0, attempt - 1)) * 0.5)
     }
 
     var encoder: JSONEncoder {

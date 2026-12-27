@@ -837,7 +837,7 @@
 "cloud_auth_error_invalid_otp" = "验证码无效或已过期，请重新输入。";
 "cloud_auth_error_session_expired" = "云端登录状态已过期，请重新登录。";
 "cloud_auth_error_network" = "无法连接 XOPC Cloud，请检查网络连接。";
-"cloud_banner_waking" = "云端助手正在唤醒…";
+"cloud_banner_waking" = "正在唤醒云端空间…";
 "cloud_credits_insufficient_message" = "云端额度不足，请前往网页控制台查看账户余额。";
 "cloud_credits_section_title" = "云端额度";
 "cloud_credits_available" = "当前可用";

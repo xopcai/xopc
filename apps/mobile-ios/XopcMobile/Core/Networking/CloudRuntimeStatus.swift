@@ -138,59 +138,75 @@ struct CloudStatusBanner: View {
     }
 
     var body: some View {
-        if status.inviteRequired {
-            inviteGateCard
-        } else if status.isWaking {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let elapsed = max(0, Int(context.date.timeIntervalSince(status.wakeStartedAt ?? context.date)))
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(mobileTheme.action)
-                    Text(elapsed >= 2
-                        ? "\(localized("cloud_banner_waking")) · \(elapsed)s"
-                        : localized("cloud_banner_waking"))
+        Group {
+            if status.inviteRequired {
+                inviteGateCard
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if status.isWaking {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let elapsed = max(0, Int(context.date.timeIntervalSince(status.wakeStartedAt ?? context.date)))
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(mobileTheme.action)
+                        Text(elapsed >= 2
+                            ? "\(localized("cloud_banner_waking")) · \(elapsed)s"
+                            : localized("cloud_banner_waking"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(mobileTheme.panel.opacity(0.96), in: Capsule())
+                    .overlay(Capsule().strokeBorder(mobileTheme.border.opacity(0.75), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                    .padding(.top, 52)
+                    .accessibilityIdentifier("cloud-waking-banner")
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if status.insufficientCredits {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(mobileTheme.danger)
+                    Text(status.insufficientCreditsMessage ?? localized("cloud_credits_insufficient_message"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        status.dismissInsufficientCredits()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(mobileTheme.panel.opacity(0.96), in: Capsule())
-                .overlay(Capsule().strokeBorder(mobileTheme.line.opacity(0.6), lineWidth: 0.5))
+                .padding(.vertical, 9)
+                .background(
+                    mobileTheme.panel.opacity(0.96),
+                    in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
+                        .strokeBorder(mobileTheme.danger.opacity(0.35), lineWidth: 0.5)
+                )
                 .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
-                .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX)
                 .padding(.top, 52)
-                .accessibilityIdentifier("cloud-waking-banner")
+                .accessibilityIdentifier("cloud-credits-banner")
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-        } else if status.insufficientCredits {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(mobileTheme.warningForeground)
-                Text(status.insufficientCreditsMessage ?? localized("cloud_credits_insufficient_message"))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.warningForeground)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Button {
-                    status.dismissInsufficientCredits()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.warningForeground)
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(mobileTheme.warningFill, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
-            .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-            .padding(.top, 52)
-            .accessibilityIdentifier("cloud-credits-banner")
         }
+        .animation(.snappy(duration: 0.24), value: status.isWaking)
+        .animation(.snappy(duration: 0.24), value: status.insufficientCredits)
+        .animation(.snappy(duration: 0.24), value: status.inviteRequired)
     }
 
     private var inviteGateCard: some View {
@@ -267,9 +283,17 @@ struct CloudStatusBanner: View {
             }
         }
         .padding(14)
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+        .background(
+            mobileTheme.panel.opacity(0.98),
+            in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous)
+                .strokeBorder(mobileTheme.border.opacity(0.75), lineWidth: 0.5)
+        )
+        .shadow(color: Color.black.opacity(0.1), radius: 8, y: 3)
         .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-        .padding(.top, 8)
+        .padding(.top, 52)
         .accessibilityIdentifier("cloud-invite-banner")
     }
 

@@ -482,7 +482,7 @@ struct AppRootView: View {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
-                    if appState.isUsingCloudGateway {
+                    if appState.isUsingCloudGateway && !sidebarOpen {
                         CloudStatusBanner(
                             status: CloudRuntimeStatus.shared,
                             onRedeemInvite: { code in try await appState.redeemCloudInvite(code: code) },
