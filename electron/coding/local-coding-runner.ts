@@ -198,12 +198,23 @@ export class LocalCodingRunner {
     this.wakeWaiters(job);
   }
 
+  private async execGit(
+    cwd: string,
+    args: string[],
+    options?: { timeout?: number; maxBuffer?: number },
+  ): Promise<{ stdout: string; stderr: string }> {
+    const loginPath = await resolveLoginShellPath().catch(() => undefined);
+    return execFileAsync('git', args, {
+      cwd,
+      timeout: options?.timeout ?? 8_000,
+      ...(options?.maxBuffer ? { maxBuffer: options.maxBuffer } : {}),
+      env: applyLoginShellPath({ ...process.env }, loginPath),
+    });
+  }
+
   private async readGitHead(cwd: string): Promise<string | undefined> {
     try {
-      const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd,
-        timeout: 4_000,
-      });
+      const { stdout } = await this.execGit(cwd, ['rev-parse', '--short', 'HEAD'], { timeout: 4_000 });
       return stdout.trim() || undefined;
     } catch {
       return undefined;
@@ -657,14 +668,13 @@ export class LocalCodingRunner {
 
     try {
       const [statusRes, statRes, diffRes] = await Promise.all([
-        execFileAsync('git', ['status', '--short'], { cwd: job.cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
-        execFileAsync('git', ['diff', '--stat', 'HEAD'], { cwd: job.cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
-        execFileAsync('git', ['diff', 'HEAD'], { cwd: job.cwd, timeout: 8_000, maxBuffer: 256 * 1024 }).catch(() => ({ stdout: '' })),
+        this.execGit(job.cwd, ['status', '--short'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        this.execGit(job.cwd, ['diff', '--stat', 'HEAD'], { timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        this.execGit(job.cwd, ['diff', 'HEAD'], { timeout: 8_000, maxBuffer: 256 * 1024 }).catch(() => ({ stdout: '' })),
       ]);
       let rawDiff = diffRes.stdout;
       if (!rawDiff.trim() && job.gitBaselineSha) {
-        const committed = await execFileAsync('git', ['diff', `${job.gitBaselineSha}..HEAD`], {
-          cwd: job.cwd,
+        const committed = await this.execGit(job.cwd, ['diff', `${job.gitBaselineSha}..HEAD`], {
           timeout: 8_000,
           maxBuffer: 256 * 1024,
         }).catch(() => ({ stdout: '' }));
@@ -711,65 +721,56 @@ export class LocalCodingRunner {
 
     const branch = job.worktreeBranch;
     if (action === 'discard') {
-      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], {
-        cwd: job.repoRoot,
-        timeout: 10_000,
-      }).catch(() => {});
-      await execFileAsync('git', ['branch', '-D', branch], {
-        cwd: job.repoRoot,
-        timeout: 5_000,
-      }).catch(() => {});
+      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
+      await this.execGit(job.repoRoot, ['branch', '-D', branch], { timeout: 5_000 }).catch(() => {});
       job.cwd = job.repoRoot;
       return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Removed worktree and deleted branch ${branch}.` });
     }
 
     if (action === 'keep_branch') {
       // Auto-commit uncommitted worktree changes onto the isolated branch before removing worktree dir
-      const wtStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.cwd, timeout: 6_000 }).catch(() => ({ stdout: '' }));
+      const wtStatus = await this.execGit(job.cwd, ['status', '--porcelain'], { timeout: 6_000 }).catch(() => ({ stdout: '' }));
       if (wtStatus.stdout.trim()) {
-        await execFileAsync('git', ['add', '-A'], { cwd: job.cwd, timeout: 6_000 });
-        await execFileAsync(
-          'git',
+        await this.execGit(job.cwd, ['add', '-A'], { timeout: 6_000 });
+        await this.execGit(
+          job.cwd,
           ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
-          { cwd: job.cwd, timeout: 10_000 },
+          { timeout: 10_000 },
         );
       }
-      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], {
-        cwd: job.repoRoot,
-        timeout: 10_000,
-      }).catch(() => {});
+      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
       job.cwd = job.repoRoot;
       return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Saved changes on branch ${branch} and cleaned temporary worktree.` });
     }
 
     if (action === 'merge_to_current') {
-      const mainStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.repoRoot, timeout: 6_000 });
+      const mainStatus = await this.execGit(job.repoRoot, ['status', '--porcelain'], { timeout: 6_000 });
       if (mainStatus.stdout.trim()) {
         return jsonErr(
           'CODING_MAIN_TREE_DIRTY',
           `Main repository "${job.projectLabel}" has uncommitted changes. Commit or stash them, or choose keep_branch instead.`,
         );
       }
-      const wtStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.cwd, timeout: 6_000 }).catch(() => ({ stdout: '' }));
+      const wtStatus = await this.execGit(job.cwd, ['status', '--porcelain'], { timeout: 6_000 }).catch(() => ({ stdout: '' }));
       if (wtStatus.stdout.trim()) {
-        await execFileAsync('git', ['add', '-A'], { cwd: job.cwd, timeout: 6_000 });
-        await execFileAsync(
-          'git',
+        await this.execGit(job.cwd, ['add', '-A'], { timeout: 6_000 });
+        await this.execGit(
+          job.cwd,
           ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
-          { cwd: job.cwd, timeout: 10_000 },
+          { timeout: 10_000 },
         );
       }
       try {
-        await execFileAsync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-edit', branch], { cwd: job.repoRoot, timeout: 15_000 });
+        await this.execGit(job.repoRoot, ['-c', 'commit.gpgsign=false', 'merge', '--no-edit', branch], { timeout: 15_000 });
       } catch (mergeErr) {
-        await execFileAsync('git', ['merge', '--abort'], { cwd: job.repoRoot, timeout: 5_000 }).catch(() => {});
+        await this.execGit(job.repoRoot, ['merge', '--abort'], { timeout: 5_000 }).catch(() => {});
         return jsonErr(
           'CODING_MERGE_CONFLICT',
           `Merging ${branch} into current branch failed (${mergeErr instanceof Error ? mergeErr.message : String(mergeErr)}). Reverted merge cleanly; branch ${branch} is preserved.`,
         );
       }
-      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], { cwd: job.repoRoot, timeout: 10_000 }).catch(() => {});
-      await execFileAsync('git', ['branch', '-d', branch], { cwd: job.repoRoot, timeout: 5_000 }).catch(() => {});
+      await this.execGit(job.repoRoot, ['worktree', 'remove', '--force', job.cwd], { timeout: 10_000 }).catch(() => {});
+      await this.execGit(job.repoRoot, ['branch', '-d', branch], { timeout: 5_000 }).catch(() => {});
       job.cwd = job.repoRoot;
       return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Merged ${branch} into current branch and cleaned up worktree.` });
     }

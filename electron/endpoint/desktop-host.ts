@@ -612,7 +612,16 @@ export class DesktopEndpointHost {
     const displayName = identity.data.displayName ?? 'xopc Desktop';
     const registerIdentity = async () => {
       const live = getLiveConnection();
-      await assertGatewayCompatibility({ ...live, token: resolveEffectiveToken() }, this.lifetime.signal);
+      await assertGatewayCompatibility(
+        {
+          ...live,
+          token: resolveEffectiveToken(),
+          ...(isCloudConnection(live)
+            ? { extraHeaders: { 'x-xopc-client-kind': 'electron', 'x-xopc-ws-role': 'companion-endpoint' } }
+            : {}),
+        },
+        this.lifetime.signal,
+      );
       return request('/api/endpoint-tools/principals', {
         principalId: identity.data.principalId,
         publicKey: identity.data.publicKey,
