@@ -211,6 +211,7 @@ export function createAgentTurnToolPolicy(
         toolName,
         args,
         workspaceRoot,
+        currentChannel: deps.getCurrentContext()?.channel,
       });
       const remembered = Boolean(
         classification.rememberScope

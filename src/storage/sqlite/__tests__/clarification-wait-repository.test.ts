@@ -8,11 +8,17 @@ import { transcriptRowsToClientHistory } from '../../../session/client-history.j
 import { loadTranscriptRowsForSession } from '../transcript-repository.js';
 import { getSqliteDatabase } from '../transaction.js';
 
+import { DEFAULT_MOBILE_SCOPES } from '../../../gateway/security/gateway-scopes.js';
+import {
+  currentDeviceExecutionActor,
+  recordDeviceExecutionActor,
+} from '../../../endpoint-tools/execution-actor.js';
 import {
   claimNextSessionInput,
   closeXopcDatabase,
   consumeClarificationResume,
   createClarificationWait,
+  createDevice,
   ensureSessionRecord,
   finishSessionInputRun,
   getActiveClarification,
@@ -257,5 +263,96 @@ describe('clarification wait repository', () => {
     })).toMatchObject({ ok: true, queued: true });
     expect(claimNextSessionInput(conversationId, 'after-decide')?.content)
       .toContain('Use your best judgment');
+  });
+
+  it('preserves authenticated actor and endpoint origin when the same device approves a normal tool wait', () => {
+    finishSessionInputRun(conversationId, 'origin-run', 'completed');
+    createDevice({
+      id: 'phone-1',
+      displayName: 'Test Phone',
+      platform: 'android',
+      publicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'fixture-x', y: 'fixture-y' },
+      scopes: DEFAULT_MOBILE_SCOPES,
+    });
+    const phonePrincipal = { kind: 'device' as const, principalId: 'phone-1', deviceId: 'phone-1', scopes: [...DEFAULT_MOBILE_SCOPES] };
+    const otherPrincipal = { kind: 'owner' as const, principalId: 'gateway-owner', scopes: ['gateway.admin'] };
+    const phoneOrigin = { type: 'endpoint' as const, endpointId: 'android:phone-1' };
+    recordDeviceExecutionActor(conversationId, 'phone-msg-1', phonePrincipal);
+    insertSessionInput({
+      id: 'phone-input-1',
+      conversationId,
+      clientMessageId: 'phone-msg-1',
+      requestedDelivery: 'next',
+      effectiveDelivery: 'next',
+      status: 'queued',
+      content: 'Read photos',
+      origin: phoneOrigin,
+    });
+    claimNextSessionInput(conversationId, 'phone-run-1');
+    const wait = createClarificationWait({
+      conversationId,
+      runId: 'phone-run-1',
+      toolCallId: 'tool-approve-1',
+      kind: 'approval',
+      question: 'Allow command?',
+      approval: { operation: 'Run command' },
+    });
+    finishSessionInputRun(conversationId, 'phone-run-1', 'suspended');
+
+    const resolved = resolveClarification({
+      id: wait.id,
+      expectedVersion: wait.version,
+      idempotencyKey: 'approve-same-device',
+      action: 'answer',
+      decision: 'approve',
+      responseActor: phonePrincipal,
+    });
+    expect(resolved).toMatchObject({ ok: true, queued: true });
+    const resumed = claimNextSessionInput(conversationId, 'phone-resume-1');
+    expect(resumed?.origin).toEqual(phoneOrigin);
+    expect(currentDeviceExecutionActor(conversationId, 'phone-resume-1')).toMatchObject({
+      kind: 'device',
+      principalId: 'phone-1',
+    });
+
+    finishSessionInputRun(conversationId, 'phone-resume-1', 'completed');
+
+    // A different responder keeps its own actor identity without inheriting the original endpoint origin.
+    recordDeviceExecutionActor(conversationId, 'phone-msg-2', phonePrincipal);
+    insertSessionInput({
+      id: 'phone-input-2',
+      conversationId,
+      clientMessageId: 'phone-msg-2',
+      requestedDelivery: 'next',
+      effectiveDelivery: 'next',
+      status: 'queued',
+      content: 'Read photos again',
+      origin: phoneOrigin,
+    });
+    claimNextSessionInput(conversationId, 'phone-run-2');
+    const wait2 = createClarificationWait({
+      conversationId,
+      runId: 'phone-run-2',
+      toolCallId: 'tool-approve-2',
+      kind: 'approval',
+      question: 'Allow command?',
+      approval: { operation: 'Run command' },
+    });
+    finishSessionInputRun(conversationId, 'phone-run-2', 'suspended');
+
+    resolveClarification({
+      id: wait2.id,
+      expectedVersion: wait2.version,
+      idempotencyKey: 'approve-other-actor',
+      action: 'answer',
+      decision: 'approve',
+      responseActor: otherPrincipal,
+    });
+    const resumed2 = claimNextSessionInput(conversationId, 'phone-resume-2');
+    expect(resumed2?.origin).toEqual({ type: 'system', source: 'internal' });
+    expect(currentDeviceExecutionActor(conversationId, 'phone-resume-2')).toMatchObject({
+      kind: 'owner',
+      principalId: 'gateway-owner',
+    });
   });
 });

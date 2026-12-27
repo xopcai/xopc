@@ -64,10 +64,11 @@ export interface EndpointToolProviderDeps {
   requestClarification?: GatewayClarifyRequestFn;
 }
 
-function contentText(content: EndpointToolContent): string {
+function contentText(content: EndpointToolContent, includeSendHandle = true): string {
   if (content.type === 'text') return content.text;
   if (content.type === 'json') return JSON.stringify(content.value, null, 2);
-  return `[File: ${content.name}, ${content.mimeType}, ${content.size} bytes, id=${content.fileId}]`;
+  const sendHint = includeSendHandle ? `, send_media=endpoint-file://${content.fileId}` : '';
+  return `[File: ${content.name}, ${content.mimeType}, ${content.size} bytes, id=${content.fileId}${sendHint}]`;
 }
 
 export class EndpointToolProvider implements ExternalToolProvider {
@@ -381,8 +382,10 @@ export class EndpointToolProvider implements ExternalToolProvider {
     assertFolderAccess();
     const observation = projectDeviceReading(resolved.tool.descriptor.name, resolved.endpointId, resolved.principalId, result.content, Date.now());
     const files = result.content.filter((item) => item.type === 'file');
+    const includeSendHandle = resolved.tool.descriptor.name !== 'desktop.screen.capture';
     const modelContent: AgentToolResult<Record<string, unknown>>['content'] = observation
-      ? [{ type: 'text', text: JSON.stringify(observation) }] : result.content.map(item => ({ type: 'text', text: contentText(item) }));
+      ? [{ type: 'text', text: JSON.stringify(observation) }]
+      : result.content.map(item => ({ type: 'text', text: contentText(item, includeSendHandle) }));
     for (const file of files) {
       if (resolved.tool.descriptor.name === 'desktop.screen.capture') {
         const bytes = result.invocationId ? this.deps.runtime.uploads.takeEphemeralFrame(file.fileId, result.invocationId) : undefined;

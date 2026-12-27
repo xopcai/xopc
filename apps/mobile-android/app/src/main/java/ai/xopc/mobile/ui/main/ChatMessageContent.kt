@@ -479,7 +479,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       message.mcpAppSurfaces.forEach { mcpApp ->
         androidx.compose.runtime.key(mcpApp.surfaceId) { ChatMcpAppPanel(mcpApp) }
       }
-      if (message.media.isNotEmpty()) MessageMedia(message.id, message.media, isUser,
+      val visibleMedia = remember(message.media, message.outcome?.artifacts) {
+        val outcomeUris = message.outcome?.artifacts.orEmpty()
+          .filter { it.availability == "available" && !it.uri.isNullOrBlank() }
+          .mapTo(hashSetOf()) { it.uri!! }
+        if (outcomeUris.isEmpty()) message.media
+        else message.media.filterNot { it.uri in outcomeUris }
+      }
+      if (visibleMedia.isNotEmpty()) MessageMedia(message.id, visibleMedia, isUser,
         message.text.isNotBlank(), onMore, loadMedia, loadPlaybackUrl) { item, gallery ->
         if (mediaPreviewKind(item) == "image") onOpenPreview(item, messageImages)
         else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)

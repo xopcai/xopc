@@ -356,14 +356,20 @@ export function invokeDeviceDataTool(payload: Object, send: (kind: string, body:
         xopcDeviceDataPicker = false; await waitForeground();
         if (!file) throw new Error('USER_DENIED');
         const grant: XopcDeviceDataGrant | undefined = request.uploadGrant;
-        if (!grant || grant.path !== '/api/endpoint-tools/invocations/' + request.invocationId + '/files' || grant.expiresAt <= Date.now() || file.size > grant.maxBytes) throw new Error('PERMISSION_DENIED');
+        if (!grant || grant.path !== '/api/endpoint-tools/invocations/' + request.invocationId + '/files' || grant.expiresAt <= Date.now()) throw new Error('PERMISSION_DENIED');
+        if (file.size > grant.maxBytes) throw new Error('RESULT_TOO_LARGE');
         const auth = await gatewaySession.transferAuth(); assertActive();
         const profile = gatewaySession.currentProfile(); if (!profile) throw new Error('PERMISSION_DENIED');
         const bytes: Uint8Array = await new util.Base64Helper().decode(file.data ?? '');
-        const headers: XopcDeviceDataHeaders = { Authorization: 'Bearer ' + auth.token, 'Content-Type': file.mimeType, 'x-endpoint-id': 'harmonyos:' + profile.deviceId, 'x-endpoint-upload-token': grant.token };
+        if (bytes.byteLength === 0 || bytes.byteLength > grant.maxBytes) {
+          bytes.fill(0);
+          throw new Error('RESULT_TOO_LARGE');
+        }
+        const uploadName: string = (file.name || 'selected-file').slice(0, 255);
+        const headers: XopcDeviceDataHeaders = { Authorization: 'Bearer ' + auth.token, 'Content-Type': file.mimeType || 'application/octet-stream', 'x-endpoint-id': 'harmonyos:' + profile.deviceId, 'x-endpoint-upload-token': grant.token };
         upload = http.createHttp();
         try {
-          const response = await signedHttpRequest(upload, auth.origin + grant.path + '?name=' + encodeURIComponent(file.name), { method: http.RequestMethod.POST, header: headers, extraData: bytes.buffer, maxRedirects: 0, readTimeout: 60000, expectDataType: http.HttpDataType.STRING, usingCache: false });
+          const response = await signedHttpRequest(upload, auth.origin + grant.path + '?name=' + encodeURIComponent(uploadName), { method: http.RequestMethod.POST, header: headers, extraData: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), maxRedirects: 0, readTimeout: 60000, expectDataType: http.HttpDataType.STRING, usingCache: false });
           assertActive();
           const result = JSON.parse(response.result as string) as XopcDeviceDataFileEnvelope;
           if (response.responseCode !== 201 || !result.ok || !result.payload) throw new Error('PERMISSION_DENIED');

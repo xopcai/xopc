@@ -279,9 +279,30 @@ export class EndpointUploadService {
     return file?.path ? file : undefined;
   }
 
+  getScopedFile(
+    fileId: string,
+    scope: { conversationId: string; transcriptId?: string },
+  ): EndpointUploadedFile | undefined {
+    const file = this.getFile(fileId);
+    const recorded = this.invocationScopes.get(fileId);
+    if (!file || !recorded || recorded.conversationId !== scope.conversationId) {
+      return undefined;
+    }
+    if (scope.transcriptId && recorded.transcriptId !== scope.transcriptId) {
+      return undefined;
+    }
+    return file;
+  }
+
   readFile(fileId: string): Uint8Array | undefined {
     const file = this.files.get(fileId);
-    return file?.path ? readFileSync(file.path) : undefined;
+    if (!file?.path) return undefined;
+    try {
+      return readFileSync(file.path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
   }
 
   getGrantLimits(invocationId: string, endpointId: string, token: string) {
