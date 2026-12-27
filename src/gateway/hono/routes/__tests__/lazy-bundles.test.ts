@@ -228,6 +228,7 @@ describe('lazy route bundles', () => {
       '/api/local-apps/app-1/share',
       '/api/local-apps/app-1/share/publish',
       '/api/local-apps/app-1/share/policy',
+      '/api/local-apps/app-1/share/renew',
       '/api/local-apps/app-1/share/collaborators',
       '/api/local-apps/app-1/share/collaborators/bob@example.com',
       '/api/local-apps/app-1/share/sync',

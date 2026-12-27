@@ -29,7 +29,8 @@ const log = createLogger('LocalApps:SpaceShare');
 
 const MAX_SPACE_FILES = 150;
 const MAX_SPACE_TOTAL_BYTES = 18 * 1024 * 1024;
-const DEFAULT_TTL_MS = 30 * 86_400_000;
+const DEFAULT_TTL_MS = 90 * 86_400_000;
+const MAX_TTL_MS = 365 * 86_400_000;
 
 export interface PublishLivingSpaceOptions {
   spaceMode?: 'snapshot' | 'collaborative';
@@ -134,6 +135,12 @@ export class LivingSpaceShareService {
     const list = await this.bindings.listBySource('living_space', appId);
     const active = list.find((item) => !item.revoked && Date.parse(item.expiresAt) > Date.now());
     return active ?? null;
+  }
+
+  private async findLatestUnrevokedBinding(appId: string): Promise<HostedShareBinding | null> {
+    const list = await this.bindings.listBySource('living_space', appId);
+    const latest = list.find((item) => !item.revoked);
+    return latest ?? null;
   }
 
   async getStatus(app: LocalApp): Promise<SpaceShareStatusResponse> {
@@ -323,7 +330,7 @@ export class LivingSpaceShareService {
       : await publisher.createPublication(
         { kind: 'living_space', manifest, assets },
         {
-          ttlMs: Math.min(30 * 86_400_000, Math.max(60_000, options.ttlMs ?? DEFAULT_TTL_MS)),
+          ttlMs: Math.min(MAX_TTL_MS, Math.max(60_000, options.ttlMs ?? DEFAULT_TTL_MS)),
           maxViews: options.maxViews ?? null,
         },
       );
@@ -397,6 +404,22 @@ export class LivingSpaceShareService {
     await this.publisherFactory().revokePublication(existing.id);
     await this.bindings.markRevoked(existing.id);
     return { revoked: true };
+  }
+
+  async renew(appId: string, ttlMs?: number): Promise<HostedShareBinding> {
+    const existing = await this.findLatestUnrevokedBinding(appId);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'No hosted share found for this Space');
+    const requestedTtlMs = ttlMs !== undefined
+      ? Math.min(MAX_TTL_MS, Math.max(60_000, ttlMs))
+      : DEFAULT_TTL_MS;
+    const item = await this.publisherFactory().renewPublication(existing.id, requestedTtlMs);
+    const updated: HostedShareBinding = {
+      ...existing,
+      expiresAt: item.expiresAt,
+      updatedAt: item.updatedAt ?? new Date().toISOString(),
+    };
+    await this.bindings.upsert(updated);
+    return updated;
   }
 
   async listCollaborators(appId: string): Promise<HostedSpaceCollaboratorSummary[]> {

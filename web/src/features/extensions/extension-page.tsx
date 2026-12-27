@@ -5,7 +5,8 @@ import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
  * Mounted at /extensions/:extensionId (or /extensions/:extensionId/:pageId for multi-page extensions).
  */
 
-import { ExternalLink, Sparkles } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { ExternalLink, Share2, Sparkles, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -13,6 +14,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { listLocalApps } from '@/features/local-apps/api';
+import { SpaceShareRemixPanel } from '@/features/local-apps/space-share-remix-panel';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -28,8 +30,13 @@ export function ExtensionPage() {
   const refreshExtensions = useRefreshExtensions();
   const retriedIdRef = useRef<string | null>(null);
   const [revalidating, setRevalidating] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
+
+  useEffect(() => {
+    setShareOpen(false);
+  }, [extensionId]);
 
   const isLocalApp = Boolean(extensionId?.startsWith('local-'));
   const { data: localApps } = useSWR(isLocalApp ? 'local-apps-list' : null, listLocalApps);
@@ -94,6 +101,14 @@ export function ExtensionPage() {
               {zh ? '独立窗口' : 'Pop out'}
             </Button>
           ) : null}
+          <Button
+            variant="ghost"
+            className="h-9 px-2.5 text-xs"
+            onClick={() => setShareOpen(true)}
+          >
+            <Share2 className="size-3.5 text-fg-muted" />
+            {zh ? '分享' : 'Share'}
+          </Button>
           <Button asChild variant="ghost" className="h-9 px-3 text-xs">
             <Link to={`/apps/${encodeURIComponent(matchingLocalApp.id)}`}>
               <Sparkles className="size-3.5 text-accent" />
@@ -151,6 +166,41 @@ export function ExtensionPage() {
         fixedHeight={undefined}
         maxHeight={99999}
       />
+      {matchingLocalApp ? (
+        <Dialog.Root open={shareOpen} onOpenChange={setShareOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
+            <Dialog.Content
+              className="fixed left-1/2 top-1/2 z-50 flex h-[min(680px,86dvh)] w-[min(640px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-base shadow-xl focus:outline-none"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-subtle px-5 py-3.5">
+                <div className="min-w-0">
+                  <Dialog.Title className="truncate text-sm font-semibold text-fg">
+                    {zh ? `分享「${matchingLocalApp.name}」` : `Share "${matchingLocalApp.name}"`}
+                  </Dialog.Title>
+                  <Dialog.Description className="truncate text-xs text-fg-muted">
+                    {zh
+                      ? '发布到独立隔离域名 *.xopc.space，或导出离线蓝图'
+                      : 'Publish to an isolated *.xopc.space subdomain or export an offline blueprint'}
+                  </Dialog.Description>
+                </div>
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label={zh ? '关闭' : 'Close'}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </Dialog.Close>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                <SpaceShareRemixPanel appId={matchingLocalApp.id} zh={zh} bare />
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
     </div>
   );
 }

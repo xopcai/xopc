@@ -42,8 +42,12 @@ const SpaceSharePublishRequestSchema = z.object({
   publicCollections: z.array(z.string().min(1).max(64)).max(30).optional(),
   appSlug: z.string().trim().min(1).max(48).optional(),
   authorDisplayName: z.string().trim().max(80).optional(),
-  ttlMs: z.number().int().min(60_000).max(30 * 86_400_000).optional(),
+  ttlMs: z.number().int().min(60_000).max(365 * 86_400_000).optional(),
   maxViews: z.number().int().min(1).max(1_000).nullable().optional(),
+}).strict();
+
+const SpaceShareRenewRequestSchema = z.object({
+  ttlMs: z.number().int().min(60_000).max(365 * 86_400_000).optional(),
 }).strict();
 
 const SpaceSharePolicyPatchSchema = z.object({
@@ -598,6 +602,22 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       const target = resolveAppOr404(deps, c.req.param('appId'));
       if (!target) return c.json({ error: 'Space not found' }, 404);
       return c.json(await deps.service.localApps.shares.revoke(target.id));
+    } catch (error) {
+      return shareHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/share/renew', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => ({}));
+      const parsed = SpaceShareRenewRequestSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid share renew payload', issues: parsed.error.issues }, 400);
+      }
+      const binding = await deps.service.localApps.shares.renew(target.id, parsed.data.ttlMs);
+      return c.json({ binding });
     } catch (error) {
       return shareHttpError(c, error);
     }

@@ -148,6 +148,23 @@ describe('LivingSpaceShareService', () => {
         viewCount: 2,
         snapshotRevision: 2,
       })),
+      renewPublication: vi.fn(async () => ({
+        id: 'share-1',
+        title: 'Tokyo Trip',
+        description: 'Trip spots',
+        status: 'active' as const,
+        revision: 2,
+        expiresAt: new Date(Date.now() + 180 * 86_400_000).toISOString(),
+        maxViews: null,
+        viewCount: 2,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        kind: 'living_space' as const,
+        deliveryMode: 'hosted_snapshot' as const,
+        owner: { type: 'user' as const, id: 'u-1' },
+        workspaceId: 'ws-1',
+        createdByPrincipalId: 'pr-1',
+      })),
       listLivingSpaceCollaborators: vi.fn(async () => []),
       pullLivingSpaceCollabRecords: vi.fn(async () => ({
         records: [{
@@ -194,6 +211,18 @@ describe('LivingSpaceShareService', () => {
     const updated = await service.publishOrUpdate(app, { spaceMode: 'collaborative' });
     expect(updated.snapshotRevision).toBe(2);
     expect(publisherMock.refreshPublication).toHaveBeenCalledTimes(1);
+
+    const renewed = await service.renew(app.id, 180 * 86_400_000);
+    expect(publisherMock.renewPublication).toHaveBeenCalledWith('share-1', 180 * 86_400_000);
+    expect(Date.parse(renewed.expiresAt)).toBeGreaterThan(Date.now() + 170 * 86_400_000);
+
+    // Also supports renewing a recently-expired (but unrevoked) binding in place
+    await (service as unknown as { bindings: MemoryBindingStore }).bindings.upsert({
+      ...renewed,
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const revived = await service.renew(app.id, 90 * 86_400_000);
+    expect(Date.parse(revived.expiresAt)).toBeGreaterThan(Date.now() + 170 * 86_400_000);
 
     const synced = await service.syncCollaborativeRecords(app, { reviewMode: 'inbox' });
     expect(synced.imported).toBe(1);
