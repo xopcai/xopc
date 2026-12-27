@@ -37,7 +37,7 @@ export const HAPPY_EYEBALLS_WIFI_DELAY_MS: number = 1500;
 export const HAPPY_EYEBALLS_CELLULAR_DELAY_MS: number = 700;
 const RECOVERY_FALLBACK_DELAY_MS: number = 350;
 const PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS: number = 10000;
-export const CLOUD_WAKE_BACKOFF_MS: number[] = [1500, 2000, 2500, 3000, 3500, 4000, 4500, 4500, 5000, 5000];
+export const CLOUD_WAKE_BACKOFF_MS: number[] = [600, 1000, 1500, 2000, 2500, 3000, 3000, 3500, 4000, 4000];
 
 // Refresh tokens rotate one-shot; any two sessions of the same Gateway (active + isolated probe/activation
 // candidates) must never present the same token concurrently, or the Gateway revokes the device.
@@ -163,6 +163,7 @@ export class XopcGatewaySession {
   private switching: boolean = false;
   private networkEnvironment: XopcNetworkEnvironment = 'other';
   private lastProactiveEvaluationMs: number = 0;
+  private lastCloudPrewarmAtMs: number = 0;
   private evaluatingBestRoute: boolean = false;
   readonly cloudAuth: XopcCloudAuthClient;
   private cloudWakeDelaysMs: number[];
@@ -507,6 +508,7 @@ export class XopcGatewaySession {
         registerCloudConnectionAuth(this.cloudOriginFor(this.profile), savedAccess);
       }
       if (this.profile.cloudEmail) cloudRuntimeStatus.email = this.profile.cloudEmail;
+      void this.prewarmCloudIfNeeded();
     }
     const pending = await this.store.read('pairing');
     this.assertGeneration(generation);
@@ -520,6 +522,26 @@ export class XopcGatewaySession {
   }
 
   currentProfile(): XopcProfile | undefined { return this.profile; }
+
+  /**
+   * Fires a non-blocking Cloud Cell prewarm (`/api/cloud/prewarm?wait=false`) when the active
+   * profile is Cloud, throttled to once every 8 seconds.
+   */
+  async prewarmCloudIfNeeded(): Promise<void> {
+    const active = this.profile;
+    if (!active || !isCloudProfile(active)) return;
+    const now = Date.now();
+    if (now - this.lastCloudPrewarmAtMs < 8000) return;
+    this.lastCloudPrewarmAtMs = now;
+    try {
+      const bearer = await this.accessToken();
+      if (bearer) {
+        await this.cloudAuth.prewarm(this.cloudOriginFor(active), bearer);
+      }
+    } catch (_) {
+      /* best effort */
+    }
+  }
   async deviceCapabilityAllowed(tool: string, revision: number): Promise<boolean> {
     const value = await this.store.read(this.deviceCapabilityKey(tool, revision));
     this.assertConnection(revision);

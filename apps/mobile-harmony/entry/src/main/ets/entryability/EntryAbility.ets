@@ -111,7 +111,10 @@ export default class EntryAbility extends UIAbility {
     generatedMusicPlayback.onForeground();
     voiceCall.onForeground();
     browserLiveController.onAppForeground();
-    if (gatewaySession.currentProfile()) realtimeClient.onAppForegroundChanged(true);
+    if (gatewaySession.currentProfile()) {
+      void gatewaySession.prewarmCloudIfNeeded();
+      realtimeClient.onAppForegroundChanged(true);
+    }
     pushNotifications.restore();
     notificationNavigation.flush();
   }
