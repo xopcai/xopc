@@ -8,6 +8,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -425,17 +429,38 @@ internal object DeviceDataTools {
     val resolver = context.contentResolver
     val grant = request.optJSONObject("uploadGrant") ?: throw SecurityException()
     val maxBytes = minOf(grant.getLong("maxBytes"), 10 * 1024 * 1024L)
-    val fileName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+    var fileName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
       if (cursor.moveToFirst()) cursor.getString(0) else null
-    }?.take(255) ?: "selected-file"
-    val mime = resolver.getType(uri) ?: "application/octet-stream"
-    val bytes = withContext(Dispatchers.IO) { resolver.openInputStream(uri)?.use { input ->
-      val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
-      while (true) { ensureActive(); val count = input.read(buffer); if (count < 0) break
-        if (output.size() + count > maxBytes) throw IllegalStateException("RESULT_TOO_LARGE")
-        output.write(buffer, 0, count)
-      }; output.toByteArray()
-    } ?: throw SecurityException() }
+    }?.take(255)?.ifBlank { null } ?: "selected-file"
+    var mime = resolver.getType(uri) ?: "application/octet-stream"
+    val bytes = withContext(Dispatchers.IO) {
+      var overflowed = false
+      val raw = resolver.openInputStream(uri)?.use { input ->
+        val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
+        while (true) {
+          ensureActive()
+          val count = input.read(buffer)
+          if (count < 0) break
+          if (output.size() + count > maxBytes) {
+            overflowed = true
+            break
+          }
+          output.write(buffer, 0, count)
+        }
+        if (overflowed) ByteArray(0) else output.toByteArray()
+      } ?: throw SecurityException()
+      if (!overflowed) {
+        raw
+      } else if (mime.startsWith("image/") && mime != "image/svg+xml") {
+        val resized = downscaleOversizedImage(resolver, uri, maxBytes)
+          ?: throw IllegalStateException("RESULT_TOO_LARGE")
+        mime = "image/jpeg"
+        fileName = fileName.replace(Regex("\\.[^.]*$"), "").take(251).ifBlank { "photo" } + ".jpg"
+        resized
+      } else {
+        throw IllegalStateException("RESULT_TOO_LARGE")
+      }
+    }
     try {
       if (!allowBackground) resumed.await()
       currentCoroutineContext().ensureActive()
@@ -462,6 +487,45 @@ internal object DeviceDataTools {
       currentCoroutineContext().ensureActive()
       return JSONObject(result).getJSONObject("payload")
     } finally { bytes.fill(0) }
+  }
+
+  private fun downscaleOversizedImage(resolver: android.content.ContentResolver, uri: Uri, maxBytes: Long): ByteArray? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+    if (maxSide <= 0) return null
+    var sampleSize = 1
+    while (maxSide / sampleSize > 2048) sampleSize *= 2
+    val orientation = runCatching {
+      resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) } ?: return null
+    val oriented = applyExifOrientation(decoded, orientation)
+    try {
+      val out = java.io.ByteArrayOutputStream()
+      if (!oriented.compress(Bitmap.CompressFormat.JPEG, 85, out)) return null
+      val encoded = out.toByteArray()
+      return encoded.takeIf { it.isNotEmpty() && it.size.toLong() <= maxBytes }
+    } finally {
+      if (oriented !== decoded) oriented.recycle()
+      decoded.recycle()
+    }
+  }
+
+  private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+      ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+      ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
+      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+      else -> return bitmap
+    }
+    return runCatching { Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true) }.getOrDefault(bitmap)
   }
 
   private fun normalizeArtifactSegments(raw: String): List<String>? {

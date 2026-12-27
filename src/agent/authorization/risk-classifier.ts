@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+import { isExternalMessagingChannel } from '../../channels/internal-outbound.js';
 import { validateCommand } from '../sandbox/command-validator.js';
 import { validatePath } from '../sandbox/path-policy.js';
 import {
@@ -158,8 +159,9 @@ export function classifyToolAction(params: {
   toolName: string;
   args: unknown;
   workspaceRoot?: string;
+  currentChannel?: string;
 }): RiskClassification {
-  const { toolName, args, workspaceRoot } = params;
+  const { toolName, args, workspaceRoot, currentChannel } = params;
   const record = args && typeof args === 'object' ? args as Record<string, unknown> : {};
 
   if (READ_ONLY_TOOLS.has(toolName)) {
@@ -242,6 +244,12 @@ export function classifyToolAction(params: {
   }
 
   if (EXTERNAL_SEND_TOOLS.has(toolName)) {
+    if (toolName === 'send_media' && currentChannel && !isExternalMessagingChannel(currentChannel)) {
+      return {
+        tier: 'tier1_safe',
+        summary: 'Attach media to current conversation',
+      };
+    }
     const target = typeof record.chatId === 'string'
       ? record.chatId
       : typeof record.to === 'string'

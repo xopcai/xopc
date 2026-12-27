@@ -337,22 +337,121 @@ extension DeviceDataTools {
         return asset
     }
 
+    private final class PhotoLoadState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Data, Error>?
+        private var pendingResult: Result<Data, Error>?
+        private var completed = false
+        private var cancelled = false
+        private var requestID: PHImageRequestID = PHInvalidImageRequestID
+
+        func attach(continuation: CheckedContinuation<Data, Error>) {
+            lock.lock()
+            if let result = pendingResult {
+                pendingResult = nil
+                completed = true
+                lock.unlock()
+                continuation.resume(with: result)
+                return
+            }
+            if cancelled {
+                completed = true
+                lock.unlock()
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func setRequestID(_ id: PHImageRequestID) {
+            lock.lock()
+            let shouldCancel = cancelled
+            requestID = id
+            lock.unlock()
+            if shouldCancel, id != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(id)
+            }
+        }
+
+        func finish(_ result: Result<Data, Error>) {
+            lock.lock()
+            guard !completed else {
+                lock.unlock()
+                return
+            }
+            completed = true
+            let cont = continuation
+            continuation = nil
+            if cont == nil {
+                pendingResult = result
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+            cont?.resume(with: result)
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let id = requestID
+            let cont: CheckedContinuation<Data, Error>?
+            if !completed, let active = continuation {
+                completed = true
+                continuation = nil
+                cont = active
+            } else {
+                cont = nil
+            }
+            lock.unlock()
+            if id != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(id)
+            }
+            cont?.resume(throwing: CancellationError())
+        }
+    }
+
     private func loadPhoto(_ asset: PHAsset) async throws -> Data {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
-        options.isNetworkAccessAllowed = false
-        return try await withCheckedThrowingContinuation { continuation in
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 2048, height: 2048), contentMode: .aspectFit, options: options) { image, info in
-                if (info?[PHImageResultIsDegradedKey] as? Bool) == true {
+        options.isNetworkAccessAllowed = true
+        let state = PhotoLoadState()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                state.attach(continuation: continuation)
+                guard !Task.isCancelled else {
+                    state.cancel()
                     return
                 }
-                guard let data = image?.jpegData(compressionQuality: 0.85), data.count <= 10 * 1024 * 1024 else {
-                    continuation.resume(throwing: DeviceDataFailure(code: "RESULT_TOO_LARGE"))
-                    return
+                let requestID = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: 2048, height: 2048),
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    if (info?[PHImageResultIsDegradedKey] as? Bool) == true {
+                        return
+                    }
+                    if (info?[PHImageCancelledKey] as? Bool) == true {
+                        state.finish(.failure(CancellationError()))
+                        return
+                    }
+                    guard let image, let data = image.jpegData(compressionQuality: 0.85) else {
+                        state.finish(.failure(DeviceDataFailure(code: "PERMISSION_DENIED")))
+                        return
+                    }
+                    guard data.count <= 10 * 1024 * 1024 else {
+                        state.finish(.failure(DeviceDataFailure(code: "RESULT_TOO_LARGE")))
+                        return
+                    }
+                    state.finish(.success(data))
                 }
-                continuation.resume(returning: data)
+                state.setRequestID(requestID)
             }
+        } onCancel: {
+            state.cancel()
         }
     }
 

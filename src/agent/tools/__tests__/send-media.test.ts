@@ -166,4 +166,89 @@ describe('send_media', () => {
     expect(result.content[0]?.text).toContain('not available in this conversation');
     expect(readMediaBufferMock).not.toHaveBeenCalled();
   });
+
+  it('sends a conversation-scoped endpoint-file:// photo handle and persists it as outbound media', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const fileId = 'fd63756c-c98f-4d98-9330-def141bb11de';
+    saveMediaBufferMock.mockResolvedValue({
+      id: 'photo---endpoint.jpg',
+      bucket: 'outbound' as const,
+      contentType: 'image/jpeg',
+      path: '/state/media/outbound/photo---endpoint.jpg',
+      size: jpeg.length,
+      uri: 'media://outbound/photo---endpoint.jpg',
+    });
+    const resolveEndpointFile = vi.fn().mockReturnValue({
+      file: { fileId, name: 'screenshot.jpg', mimeType: 'image/jpeg', size: jpeg.length },
+      bytes: new Uint8Array(jpeg),
+    });
+    const publishOutbound = vi.fn();
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+      { resolveEndpointFile },
+    );
+
+    const result = await tool.execute('call-endpoint-file', {
+      filePath: `endpoint-file://${fileId}`,
+      mediaType: 'photo',
+      caption: 'Photo 1',
+    });
+
+    expect(resolveEndpointFile).toHaveBeenCalledWith(fileId, { conversationId: 'conv-1' });
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(publishOutbound).not.toHaveBeenCalled();
+    expect(result.details).toMatchObject({
+      caption: 'Photo 1',
+      media: [{ id: 'photo---endpoint.jpg', type: 'photo', mimeType: 'image/jpeg', uri: 'media://outbound/photo---endpoint.jpg' }],
+      artifacts: [{ artifactId: 'photo---endpoint.jpg', kind: 'image', uri: 'media://outbound/photo---endpoint.jpg' }],
+    });
+  });
+
+  it('accepts bucketless media://<uuid> when the uuid resolves to a conversation-scoped endpoint file', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const fileId = '2cd809fc-7c28-463b-bdab-8f58b56fe555';
+    saveMediaBufferMock.mockResolvedValue({
+      id: 'photo---fallback.jpg',
+      bucket: 'outbound' as const,
+      contentType: 'image/jpeg',
+      path: '/state/media/outbound/photo---fallback.jpg',
+      size: jpeg.length,
+      uri: 'media://outbound/photo---fallback.jpg',
+    });
+    const resolveEndpointFile = vi.fn().mockReturnValue({
+      file: { fileId, name: 'photo.jpg', mimeType: 'image/jpeg', size: jpeg.length },
+      bytes: new Uint8Array(jpeg),
+    });
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound: vi.fn() } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+      { resolveEndpointFile },
+    );
+
+    const result = await tool.execute('call-guessed-media', { filePath: `media://${fileId}` });
+
+    expect(resolveEndpointFile).toHaveBeenCalledWith(fileId, { conversationId: 'conv-1' });
+    expect(result.details).toMatchObject({
+      media: [{ uri: 'media://outbound/photo---fallback.jpg' }],
+    });
+  });
+
+  it('rejects endpoint-file:// handles outside the active conversation scope', async () => {
+    const fileId = 'cd2eb3e2-3f25-461d-aabc-17caaefa513c';
+    const resolveEndpointFile = vi.fn().mockReturnValue(undefined);
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound: vi.fn() } as any,
+      () => ({ channel: 'webchat', chatId: 'chat-1', conversationId: 'conv-1' }),
+      { resolveEndpointFile },
+    );
+
+    const result = await tool.execute('call-foreign', { filePath: `endpoint-file://${fileId}` });
+
+    expect(result.content[0]?.text).toContain('Endpoint file is not available in this conversation');
+    expect(readFileMock).not.toHaveBeenCalled();
+  });
 });

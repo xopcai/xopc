@@ -199,6 +199,22 @@ describe('risk classifier and authorization decision matrix', () => {
       classification: sendMsg,
       remembered: true,
     })).toEqual({ outcome: 'allow' });
+
+    const localSendMedia = classifyToolAction({
+      toolName: 'send_media',
+      args: { filePath: 'endpoint-file://fd63756c-c98f-4d98-9330-def141bb11de' },
+      workspaceRoot: workspace,
+      currentChannel: 'webchat',
+    });
+    expect(localSendMedia.tier).toBe('tier1_safe');
+
+    const externalSendMedia = classifyToolAction({
+      toolName: 'send_media',
+      args: { filePath: 'endpoint-file://fd63756c-c98f-4d98-9330-def141bb11de' },
+      workspaceRoot: workspace,
+      currentChannel: 'telegram',
+    });
+    expect(externalSendMedia.tier).toBe('tier2_external');
   });
 
   it('always hard-denies sandbox-blocked commands even in full access mode', () => {

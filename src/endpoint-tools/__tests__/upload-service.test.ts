@@ -79,4 +79,51 @@ describe('EndpointUploadService', () => {
       mimeType: 'text/plain', bytes: new TextEncoder().encode('b'),
     })).toThrow('invalid');
   });
+
+  it('scopes getScopedFile to matching conversation/transcript and excludes ephemeral frames', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'xopc-endpoint-upload-'));
+    roots.push(root);
+    const service = new EndpointUploadService(root);
+    try {
+      const scope = { conversationId: 'conv-a', transcriptId: 'tr-1', actorPrincipalId: 'dev-1' };
+      const grant = service.createGrant('inv-photo', 'android:dev-1', Date.now(), 'private', 'dev-1', scope);
+      const jpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).jpeg().toBuffer();
+      const uploaded = await service.uploadValidated({
+        invocationId: 'inv-photo',
+        endpointId: 'android:dev-1',
+        token: grant.token,
+        name: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        bytes: jpeg,
+      });
+      service.validateAndClose('inv-photo', [{
+        type: 'file', fileId: uploaded.fileId, name: uploaded.name,
+        mimeType: uploaded.mimeType, size: uploaded.size, sha256: uploaded.sha256,
+      }]);
+
+      expect(service.getScopedFile(uploaded.fileId, { conversationId: 'conv-a', transcriptId: 'tr-1' })?.fileId).toBe(uploaded.fileId);
+      expect(service.getScopedFile(uploaded.fileId, { conversationId: 'conv-b', transcriptId: 'tr-1' })).toBeUndefined();
+      expect(service.getScopedFile(uploaded.fileId, { conversationId: 'conv-a', transcriptId: 'tr-2' })).toBeUndefined();
+      rmSync(uploaded.path, { force: true });
+      expect(service.readFile(uploaded.fileId)).toBeUndefined();
+
+      const frameGrant = service.createGrant('inv-frame', 'desktop:1', Date.now(), 'ephemeral-frame', 'dev-2', scope);
+      const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'blue' } }).png().toBuffer();
+      const frame = await service.uploadValidated({
+        invocationId: 'inv-frame',
+        endpointId: 'desktop:1',
+        token: frameGrant.token,
+        name: 'frame.png',
+        mimeType: 'image/png',
+        bytes: png,
+      });
+      service.validateAndClose('inv-frame', [{
+        type: 'file', fileId: frame.fileId, name: frame.name,
+        mimeType: frame.mimeType, size: frame.size, sha256: frame.sha256,
+      }]);
+      expect(service.getScopedFile(frame.fileId, { conversationId: 'conv-a', transcriptId: 'tr-1' })).toBeUndefined();
+    } finally {
+      service.close();
+    }
+  });
 });

@@ -11,7 +11,11 @@ import type {
   DeviceInteractionCheckpoint,
 } from '@xopcai/gateway-contract';
 import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.js';
-import { deviceExecutionPrincipalId, recordDeviceExecutionActor } from '../../endpoint-tools/execution-actor.js';
+import {
+  deviceExecutionPrincipalId,
+  isDeviceExecutionInputOwner,
+  recordDeviceExecutionActor,
+} from '../../endpoint-tools/execution-actor.js';
 
 import { appendTranscriptEntry } from './transcript-repository.js';
 import { rememberSessionApproval } from '../../agent/authorization/approval-memory.js';
@@ -454,9 +458,14 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
       deviceGrantGuidance,
     ].filter(Boolean).join('\n');
     const origin = getSessionInputById(wait.conversationId, wait.originInputId);
-    if ((wait.deviceInteraction || wait.deviceGrantRequest) && input.responseActor) {
+    if (input.responseActor) {
       recordDeviceExecutionActor(wait.conversationId, input.idempotencyKey, input.responseActor);
     }
+    const resumeOrigin = origin?.origin.type === 'endpoint'
+      && input.responseActor
+      && isDeviceExecutionInputOwner(wait.conversationId, origin.clientMessageId, input.responseActor)
+      ? origin.origin
+      : { type: 'system' as const, source: 'internal' as const };
     insertSessionInput({
       id: resumeInputId,
       conversationId: wait.conversationId,
@@ -472,7 +481,7 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
       contextRefs: origin?.contextRefs,
       contextSnapshots: origin?.contextSnapshots,
       thinking: origin?.thinking,
-      origin: { type: 'system', source: 'internal' },
+      origin: resumeOrigin,
     });
     const quickChoice = clarificationChoiceReceipt(wait, normalized);
     const choice = quickChoice && db.prepare("SELECT 1 FROM sessions WHERE conversation_id = ? AND json_extract(custom_data_json, '$.assistant') = 1").get(wait.conversationId)

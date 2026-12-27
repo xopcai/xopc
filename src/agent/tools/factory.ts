@@ -670,7 +670,21 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
-      createSendMediaTool(workspace, bus, deliveryContext),
+      createSendMediaTool(
+        workspace,
+        bus,
+        deliveryContext,
+        this.deps.endpointTools
+          ? {
+              resolveEndpointFile: (fileId, scope) => {
+                const file = this.deps.endpointTools!.uploads.getScopedFile(fileId, scope);
+                if (!file) return undefined;
+                const bytes = this.deps.endpointTools!.uploads.readFile(file.fileId);
+                return bytes ? { file, bytes } : undefined;
+              },
+            }
+          : undefined,
+      ),
       createPublishArtifactsTool(workspace),
       ...(executionToolPolicy.taskExecution ? [
         createTaskCollaborationTool({ ...productToolDeps, getWorkspace: () => workspace, getCurrentConversationId: currentConversationId }),
