@@ -18,6 +18,10 @@ extension GatewayServing {
     ) async throws -> ConversationPage? {
         nil
     }
+
+    func fetchOlderHistory(conversationID: String, before _: String) async throws -> ConversationHistory {
+        try await fetchHistory(conversationID: conversationID)
+    }
 }
 
 protocol GatewayServing: Sendable {
@@ -31,6 +35,7 @@ protocol GatewayServing: Sendable {
     func fetchConversations(search: String, offset: Int) async throws -> ConversationPage
     func cachedHistory(conversationID: String) async -> ConversationHistory?
     func fetchHistory(conversationID: String) async throws -> ConversationHistory
+    func fetchOlderHistory(conversationID: String, before: String) async throws -> ConversationHistory
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary
     func fetchModels(agentID: String) async throws -> ChatModelCatalog
     func fetchAgentConfiguration(conversationID: String) async throws -> SessionAgentConfiguration
@@ -299,6 +304,18 @@ struct GatewayClient: GatewayServing, Sendable {
         }
         await store.removeConversation(conversationID, scope: historyCacheScope)
         return nil
+    }
+
+    func fetchOlderHistory(conversationID: String, before: String) async throws -> ConversationHistory {
+        let data = try await requestRawJSON(
+            path: "/api/sessions/\(conversationID)/history",
+            queryItems: [
+                URLQueryItem(name: "view", value: "compact"),
+                URLQueryItem(name: "limit", value: "50"),
+                URLQueryItem(name: "before", value: before)
+            ]
+        )
+        return try decoder.decode(ConversationHistory.self, from: data)
     }
 
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {

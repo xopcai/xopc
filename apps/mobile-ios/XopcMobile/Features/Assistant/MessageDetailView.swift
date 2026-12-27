@@ -11,10 +11,17 @@ struct MessageDetailView: View {
     var onAskInSideChat: ((String) -> Void)?
     @State private var isSelectingText = false
 
+    private var formattedTimestamp: String {
+        guard let timestampMs = message.timestampMs else { return "" }
+        return ChatTimestamp.formatSeparator(timestampMs, locale: locale)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             MobileSheetHeader(
                 title: AppLocalization.string("消息详情", locale: locale),
+                subtitle: formattedTimestamp,
+                subtitleID: "message-detail-timestamp",
                 closeID: "message-detail-close",
                 onClose: { dismiss() }
             ) {
@@ -24,7 +31,7 @@ struct MessageDetailView: View {
                     } label: {
                         Image(systemName: "text.cursor")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(mobileTheme.foreground)
+                            .foregroundStyle(mobileTheme.secondary)
                             .frame(width: MobileDesignTokens.buttonHeightSm, height: MobileDesignTokens.buttonHeightSm)
                             .background(mobileTheme.input, in: .circle)
                             .frame(width: MobileDesignTokens.buttonHeightMd, height: MobileDesignTokens.buttonHeightMd)
@@ -35,26 +42,20 @@ struct MessageDetailView: View {
                     .accessibilityIdentifier("message-detail-select-text")
                 }
             }
+            Divider()
+                .overlay(mobileTheme.border.opacity(0.6))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let timestampMs = message.timestampMs {
-                        Text(verbatim: ChatTimestamp.formatSeparator(timestampMs, locale: locale))
-                            .mobileTextStyle(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(mobileTheme.tertiary)
-                            .padding(.top, 14)
-                            .accessibilityIdentifier("message-detail-timestamp")
-                    }
                     if !message.markdownParts.isEmpty {
                         MarkdownBodyView(parts: message.markdownParts, configuration: configuration, conversationID: conversationID)
-                            .padding(.vertical, 22)
+                            .padding(.vertical, 16)
                     } else if message.text.isEmpty {
                         Text("无文本内容")
-                            .padding(.vertical, 22)
+                            .padding(.vertical, 16)
                     } else {
                         Text(verbatim: message.text)
                             .textSelection(.enabled)
-                            .padding(.vertical, 22)
+                            .padding(.vertical, 16)
                     }
                     if !message.references.isEmpty {
                         Divider()
@@ -98,7 +99,7 @@ struct MessageDetailView: View {
                         .padding(.vertical, 14)
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -106,7 +107,7 @@ struct MessageDetailView: View {
         .background(mobileTheme.panel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("message-detail-content")
-        .mobileSheetPreset(.large)
+        .mobileSheetPreset(.immersive)
         .sheet(isPresented: $isSelectingText) {
             ChatTextSelectionSheet(
                 sourceText: message.text,

@@ -1640,3 +1640,4 @@
 "登录 XOPC Cloud" = "Sign in to XOPC Cloud";
 "配对自托管 Gateway" = "Pair Self-Hosted Gateway";
 "云端状态" = "Cloud status";
+"重试加载更早消息" = "Retry loading older messages";

@@ -6,6 +6,7 @@ struct ChatScrollInteraction: ViewModifier {
     let onEnd: () -> Void
     let onDirectionChange: (Bool) -> Void
     let onBottomChange: (Bool) -> Void
+    var onNearTop: () -> Void = {}
     @State private var previousDragTranslation = CGSize.zero
 
     func body(content: Content) -> some View {
@@ -17,6 +18,9 @@ struct ChatScrollInteraction: ViewModifier {
                 let current = max(-new.contentInsets.top, new.contentOffset.y)
                 if current != previous {
                     onDirectionChange(current > previous)
+                    if current < previous, current <= -new.contentInsets.top + 480 {
+                        onNearTop()
+                    }
                 }
             }.onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height + geometry.contentInsets.bottom
@@ -67,6 +71,7 @@ final class ChatTimelineScrollCommands {
 struct ChatTimelineAlignment: ViewModifier {
     let commands: ChatTimelineScrollCommands
     var keepBottomAnchored = true
+    var preserveBottomOnGrowth = false
     var shiftWithKeyboard = false
     let onJumpCompleted: (UUID) -> Void
 
@@ -75,6 +80,7 @@ struct ChatTimelineAlignment: ViewModifier {
             content.modifier(EdgePositionedChatTimeline(
                 commands: commands,
                 keepBottomAnchored: keepBottomAnchored,
+                preserveBottomOnGrowth: preserveBottomOnGrowth,
                 shiftWithKeyboard: shiftWithKeyboard,
                 onJumpCompleted: onJumpCompleted
             ))
@@ -149,6 +155,7 @@ final class ChatTimelineScrollMetrics {
 private struct EdgePositionedChatTimeline: ViewModifier {
     let commands: ChatTimelineScrollCommands
     let keepBottomAnchored: Bool
+    let preserveBottomOnGrowth: Bool
     let shiftWithKeyboard: Bool
     let onJumpCompleted: (UUID) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -159,7 +166,7 @@ private struct EdgePositionedChatTimeline: ViewModifier {
         content
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
-            .defaultScrollAnchor(keepBottomAnchored ? .bottom : .top, for: .sizeChanges)
+            .defaultScrollAnchor(keepBottomAnchored || preserveBottomOnGrowth ? .bottom : .top, for: .sizeChanges)
             .scrollPosition($position)
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
                 let result = metrics.update(

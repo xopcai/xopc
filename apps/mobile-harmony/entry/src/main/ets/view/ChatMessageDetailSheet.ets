@@ -1,4 +1,10 @@
 import { formatChatTimeSeparator } from '../common/chatTime';
+import {
+  XOPC_BUTTON_HEIGHT_SM,
+  XOPC_ICON_ROW,
+  XOPC_SHEET_PADDING_X,
+  xopcCloseIcon,
+} from '../common/designTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatRow } from '../model/chat';
 import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
@@ -51,33 +57,54 @@ export struct XopcChatMessageDetailSheet {
   build() {
     Column() {
       Row({ space: 12 }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([this.colors.foreground])
-        }.id('chat-message-detail-close').width(44).height(44).padding(0).backgroundColor(this.colors.input)
-          .accessibilityText($r('app.string.chat_close')).onClick((): void => { this.closeSheet(); })
         Column({ space: 2 }) {
-          Text($r('app.string.chat_message_detail')).fontSize(20).fontWeight(FontWeight.Medium)
+          Text($r('app.string.chat_message_detail'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground)
-          Row({ space: 6 }) {
-            Text(this.row.role === 'user' ? $r('app.string.chat_user_message') : $r('app.string.chat_ai_response'))
-              .fontSize(12).fontColor(this.colors.secondary)
-            if (this.row.timestampMs !== undefined) {
-              Text('·').fontSize(12).fontColor(this.colors.tertiary)
-              Text(formatChatTimeSeparator(this.row.timestampMs, this.timestampNowMs, appSettings.effectiveLanguage()))
-                .id('chat-message-detail-timestamp')
-                .fontSize(12)
-                .fontColor(this.colors.tertiary)
-                .fontFeature('"tnum" 1')
-            }
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.row.timestampMs !== undefined) {
+            Text(formatChatTimeSeparator(this.row.timestampMs, this.timestampNowMs, appSettings.effectiveLanguage()))
+              .id('chat-message-detail-timestamp')
+              .fontSize(12)
+              .fontColor(this.colors.tertiary)
+              .fontFeature('"tnum" 1')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.row.text) {
+        Row({ space: 8 }) {
+          if (this.row.text) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.doc_text')).fontSize(XOPC_ICON_ROW).fontColor([this.colors.secondary])
+            }
+              .id('chat-message-detail-select-text')
+              .width(XOPC_BUTTON_HEIGHT_SM)
+              .height(XOPC_BUTTON_HEIGHT_SM)
+              .padding(0)
+              .backgroundColor(this.colors.input)
+              .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+              .accessibilityText($r('app.string.chat_select_text'))
+              .onClick((): void => { this.onSelectText(); })
+          }
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.doc_text')).fontSize(18).fontColor([this.colors.foreground])
-          }.id('chat-message-detail-select-text').width(44).height(44).padding(0).backgroundColor(this.colors.input)
-            .accessibilityText($r('app.string.chat_select_text')).onClick((): void => { this.onSelectText(); })
-        }
-      }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 }).alignItems(VerticalAlign.Center)
+            SymbolGlyph(xopcCloseIcon()).fontSize(XOPC_ICON_ROW).fontColor([this.colors.secondary])
+          }
+            .id('chat-message-detail-close')
+            .width(XOPC_BUTTON_HEIGHT_SM)
+            .height(XOPC_BUTTON_HEIGHT_SM)
+            .padding(0)
+            .backgroundColor(this.colors.input)
+            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+            .accessibilityText($r('app.string.chat_close'))
+            .onClick((): void => { this.closeSheet(); })
+        }.alignItems(VerticalAlign.Center)
+      }
+        .width('100%')
+        .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 12, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+      Divider().color(this.colors.border).strokeWidth(0.5)
       Scroll() {
         Column() {
           if (this.contentReady) {
@@ -99,9 +126,9 @@ export struct XopcChatMessageDetailSheet {
               onJumpToMessage: (messageId: string): void => { this.onJumpToMessage(messageId); },
             })
           }
-        }.width('100%').padding({ left: 16, right: 16, top: 20, bottom: 32 }).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 16, bottom: 28 }).alignItems(HorizontalAlign.Start)
       }.id('chat-message-detail-scroll').layoutWeight(1).width('100%').scrollBar(BarState.Auto)
-        .align(Alignment.TopStart).backgroundColor(this.colors.surface)
+        .align(Alignment.TopStart).backgroundColor(this.colors.panel)
     }.id('chat-message-detail').width('100%').height('100%').backgroundColor(this.colors.panel)
       .onAppear((): void => {
         this.closing = false;

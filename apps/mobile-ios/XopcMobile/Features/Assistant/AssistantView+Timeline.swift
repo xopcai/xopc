@@ -75,6 +75,7 @@ extension AssistantView {
                 .modifier(ChatTimelineAlignment(
                     commands: timelineScrollCommands,
                     keepBottomAnchored: followingBottom && !userScrollingMessages,
+                    preserveBottomOnGrowth: state.isLoadingOlderHistory,
                     shiftWithKeyboard: composerFocused && !userScrollingMessages
                 ) { finishBottomJump($0, scroller: scroller) })
                 .accessibilityIdentifier(isActive ? "chat-message-timeline" : "inactive-chat-message-timeline")
@@ -226,7 +227,45 @@ extension AssistantView {
                 readingHistory.towardLatest = towardLatest
                 showJumpBottom = towardLatest && !isAtBottom
             }
-        }, onBottomChange: { updateBottomState($0) })
+        }, onBottomChange: { updateBottomState($0) }, onNearTop: {
+            triggerLoadOlderHistory()
+        })
+    }
+
+    func triggerLoadOlderHistory() {
+        guard timelineRevealed,
+              !followingBottom,
+              state.hasOlderHistory,
+              !state.isLoadingHistory,
+              !state.isLoadingOlderHistory,
+              !state.olderHistoryError
+        else { return }
+        let gateway = GatewayClient(configuration: configuration)
+        Task { await state.loadOlderHistory(using: gateway) }
+    }
+
+    @ViewBuilder
+    private var olderHistoryIndicator: some View {
+        HStack {
+            Spacer()
+            if state.olderHistoryError {
+                Button(AppLocalization.string("重试加载更早消息", locale: locale)) {
+                    let gateway = GatewayClient(configuration: configuration)
+                    Task { await state.loadOlderHistory(using: gateway) }
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(mobileTheme.action)
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("chat-load-older-retry")
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(height: 32)
+                    .accessibilityIdentifier("chat-loading-older")
+                    .onAppear { triggerLoadOlderHistory() }
+            }
+            Spacer()
+        }
     }
 
     func updateBottomState(_ atBottom: Bool) {
@@ -385,6 +424,9 @@ extension AssistantView {
         }
         assistantConnectionCard
         handoffIncomingBanner
+        if state.hasOlderHistory {
+            olderHistoryIndicator
+        }
         let visibleMessages = VisibleTimeline(state.messages)
         let browserStatus = activeBrowserLiveStatus
         let browserActivityAnchor = AssistantState.browserActivityMessageID(in: state.messages, runID: browserStatus?.runId)

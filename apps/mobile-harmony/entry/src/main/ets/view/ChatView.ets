@@ -3201,10 +3201,13 @@ export struct XopcChatView {
       if (this.chat.hasOlder) {
         ListItem() {
           Row() {
-            if (this.loadingOlder) { LoadingProgress().width(20).height(20).color(this.colors.secondary) }
-            else { Button(this.olderFailed ? $r('app.string.refresh') : $r('app.string.older_messages'))
-              .height(44).backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
-              .onClick((): void => { this.loadOlder(); }) }
+            if (this.olderFailed && !this.loadingOlder) {
+              Button($r('app.string.refresh'))
+                .height(44).backgroundColor(Color.Transparent).fontColor(this.colors.secondary)
+                .onClick((): void => { this.loadOlder(); })
+            } else {
+              LoadingProgress().width(20).height(20).color(this.colors.secondary)
+            }
           }.width('100%').height(44).justifyContent(FlexAlign.Center)
         }
       }
@@ -3455,6 +3458,10 @@ export struct XopcChatView {
       .onAreaChange((previous: Area, current: Area): void => { this.onMessageViewportChange(previous, current); })
       .onScrollIndex((start: number, end: number): void => {
         this.firstVisible = start;
+        if (this.messageScrollFromUser && !this.scrolledTowardLatest && !this.olderFailed
+          && start <= this.leadingListItems() + 3) {
+          this.loadOlder();
+        }
       })
       .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
         this.onMessageScrollSource(source);

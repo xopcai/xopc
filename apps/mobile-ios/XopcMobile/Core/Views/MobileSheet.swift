@@ -77,6 +77,7 @@ struct MobileSheetHeader<Trailing: View>: View {
     @Environment(\.mobileTheme) private var theme
     let title: String
     var subtitle: String = ""
+    var subtitleID: String?
     var closeID: String = "sheet-close"
     let onClose: () -> Void
     @ViewBuilder let trailing: () -> Trailing
@@ -84,12 +85,14 @@ struct MobileSheetHeader<Trailing: View>: View {
     init(
         title: String,
         subtitle: String = "",
+        subtitleID: String? = nil,
         closeID: String = "sheet-close",
         onClose: @escaping () -> Void,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.subtitleID = subtitleID
         self.closeID = closeID
         self.onClose = onClose
         self.trailing = trailing
@@ -106,13 +109,17 @@ struct MobileSheetHeader<Trailing: View>: View {
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
+                        .accessibilityIdentifier(subtitleID ?? "")
                 }
             }
             Spacer(minLength: 4)
-            trailing()
-            MobileCloseButton(accessibilityID: closeID, action: onClose)
+            HStack(spacing: 4) {
+                trailing()
+                MobileCloseButton(accessibilityID: closeID, action: onClose)
+            }
         }
         .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
         .padding(.vertical, 10)
@@ -123,10 +130,11 @@ extension MobileSheetHeader where Trailing == EmptyView {
     init(
         title: String,
         subtitle: String = "",
+        subtitleID: String? = nil,
         closeID: String = "sheet-close",
         onClose: @escaping () -> Void
     ) {
-        self.init(title: title, subtitle: subtitle, closeID: closeID, onClose: onClose) {
+        self.init(title: title, subtitle: subtitle, subtitleID: subtitleID, closeID: closeID, onClose: onClose) {
             EmptyView()
         }
     }

@@ -18,6 +18,10 @@ final class AssistantState {
     private var resolvingInitialHistory = false
     private(set) var messages: [TimelineMessage] = []
     private(set) var isLoadingHistory = false
+    private(set) var historyBeforeCursor: String?
+    private(set) var isLoadingOlderHistory = false
+    private(set) var olderHistoryError = false
+    var hasOlderHistory: Bool { historyBeforeCursor != nil }
     private(set) var isSending = false
     private(set) var isStopping = false
     private(set) var runID: String?
@@ -56,6 +60,7 @@ final class AssistantState {
         let transcriptID: String?
         let messages: [TimelineMessage]
         let historySeq: Int?
+        let historyBeforeCursor: String?
         let handoffFrom: SessionHandoffFromMeta?
         let handoffs: [SessionHandoffLinkMeta]
     }
@@ -182,6 +187,7 @@ final class AssistantState {
             transcriptID: loadedTranscriptID,
             messages: committed,
             historySeq: loadedHistorySeq,
+            historyBeforeCursor: historyBeforeCursor,
             handoffFrom: handoffFrom,
             handoffs: handoffs
         )
@@ -210,6 +216,7 @@ final class AssistantState {
         loadedTranscriptID = snapshot.transcriptID ?? conversation.transcriptId
         messages = snapshot.messages
         loadedHistorySeq = snapshot.historySeq
+        historyBeforeCursor = snapshot.historyBeforeCursor
         handoffFrom = snapshot.handoffFrom
         handoffs = snapshot.handoffs
         return true
@@ -223,6 +230,9 @@ final class AssistantState {
         loadedTranscriptID = conversation?.transcriptId
         loadedCacheScope = scope
         loadedHistorySeq = nil
+        historyBeforeCursor = nil
+        isLoadingOlderHistory = false
+        olderHistoryError = false
         handoffFrom = nil
         handoffs = []
         contextGeneration += 1
@@ -301,6 +311,7 @@ final class AssistantState {
                 loadedTranscriptID = cached.session.transcriptId ?? conversation.transcriptId
                 messages = cachedProjected
                 loadedHistorySeq = cached.pagination.revision
+                historyBeforeCursor = cached.pagination.hasMore ? cached.pagination.nextBeforeCursor : nil
                 handoffFrom = cached.session.customData?.handoffFrom
                 handoffs = cached.session.customData?.handoffs ?? []
                 isLoadingHistory = false
@@ -312,6 +323,8 @@ final class AssistantState {
             loadedTranscriptID = history.session.transcriptId ?? conversation.transcriptId
             messages = projected
             loadedHistorySeq = history.pagination.revision
+            historyBeforeCursor = history.pagination.hasMore ? history.pagination.nextBeforeCursor : nil
+            olderHistoryError = false
             handoffFrom = history.session.customData?.handoffFrom
             handoffs = history.session.customData?.handoffs ?? []
             saveCurrentSnapshotToWarmCache()
@@ -718,8 +731,21 @@ final class AssistantState {
             streamBuffer.confirmSavedReplies(saved, visible: messages)
             let live = retainedLiveMessages(saved: saved, retainLive: retainLive)
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
-            messages = saved + live
+            let savedIDs = Set(saved.map(\.id))
+            let preservedOlder: [TimelineMessage]
+            if let firstSavedID = saved.first?.id,
+               let splitIndex = messages.firstIndex(where: { $0.id == firstSavedID }),
+               splitIndex > 0
+            {
+                preservedOlder = messages[..<splitIndex].filter { !$0.isPending && !savedIDs.contains($0.id) }
+            } else {
+                preservedOlder = []
+            }
+            messages = preservedOlder + saved + live
             loadedHistorySeq = history.pagination.revision
+            if preservedOlder.isEmpty {
+                historyBeforeCursor = history.pagination.hasMore ? history.pagination.nextBeforeCursor : nil
+            }
             handoffFrom = history.session.customData?.handoffFrom
             handoffs = history.session.customData?.handoffs ?? []
             saveCurrentSnapshotToWarmCache()
@@ -729,6 +755,52 @@ final class AssistantState {
         catch {
             guard loadedConversationID == conversation.id, generation == runGeneration, !Task.isCancelled else { return }
             reportHistoryFailure(error, conversationID: conversation.id)
+        }
+    }
+
+    private func isActiveOlderHistoryLoad(generation: Int, conversationID: String, before: String) -> Bool {
+        generation == historyGeneration
+            && loadedConversationID == conversationID
+            && historyBeforeCursor == before
+            && !Task.isCancelled
+    }
+
+    func loadOlderHistory(using gateway: any GatewayServing) async {
+        guard !isLoadingHistory, !isLoadingOlderHistory,
+              let conversationID = loadedConversationID,
+              let before = historyBeforeCursor, !before.isEmpty
+        else { return }
+        let generation = historyGeneration
+        let expectedTranscriptID = loadedTranscriptID
+        isLoadingOlderHistory = true
+        olderHistoryError = false
+        defer {
+            if generation == historyGeneration { isLoadingOlderHistory = false }
+        }
+        do {
+            let older = try await gateway.fetchOlderHistory(conversationID: conversationID, before: before)
+            guard isActiveOlderHistoryLoad(generation: generation, conversationID: conversationID, before: before) else { return }
+            let invalidPage = (expectedTranscriptID != nil && older.session.transcriptId != nil
+                && older.session.transcriptId != expectedTranscriptID) || older.pagination.nextBeforeCursor == before
+            if invalidPage {
+                olderHistoryError = true
+                return
+            }
+            let projected = await projectHistory(older)
+            guard isActiveOlderHistoryLoad(generation: generation, conversationID: conversationID, before: before) else { return }
+            var seen = Set(messages.map(\.id))
+            let filtered = projected.filter { seen.insert($0.id).inserted }
+            messages = filtered + messages
+            historyBeforeCursor = older.pagination.hasMore ? older.pagination.nextBeforeCursor : nil
+            olderHistoryError = false
+            saveCurrentSnapshotToWarmCache()
+            await Task.yield()
+        } catch is CancellationError {
+            return
+        } catch {
+            if isActiveOlderHistoryLoad(generation: generation, conversationID: conversationID, before: before) {
+                olderHistoryError = true
+            }
         }
     }
 

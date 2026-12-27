@@ -495,7 +495,7 @@ class MainScreenTest {
       }
     }
     composeTestRule.onNodeWithTag("assistant-message-list").performScrollToNode(hasTestTag("assistant-load-older"))
-    composeTestRule.onNodeWithTag("assistant-load-older").performClick()
+    composeTestRule.waitUntil(timeoutMillis = 3_000) { requests == 1 }
     assertEquals(1, requests)
     composeTestRule.runOnIdle {
       state.value = state.value.copy(messages = (0 until 20).map { index ->
