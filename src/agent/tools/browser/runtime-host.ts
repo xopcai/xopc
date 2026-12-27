@@ -1,4 +1,4 @@
-import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
+import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME, DESKTOP_CHROME_CONTROL_TOOL_NAME } from '@xopcai/browser-control-contract';
 
 import {
   BrowserSessionManager,
@@ -48,8 +48,10 @@ export class BrowserRuntimeHost {
   }
 
   hasBrowserEndpoint(): boolean {
-    return this.deps.endpointTools?.registry.list().some((endpoint) => endpoint.kind === 'browser'
-      && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) ?? false;
+    return this.deps.endpointTools?.registry.list().some((endpoint) => (
+      (endpoint.kind === 'browser' && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME))
+      || (endpoint.kind === 'desktop' && endpoint.tools.some((tool) => tool.descriptor.name === DESKTOP_CHROME_CONTROL_TOOL_NAME))
+    )) ?? false;
   }
 
   hasExplicitExtensionBinding(conversationId: string | undefined): boolean {
@@ -62,7 +64,8 @@ export class BrowserRuntimeHost {
     const endpointBinding = this.deps.endpointTools?.targets.get(conversationId);
     if (!endpointBinding || endpointBinding.capabilityTool) return false;
     const endpoint = this.deps.endpointTools?.registry.get(endpointBinding.endpointId);
-    return endpoint?.kind === 'browser';
+    return endpoint?.kind === 'browser'
+      || Boolean(endpoint?.kind === 'desktop' && endpoint.tools.some((tool) => tool.descriptor.name === DESKTOP_CHROME_CONTROL_TOOL_NAME));
   }
 
   private browserReadinessKey(): string {

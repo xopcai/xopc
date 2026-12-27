@@ -15,6 +15,8 @@ import {
 } from '@xopcai/browser-control-contract';
 import {
   ARTIFACT_CAPABLE_ENDPOINT_KINDS,
+  DESKTOP_CODING_READ_POLICY_ID,
+  DESKTOP_CODING_WRITE_POLICY_ID,
   DESKTOP_PROJECT_READ_POLICY_ID,
   DESKTOP_PROJECT_WRITE_POLICY_ID,
   ENDPOINT_MAX_CONCURRENT_INVOCATIONS,
@@ -25,6 +27,7 @@ import {
   deviceDataDescriptor,
   locationDescriptor,
   deviceFolderDescriptors,
+  desktopCodingDescriptors,
   desktopCommandDescriptor,
   desktopProjectDescriptors,
   desktopTerminalDescriptors,
@@ -97,6 +100,8 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
   ...Object.fromEntries(deviceFolderDescriptors().map(descriptor => [descriptor.name,
     contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
   ...Object.fromEntries(desktopProjectDescriptors().map(descriptor => [descriptor.name,
+    contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
+  ...Object.fromEntries(desktopCodingDescriptors().map(descriptor => [descriptor.name,
     contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
   ...Object.fromEntries(desktopTerminalDescriptors().map(descriptor => [descriptor.name,
     contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)])),
@@ -241,6 +246,18 @@ export class EndpointToolPolicy {
         this.assertFields(descriptor, 'write', 'never', false, 'private');
         if (descriptor.timeoutMs > 120_000 || descriptor.maxConcurrency !== 1 || !descriptor.supportsCancellation || descriptor.idempotent) {
           throw new EndpointToolPolicyError(`Project write tool ${descriptor.name} violates its trusted policy`);
+        }
+        return;
+      case DESKTOP_CODING_READ_POLICY_ID:
+        this.assertFields(descriptor, 'read', 'never', false, 'private');
+        if (descriptor.timeoutMs > 30_000 || descriptor.maxConcurrency > 2 || !descriptor.supportsCancellation || !descriptor.idempotent) {
+          throw new EndpointToolPolicyError(`Coding read tool ${descriptor.name} violates its trusted policy`);
+        }
+        return;
+      case DESKTOP_CODING_WRITE_POLICY_ID:
+        this.assertFields(descriptor, 'write', 'never', false, 'private');
+        if (descriptor.timeoutMs > 60_000 || descriptor.maxConcurrency > 2 || !descriptor.supportsCancellation || descriptor.idempotent) {
+          throw new EndpointToolPolicyError(`Coding write tool ${descriptor.name} violates its trusted policy`);
         }
         return;
       case 'device.foreground-read':

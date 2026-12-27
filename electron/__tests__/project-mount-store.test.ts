@@ -1,3 +1,4 @@
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,5 +149,82 @@ describe('ProjectMountStore (Cloud Companion Phase 2)', () => {
     expect(dangerousExec.ok).toBe(false);
     expect(dangerousExec.error).toBe('PROJECT_COMMAND_DENIED');
     expect(confirmCalls).toBe(1);
+  });
+
+  it('requests remote approval when desktop is unattended and verifies bound argsHash', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'xopc-project-remote-approval-'));
+    tempDirs.push(dir);
+    const repoDir = join(dir, 'repo');
+    await mkdir(repoDir, { recursive: true });
+
+    const auditEvents: Array<{ toolName: string; ok: boolean }> = [];
+    const secretTurnToken = 'test-secret-turn-token';
+    const signApproval = (approvalId: string, argsHash: string, approvedAt: number) =>
+      createHmac('sha256', secretTurnToken)
+        .update(`remote-approval:v1:${approvalId}:${argsHash}:${approvedAt}`)
+        .digest('hex');
+
+    const store = new ProjectMountStore({
+      settingsPath: () => join(dir, 'mounts.json'),
+      isDesktopInteractive: () => false,
+      verifyRemoteApprovalSignature: ({ approvalId, argsHash, approvedAt, signature }) =>
+        signature === signApproval(approvalId, argsHash, approvedAt),
+      confirmCommand: async () => {
+        throw new Error('Desktop modal must not be invoked when unattended');
+      },
+      onAudit: (e) => auditEvents.push({ toolName: e.toolName, ok: e.ok }),
+    });
+    const mount = await store.addProject(repoDir, 'dev_exec');
+    const defs = new Map(store.definitions().map((d) => [d.descriptor.name, d]));
+    const run = async (args: Record<string, unknown>) => {
+      const res = await defs.get('desktop.project.run_command')!.execute(args, {
+        invocationId: 'inv-remote',
+        signal: new AbortController().signal,
+        reportProgress: () => {},
+        uploadFile: async () => ({ type: 'text', text: '' }),
+      });
+      return (res.content[0] as { type: 'json'; value: any }).value;
+    };
+
+    // Unattended non-allowlisted command returns PROJECT_REMOTE_APPROVAL_REQUIRED
+    const first = await run({ projectId: mount.id, argv: ['node', '-e', 'console.log("ok-remote")'] });
+    expect(first.ok).toBe(false);
+    expect(first.error).toBe('PROJECT_REMOTE_APPROVAL_REQUIRED');
+
+    const validHash = createHash('sha256')
+      .update(JSON.stringify([mount.id, ['node', '-e', 'console.log("ok-remote")'], '']))
+      .digest('hex');
+    const nowMs = Date.now();
+    const approvalId = randomUUID();
+
+    // Forged signature (e.g. prompt-injected LLM guessing argsHash) is rejected
+    const forgedSig = await run({
+      projectId: mount.id,
+      argv: ['node', '-e', 'console.log("ok-remote")'],
+      remoteApproval: { approvalId, approved: true, argsHash: validHash, approvedAt: nowMs, signature: 'f'.repeat(64) },
+    });
+    expect(forgedSig.ok).toBe(false);
+    expect(forgedSig.error).toBe('PROJECT_REMOTE_APPROVAL_REQUIRED');
+
+    // Valid HMAC-signed single-use approval executes cleanly
+    const validSig = signApproval(approvalId, validHash, nowMs);
+    const approved = await run({
+      projectId: mount.id,
+      argv: ['node', '-e', 'console.log("ok-remote")'],
+      remoteApproval: { approvalId, approved: true, argsHash: validHash, approvedAt: nowMs, signature: validSig },
+    });
+    expect(approved.ok).toBe(true);
+    expect(approved.result.exitCode).toBe(0);
+    expect(approved.result.stdout.trim()).toBe('ok-remote');
+
+    // Replaying the exact same approvalId is rejected
+    const replay = await run({
+      projectId: mount.id,
+      argv: ['node', '-e', 'console.log("ok-remote")'],
+      remoteApproval: { approvalId, approved: true, argsHash: validHash, approvedAt: nowMs, signature: validSig },
+    });
+    expect(replay.ok).toBe(false);
+    expect(replay.error).toBe('PROJECT_REMOTE_APPROVAL_REQUIRED');
+    expect(auditEvents.length).toBeGreaterThanOrEqual(4);
   });
 });

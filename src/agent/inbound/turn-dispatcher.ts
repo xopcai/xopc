@@ -54,6 +54,7 @@ import type { AgentSourceContext, AgentSourceContextResolver } from '../source-c
 import { summarizeSourceContext } from '../source-context/types.js';
 import { hydrateUserTurnForLlm } from './attachment-pipeline.js';
 import { resolveImageHandlingStrategy } from '../image/vision-detection.js';
+import { waitForExpectedCloudCompanions } from '../../gateway/cloud-cell-companion-hint.js';
 
 export interface TurnDispatcherConfig {
   log: ContextualLogger;
@@ -120,6 +121,13 @@ export class TurnDispatcher {
     if (content.trim()) {
       this.cfg.enqueueProvisionalSessionTitle?.(conversationId, content);
     }
+    const barrier = await waitForExpectedCloudCompanions(
+      this.cfg.agentManager.getEndpointTools()?.registry,
+      { timeoutMs: 2_000, signal: options?.signal },
+    );
+    if (barrier.waitedMs > 0) {
+      this.log.debug({ conversationId, ...barrier }, 'Turn-1 companion attach barrier completed');
+    }
     if (getExternalConversationAgent(conversationId)) {
       let result: Awaited<ReturnType<typeof runExternalDirectTurn>> = null;
       try {
@@ -178,6 +186,13 @@ export class TurnDispatcher {
       onDeferredAudio?: (audio: WebchatTtsResult) => void;
     },
   ): AsyncGenerator<ProcessDirectStreamEvent, void, unknown> {
+    const barrier = await waitForExpectedCloudCompanions(
+      this.cfg.agentManager.getEndpointTools()?.registry,
+      { timeoutMs: 2_000, signal: options?.signal },
+    );
+    if (barrier.waitedMs > 0) {
+      this.log.debug({ conversationId, ...barrier }, 'Turn-1 companion attach barrier completed');
+    }
     yield* runProcessDirectStreaming(this.buildStreamingDeps(), {
       content,
       conversationId,

@@ -29,6 +29,10 @@ import {
   createDefaultExternalToolGatewayTools,
 } from '../external-tools/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
+import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { getCloudCellCompanionHints } from '../../gateway/cloud-cell-companion-hint.js';
+import { createCompanionProjectTools } from './companion-project-tools.js';
+import { createCompanionCodingTools } from './companion-coding-tools.js';
 import {
   createReadFileTool,
   createWriteFileTool,
@@ -829,6 +833,31 @@ export class AgentToolsFactory {
           if (!id) throw new Error('Device Use requires an active conversation');
           return id;
         } })] : []),
+      ...(this.deps.endpointTools
+        && (isCloudCellMode()
+          || getCloudCellCompanionHints().some((d) => d.kind === 'desktop')
+          || this.deps.endpointTools.registry.list().some((ep) => ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === 'desktop.project.list_mounts')))
+        ? [
+            ...createCompanionProjectTools({
+              runtime: this.deps.endpointTools,
+              requestClarification: this.deps.gatewayClarify?.requestClarification,
+              getConversationId: () => {
+                const id = getEmbeddedExecutionSession() ?? currentConversationId();
+                if (!id) throw new Error('Companion project tools require an active conversation');
+                return id;
+              },
+            }),
+            ...createCompanionCodingTools({
+              runtime: this.deps.endpointTools,
+              requestClarification: this.deps.gatewayClarify?.requestClarification,
+              getConversationId: () => {
+                const id = getEmbeddedExecutionSession() ?? currentConversationId();
+                if (!id) throw new Error('Companion coding tools require an active conversation');
+                return id;
+              },
+            }),
+          ]
+        : []),
       ...(this.deps.endpointTools
         && (this.hasSandboxEndpoint(options?.conversationId ?? this.deps.getCurrentContext()?.conversationId)
           || this.hasArtifactCapableEndpoint())

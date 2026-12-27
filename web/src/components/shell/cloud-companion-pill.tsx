@@ -1,4 +1,4 @@
-import { Check, Copy, FolderGit2, Globe, KeyRound, Laptop, Loader2, PauseCircle, Trash2 } from 'lucide-react';
+import { Check, Copy, FolderGit2, Globe, KeyRound, Laptop, Loader2, Lock, PauseCircle, PlayCircle, Terminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import {
   isCloudModeEnabled,
   issueCloudChromePairingToken,
   revokePairedCloudChromeDevice,
+  setCloudCompanionPaused,
   type CloudCompanionDevice,
   type PairedCloudChromeDevice,
 } from '@/lib/cloud-mode';
@@ -28,6 +29,7 @@ export function CloudCompanionPill() {
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState('');
+  const [togglingPauseId, setTogglingPauseId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const cloudEnabled = isCloudModeEnabled() || desktopConn?.mode === 'cloud';
@@ -93,6 +95,16 @@ export function CloudCompanionPill() {
     void poll();
   };
 
+  const handleToggleRemotePause = async (dev: CloudCompanionDevice) => {
+    setTogglingPauseId(dev.deviceId);
+    try {
+      await setCloudCompanionPaused(dev.deviceId, !dev.paused);
+      await poll();
+    } finally {
+      setTogglingPauseId(null);
+    }
+  };
+
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -151,15 +163,53 @@ export function CloudCompanionPill() {
                       )}
                       <span className="truncate text-xs font-medium text-fg">{dev.displayName}</span>
                     </div>
-                    {dev.paused ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-warning-fg">
-                        <PauseCircle className="size-3" aria-hidden />
-                        {zh ? '已暂停' : 'Paused'}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-success-fg">{zh ? '在线' : 'Online'}</span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {dev.paused ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-warning-fg">
+                          <PauseCircle className="size-3" aria-hidden />
+                          {zh ? '已暂停' : 'Paused'}
+                        </span>
+                      ) : dev.screenLocked && dev.unattendedMode === 'locked_block' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-fg-muted">
+                          <Lock className="size-3" aria-hidden />
+                          {zh ? '锁屏拦截' : 'Locked'}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-success-fg">{zh ? '在线' : 'Online'}</span>
+                      )}
+                      {dev.kind === 'desktop' ? (
+                        <button
+                          type="button"
+                          disabled={togglingPauseId === dev.deviceId}
+                          onClick={() => void handleToggleRemotePause(dev)}
+                          className="inline-flex cursor-pointer items-center gap-0.5 rounded border border-edge bg-surface-panel px-1.5 py-0.5 text-[10px] text-fg-muted hover:text-fg disabled:opacity-50"
+                          title={dev.paused ? (zh ? '远程恢复本机桥接' : 'Resume remote bridge') : (zh ? '远程一键暂停（Kill Switch）' : 'Remote pause (Kill Switch)')}
+                        >
+                          {dev.paused ? <PlayCircle className="size-2.5" aria-hidden /> : <PauseCircle className="size-2.5" aria-hidden />}
+                          <span>{dev.paused ? (zh ? '恢复' : 'Resume') : (zh ? '暂停' : 'Pause')}</span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
+
+                  {dev.activeToolLabel ? (
+                    <div className="mt-1.5 flex items-center gap-1 text-[11px] text-accent-fg">
+                      <Loader2 className="size-3 animate-spin shrink-0" aria-hidden />
+                      <span className="truncate">{zh ? `正在执行：${dev.activeToolLabel}` : `Running: ${dev.activeToolLabel}`}</span>
+                    </div>
+                  ) : null}
+
+                  {dev.codingAgents && dev.codingAgents.length > 0 ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] text-fg-muted">
+                      <Terminal className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+                      <span>{zh ? '本机编码代理：' : 'Local agents:'}</span>
+                      {dev.codingAgents.map((agent) => (
+                        <span key={agent} className="rounded bg-surface-panel px-1.5 py-0.5 font-mono text-[10px] text-fg">
+                          {agent}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
 
                   {dev.chromeConnected ? (
                     <div className="mt-1.5 flex items-center justify-between text-[11px] text-fg-muted">

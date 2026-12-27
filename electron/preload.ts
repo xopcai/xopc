@@ -114,6 +114,9 @@ const electronApi = {
     status: () => ipcRenderer.invoke('desktop-endpoint:status'),
     reenroll: () => ipcRenderer.invoke('desktop-endpoint:reenroll'),
     setPaused: (paused: boolean) => ipcRenderer.invoke('desktop-endpoint:set-paused', paused),
+    setUnattendedMode: (mode: 'locked_block' | 'locked_projects_only') =>
+      ipcRenderer.invoke('desktop-endpoint:set-unattended-mode', mode),
+    listAuditLog: (limit?: number) => ipcRenderer.invoke('desktop-endpoint:audit-log', limit),
     onCompanionStateChanged: (callback: (state: Record<string, unknown>) => void) => {
       const listener = (_event: unknown, state: Record<string, unknown>) => callback(state);
       ipcRenderer.on('desktop-endpoint:companion-state', listener);
@@ -124,6 +127,8 @@ const electronApi = {
     list: () => ipcRenderer.invoke('project-mounts:list'),
     add: (input?: { tier?: string }) => ipcRenderer.invoke('project-mounts:add', input),
     updateTier: (input: { projectId: string; tier: string }) => ipcRenderer.invoke('project-mounts:update-tier', input),
+    updateCodingPolicy: (input: { projectId: string; allowCodingAgent?: boolean; isolateWorktree?: boolean }) =>
+      ipcRenderer.invoke('project-mounts:update-coding-policy', input),
     remove: (projectId: string) => ipcRenderer.invoke('project-mounts:remove', projectId),
   },
   clipboard: {

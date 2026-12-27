@@ -9,7 +9,7 @@ import {
 import type { DesktopProjectPermissionTier } from '@xopcai/endpoint-tools-protocol';
 import type { DesktopEndpointHost } from '../endpoint/desktop-host.js';
 import type { ExternalIntakeQueue } from '../external-intake.js';
-import type { ProjectMountStore } from '../files/project-mount-store.js';
+import type { ProjectAuditEntry, ProjectMountStore } from '../files/project-mount-store.js';
 import { assertTrustedRenderer } from './trusted-renderer.js';
 
 export function registerEndpointHostSystemHooks(
@@ -28,6 +28,7 @@ export interface EndpointAndIntakeIpcDeps {
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   getEndpointHost: () => DesktopEndpointHost | undefined;
   getProjectMountStore?: () => ProjectMountStore;
+  getCompanionAuditLog?: (limit?: number) => ProjectAuditEntry[];
   externalIntake: ExternalIntakeQueue;
 }
 
@@ -65,6 +66,18 @@ export function registerEndpointAndIntakeIpc(
     deps.getEndpointHost()?.setPaused(Boolean(paused));
     return deps.getEndpointHost()?.snapshot();
   });
+  ipcMain.handle('desktop-endpoint:set-unattended-mode', async (event, mode: unknown) => {
+    deps.assertMainRenderer(event);
+    await deps.getEndpointHost()?.setUnattendedMode(
+      mode === 'locked_projects_only' ? 'locked_projects_only' : 'locked_block',
+    );
+    return deps.getEndpointHost()?.snapshot();
+  });
+  ipcMain.handle('desktop-endpoint:audit-log', (event, limit: unknown) => {
+    deps.assertMainRenderer(event);
+    const n = typeof limit === 'number' && Number.isFinite(limit) ? Math.trunc(limit) : 20;
+    return deps.getCompanionAuditLog?.(n) ?? [];
+  });
 
   ipcMain.handle('project-mounts:list', async (event) => {
     deps.assertMainRenderer(event);
@@ -91,6 +104,18 @@ export function registerEndpointAndIntakeIpc(
     if (!store) throw new Error('PROJECT_MOUNT_STORE_UNAVAILABLE');
     return store.updateProjectTier(input.projectId, input.tier);
   });
+  ipcMain.handle(
+    'project-mounts:update-coding-policy',
+    async (event, input: { projectId: string; allowCodingAgent?: boolean; isolateWorktree?: boolean }) => {
+      deps.assertMainRenderer(event);
+      const store = deps.getProjectMountStore?.();
+      if (!store) throw new Error('PROJECT_MOUNT_STORE_UNAVAILABLE');
+      return store.updateCodingPolicy(input.projectId, {
+        ...(typeof input.allowCodingAgent === 'boolean' ? { allowCodingAgent: input.allowCodingAgent } : {}),
+        ...(typeof input.isolateWorktree === 'boolean' ? { isolateWorktree: input.isolateWorktree } : {}),
+      });
+    },
+  );
   ipcMain.handle('project-mounts:remove', async (event, projectId: string) => {
     deps.assertMainRenderer(event);
     const store = deps.getProjectMountStore?.();

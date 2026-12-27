@@ -92,6 +92,8 @@ export class EndpointToolProvider implements ExternalToolProvider {
     const checkpoint = getDeviceInteractionForRun(context.conversationId, getEmbeddedExecutionRunId());
     const selectedCapability = this.deps.runtime.targets.get(context.conversationId)?.capabilityTool;
     return resolver.candidates(context.conversationId, context.origin).flatMap(endpoint => endpoint.tools.filter(({ descriptor, provider }) => ![BROWSER_CONTROL_ENDPOINT_TOOL_NAME, DESKTOP_CHROME_CONTROL_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(descriptor.name)
+      && !descriptor.name.startsWith('desktop.project.')
+      && !descriptor.name.startsWith('desktop.coding.')
       && (!provider || this.deps.runtime.providers.isReady(provider))
       && (!checkpoint || endpoint.endpointId === checkpoint.endpointId && descriptor.name === checkpoint.toolName
         && this.deps.runtime.canResumeDeviceInteraction(context.conversationId, checkpoint))
@@ -483,7 +485,9 @@ export class EndpointToolProvider implements ExternalToolProvider {
     const checkpoint = checkpointSnapshot === undefined ? getDeviceInteractionForRun(context.conversationId, getEmbeddedExecutionRunId()) : checkpointSnapshot;
     if (checkpoint && (parsed.toolName !== checkpoint.toolName || endpoint.endpointId !== checkpoint.endpointId
       || !this.deps.runtime.canResumeDeviceInteraction(context.conversationId, checkpoint))) return undefined;
-    if (tool && [BROWSER_CONTROL_ENDPOINT_TOOL_NAME, DESKTOP_CHROME_CONTROL_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(tool.descriptor.name)) return undefined;
+    if (tool && ([BROWSER_CONTROL_ENDPOINT_TOOL_NAME, DESKTOP_CHROME_CONTROL_TOOL_NAME, EMBEDDED_BROWSER_CONTROL_TOOL, DESKTOP_MANAGED_BROWSER_TOOL, REMOTE_BROWSER_CONTROL_TOOL].includes(tool.descriptor.name)
+      || tool.descriptor.name.startsWith('desktop.project.')
+      || tool.descriptor.name.startsWith('desktop.coding.'))) return undefined;
     const folders = isDeviceFolderTool(parsed.toolName) ? deviceFoldersFor(endpoint,
       actor, context.origin, this.deps.runtime.registry) : undefined;
     if (folders && !folders.length) return undefined;

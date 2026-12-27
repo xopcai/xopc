@@ -1,8 +1,8 @@
 import { hostname, release } from 'node:os';
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdir, readFile, writeFile, stat, realpath } from 'node:fs/promises';
+import { createHash, createHmac, generateKeyPairSync, randomUUID, sign, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, writeFile, stat, realpath, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
-import { app, clipboard, dialog, safeStorage, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, powerSaveBlocker, safeStorage, shell, type BrowserWindow } from 'electron';
 import WebSocket from 'ws';
 import { EndpointToolClientError, EndpointToolHostController, EndpointToolRegistry, type EndpointToolApprovalRequest } from '@xopcai/endpoint-tools-client';
 import { createDesktopEndpointToolDefinitions } from '@xopcai/endpoint-tools-client/desktop-tools';
@@ -38,6 +38,7 @@ import type { DesktopGatewayTarget } from '../gateway/desktop-transport.js';
 import {
   CloudStandbyClient,
   CLOUD_CELL_HIBERNATED_CLOSE_CODE,
+  type CloudCompanionUnattendedMode,
   type CloudStandbyProjectSummary,
 } from './cloud-standby-client.js';
 import { DesktopCapabilityStore } from './device-capability-store.js';
@@ -68,6 +69,8 @@ export class DesktopEndpointHost {
   private capabilityStore?: DesktopCapabilityStore;
   private changeCapability?: (value: unknown) => Promise<DesktopCapabilitySnapshot | undefined>;
   private screenLocked = false;
+  private unattendedMode: CloudCompanionUnattendedMode = 'locked_block';
+  private powerSaveBlockerId: number | null = null;
   private verifiedGatewayId?: string;
 
   constructor(private readonly options: {
@@ -77,15 +80,60 @@ export class DesktopEndpointHost {
     launchSecret?: () => string | undefined;
     extraTools?: () => import('@xopcai/endpoint-tools-client').EndpointToolDefinition[];
     getStandbyProjects?: () => Promise<CloudStandbyProjectSummary[]>;
+    getCodingAgents?: () => Promise<string[]>;
     getChromeBridgeStatus?: () => { connected: boolean; tabsCount: number };
     onCompanionStateChange?: (state: {
       standbyConnected: boolean;
       cellAttached: boolean;
       paused: boolean;
+      screenLocked: boolean;
+      unattendedMode: CloudCompanionUnattendedMode;
       activeToolLabel?: string;
       cellLifecycle?: string;
     }) => void;
-  }) {}
+  }) {
+    this.loadCompanionPolicySync();
+  }
+
+  private companionPolicyPath(): string {
+    return join(app.getPath('userData'), 'cloud-companion-policy.json');
+  }
+
+  private loadCompanionPolicySync(): void {
+    void readFile(this.companionPolicyPath(), 'utf8')
+      .then((raw) => {
+        const parsed = JSON.parse(raw) as { unattendedMode?: unknown };
+        if (parsed.unattendedMode === 'locked_projects_only') {
+          this.unattendedMode = 'locked_projects_only';
+          this.syncPowerSaveBlocker();
+          void this.standbyClient?.publishUpdate();
+          this.emitCompanionState();
+        }
+      })
+      .catch(() => {
+        /* defaults to locked_block */
+      });
+  }
+
+  private syncPowerSaveBlocker(): void {
+    const shouldHold = !this.stopped && !this.paused && this.unattendedMode === 'locked_projects_only';
+    if (shouldHold && this.powerSaveBlockerId === null) {
+      try {
+        this.powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+      } catch {
+        this.powerSaveBlockerId = null;
+      }
+    } else if (!shouldHold && this.powerSaveBlockerId !== null) {
+      try {
+        if (powerSaveBlocker.isStarted(this.powerSaveBlockerId)) {
+          powerSaveBlocker.stop(this.powerSaveBlockerId);
+        }
+      } catch {
+        /* ignore */
+      }
+      this.powerSaveBlockerId = null;
+    }
+  }
 
   private visible(): boolean {
     const w = this.options.window();
@@ -106,6 +154,8 @@ export class DesktopEndpointHost {
       standbyConnected: this.standbyClient?.isConnected() ?? false,
       cellLifecycle: this.standbyClient?.getCellLifecycle(),
       paused: this.paused,
+      screenLocked: this.screenLocked,
+      unattendedMode: this.unattendedMode,
       activeToolLabel: this.activeToolLabel,
       chromeConnected: chrome.connected,
       chromeTabsCount: chrome.tabsCount,
@@ -116,9 +166,55 @@ export class DesktopEndpointHost {
     return this.paused;
   }
 
+  isScreenLocked(): boolean {
+    return this.screenLocked;
+  }
+
+  getUnattendedMode(): CloudCompanionUnattendedMode {
+    return this.unattendedMode;
+  }
+
+  /**
+   * Verifies a Gateway-signed single-use remote command approval HMAC against this active
+   * endpoint's secret `turnToken`. Prevents prompt-injected LLMs from forging remote approvals.
+   */
+  verifyRemoteApprovalSignature(input: {
+    approvalId: string;
+    argsHash: string;
+    approvedAt: number;
+    signature: string;
+  }): boolean {
+    const token = this.claim?.token;
+    if (!token || !input.signature) return false;
+    const expected = createHmac('sha256', token)
+      .update(`remote-approval:v1:${input.approvalId}:${input.argsHash}:${input.approvedAt}`)
+      .digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(input.signature, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  async setUnattendedMode(mode: CloudCompanionUnattendedMode): Promise<CloudCompanionUnattendedMode> {
+    const normalized: CloudCompanionUnattendedMode =
+      mode === 'locked_projects_only' ? 'locked_projects_only' : 'locked_block';
+    this.unattendedMode = normalized;
+    this.syncPowerSaveBlocker();
+    await writeTextAtomic(
+      this.companionPolicyPath(),
+      JSON.stringify({ unattendedMode: normalized }, null, 2),
+      { mode: 0o600 },
+    ).catch((err) => {
+      log.warn({ err }, 'Failed to persist companion unattended policy');
+    });
+    void this.standbyClient?.publishUpdate();
+    this.emitCompanionState();
+    return normalized;
+  }
+
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
+    this.syncPowerSaveBlocker();
     if (paused) {
       this.disconnectCellSession('companion_paused');
     } else if (!this.stopped) {
@@ -152,6 +248,8 @@ export class DesktopEndpointHost {
       standbyConnected: this.standbyClient?.isConnected() ?? false,
       cellAttached: Boolean(this.claim),
       paused: this.paused,
+      screenLocked: this.screenLocked,
+      unattendedMode: this.unattendedMode,
       activeToolLabel: this.activeToolLabel,
       cellLifecycle: this.standbyClient?.getCellLifecycle(),
     });
@@ -204,6 +302,8 @@ export class DesktopEndpointHost {
     this.screenLocked = locked;
     this.client?.sendPing();
     this.options.embeddedBrowser?.setScreenLocked(locked);
+    void this.standbyClient?.publishUpdate();
+    this.emitCompanionState();
   }
 
   async changeDeviceFolder(value: unknown): Promise<DeviceFolderSnapshot | undefined> {
@@ -262,22 +362,30 @@ export class DesktopEndpointHost {
             const current = this.options.connection();
             return current && 'isCloud' in current && current.isCloud ? current : undefined;
           },
+          getAuthToken: () => this.resolveCompanionDeviceToken(),
+          onAuthRejected: () => this.clearCachedCompanionDeviceToken(),
           getPayload: async () => {
             const identity = await this.identity();
             const projects = (await this.options.getStandbyProjects?.().catch(() => [])) ?? [];
+            const codingAgents = (await this.options.getCodingAgents?.().catch(() => [])) ?? [];
             const chrome = this.options.getChromeBridgeStatus?.() ?? { connected: false, tabsCount: 0 };
             const capabilities = ['desktop.folders', 'desktop.workspace'];
             if (chrome.connected) capabilities.push('browser.control');
+            if (codingAgents.length > 0) capabilities.push('desktop.coding');
             return {
               deviceId: identity.data.principalId,
               principalId: identity.data.principalId,
               displayName: identity.data.displayName ?? 'xopc Desktop',
               platform: process.platform,
               paused: this.paused,
+              screenLocked: this.screenLocked,
+              unattendedMode: this.unattendedMode,
+              activeToolLabel: this.activeToolLabel ?? null,
               chromeConnected: chrome.connected,
               chromeTabsCount: chrome.tabsCount,
               projects,
               capabilities,
+              codingAgents,
             };
           },
           onCellAwake: () => {
@@ -289,6 +397,10 @@ export class DesktopEndpointHost {
           onCellHibernated: () => {
             this.cellHibernated = true;
             this.disconnectCellSession('cell_hibernated');
+          },
+          onRemotePausedChanged: (paused) => {
+            log.info({ paused }, 'Received remote Kill Switch state from Cloud Edge');
+            this.setPaused(paused);
           },
           onStateChange: () => {
             this.emitCompanionState();
@@ -592,7 +704,16 @@ export class DesktopEndpointHost {
           throw new EndpointToolClientError('PERMISSION_DENIED', 'Desktop Companion bridge is currently paused by the user');
         }
         if (this.screenLocked) {
-          throw new EndpointToolClientError('PERMISSION_DENIED', 'Desktop Companion bridge is locked while screen is locked');
+          const allowUnattendedTool =
+            this.unattendedMode === 'locked_projects_only'
+            && (request.descriptor.name.startsWith('desktop.project.')
+              || request.descriptor.name.startsWith('desktop.coding.'));
+          if (!allowUnattendedTool) {
+            throw new EndpointToolClientError(
+              'PERMISSION_DENIED',
+              'Desktop Companion bridge is locked while screen is locked (enable Unattended Mode in Desktop Settings for remote project access)',
+            );
+          }
         }
         if (request.gatewayCapabilityAuthorized && !await capabilityStore?.allows(request.descriptor.name)) {
           throw new EndpointToolClientError('PERMISSION_DENIED', 'This computer did not grant the capability to Gateway');
@@ -777,11 +898,13 @@ export class DesktopEndpointHost {
         if (message && typeof message === 'object' && message.type === 'tool.invoke') {
           this.activeToolLabel = message.payload.toolName;
           this.emitCompanionState();
+          void this.standbyClient?.publishUpdate();
         }
         void controller.handleMessage(message).finally(() => {
           if (this.activeToolLabel) {
             this.activeToolLabel = undefined;
             this.emitCompanionState();
+            void this.standbyClient?.publishUpdate();
           }
         });
       },
@@ -800,12 +923,76 @@ export class DesktopEndpointHost {
     realtime.connect();
   }
 
+  private companionTokenPath(origin: string): string {
+    return join(
+      app.getPath('userData'),
+      'desktop-companion-tokens',
+      `${createHash('sha256').update(origin).digest('hex')}.json`,
+    );
+  }
+
+  private async clearCachedCompanionDeviceToken(): Promise<void> {
+    const conn = this.options.connection();
+    if (!conn || !('isCloud' in conn) || !conn.isCloud) return;
+    await unlink(this.companionTokenPath(conn.origin)).catch(() => {});
+  }
+
+  /**
+   * Resolves (or enrolls on first connect) a durable scoped `xopc_cmp_*` desktop device token
+   * encrypted in the OS keychain so background Standby & unattended access survive UI session rotation.
+   */
+  private async resolveCompanionDeviceToken(): Promise<string | undefined> {
+    const conn = this.options.connection();
+    if (!conn || !('isCloud' in conn) || !conn.isCloud) return undefined;
+    if (!safeStorage.isEncryptionAvailable()) return conn.token;
+    const tokenFile = this.companionTokenPath(conn.origin);
+    try {
+      const raw = JSON.parse(await readFile(tokenFile, 'utf8')) as { encryptedToken?: string };
+      if (typeof raw.encryptedToken === 'string' && raw.encryptedToken) {
+        return safeStorage.decryptString(Buffer.from(raw.encryptedToken, 'base64'));
+      }
+    } catch {
+      /* not enrolled yet */
+    }
+    try {
+      const id = await this.identity();
+      const res = await fetch(`${conn.origin}/api/cloud/companion/desktop/enroll`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${conn.token}`,
+          'Content-Type': 'application/json',
+          'x-xopc-client-kind': 'electron',
+        },
+        body: JSON.stringify({
+          publicKeySpki: id.data.publicKey,
+          displayName: id.data.displayName ?? 'xopc Desktop',
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return conn.token;
+      const body = (await res.json()) as { ok?: boolean; deviceId?: string; companionToken?: string };
+      if (body.ok && typeof body.companionToken === 'string' && body.companionToken) {
+        const encryptedToken = safeStorage.encryptString(body.companionToken).toString('base64');
+        await writeTextAtomic(
+          tokenFile,
+          JSON.stringify({ deviceId: body.deviceId, encryptedToken, enrolledAt: Date.now() }),
+          { mode: 0o600 },
+        );
+        return body.companionToken;
+      }
+    } catch (err) {
+      log.debug({ err }, 'Desktop companion token enrollment skipped; falling back to session token');
+    }
+    return conn.token;
+  }
+
   visibilityChanged(): void {
     this.client?.sendPing();
   }
 
   async close(): Promise<void> {
     this.stopped = true;
+    this.syncPowerSaveBlocker();
     this.lifetime.abort();
     clearTimeout(this.retry);
     this.standbyClient?.close();

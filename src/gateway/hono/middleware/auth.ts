@@ -30,6 +30,10 @@ import {
   ingestCloudCellModelToken,
   ingestCloudCellShareToken,
 } from '../../cloud-cell-model-auth.js';
+import {
+  CLOUD_CELL_COMPANION_HINT_HEADER,
+  ingestCloudCellCompanionHint,
+} from '../../cloud-cell-companion-hint.js';
 import { authorizeTrustedProxy } from '../../trusted-proxy.js';
 import {
   authenticateDeviceAccessToken,
@@ -190,6 +194,10 @@ export function auth(config?: AuthConfig) {
             injectedShareToken,
             c.req.header(CLOUD_CELL_SHARE_URL_HEADER),
           );
+        }
+        const companionHintHeader = c.req.header(CLOUD_CELL_COMPANION_HINT_HEADER);
+        if (companionHintHeader) {
+          ingestCloudCellCompanionHint(companionHintHeader);
         }
         const injectedModelToken = c.req.header(CLOUD_CELL_MODEL_TOKEN_HEADER);
         if (injectedModelToken) {

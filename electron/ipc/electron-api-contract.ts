@@ -163,6 +163,16 @@ export type EmbeddedBrowserAPI = {
   onEvent(listener: (event: EmbeddedBrowserEvent) => void): () => void;
 };
 
+export interface ElectronCompanionAuditEntry {
+  ts: number;
+  toolName: string;
+  projectId?: string;
+  projectLabel?: string;
+  summary: string;
+  ok: boolean;
+  error?: string;
+}
+
 export interface ElectronDesktopEndpointStatus {
   connected: boolean;
   platform?: string;
@@ -173,6 +183,8 @@ export interface ElectronDesktopEndpointStatus {
   standbyConnected?: boolean;
   cellLifecycle?: string;
   paused?: boolean;
+  screenLocked?: boolean;
+  unattendedMode?: 'locked_block' | 'locked_projects_only';
   activeToolLabel?: string;
   chromeConnected?: boolean;
   chromeTabsCount?: number;
@@ -182,6 +194,8 @@ export interface ElectronDesktopEndpointAPI {
   status(): Promise<ElectronDesktopEndpointStatus | undefined>;
   reenroll(): Promise<ElectronDesktopEndpointStatus | undefined>;
   setPaused(paused: boolean): Promise<ElectronDesktopEndpointStatus | undefined>;
+  setUnattendedMode?(mode: 'locked_block' | 'locked_projects_only'): Promise<ElectronDesktopEndpointStatus | undefined>;
+  listAuditLog?(limit?: number): Promise<ElectronCompanionAuditEntry[]>;
   onCompanionStateChanged?(callback: (state: Partial<ElectronDesktopEndpointStatus>) => void): () => void;
 }
 
@@ -192,12 +206,15 @@ export interface ElectronMountedProject {
   identity: string;
   tier: DesktopProjectPermissionTier;
   addedAt: number;
+  allowCodingAgent?: boolean;
+  isolateWorktree?: boolean;
 }
 
 export interface ElectronProjectMountsAPI {
   list(): Promise<ElectronMountedProject[]>;
   add(input?: { tier?: DesktopProjectPermissionTier }): Promise<ElectronMountedProject | null>;
   updateTier(input: { projectId: string; tier: DesktopProjectPermissionTier }): Promise<ElectronMountedProject>;
+  updateCodingPolicy?(input: { projectId: string; allowCodingAgent?: boolean; isolateWorktree?: boolean }): Promise<ElectronMountedProject>;
   remove(projectId: string): Promise<boolean>;
 }
 
