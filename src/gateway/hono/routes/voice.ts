@@ -10,7 +10,7 @@ import { voiceSettingsCatalog, selectPlatformVoice, naturalVoiceModelOptions } f
 
 import type { Context, Hono } from 'hono';
 import { type UserMessage } from '@earendil-works/pi-ai/compat';
-import { createVoiceSessionRequestSchema } from '@xopcai/realtime-protocol/voice';
+import { createVoicePreflightRequestV4Schema, createVoiceSessionRequestV4Schema } from '@xopcai/realtime-protocol/voice';
 import { getModelCatalogStore } from '../../../providers/model-catalog-store.js';
 import { getCredentialResolver } from '../../../auth/credentials.js';
 import { z } from 'zod';
@@ -296,7 +296,8 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
           : availability(Boolean(omni)),
         languages: ['zh', 'en'],
         bargeIn: config.voice?.realtime?.bargeIn ?? true,
-        mediaTransports: ['websocket-pcm'],
+        mediaTransports: service.voiceRealtime.getSupportedMediaTransports(),
+        protocolVersions: [4],
       },
       omni: omni?.route ?? null,
       stt: stt?.route ?? null,
@@ -304,7 +305,27 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
   });
 
   for (const action of ['preflight', 'sessions'] as const) authenticated.post(`/api/voice/realtime/${action}`, strictRateLimitMiddleware, async (c) => {
-    const parsed = createVoiceSessionRequestSchema.safeParse(await c.req.json().catch(() => null));
+    const rawBody = await c.req.json().catch(() => null);
+    if (action === 'preflight') {
+      const parsed = createVoicePreflightRequestV4Schema.safeParse(rawBody);
+      if (!parsed.success) {
+        return c.json({ ok: false, error: { code: 'INVALID_REQUEST', message: 'Invalid realtime voice session request' } }, 400);
+      }
+      try {
+        if (parsed.data.testHiggsVoice && getGatewayPrincipal(c).kind !== 'owner') return c.json({ ok: false, error: { message: 'Owner access is required' } }, 403);
+        const preparation = parsed.data.conversationId ? getSessionPreparation(parsed.data.conversationId) : undefined;
+        if (preparation && preparation.state !== 'ready') return c.json({ ok: false, error: { code: 'SESSION_PREPARING', message: 'Session environment is not ready' } }, 409);
+        await service.voiceRealtime.preflight(parsed.data);
+        return c.json({ ok: true, timingMetrics: VOICE_TIMING_METRICS });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Realtime voice is unavailable';
+        if (error instanceof VoiceSessionCreationError) {
+          return c.json({ ok: false, error: { code: error.code, message } }, error.status);
+        }
+        return c.json({ ok: false, error: { code: 'PROVIDER_UNAVAILABLE', message } }, 503);
+      }
+    }
+    const parsed = createVoiceSessionRequestV4Schema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'INVALID_REQUEST', message: 'Invalid realtime voice session request' } }, 400);
     }
@@ -312,10 +333,6 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
       if (parsed.data.testHiggsVoice && getGatewayPrincipal(c).kind !== 'owner') return c.json({ ok: false, error: { message: 'Owner access is required' } }, 403);
       const preparation = parsed.data.conversationId ? getSessionPreparation(parsed.data.conversationId) : undefined;
       if (preparation && preparation.state !== 'ready') return c.json({ ok: false, error: { code: 'SESSION_PREPARING', message: 'Session environment is not ready' } }, 409);
-      if (action === 'preflight') {
-        await service.voiceRealtime.preflight(parsed.data);
-        return c.json({ ok: true, timingMetrics: VOICE_TIMING_METRICS });
-      }
       const principal = getGatewayPrincipal(c);
       const create = () => service.voiceRealtime.createSession(parsed.data, principal.principalId);
       const payload = parsed.data.conversationId ? await withModelConfigLock(parsed.data.conversationId, create) : await create();

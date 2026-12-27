@@ -5,3 +5,12 @@ export const notifyNetworkChanged: (runtimeKey?: string) => Promise<string>;
 export const peerPath: (endpointId: string, runtimeKey?: string) => Promise<string>;
 export const generateSecretKeyHex: () => string;
 export const close: (runtimeKey?: string) => Promise<void>;
+
+export const voiceOpen: (configJson: string, runtimeKey?: string) => Promise<string>;
+export const voiceStartAudio: (sampleRateIn?: number, sampleRateOut?: number) => Promise<string>;
+export const voiceStopAudio: () => Promise<void>;
+export const voiceSetMuted: (muted: boolean) => boolean;
+export const voiceBargeInFade: (streamId: number, fadeMs?: number) => number;
+export const voiceUpdateEpoch: (epoch: number) => number;
+export const voiceGetStats: () => string;
+export const voiceClose: () => Promise<void>;

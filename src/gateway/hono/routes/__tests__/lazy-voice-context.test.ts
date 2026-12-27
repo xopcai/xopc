@@ -21,7 +21,7 @@ describe('authenticated lazy voice context', () => {
   const request = (token?: string) => ({
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ purpose: 'dictation', supportedProtocolVersions: [3], mediaPreferences: ['websocket-pcm'] }),
+    body: JSON.stringify({ purpose: 'dictation', supportedProtocolVersions: [4], mediaPreferences: ['websocket-pcm'] }),
   });
 
   it('preserves the authenticated owner across lazy dispatch', async () => {
@@ -30,7 +30,7 @@ describe('authenticated lazy voice context', () => {
     const { createSession } = mount(app);
     const response = await app.request('/api/voice/realtime/sessions', request('test-token'));
     expect(response.status).toBe(200);
-    expect(createSession).toHaveBeenCalledWith({ purpose: 'dictation', supportedProtocolVersions: [3], mediaPreferences: ['websocket-pcm'] }, 'gateway-owner');
+    expect(createSession).toHaveBeenCalledWith({ purpose: 'dictation', supportedProtocolVersions: [4], mediaPreferences: ['websocket-pcm'] }, 'gateway-owner');
   });
 
   it('includes timing capabilities on opt-in ticket responses', async () => {
@@ -97,9 +97,30 @@ describe('authenticated lazy voice context', () => {
     const response = await app.request('/api/voice/realtime/preflight', request('test-token'));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, timingMetrics: expect.arrayContaining(['speech_end_to_audio_scheduled', 'speech_end_to_audio_buffered']) });
-    expect(preflight).toHaveBeenCalledWith({ purpose: 'dictation', supportedProtocolVersions: [3], mediaPreferences: ['websocket-pcm'] });
+    expect(preflight).toHaveBeenCalledWith({ purpose: 'dictation', supportedProtocolVersions: [4], mediaPreferences: ['websocket-pcm'] });
     expect(createSession).not.toHaveBeenCalled();
 
+  });
+
+  it('allows conversation readiness preflight without conversationId while still requiring it for session creation', async () => {
+    const app = new Hono();
+    app.use(auth({ getResolvedAuth: () => ({ mode: 'token', token: 'test-token', allowTailscale: false }) }));
+    const createSession = vi.fn();
+    const preflight = vi.fn(async () => {});
+    registerAuthenticatedLazyRouteFallback(app, {
+      service: { voiceRealtime: { createSession, preflight } },
+      strictRateLimitMiddleware: async (_c, next) => next(),
+    } as never);
+    const body = JSON.stringify({ purpose: 'conversation', supportedProtocolVersions: [4], mediaPreferences: ['webrtc-opus', 'websocket-pcm'] });
+    const headers = { 'content-type': 'application/json', authorization: 'Bearer test-token' };
+
+    const preflightRes = await app.request('/api/voice/realtime/preflight', { method: 'POST', headers, body });
+    expect(preflightRes.status).toBe(200);
+    expect(preflight).toHaveBeenCalledWith({ purpose: 'conversation', supportedProtocolVersions: [4], mediaPreferences: ['webrtc-opus', 'websocket-pcm'] });
+
+    const sessionRes = await app.request('/api/voice/realtime/sessions', { method: 'POST', headers, body });
+    expect(sessionRes.status).toBe(400);
+    expect(createSession).not.toHaveBeenCalled();
   });
 
 });

@@ -5,6 +5,7 @@ pub mod guard;
 mod pairing;
 pub mod protocol;
 pub mod server;
+pub mod voice_media;
 
 pub use client::XopcLinkClient;
 pub use config::{
@@ -14,9 +15,11 @@ pub use config::{
 pub use gatekeeper::{PeerAccessRole, PeerGatekeeper};
 pub use guard::{LocalGuardToken, verify_and_strip_local_guard};
 pub use protocol::{
-    ALPN_HTTP1, LOCAL_GUARD_HEADER, PEER_ID_HEADER, PeerPathKind, PeerPathSnapshot,
+    ALPN_HTTP1, ALPN_VOICE_MEDIA_V4, LOCAL_GUARD_HEADER, PEER_ID_HEADER, PeerPathKind,
+    PeerPathSnapshot,
 };
 pub use server::XopcLinkServer;
+pub use voice_media::{VoiceClientMediaChannel, VoiceMediaRegistry, VoiceSessionRegistration};
 
 #[cfg(test)]
 mod integration_tests {

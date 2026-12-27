@@ -1,12 +1,15 @@
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "napi/native_api.h"
+#include "oh_voice_audio.h"
 
 #ifdef XOPC_LINK_FFI_LINKED
 #include "xopc_link_ffi.h"
@@ -14,13 +17,17 @@
 
 namespace {
 
-constexpr const char* kDefaultRuntimeKey = "default";
-
 std::mutex g_mutex;
 
 #ifdef XOPC_LINK_FFI_LINKED
+constexpr const char* kDefaultRuntimeKey = "default";
 std::unordered_map<std::string, std::shared_ptr<XopcLinkHandle>> g_handles;
+std::string g_last_runtime_key;
 uint64_t g_close_generation = 0;
+
+std::shared_ptr<xopc::OhVoiceAudioEngine> g_voice_engine;
+std::string g_voice_runtime_key;
+uint64_t g_voice_generation = 0;
 
 struct StartWork {
   std::string configJson;
@@ -55,14 +62,88 @@ struct PeerPathWork {
 };
 
 struct CloseWork {
+  std::shared_ptr<xopc::OhVoiceAudioEngine> voiceEngine;
   std::vector<std::shared_ptr<XopcLinkHandle>> handles;
   napi_deferred deferred = nullptr;
   napi_async_work work = nullptr;
 };
-#endif
+
+struct VoiceOpenWork {
+  std::shared_ptr<XopcLinkHandle> linkHandle;
+  std::string configJson;
+  std::string runtimeKey;
+  std::string response;
+  uint64_t linkGeneration = 0;
+  uint64_t voiceGeneration = 0;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+struct VoiceStartAudioWork {
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  int32_t sampleRateIn = 0;
+  int32_t sampleRateOut = 0;
+  std::string response;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+struct VoiceStopAudioWork {
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+struct VoiceCloseWork {
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+int32_t ExtractJsonIntField(const std::string& json, const char* key, int32_t fallback) {
+  const std::string needle = std::string("\"") + key + "\"";
+  const size_t pos = json.find(needle);
+  if (pos == std::string::npos) return fallback;
+  const size_t colon = json.find(':', pos + needle.size());
+  if (colon == std::string::npos) return fallback;
+  size_t idx = colon + 1;
+  while (idx < json.size() && (json[idx] == ' ' || json[idx] == '\t' || json[idx] == '\n' || json[idx] == '\r')) {
+    ++idx;
+  }
+  if (idx >= json.size()) return fallback;
+  char* endPtr = nullptr;
+  const long parsed = std::strtol(json.c_str() + idx, &endPtr, 10);
+  if (endPtr == json.c_str() + idx || parsed <= 0 || parsed > 192000) return fallback;
+  return static_cast<int32_t>(parsed);
+}
 
 std::string NormalizeRuntimeKey(const std::string& key) {
   return key.empty() ? std::string(kDefaultRuntimeKey) : key;
+}
+
+std::pair<std::shared_ptr<XopcLinkHandle>, std::string> LookupLinkHandleLocked(const std::string& rawKey) {
+  if (!rawKey.empty()) {
+    auto it = g_handles.find(rawKey);
+    if (it != g_handles.end()) {
+      return {it->second, rawKey};
+    }
+    return {nullptr, rawKey};
+  }
+  if (!g_last_runtime_key.empty()) {
+    auto it = g_handles.find(g_last_runtime_key);
+    if (it != g_handles.end()) {
+      return {it->second, g_last_runtime_key};
+    }
+  }
+  auto def = g_handles.find(kDefaultRuntimeKey);
+  if (def != g_handles.end()) {
+    return {def->second, kDefaultRuntimeKey};
+  }
+  if (!g_handles.empty()) {
+    auto first = g_handles.begin();
+    return {first->second, first->first};
+  }
+  return {nullptr, kDefaultRuntimeKey};
 }
 
 std::string ReadStringArg(napi_env env, napi_callback_info info, size_t index) {
@@ -89,6 +170,67 @@ std::string ReadStringArg(napi_env env, napi_callback_info info, size_t index) {
   return out;
 }
 
+int32_t ReadInt32Arg(napi_env env, napi_callback_info info, size_t index, int32_t fallback) {
+  if (index >= 4) {
+    return fallback;
+  }
+  size_t argc = index + 1;
+  napi_value args[4] = {nullptr};
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc <= index) {
+    return fallback;
+  }
+  napi_valuetype valueType = napi_undefined;
+  if (napi_typeof(env, args[index], &valueType) != napi_ok || valueType != napi_number) {
+    return fallback;
+  }
+  int32_t value = fallback;
+  if (napi_get_value_int32(env, args[index], &value) != napi_ok) {
+    return fallback;
+  }
+  return value;
+}
+
+uint32_t ReadUint32Arg(napi_env env, napi_callback_info info, size_t index, uint32_t fallback) {
+  if (index >= 4) {
+    return fallback;
+  }
+  size_t argc = index + 1;
+  napi_value args[4] = {nullptr};
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc <= index) {
+    return fallback;
+  }
+  napi_valuetype valueType = napi_undefined;
+  if (napi_typeof(env, args[index], &valueType) != napi_ok || valueType != napi_number) {
+    return fallback;
+  }
+  uint32_t value = fallback;
+  if (napi_get_value_uint32(env, args[index], &value) != napi_ok) {
+    return fallback;
+  }
+  return value;
+}
+
+bool ReadBoolArg(napi_env env, napi_callback_info info, size_t index, bool fallback) {
+  if (index >= 4) {
+    return fallback;
+  }
+  size_t argc = index + 1;
+  napi_value args[4] = {nullptr};
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc <= index) {
+    return fallback;
+  }
+  napi_valuetype valueType = napi_undefined;
+  if (napi_typeof(env, args[index], &valueType) != napi_ok || valueType != napi_boolean) {
+    return fallback;
+  }
+  bool value = fallback;
+  if (napi_get_value_bool(env, args[index], &value) != napi_ok) {
+    return fallback;
+  }
+  return value;
+}
+#endif
+
 napi_value MakeString(napi_env env, const std::string& value) {
   napi_value result = nullptr;
   napi_create_string_utf8(env, value.c_str(), value.size(), &result);
@@ -101,14 +243,30 @@ napi_value MakeUndefined(napi_env env) {
   return undef;
 }
 
-napi_value NapiIsAvailable(napi_env env, napi_callback_info /*info*/) {
+napi_value MakeBool(napi_env env, bool value) {
   napi_value result = nullptr;
-#ifdef XOPC_LINK_FFI_LINKED
-  napi_get_boolean(env, true, &result);
-#else
-  napi_get_boolean(env, false, &result);
-#endif
+  napi_get_boolean(env, value, &result);
   return result;
+}
+
+napi_value MakeInt32(napi_env env, int32_t value) {
+  napi_value result = nullptr;
+  napi_create_int32(env, value, &result);
+  return result;
+}
+
+napi_value MakeUint32(napi_env env, uint32_t value) {
+  napi_value result = nullptr;
+  napi_create_uint32(env, value, &result);
+  return result;
+}
+
+napi_value NapiIsAvailable(napi_env env, napi_callback_info /*info*/) {
+#ifdef XOPC_LINK_FFI_LINKED
+  return MakeBool(env, true);
+#else
+  return MakeBool(env, false);
+#endif
 }
 
 napi_value NapiStart(napi_env env, napi_callback_info info) {
@@ -152,6 +310,7 @@ napi_value NapiStart(napi_env env, napi_callback_info info) {
         } else {
           g_handles.emplace(work->runtimeKey, std::move(next));
         }
+        g_last_runtime_key = work->runtimeKey;
         work->response = std::move(response);
       }
     } else {
@@ -378,6 +537,9 @@ napi_value NapiClose(napi_env env, napi_callback_info info) {
     std::lock_guard<std::mutex> lock(g_mutex);
     ++g_close_generation;
     if (rawKey.empty()) {
+      ++g_voice_generation;
+      job->voiceEngine = std::move(g_voice_engine);
+      g_voice_runtime_key.clear();
       job->handles.reserve(g_handles.size());
       for (auto& entry : g_handles) {
         if (entry.second != nullptr) {
@@ -385,7 +547,13 @@ napi_value NapiClose(napi_env env, napi_callback_info info) {
         }
       }
       g_handles.clear();
+      g_last_runtime_key.clear();
     } else {
+      if (g_voice_runtime_key == rawKey) {
+        ++g_voice_generation;
+        job->voiceEngine = std::move(g_voice_engine);
+        g_voice_runtime_key.clear();
+      }
       auto it = g_handles.find(rawKey);
       if (it != g_handles.end()) {
         if (it->second != nullptr) {
@@ -393,15 +561,22 @@ napi_value NapiClose(napi_env env, napi_callback_info info) {
         }
         g_handles.erase(it);
       }
+      if (g_last_runtime_key == rawKey) {
+        g_last_runtime_key = g_handles.empty() ? "" : g_handles.begin()->first;
+      }
     }
   }
-  if (job->handles.empty()) {
+  if (job->handles.empty() && job->voiceEngine == nullptr) {
     napi_resolve_deferred(env, deferred, MakeUndefined(env));
     return promise;
   }
   job->deferred = deferred;
   const auto execute = [](napi_env, void* data) {
     auto* work = static_cast<CloseWork*>(data);
+    if (work->voiceEngine != nullptr) {
+      work->voiceEngine->Close();
+      work->voiceEngine.reset();
+    }
     work->handles.clear();
   };
   const auto complete = [](napi_env env, napi_status /*status*/, void* data) {
@@ -423,6 +598,311 @@ napi_value NapiClose(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+napi_value NapiVoiceOpen(napi_env env, napi_callback_info info) {
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    napi_throw_error(env, nullptr, "XOPC_VOICE_OPEN_FAILED");
+    return nullptr;
+  }
+#ifdef XOPC_LINK_FFI_LINKED
+  const std::string configJson = ReadStringArg(env, info, 0);
+  const std::string rawKey = ReadStringArg(env, info, 1);
+  auto job = std::make_unique<VoiceOpenWork>();
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto found = LookupLinkHandleLocked(rawKey);
+    job->linkHandle = std::move(found.first);
+    job->runtimeKey = std::move(found.second);
+    job->linkGeneration = g_close_generation;
+    job->voiceGeneration = ++g_voice_generation;
+  }
+  if (job->linkHandle == nullptr) {
+    napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_LINK_NOT_STARTED"})"));
+    return promise;
+  }
+  job->configJson = configJson;
+  job->deferred = deferred;
+
+  const auto execute = [](napi_env, void* data) {
+    auto* work = static_cast<VoiceOpenWork*>(data);
+    char* outJson = nullptr;
+    XopcVoiceHandle* raw = xopc_voice_open(work->linkHandle.get(), work->configJson.c_str(), &outJson);
+    std::string response = outJson != nullptr ? std::string(outJson) : R"({"ok":false,"error":"empty_ffi_response"})";
+    if (outJson != nullptr) {
+      xopc_link_string_free(outJson);
+    }
+
+    std::shared_ptr<xopc::OhVoiceAudioEngine> nextEngine;
+    if (raw != nullptr) {
+      auto voiceHandle = std::shared_ptr<XopcVoiceHandle>(raw, xopc_voice_close);
+      const int32_t sampleRateIn = ExtractJsonIntField(
+          work->configJson, "sampleRateIn", xopc::OhVoiceAudioEngine::kDefaultCaptureSampleRate);
+      const int32_t sampleRateOut = ExtractJsonIntField(
+          work->configJson, "sampleRateOut", xopc::OhVoiceAudioEngine::kDefaultPlaybackSampleRate);
+      nextEngine = std::make_shared<xopc::OhVoiceAudioEngine>(
+          std::move(voiceHandle), sampleRateIn, sampleRateOut);
+    }
+
+    std::shared_ptr<xopc::OhVoiceAudioEngine> replacedEngine;
+    if (nextEngine != nullptr) {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      if (g_close_generation != work->linkGeneration || g_voice_generation != work->voiceGeneration) {
+        work->response = R"({"ok":false,"error":"OPERATION_CANCELLED"})";
+      } else {
+        replacedEngine = std::move(g_voice_engine);
+        g_voice_engine = std::move(nextEngine);
+        g_voice_runtime_key = work->runtimeKey;
+        work->response = std::move(response);
+      }
+    } else {
+      work->response = std::move(response);
+    }
+
+    if (nextEngine != nullptr) {
+      nextEngine->Close();
+      nextEngine.reset();
+    }
+    if (replacedEngine != nullptr) {
+      replacedEngine->Close();
+      replacedEngine.reset();
+    }
+    work->linkHandle.reset();
+  };
+  const auto complete = [](napi_env env, napi_status status, void* data) {
+    std::unique_ptr<VoiceOpenWork> work(static_cast<VoiceOpenWork*>(data));
+    const auto response = status == napi_ok ? work->response : R"({"ok":false,"error":"XOPC_VOICE_OPEN_FAILED"})";
+    napi_resolve_deferred(env, work->deferred, MakeString(env, response));
+    napi_delete_async_work(env, work->work);
+  };
+  if (napi_create_async_work(env, nullptr, MakeString(env, "xopcVoiceOpen"), execute, complete,
+      job.get(), &job->work) == napi_ok && napi_queue_async_work(env, job->work) == napi_ok) {
+    job.release();
+  } else {
+    if (job->work != nullptr) napi_delete_async_work(env, job->work);
+    napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_VOICE_OPEN_FAILED"})"));
+  }
+#else
+  (void)info;
+  napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_LINK_NATIVE_UNAVAILABLE"})"));
+#endif
+  return promise;
+}
+
+napi_value NapiVoiceStartAudio(napi_env env, napi_callback_info info) {
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    napi_throw_error(env, nullptr, "XOPC_VOICE_START_AUDIO_FAILED");
+    return nullptr;
+  }
+#ifdef XOPC_LINK_FFI_LINKED
+  auto job = std::make_unique<VoiceStartAudioWork>();
+  job->sampleRateIn = ReadInt32Arg(env, info, 0, 0);
+  job->sampleRateOut = ReadInt32Arg(env, info, 1, 0);
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    job->engine = g_voice_engine;
+  }
+  if (job->engine == nullptr) {
+    napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_VOICE_NOT_OPEN"})"));
+    return promise;
+  }
+  job->deferred = deferred;
+  const auto execute = [](napi_env, void* data) {
+    auto* work = static_cast<VoiceStartAudioWork*>(data);
+    const xopc::OhVoiceAudioStartResult started = work->engine->StartAudio(work->sampleRateIn, work->sampleRateOut);
+    std::ostringstream oss;
+    if (started.ok) {
+      oss << R"({"ok":true,"captureFast":)" << (started.captureFast ? "true" : "false")
+          << R"(,"playbackFast":)" << (started.playbackFast ? "true" : "false")
+          << R"(,"sampleRateIn":)" << started.sampleRateIn
+          << R"(,"sampleRateOut":)" << started.sampleRateOut
+          << "}";
+    } else {
+      oss << R"({"ok":false,"error":")" << started.error << R"("})";
+    }
+    work->response = oss.str();
+    work->engine.reset();
+  };
+  const auto complete = [](napi_env env, napi_status status, void* data) {
+    std::unique_ptr<VoiceStartAudioWork> work(static_cast<VoiceStartAudioWork*>(data));
+    const auto response = status == napi_ok ? work->response : R"({"ok":false,"error":"XOPC_VOICE_START_AUDIO_FAILED"})";
+    napi_resolve_deferred(env, work->deferred, MakeString(env, response));
+    napi_delete_async_work(env, work->work);
+  };
+  if (napi_create_async_work(env, nullptr, MakeString(env, "xopcVoiceStartAudio"), execute, complete,
+      job.get(), &job->work) == napi_ok && napi_queue_async_work(env, job->work) == napi_ok) {
+    job.release();
+  } else {
+    if (job->work != nullptr) napi_delete_async_work(env, job->work);
+    napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_VOICE_START_AUDIO_FAILED"})"));
+  }
+#else
+  (void)info;
+  napi_resolve_deferred(env, deferred, MakeString(env, R"({"ok":false,"error":"XOPC_LINK_NATIVE_UNAVAILABLE"})"));
+#endif
+  return promise;
+}
+
+napi_value NapiVoiceStopAudio(napi_env env, napi_callback_info /*info*/) {
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    napi_throw_error(env, nullptr, "XOPC_VOICE_STOP_AUDIO_FAILED");
+    return nullptr;
+  }
+#ifdef XOPC_LINK_FFI_LINKED
+  auto job = std::make_unique<VoiceStopAudioWork>();
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    job->engine = g_voice_engine;
+  }
+  if (job->engine == nullptr) {
+    napi_resolve_deferred(env, deferred, MakeUndefined(env));
+    return promise;
+  }
+  job->deferred = deferred;
+  const auto execute = [](napi_env, void* data) {
+    auto* work = static_cast<VoiceStopAudioWork*>(data);
+    work->engine->StopAudio();
+    work->engine.reset();
+  };
+  const auto complete = [](napi_env env, napi_status /*status*/, void* data) {
+    std::unique_ptr<VoiceStopAudioWork> work(static_cast<VoiceStopAudioWork*>(data));
+    napi_resolve_deferred(env, work->deferred, MakeUndefined(env));
+    napi_delete_async_work(env, work->work);
+  };
+  if (napi_create_async_work(env, nullptr, MakeString(env, "xopcVoiceStopAudio"), execute, complete,
+      job.get(), &job->work) == napi_ok && napi_queue_async_work(env, job->work) == napi_ok) {
+    job.release();
+  } else {
+    if (job->work != nullptr) napi_delete_async_work(env, job->work);
+    napi_resolve_deferred(env, deferred, MakeUndefined(env));
+  }
+#else
+  napi_resolve_deferred(env, deferred, MakeUndefined(env));
+#endif
+  return promise;
+}
+
+napi_value NapiVoiceSetMuted(napi_env env, napi_callback_info info) {
+#ifdef XOPC_LINK_FFI_LINKED
+  const bool muted = ReadBoolArg(env, info, 0, false);
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    engine = g_voice_engine;
+  }
+  if (engine == nullptr) {
+    return MakeBool(env, false);
+  }
+  engine->SetMuted(muted);
+  return MakeBool(env, true);
+#else
+  (void)info;
+  return MakeBool(env, false);
+#endif
+}
+
+napi_value NapiVoiceBargeInFade(napi_env env, napi_callback_info info) {
+#ifdef XOPC_LINK_FFI_LINKED
+  const uint32_t streamId = ReadUint32Arg(env, info, 0, 0);
+  const uint32_t fadeMsRaw = ReadUint32Arg(env, info, 1, 15);
+  const uint16_t fadeMs = static_cast<uint16_t>(fadeMsRaw > 100 ? 100 : fadeMsRaw);
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    engine = g_voice_engine;
+  }
+  if (engine == nullptr) {
+    return MakeUint32(env, 0);
+  }
+  return MakeUint32(env, engine->BargeInFade(streamId, fadeMs));
+#else
+  (void)info;
+  return MakeUint32(env, 0);
+#endif
+}
+
+napi_value NapiVoiceUpdateEpoch(napi_env env, napi_callback_info info) {
+#ifdef XOPC_LINK_FFI_LINKED
+  const uint32_t epochRaw = ReadUint32Arg(env, info, 0, 1);
+  const uint16_t epoch = static_cast<uint16_t>(epochRaw > 65535 ? 65535 : (epochRaw == 0 ? 1 : epochRaw));
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    engine = g_voice_engine;
+  }
+  if (engine == nullptr) {
+    return MakeInt32(env, -1);
+  }
+  return MakeInt32(env, engine->UpdateEpoch(epoch));
+#else
+  (void)info;
+  return MakeInt32(env, -1);
+#endif
+}
+
+napi_value NapiVoiceGetStats(napi_env env, napi_callback_info /*info*/) {
+#ifdef XOPC_LINK_FFI_LINKED
+  std::shared_ptr<xopc::OhVoiceAudioEngine> engine;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    engine = g_voice_engine;
+  }
+  if (engine == nullptr) {
+    return MakeString(env, R"({"ok":false,"error":"XOPC_VOICE_NOT_OPEN"})");
+  }
+  return MakeString(env, engine->GetStatsJson());
+#else
+  return MakeString(env, R"({"ok":false,"error":"XOPC_LINK_NATIVE_UNAVAILABLE"})");
+#endif
+}
+
+napi_value NapiVoiceClose(napi_env env, napi_callback_info /*info*/) {
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    napi_throw_error(env, nullptr, "XOPC_VOICE_CLOSE_FAILED");
+    return nullptr;
+  }
+#ifdef XOPC_LINK_FFI_LINKED
+  auto job = std::make_unique<VoiceCloseWork>();
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    ++g_voice_generation;
+    job->engine = std::move(g_voice_engine);
+    g_voice_runtime_key.clear();
+  }
+  if (job->engine == nullptr) {
+    napi_resolve_deferred(env, deferred, MakeUndefined(env));
+    return promise;
+  }
+  job->deferred = deferred;
+  const auto execute = [](napi_env, void* data) {
+    auto* work = static_cast<VoiceCloseWork*>(data);
+    work->engine->Close();
+    work->engine.reset();
+  };
+  const auto complete = [](napi_env env, napi_status /*status*/, void* data) {
+    std::unique_ptr<VoiceCloseWork> work(static_cast<VoiceCloseWork*>(data));
+    napi_resolve_deferred(env, work->deferred, MakeUndefined(env));
+    napi_delete_async_work(env, work->work);
+  };
+  if (napi_create_async_work(env, nullptr, MakeString(env, "xopcVoiceClose"), execute, complete,
+      job.get(), &job->work) == napi_ok && napi_queue_async_work(env, job->work) == napi_ok) {
+    job.release();
+  } else {
+    if (job->work != nullptr) napi_delete_async_work(env, job->work);
+    napi_resolve_deferred(env, deferred, MakeUndefined(env));
+  }
+#else
+  napi_resolve_deferred(env, deferred, MakeUndefined(env));
+#endif
+  return promise;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
       {"isAvailable", nullptr, NapiIsAvailable, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -432,6 +912,14 @@ napi_value Init(napi_env env, napi_value exports) {
       {"peerPath", nullptr, NapiPeerPath, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"generateSecretKeyHex", nullptr, NapiGenerateSecretKeyHex, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"close", nullptr, NapiClose, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceOpen", nullptr, NapiVoiceOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceStartAudio", nullptr, NapiVoiceStartAudio, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceStopAudio", nullptr, NapiVoiceStopAudio, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceSetMuted", nullptr, NapiVoiceSetMuted, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceBargeInFade", nullptr, NapiVoiceBargeInFade, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceUpdateEpoch", nullptr, NapiVoiceUpdateEpoch, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceGetStats", nullptr, NapiVoiceGetStats, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"voiceClose", nullptr, NapiVoiceClose, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

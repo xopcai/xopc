@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -55,6 +54,8 @@ import kotlinx.coroutines.withContext
 
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationModel
+import ai.xopc.mobile.gateway.HIGGS_REALTIME_REF
+import ai.xopc.mobile.gateway.HIGGS_REALTIME_VOICES
 import ai.xopc.mobile.gateway.ModelSelection
 
 internal typealias LoadAssistantModel = suspend (gatewayId: String, conversationId: String) -> ModelSelection
@@ -64,17 +65,15 @@ internal typealias SaveAssistantModel = suspend (gatewayId: String, conversation
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AssistantProfileSheet(state: MeUiState, onDismiss: () -> Unit,
-  onLoadAgentVoices: () -> Unit,
-  onUpdateAgentProfile: (String, String, String?, Boolean, String) -> Unit,
+  onLoadVoiceSettings: () -> Unit,
+  onUpdateAgentProfile: (String, String, String?, String?) -> Unit,
   onUploadAvatar: suspend (ByteArray) -> Unit,
   onLoadModel: LoadAssistantModel? = null, onSaveModel: SaveAssistantModel? = null,
   modelBusy: Boolean = false, onShare: (() -> Unit)? = null) {
   var agentName by rememberSaveable(state.gatewayId) { mutableStateOf("") }
   var agentAppearance by rememberSaveable(state.gatewayId) { mutableStateOf("loopi") }
-  var callEngine by rememberSaveable(state.gatewayId) { mutableStateOf("auto") }
-  var voiceExpanded by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
-  var greetingEnabled by rememberSaveable(state.gatewayId) { mutableStateOf(true) }
-  var agentVoice by rememberSaveable(state.gatewayId) { mutableStateOf("") }
+  var selectedNaturalModel by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
+  var selectedHiggsVoice by rememberSaveable(state.gatewayId) { mutableStateOf<String?>(null) }
   var uploading by remember(state.gatewayId) { mutableStateOf(false) }
   val gatewayId = state.gatewayId
   val conversationId = state.agent?.conversationId
@@ -124,21 +123,27 @@ internal fun AssistantProfileSheet(state: MeUiState, onDismiss: () -> Unit,
   val currentBusy by rememberUpdatedState(busy)
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
     confirmValueChange = { it != SheetValue.Hidden || !currentBusy })
-  fun saveProfile() {
+  fun saveProfile(
+    naturalModel: String? = selectedNaturalModel,
+    higgsVoice: String? = selectedHiggsVoice,
+  ) {
     val agent = state.agent ?: return
     if (state.agentLoading || state.agentProfileSaving) return
-    onUpdateAgentProfile(agentName.trim().ifBlank { agent.displayName }, agentAppearance,
-      agentVoice.takeIf { state.agentVoiceChoices?.voices?.isNotEmpty() == true }, greetingEnabled, callEngine)
+    onUpdateAgentProfile(
+      agentName.trim().ifBlank { agent.displayName },
+      agentAppearance,
+      naturalModel,
+      higgsVoice,
+    )
   }
   LaunchedEffect(state.gatewayId, state.agent?.agentId, state.agent?.revision) {
     val agent = state.agent ?: return@LaunchedEffect
-    callEngine = agent.callEngine ?: "auto"
-    greetingEnabled = agent.openingGreetingEnabled
+    selectedNaturalModel = agent.naturalModel
+    selectedHiggsVoice = agent.higgsVoice
     agentName = agent.displayName
     agentAppearance = agent.appearance
-    agentVoice = agent.voicePreference?.voice?.takeUnless { it == "default" }.orEmpty()
   }
-  LaunchedEffect(state.gatewayId) { onLoadAgentVoices() }
+  LaunchedEffect(state.gatewayId) { onLoadVoiceSettings() }
   val pendingName = agentName.isNotBlank() && state.agent != null && agentName.trim() != state.agent.displayName
   LaunchedEffect(agentName, pendingName) {
     if (pendingName && !state.agentProfileError) {
@@ -235,58 +240,162 @@ internal fun AssistantProfileSheet(state: MeUiState, onDismiss: () -> Unit,
           }
           HorizontalDivider()
           Text(stringResource(R.string.assistant_profile_calls), style = MaterialTheme.typography.titleSmall)
-          var selectingEngine by remember { mutableStateOf(false) }
-          val engines = listOf("auto" to R.string.assistant_profile_call_auto,
-            "natural" to R.string.assistant_profile_call_natural, "assistant" to R.string.assistant_profile_call_assistant)
-          Box {
-            ContextRow(stringResource(R.string.assistant_profile_call_mode),
-              stringResource(engines.first { it.first == callEngine }.second),
-              "assistant-setting-call-mode", enabled = !busy, compact = true, flat = true) {
-              selectingEngine = true
-            }
-            DropdownMenu(expanded = selectingEngine && !busy, onDismissRequest = { selectingEngine = false }) {
-              engines.forEach { (engine, label) ->
-                DropdownMenuItem(text = { Text(stringResource(label)) },
-                  onClick = { callEngine = engine; selectingEngine = false; saveProfile() },
-                  modifier = Modifier.testTag("assistant-call-mode-$engine"))
+          val voiceSettings = state.bosonVoiceSettings
+          when {
+            voiceSettings == null && state.bosonVoiceError -> {
+              Text(
+                stringResource(R.string.assistant_profile_call_models_error),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+              )
+              TextButton(onClick = onLoadVoiceSettings, enabled = !busy) {
+                Text(stringResource(R.string.me_retry))
               }
             }
-          }
-          if (callEngine != "natural") {
-            ContextRow(stringResource(R.string.assistant_profile_voice_details), "",
-              "assistant-setting-voice-details", enabled = !busy, compact = true, flat = true, showChevron = false,
-              iconRes = if (voiceExpanded) R.drawable.action_chevron_down else R.drawable.action_chevron_right) {
-              voiceExpanded = !voiceExpanded
+            voiceSettings == null && state.bosonVoiceLoading -> {
+              ChatOptionsSkeleton()
             }
-            if (voiceExpanded) {
-              state.agentVoiceChoices?.takeIf { it.voices.isNotEmpty() }?.let { choices ->
-                var expanded by remember { mutableStateOf(false) }
-                val options = listOf("" to stringResource(R.string.assistant_profile_default_voice)) +
-                  choices.voices.filter { it.id != "default" }.map {
-                    it.id to (it.displayNames[if (Locale.current.language == "zh") "zh-CN" else "en"] ?: it.name)
-                  } +
-                  state.agent?.voicePreference?.takeIf { voice -> voice.voice != "default" && choices.voices.none { it.id == voice.voice } }
-                    ?.let { listOf(it.voice to it.voice) }.orEmpty()
-                Box {
-                  TextButton(onClick = { expanded = true }, enabled = !busy) {
-                    Text(stringResource(R.string.assistant_profile_voice) + " · " +
-                      (options.firstOrNull { it.first == agentVoice }?.second ?: agentVoice))
-                  }
-                  DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
-                    options.forEach { (id, title) ->
-                      DropdownMenuItem(text = { Text(title) }, onClick = { agentVoice = id; expanded = false; saveProfile() })
+            voiceSettings != null -> {
+              val defaultModel = voiceSettings.defaultModel
+              val effectiveModelId = selectedNaturalModel ?: defaultModel
+              val isHiggsEffective = effectiveModelId == HIGGS_REALTIME_REF
+              val models = voiceSettings.resolvedModels
+              val effectiveModel = models.firstOrNull { it.id == effectiveModelId }
+              val missingModel = selectedNaturalModel != null &&
+                selectedNaturalModel != HIGGS_REALTIME_REF &&
+                models.none { it.id == selectedNaturalModel }
+              val followSystemLabel = buildString {
+                append(stringResource(R.string.assistant_profile_call_follow_system))
+                if (defaultModel != null) {
+                  append(" · ")
+                  append(
+                    if (defaultModel == HIGGS_REALTIME_REF) "Higgs Realtime"
+                    else voiceSettings.legacyModelLabel ?: defaultModel,
+                  )
+                }
+              }
+              val conversationOnlyTag = stringResource(R.string.assistant_profile_call_model_conversation_only)
+              val unavailableTag = stringResource(R.string.assistant_profile_call_model_unavailable)
+              val selectedModelLabel = when (val chosen = selectedNaturalModel) {
+                null -> followSystemLabel
+                HIGGS_REALTIME_REF -> "Higgs Realtime"
+                else -> models.firstOrNull { it.id == chosen }?.let { option ->
+                  if (option.tools == false) "${option.name} · $conversationOnlyTag" else option.name
+                } ?: "$chosen · $unavailableTag"
+              }
+              var selectingCallModel by remember { mutableStateOf(false) }
+              Box {
+                ContextRow(
+                  stringResource(R.string.assistant_profile_call_model),
+                  selectedModelLabel,
+                  "assistant-setting-call-model",
+                  enabled = !busy && !state.agentLoading,
+                  compact = true,
+                  flat = true,
+                ) {
+                  selectingCallModel = true
+                }
+                DropdownMenu(
+                  expanded = selectingCallModel && !busy && !state.agentLoading,
+                  onDismissRequest = { selectingCallModel = false },
+                ) {
+                  DropdownMenuItem(
+                    text = { Text(followSystemLabel) },
+                    onClick = {
+                      selectedNaturalModel = null
+                      selectingCallModel = false
+                      saveProfile(naturalModel = null)
+                    },
+                    modifier = Modifier.testTag("assistant-call-model-inherit"),
+                  )
+                  models.forEach { option ->
+                    val optionLabel = if (option.tools == false) {
+                      "${option.name} · $conversationOnlyTag"
+                    } else {
+                      option.name
                     }
+                    DropdownMenuItem(
+                      text = { Text(optionLabel) },
+                      onClick = {
+                        selectedNaturalModel = option.id
+                        selectingCallModel = false
+                        saveProfile(naturalModel = option.id)
+                      },
+                      modifier = Modifier.testTag("assistant-call-model-${option.id}"),
+                    )
+                  }
+                  if (voiceSettings.credentialSource != null || selectedNaturalModel == HIGGS_REALTIME_REF) {
+                    DropdownMenuItem(
+                      text = { Text("Higgs Realtime") },
+                      onClick = {
+                        selectedNaturalModel = HIGGS_REALTIME_REF
+                        selectingCallModel = false
+                        saveProfile(naturalModel = HIGGS_REALTIME_REF)
+                      },
+                      modifier = Modifier.testTag("assistant-call-model-higgs"),
+                    )
+                  }
+                  if (missingModel) {
+                    val missingId = requireNotNull(selectedNaturalModel)
+                    DropdownMenuItem(
+                      text = { Text("$missingId · $unavailableTag") },
+                      onClick = { selectingCallModel = false },
+                      modifier = Modifier.testTag("assistant-call-model-missing"),
+                    )
                   }
                 }
               }
-              if (state.agent?.supportsOpeningGreeting == true) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.assistant_profile_opening_greeting), Modifier.weight(1f))
-                XopcSwitch(checked = greetingEnabled,
-                  onCheckedChange = { greetingEnabled = it; saveProfile() }, enabled = !busy && !state.agentLoading)
+              if (effectiveModel?.tools == false) {
+                Text(
+                  stringResource(R.string.assistant_profile_call_model_conversation_only_hint),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
-              if (state.agentVoiceChoices?.voices.isNullOrEmpty()) {
-                TextButton(onClick = onLoadAgentVoices, enabled = !busy) {
-                  Text(stringResource(R.string.assistant_profile_refresh_voices))
+              if (isHiggsEffective) {
+                val modelDefaultVoiceLabel = stringResource(R.string.assistant_profile_higgs_voice_default)
+                fun higgsVoiceLabel(id: String): String =
+                  if (id == "default") modelDefaultVoiceLabel else id
+                val followSystemVoiceLabel = stringResource(R.string.assistant_profile_higgs_voice_follow_system) +
+                  " · " + higgsVoiceLabel(voiceSettings.voice)
+                val selectedVoiceLabel = selectedHiggsVoice?.let(::higgsVoiceLabel) ?: followSystemVoiceLabel
+                var selectingHiggsVoice by remember { mutableStateOf(false) }
+                Box {
+                  ContextRow(
+                    stringResource(R.string.assistant_profile_higgs_voice),
+                    selectedVoiceLabel,
+                    "assistant-setting-higgs-voice",
+                    enabled = !busy && !state.agentLoading,
+                    compact = true,
+                    flat = true,
+                  ) {
+                    selectingHiggsVoice = true
+                  }
+                  DropdownMenu(
+                    expanded = selectingHiggsVoice && !busy && !state.agentLoading,
+                    onDismissRequest = { selectingHiggsVoice = false },
+                  ) {
+                    DropdownMenuItem(
+                      text = { Text(followSystemVoiceLabel) },
+                      onClick = {
+                        selectedHiggsVoice = null
+                        selectingHiggsVoice = false
+                        saveProfile(higgsVoice = null)
+                      },
+                      modifier = Modifier.testTag("assistant-higgs-voice-inherit"),
+                    )
+                    HIGGS_REALTIME_VOICES.forEach { voiceId ->
+                      DropdownMenuItem(
+                        text = { Text(higgsVoiceLabel(voiceId)) },
+                        onClick = {
+                          selectedHiggsVoice = voiceId
+                          selectingHiggsVoice = false
+                          saveProfile(higgsVoice = voiceId)
+                        },
+                        modifier = Modifier.testTag("assistant-higgs-voice-$voiceId"),
+                      )
+                    }
+                  }
                 }
               }
             }

@@ -13,6 +13,7 @@ struct AppSettingsView: View {
     var onCacheCleared: (MobileCacheClearResult) -> Void = { _ in }
     @Environment(\.locale) private var locale
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
+    @AppStorage(CallKitPreferences.enabledKey) private var callKitEnabled = CallKitPreferences.defaultEnabled()
     @State private var cacheTotalBytes: Int64?
     @State private var scanningCache = false
 
@@ -113,6 +114,17 @@ struct AppSettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("settings-collapse-long-messages")
+                if CallKitPreferences.isToggleAvailable() {
+                    Toggle(isOn: $callKitEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("系统通话集成", systemImage: "phone.badge.waveform")
+                            Text("支持锁屏通话控制、蓝牙按键与来电保持")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("settings-voice-callkit")
+                }
             }
             Section("关于") {
                 NavigationLink {
@@ -147,6 +159,7 @@ struct DisconnectedSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @AppStorage(ChatAppearance.collapseLongMessagesKey) private var collapseLongMessages = ChatAppearance.defaultCollapseLongMessages
+    @AppStorage(CallKitPreferences.enabledKey) private var callKitEnabled = CallKitPreferences.defaultEnabled()
     @State private var cacheTotalBytes: Int64?
     @State private var scanningCache = false
 
@@ -205,6 +218,17 @@ struct DisconnectedSettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("settings-collapse-long-messages")
+                    if CallKitPreferences.isToggleAvailable() {
+                        Toggle(isOn: $callKitEnabled) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("系统通话集成", systemImage: "phone.badge.waveform")
+                                Text("支持锁屏通话控制、蓝牙按键与来电保持")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("settings-voice-callkit")
+                    }
                 }
                 Section("关于") {
                     NavigationLink {

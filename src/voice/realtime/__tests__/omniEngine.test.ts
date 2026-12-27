@@ -576,18 +576,19 @@ describe('Omni voice engine', () => {
     await vi.waitFor(() => expect(test.send).toHaveBeenCalledWith('response.done', expect.objectContaining({ responseId: 'reply' })));
   });
 
-  it('waits for upload completion and preserves PCM order across a brief stall', async () => {
+  it('waits for upload completion, coalesces backlogged chunks, and preserves PCM order across a brief stall', async () => {
     const test = await setup();
     const callbacks = delayUploadCompletion();
     engine.appendAudio(Buffer.alloc(640, 1));
     engine.appendAudio(Buffer.alloc(640, 2));
     engine.appendAudio(Buffer.alloc(640, 3));
     await vi.waitFor(() => expect(test.received.filter((event) => event.type === 'input_audio_buffer.append')).toHaveLength(1));
-    callbacks.shift()!();
-    callbacks.shift()!();
-    callbacks.shift()!();
-    await vi.waitFor(() => expect(test.received.filter((event) => event.type === 'input_audio_buffer.append')).toHaveLength(3));
-    expect(test.received.filter((event) => event.type === 'input_audio_buffer.append').map((event) => Buffer.from(event.audio, 'base64')[0])).toEqual([1, 2, 3]);
+    while (callbacks.length > 0) callbacks.shift()!();
+    await vi.waitFor(() => expect(test.received.filter((event) => event.type === 'input_audio_buffer.append')).toHaveLength(2));
+    const appended = Buffer.concat(
+      test.received.filter((event) => event.type === 'input_audio_buffer.append').map((event) => Buffer.from(event.audio, 'base64')),
+    );
+    expect(appended).toEqual(Buffer.concat([Buffer.alloc(640, 1), Buffer.alloc(640, 2), Buffer.alloc(640, 3)]));
     expect(test.send.mock.calls.some(([type]) => type === 'session.error')).toBe(false);
   });
 

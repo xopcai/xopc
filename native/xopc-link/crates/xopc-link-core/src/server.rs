@@ -26,7 +26,10 @@ use crate::{
     config::{LinkEndpointConfig, build_iroh_endpoint},
     gatekeeper::{ERR_CODE_UNAUTHORIZED, PeerAccessRole, PeerGatekeeper},
     pairing::{remove_hop_headers, serve_pairing_stream},
-    protocol::{ALPN_HTTP1, LOCAL_GUARD_HEADER, PEER_ID_HEADER, PeerPathSnapshot},
+    protocol::{
+        ALPN_HTTP1, ALPN_VOICE_MEDIA_V4, LOCAL_GUARD_HEADER, PEER_ID_HEADER, PeerPathSnapshot,
+    },
+    voice_media::{VoiceMediaHandler, VoiceMediaRegistry},
 };
 
 const MAX_GLOBAL_STREAMS: usize = 512;
@@ -324,11 +327,13 @@ fn status_response(status: StatusCode, close: bool) -> TunnelResponse {
     response
 }
 
-/// Desktop-side xopc-link server exposing a loopback Gateway over Iroh QUIC.
+/// Desktop-side xopc-link server exposing a loopback Gateway over Iroh QUIC
+/// plus `ALPN_VOICE_MEDIA_V4` QUIC Datagram media channels.
 pub struct XopcLinkServer {
     endpoint: Endpoint,
     router: Router,
     gatekeeper: Arc<PeerGatekeeper>,
+    voice_registry: Arc<VoiceMediaRegistry>,
 }
 
 impl XopcLinkServer {
@@ -344,7 +349,11 @@ impl XopcLinkServer {
         if !cfg.alpns.iter().any(|a| a.as_slice() == ALPN_HTTP1) {
             cfg.alpns.push(ALPN_HTTP1.to_vec());
         }
+        if !cfg.alpns.iter().any(|a| a.as_slice() == ALPN_VOICE_MEDIA_V4) {
+            cfg.alpns.push(ALPN_VOICE_MEDIA_V4.to_vec());
+        }
         let gatekeeper = Arc::new(PeerGatekeeper::with_allowed_peers(allowed_peers));
+        let voice_registry = Arc::new(VoiceMediaRegistry::new());
         let endpoint = build_iroh_endpoint(&cfg).await?;
         let handler = HttpTunnelHandler {
             gateway_target,
@@ -352,15 +361,25 @@ impl XopcLinkServer {
             global_streams: Arc::new(Semaphore::new(MAX_GLOBAL_STREAMS)),
             pairing_streams: Arc::new(Semaphore::new(MAX_PAIRING_STREAMS)),
         };
+        let voice_handler = VoiceMediaHandler {
+            gatekeeper: Arc::clone(&gatekeeper),
+            registry: Arc::clone(&voice_registry),
+        };
         let router = Router::builder(endpoint.clone())
             .accept(ALPN_HTTP1, handler)
+            .accept(ALPN_VOICE_MEDIA_V4, voice_handler)
             .spawn();
 
         Ok(Self {
             endpoint,
             router,
             gatekeeper,
+            voice_registry,
         })
+    }
+
+    pub fn voice_registry(&self) -> &Arc<VoiceMediaRegistry> {
+        &self.voice_registry
     }
 
     pub fn endpoint_id(&self) -> EndpointId {

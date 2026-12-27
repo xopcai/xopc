@@ -5,7 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import type { RawData } from 'ws';
 
-import type { SpeechStreamSession, SpeechSynthesisStreamResult } from '../tts/speech-provider-types.js';
+import type { SpeechSynthesisStreamResult } from '../tts/speech-provider-types.js';
+
+interface DashScopeTtsConnection {
+  synthesize(text: string): Promise<SpeechSynthesisStreamResult>;
+  close(): Promise<void>;
+}
 import { createLogger } from '../../utils/logger.js';
 
 const { WebSocket } = createRequire(import.meta.url)('ws') as typeof import('ws');
@@ -87,9 +92,9 @@ export async function openDashScopeStreamingTts(
   }
 }
 
-export async function openDashScopeTtsSession(
+async function openDashScopeTtsSession(
   request: Omit<DashScopeStreamingTtsRequest, 'text'>,
-): Promise<SpeechStreamSession> {
+): Promise<DashScopeTtsConnection> {
   const volume = request.volume ?? DEFAULT_REALTIME_VOLUME;
   if (!Number.isInteger(volume) || volume < 0 || volume > 100) {
     throw new Error('DashScope realtime TTS volume must be an integer from 0 to 100');
@@ -115,7 +120,7 @@ export async function openDashScopeTtsSession(
 
 async function openStreamingTtsAttempt(
   request: Omit<DashScopeStreamingTtsRequest, 'text'>,
-): Promise<SpeechStreamSession> {
+): Promise<DashScopeTtsConnection> {
   if (!request.apiKey) throw new Error('DashScope TTS API key is unavailable');
   request.signal.throwIfAborted();
   const startedAt = Date.now();

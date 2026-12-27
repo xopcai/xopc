@@ -26,22 +26,28 @@ export function selectedNaturalModel(config: Config, preferences?: VoiceCallPref
   return preferences?.naturalModel ?? (config.voice?.realtime?.boson?.defaultForNatural ? HIGGS_REALTIME_REF : legacyNaturalModel(config));
 }
 
-export async function resolveHiggsRoute(config: Config, voice?: HiggsVoice): Promise<OmniRoute> {
+export async function resolveHiggsRoute(config: Config, voice?: HiggsVoice, assistantName?: string): Promise<OmniRoute> {
   const apiKey = await getCredentialResolver().resolveApiKey('boson');
   if (!apiKey) throw new Error('Boson API key is unavailable');
+  const displayName = assistantName?.trim() || 'Ada';
   return {
     route: { provider: 'boson', model: 'higgs-realtime', managed: false },
     url: 'wss://api.boson.ai/v1/realtime?model=higgs-realtime',
     apiKey,
     voice: voice ?? config.voice?.realtime.boson?.voice ?? 'default',
-    instructions: 'You are Ada. Speak naturally in the user’s language. Start with the answer, skip greetings and filler, and use one brief sentence unless the user asks for detail. Say each phrase once unless the user asks you to repeat it.',
+    instructions: `You are ${displayName}. Speak naturally in the user’s language. Start with the answer, skip greetings and filler, and use one brief sentence unless the user asks for detail. Say each phrase once unless the user asks you to repeat it.`,
     tools: true,
     maxSessionSeconds: 3600,
   };
 }
 
-export async function resolveOmniRoute(config: Config, model = selectedNaturalModel(config), voice?: HiggsVoice): Promise<OmniRoute> {
-  if (model === HIGGS_REALTIME_REF) return resolveHiggsRoute(config, voice);
+export async function resolveOmniRoute(
+  config: Config,
+  model = selectedNaturalModel(config),
+  voice?: HiggsVoice,
+  assistantName?: string,
+): Promise<OmniRoute> {
+  if (model === HIGGS_REALTIME_REF) return resolveHiggsRoute(config, voice, assistantName);
   let slice = config.voice?.realtime?.omni;
   if (model?.startsWith('xopc-cloud/')) {
     const id = model.slice('xopc-cloud/'.length);

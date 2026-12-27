@@ -3,11 +3,9 @@ import { Loader2, Mic, Play, Square, Volume2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 
-import { compareModelsDescending } from '@/lib/model-sort';
 import { NumberInput } from '@/components/ui/number-input';
 import { Button } from '@/components/ui/button';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
-import { SecretInput } from '@/components/ui/secret-input';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { claimPlayback, releasePlayback } from '@/features/media-playback/playback-coordinator';
 import { SettingsPanelSkeleton } from '@/features/settings/settings-loading-skeleton';
@@ -27,15 +25,10 @@ import {
   type VoiceModelsPayload,
   type VoiceSettingsState,
 } from '@/features/settings/voice-config-api';
-import {
-  VoiceApiKeyField,
-  type VoiceApiKeyFieldLabels,
-} from '@/features/settings/voice-api-key-field';
 import { apiUrl } from '@/lib/url';
 import { modelDisplayName } from '@/lib/model-display-name';
 import { selectFieldMaxWidthClass, selectTriggerClass, settingsInputFocusClass } from '@/lib/form-field-width';
 import { cn } from '@/lib/cn';
-import { DEFAULT_SECRET_INPUT_LABELS } from '@/lib/secret-input-labels';
 import { messages, type VoiceSettingsMessages } from '@/i18n/messages';
 import { useAutosave } from '@/lib/use-autosave';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -77,65 +70,6 @@ function makeAudioUrl(base64: string, mimeType: string): string {
     bytes[i] = binary.charCodeAt(i);
   }
   return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-}
-
-function sttProviderLabel(id: string, v: VoiceSettingsMessages): string {
-  switch (id) {
-    case 'xopc-cloud':
-      return v.setup.hosted;
-    case 'openai':
-      return v.stt.openai;
-    case 'alibaba':
-      return v.stt.alibaba;
-    case 'groq':
-      return 'Groq';
-    default:
-      return id;
-  }
-}
-
-function ttsProviderLabel(id: string, v: VoiceSettingsMessages): string {
-  switch (id) {
-    case 'xopc-cloud':
-      return v.setup.hosted;
-    case 'openai':
-      return v.tts.providerOpenai;
-    case 'alibaba':
-      return v.stt.alibaba;
-    case 'edge':
-      return v.tts.providerEdge;
-    case 'minimax':
-      return 'MiniMax';
-    default:
-      return id;
-  }
-}
-
-function providerCapabilityHint(id: string, v: VoiceSettingsMessages): string {
-  switch (id) {
-    case 'edge':
-      return v.tts.providerHints.edge;
-    case 'openai':
-      return v.tts.providerHints.openai;
-    case 'alibaba':
-      return v.tts.providerHints.alibaba;
-    case 'minimax':
-      return v.tts.providerHints.minimax;
-    default:
-      return v.tts.providerHints.generic;
-  }
-}
-
-function voiceApiKeyLabels(v: VoiceSettingsMessages): VoiceApiKeyFieldLabels {
-  return {
-    maskedHelp: v.apiKeyMaskedHelp,
-    copy: v.apiKeyCopy,
-    copied: v.apiKeyCopied,
-    show: v.apiKeyShow,
-    hide: v.apiKeyHide,
-    notInConfigFile: v.apiKeyNotInConfigFile,
-    loadFailed: v.apiKeyRevealFailed,
-  };
 }
 
 function readSchemaFieldValue(
@@ -193,12 +127,24 @@ function voiceFormReducer(state: VoiceFormDraft, action: VoiceFormAction): Voice
   }
 }
 
-type VoiceSettingsPanelProps = { capability: 'transcription' | 'speech' | 'conversation'; onPendingChange?: (pending: boolean) => void; disabled?: boolean };
+type VoiceSettingsPanelProps = {
+  capability: 'transcription' | 'speech' | 'conversation';
+  onPendingChange?: (pending: boolean) => void;
+  disabled?: boolean;
+  modelSelectorAbove?: boolean;
+  assistantName?: string;
+};
 
 export function VoiceSettingsPanel(props: VoiceSettingsPanelProps) {
   const [generation, setGeneration] = useState(0);
   return <div className="space-y-4">
-    {props.capability === 'conversation' && <BosonVoiceSettings disabled={props.disabled} />}
+    {props.capability === 'conversation' && (
+      <BosonVoiceSettings
+        disabled={props.disabled}
+        modelSelectorAbove={props.modelSelectorAbove}
+        assistantName={props.assistantName}
+      />
+    )}
     <VoiceSettingsEditor key={generation} {...props} onReload={() => setGeneration(value => value + 1)} />
   </div>;
 }
@@ -470,14 +416,13 @@ function VoiceSettingsEditor({ capability, onPendingChange, disabled = false, on
   const stt = form.stt;
   const tts = form.tts;
   const refinement = form.voice.input.refinement;
-  const apiKeyLabels = voiceApiKeyLabels(v);
 
   return <fieldset disabled={disabled || catalogPending} className="flex min-w-0 flex-col gap-4" onBlurCapture={autosave.error ? undefined : autosave.onBlurCapture}>
     <AutosaveStatus status={autosave.status} error={autosave.error} />
     {autosave.error ? <div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={autosave.retry}>{language === 'zh' ? '重试保存' : 'Retry saving'}</Button><Button variant="ghost" onClick={() => { void mutCfg().then(() => onReload()).catch(() => {}); }}>{language === 'zh' ? '重新加载（放弃未保存更改）' : 'Reload and discard unsaved changes'}</Button></div> : null}
     {capability === 'transcription' ? <>
       <DictationSettingsSummary zh={language === 'zh'} />
-      <SttSection managedModel v={v} apiKeyLabels={apiKeyLabels} stt={stt} models={models} sttProviders={sttProviders} updateStt={updateStt} updateSttFallback={updateSttFallback} />
+      <SttSection v={v} stt={stt} sttProviders={sttProviders} updateStt={updateStt} updateSttFallback={updateSttFallback} />
       <VoiceLanguageSection v={v} voice={form.voice} updateLanguageMode={updateVoiceLanguageMode} />
         <details data-voice-section="input-processing" className="rounded-xl bg-surface-hover/20 p-4"><summary className="cursor-pointer text-sm font-medium text-fg">{v.experience.inputProcessing} · {refinement.mode === 'off' ? v.stt.refinementOff : refinement.mode === 'punctuation' ? v.stt.refinementPunctuation : refinement.mode === 'light' ? v.stt.refinementLight : v.setup.advanced}</summary>
         <label className="mt-4 block space-y-2 text-sm"><span>{v.stt.refinement}</span><p className="text-xs text-fg-muted">{v.stt.refinementDesc}</p>
@@ -488,7 +433,7 @@ function VoiceSettingsEditor({ capability, onPendingChange, disabled = false, on
         </label></details>
       {stt.provider === 'xopc-cloud' ? <details className="rounded-xl border border-edge p-4"><summary className="cursor-pointer text-sm font-medium">{language === 'zh' ? '实时听写' : 'Live dictation'}</summary><div className="mt-4"><PlatformVoiceSettings modes={['transcription.stream']} disabled={dirty || autosave.status === 'saving'} onPendingChange={setCatalogPending} /></div></details> : null}
     </> : capability === 'speech' ? <>
-      <TtsSection managedModel v={v} apiKeyLabels={apiKeyLabels} tts={tts} models={models} ttsProviders={ttsProviders} updateTts={updateTts} />
+      <TtsSection v={v} tts={tts} models={models} ttsProviders={ttsProviders} updateTts={updateTts} />
       <VoiceReadoutPreference v={v} tts={tts} updateTts={updateTts} />
     </> : <>
       <VoiceSetup section="listening" v={v} form={form} pending={dirty || autosave.status === 'saving' || Boolean(autosave.error)} onChange={updateForm} />
@@ -561,43 +506,22 @@ function VoiceLanguageSection({
 
 function SttSection({
   v,
-  apiKeyLabels,
   stt,
-  models,
   sttProviders,
   updateStt,
   updateSttFallback,
-  managedModel = false,
 }: {
   v: VoiceSettingsMessages;
-  apiKeyLabels: VoiceApiKeyFieldLabels;
   stt: VoiceSettingsState['stt'];
-  models: VoiceModelsPayload | null;
   sttProviders: SttProviderListEntry[];
   updateStt: (p: Partial<VoiceSettingsState['stt']>) => void;
   updateSttFallback: (p: Partial<NonNullable<VoiceSettingsState['stt']['fallback']>>) => void;
-  managedModel?: boolean;
 }) {
-  const providerOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: SttProviderListEntry[] = [];
-    for (const entry of sttProviders) {
-      if (seen.has(entry.id)) continue;
-      seen.add(entry.id);
-      options.push(entry);
-    }
-    return options;
-  }, [sttProviders]);
-
-  const activeProvider = providerOptions.find((entry) => entry.id === stt.provider);
+  const activeProvider = useMemo(
+    () => sttProviders.find((entry) => entry.id === stt.provider),
+    [stt.provider, sttProviders],
+  );
   const providerSlice = stt.providers?.[stt.provider] ?? {};
-  const providerModels = models?.stt?.[stt.provider]?.length
-    ? models.stt[stt.provider]
-    : activeProvider?.models ?? [];
-  const modelField = activeProvider?.fields.find((field) => field.key === 'model');
-  const configuredModel = typeof providerSlice.model === 'string' ? providerSlice.model : undefined;
-  const currentModel = configuredModel
-    ?? (typeof modelField?.defaultValue === 'string' ? modelField.defaultValue : providerModels[0]?.id);
 
   const updateProviderSlice = useCallback(
     (patch: Record<string, unknown>) => {
@@ -614,12 +538,6 @@ function SttSection({
     [stt.provider, stt.providers, updateStt],
   );
 
-  useEffect(() => {
-    if (!managedModel && modelField && currentModel && configuredModel !== currentModel) {
-      updateProviderSlice({ model: currentModel });
-    }
-  }, [managedModel, configuredModel, currentModel, modelField, updateProviderSlice]);
-
   return (
     <section className="rounded-xl bg-surface-hover/20 px-4 py-5 sm:px-5">
       <div className="mb-4">
@@ -633,32 +551,11 @@ function SttSection({
         {stt.enabled ? (
           <>
             <div className="grid gap-3 sm:grid-cols-2">
-              {!managedModel ? <div className={cn('flex flex-col gap-1.5', credentialFieldWidthClass)}>
-                <FieldLabel>{v.stt.provider}</FieldLabel>
-                <Select
-                  aria-label={v.stt.provider}
-                  className={selectClassName()}
-                  value={stt.provider}
-                  onChange={(event) => updateStt({ provider: event.target.value })}
-                >
-                  {providerOptions.map((entry) => (
-                    <SelectOption key={entry.id} value={entry.id}>
-                      {sttProviderLabel(entry.id, v)}
-                      {entry.configured ? '' : ' *'}
-                    </SelectOption>
-                  ))}
-                </Select>
-              </div> : null}
-
               <VoiceProviderConfigFields
-                managedModel={managedModel}
                 kind="stt"
                 providerId={stt.provider}
                 fields={activeProvider?.fields ?? []}
                 providerSlice={providerSlice}
-                models={providerModels}
-                currentModel={currentModel}
-                apiKeyLabels={apiKeyLabels}
                 onPatch={updateProviderSlice}
               />
             </div>
@@ -689,20 +586,16 @@ function SttSection({
 
 function TtsSection({
   v,
-  apiKeyLabels,
   tts,
   models,
   ttsProviders,
   updateTts,
-  managedModel = false,
 }: {
   v: VoiceSettingsMessages;
-  apiKeyLabels: VoiceApiKeyFieldLabels;
   tts: VoiceSettingsState['tts'];
   models: VoiceModelsPayload | null;
   ttsProviders: TtsProviderListEntry[];
   updateTts: (p: Partial<VoiceSettingsState['tts']>) => void;
-  managedModel?: boolean;
 }) {
   const [testText, setTestText] = useState(v.tts.test.sampleText);
   const [testState, setTestState] = useState<
@@ -730,18 +623,10 @@ function TtsSection({
     }
   }, []);
 
-  const providerOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: TtsProviderListEntry[] = [];
-    for (const entry of ttsProviders) {
-      if (seen.has(entry.id)) continue;
-      seen.add(entry.id);
-      options.push(entry);
-    }
-    return options;
-  }, [ttsProviders]);
-
-  const activeProvider = providerOptions.find((entry) => entry.id === tts.provider);
+  const activeProvider = useMemo(
+    () => ttsProviders.find((entry) => entry.id === tts.provider),
+    [tts.provider, ttsProviders],
+  );
   const providerSlice = tts.providers?.[tts.provider] ?? {};
   const providerModels = models?.tts?.[tts.provider]?.length
     ? models.tts[tts.provider]
@@ -783,23 +668,7 @@ function TtsSection({
     [tts.provider, tts.providers, updateTts],
   );
 
-  useEffect(() => {
-    if (managedModel) return;
-    const next: Record<string, unknown> = {};
-    if (modelField && currentModel && configuredModel !== currentModel) next.model = currentModel;
-    if (voiceField && currentVoice && configuredVoice !== currentVoice) next.voice = currentVoice;
-    if (Object.keys(next).length > 0) updateProviderSlice(next);
-  }, [managedModel, configuredModel, configuredVoice, currentModel, currentVoice, modelField, updateProviderSlice, voiceField]);
-
   useEffect(() => () => stopTestAudio(), [stopTestAudio]);
-
-  const handleProviderSelect = useCallback(
-    (providerId: string) => {
-      updateTts({ provider: providerId });
-      setTestState({ status: 'idle' });
-    },
-    [updateTts],
-  );
 
   const handleTestVoice = useCallback(async () => {
     const text = testText.trim();
@@ -858,52 +727,19 @@ function TtsSection({
         <p className="mt-1 text-xs text-fg-muted">{v.tts.description}</p>
       </div>
       <div className="space-y-4">
-        <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {!managedModel ? <div className={cn('flex flex-col gap-1.5', credentialFieldWidthClass)}>
-                <FieldLabel>{v.tts.provider}</FieldLabel>
-                <Select
-                  aria-label={v.tts.provider}
-                  className={selectClassName()}
-                  value={tts.provider}
-                  onChange={(e) => handleProviderSelect(e.target.value)}
-                >
-                  {providerOptions.map((entry) => (
-                    <SelectOption key={entry.id} value={entry.id}>
-                      {ttsProviderLabel(entry.id, v)}
-                    </SelectOption>
-                  ))}
-                </Select>
-                <p className="text-xs text-fg-subtle">
-                  {activeProvider?.configured
-                    ? v.tts.configured
-                    : activeProvider?.diagnostics.requiresApiKey
-                      ? `${v.tts.needsKey} · ${activeProvider.diagnostics.envKeys?.join(', ') ?? v.stt.apiKey}`
-                      : v.tts.noKeyNeeded}
-                  {' · '}
-                  {activeProvider?.description ?? providerCapabilityHint(tts.provider, v)}
-                </p>
-              </div> : null}
-            </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <VoiceProviderConfigFields
+            kind="tts"
+            providerId={tts.provider}
+            fields={visibleFields}
+            providerSlice={providerSlice}
+            voices={providerVoices}
+            currentVoice={currentVoice}
+            onPatch={updateProviderSlice}
+          />
+        </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-                  <VoiceProviderConfigFields
-                managedModel={managedModel}
-                    kind="tts"
-                    providerId={tts.provider}
-                    fields={visibleFields}
-                    providerSlice={providerSlice}
-                    models={providerModels}
-                    voices={providerVoices}
-                    currentModel={currentModel}
-                    currentVoice={currentVoice}
-                    apiKeyLabels={apiKeyLabels}
-                    onPatch={updateProviderSlice}
-                    resetVoiceOnModelChange
-                  />
-            </div>
-
-            <details className="rounded-xl bg-surface-panel/80 p-3"><summary className="cursor-pointer text-sm font-medium text-fg">{v.tts.test.title}</summary>
+        <details className="rounded-xl bg-surface-panel/80 p-3"><summary className="cursor-pointer text-sm font-medium text-fg">{v.tts.test.title}</summary>
               <div className="mt-3">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -957,7 +793,6 @@ function TtsSection({
               </div>
               </div>
             </details>
-        </>
       </div>
     </section>
   );
@@ -968,75 +803,25 @@ function VoiceProviderConfigFields({
   providerId,
   fields,
   providerSlice,
-  models,
   voices = [],
-  currentModel,
   currentVoice,
-  apiKeyLabels,
   onPatch,
-  resetVoiceOnModelChange = false,
-  managedModel = false,
 }: {
   kind: 'stt' | 'tts';
   providerId: string;
   fields: VoiceConfigFieldMetadata[];
   providerSlice: Record<string, unknown>;
-  models: VoiceModelsPayload['stt'][string];
   voices?: VoiceModelsPayload['ttsVoices'][string];
-  currentModel?: string;
   currentVoice?: string;
-  apiKeyLabels: VoiceApiKeyFieldLabels;
   onPatch: (patch: Record<string, unknown>) => void;
-  resetVoiceOnModelChange?: boolean;
-  managedModel?: boolean;
 }) {
   const language = useLocaleStore((state) => state.language);
   const v = messages(language).voiceSettings;
-  const scoped = managedModel;
-  const isEssential = (field: VoiceConfigFieldMetadata) => field.required || ['apiKey', 'model', 'voice'].includes(field.key);
+  const isEssential = (field: VoiceConfigFieldMetadata) => field.required || field.key === 'voice';
   const isConnectionField = (field: VoiceConfigFieldMetadata) => field.secret || field.type === 'password' || ['apiKey', 'baseUrl', 'region', 'groupId'].includes(field.key);
-  const visibleFields = fields.filter(field => !scoped || (field.key !== 'model' && !isConnectionField(field)));
+  const visibleFields = fields.filter(field => field.key !== 'model' && !isConnectionField(field));
   const advancedFields = visibleFields.filter((field) => !isEssential(field));
   const renderFields = (values: VoiceConfigFieldMetadata[]) => values.map((field) => {
-    if (managedModel && field.key === 'model') return null;
-
-    if (field.key === 'apiKey') {
-      return (
-        <div key={field.key} className={cn('flex flex-col gap-1.5', credentialFieldWidthClass)}>
-          <FieldLabel htmlFor={`voice-${kind}-${providerId}-api-key`}>{v.stt.apiKey}</FieldLabel>
-          <VoiceApiKeyField
-            kind={kind}
-            providerId={providerId}
-            fieldId={`voice-${kind}-${providerId}-api-key`}
-            value={typeof providerSlice.apiKey === 'string' ? providerSlice.apiKey : ''}
-            onChange={(apiKey) => onPatch({ apiKey })}
-            labels={apiKeyLabels}
-            placeholder={field.placeholder}
-          />
-          {field.description ? <p className="text-xs text-fg-subtle">{field.description}</p> : null}
-        </div>
-      );
-    }
-    if (field.key === 'model' && models.length > 0) {
-      return (
-        <div key={field.key} className={cn('flex flex-col gap-1.5', credentialFieldWidthClass)}>
-          <FieldLabel htmlFor={`voice-${kind}-${providerId}-model`}>{v.stt.model}</FieldLabel>
-          <Select
-            id={`voice-${kind}-${providerId}-model`}
-            className={selectClassName()}
-            value={currentModel ?? ''}
-            onChange={(event) => onPatch({
-              model: event.target.value,
-              ...(resetVoiceOnModelChange ? { voice: undefined } : {}),
-            })}
-          >
-            {[...models].sort(compareModelsDescending).map((model) => (
-              <SelectOption key={model.id} value={model.id}>{model.name}</SelectOption>
-            ))}
-          </Select>
-        </div>
-      );
-    }
     if (field.key === 'voice' && voices.length > 0) {
       return (
         <div key={field.key} className={cn('flex flex-col gap-1.5', credentialFieldWidthClass)}>
@@ -1051,7 +836,7 @@ function VoiceProviderConfigFields({
               <SelectOption value={currentVoice}>{currentVoice} · unavailable</SelectOption>
             ) : null}
             {voices.map((voice) => (
-              <SelectOption key={voice.id} value={voice.id}>{modelDisplayName(voice, language)}{voice.gender ? ` · ${voice.gender === 'female' ? '女声' : '男声'}` : ''}{voice.style ? ` · ${voice.style}` : ''}</SelectOption>
+              <SelectOption key={voice.id} value={voice.id}>{modelDisplayName(voice, language)}{voice.gender ? ` · ${voice.gender === 'female' ? (language === 'zh' ? '女声' : 'Female') : (language === 'zh' ? '男声' : 'Male')}` : ''}{voice.style ? ` · ${voice.style}` : ''}</SelectOption>
             ))}
           </Select>
           {voices.find((voice) => voice.id === currentVoice)?.description ? (
@@ -1072,7 +857,7 @@ function VoiceProviderConfigFields({
     );
   });
   return <>
-    {scoped && fields.some(isConnectionField) ? <CapabilitySettingsLink className="text-sm text-accent-fg hover:underline" to={`/settings/capabilities/models?tab=services&configure=${kind === 'stt' ? 'transcription' : 'speech'}`}>{language === 'zh' ? '管理服务连接' : 'Manage service connection'}</CapabilitySettingsLink> : null}
+    {fields.some(isConnectionField) ? <CapabilitySettingsLink className="text-sm text-accent-fg hover:underline" to={`/settings/capabilities/models?tab=services&configure=${kind === 'stt' ? 'transcription' : 'speech'}`}>{language === 'zh' ? '管理服务连接' : 'Manage service connection'}</CapabilitySettingsLink> : null}
     {renderFields(visibleFields.filter(isEssential))}
     {advancedFields.length ? <details className="rounded-lg border border-edge p-3 sm:col-span-2">
       <summary className="cursor-pointer text-sm font-medium text-fg">{v.experience.providerOptions}</summary>
@@ -1141,15 +926,6 @@ function SchemaConfigField({
           required={field.required}
           placeholder={field.placeholder}
           onChange={(event) => onChange(parseSchemaFieldValue(field, event.target.value))}
-        />
-      ) : field.type === 'password' ? (
-        <SecretInput
-          id={id}
-          className={className}
-          value={fieldValue}
-          onChange={(next) => onChange(parseSchemaFieldValue(field, next))}
-          placeholder={field.placeholder}
-          labels={DEFAULT_SECRET_INPUT_LABELS}
         />
       ) : field.type === 'number' ? (
         <NumberInput

@@ -12,22 +12,19 @@ struct AssistantProfileView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @AppStorage(CallKitPreferences.enabledKey) private var callKitEnabled = CallKitPreferences.defaultEnabled()
     @State private var record: AssistantRecord
     @State private var name: String
     @State private var appearance: String
-    @State private var callMode: AssistantCallMode
-    @State private var voiceExpanded = false
-    @State private var choosingCallMode = false
-    @State private var greetingEnabled: Bool
-    @State private var selectedVoice: String
-    @State private var voiceProvider: String?
-    @State private var voiceModel: String?
-    @State private var voiceOptions: [AssistantVoiceOption] = []
+    @State private var selectedNaturalModel: String
+    @State private var selectedHiggsVoice: String
+    @State private var bosonSettings: BosonVoiceSettings?
+    @State private var loadingVoiceSettings = true
+    @State private var voiceSettingsFailed = false
     @State private var avatarItem: PhotosPickerItem?
     @State private var avatarPreview: UIImage?
     @State private var uploadingAvatar = false
     @State private var showingShare = false
-    @State private var loadingVoices = true
     @State private var loadingProfile = true
     @State private var loadedProfile = false
     @State private var saving = false
@@ -48,9 +45,8 @@ struct AssistantProfileView: View {
         _record = State(initialValue: record)
         _name = State(initialValue: record.displayName)
         _appearance = State(initialValue: record.appearance)
-        _callMode = State(initialValue: record.voiceCallPreferences?.enginePreference ?? .auto)
-        _greetingEnabled = State(initialValue: record.voiceCallPreferences?.openingGreetingEnabled ?? true)
-        _selectedVoice = State(initialValue: record.voicePreference?.voice == "default" ? "" : record.voicePreference?.voice ?? "")
+        _selectedNaturalModel = State(initialValue: record.voiceCallPreferences?.naturalModel ?? "")
+        _selectedHiggsVoice = State(initialValue: record.voiceCallPreferences?.higgsVoice ?? "")
     }
 
     var body: some View {
@@ -104,30 +100,9 @@ struct AssistantProfileView: View {
                 if !Task.isCancelled {
                     loadedProfile = true
                 }
-                await loadVoices()
+                await loadVoiceSettings()
             }
             .task { await loadModelSettings() }
-            .navigationDestination(isPresented: $choosingCallMode) {
-                List {
-                    ForEach(AssistantCallMode.allCases) { mode in
-                        Button {
-                            callMode = mode
-                            choosingCallMode = false
-                            saveNow()
-                        } label: {
-                            HStack {
-                                Text(callModeTitle(mode))
-                                Spacer()
-                                if mode == callMode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("通话模式")
-                .navigationBarTitleDisplayMode(.inline)
-            }
             .navigationDestination(isPresented: $modelPickerOpen) {
                 AssistantOptionPicker(configuration: configuration, conversation: conversation,
                                       state: modelOptions, pickingModel: true,
@@ -159,48 +134,112 @@ struct AssistantProfileView: View {
         }
     }
 
-    private func callModeTitle(_ mode: AssistantCallMode) -> LocalizedStringKey {
-        switch mode {
-        case .auto: "自动选择"
-        case .natural: "直接对话"
-        case .assistant: "语音助手"
+    private var isChineseLocale: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var selectedModelID: String? {
+        selectedNaturalModel.isEmpty ? nil : selectedNaturalModel
+    }
+
+    private var selectedHiggsVoiceID: String? {
+        selectedHiggsVoice.isEmpty ? nil : selectedHiggsVoice
+    }
+
+    private var effectiveModelID: String? {
+        selectedModelID ?? bosonSettings?.defaultModelID
+    }
+
+    private var isHiggsEffective: Bool {
+        effectiveModelID == AssistantVoiceCallPreferences.higgsRealtimeRef
+    }
+
+    private var availableNaturalModels: [BosonNaturalModelOption] {
+        bosonSettings?.pickerNaturalModels(selectedModelID: selectedModelID) ?? []
+    }
+
+    private var effectiveModelOption: BosonNaturalModelOption? {
+        availableNaturalModels.first { $0.id == effectiveModelID }
+    }
+
+    private var missingSelectedModel: String? {
+        guard let selectedModelID,
+              !availableNaturalModels.contains(where: { $0.id == selectedModelID })
+        else { return nil }
+        return selectedModelID
+    }
+
+    private func followSystemModelLabel(_ settings: BosonVoiceSettings) -> String {
+        let base = AppLocalization.string("跟随系统", locale: locale)
+        guard let defaultModel = settings.defaultModelID, !defaultModel.isEmpty else {
+            return base
         }
+        let name = defaultModel == AssistantVoiceCallPreferences.higgsRealtimeRef
+            ? "Higgs Realtime"
+            : (settings.legacyModelLabel ?? defaultModel)
+        return "\(base) · \(name)"
+    }
+
+    private func higgsVoiceLabel(_ voice: String) -> String {
+        if voice == "default" {
+            return AppLocalization.string("模型默认", locale: locale)
+        }
+        return voice
     }
 
     private var callSettings: some View {
         Section("语音通话") {
-            Button {
-                choosingCallMode = true
-            } label: {
-                LabeledContent("通话模式") { Text(callModeTitle(callMode)) }
-            }
-            .accessibilityIdentifier("assistant-setting-call-mode")
-            if callMode != .natural {
-                DisclosureGroup("声音与问候", isExpanded: $voiceExpanded) {
-                    if loadingVoices {
-                        Text("音色").redacted(reason: .placeholder)
-                    } else if voiceOptions.isEmpty {
-                        Button("刷新音色") { Task { await loadVoices() } }
-                    } else {
-                        Picker("音色", selection: $selectedVoice) {
-                            Text("默认声音").tag("")
-                            ForEach(voiceOptions.filter { $0.id != "default" }) { option in
-                                Text(option.displayNames?[locale.language.languageCode?.identifier == "zh" ? "zh-CN" : "en"] ?? option.name)
-                                    .tag(option.id)
-                            }
-                            if let current = record.voicePreference, current.voice != "default", !voiceOptions.contains(where: { $0.id == current.voice }) {
-                                Text(current.voice).tag(current.voice)
-                            }
-                        }
-                        .accessibilityIdentifier("assistant-voice-choice")
-                        .onChange(of: selectedVoice) { saveNow() }
+            if loadingVoiceSettings {
+                Text("通话模型").redacted(reason: .placeholder)
+            } else if voiceSettingsFailed, bosonSettings == nil {
+                Text(AppLocalization.string("无法读取自然语音模型。", locale: locale))
+                    .foregroundStyle(mobileTheme.danger)
+                Button("重试") { Task { await loadVoiceSettings() } }
+            } else if let settings = bosonSettings {
+                Picker("通话模型", selection: $selectedNaturalModel) {
+                    Text(followSystemModelLabel(settings)).tag("")
+                    ForEach(availableNaturalModels) { model in
+                        let suffix = model.tools == false
+                            ? (isChineseLocale ? " · 仅对话" : " · Conversation only")
+                            : ""
+                        Text("\(model.name)\(suffix)").tag(model.id)
                     }
-                    if record.voiceCallPreferences != nil {
-                        Toggle(locale.language.languageCode?.identifier == "zh" ? "连接时打招呼" : "Greet me when connected",
-                               isOn: $greetingEnabled)
-                            .onChange(of: greetingEnabled) { saveNow() }
+                    if let missing = missingSelectedModel {
+                        let unavailable = isChineseLocale ? "不可用" : "Unavailable"
+                        Text("\(missing) · \(unavailable)").tag(missing)
                     }
                 }
+                .accessibilityIdentifier("assistant-setting-call-model")
+                .onChange(of: selectedNaturalModel) { saveNow() }
+
+                if effectiveModelOption?.tools == false {
+                    Text(AppLocalization.string("此模型仅支持语音交流，不能交办任务。", locale: locale))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if isHiggsEffective {
+                    Picker("声音", selection: $selectedHiggsVoice) {
+                        let followVoice = AppLocalization.string("跟随系统音色", locale: locale)
+                        Text("\(followVoice) · \(higgsVoiceLabel(settings.voice))").tag("")
+                        ForEach(AssistantVoiceCallPreferences.higgsVoices, id: \.self) { voice in
+                            Text(higgsVoiceLabel(voice)).tag(voice)
+                        }
+                    }
+                    .accessibilityIdentifier("assistant-voice-choice")
+                    .onChange(of: selectedHiggsVoice) { saveNow() }
+                }
+            }
+            if CallKitPreferences.isToggleAvailable() {
+                Toggle(isOn: $callKitEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("系统通话集成")
+                        Text("支持锁屏通话控制、蓝牙按键与来电保持")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("assistant-setting-voice-callkit")
             }
         }
     }
@@ -232,16 +271,17 @@ struct AssistantProfileView: View {
         await modelOptions.load(conversation, using: GatewayClient(configuration: configuration))
     }
 
-    private func loadVoices() async {
-        loadingVoices = true
-        defer { loadingVoices = false }
+    private func loadVoiceSettings() async {
+        loadingVoiceSettings = true
+        voiceSettingsFailed = false
+        defer { loadingVoiceSettings = false }
         do {
-            if let options = try await GatewayClient(configuration: configuration).assistantVoiceOptions() {
-                voiceProvider = options.provider
-                voiceModel = options.model
-                voiceOptions = options.voices
+            bosonSettings = try await GatewayClient(configuration: configuration).fetchBosonVoiceSettings()
+        } catch {
+            if !Task.isCancelled {
+                voiceSettingsFailed = true
             }
-        } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func reloadProfile() async {
@@ -252,9 +292,8 @@ struct AssistantProfileView: View {
                 record = updated
                 name = updated.displayName
                 appearance = updated.appearance
-                callMode = updated.voiceCallPreferences?.enginePreference ?? .auto
-                greetingEnabled = updated.voiceCallPreferences?.openingGreetingEnabled ?? true
-                selectedVoice = updated.voicePreference?.voice == "default" ? "" : updated.voicePreference?.voice ?? ""
+                selectedNaturalModel = updated.voiceCallPreferences?.naturalModel ?? ""
+                selectedHiggsVoice = updated.voiceCallPreferences?.higgsVoice ?? ""
                 onSaved(updated)
                 error = nil
             }
@@ -284,15 +323,17 @@ struct AssistantProfileView: View {
         return value.isEmpty ? record.displayName : value
     }
 
-    private var hasProfileChanges: Bool {
-        trimmedName != record.displayName || appearance != record.appearance
-            || callMode != (record.voiceCallPreferences?.enginePreference ?? .auto)
-            || greetingEnabled != (record.voiceCallPreferences?.openingGreetingEnabled ?? true)
-            || selectedVoice != savedVoice
+    private var currentDraft: AssistantProfileDraft {
+        AssistantProfileDraft(
+            displayName: trimmedName,
+            appearance: appearance,
+            naturalModel: selectedModelID,
+            higgsVoice: selectedHiggsVoiceID
+        )
     }
 
-    private var savedVoice: String {
-        record.voicePreference?.voice == "default" ? "" : record.voicePreference?.voice ?? ""
+    private var hasProfileChanges: Bool {
+        currentDraft.hasChanges(from: record)
     }
 
     private func scheduleNameSave() {
@@ -309,33 +350,42 @@ struct AssistantProfileView: View {
         Task { await save() }
     }
 
+    private func applyProfile(record updated: AssistantRecord, draft: AssistantProfileDraft) {
+        let shouldUpdateName = trimmedName != draft.displayName
+        record = updated
+        if shouldUpdateName {
+            name = draft.displayName
+        }
+        appearance = draft.appearance
+        selectedNaturalModel = draft.naturalModel ?? ""
+        selectedHiggsVoice = draft.higgsVoice ?? ""
+        onSaved(updated)
+    }
+
     private func save() async {
         guard !loadingProfile, !saving, hasProfileChanges else { return }
         error = nil
         saving = true
         defer { saving = false }
-        let voicePreference: AssistantVoicePreference? = if selectedVoice == record.voicePreference?.voice
-            || (selectedVoice.isEmpty && record.voicePreference?.voice == "default")
-        {
-            record.voicePreference
-        } else if let voiceProvider, let voiceModel {
-            selectedVoice.isEmpty ? nil : AssistantVoicePreference(
-                provider: voiceProvider, model: voiceModel, voice: selectedVoice
-            )
-        } else {
-            record.voicePreference
-        }
+        let client = GatewayClient(configuration: configuration)
         do {
-            let updated = try await GatewayClient(configuration: configuration).updateAssistantProfile(
-                record: record,
-                displayName: trimmedName,
-                appearance: appearance,
-                voicePreference: voicePreference,
-                openingGreetingEnabled: greetingEnabled,
-                callMode: callMode
+            let result = try await AssistantProfileSaver.save(
+                base: record,
+                draft: currentDraft,
+                fetchLatest: { try await client.fetchAssistant() },
+                onRebased: { latest, rebased in
+                    applyProfile(record: latest, draft: rebased)
+                },
+                update: { target, draft, patch in
+                    try await client.updateAssistantProfile(
+                        record: target,
+                        displayName: draft.displayName,
+                        appearance: draft.appearance,
+                        voiceCallPreferences: patch
+                    )
+                }
             )
-            record = updated
-            onSaved(updated)
+            applyProfile(record: result.record, draft: result.draft)
         } catch {
             self.error = error.localizedDescription
         }

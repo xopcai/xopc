@@ -1,6 +1,6 @@
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 
-const AUDIO_CARD_WIDTH: number = 232;
+const AUDIO_CARD_WIDTH: number = 268;
 const AUDIO_CARD_HEIGHT: number = 52;
 const AUDIO_CARD_INSET: number = 8;
 
@@ -19,13 +19,14 @@ export struct XopcFloatingAudioCard {
   @Param topClearance: number = 0;
   @Param bottomClearance: number = 0;
   @Param dockAtBottom: boolean = false;
+  @Param preferredWidth: number = AUDIO_CARD_WIDTH;
   @Param dragPosition: XopcFloatingAudioPosition = new XopcFloatingAudioPosition();
   @Local colors: XopcThemeColors = appThemeColors;
   private dragStartX: number = 0;
   private dragStartY: number = 0;
 
   @Computed get cardWidth(): number {
-    return Math.min(AUDIO_CARD_WIDTH, Math.max(0, this.viewportWidth - 2 * AUDIO_CARD_INSET));
+    return Math.min(this.preferredWidth, Math.max(0, this.viewportWidth - 2 * AUDIO_CARD_INSET));
   }
 
   private clampX(x: number): number {

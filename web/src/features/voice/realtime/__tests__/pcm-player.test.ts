@@ -213,4 +213,33 @@ describe('PcmPlayer', () => {
     player.enqueue(new ArrayBuffer(48_000), vi.fn());
     expect(context.sources[1].start).toHaveBeenCalledWith(1.548);
   });
+
+  it('stops and disconnects fading sources when clear() or close() interrupts fadeOutAndClear()', async () => {
+    vi.useFakeTimers();
+    const player = new PcmPlayer();
+    player.enqueue(new ArrayBuffer(48_000), vi.fn());
+    const source1 = context.sources[0];
+    player.fadeOutAndClear(20);
+    expect(source1.stop).not.toHaveBeenCalled();
+
+    // Interrupting mid-fade via clear() must immediately stop & disconnect fading source1
+    player.clear();
+    expect(source1.stop).toHaveBeenCalledOnce();
+    expect(source1.disconnect).toHaveBeenCalledOnce();
+
+    // Calling fadeOutAndClear() twice stops the first batch immediately
+    player.enqueue(new ArrayBuffer(48_000), vi.fn());
+    const source2 = context.sources[1];
+    player.fadeOutAndClear(20);
+    player.enqueue(new ArrayBuffer(48_000), vi.fn());
+    const source3 = context.sources[2];
+    player.fadeOutAndClear(20);
+    expect(source2.stop).toHaveBeenCalledOnce();
+    expect(source2.disconnect).toHaveBeenCalledOnce();
+    expect(source3.stop).not.toHaveBeenCalled();
+
+    await player.close();
+    expect(source3.stop).toHaveBeenCalledOnce();
+    expect(source3.disconnect).toHaveBeenCalledOnce();
+  });
 });

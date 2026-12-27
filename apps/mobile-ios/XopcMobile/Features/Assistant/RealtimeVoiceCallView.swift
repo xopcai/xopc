@@ -1,4 +1,7 @@
+import AVKit
+import PhotosUI
 import SwiftUI
+import UIKit
 
 struct RealtimeVoiceCallView: View {
     @Environment(\.mobileTheme) private var mobileTheme
@@ -6,32 +9,48 @@ struct RealtimeVoiceCallView: View {
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var answer = ""
+    @State private var showingWorkspaceDrawer = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+
+    private nonisolated static let errorMessageKeys: [String: String] = [
+        "VOICE_DISABLED": "实时语音未开启，请先在设置中启用",
+        "OMNI_CONNECTION_CLOSED": "语音服务暂时不可用，请稍后重试",
+        "OMNI_CONNECTION_FAILED": "语音服务暂时不可用，请稍后重试",
+        "PROVIDER_UNAVAILABLE": "语音服务暂时不可用，请稍后重试",
+        "SERVICE_UNAVAILABLE": "语音服务暂时不可用，请稍后重试",
+        "SESSION_PREPARING": "会话环境正在准备中，请稍后重试",
+        "SESSION_CONFLICT": "当前会话已有进行中的语音通话或回复，请稍后重试",
+        "AUDIO_INTERRUPTED": "通话被其他音频中断，点击下方可重新连上",
+        "NETWORK": "通话已中断，请重试",
+        "network": "通话已中断，请重试",
+        "CONNECT_TIMEOUT": "通话已中断，请重试",
+        "PLAYBACK_STALLED": "通话已中断，请重试",
+        "route_lost": "通话已中断，请重试",
+        "NO_RESPONSE_AUDIO": "这条回复只有文字。",
+        "INPUT_BACKPRESSURE": "刚才那句话没收到，请再说一次。",
+        "EMPTY_UTTERANCE": "刚才那句话没收到，请再说一次。",
+        "INPUT_DROPPED": "刚才那句话没收到，请再说一次。",
+        "TIME_LIMIT": "本次通话已达到时长上限",
+        "ROUTE_CHANGE_FAILED": "音频设备暂时不可用，请重试",
+        "PLAYBACK_FAILED": "音频设备暂时不可用，请重试",
+        "UNSUPPORTED_FORMAT": "音频设备暂时不可用，请重试",
+        "AUDIO_UNAVAILABLE": "音频设备暂时不可用，请重试",
+        "CAPTURE_FAILED": "音频设备暂时不可用，请重试",
+        "CAPTURE_INTERRUPTED": "音频设备暂时不可用，请重试",
+        "MICROPHONE_PERMISSION_DENIED": "请在系统设置中允许使用麦克风",
+        "ATTACHMENT_FAILED": "图片发送失败，请重试",
+        "MULTIMODAL_UNAVAILABLE": "图片发送失败，请重试",
+        "VOICE_CONFIRM_NOT_ALLOWED": "此操作需要点击屏幕按钮确认"
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("收起浮窗", systemImage: "chevron.down") {
-                    MobileHaptics.selection()
-                    call.minimize()
-                }
-                .labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .background(mobileTheme.panel, in: .circle)
-                .accessibilityIdentifier("voice-call-minimize")
-                Spacer()
-                Text(call.mode.title)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(mobileTheme.panel, in: .capsule)
-            }
-
+            headerBar
             Spacer(minLength: 24)
             RealtimeVoiceOrbView(
                 tint: voiceOrbTint,
-                muted: call.muted,
-                activePulse: !reduceMotion && call.phase != .paused && !call.muted,
+                muted: call.muted || call.held,
+                activePulse: !reduceMotion && call.phase != .paused && !call.muted && !call.held,
                 energetic: isOrbEnergetic
             )
             .accessibilityHidden(true)
@@ -45,36 +64,12 @@ struct RealtimeVoiceCallView: View {
                 .foregroundStyle(call.errorCode == nil ? mobileTheme.secondary : mobileTheme.danger)
                 .padding(.top, 8)
                 .accessibilityIdentifier("voice-call-status")
-            if call.phase == .connected, call.muted {
-                Text(AppLocalization.string("麦克风已静音，仍可听见回复", locale: locale))
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .padding(.top, 4)
-            } else if call.phase == .paused {
-                Text(AppLocalization.string("已聊内容已保留，不会自动开麦，点下方可重新连上", locale: locale))
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
-            }
-            if call.phase == .connected, call.networkQuality != "good" {
-                Label(call.networkQuality == "critical" ? "网络较差，正在缓冲" : "网络波动",
-                      systemImage: "wifi.exclamationmark")
-                    .font(.caption)
-                    .foregroundStyle(mobileTheme.warningForeground)
-                    .padding(.top, 5)
-            }
-            if call.phase == .connected, call.route != "system" {
-                Text(routeTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
-            }
+            statusSubtitles
             if !call.activity.isEmpty {
                 Text(call.activity).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            TimelineView(.periodic(from: call.startedAt, by: 1)) { context in
-                Text(elapsed(context.date))
+            TimelineView(.periodic(from: call.connectedAt ?? call.startedAt, by: 1)) { context in
+                Text(Self.formattedDuration(call.elapsedDuration(at: context.date)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -92,28 +87,23 @@ struct RealtimeVoiceCallView: View {
                 clarificationCard(clarification)
                     .padding(.top, 24)
             } else if let approval = call.approval {
-                approvalCard(approval)
-                    .padding(.top, 24)
+                RealtimeVoiceApprovalCardView(
+                    approval: approval,
+                    isSubmitting: call.isResolvingApproval(approval.requestId),
+                    onDecision: { approved in
+                        Task { await call.respondToApproval(requestId: approval.requestId, approved: approved) }
+                    }
+                )
+                .padding(.top, 20)
             } else if !call.assistantText.isEmpty || !call.userText.isEmpty {
-                Text(call.assistantText.isEmpty ? call.userText : call.assistantText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 24)
-                    .accessibilityIdentifier("voice-call-transcript")
+                transcriptView
+                    .padding(.top, 20)
             }
 
             Spacer(minLength: 24)
             if !call.responseID.isEmpty || !call.taskID.isEmpty {
                 Button {
-                    Task {
-                        if call.taskID.isEmpty {
-                            await call.stopReply()
-                        } else {
-                            await call.cancelTask()
-                        }
-                    }
+                    Task { if call.taskID.isEmpty { await call.stopReply() } else { await call.cancelTask() } }
                 } label: {
                     Text(call.taskID.isEmpty ? LocalizedStringResource("插话打断") : LocalizedStringResource("取消任务"))
                 }
@@ -121,29 +111,7 @@ struct RealtimeVoiceCallView: View {
                 .padding(.bottom, 24)
                 .disabled(call.taskCancelling)
             }
-            HStack(spacing: 12) {
-                control("静音", image: call.muted ? "mic.slash.fill" : "mic", active: call.muted) {
-                    MobileHaptics.selection()
-                    call.setMuted(!call.muted)
-                }
-                .disabled(call.phase != .connected)
-                control("扬声器", image: call.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", active: call.speaker) {
-                    MobileHaptics.selection()
-                    call.setSpeaker(!call.speaker)
-                }
-                .disabled(call.phase != .connected)
-                if call.phase == .paused {
-                    control("重新连上", image: "arrow.clockwise", active: true) {
-                        MobileHaptics.light()
-                        Task { await call.resume() }
-                    }
-                }
-                control("结束", image: "phone.down.fill", active: true, destructive: true) {
-                    MobileHaptics.medium()
-                    Task { await call.end() }
-                }
-                .accessibilityIdentifier("voice-call-end")
-            }
+            controlBar
         }
         .frame(maxWidth: 520)
         .padding(.horizontal, 18)
@@ -151,51 +119,206 @@ struct RealtimeVoiceCallView: View {
         .padding(.bottom, 30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(mobileTheme.canvas)
+        .sheet(isPresented: $showingWorkspaceDrawer) {
+            RealtimeVoiceWorkspaceDrawer(call: call)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .onChange(of: showingWorkspaceDrawer) { _, isOpen in
+            call.setWorkspaceDrawerOpen(isOpen)
+        }
+        .onChange(of: selectedPhotoItem) { _, item in
+            guard let item else { return }
+            selectedPhotoItem = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    _ = await call.sendImageAttachment(data)
+                }
+            }
+        }
     }
 
-    private var voiceOrbTint: Color {
-        if call.errorCode != nil {
-            return mobileTheme.danger
+    nonisolated static func formattedDuration(_ interval: TimeInterval) -> String {
+        let seconds = max(0, Int(interval))
+        return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+
+    nonisolated static func localizedErrorMessage(for code: String, connected: Bool, locale: Locale) -> String {
+        if code == "RESPONSE_FAILED", connected {
+            return AppLocalization.string("这条回复的语音已中断，你可以继续说。", locale: locale)
         }
-        if call.phase == .paused || call.muted {
-            return mobileTheme.secondary
+        let key = errorMessageKeys[code] ?? "语音通话失败，请重试"
+        return AppLocalization.string(key, locale: locale)
+    }
+}
+
+private extension RealtimeVoiceCallView {
+    var headerBar: some View {
+        HStack(spacing: 10) {
+            Button("收起浮窗", systemImage: "chevron.down") {
+                MobileHaptics.selection()
+                call.minimize()
+            }
+            .labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+            .background(mobileTheme.panel, in: .circle)
+            .accessibilityIdentifier("voice-call-minimize")
+            Spacer()
+            Text(call.mode.title)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(mobileTheme.panel, in: .capsule)
+            Button {
+                MobileHaptics.selection()
+                showingWorkspaceDrawer = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "rectangle.stack")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(width: 44, height: 44)
+                        .background(mobileTheme.panel, in: .circle)
+                    if call.workspaceBadgeCount > 0 {
+                        Text("\(min(call.workspaceBadgeCount, 99))")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(call.pendingApprovals.isEmpty ? mobileTheme.action : mobileTheme.danger, in: .capsule)
+                            .offset(x: 4, y: -2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.string("实时工作区", locale: locale))
+            .accessibilityIdentifier("voice-call-workspace-drawer")
+            VoiceAudioRoutePicker(tintColor: UIColor(mobileTheme.foreground))
+                .frame(width: 44, height: 44)
+                .background(mobileTheme.panel, in: .circle)
+                .accessibilityLabel(AppLocalization.string("音频输出", locale: locale))
+                .accessibilityIdentifier("voice-call-route-picker")
         }
+    }
+
+    @ViewBuilder
+    var statusSubtitles: some View {
+        if call.phase == .connected, call.held {
+            Text(AppLocalization.string("来电处理中，通话已自动保持，结束后将自动恢复", locale: locale))
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+        } else if call.phase == .connected, call.muted {
+            Text(AppLocalization.string("麦克风已静音，仍可听见回复", locale: locale))
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary)
+                .padding(.top, 4)
+        } else if call.phase == .paused {
+            Text(AppLocalization.string("已聊内容已保留，不会自动开麦，点下方可重新连上", locale: locale))
+                .font(.caption)
+                .foregroundStyle(mobileTheme.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+        }
+        if call.phase == .connected, call.networkQuality != "good" {
+            Label(call.networkQuality == "critical" ? "网络较差，正在缓冲" : "网络波动",
+                  systemImage: "wifi.exclamationmark")
+                .font(.caption)
+                .foregroundStyle(mobileTheme.warningForeground)
+                .padding(.top, 5)
+        }
+        if call.phase == .connected, call.route != "system" {
+            Text(routeTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+        }
+    }
+
+    var controlBar: some View {
+        HStack(spacing: 12) {
+            control("静音", image: call.muted ? "mic.slash.fill" : "mic", active: call.muted) {
+                MobileHaptics.selection()
+                call.setMuted(!call.muted)
+            }
+            .disabled(call.phase != .connected)
+            control("扬声器", image: call.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", active: call.speaker) {
+                MobileHaptics.selection()
+                call.setSpeaker(!call.speaker)
+            }
+            .disabled(call.phase != .connected)
+            photoControl
+            if call.phase == .paused {
+                control("重新连上", image: "arrow.clockwise", active: true) {
+                    MobileHaptics.light()
+                    Task { await call.resume() }
+                }
+            }
+            control("结束", image: "phone.down.fill", active: true, destructive: true) {
+                MobileHaptics.medium()
+                Task { await call.end() }
+            }
+            .accessibilityIdentifier("voice-call-end")
+        }
+    }
+
+    var photoControl: some View {
+        let isSending = call.sendingAttachment
+        let theme = mobileTheme
+        return PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+            VStack(spacing: 7) {
+                Group {
+                    if isSending {
+                        ProgressView()
+                            .tint(theme.action)
+                    } else {
+                        Image(systemName: "photo.badge.plus")
+                            .font(.title3)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .background(theme.panel, in: .circle)
+                .foregroundStyle(theme.foreground)
+                Text(LocalizedStringResource("发图"))
+                    .font(.caption)
+                    .foregroundStyle(theme.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(call.phase != .connected || isSending)
+        .accessibilityLabel(AppLocalization.string("发送图片", locale: locale))
+        .accessibilityIdentifier("voice-call-send-image")
+    }
+
+    var voiceOrbTint: Color {
+        if call.errorCode != nil { return mobileTheme.danger }
+        if call.phase == .paused || call.muted || call.held { return mobileTheme.secondary }
         return mobileTheme.action
     }
 
-    private var isOrbEnergetic: Bool {
-        call.phase == .connected && !call.muted && (call.responseStage == "speaking" || !call.activity.isEmpty || !call.responseID.isEmpty)
+    var isOrbEnergetic: Bool {
+        call.phase == .connected && !call.muted && !call.held && (call.responseStage == "speaking" || !call.activity.isEmpty || !call.responseID.isEmpty)
     }
 
-    private var status: String {
-        if call.phase == .connecting {
-            return "正在连接"
+    var status: String {
+        switch call.phase {
+        case .connecting: return "正在连接"
+        case .recovering: return "正在重新连接"
+        case .paused: return "通话已暂停"
+        case .ending: return "正在结束"
+        case .idle, .connected: break
         }
-        if call.phase == .recovering {
-            return "正在重新连接"
-        }
-        if call.phase == .paused {
-            return "通话已暂停"
-        }
-        if call.phase == .ending {
-            return "正在结束"
-        }
-        if call.muted {
-            return "已静音"
-        }
-        if call.responseStage == "speaking" {
-            return "正在说话"
-        }
-        if !call.activity.isEmpty {
-            return "正在执行任务"
-        }
-        if !call.responseID.isEmpty {
-            return "正在思考"
-        }
-        return "正在聆听"
+        if call.held { return "通话已保持" }
+        if call.muted { return "已静音" }
+        if call.responseStage == "speaking" { return "正在说话" }
+        if !call.activity.isEmpty { return "正在执行任务" }
+        return call.responseID.isEmpty ? "正在聆听" : "正在思考"
     }
 
-    private var routeTitle: LocalizedStringResource {
+    var routeTitle: LocalizedStringResource {
         switch call.route {
         case "speaker": "扬声器"
         case "earpiece": "听筒"
@@ -205,40 +328,56 @@ struct RealtimeVoiceCallView: View {
         }
     }
 
-    private func elapsed(_ date: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(call.startedAt)))
-        return "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    func errorMessage(for code: String) -> String {
+        Self.localizedErrorMessage(for: code, connected: call.phase == .connected, locale: locale)
     }
 
-    private func errorMessage(for code: String) -> String {
-        let key: String = switch code {
-        case "OMNI_CONNECTION_CLOSED", "PROVIDER_UNAVAILABLE", "SERVICE_UNAVAILABLE":
-            "语音服务暂时不可用，请稍后重试"
-        case "NETWORK", "CONNECT_TIMEOUT", "AUDIO_INTERRUPTED":
-            "通话已中断，请重试"
-        case "NO_RESPONSE_AUDIO":
-            "这条回复只有文字。"
-        case "RESPONSE_FAILED" where call.phase == .connected:
-            "这条回复的语音已中断，你可以继续说。"
-        case "INPUT_BACKPRESSURE", "EMPTY_UTTERANCE":
-            "刚才那句话没收到，请再说一次。"
-        case "INPUT_DROPPED" where call.phase == .connected:
-            "刚才那句话没收到，请再说一次。"
-        case "TIME_LIMIT":
-            "本次通话已达到时长上限"
-        case "ROUTE_CHANGE_FAILED", "PLAYBACK_FAILED", "UNSUPPORTED_FORMAT", "AUDIO_UNAVAILABLE":
-            "音频设备暂时不可用，请重试"
-        case "MICROPHONE_PERMISSION_DENIED":
-            "请在系统设置中允许使用麦克风"
-        default:
-            code.range(of: "^[A-Z][A-Z0-9_]+$", options: .regularExpression) == nil
-                ? code : "语音通话失败，请重试"
+    var transcriptView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !call.userText.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(AppLocalization.string("你", locale: locale))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.secondary)
+                            Text(call.userText)
+                                .font(.subheadline)
+                                .foregroundStyle(mobileTheme.foreground)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if !call.assistantText.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(call.name.isEmpty ? AppLocalization.string("助手", locale: locale) : call.name)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.action)
+                            Text(call.assistantText)
+                                .font(.subheadline)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("voice-transcript-bottom")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .frame(maxHeight: 160)
+            .background(mobileTheme.panel, in: .rect(cornerRadius: 16))
+            .onTapGesture {
+                showingWorkspaceDrawer = true
+            }
+            .accessibilityIdentifier("voice-call-transcript")
+            .onChange(of: call.userText) {
+                proxy.scrollTo("voice-transcript-bottom", anchor: .bottom)
+            }
+            .onChange(of: call.assistantText) {
+                proxy.scrollTo("voice-transcript-bottom", anchor: .bottom)
+            }
         }
-        return AppLocalization.string(key, locale: locale)
     }
-}
 
-private extension RealtimeVoiceCallView {
     func control(
         _ title: LocalizedStringResource,
         image: String,
@@ -267,33 +406,11 @@ private extension RealtimeVoiceCallView {
         .accessibilityAddTraits(active && !destructive ? .isSelected : [])
     }
 
-    private func clarificationCard(_ clarification: ClarificationRequest) -> some View {
+    func clarificationCard(_ clarification: ClarificationRequest) -> some View {
         ClarificationCard(clarification: clarification, isSubmitting: call.respondingToIntervention,
                           errorMessage: call.errorCode, onRespond: { action, submission in
                               Task { await call.submitClarification(action: action, submission: submission) }
                           }).id(clarification.id)
-    }
-
-    private func approvalCard(_ approval: RealtimeVoiceApproval) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(AppLocalization.string("需要你确认继续", locale: locale))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(mobileTheme.secondary)
-            Text(approval.actionId)
-                .font(.subheadline.weight(.medium))
-            HStack(spacing: 10) {
-                Button(AppLocalization.string("允许继续", locale: locale)) { Task { await call.respondToApproval(approved: true) } }
-                    .buttonStyle(.borderedProminent)
-                    .tint(mobileTheme.action)
-                    .disabled(call.respondingToIntervention)
-                Button(AppLocalization.string("取消", locale: locale)) { Task { await call.respondToApproval(approved: false) } }
-                    .buttonStyle(.bordered)
-                    .disabled(call.respondingToIntervention)
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(14)
-        .background(mobileTheme.panel, in: .rect(cornerRadius: 18))
     }
 }
 
@@ -304,34 +421,57 @@ struct RealtimeVoiceMiniBar: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button { call.expand() } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "waveform").foregroundStyle(mobileTheme.action)
+                HStack(spacing: 10) {
+                    Image(systemName: call.muted ? "mic.slash" : "waveform")
+                        .foregroundStyle(call.muted ? mobileTheme.secondary : mobileTheme.action)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(call.name.isEmpty ? AppLocalization.string("语音通话", locale: locale) : call.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            TimelineView(.periodic(from: call.connectedAt ?? call.startedAt, by: 1)) { context in
+                                Text(RealtimeVoiceCallView.formattedDuration(call.elapsedDuration(at: context.date)))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .contentTransition(.numericText())
+                            }
+                        }
                         Text(AppLocalization.string(
                             call.phase == .paused ? "通话已暂停 · 点击重新连上"
                                 : call.phase == .recovering ? "正在重新连接"
                                 : call.phase == .connecting ? "正在连接"
+                                : call.held ? "通话已保持"
                                 : call.muted ? "已静音 · 仍可听见回复" : "通话进行中",
                             locale: locale
                         ))
                         .font(.caption)
                         .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("返回语音通话")
+            Button(call.muted ? "取消静音" : "静音", systemImage: call.muted ? "mic.slash.fill" : "mic") {
+                MobileHaptics.selection()
+                call.setMuted(!call.muted)
+            }
+            .labelStyle(.iconOnly)
+            .foregroundStyle(call.muted ? mobileTheme.onAction : mobileTheme.foreground)
+            .frame(width: 38, height: 38)
+            .background(call.muted ? mobileTheme.action : mobileTheme.panel, in: .circle)
+            .disabled(call.phase != .connected)
+            .accessibilityIdentifier("voice-mini-bar-mute")
             Button("结束通话", systemImage: "phone.down.fill") { Task { await call.end() } }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
                 .background(mobileTheme.danger, in: .circle)
+                .accessibilityIdentifier("voice-mini-bar-end")
         }
         .padding(.horizontal, 14)
         .frame(height: 62)
@@ -340,37 +480,19 @@ struct RealtimeVoiceMiniBar: View {
     }
 }
 
-private struct RealtimeVoiceOrbView: View {
-    let tint: Color
-    let muted: Bool
-    let activePulse: Bool
-    let energetic: Bool
+private struct VoiceAudioRoutePicker: UIViewRepresentable {
+    let tintColor: UIColor
 
-    var body: some View {
-        TimelineView(.animation(paused: !activePulse)) { timeline in
-            let period = 1.5
-            let angle = (timeline.date.timeIntervalSinceReferenceDate / period) * (.pi * 2)
-            let wave = activePulse ? CGFloat((sin(angle) + 1) * 0.5) : 0
-            let outerScale: CGFloat = activePulse ? (0.96 + wave * (energetic ? 0.22 : 0.12)) : 1.0
-            let middleScale: CGFloat = activePulse ? (0.98 + wave * (energetic ? 0.13 : 0.07)) : 1.0
+    func makeUIView(context _: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = false
+        picker.tintColor = tintColor
+        picker.activeTintColor = tintColor
+        return picker
+    }
 
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(energetic ? 0.14 : 0.08))
-                    .frame(width: 212, height: 212)
-                    .scaleEffect(outerScale)
-                Circle()
-                    .fill(tint.opacity(energetic ? 0.22 : 0.14))
-                    .frame(width: 184, height: 184)
-                    .scaleEffect(middleScale)
-                Circle()
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 156, height: 156)
-                Image(systemName: muted ? "mic.slash" : "waveform")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(tint)
-                    .symbolEffect(.variableColor.iterative, isActive: activePulse && energetic)
-            }
-        }
+    func updateUIView(_ uiView: AVRoutePickerView, context _: Context) {
+        uiView.tintColor = tintColor
+        uiView.activeTintColor = tintColor
     }
 }

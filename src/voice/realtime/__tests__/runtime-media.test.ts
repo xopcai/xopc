@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 
-import { VOICE_REALTIME_PROTOCOL_VERSION, VOICE_REALTIME_PROXY_WS_PATH, encodeVoiceUplinkAudioFrame, parseVoiceServerEvent, type VoiceServerEvent } from '@xopcai/realtime-protocol/voice';
+import { VOICE_REALTIME_PROTOCOL_VERSION, VOICE_REALTIME_PROXY_WS_PATH, encodeVoiceV4Frame, parseVoiceServerEvent, type VoiceServerEvent } from '@xopcai/realtime-protocol/voice';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
@@ -41,7 +41,7 @@ describe('VoiceRealtimeRuntime media frames', () => {
     server = createServer();
     server.on('upgrade', (request, client, head) => runtime.handleUpgrade(request, client as Socket, head));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const session = await runtime.createSession({ purpose: 'dictation', supportedProtocolVersions: [3], mediaPreferences: ['websocket-pcm'] }, 'owner');
+    const session = await runtime.createSession({ purpose: 'dictation', supportedProtocolVersions: [4], mediaPreferences: ['websocket-pcm'] }, 'owner');
     const events: VoiceServerEvent[] = [];
     socket = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}${websocketPath ?? session.websocketPath}`);
     socket.on('message', (data, binary) => { if (!binary) events.push(parseVoiceServerEvent(JSON.parse(data.toString()))); });
@@ -66,10 +66,10 @@ describe('VoiceRealtimeRuntime media frames', () => {
     const { appendAudio, session } = await start();
     const firstAudio = new Uint8Array(640);
     const secondAudio = new Uint8Array(640).fill(1);
-    const firstFrame = encodeVoiceUplinkAudioFrame({ connectionEpoch: session.connectionEpoch, utteranceId: 'utterance', audioSeq: 1,
-      capturedAtMonotonicMs: timestamp, durationMs: 20, start: true, audio: firstAudio });
-    const secondFrame = encodeVoiceUplinkAudioFrame({ connectionEpoch: session.connectionEpoch, utteranceId: 'utterance', audioSeq: 2,
-      capturedAtMonotonicMs: timestamp, durationMs: 20, audio: secondAudio });
+    const firstFrame = encodeVoiceV4Frame({ kind: 'uplink', codec: 'pcm_s16le', connectionEpoch: session.connectionEpoch, streamId: 1, seq: 1,
+      timestampMs: timestamp, durationMs: 20, payload: firstAudio });
+    const secondFrame = encodeVoiceV4Frame({ kind: 'uplink', codec: 'pcm_s16le', connectionEpoch: session.connectionEpoch, streamId: 1, seq: 2,
+      timestampMs: timestamp, durationMs: 20, payload: secondAudio });
     socket.send(firstFrame);
     socket.send(firstFrame);
     socket.send(secondFrame);
@@ -90,8 +90,8 @@ describe('VoiceRealtimeRuntime media frames', () => {
 
   it('closes a stream with a sequence gap', async () => {
     const { events, session } = await start();
-    socket.send(encodeVoiceUplinkAudioFrame({ connectionEpoch: session.connectionEpoch, utteranceId: 'utterance', audioSeq: 2,
-      capturedAtMonotonicMs: 20, durationMs: 20, audio: new Uint8Array(640) }));
+    socket.send(encodeVoiceV4Frame({ kind: 'uplink', codec: 'pcm_s16le', connectionEpoch: session.connectionEpoch, streamId: 1, seq: 2,
+      timestampMs: 20, durationMs: 20, payload: new Uint8Array(640) }));
     await once(socket, 'close');
     expect(events).toContainEqual(expect.objectContaining({ type: 'session.error', payload: expect.objectContaining({ code: 'INVALID_AUDIO' }) }));
   });

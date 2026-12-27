@@ -13,12 +13,6 @@ private struct RealtimeVoiceAcknowledgement: Decodable {
     let ok: Bool
 }
 
-private struct RealtimeVoiceApprovalDecision: Encodable {
-    let id: String
-    let decision: String
-    let conversationId: String
-}
-
 extension GatewayClient {
     func materializeVoiceConversation(_ conversation: ConversationSelection, commandID: String) async throws -> ConversationSelection {
         guard conversation.isDraft else { return conversation }
@@ -94,22 +88,39 @@ extension GatewayClient {
         return text
     }
 
-    func createRealtimeVoiceSession(conversationID: String, mode: RealtimeVoiceMode,
-                                    openingGreeting: RealtimeVoiceSessionRequest.OpeningGreetingRequest? = nil) async throws -> RealtimeVoiceSession
-    {
+    func createRealtimeVoiceSession(
+        conversationID: String,
+        hardwareAec: Bool = true,
+        preferQuicOpus: Bool = false
+    ) async throws -> RealtimeVoiceSession {
         let language = Locale.current.language.languageCode?.identifier == "zh" ? "zh" : "en"
-        let body = try encoder.encode(RealtimeVoiceSessionRequest(conversationId: conversationID, mode: mode == .automatic ? nil : mode,
-                                                                  language: language, openingGreeting: openingGreeting))
+        let v4Request = RealtimeVoiceSessionRequest.v4(
+            conversationId: conversationID,
+            language: language,
+            hardwareAec: hardwareAec,
+            preferQuicOpus: preferQuicOpus
+        )
+        return try await postRealtimeVoiceSession(v4Request)
+    }
+
+    private func postRealtimeVoiceSession(_ sessionRequest: RealtimeVoiceSessionRequest) async throws -> RealtimeVoiceSession {
+        let body = try encoder.encode(sessionRequest)
         let result: VoicePayload<RealtimeVoiceSession> = try await request(
             path: "/api/voice/realtime/sessions",
             queryItems: [URLQueryItem(name: "include", value: "timingMetrics")],
             method: "POST", body: body,
             mapHTTPError: { status, error in
-                guard status == 409, error?.code == "SESSION_CONFLICT" else { return nil }
-                return .voiceSessionConflict(message: error?.message)
+                guard let code = error?.code else { return nil }
+                if status == 409, code == "SESSION_CONFLICT" {
+                    return .voiceSessionConflict(message: error?.message)
+                }
+                if ["VOICE_DISABLED", "PROVIDER_UNAVAILABLE", "SESSION_PREPARING", "SESSION_CONFLICT"].contains(code) {
+                    return .voiceError(code: code, message: error?.message)
+                }
+                return nil
             }
         )
-        guard result.payload.supportsNativePCM else { throw GatewayClientError.invalidResponse }
+        guard result.payload.supportsVoiceMedia else { throw GatewayClientError.invalidResponse }
         return result.payload
     }
 
@@ -125,27 +136,6 @@ extension GatewayClient {
         let body = try encoder.encode(command)
         let result: RealtimeVoiceAcknowledgement = try await request(
             path: "/api/clarifications/\(id)/responses", method: "POST", body: body
-        )
-        guard result.ok else { throw GatewayClientError.invalidResponse }
-    }
-
-    func fetchRealtimeVoiceApprovals(conversationID: String) async throws -> [RealtimeVoiceApproval] {
-        let result: VoicePayload<RealtimeVoiceApprovals> = try await request(
-            path: "/api/connectors/approvals",
-            queryItems: [
-                URLQueryItem(name: "status", value: "pending"),
-                URLQueryItem(name: "conversationId", value: conversationID)
-            ]
-        )
-        return result.payload.approvals.filter { $0.conversationId == conversationID && $0.status == "pending" && $0.isUnexpired }
-    }
-
-    func respondToRealtimeVoiceApproval(_ approval: RealtimeVoiceApproval, approved: Bool) async throws {
-        let body = try encoder.encode(RealtimeVoiceApprovalDecision(
-            id: approval.id, decision: approved ? "approved" : "denied", conversationId: approval.conversationId
-        ))
-        let result: RealtimeVoiceAcknowledgement = try await request(
-            path: "/api/connectors/approvals/respond", method: "POST", body: body
         )
         guard result.ok else { throw GatewayClientError.invalidResponse }
     }

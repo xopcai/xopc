@@ -607,6 +607,29 @@ final class GatewayPairingService {
         return await linkTransport.peerPathSnapshot(for: peer)
     }
 
+    func openVoiceMediaBridge(
+        profileID: String,
+        sessionId: String,
+        mediaToken: String,
+        connectionEpoch: UInt16,
+        opus: XopcVoiceOpusConfig?
+    ) async throws -> XopcVoiceMediaBridge? {
+        guard let peer = storedPairing(profileID: profileID)?.p2pLink else { return nil }
+        let config = XopcVoiceMediaConfig(
+            peerEndpointId: peer.endpointId,
+            relayUrl: peer.relayUrl.absoluteString,
+            directAddrs: [],
+            sessionId: sessionId,
+            mediaToken: mediaToken,
+            connectionEpoch: connectionEpoch,
+            sampleRateIn: 16_000,
+            sampleRateOut: 24_000,
+            codec: "opus",
+            opus: opus ?? XopcVoiceOpusConfig()
+        )
+        return try await linkTransport.openVoiceMediaBridge(for: peer, config: config)
+    }
+
     func notifyNetworkChanged() async {
         await linkTransport.notifyNetworkChanged()
     }

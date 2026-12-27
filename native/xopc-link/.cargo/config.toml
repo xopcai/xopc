@@ -1,0 +1,3 @@
+[env]
+# Required for CMake 4+ to configure bundled static libopus (audiopus_sys) without system pkg-config.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"

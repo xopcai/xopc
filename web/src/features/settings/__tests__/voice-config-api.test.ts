@@ -48,11 +48,12 @@ describe('voice-config-api', () => {
     expect(state.stt.providers).not.toHaveProperty('groq');
   });
 
-  it('preserves Omni configuration and direct realtime recognition when saving voice settings', async () => {
+  it('preserves Omni configuration and direct realtime recognition including speechNoiseThreshold when saving voice settings', async () => {
     fetchJson.mockResolvedValue({ ok: true });
     const omni = { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', apiKey: '••••••', instructions: 'Chat naturally' };
-    const stt = { provider: 'alibaba', model: 'qwen-audio-3.1-asr-flash-streaming' };
+    const stt = { provider: 'alibaba', model: 'qwen-audio-3.1-asr-flash-streaming', speechNoiseThreshold: -0.25 };
     const state = normalizeVoiceSettings({ voice: { realtime: { enabled: true, stt, omni } } });
+    expect(state.voice.realtime.stt).toEqual(stt);
     await patchVoiceSettings(state, 'conversation');
     expect(JSON.parse(String(fetchJson.mock.calls[0]?.[1].body)).voice.realtime).toMatchObject({ stt, omni });
   });

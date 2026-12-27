@@ -27,16 +27,14 @@ struct AssistantTests {
             from: Data(#"""
             {"ok":true,"payload":{"agentId":"assistant-000000000001","conversationId":"fixed","state":"ready",
             "displayName":"Ada","appearance":"loopi-care","revision":4,
-            "voiceCallPreferences":{"openingGreetingEnabled":false,"enginePreference":"natural"},
-            "voicePreference":{"provider":"alibaba","model":"tts","voice":"voice-a"},
+            "voiceCallPreferences":{"naturalModel":"boson/higgs-realtime","higgsVoice":"chloe"},
             "errorMessage":null}}
             """#.utf8)
         )
-        #expect(configured.payload?.voiceCallPreferences?.openingGreetingEnabled == false)
-        #expect(configured.payload?.voiceCallPreferences?.enginePreference == .natural)
+        #expect(configured.payload?.voiceCallPreferences?.naturalModel == "boson/higgs-realtime")
+        #expect(configured.payload?.voiceCallPreferences?.higgsVoice == "chloe")
         #expect(ready.payload?.voiceCallPreferences == nil)
         #expect(configured.payload?.revision == 4)
-        #expect(configured.payload?.voicePreference?.voice == "voice-a")
 
         let failure = try decoder.decode(
             GatewayEnvelope<AssistantRecord>.self,
@@ -45,7 +43,7 @@ struct AssistantTests {
         #expect(failure.error?.message == "No compatible model")
     }
 
-    @Test func decodesVoiceCallPreferencesWithoutLegacyOpeningGreetingKey() throws {
+    @Test func decodesModernVoiceCallPreferencesAndEncodesStrictProfilePatch() throws {
         let decoder = JSONDecoder()
         func decodePayload(preferencesJSON: String) throws -> GatewayEnvelope<AssistantRecord> {
             let json = """
@@ -58,33 +56,104 @@ struct AssistantTests {
         let emptyPreferences = try decodePayload(preferencesJSON: "{}")
         #expect(emptyPreferences.isSuccessful)
         #expect(emptyPreferences.payload?.isReady == true)
-        #expect(emptyPreferences.payload?.voiceCallPreferences?.openingGreetingEnabled == true)
-        #expect(emptyPreferences.payload?.voiceCallPreferences?.enginePreference == nil)
+        #expect(emptyPreferences.payload?.voiceCallPreferences?.naturalModel == nil)
+        #expect(emptyPreferences.payload?.voiceCallPreferences?.higgsVoice == nil)
 
         let modernPreferences = try decodePayload(
-            preferencesJSON: #"{"naturalModel":"boson/higgs-realtime","higgsVoice":"chloe"}"#
+            preferencesJSON: #"{"naturalModel":"boson/higgs-realtime","higgsVoice":"oliver"}"#
         )
         #expect(modernPreferences.isSuccessful)
-        #expect(modernPreferences.payload?.voiceCallPreferences?.openingGreetingEnabled == true)
-        #expect(modernPreferences.payload?.voiceCallPreferences?.enginePreference == nil)
+        #expect(modernPreferences.payload?.voiceCallPreferences?.naturalModel == "boson/higgs-realtime")
+        #expect(modernPreferences.payload?.voiceCallPreferences?.higgsVoice == "oliver")
 
-        let explicitFalse = try decodePayload(
-            preferencesJSON: #"{"openingGreetingEnabled":false,"enginePreference":"unknown-future-mode"}"#
+        let setPatch = AssistantProfileUpdate(
+            revision: 5,
+            displayName: "Ada",
+            appearance: "loopi",
+            voiceCallPreferences: AssistantVoiceCallPatch(
+                naturalModel: .set("boson/higgs-realtime"),
+                higgsVoice: .set("chloe")
+            )
         )
-        #expect(explicitFalse.isSuccessful)
-        #expect(explicitFalse.payload?.voiceCallPreferences?.openingGreetingEnabled == false)
-        #expect(explicitFalse.payload?.voiceCallPreferences?.enginePreference == nil)
+        let setJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(setPatch)) as? [String: Any]
+        )
+        #expect(setJSON["voicePreference"] == nil)
+        let setPrefs = try #require(setJSON["voiceCallPreferences"] as? [String: Any])
+        #expect(setPrefs["naturalModel"] as? String == "boson/higgs-realtime")
+        #expect(setPrefs["higgsVoice"] as? String == "chloe")
+        #expect(setPrefs["openingGreetingEnabled"] == nil)
+        #expect(setPrefs["enginePreference"] == nil)
+
+        let clearPatch = AssistantProfileUpdate(
+            revision: 6,
+            displayName: "Ada",
+            appearance: "loopi",
+            voiceCallPreferences: AssistantVoiceCallPatch(naturalModel: .clear, higgsVoice: .clear)
+        )
+        let clearJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(clearPatch)) as? [String: Any]
+        )
+        let clearPrefs = try #require(clearJSON["voiceCallPreferences"] as? [String: Any])
+        #expect(clearPrefs["naturalModel"] is NSNull)
+        #expect(clearPrefs["higgsVoice"] is NSNull)
+
+        let unchangedPatch = AssistantProfileUpdate(
+            revision: 7,
+            displayName: "Ada",
+            appearance: "loopi",
+            voiceCallPreferences: AssistantVoiceCallPatch()
+        )
+        let unchangedJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(unchangedPatch)) as? [String: Any]
+        )
+        #expect(unchangedJSON["voiceCallPreferences"] == nil)
+        #expect(unchangedJSON["voicePreference"] == nil)
     }
 
-    @Test func decodesSelectableVoicesAndLocalizedNames() throws {
-        let options = try JSONDecoder().decode([AssistantVoiceOption].self, from: Data(#"""
-        [{"id":"default","name":"Default voice"},
-         {"id":"voice-warm","name":"Warm voice","displayNames":{"zh-CN":"温暖","en":"Warm voice"}}]
-        """#.utf8))
-        #expect(options.count == 2)
-        #expect(options[0].displayNames == nil)
-        #expect(options[1].displayNames?["zh-CN"] == "温暖")
-        #expect(options[1].id == "voice-warm")
+    @Test func decodesBosonVoiceSettingsPayload() throws {
+        let envelope = try JSONDecoder().decode(
+            GatewayEnvelope<BosonVoiceSettings>.self,
+            from: Data(#"""
+            {
+              "ok": true,
+              "payload": {
+                "credentialSource": "env",
+                "defaultForNatural": true,
+                "voice": "chloe",
+                "legacyModel": "openai/gpt-realtime",
+                "legacyModelLabel": "GPT Realtime",
+                "naturalModels": [
+                  { "id": "openai/gpt-realtime", "name": "GPT Realtime", "tools": true },
+                  { "id": "qwen/qwen-omni", "name": "Qwen Omni", "tools": false }
+                ]
+              }
+            }
+            """#.utf8)
+        )
+        let settings = try #require(envelope.payload)
+        #expect(settings.credentialSource == "env")
+        #expect(settings.defaultForNatural == true)
+        #expect(settings.voice == "chloe")
+        #expect(settings.defaultModelID == AssistantVoiceCallPreferences.higgsRealtimeRef)
+        #expect(settings.resolvedNaturalModels.count == 2)
+        #expect(settings.resolvedNaturalModels[1].tools == false)
+
+        let legacyFallback = try JSONDecoder().decode(
+            BosonVoiceSettings.self,
+            from: Data(#"""
+            {
+              "credentialSource": null,
+              "defaultForNatural": false,
+              "voice": "default",
+              "legacyModel": "alibaba/qwen-omni",
+              "legacyModelLabel": "Qwen Omni"
+            }
+            """#.utf8)
+        )
+        #expect(legacyFallback.defaultModelID == "alibaba/qwen-omni")
+        #expect(legacyFallback.resolvedNaturalModels.map(\.id) == ["alibaba/qwen-omni"])
+        #expect(legacyFallback.resolvedNaturalModels.first?.name == "Qwen Omni")
     }
 
     @Test func proactiveSettingsRetainVersionAndDailyLimitsWhenEditingQuietHours() throws {
@@ -365,6 +434,113 @@ extension AssistantTests {
         #expect(collapsed.height < 64)
         #expect(expanded.height > collapsed.height + 32)
         #expect(expanded.height < 120)
+    }
+}
+
+extension AssistantTests {
+    private struct ProfileSaveAttempt {
+        let revision: Int?
+        let draft: AssistantProfileDraft
+        let patch: AssistantVoiceCallPatch?
+    }
+
+    private static func makeProfileRecord(
+        displayName: String = "Ada",
+        appearance: String = "loopi",
+        revision: Int,
+        preferences: AssistantVoiceCallPreferences? = nil
+    ) -> AssistantRecord {
+        AssistantRecord(
+            agentId: "assistant-1", conversationId: "conv-1", state: "ready",
+            displayName: displayName, appearance: appearance, revision: revision,
+            userCallName: nil, voiceCallPreferences: preferences, errorMessage: nil
+        )
+    }
+
+    @Test func pickerNaturalModelsDeduplicatesHiggsRealtime() {
+        let higgs = AssistantVoiceCallPreferences.higgsRealtimeRef
+        let gpt = BosonNaturalModelOption(id: "openai/gpt-realtime", name: "GPT Realtime", tools: true)
+        let withHiggs = BosonVoiceSettings(
+            credentialSource: "env", defaultForNatural: true, voice: "chloe",
+            legacyModel: gpt.id, legacyModelLabel: gpt.name,
+            naturalModels: [gpt, BosonNaturalModelOption(id: higgs, name: "Higgs Realtime", tools: true)]
+        )
+        let deduped = withHiggs.pickerNaturalModels(selectedModelID: higgs)
+        #expect(deduped.map(\.id) == [gpt.id, higgs])
+        #expect(deduped.last?.tools == true)
+
+        let withoutHiggs = BosonVoiceSettings(
+            credentialSource: "env", defaultForNatural: true, voice: "default",
+            legacyModel: gpt.id, legacyModelLabel: gpt.name, naturalModels: [gpt]
+        )
+        #expect(withoutHiggs.pickerNaturalModels(selectedModelID: nil).map(\.id) == [gpt.id, higgs])
+
+        let noCreds = BosonVoiceSettings(
+            credentialSource: nil, defaultForNatural: false, voice: "default",
+            legacyModel: gpt.id, legacyModelLabel: gpt.name, naturalModels: [gpt]
+        )
+        #expect(noCreds.pickerNaturalModels(selectedModelID: nil).map(\.id) == [gpt.id])
+        #expect(noCreds.pickerNaturalModels(selectedModelID: higgs).map(\.id) == [gpt.id, higgs])
+    }
+
+    @Test func assistantProfileSaverRecoversFrom409ByReloadingAndRebasing() async throws {
+        let base = Self.makeProfileRecord(revision: 1, preferences: AssistantVoiceCallPreferences())
+        let latest = Self.makeProfileRecord(
+            displayName: "Ada Pro", appearance: "custom", revision: 2,
+            preferences: AssistantVoiceCallPreferences(naturalModel: "openai/gpt-realtime")
+        )
+        let saved = Self.makeProfileRecord(
+            displayName: "Ada Pro", appearance: "custom", revision: 3,
+            preferences: AssistantVoiceCallPreferences(naturalModel: "openai/gpt-realtime", higgsVoice: "chloe")
+        )
+        let localDraft = AssistantProfileDraft(displayName: "Ada", appearance: "loopi", naturalModel: nil, higgsVoice: "chloe")
+        var attempts: [ProfileSaveAttempt] = []
+        var rebasedRevisions: [Int?] = []
+
+        let result = try await AssistantProfileSaver.save(
+            base: base, draft: localDraft, fetchLatest: { latest },
+            onRebased: { record, _ in rebasedRevisions.append(record.revision) },
+            update: { target, draft, patch in
+                attempts.append(ProfileSaveAttempt(revision: target.revision, draft: draft, patch: patch))
+                if attempts.count == 1 {
+                    throw GatewayClientError.http(statusCode: 409, message: "Revision conflict")
+                }
+                return saved
+            }
+        )
+
+        #expect(attempts.map(\.revision) == [1, 2])
+        #expect(attempts[1].draft == AssistantProfileDraft(
+            displayName: "Ada Pro", appearance: "custom", naturalModel: "openai/gpt-realtime", higgsVoice: "chloe"
+        ))
+        #expect(attempts[1].patch == AssistantVoiceCallPatch(naturalModel: nil, higgsVoice: .set("chloe")))
+        #expect(rebasedRevisions == [2])
+        #expect(result.record == saved)
+    }
+
+    @Test func assistantProfileSaverUpdatesRebasedRecordEvenWhenRetryFails() async {
+        let base = Self.makeProfileRecord(revision: 1)
+        let latest = Self.makeProfileRecord(appearance: "custom", revision: 4)
+        let localDraft = AssistantProfileDraft(displayName: "Ada Local", appearance: "loopi", naturalModel: nil, higgsVoice: nil)
+        var rebasedRecord: AssistantRecord?
+        var rebasedDraft: AssistantProfileDraft?
+        var attemptCount = 0
+
+        await #expect(throws: GatewayClientError.transport) {
+            _ = try await AssistantProfileSaver.save(
+                base: base, draft: localDraft, fetchLatest: { latest },
+                onRebased: { record, draft in rebasedRecord = record; rebasedDraft = draft },
+                update: { _, _, _ in
+                    attemptCount += 1
+                    throw attemptCount == 1
+                        ? GatewayClientError.http(statusCode: 409, message: "conflict")
+                        : GatewayClientError.transport
+                }
+            )
+        }
+        #expect(rebasedRecord?.revision == 4)
+        #expect(rebasedDraft?.displayName == "Ada Local")
+        #expect(rebasedDraft?.appearance == "custom")
     }
 }
 

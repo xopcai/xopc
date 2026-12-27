@@ -94,6 +94,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # CallKit linkage is weak by default and isolated behind XOPC_CALLKIT_LDFLAGS.
+        # For China App Store builds, pass `XOPC_CALLKIT_LDFLAGS=""` alongside
+        # `SWIFT_ACTIVE_COMPILATION_CONDITIONS="$(inherited) XOPC_DISABLE_CALLKIT"`
+        # so CallKit.framework is neither imported nor linked into the binary.
+        XOPC_CALLKIT_LDFLAGS: "-weak_framework CallKit"
+        OTHER_LDFLAGS: "$(inherited) $(XOPC_CALLKIT_LDFLAGS)"
       configs:
         Debug:
           XOPC_APNS_ENTITLEMENT: development

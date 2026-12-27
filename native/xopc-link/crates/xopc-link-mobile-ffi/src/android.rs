@@ -7,12 +7,18 @@ use std::{
 
 use jni::{
     Env, EnvUnowned, Outcome,
-    objects::{JObject, JObjectArray, JString},
-    sys::{jlong, jstring},
+    objects::{JObject, JObjectArray, JShortArray, JString},
+    sys::{jint, jlong, jstring},
 };
 
 use super::{
-    XopcLinkHandle, json_err_string, xopc_link_client_close, xopc_link_client_ensure_peer_proxy,
+    XopcLinkHandle, json_err_string,
+    voice::{
+        XopcVoiceHandle, xopc_voice_barge_in_fade, xopc_voice_close, xopc_voice_get_stats_json,
+        xopc_voice_open, xopc_voice_poll_playback_pcm, xopc_voice_push_capture_pcm,
+        xopc_voice_update_epoch,
+    },
+    xopc_link_client_close, xopc_link_client_ensure_peer_proxy,
     xopc_link_client_network_changed, xopc_link_client_peer_path, xopc_link_client_start,
     xopc_link_generate_secret_key_hex, xopc_link_string_free,
 };
@@ -216,5 +222,195 @@ extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeClose
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         unsafe { xopc_link_client_close(jlong_to_handle(handle)) };
+    }));
+}
+
+fn jlong_to_voice_handle(handle: jlong) -> *mut XopcVoiceHandle {
+    if handle <= 0 {
+        return ptr::null_mut();
+    }
+    ptr::without_provenance_mut(handle as usize)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoiceOpen<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    link_handle: jlong,
+    config: JString<'local>,
+    output: JObjectArray<'local, JString<'local>>,
+) -> jlong {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let env_outcome = unowned_env
+            .with_env(|env| -> jni::errors::Result<jlong> {
+                let Some(cfg_cstr) = jstring_to_c_string(env, &config) else {
+                    write_output_error(env, &output, "invalid or null voice config JSON");
+                    return Ok(0);
+                };
+                let mut result = ptr::null_mut();
+                let handle = unsafe {
+                    xopc_voice_open(jlong_to_handle(link_handle), cfg_cstr.as_ptr(), &mut result)
+                };
+                if let Some(val) = c_string_to_jstring(env, result) {
+                    let _ = output.set_element(env, 0, val);
+                }
+                Ok(handle.addr() as jlong)
+            })
+            .into_outcome();
+        match env_outcome {
+            Outcome::Ok(id) => id,
+            Outcome::Err(_) | Outcome::Panic(_) => 0,
+        }
+    }));
+    outcome.unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoicePushCapture<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+    stream_id: jint,
+    pcm: JShortArray<'local>,
+    flags: jint,
+    timestamp_ms: jint,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let env_outcome = unowned_env
+            .with_env(|env| -> jni::errors::Result<jint> {
+                let len = pcm.len(env)?;
+                let mut buf = vec![0i16; len];
+                pcm.get_region(env, 0, &mut buf)?;
+                Ok(unsafe {
+                    xopc_voice_push_capture_pcm(
+                        jlong_to_voice_handle(voice_handle),
+                        stream_id.max(1) as u32,
+                        buf.as_ptr(),
+                        buf.len(),
+                        flags as u8,
+                        timestamp_ms as u32,
+                    )
+                })
+            })
+            .into_outcome();
+        match env_outcome {
+            Outcome::Ok(rc) => rc,
+            Outcome::Err(_) | Outcome::Panic(_) => -1,
+        }
+    }));
+    outcome.unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoicePollPlayback<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+    out_pcm: JShortArray<'local>,
+    out_meta: JObjectArray<'local, JString<'local>>,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let env_outcome = unowned_env
+            .with_env(|env| -> jni::errors::Result<jint> {
+                let len = out_pcm.len(env)?;
+                let mut buf = vec![0i16; len];
+                let mut stream_id = 0u32;
+                let mut played_ms = 0u32;
+                let mut state = 0u8;
+                let written = unsafe {
+                    xopc_voice_poll_playback_pcm(
+                        jlong_to_voice_handle(voice_handle),
+                        buf.as_mut_ptr(),
+                        buf.len(),
+                        &mut stream_id,
+                        &mut played_ms,
+                        &mut state,
+                    )
+                };
+                if written > 0 {
+                    out_pcm.set_region(env, 0, &buf[..written as usize])?;
+                }
+                if !out_meta.is_null() {
+                    let meta = serde_json::json!({
+                        "streamId": stream_id,
+                        "playedMs": played_ms,
+                        "state": state,
+                    })
+                    .to_string();
+                    if let Ok(jmeta) = JString::from_str(env, &meta) {
+                        let _ = out_meta.set_element(env, 0, jmeta);
+                    }
+                }
+                Ok(written)
+            })
+            .into_outcome();
+        match env_outcome {
+            Outcome::Ok(rc) => rc,
+            Outcome::Err(_) | Outcome::Panic(_) => -1,
+        }
+    }));
+    outcome.unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoiceBargeInFade<'local>(
+    _: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+    stream_id: jint,
+    fade_ms: jint,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+        xopc_voice_barge_in_fade(
+            jlong_to_voice_handle(voice_handle),
+            stream_id.max(0) as u32,
+            fade_ms.clamp(0, 100) as u16,
+        ) as jint
+    }));
+    outcome.unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoiceUpdateEpoch<'local>(
+    _: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+    epoch: jint,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+        xopc_voice_update_epoch(jlong_to_voice_handle(voice_handle), epoch.clamp(1, 0xffff) as u16)
+    }));
+    outcome.unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoiceGetStats<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let env_outcome = unowned_env
+            .with_env(|env| -> jni::errors::Result<jstring> {
+                let raw = unsafe { xopc_voice_get_stats_json(jlong_to_voice_handle(voice_handle)) };
+                Ok(c_string_to_jstring(env, raw).map_or(ptr::null_mut(), JString::into_raw))
+            })
+            .into_outcome();
+        match env_outcome {
+            Outcome::Ok(ptr) => ptr,
+            Outcome::Err(_) | Outcome::Panic(_) => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_xopc_mobile_gateway_AndroidXopcLinkNative_nativeVoiceClose<'local>(
+    _: EnvUnowned<'local>,
+    _: JObject<'local>,
+    voice_handle: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        unsafe { xopc_voice_close(jlong_to_voice_handle(voice_handle)) };
     }));
 }

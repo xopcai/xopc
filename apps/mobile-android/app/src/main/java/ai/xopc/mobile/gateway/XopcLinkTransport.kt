@@ -226,12 +226,59 @@ internal object AndroidXopcLinkNative {
     invokeNative { nativeClose(handle) }
   }
 
+  fun voiceOpen(linkHandle: Long, config: String, output: Array<String?>): Long =
+    invokeNative { nativeVoiceOpen(linkHandle, config, output) }
+
+  fun voicePushCapture(
+    voiceHandle: Long,
+    streamId: Int,
+    pcm: ShortArray,
+    flags: Int,
+    timestampMs: Int,
+  ): Int = invokeNative { nativeVoicePushCapture(voiceHandle, streamId, pcm, flags, timestampMs) }
+
+  fun voicePollPlayback(
+    voiceHandle: Long,
+    outPcm: ShortArray,
+    outMeta: Array<String?>,
+  ): Int = invokeNative { nativeVoicePollPlayback(voiceHandle, outPcm, outMeta) }
+
+  fun voiceBargeInFade(voiceHandle: Long, streamId: Int, fadeMs: Int): Int =
+    invokeNative { nativeVoiceBargeInFade(voiceHandle, streamId, fadeMs) }
+
+  fun voiceUpdateEpoch(voiceHandle: Long, epoch: Int): Int =
+    invokeNative { nativeVoiceUpdateEpoch(voiceHandle, epoch) }
+
+  fun voiceGetStats(voiceHandle: Long): String? =
+    invokeNative { nativeVoiceGetStats(voiceHandle) }
+
+  fun voiceClose(voiceHandle: Long) {
+    invokeNative { nativeVoiceClose(voiceHandle) }
+  }
+
   external fun nativeStart(context: Context, config: String, output: Array<String?>): Long
   external fun nativeEnsurePeerProxy(handle: Long, request: String): String?
-  external fun nativePeerPath(handle: Long, endpointId: String): String
+  external fun nativePeerPath(handle: Long, endpointId: String): String?
   external fun nativeNetworkChanged(handle: Long)
   external fun nativeGenerateSecret(): String?
   external fun nativeClose(handle: Long)
+  external fun nativeVoiceOpen(linkHandle: Long, config: String, output: Array<String?>): Long
+  external fun nativeVoicePushCapture(
+    voiceHandle: Long,
+    streamId: Int,
+    pcm: ShortArray,
+    flags: Int,
+    timestampMs: Int,
+  ): Int
+  external fun nativeVoicePollPlayback(
+    voiceHandle: Long,
+    outPcm: ShortArray,
+    outMeta: Array<String?>,
+  ): Int
+  external fun nativeVoiceBargeInFade(voiceHandle: Long, streamId: Int, fadeMs: Int): Int
+  external fun nativeVoiceUpdateEpoch(voiceHandle: Long, epoch: Int): Int
+  external fun nativeVoiceGetStats(voiceHandle: Long): String?
+  external fun nativeVoiceClose(voiceHandle: Long)
 }
 
 private object AndroidXopcLinkNativeBridge : XopcLinkNativeBridge {
@@ -426,6 +473,25 @@ internal class XopcLinkTransport internal constructor(
       runtime.withHandle { handle -> nativeBridge.peerPath(handle, peer.endpointId) }
     }.getOrNull() ?: return null
     return XopcLinkPathSnapshot.parse(raw)
+  }
+
+  /**
+   * Opens a Voice Protocol v4 QUIC-Opus media bridge bound to the active XOPC Link runtime handle
+   * for [peer]. Throws [IllegalStateException] when the native runtime is unavailable or open fails.
+   */
+  fun openVoiceMediaBridge(
+    peer: P2pLinkInvitation,
+    config: XopcVoiceOpenConfig,
+    voiceNativeBridge: XopcVoiceNativeBridge = AndroidXopcVoiceNativeBridge,
+  ): XopcVoiceMediaBridge {
+    val (_, runtime) = ensureRuntime(peer)
+    return runtime.withHandle { handle ->
+      XopcVoiceMediaBridge.open(
+        linkHandle = handle,
+        config = config,
+        nativeBridge = voiceNativeBridge,
+      )
+    }
   }
 
   /** Triggers an immediate network re-probe followed by a 1.5s stabilization follow-up probe. */

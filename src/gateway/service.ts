@@ -315,6 +315,7 @@ export class GatewayService {
     getSessionIndex: () => this.sessionIndex,
     getConfig: () => this.config,
     getAgentRunner: () => this.agentRunner,
+    getConnectionRecovery: () => this.connectionRecovery,
     realtime: this.realtime,
     isPrincipalActive: this.isRealtimePrincipalActive,
     emit: (type, payload) => this.emit(type, payload),

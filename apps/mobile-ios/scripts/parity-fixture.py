@@ -94,7 +94,7 @@ def sidebar_action_rows():
  }
 sidebar_actions = sidebar_action_rows()
 sidebar_unread_count = 0
-record={'agentId':'assistant','conversationId':assistant,'state':'ready','displayName':'Ada','appearance':'loopi','revision':1,'preferences':{},'voiceCallPreferences':{'openingGreetingEnabled':True}}
+record={'agentId':'assistant','conversationId':assistant,'state':'ready','displayName':'Ada','appearance':'loopi','revision':1,'preferences':{},'voiceCallPreferences':{}}
 assistant_unread_count = 0
 model={'id':'test/model','name':'Fixture Model','provider':'test','reasoning':True,'vision':False,'thinking':{'mode':'levels','options':['off','low','medium','high'],'initialValue':'medium'}}
 outreach={'revision':1,'mode':'balanced','timezone':'Asia/Shanghai','quietStart':22,'quietEnd':8,'dailyMessages':2,'dailyModelCalls':12}
@@ -512,7 +512,9 @@ class Handler(BaseHTTPRequestHandler):
    if patch['revision']!=record['revision']: status=409;data={'ok':False,'error':'Settings changed'}
    else:
     if 'voiceCallPreferences' in patch:
-     record['voiceCallPreferences'].update(patch.pop('voiceCallPreferences'))
+     for k,v in patch.pop('voiceCallPreferences').items():
+      if v is None: record['voiceCallPreferences'].pop(k, None)
+      else: record['voiceCallPreferences'][k]=v
     record.update(patch);record['revision']+=1;data=envelope(record)
   elif path=='/api/proactivity/settings':
    if body:
@@ -521,8 +523,7 @@ class Handler(BaseHTTPRequestHandler):
     else: outreach.update(patch);outreach['revision']+=1
    if data is None: data=envelope(outreach)
   elif path=='/api/assistant/avatar': data=envelope({'agentId':record['agentId']})
-  elif path=='/api/voice/realtime/status': data=envelope({'tts':{'provider':'fixture','model':'tts'}})
-  elif path=='/api/voice/tts-voices': data=envelope({'voices':[{'id':'fixture-voice','name':'Fixture voice'}]})
+  elif path=='/api/voice/boson': data=envelope({'credentialSource':'env','defaultForNatural':False,'voice':'default','legacyModel':'fixture/omni','legacyModelLabel':'Fixture Omni','naturalModels':[{'id':'fixture/omni','name':'Fixture Omni','tools':True}]})
   elif path=='/api/models': data=envelope({'defaultId':'test/model','models':[model,second_model]})
   elif path=='/api/mobile/model-settings':
    if self.command == 'PATCH':

@@ -6,10 +6,10 @@ import { voiceSupportsMode } from '@xopcai/realtime-protocol/voice';
 import { compareCatalogModels } from '../../../providers/model-catalog-ranking.js';
 import { getProviderAuthService } from '../../../providers/provider-auth-service.js';
 import { resolveXopcModelRouterUrl } from '../../../providers/xopc-cloud-config.js';
-import { openPlatformTts, openPlatformTtsSession } from '../../platform-streams.js';
+import { openPlatformTts } from '../../platform-streams.js';
 import { requirePlatformVoiceModel } from '../../platform-catalog.js';
 import { registerSpeechProvider } from '../speech-registry.js';
-import type { SpeechProviderConfig, SpeechProviderPlugin, SpeechStreamSessionRequest, SpeechSynthesisResult } from '../speech-provider-types.js';
+import type { SpeechProviderConfig, SpeechProviderPlugin, SpeechSynthesisResult, SpeechSynthesisStreamRequest } from '../speech-provider-types.js';
 
 interface XopcCloudSpeechConfig extends Record<string, unknown> {
   model?: string;
@@ -43,7 +43,7 @@ function extension(contentType: string | null, fallback: string): string {
   return ({ 'audio/mpeg': 'mp3', 'audio/opus': 'opus', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/flac': 'flac', 'audio/aac': 'aac', 'audio/pcm': 'pcm' } as Record<string, string>)[mime ?? ''] ?? fallback;
 }
 
-async function streamRequest(request: SpeechStreamSessionRequest) {
+async function streamRequest(request: SpeechSynthesisStreamRequest) {
   rejectUnbudgetedCloudTransport();
   const config = readConfig(request.providerConfig);
   const model = typeof request.providerOverrides?.model === 'string' ? request.providerOverrides.model : config.model;
@@ -137,7 +137,6 @@ export const xopcCloudSpeechProvider: SpeechProviderPlugin = {
   synthesizeStream: async (request) => {
     return openPlatformTts({ ...await streamRequest(request), text: request.text });
   },
-  openStreamSession: async request => openPlatformTtsSession(await streamRequest(request)),
 };
 
 registerSpeechProvider(xopcCloudSpeechProvider);

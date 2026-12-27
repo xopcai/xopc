@@ -8,7 +8,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./voice": "./src/voice.ts"
+    "./voice": "./src/voice.ts",
+    "./voice-v4": "./src/voice-v4.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

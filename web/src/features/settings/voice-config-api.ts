@@ -33,7 +33,8 @@ export interface RealtimeVoiceStatus {
     natural: { available: boolean; reasonCode?: 'VOICE_DISABLED' | 'PROVIDER_UNAVAILABLE' };
     languages: Array<'zh' | 'en'>;
     bargeIn: boolean;
-    mediaTransports: ['websocket-pcm'];
+    mediaTransports: Array<'quic-opus' | 'webrtc-opus' | 'websocket-opus' | 'websocket-pcm'>;
+    protocolVersions?: number[];
   };
 }
 
@@ -62,8 +63,9 @@ export async function saveBosonVoiceSettings(change: { apiKey: string | null } |
   })).payload;
 }
 
-export async function fetchRealtimeVoiceStatus(): Promise<RealtimeVoiceStatus> {
-  const result = await fetchJson<{ payload: RealtimeVoiceStatus }>(apiUrl('/api/voice/realtime/status'));
+export async function fetchRealtimeVoiceStatus(signal?: AbortSignal | unknown): Promise<RealtimeVoiceStatus> {
+  const init = signal instanceof AbortSignal ? { signal } : undefined;
+  const result = await fetchJson<{ payload: RealtimeVoiceStatus }>(apiUrl('/api/voice/realtime/status'), init);
   return result.payload;
 }
 
@@ -239,7 +241,16 @@ export function normalizeVoiceSettings(config: unknown): VoiceSettingsState {
           boson: { defaultForNatural: realtime.boson.defaultForNatural === true, voice: boson.data },
         } : {}),
         ...(isRecord(realtime.stt) && (realtime.stt.provider === 'xopc-cloud' || realtime.stt.provider === 'alibaba') && typeof realtime.stt.model === 'string'
-          ? { stt: { provider: realtime.stt.provider, model: realtime.stt.model } } : {}),
+          ? {
+              stt: {
+                provider: realtime.stt.provider,
+                model: realtime.stt.model,
+                ...(typeof realtime.stt.speechNoiseThreshold === 'number' && Number.isFinite(realtime.stt.speechNoiseThreshold)
+                  ? { speechNoiseThreshold: realtime.stt.speechNoiseThreshold }
+                  : {}),
+              },
+            }
+          : {}),
         ...(isRecord(realtime.omni) ? { omni: { ...realtime.omni } as NonNullable<VoiceSettingsState['voice']['realtime']['omni']> } : {}),
       },
     },

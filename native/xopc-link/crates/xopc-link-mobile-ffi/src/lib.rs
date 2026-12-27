@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{CStr, CString},
     net::SocketAddr,
     os::raw::c_char,
@@ -21,6 +21,7 @@ use xopc_link_core::{LinkEndpointConfig, XopcLinkClient, generate_secret_key};
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod voice;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const ENSURE_PEER_PROXY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,14 +35,50 @@ pub struct XopcLinkHandle {
     _private: [u8; 0],
 }
 
-struct ClientRuntime {
+#[derive(Default)]
+struct ChildVoiceHandles {
+    closed: bool,
+    ids: HashSet<usize>,
+}
+
+pub(crate) struct ClientRuntime {
     rt: Option<Runtime>,
-    client: XopcLinkClient,
+    pub(crate) client: XopcLinkClient,
+    child_voice_handles: Mutex<ChildVoiceHandles>,
 }
 
 impl ClientRuntime {
-    fn rt(&self) -> &Runtime {
+    pub(crate) fn rt(&self) -> &Runtime {
         self.rt.as_ref().expect("Tokio runtime alive until Drop")
+    }
+
+    pub(crate) fn register_voice_handle(&self, voice_id: usize) -> bool {
+        let mut guard = self
+            .child_voice_handles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.closed {
+            return false;
+        }
+        guard.ids.insert(voice_id);
+        true
+    }
+
+    pub(crate) fn unregister_voice_handle(&self, voice_id: usize) {
+        let mut guard = self
+            .child_voice_handles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.ids.remove(&voice_id);
+    }
+
+    pub(crate) fn take_voice_handles_and_mark_closed(&self) -> Vec<usize> {
+        let mut guard = self
+            .child_voice_handles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.closed = true;
+        guard.ids.drain().collect()
     }
 }
 
@@ -72,7 +109,7 @@ fn insert_handle(runtime: ClientRuntime) -> *mut XopcLinkHandle {
     }
 }
 
-fn lookup_handle(handle: *mut XopcLinkHandle) -> Result<Arc<ClientRuntime>> {
+pub(crate) fn lookup_handle(handle: *mut XopcLinkHandle) -> Result<Arc<ClientRuntime>> {
     if handle.is_null() {
         anyhow::bail!("null XopcLinkHandle");
     }
@@ -305,6 +342,7 @@ pub unsafe extern "C" fn xopc_link_client_start(
                 ClientRuntime {
                     rt: Some(rt),
                     client,
+                    child_voice_handles: Mutex::new(ChildVoiceHandles::default()),
                 },
                 resp,
             ))
@@ -460,6 +498,10 @@ pub unsafe extern "C" fn xopc_link_client_close(handle: *mut XopcLinkHandle) {
         let Some(entry) = remove_handle(handle) else {
             return;
         };
+        // Close all child voice handles first so their background QUIC tasks terminate
+        // immediately rather than stalling runtime shutdown or leaking VOICE_HANDLES entries.
+        let child_voice_ids = entry.take_voice_handles_and_mark_closed();
+        voice::close_voice_handles_by_id(&child_voice_ids);
         entry.rt().block_on(async {
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, entry.client.shutdown()).await;
         });

@@ -18,9 +18,16 @@ export function classifyUserError(raw: string, context: XopcUserErrorContext = '
     return context === 'collection' ? 'unavailable' : 'missing';
   }
   if (value.includes('HTTP_5') || value.includes('SERVICE_UNAVAILABLE') || value.includes('INTERNAL_SERVER') ||
-    value.includes('PROVIDER_ERROR') || value.includes('OMNI_')) return 'unavailable';
+    value.includes('PROVIDER_ERROR') || value.includes('OMNI_') ||
+    value.includes('VOICE_DISABLED') || value.includes('PROVIDER_UNAVAILABLE') ||
+    value.includes('SESSION_PREPARING') || value.includes('AUDIO_UNAVAILABLE') ||
+    value.includes('AUDIO_INTERRUPTED') || value.includes('CAPTURE_INTERRUPTED') ||
+    value.includes('CAPTURE_FAILED') || value.includes('PLAYBACK_FAILED') ||
+    value.includes('TIME_LIMIT')) return 'unavailable';
   if (value.includes('OFFLINE') || value.includes('NETWORK') || value.includes('TIMEOUT') ||
-    value.includes('NO_VERIFIED_ROUTE') || value.includes('CONNECTION') || value.includes('SOCKET')) return 'offline';
+    value.includes('NO_VERIFIED_ROUTE') || value.includes('ROUTE_LOST') ||
+    value.includes('INPUT_DROPPED') || value.includes('INPUT_BACKPRESSURE') ||
+    value.includes('CONNECTION') || value.includes('SOCKET')) return 'offline';
   if (value.includes('INVALID') || value.includes('HTTP_400') || value.includes('VALIDATION')) return 'invalid';
   return 'unknown';
 }

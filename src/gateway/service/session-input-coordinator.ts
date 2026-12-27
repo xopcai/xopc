@@ -425,9 +425,28 @@ export class SessionInputCoordinator {
     return this.publish(conversationId);
   }
 
+  private readonly stateListeners = new Map<string, Set<() => void>>();
+
+  subscribeState(conversationId: string, listener: () => void): () => void {
+    let listeners = this.stateListeners.get(conversationId);
+    if (!listeners) {
+      listeners = new Set();
+      this.stateListeners.set(conversationId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.stateListeners.get(conversationId);
+      current?.delete(listener);
+      if (current?.size === 0) this.stateListeners.delete(conversationId);
+    };
+  }
+
   private publish(conversationId: string): SessionInputState {
     const state = this.snapshot(conversationId);
     this.deps.emit('session.input-state', state);
+    for (const listener of this.stateListeners.get(conversationId) ?? []) {
+      try { listener(); } catch { /* listener error isolated */ }
+    }
     return state;
   }
 
