@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   Check,
   Copy,
   Download,
@@ -24,6 +25,7 @@ import {
   getSpaceShareStatus,
   inviteSpaceShareCollaborator,
   publishSpaceShare,
+  renewSpaceShare,
   revokeSpaceShare,
   revokeSpaceShareCollaborator,
   syncSpaceShareCollabRecords,
@@ -33,12 +35,28 @@ import {
   type SpaceShareStatus,
 } from './api';
 
+function formatExpiryDate(iso: string, zh: boolean): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  try {
+    return new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(ts));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
 export function SpaceShareRemixPanel({
   appId,
   zh,
+  bare = false,
 }: {
   appId: string;
   zh: boolean;
+  bare?: boolean;
 }) {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<SpaceShareStatus | null>(null);
@@ -165,6 +183,24 @@ export function SpaceShareRemixPanel({
     }
   }
 
+  async function handleRenew() {
+    setBusyAction('renew');
+    setFeedback(null);
+    try {
+      const updated = await renewSpaceShare(appId, 90 * 86_400_000);
+      await loadStatus();
+      setFeedback(
+        zh
+          ? `链接有效期已续期至 ${formatExpiryDate(updated.expiresAt, true)}`
+          : `Link renewed through ${formatExpiryDate(updated.expiresAt, false)}`,
+      );
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleInviteCollaborator() {
     const email = inviteEmail.trim().toLowerCase();
     if (!email) return;
@@ -250,7 +286,7 @@ export function SpaceShareRemixPanel({
   const collaborators = status?.collaborators ?? [];
 
   return (
-    <section className="space-y-4 border-t border-edge-subtle pt-4 text-xs">
+    <section className={bare ? 'space-y-4 text-xs' : 'space-y-4 border-t border-edge-subtle pt-4 text-xs'}>
       <div className="space-y-1">
         <div className="flex items-center gap-1.5 font-semibold text-fg">
           <Globe className="size-3.5 text-accent-fg" aria-hidden />
@@ -309,6 +345,11 @@ export function SpaceShareRemixPanel({
                     : (zh ? '模式：只读快照' : 'Mode: Read-Only Snapshot')}
                 </span>
                 <span>{zh ? `访问：${binding.viewCount}` : `Views: ${binding.viewCount}`}</span>
+                <span>
+                  {zh
+                    ? `有效期至：${formatExpiryDate(binding.expiresAt, true)}`
+                    : `Expires: ${formatExpiryDate(binding.expiresAt, false)}`}
+                </span>
               </div>
             </div>
           ) : null}
@@ -447,7 +488,7 @@ export function SpaceShareRemixPanel({
               <Button
                 variant="secondary"
                 className="h-7 px-2.5 text-xs"
-                disabled={busyAction !== null}
+                disabled={busyAction !== null || hostedConnected === false}
                 onClick={() => void handleSavePolicy()}
               >
                 {busyAction === 'policy' ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
@@ -455,32 +496,24 @@ export function SpaceShareRemixPanel({
               </Button>
             ) : null}
 
-            {hostedConnected === false ? (
-            <div className="space-y-2 rounded-lg border border-edge bg-surface-inset p-3">
-              <p className="text-[11px] text-fg-muted">
-                {zh
-                  ? '当前为本地离线模式，未连接 XOPC 账号。你可以直接在下方一键连接以发布到 *.xopc.space，或继续使用底部免费的离线 .xopc-space.json 蓝图导出。'
-                  : 'Local mode is not connected to an XOPC account yet. Connect below to publish to *.xopc.space, or use offline .xopc-space.json blueprint export below.'}
-              </p>
-              <OAuthProviderConnect
-                providerId="xopc-share"
-                displayName={zh ? 'XOPC 公网分享账号' : 'XOPC Hosted Share'}
-                connected={false}
-                onConnected={() => {
-                  setHostedConnected(true);
-                  setFeedback(zh ? '已连接 XOPC 账号，现在可以发布到 *.xopc.space 了' : 'Connected XOPC account — ready to publish to *.xopc.space');
-                  void loadStatus();
-                }}
-              />
-            </div>
-          ) : null}
+            {binding ? (
+              <Button
+                variant="secondary"
+                className="h-7 px-2.5 text-xs"
+                disabled={busyAction !== null || hostedConnected === false}
+                onClick={() => void handleRenew()}
+              >
+                {busyAction === 'renew' ? <Loader2 className="size-3 animate-spin" /> : <CalendarClock className="size-3" />}
+                <span>{zh ? '续期 +90 天' : 'Renew +90d'}</span>
+              </Button>
+            ) : null}
 
-          {binding?.spaceMeta?.spaceMode === 'collaborative' ? (
+            {binding?.spaceMeta?.spaceMode === 'collaborative' ? (
               <>
                 <Button
                   variant="secondary"
                   className="h-7 px-2.5 text-xs"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || hostedConnected === false}
                   onClick={() => void handleSyncCollab(false)}
                 >
                   {busyAction === 'sync' ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
@@ -489,7 +522,7 @@ export function SpaceShareRemixPanel({
                 <Button
                   variant="secondary"
                   className="h-7 px-2.5 text-xs"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || hostedConnected === false}
                   onClick={() => void handleSyncCollab(true)}
                 >
                   {busyAction === 'push' ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
@@ -502,7 +535,7 @@ export function SpaceShareRemixPanel({
               <Button
                 variant="secondary"
                 className="h-7 px-2.5 text-xs text-danger hover:text-danger"
-                disabled={busyAction !== null}
+                disabled={busyAction !== null || hostedConnected === false}
                 onClick={() => void handleRevoke()}
               >
                 {busyAction === 'revoke' ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />}

@@ -302,6 +302,13 @@ export async function revokeSpaceShare(appId: string): Promise<{ revoked: boolea
   );
 }
 
+export async function renewSpaceShare(appId: string, ttlMs?: number): Promise<SpaceShareBinding> {
+  return (await fetchJson<{ binding: SpaceShareBinding }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/share/renew`),
+    { method: 'POST', body: JSON.stringify(ttlMs !== undefined ? { ttlMs } : {}) },
+  )).binding;
+}
+
 export async function inviteSpaceShareCollaborator(
   appId: string,
   input: { email: string; role: 'viewer' | 'editor' },

@@ -297,6 +297,13 @@ export class HostedPublicationPublisher {
     await this.request(`/api/v1/publications/${encodeURIComponent(shareId)}`, { method: 'DELETE' });
   }
 
+  async renewPublication(shareId: string, ttlMs?: number): Promise<HostedPublicationSummary> {
+    return (await this.request<{ item: HostedPublicationSummary }>(
+      `/api/v1/publications/${encodeURIComponent(shareId)}/renew`,
+      { method: 'POST', body: JSON.stringify(ttlMs !== undefined ? { ttlMs } : {}) },
+    )).item;
+  }
+
   async listRevisions(shareId: string): Promise<Array<{ revision: number; createdAt: string; current: boolean }>> {
     return (await this.request<{ items: Array<{ revision: number; createdAt: string; current: boolean }> }>(
       `/api/v1/publications/${encodeURIComponent(shareId)}/revisions`,
