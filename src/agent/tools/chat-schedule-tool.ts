@@ -1,5 +1,5 @@
 import { Type } from '@sinclair/typebox';
-import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { AgentToolWithMetadata } from './metadata.js';
 import {
   appendProductDeliveryText,
   DEFAULT_CHAT_SCHEDULE_EXPIRES_HOURS,
@@ -143,13 +143,17 @@ function formatScheduleSummary(schedule: ChatSchedule): string {
 
 export function createChatScheduleTool(
   deps: ChatScheduleToolDeps,
-): AgentTool<typeof ChatScheduleToolSchema, Record<string, unknown>> {
+): AgentToolWithMetadata<typeof ChatScheduleToolSchema, Record<string, unknown>> {
   return {
     name: 'chat_schedule',
     label: '⏱ Chat Watch / Schedule',
     description:
       'Manage watches or recurring schedules attached to the CURRENT conversation. Probe read-only first to resolve concrete targets and `initialWatcherState`. Use `action="create"` for explicit concrete low-risk monitors/check-ins, or `propose` for ambiguous (`missingDetails`) or high-risk write gates. Prefer `mode="watch"` for condition/anomaly monitoring (silent until actionable) and `mode="direct"` for unconditional periodic check-ins. Keep prompts in plain language without internal protocol tags; use `stop`/`pause`/`resume`/`get` to manage active schedules.',
     parameters: ChatScheduleToolSchema,
+    resolveLockMode: (params: unknown) => {
+      const action = params && typeof params === 'object' ? (params as { action?: unknown }).action : undefined;
+      return action === 'get' ? 'none' : 'exclusive';
+    },
     async execute(_toolCallId, rawParams) {
       const params = rawParams as ChatScheduleToolInput;
       const service = deps.getChatScheduleService();

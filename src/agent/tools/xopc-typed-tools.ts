@@ -94,6 +94,12 @@ export function createXopcSettingsTool(deps: XopcUseToolDeps): AgentToolWithMeta
     mutatesWorkspace: true,
     mutationScope: 'external',
     requiresExclusiveWorkspaceLock: true,
+    resolveLockMode: (params: unknown) => {
+      if (!params || typeof params !== 'object') return 'exclusive';
+      const p = params as { command?: unknown; dryRun?: unknown };
+      if (p.dryRun === true) return 'none';
+      return p.command === 'inspect' || p.command === 'changes' || p.command === 'open' ? 'none' : 'exclusive';
+    },
     finalGuardRelevant: true,
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcSettingsSchema>;
@@ -152,6 +158,12 @@ export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadat
     mutatesWorkspace: true,
     mutationScope: 'external',
     requiresExclusiveWorkspaceLock: true,
+    resolveLockMode: (params: unknown) => {
+      if (!params || typeof params !== 'object') return 'exclusive';
+      const p = params as { command?: unknown; dryRun?: unknown };
+      if (p.dryRun === true) return 'none';
+      return p.command === 'list' || p.command === 'get' ? 'none' : 'exclusive';
+    },
     finalGuardRelevant: true,
     async execute(toolCallId, rawInput, signal, onUpdate): Promise<AgentToolResult<XopcUseDetails>> {
       const input = rawInput as Static<typeof XopcAgentSchema>;

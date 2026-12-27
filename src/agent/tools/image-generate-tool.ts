@@ -49,7 +49,8 @@ const ALLOWED_BACKGROUNDS: ImageGenerationBackground[] = [...IMAGE_BACKGROUNDS];
 const ALLOWED_RESOLUTIONS: ImageGenerationResolution[] = [...IMAGE_RESOLUTIONS];
 
 const ImageGenerateToolSchema = Type.Object({
-  action: Type.Optional(Type.Union([Type.Literal('generate'), Type.Literal('list')])),
+  action: Type.Optional(Type.Union([Type.Literal('generate'), Type.Literal('inspect'), Type.Literal('list')])),
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: 'Optional short title or filename hint.' })),
   ...buildSharedImageGenerationProperties(MAX_COUNT),
   model: Type.Optional(Type.String({ description: 'Optional provider/model override.' })),
   filename: Type.Optional(Type.String({ description: 'Optional basename hint for saved files.' })),
@@ -286,7 +287,7 @@ export function createImageGenerateTool(options: {
     ): Promise<AgentToolResult<Record<string, unknown>>> {
       const params = args as Record<string, unknown>;
       const action = (readStringParam(params, 'action') || 'generate').toLowerCase();
-      if (action === 'list') {
+      if (action === 'list' || action === 'inspect') {
         const providers = listImageGenerationProvidersSummary();
         const lines = providers.flatMap((p) => [
           `${p.id}${p.defaultModel ? ` (default ${p.defaultModel})` : ''}`,
@@ -299,7 +300,7 @@ export function createImageGenerateTool(options: {
       }
       if (action !== 'generate') {
         return {
-          content: [{ type: 'text', text: 'action must be "generate" or "list".' }],
+          content: [{ type: 'text', text: 'action must be "generate", "inspect", or "list".' }],
           details: { error: 'bad_action' },
         };
       }
@@ -313,7 +314,7 @@ export function createImageGenerateTool(options: {
       }
 
       const modelOverride = readStringParam(params, 'model');
-      const filename = readStringParam(params, 'filename');
+      const filename = readStringParam(params, 'filename') ?? readStringParam(params, 'title');
       const size = readStringParam(params, 'size');
       const aspectRatio = readStringParam(params, 'aspectRatio');
       const resolution = readResolutionParam(params);

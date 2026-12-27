@@ -2,6 +2,7 @@ import { posix as pathPosix } from 'node:path';
 
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
+import type { AgentToolWithMetadata } from './metadata.js';
 
 import {
   EndpointToolExecutionError,
@@ -173,11 +174,13 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     }
   };
 
-  const listTool: AgentTool = {
+  const listTool: AgentToolWithMetadata = {
     name: 'sandbox_list_dir',
     label: 'List Sandbox Directory',
     description: 'List files and directories in the execution endpoint workspace.',
     parameters: SandboxListSchema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxListSchema>;
       const { endpointId, endpointKind, payload } = await invokeStep(
@@ -194,11 +197,13 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     },
   };
 
-  const readTool: AgentTool = {
+  const readTool: AgentToolWithMetadata = {
     name: 'sandbox_read_file',
     label: 'Read Sandbox File',
     description: 'Read a UTF-8 file from the execution endpoint workspace.',
     parameters: SandboxReadSchema,
+    supportsParallel: true,
+    idempotent: true,
     async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxReadSchema>;
       const { endpointId, endpointKind, payload } = await invokeStep(

@@ -1,5 +1,5 @@
 import { Type } from '@sinclair/typebox';
-import type { AgentTool } from '@earendil-works/pi-agent-core';
+import type { AgentToolWithMetadata } from './metadata.js';
 import {
   appendProductDeliveryText,
   AutomationMutationOutputSchema,
@@ -157,7 +157,7 @@ function automationDelivery(
   };
 }
 
-export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof AutomationToolSchema, Record<string, unknown>> {
+export function createAutomationTool(deps: AutomationToolDeps): AgentToolWithMetadata<typeof AutomationToolSchema, Record<string, unknown>> {
   let cachedDispatcher: CapabilityDispatcher | undefined;
   const getCapabilities = () => deps.getDispatcher?.()
     ?? (cachedDispatcher ??= createProductDispatcher(undefined, { getAutomations: deps.getAutomationService, getProjects: deps.getProjectService }));
@@ -167,6 +167,10 @@ export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof
     description:
       'Manage product automations. A clear request to create, edit, pause, resume or delete a local automation already authorizes that operation: read the target and act without duplicate confirmation. This does not grant permission for external effects. One-time reminders use trigger:{kind:"schedule",schedule:{kind:"once",afterMs:90000}} for 90 seconds from acceptance, or once with an ISO at timestamp. A cron rule repeats; it is never a one-time reminder. For reminders/reports expected by the user, delivery.notificationPolicy:all notifies on success; attention is for exceptional updates. get_run with waitMs up to 30000 waits for an actual result. Use prepare_source for a selected custom HTTP MCP read before creating an action with mcpSourceId.',
     parameters: AutomationToolSchema,
+    resolveLockMode: (params: unknown) => {
+      const action = params && typeof params === 'object' ? (params as { action?: unknown }).action : undefined;
+      return action === 'list' || action === 'get' || action === 'list_runs' || action === 'get_run' ? 'none' : 'exclusive';
+    },
     async execute(toolCallId, rawParams, signal) {
       const params = rawParams as AutomationToolInput;
       const service = deps.getAutomationService();

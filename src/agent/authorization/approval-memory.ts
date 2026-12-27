@@ -224,13 +224,20 @@ export function buildToolRememberScope(
       label: `Allow \`${toolName}\` this session`,
     };
   }
-  if (toolName === 'message' || toolName === 'send_media') {
-    const target = typeof record.chatId === 'string'
-      ? record.chatId
-      : typeof record.to === 'string'
-        ? record.to
-        : '';
-    const channel = typeof record.channel === 'string' ? record.channel : 'default';
+  if (toolName === 'create_share') {
+    const rawPath = typeof record.path === 'string' ? record.path.trim() : '';
+    if (!rawPath) return undefined;
+    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    return {
+      signature: `share:${normalized}`,
+      label: `Allow sharing \`${normalized}\` this session`,
+    };
+  }
+  if (toolName === 'message' || toolName === 'send_message' || toolName === 'send_media') {
+    const target = [record.chat_id, record.chatId, record.to]
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      ?.trim() ?? '';
+    const channel = typeof record.channel === 'string' && record.channel.trim() ? record.channel.trim() : 'default';
     if (!target) return undefined;
     return {
       signature: `send:${channel}:${target}`,

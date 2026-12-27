@@ -642,7 +642,8 @@ export function wrapToolWithProtection<TDetails>(
   config?: Partial<ToolExecutorConfig>,
   concurrency?: ToolConcurrencyControllerType,
 ): AgentTool<any, TDetails> {
-  const lockMode = resolveToolLockMode(tool);
+  const defaultLockMode = resolveToolLockMode(tool);
+  const hasDynamicLock = typeof (tool as XopcToolMetadata).resolveLockMode === 'function';
   return {
     ...tool,
     async execute(
@@ -651,6 +652,7 @@ export function wrapToolWithProtection<TDetails>(
       signal?: AbortSignal,
       onUpdate?: AgentToolUpdateCallback<TDetails>,
     ): Promise<AgentToolResult<TDetails>> {
+      const lockMode = hasDynamicLock ? resolveToolLockMode(tool, params) : defaultLockMode;
       const run = () => executeToolWithProtection(tool, toolCallId, params, signal, onUpdate, config);
       return concurrency ? concurrency.run(lockMode, run) : run();
     },

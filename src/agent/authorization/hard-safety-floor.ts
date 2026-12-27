@@ -55,12 +55,16 @@ const NETWORK_EGRESS_TOOLS = new Set([
   'web_fetch',
   'fetch_text',
   'message',
+  'send_message',
   'send_media',
+  'create_share',
 ]);
 
 const OUTBOUND_EXFIL_TOOLS = new Set([
   'message',
+  'send_message',
   'send_media',
+  'create_share',
   'web_fetch',
   'fetch_text',
   'browser',
@@ -191,11 +195,22 @@ export function evaluateHardSafetyFloor(input: HardSafetyFloorInput): HardSafety
   const { toolName, args, workspaceRoot, networkAllowed } = input;
   const record = asRecord(args);
 
-  // 1. Shell commands (`exec_command` run and stdin)
+  // 1. Shell commands (`exec_command` run/stdin, `sandbox_exec_command`, and `companion_project_exec`)
   const shell = readShellAction(toolName, args);
   if (shell) {
     const shellCheck = checkShellText(shell.command, networkAllowed, 'command');
     if (shellCheck.blocked) return shellCheck;
+  }
+  if (toolName === 'sandbox_exec_command' && typeof record.cmd === 'string' && record.cmd.trim()) {
+    const sandboxCheck = checkShellText(record.cmd, networkAllowed, 'command');
+    if (sandboxCheck.blocked) return sandboxCheck;
+  }
+  if (toolName === 'companion_project_exec' && Array.isArray(record.argv)) {
+    const joined = record.argv.filter((part): part is string => typeof part === 'string').join(' ').trim();
+    if (joined) {
+      const companionCheck = checkShellText(joined, networkAllowed, 'command');
+      if (companionCheck.blocked) return companionCheck;
+    }
   }
   const stdinText = readShellStdin(toolName, args);
   if (stdinText) {
