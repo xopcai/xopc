@@ -179,6 +179,18 @@ describe('product delivery contract', () => {
     })).toBe('/open?kind=local_app&id=app%2Fwith+spaces');
     expect(productReferenceOpenRoute(delivery.primary!)).toBe('/notes/note%2Fwith%20spaces');
     expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'capabilities/connectors:composio-gmail',
+      title: 'Gmail',
+      capabilities: ['open'],
+    })).toBe('/capabilities/connectors?tab=discover&connector=composio-gmail');
+    expect(productReferenceRoute({
+      kind: 'settings',
+      id: 'connectors:composio-github',
+      title: 'GitHub',
+      capabilities: ['open'],
+    })).toBe('/capabilities/connectors?tab=discover&connector=composio-github');
+    expect(productReferenceRoute({
       kind: 'task',
       id: 'task/with spaces',
       title: 'Task',

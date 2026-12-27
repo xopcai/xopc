@@ -238,6 +238,13 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
       if (Object.hasOwn(capabilityHubRoutes, normalized)) {
         return capabilityHubRoutes[normalized]!;
       }
+      if (normalized.startsWith('capabilities/connectors:') || normalized.startsWith('connectors:')) {
+        const connectorId = normalized.slice(normalized.indexOf(':') + 1).trim();
+        if (connectorId) {
+          return `/capabilities/connectors?tab=discover&connector=${encodeURIComponent(connectorId)}`;
+        }
+        return '/capabilities/connectors';
+      }
       const section = normalized
         .split('/')
         .map(encodeURIComponent)

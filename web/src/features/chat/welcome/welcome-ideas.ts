@@ -182,12 +182,12 @@ const CLOUD_STARTER_IDEAS: readonly CapabilityIdeaDefinition[] = [
     icon: 'schedule',
     unexplored: (readiness) => !readiness.hasAutomations && !readiness.hasConnectedTools,
     zh: {
-      title: '2 分钟配好我的云端助手（首个定时简报 + 一键连接器）',
-      prompt: '帮我用 2 轮简短问答快速配好我的云端助手：先帮我落地第 1 个每天准点唤醒并推送到手机的定时简报，再帮我一键连接最常用的外部工具（如 Gmail、日历或 GitHub）。',
+      title: '1 分钟点选配好云端助手（首个定时简报 + 试跑 + 一键连接器）',
+      prompt: '帮我快速配好我的云端助手：用点选方式让我选好每天准点唤醒并推送到手机的定时简报和首个要一键连接的常用工具（Gmail / 日历 / GitHub），配好后给我一张带「立即试跑一次」和「一键授权」按钮的结果卡片。',
     },
     en: {
-      title: 'Set up my Cloud assistant in 2 minutes (1st brief + 1st connector)',
-      prompt: 'Walk me through a quick 2-turn setup for my Cloud assistant: first create my 1st daily cloud briefing that wakes automatically and pushes to my phone, then help me connect my 1st everyday tool (like Gmail, Calendar, or GitHub) in one click.',
+      title: 'Set up my Cloud assistant in 1 minute (1st brief + test-run + connector)',
+      prompt: 'Set up my Cloud assistant with quick tap choices: pick my 1st auto-waking daily cloud brief and my 1st everyday connector (Gmail / Calendar / GitHub), then give me an interactive card with "Run brief now" and 1-click OAuth connect.',
     },
   },
   {
