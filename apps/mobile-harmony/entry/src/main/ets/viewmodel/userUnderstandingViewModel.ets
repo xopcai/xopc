@@ -15,7 +15,7 @@ import {
   XopcMemorySettingsContainer,
   XopcMemoryTreeResponse
 } from '../model/userUnderstanding';
-import { XopcEvent } from '../model/gateway';
+import { XopcEvent } from '../model/realtime';
 import { gatewaySession } from '../service/gatewaySession';
 import { realtimeClient } from '../service/realtimeClient';
 
