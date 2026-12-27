@@ -46,6 +46,14 @@ export function generatedMediaByReply(cards: XopcGeneratedMediaCard[], rows: Xop
   return groups;
 }
 
+export const MICRO_PER_CREDIT = 10_000;
+
+export function formatGeneratedMediaCreditEstimate(creditMicro: number, zh: boolean): string {
+  const safeMicro = Number.isFinite(creditMicro) && creditMicro > 0 ? creditMicro : 0;
+  const credits = (safeMicro / MICRO_PER_CREDIT).toFixed(2);
+  return zh ? '预估 ' + credits + ' 积分' : 'Estimated ' + credits + ' credits';
+}
+
 export function generatedMediaTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   return Math.floor(total / 60).toString() + ':' + (total % 60).toString().padStart(2, '0');

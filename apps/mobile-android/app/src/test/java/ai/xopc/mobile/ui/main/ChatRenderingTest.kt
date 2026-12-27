@@ -185,6 +185,14 @@ class ChatRenderingTest {
       generatedMediaByReply(items, listOf(original, latest)).mapValues { (_, cards) -> cards.map { it.id } })
   }
 
+  @Test fun generatedMediaCreditEstimateUsesTenThousandMicroPerCredit() {
+    assertEquals("预估 30.00 积分", formatGeneratedMediaCreditEstimate(300_000L, zh = true))
+    assertEquals("Estimated 30.00 credits", formatGeneratedMediaCreditEstimate(300_000L, zh = false))
+    assertEquals("预估 8.43 积分", formatGeneratedMediaCreditEstimate(84_320L, zh = true))
+    assertEquals("Estimated 0.50 credits", formatGeneratedMediaCreditEstimate(5_000L, zh = false))
+    assertEquals("Estimated 0.00 credits", formatGeneratedMediaCreditEstimate(-100L, zh = false))
+  }
+
   @Test fun historyAndLiveSegmentsShareOnePresentationRow() {
     val saved = ConversationMessage("a", "assistant", "First", "r")
     val live = ConversationMessage("b", "assistant", "Second", "r")

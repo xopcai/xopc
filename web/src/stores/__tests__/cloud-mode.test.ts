@@ -110,9 +110,14 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
   });
 
   it('latches cloudInsufficientCredits on 402 insufficient_credits, formats credits, and hides local-only settings tabs', async () => {
-    expect(formatCloudCredits('10000000')).toBe('10.00');
-    expect(formatCloudCredits('500000')).toBe('0.50');
+    expect(formatCloudCredits('10000000')).toBe('1000.0');
+    expect(formatCloudCredits('7010000')).toBe('701.0');
+    expect(formatCloudCredits('500000')).toBe('50.00');
+    expect(formatCloudCredits('84320')).toBe('8.43');
+    expect(formatCloudCredits('5000')).toBe('0.50');
     expect(formatCloudCredits('0')).toBe('0.00');
+    expect(formatCloudCredits('-100')).toBe('0.00');
+    expect(formatCloudCredits(null)).toBe('0.00');
 
     expect(isSettingsTabVisibleInMode('settingsGateway', 'advanced')).toBe(false);
     expect(isSettingsTabVisibleInMode('settingsTunnel', 'advanced')).toBe(false);

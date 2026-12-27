@@ -5,6 +5,7 @@ import { rawHttpRequest } from './transport';
 export const DEFAULT_CLOUD_ORIGIN: string = 'https://app.xopc.ai';
 export const CLOUD_CLIENT_KIND: string = 'harmony';
 export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/billing';
+export const CLOUD_MICRO_PER_CREDIT: number = 10_000;
 
 export interface XopcCloudTokens {
   accessToken: string;
@@ -43,6 +44,8 @@ export interface XopcCloudBootstrap {
   email?: string;
   displayName?: string;
   creditsBalance?: number;
+  availableCreditMicro?: number;
+  minWakeCreditMicro?: number;
   cellState?: string;
   cellReady: boolean;
   accessAllowed?: boolean;
@@ -152,7 +155,10 @@ export class XopcCloudRuntimeStatus {
     this.accessReason = bootstrap.accessReason ?? '';
     if (typeof bootstrap.creditsBalance === 'number' && Number.isFinite(bootstrap.creditsBalance)) {
       this.creditsBalance = bootstrap.creditsBalance;
-      if (bootstrap.creditsBalance > 0) this.insufficientCredits = false;
+      const hasEnoughCredits = typeof bootstrap.availableCreditMicro === 'number'
+        ? bootstrap.availableCreditMicro >= Math.max(1, bootstrap.minWakeCreditMicro ?? 0)
+        : bootstrap.creditsBalance > 0;
+      if (hasEnoughCredits) this.insufficientCredits = false;
     }
     this.notify();
   }
@@ -205,7 +211,12 @@ export function isCloudInviteRequiredError(status: number, body: string): boolea
 interface CloudErrorDetails { code?: string; message?: string; }
 interface CloudUserPayload { id?: string; email?: string; name?: string; }
 interface CloudAccessPayload { allowed?: boolean; status?: string; waitlistStatus?: string; reason?: string; }
-interface CloudCreditsPayload { balance?: number; available?: number; }
+interface CloudCreditsPayload {
+  balance?: number;
+  available?: number;
+  availableCreditMicro?: string | number;
+  minWakeCreditMicro?: string | number;
+}
 interface CloudCellPayload { state?: string; status?: string; lifecycle?: string; ready?: boolean; }
 
 interface CloudErrorBody {
@@ -230,6 +241,17 @@ interface CloudBootstrapPayload {
   credits?: CloudCreditsPayload;
   creditsBalance?: number;
   cell?: CloudCellPayload;
+}
+
+function parseCreditMicroValue(raw: string | number | undefined): number | undefined {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
 }
 
 function normalizeEpochMs(raw: number): number {
@@ -374,19 +396,25 @@ export class XopcCloudAuthClient {
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
     const data = JSON.parse(res.body) as CloudBootstrapPayload;
-    const balance = typeof data.credits?.balance === 'number'
-      ? data.credits.balance
-      : typeof data.credits?.available === 'number'
-        ? data.credits.available
-        : typeof data.creditsBalance === 'number'
-          ? data.creditsBalance
-          : undefined;
+    const availableCreditMicro = parseCreditMicroValue(data.credits?.availableCreditMicro);
+    const minWakeCreditMicro = parseCreditMicroValue(data.credits?.minWakeCreditMicro);
+    const balance = availableCreditMicro !== undefined
+      ? Number((Math.max(0, availableCreditMicro) / CLOUD_MICRO_PER_CREDIT).toFixed(2))
+      : typeof data.credits?.balance === 'number'
+        ? data.credits.balance
+        : typeof data.credits?.available === 'number'
+          ? data.credits.available
+          : typeof data.creditsBalance === 'number'
+            ? data.creditsBalance
+            : undefined;
     const cellState = data.cell?.state ?? data.cell?.status ?? data.cell?.lifecycle;
     return {
       userId: data.user?.id,
       email: data.user?.email,
       displayName: data.user?.name,
       creditsBalance: balance,
+      availableCreditMicro,
+      minWakeCreditMicro,
       cellState,
       cellReady: data.cell?.ready === true || cellState === 'running' || cellState === 'online',
       accessAllowed: data.access?.allowed !== false,

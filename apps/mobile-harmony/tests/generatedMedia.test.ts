@@ -4,7 +4,7 @@ import { chatPresentationRows } from '../entry/src/main/ets/common/chatPresentat
 import { reduceChatSnapshotActivity } from '../entry/src/main/ets/common/chatLiveActivity.ets';
 import { mergeAssistantRows } from '../entry/src/main/ets/common/chatRichContent.ets';
 import { reduceChatStream } from '../entry/src/main/ets/common/chatStream.ets';
-import { generatedMediaByReply, generatedMediaCards } from '../entry/src/main/ets/common/generatedMedia.ets';
+import { formatGeneratedMediaCreditEstimate, generatedMediaByReply, generatedMediaCards } from '../entry/src/main/ets/common/generatedMedia.ets';
 import type { XopcChatRow } from '../entry/src/main/ets/model/chat.ets';
 
 const { request, assertConnection } = vi.hoisted(() => {
@@ -258,5 +258,14 @@ describe('generated media in chat', () => {
       ]);
       expect(grouped.get('img-reply')).toEqual(model.cards);
     } finally { model.stop(); }
+  });
+
+  it('formats generated media credit estimates using 10,000 micro-credits per credit', () => {
+    expect(formatGeneratedMediaCreditEstimate(300_000, true)).toBe('预估 30.00 积分');
+    expect(formatGeneratedMediaCreditEstimate(300_000, false)).toBe('Estimated 30.00 credits');
+    expect(formatGeneratedMediaCreditEstimate(84_320, true)).toBe('预估 8.43 积分');
+    expect(formatGeneratedMediaCreditEstimate(5_000, false)).toBe('Estimated 0.50 credits');
+    expect(formatGeneratedMediaCreditEstimate(0, false)).toBe('Estimated 0.00 credits');
+    expect(formatGeneratedMediaCreditEstimate(-100, true)).toBe('预估 0.00 积分');
   });
 });

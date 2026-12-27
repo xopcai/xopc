@@ -101,9 +101,15 @@ struct CloudAuthTests {
         defer { CloudMockURLProtocol.handler = nil }
 
         let bootstrap = try await client.bootstrap(accessToken: "cm_access_123")
-        #expect(bootstrap.credits.availableFormatted == "2.50")
-        #expect(bootstrap.credits.grantedFormatted == "2.00")
-        #expect(bootstrap.credits.purchasedFormatted == "0.50")
+        #expect(bootstrap.credits.availableFormatted == "250.00")
+        #expect(bootstrap.credits.grantedFormatted == "200.00")
+        #expect(bootstrap.credits.purchasedFormatted == "50.00")
+        #expect(CloudCreditsSummary.formatCredits(microString: "7010000") == "701.00")
+        #expect(CloudCreditsSummary.formatCredits(microString: " 84320 ") == "8.43")
+        #expect(CloudCreditsSummary.formatCredits(microString: "5000") == "0.50")
+        #expect(CloudCreditsSummary.formatCredits(microString: "0") == "0.00")
+        #expect(CloudCreditsSummary.formatCredits(microString: "-100") == "0.00")
+        #expect(CloudCreditsSummary.formatCredits(microString: nil) == "0.00")
         #expect(!bootstrap.credits.isDepleted)
         #expect(bootstrap.cell.wakeRequired)
 

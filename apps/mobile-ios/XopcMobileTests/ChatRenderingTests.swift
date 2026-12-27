@@ -155,6 +155,13 @@ struct ChatRenderingTests {
         #expect(grouped["img-reply"]?.map(\.id) == [jobId])
     }
 
+    @Test func generatedMediaEstimatedCreditsUsesTenThousandMicroPerCredit() {
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(300_000) == "预计 30.00 积分")
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(84_320) == "预计 8.43 积分")
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(5_000) == "预计 0.50 积分")
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(0) == "预计 0.00 积分")
+    }
+
     @Test func publicStagesRemainOrderedUntilTheAnswerStarts() {
         var progress = AssistantRunProgress(runID: "run")
         for index in 1 ... 4 {

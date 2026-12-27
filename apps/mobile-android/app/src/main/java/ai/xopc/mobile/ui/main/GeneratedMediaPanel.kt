@@ -208,7 +208,7 @@ internal fun GeneratedMediaCard(
         val credit = item.creditMicro
         val cost = item.costFen
         val estimate = when {
-          credit != null -> label(zh, "预估 ${price(credit / 1_000_000.0)} 积分", "Estimated ${price(credit / 1_000_000.0)} credits")
+          credit != null -> formatGeneratedMediaCreditEstimate(credit, zh)
           cost != null -> label(zh, "预估 ¥${price(cost / 100.0)}", "Estimated ¥${price(cost / 100.0)}")
           else -> null
         }
@@ -571,6 +571,13 @@ internal fun PreviewVideo(
       }
     }
   }
+}
+
+private const val MICRO_PER_CREDIT = 10_000.0
+
+internal fun formatGeneratedMediaCreditEstimate(creditMicro: Long, zh: Boolean): String {
+  val credits = price(maxOf(0L, creditMicro) / MICRO_PER_CREDIT)
+  return label(zh, "预估 $credits 积分", "Estimated $credits credits")
 }
 
 private fun label(zh: Boolean, chinese: String, english: String) = if (zh) chinese else english
