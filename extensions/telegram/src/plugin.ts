@@ -5,9 +5,11 @@
  * It reuses components from this package's src tree where possible.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import { Bot, GrammyError, type Context } from 'grammy';
+import type { Update } from '@grammyjs/types';
 
 import './pairing-config-resolver.js';
 
@@ -29,6 +31,7 @@ import { generateConversationId } from '@xopcai/xopc/chat-commands/session-key.j
 import { answerClarificationChoiceFromChannel, answerClarificationDecisionFromChannel } from '@xopcai/xopc/gateway/clarify-runtime.js';
 
 import { handleChannelConnectionProbe } from '@xopcai/xopc/channels/connection-probe.js';
+import { registerChannelWebhookRoute } from '@xopcai/xopc/channels/channel-webhook-bridge.js';
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 import { issuePairingChallenge, resolveStandardPairingPath } from '@xopcai/xopc/channels/pairing/index.js';
 import { createStandardPairingAdapter } from '@xopcai/xopc/channels/pairing/pairing-store-adapter.js';
@@ -174,6 +177,7 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
   private sessionModelHooks?: ChannelPluginSessionModelHooks;
   private inboundCoalescer = createTelegramInboundCoalescer();
   private execApprovalUnregister: (() => void) | null = null;
+  private readonly webhookUnregisters = new Map<string, () => void>();
   private notifyStatusChanged?: () => void;
 
   readonly actions = {
@@ -461,6 +465,8 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
     if (!this.config) return;
     const ids = accountId ? [accountId] : this.config.listAccountIds(this.cfg);
     for (const id of ids) {
+      this.webhookUnregisters.get(id)?.();
+      this.webhookUnregisters.delete(id);
       await this.accountManager.stopRunner(id);
       log.info({ accountId: id }, 'Telegram account stopped');
     }
@@ -474,7 +480,13 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
   }
 
   private async startAccount(account: TelegramResolvedAccount): Promise<void> {
-    if (this.accountManager.hasPollingSession(account.accountId) || this.accountManager.isStarting(account.accountId)) return;
+    if (
+      this.accountManager.hasPollingSession(account.accountId)
+      || this.webhookUnregisters.has(account.accountId)
+      || this.accountManager.isStarting(account.accountId)
+    ) {
+      return;
+    }
 
     const resolved = resolveTelegramBotToken({
       botToken: account.botToken,
@@ -531,6 +543,63 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
       this.setupMessageHandler(account.accountId, bot);
 
       this.bus.restoreDurableInbound?.(this.id, telegramInboundScope(account.accountId, resolved.token));
+      const webhookUrl = account.webhookUrl?.trim();
+      if (webhookUrl) {
+        const webhookPath =
+          account.webhookPath?.trim()
+          || (account.accountId === 'default' ? '/webhooks/telegram' : `/webhooks/telegram/${account.accountId}`);
+        const webhookSecret = account.webhookSecret?.trim();
+        this.webhookUnregisters.get(account.accountId)?.();
+        const unregister = registerChannelWebhookRoute(webhookPath, async (req) => {
+          if (req.method.toUpperCase() !== 'POST') {
+            return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+          }
+          if (webhookSecret) {
+            const provided = req.headers['x-telegram-bot-api-secret-token']?.trim() ?? '';
+            const ok =
+              provided.length > 0
+              && timingSafeEqual(
+                createHash('sha256').update(provided).digest(),
+                createHash('sha256').update(webhookSecret).digest(),
+              );
+            if (!ok) {
+              return { status: 401, body: { ok: false, error: 'Invalid Telegram webhook secret token' } };
+            }
+          }
+          let update: Update;
+          try {
+            const parsed = JSON.parse(req.rawBody) as Partial<Update> | null;
+            if (!parsed || typeof parsed !== 'object' || typeof parsed.update_id !== 'number') {
+              return { status: 400, body: { ok: false, error: 'Invalid Telegram update payload' } };
+            }
+            update = parsed as Update;
+          } catch {
+            return { status: 400, body: { ok: false, error: 'Malformed JSON body' } };
+          }
+          await bot.handleUpdate(update);
+          return { status: 200, body: { ok: true } };
+        });
+        this.webhookUnregisters.set(account.accountId, unregister);
+        try {
+          await bot.api.setWebhook(webhookUrl, {
+            ...(webhookSecret ? { secret_token: webhookSecret } : {}),
+            drop_pending_updates: false,
+          });
+        } catch (webhookErr) {
+          log.warn(
+            { err: webhookErr, accountId: account.accountId, webhookPath },
+            'Telegram setWebhook call failed; local webhook route remains registered',
+          );
+        }
+        this.accountManager.updateStatus({ accountId: account.accountId, running: true, mode: 'webhook' });
+        this.notifyStatusChanged?.();
+        log.info(
+          { accountId: account.accountId, username: me.username, webhookPath },
+          'Telegram account started in webhook mode',
+        );
+        return;
+      }
+
       const session = startTelegramPollingSession({
         accountId: account.accountId,
         botToken: resolved.token,

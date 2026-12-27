@@ -27,6 +27,18 @@ import {
 } from '../../../channels/slack-runtime-bridge.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
+import {
+  CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
+  CLOUD_CELL_MODEL_TOKEN_HEADER,
+  ensureCloudCellCatalogWarm,
+  ingestCloudCellModelToken,
+} from '../../cloud-cell-model-auth.js';
+import {
+  EDGE_ASSERTION_HEADER,
+  isCloudCellMode,
+  resolveCloudEdgeAuthFromEnv,
+  verifyCloudEdgeAssertion,
+} from '../../security/cloud-edge-assertion.js';
 import type { GatewayService } from '../../service.js';
 import { serveStaticFile } from '../lib/static-ui.js';
 import { isTunnelIngress } from '../../security/tunnel-ingress.js';
@@ -61,7 +73,24 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     service.emit(eventName, event);
   });
 
+  const ingestVerifiedCloudWebhookModelToken = async (c: import('hono').Context): Promise<void> => {
+    if (!isCloudCellMode()) return;
+    const modelToken = c.req.header(CLOUD_CELL_MODEL_TOKEN_HEADER)?.trim();
+    const assertion = c.req.header(EDGE_ASSERTION_HEADER)?.trim();
+    if (!modelToken || !assertion) return;
+    try {
+      const edgeConfig = resolveCloudEdgeAuthFromEnv();
+      const verified = verifyCloudEdgeAssertion({ token: assertion, config: edgeConfig });
+      if (!verified.ok) return;
+      ingestCloudCellModelToken(modelToken, c.req.header(CLOUD_CELL_MODEL_ROUTER_URL_HEADER));
+      await ensureCloudCellCatalogWarm();
+    } catch {
+      // Non-fatal: channel webhook verification still runs independently
+    }
+  };
+
   const handlePluginWebhook = async (c: import('hono').Context) => {
+    await ingestVerifiedCloudWebhookModelToken(c);
     const rawBody = c.req.method === 'GET' || c.req.method === 'HEAD' ? '' : await c.req.text();
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((value, key) => {
@@ -107,6 +136,7 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
   // Public Slack HTTP Request URLs ingress (Events API, Interactivity, Slash Commands).
   // Verified via Slack HMAC-SHA256 signingSecret inside the registered Slack webhook handler.
   app.post('/slack/*', async (c) => {
+    await ingestVerifiedCloudWebhookModelToken(c);
     const rawBody = await c.req.text();
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((value, key) => {

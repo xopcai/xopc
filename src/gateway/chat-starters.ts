@@ -539,6 +539,25 @@ function buildCloudColdStartCards(readiness: WelcomeReadinessSnapshot, locale: '
 
   const definitions: Array<{ unexplored: boolean; card: MobileChatStarterCard }> = [
     {
+      unexplored: !readiness.hasAutomations && !readiness.hasConnectedTools,
+      card: {
+        id: 'cloud:day1-concierge',
+        source: 'welcome_readiness',
+        iconKind: 'digest',
+        title: locale === 'zh' ? '2 分钟配好你的云端助手' : 'Set up your Cloud assistant in 2 minutes',
+        teaser: locale === 'zh' ? '落地首个定时简报 + 一键授权常用工具' : 'Launch your 1st daily brief + 1-click connector',
+        summary: locale === 'zh'
+          ? '只需 2 轮简短问答，我就能帮你配好每天准点唤醒并推送到手机的云端简报，同时一键免配授权 Gmail、日历或 GitHub。'
+          : 'In 2 quick turns, I will set up your first daily cloud brief (wakes automatically and pushes to your phone) and connect Gmail, Calendar, or GitHub in one click.',
+        citations: [],
+        ctaLabel: locale === 'zh' ? '立即开始引导' : 'Start 2-min setup',
+        prefillPrompt: locale === 'zh'
+          ? '帮我用 2 轮简短问答快速配好我的云端助手：先帮我落地第 1 个每天准点唤醒并推送到手机的定时简报，再帮我一键连接最常用的外部工具（如 Gmail、日历或 GitHub）。'
+          : 'Walk me through a quick 2-turn setup for my Cloud assistant: first create my 1st daily cloud briefing that wakes automatically and pushes to my phone, then help me connect my 1st everyday tool (like Gmail, Calendar, or GitHub) in one click.',
+        feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:day1-concierge' },
+      },
+    },
+    {
       unexplored: !readiness.hasNotes,
       card: {
         id: 'cloud:research-note',

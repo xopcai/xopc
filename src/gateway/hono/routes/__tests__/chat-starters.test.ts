@@ -236,15 +236,15 @@ describe('Chat starter routes', () => {
       const payload = MobileChatStartersResponseSchema.parse(body.payload);
       expect(payload.isColdStart).toBe(true);
       expect(payload.cards.map((c) => c.id)).toEqual([
+        'cloud:day1-concierge',
         'cloud:research-note',
         'cloud:scheduled-brief',
         'cloud:one-click-connectors',
-        'cloud:image-and-browser',
       ]);
       // Must never ask Cloud users to configure a web search API key
       expect(payload.cards.some((c) => c.id === 'readiness:web-search')).toBe(false);
 
-      // Once a Cloud user creates a project, the project starter graduates out instead of nagging
+      // Once a Cloud user creates a project, Day-1 concierge & other unexplored cards remain, while project starter graduates out
       const warmApp = createApp({ projects: { total: 1, name: 'My Cloud Project' } });
       const warmRes = await warmApp.request('/api/chat/starters?locale=zh');
       expect(warmRes.status).toBe(200);
@@ -252,6 +252,7 @@ describe('Chat starter routes', () => {
         ((await warmRes.json()) as { ok: boolean; payload: unknown }).payload,
       );
       expect(warmPayload.cards.map((c) => c.id)).toEqual([
+        'cloud:day1-concierge',
         'cloud:research-note',
         'cloud:scheduled-brief',
         'cloud:one-click-connectors',

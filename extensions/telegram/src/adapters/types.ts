@@ -10,6 +10,9 @@ export interface TelegramResolvedAccount {
   tokenFile?: string;
   apiRoot?: string;
   proxy?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  webhookPath?: string;
   dmPolicy?: 'pairing' | 'allowlist' | 'open' | 'disabled';
   groupPolicy?: 'open' | 'disabled' | 'allowlist';
   allowFrom?: Array<string | number>;

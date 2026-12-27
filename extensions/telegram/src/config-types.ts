@@ -42,6 +42,9 @@ export interface TelegramAccountConfig {
   };
   proxy?: string;
   apiRoot?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  webhookPath?: string;
   pollingStallThresholdMs?: number;
   reactionLevel?: 'off' | 'ack' | 'minimal' | 'extensive';
   reactionNotifications?: 'off' | 'own' | 'all';
