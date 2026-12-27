@@ -101,6 +101,15 @@ build_android() {
   require_executable "$ranlib_bin"
   require_executable "$strip_bin"
 
+  local cmake_toolchain
+  mkdir -p "$OUT_DIR"
+  cmake_toolchain="$(cd "$OUT_DIR" && pwd)/android-cmake-toolchain.cmake"
+  cat > "$cmake_toolchain" <<'CMAKE'
+set(ANDROID_ABI "$ENV{XOPC_ANDROID_ABI}")
+set(ANDROID_PLATFORM "android-$ENV{XOPC_ANDROID_API_LEVEL}")
+include("$ENV{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake")
+CMAKE
+
   local target abi cc rust_env cc_bin cxx_bin
   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android >/dev/null
   while read -r target abi cc; do
@@ -115,6 +124,9 @@ build_android() {
       "CXX_${target//-/_}=$cxx_bin"
       "AR_${target//-/_}=$ar_bin"
       "RANLIB_${target//-/_}=$ranlib_bin"
+      "CMAKE_TOOLCHAIN_FILE_${target//-/_}=$cmake_toolchain"
+      "XOPC_ANDROID_ABI=$abi"
+      "XOPC_ANDROID_API_LEVEL=$ANDROID_API_LEVEL"
       "CARGO_TARGET_${rust_env}_LINKER=$cc_bin"
     )
     # 16 KiB ELF page alignment applies to 64-bit Android ABIs (arm64-v8a, x86_64).
