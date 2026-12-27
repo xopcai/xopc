@@ -358,4 +358,68 @@ describe('external turn post-reply steering cutoff', () => {
       'First steer\n\nSecond steer',
     ]);
   });
+
+  it('surfaces an explicit failure instead of silently succeeding when a steered attempt returns unexpected interrupted', async () => {
+    root = mkdtempSync(join(tmpdir(), 'xopc-unexpected-interrupted-steer-'));
+    openXopcDatabase({ path: join(root, 'xopc.db') });
+    const project = new ProjectStore().create({ name: 'Unexpected Interrupted Steer', workspaceRoot: root });
+    const session = createConversation({ agentId: 'agy', projectId: project.id }, root);
+
+    let attempt0StreamingResolve!: () => void;
+    const attempt0Streaming = new Promise<void>((resolve) => { attempt0StreamingResolve = resolve; });
+    let attempt = 0;
+
+    mockDrivers.set('agy', {
+      kind: 'agy',
+      label: 'Mock AGY',
+      transcriptProvider: 'google-antigravity',
+      transcriptApi: 'acp',
+      defaultModelName: 'antigravity',
+      capabilities: {
+        steeringMode: 'interrupt_restart',
+        supportsAttachments: true,
+        managesOwnModel: true,
+        requiresWorkspace: true,
+        requiresWorkspaceWrite: true,
+      },
+      probe: vi.fn(),
+      runTurn: vi.fn(async ({ emit, signal }) => {
+        attempt += 1;
+        if (attempt === 1) {
+          emit({ type: 'session_bound', nativeSessionId: 'native-agy-unexp', model: 'gemini-4-neon' });
+          emit({ type: 'text_delta', itemId: 'm0', delta: 'Working on task...' });
+          attempt0StreamingResolve();
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          emit({ type: 'turn_done', status: 'interrupted' });
+          return;
+        }
+        // Attempt 1 is NOT aborted by the outer signal, yet the runtime returns interrupted unexpectedly.
+        emit({ type: 'turn_done', status: 'interrupted' });
+      }),
+    } as unknown as ExternalAgentDriver);
+
+    const turn = Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key,
+      transcriptId: session.transcriptId!,
+      agentId: 'agy',
+      execution: { kind: 'agy' },
+      runId: 'run-unexpected-interrupted',
+      content: 'Initial task',
+      hasAttachmentsOrContext: false,
+      signal: new AbortController().signal,
+    }));
+
+    await attempt0Streaming;
+    expect(await steerExternalTurn(session.key, 'review and fix', 'run-unexpected-interrupted', {
+      clientMessageId: 'steer-unexp-1',
+    })).toBe(true);
+
+    const events = await turn;
+    const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string; summary?: string } | undefined;
+    expect(outcome?.status).toBe('failed');
+    expect(outcome?.summary).toContain('cancelled the turn unexpectedly');
+    expect(events.some(e => e.type === 'error' && String(e.content ?? '').includes('cancelled the turn unexpectedly'))).toBe(true);
+  });
 });

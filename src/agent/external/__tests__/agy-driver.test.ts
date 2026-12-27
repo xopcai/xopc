@@ -1387,3 +1387,225 @@ rl.on('line', (line) => {
     { name: 'stitch::generate-design', description: `${'A'.repeat(159)}…`, source: 'command' },
   ]);
 });
+
+it('discards warm ACP process when session/cancel crosses end_turn so follow-up steer is not poisoned', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-steer-cancel-cross-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const binPath = join(root, 'fake-agy-cancel-cross.mjs');
+  writeFileSync(binPath, `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(rpcLog)};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let activePromptId = null;
+let orphanedCancel = false;
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-cross-session' } });
+    return;
+  }
+  if (msg.method === 'session/resume') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: msg.params.sessionId } });
+    return;
+  }
+  if (msg.method === 'session/cancel') {
+    if (activePromptId !== null) {
+      // Simulate end_turn crossing session/cancel on the wire: the prompt already
+      // returned end_turn, leaving an orphaned cancel queued on this process.
+      const id = activePromptId;
+      activePromptId = null;
+      orphanedCancel = true;
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+    }
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    const promptText = msg.params?.prompt?.[0]?.text ?? '';
+    if (orphanedCancel) {
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+      return;
+    }
+    if (promptText.includes('Initial task')) {
+      activePromptId = msg.id;
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'agy-cross-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Finishing initial task...' } },
+        },
+      });
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'agy-cross-session',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reviewed and fixed.' } },
+      },
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY Cancel Cross', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  let handled = false;
+  let steered = false;
+  const events: Array<{ type: string; [key: string]: unknown }> = [];
+  for await (const event of runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'agy-cross-run',
+    content: 'Initial task',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    events.push(event);
+    if (!steered && event.type === 'message_update') {
+      steered = true;
+      const accepted = await steerExternalTurn(session.key, 'review and fix', 'agy-cross-run', {
+        clientMessageId: 'agy-cross-steer',
+        onHandled: () => { handled = true; },
+      });
+      expect(accepted).toBe(true);
+    }
+  }
+
+  expect(handled).toBe(true);
+  const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(logged.filter(entry => entry.method === 'session/resume')).toHaveLength(1);
+  expect(events.some(e =>
+    e.type === 'message_end'
+    && Array.isArray((e.message as { content?: unknown } | undefined)?.content)
+    && ((e.message as { content: Array<{ text?: string }> }).content).some(part => part.text?.includes('Reviewed and fixed.')),
+  )).toBe(true);
+  const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
+  expect(outcome?.status).toBe('succeeded');
+}, 15_000);
+
+it('retries on a fresh session/resume process when a warm ACP process returns unexpected cancelled with no output', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-warm-stale-cancel-'));
+  const rpcLog = join(root, 'rpc.jsonl');
+  const binPath = join(root, 'fake-agy-warm-stale-cancel.mjs');
+  writeFileSync(binPath, `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logPath = ${JSON.stringify(rpcLog)};
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let activePromptId = null;
+let wasCancelledOnce = false;
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(logPath, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-stale-cancel-session' } });
+    return;
+  }
+  if (msg.method === 'session/resume') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: msg.params.sessionId } });
+    return;
+  }
+  if (msg.method === 'session/cancel' && activePromptId !== null) {
+    const id = activePromptId;
+    activePromptId = null;
+    wasCancelledOnce = true;
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+    return;
+  }
+  if (msg.method === 'session/prompt') {
+    const promptText = msg.params?.prompt?.[0]?.text ?? '';
+    if (promptText.includes('Initial task')) {
+      activePromptId = msg.id;
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'agy-stale-cancel-session',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working...' } },
+        },
+      });
+      return;
+    }
+    if (wasCancelledOnce) {
+      // Simulate lingering cancel state on the reused warm process returning empty cancelled.
+      wasCancelledOnce = false;
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'agy-stale-cancel-session',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered via cold resume.' } },
+      },
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  const project = new ProjectStore().create({ name: 'AGY Stale Warm Cancel', workspaceRoot: root });
+  const session = createConversation({ agentId: 'agy-coder', projectId: project.id }, root);
+
+  let handled = false;
+  let steered = false;
+  const events: Array<{ type: string; [key: string]: unknown }> = [];
+  for await (const event of runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'agy-coder',
+    execution: { kind: 'agy', binaryPath: binPath },
+    runId: 'agy-stale-cancel-run',
+    content: 'Initial task',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  })) {
+    events.push(event);
+    if (!steered && event.type === 'message_update') {
+      steered = true;
+      const accepted = await steerExternalTurn(session.key, 'review and fix', 'agy-stale-cancel-run', {
+        clientMessageId: 'agy-stale-cancel-steer',
+        onHandled: () => { handled = true; },
+      });
+      expect(accepted).toBe(true);
+    }
+  }
+
+  expect(handled).toBe(true);
+  const logged = readFileSync(rpcLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  expect(logged.filter(entry => entry.method === 'session/resume')).toHaveLength(1);
+  expect(events.some(e =>
+    e.type === 'message_end'
+    && Array.isArray((e.message as { content?: unknown } | undefined)?.content)
+    && ((e.message as { content: Array<{ text?: string }> }).content).some(part => part.text?.includes('Recovered via cold resume.')),
+  )).toBe(true);
+  const outcome = events.find(e => e.type === 'turn_outcome')?.outcome as { status?: string } | undefined;
+  expect(outcome?.status).toBe('succeeded');
+}, 15_000);
