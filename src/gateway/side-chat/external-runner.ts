@@ -600,6 +600,8 @@ export async function runSideChatExternalTurn(
         return false;
       }
 
+      if (!acceptingSteers || abortSignal.aborted) return false;
+
       emitAndPersistSteeredUser({
         content: steerText,
         attachments: steerInput.attachments,
@@ -628,12 +630,13 @@ export async function runSideChatExternalTurn(
     while (!abortSignal.aborted) {
       while (!abortSignal.aborted && pendingRestartSteers.length > 0) {
         const queuedSteer = pendingRestartSteers.shift()!;
-        emitAndPersistSteeredUser(queuedSteer, false);
         const preparedQueued = await prepareExternalAttachments({
           attachments: queuedSteer.attachments,
           cwd,
         });
         attachmentCleanups.push(preparedQueued.cleanup);
+        if (abortSignal.aborted) break;
+        emitAndPersistSteeredUser(queuedSteer, false);
         const expandedQueuedSteer = await expandAtFileMentionsInPlainText(queuedSteer.content, cwd);
         activeContent = mergeRestartPromptContent(activeContent, expandedQueuedSteer);
         activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
@@ -722,13 +725,13 @@ export async function runSideChatExternalTurn(
             ? buildSideChatExternalContextPrompt(transcriptRuntime)
             : undefined;
         }
-        emitAndPersistSteeredUser(nextSteer, false);
-
         const preparedNext = await prepareExternalAttachments({
           attachments: nextSteer.attachments,
           cwd,
         });
         attachmentCleanups.push(preparedNext.cleanup);
+        if (abortSignal.aborted) break;
+        emitAndPersistSteeredUser(nextSteer, false);
         const expandedNextSteer = await expandAtFileMentionsInPlainText(nextSteer.content, cwd);
         activeContent = carryForwardActivePrompt
           ? mergeRestartPromptContent(activeContent, expandedNextSteer)
@@ -742,7 +745,12 @@ export async function runSideChatExternalTurn(
 
       acceptingSteers = false;
       notifyNativeSteerState();
-      if (attemptFailure) failure = attemptFailure;
+      if (attemptFailure) {
+        failure = attemptFailure;
+      } else if (interrupted && !abortSignal.aborted) {
+        interrupted = false;
+        failure = `${driver.label} cancelled the turn unexpectedly.`;
+      }
       break;
     }
   } catch (error) {

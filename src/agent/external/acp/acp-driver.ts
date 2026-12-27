@@ -12,6 +12,7 @@ import type {
   ExternalAgentKind,
   ExternalPermissionMode,
 } from '../../../agent-config/schema.js';
+import { createLogger } from '../../../utils/logger.js';
 import { deliveryForMcpCapabilityResult, normalizeXopcCapabilityId } from '../../../mcp/product-delivery.js';
 import { PLAN_MODE_INSTRUCTIONS, type SessionInteractionPolicy } from '../../session/interaction-policy-state.js';
 import { formatFileAttachmentsContext } from '../attachments.js';
@@ -54,6 +55,7 @@ import { AcpJsonRpcClient, AcpRpcError, asRecord, type AcpRecord } from './json-
 const STOP_TIMEOUT_MS = 1_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const AVAILABLE_COMMANDS_SETTLE_MS = 1_000;
+const log = createLogger('AcpExternalDriver');
 
 export interface AcpSpawnConfig {
   command: string;
@@ -789,6 +791,8 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
       let stopTimer: NodeJS.Timeout | undefined;
       let failed = false;
       let promptCompleted = false;
+      let emittedPromptOutput = false;
+      let lastStopReason = '';
       const promptAbort = new AbortController();
 
       const sendCancel = () => {
@@ -832,6 +836,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         if (kind === 'agent_message_chunk') {
           const text = contentBlockText(update.content);
           if (!text) return;
+          emittedPromptOutput = true;
           streamSequencer.emitTextDelta(text, str(update.messageId) || undefined);
           return;
         }
@@ -839,6 +844,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         if (kind === 'agent_thought_chunk') {
           const text = contentBlockText(update.content);
           if (!text) return;
+          emittedPromptOutput = true;
           streamSequencer.emitThinkingDelta(text);
           return;
         }
@@ -854,6 +860,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
             }))
             .filter((entry) => entry.step.length > 0);
           if (steps.length > 0) {
+            emittedPromptOutput = true;
             emit({ type: 'plan_updated', steps });
           }
           return;
@@ -895,6 +902,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
               diffChanges: extractDiffChanges(update.content, update.locations, normalized.kind),
             };
             tools.set(toolCallId, tracked);
+            emittedPromptOutput = true;
             emit({ type: 'tool_start', tool: tracked.tool });
           } else {
             const diffChanges = extractDiffChanges(update.content, update.locations, tracked.kind);
@@ -989,246 +997,290 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
 
       signal.addEventListener('abort', onAbort, { once: true });
       try {
-        const warm = existingBinding?.nativeSessionId
-          ? await checkoutPooledExternalSession<PooledAcpSession>(
-              context.conversationId,
-              buildFingerprint(existingBinding.nativeSessionId),
-            )
-          : undefined;
-
-        if (warm) {
-          client = warm.client;
-          sessionId = warm.sessionId;
-          initializeResult = warm.initializeResult;
-          activeSessionResult = warm.sessionResult;
-          resolvedModel = warm.resolvedModel;
-          resolvedThinking = warm.resolvedThinking;
-          resolvedMode = warm.resolvedMode;
-          sessionMetaApplied = warm.sessionMetaApplied;
-          client.setHandlers({ onNotification, onRequest });
-        } else {
-          client = new AcpJsonRpcClient({
-            command: spawnConfig.command,
-            args: spawnConfig.args,
-            cwd,
-            env: spawnConfig.env,
-            label: config.label,
-            notFoundMessage: config.notFoundMessage,
-            onNotification,
-            onRequest,
-            onNonJsonLine: config.onNonJsonLine,
-            onStderrLine: config.onStderrLine,
-          });
-
-          initializeResult = await client.request(
-            'initialize',
-            {
-              protocolVersion: 1,
-              clientCapabilities: {
-                fs: { readTextFile: false, writeTextFile: false },
-                terminal: false,
-              },
-              clientInfo: { name: 'xopc', title: 'xopc', version: '1' },
-            },
-            signal,
-          );
-
-          const configuredAuthMethod = config.authMethodId?.(execution);
-          if (config.authenticateEagerly && configuredAuthMethod) {
-            await client.request('authenticate', { methodId: configuredAuthMethod }, signal);
-          }
-
-          const sessionMeta = config.buildSessionMeta?.(initializeResult, instructions);
-          sessionMetaApplied = Boolean(sessionMeta);
-          const openSession = async (): Promise<{ id: string; result: AcpRecord }> => {
-            const agentCapabilities = asRecord(initializeResult.agentCapabilities);
-            const sessionCapabilities = asRecord(agentCapabilities?.sessionCapabilities);
-            const metaField = sessionMeta ? { _meta: sessionMeta } : {};
-
-            const acpMcpServers = context.mcpServers?.length
-              ? projectMcpServersForAcp(context.mcpServers)
-              : [];
-
-            if (existingBinding?.nativeSessionId) {
-              const nativeId = existingBinding.nativeSessionId;
-              if (sessionCapabilities?.resume != null) {
-                const resumed = await client!.request(
-                  'session/resume',
-                  { sessionId: nativeId, cwd, mcpServers: acpMcpServers, ...metaField },
-                  signal,
-                );
-                return { id: str(resumed.sessionId) || nativeId, result: resumed };
-              }
-              if (agentCapabilities?.loadSession === true) {
-                const loaded = await client!.request(
-                  'session/load',
-                  { sessionId: nativeId, cwd, mcpServers: acpMcpServers, ...metaField },
-                  signal,
-                );
-                return { id: str(loaded.sessionId) || nativeId, result: loaded };
-              }
-              throw new Error(`${config.label} ACP server does not advertise session/resume or session/load support.`);
-            }
-
-            const created = await client!.request(
-              'session/new',
-              { cwd, mcpServers: acpMcpServers, ...metaField },
-              signal,
-            );
-            const createdId = str(created.sessionId).trim();
-            if (!createdId) throw new Error(`${config.label} did not return a session ID.`);
-            return { id: createdId, result: created };
-          };
-
-          let opened: { id: string; result: AcpRecord };
-          try {
-            opened = await openSession();
-          } catch (error) {
-            if (!isAuthRequiredRpcError(error)) throw error;
-            const authMethodId = selectAuthMethodId(initializeResult, configuredAuthMethod);
-            if (!authMethodId) throw new Error(config.signInRequiredMessage, { cause: error });
-            await client.request('authenticate', { methodId: authMethodId }, signal);
-            opened = await openSession();
-          }
-
-          sessionId = opened.id;
-          activeSessionResult = opened.result;
-          resolvedModel = extractCurrentModel(opened.result);
-          resolvedThinking = findAcpThinkingConfigOption(opened.result)?.currentValue;
-          resolvedMode = findAcpAvailableModes(opened.result).currentModeId;
-        }
-
-        const currentSessionResult = activeSessionResult ?? {};
-        const requestedModel = context.modelOverride?.trim() || execution.model?.trim();
-        if (requestedModel && requestedModel !== resolvedModel) {
-          const modelConfigOpt = Array.isArray(currentSessionResult.configOptions)
-            ? currentSessionResult.configOptions
-                .map(asRecord)
-                .find((opt) => opt?.type === 'select' && (opt.id === 'model' || str(opt.category).toLowerCase() === 'model'))
+        for (let warmAttempt = 0; warmAttempt < 2; warmAttempt += 1) {
+          const warm = warmAttempt === 0 && existingBinding?.nativeSessionId
+            ? await checkoutPooledExternalSession<PooledAcpSession>(
+                context.conversationId,
+                buildFingerprint(existingBinding.nativeSessionId),
+                { nativeSessionId: existingBinding.nativeSessionId },
+              )
             : undefined;
-          const modelConfigId = str(modelConfigOpt?.id).trim() || 'model';
-          try {
-            const setRes = await client.request(
-              'session/set_config_option',
-              { sessionId, configId: modelConfigId, value: requestedModel },
+          const usedWarmClient = Boolean(warm);
+
+          if (warm) {
+            client = warm.client;
+            sessionId = warm.sessionId;
+            initializeResult = warm.initializeResult;
+            activeSessionResult = warm.sessionResult;
+            resolvedModel = warm.resolvedModel;
+            resolvedThinking = warm.resolvedThinking;
+            resolvedMode = warm.resolvedMode;
+            sessionMetaApplied = warm.sessionMetaApplied;
+            client.setHandlers({ onNotification, onRequest });
+          } else {
+            client = new AcpJsonRpcClient({
+              command: spawnConfig.command,
+              args: spawnConfig.args,
+              cwd,
+              env: spawnConfig.env,
+              label: config.label,
+              notFoundMessage: config.notFoundMessage,
+              onNotification,
+              onRequest,
+              onNonJsonLine: config.onNonJsonLine,
+              onStderrLine: config.onStderrLine,
+            });
+
+            initializeResult = await client.request(
+              'initialize',
+              {
+                protocolVersion: 1,
+                clientCapabilities: {
+                  fs: { readTextFile: false, writeTextFile: false },
+                  terminal: false,
+                },
+                clientInfo: { name: 'xopc', title: 'xopc', version: '1' },
+              },
               signal,
             );
-            resolvedModel = requestedModel;
-            if (Array.isArray(setRes.configOptions)) {
-              activeSessionResult = { ...currentSessionResult, configOptions: setRes.configOptions };
-            }
-          } catch {
-            // Fall back to the agent's negotiated model if set_config_option is unsupported.
-          }
-        }
 
-        const requestedThinking = context.thinkingLevel?.trim();
-        if (requestedThinking) {
-          const thinkingOpt = findAcpThinkingConfigOption(activeSessionResult ?? currentSessionResult);
-          if (thinkingOpt) {
-            const matchedValue = matchAcpThinkingRawValue(requestedThinking, thinkingOpt.rawValues);
-            if (matchedValue && matchedValue !== (resolvedThinking ?? thinkingOpt.currentValue)) {
-              try {
-                await client.request(
-                  'session/set_config_option',
-                  { sessionId, configId: thinkingOpt.configId, value: matchedValue },
-                  signal,
-                );
-                resolvedThinking = matchedValue;
-              } catch {
-                // Ignore if the runtime rejects a thinking effort override on this model.
+            const configuredAuthMethod = config.authMethodId?.(execution);
+            if (config.authenticateEagerly && configuredAuthMethod) {
+              await client.request('authenticate', { methodId: configuredAuthMethod }, signal);
+            }
+
+            const sessionMeta = config.buildSessionMeta?.(initializeResult, instructions);
+            sessionMetaApplied = Boolean(sessionMeta);
+            const openSession = async (): Promise<{ id: string; result: AcpRecord }> => {
+              const agentCapabilities = asRecord(initializeResult.agentCapabilities);
+              const sessionCapabilities = asRecord(agentCapabilities?.sessionCapabilities);
+              const metaField = sessionMeta ? { _meta: sessionMeta } : {};
+
+              const acpMcpServers = context.mcpServers?.length
+                ? projectMcpServersForAcp(context.mcpServers)
+                : [];
+
+              if (existingBinding?.nativeSessionId) {
+                const nativeId = existingBinding.nativeSessionId;
+                if (sessionCapabilities?.resume != null) {
+                  const resumed = await client!.request(
+                    'session/resume',
+                    { sessionId: nativeId, cwd, mcpServers: acpMcpServers, ...metaField },
+                    signal,
+                  );
+                  return { id: str(resumed.sessionId) || nativeId, result: resumed };
+                }
+                if (agentCapabilities?.loadSession === true) {
+                  const loaded = await client!.request(
+                    'session/load',
+                    { sessionId: nativeId, cwd, mcpServers: acpMcpServers, ...metaField },
+                    signal,
+                  );
+                  return { id: str(loaded.sessionId) || nativeId, result: loaded };
+                }
+                throw new Error(`${config.label} ACP server does not advertise session/resume or session/load support.`);
               }
-            }
-          }
-        }
 
-        // Synchronize native ACP session mode when advertised (e.g. Plan vs Auto/Ask).
-        let nativePlanModeApplied = false;
-        const modeInfo = findAcpAvailableModes(activeSessionResult ?? currentSessionResult);
-        const targetMode = selectTargetAcpMode(modeInfo.availableModeIds, sessionPolicy, permissionMode);
-        if (targetMode) {
-          if (targetMode !== (resolvedMode ?? modeInfo.currentModeId)) {
+              const created = await client!.request(
+                'session/new',
+                { cwd, mcpServers: acpMcpServers, ...metaField },
+                signal,
+              );
+              const createdId = str(created.sessionId).trim();
+              if (!createdId) throw new Error(`${config.label} did not return a session ID.`);
+              return { id: createdId, result: created };
+            };
+
+            let opened: { id: string; result: AcpRecord };
             try {
-              if (modeInfo.modeConfigId) {
-                await client.request(
-                  'session/set_config_option',
-                  { sessionId, configId: modeInfo.modeConfigId, value: targetMode },
-                  signal,
-                );
-              } else {
-                await client.request('session/set_mode', { sessionId, modeId: targetMode }, signal);
+              opened = await openSession();
+            } catch (error) {
+              if (!isAuthRequiredRpcError(error)) throw error;
+              const authMethodId = selectAuthMethodId(initializeResult, configuredAuthMethod);
+              if (!authMethodId) throw new Error(config.signInRequiredMessage, { cause: error });
+              await client.request('authenticate', { methodId: authMethodId }, signal);
+              opened = await openSession();
+            }
+
+            sessionId = opened.id;
+            activeSessionResult = opened.result;
+            resolvedModel = extractCurrentModel(opened.result);
+            resolvedThinking = findAcpThinkingConfigOption(opened.result)?.currentValue;
+            resolvedMode = findAcpAvailableModes(opened.result).currentModeId;
+          }
+
+          const currentSessionResult = activeSessionResult ?? {};
+          const requestedModel = context.modelOverride?.trim() || execution.model?.trim();
+          if (requestedModel && requestedModel !== resolvedModel) {
+            const modelConfigOpt = Array.isArray(currentSessionResult.configOptions)
+              ? currentSessionResult.configOptions
+                  .map(asRecord)
+                  .find((opt) => opt?.type === 'select' && (opt.id === 'model' || str(opt.category).toLowerCase() === 'model'))
+              : undefined;
+            const modelConfigId = str(modelConfigOpt?.id).trim() || 'model';
+            try {
+              const setRes = await client.request(
+                'session/set_config_option',
+                { sessionId, configId: modelConfigId, value: requestedModel },
+                signal,
+              );
+              resolvedModel = requestedModel;
+              if (Array.isArray(setRes.configOptions)) {
+                activeSessionResult = { ...currentSessionResult, configOptions: setRes.configOptions };
               }
-              resolvedMode = targetMode;
             } catch {
-              // Best-effort mode sync; permission callbacks still enforce sessionPolicy.
+              // Fall back to the agent's negotiated model if set_config_option is unsupported.
             }
           }
-          if ((resolvedMode ?? modeInfo.currentModeId)?.toLowerCase() === 'plan') {
-            nativePlanModeApplied = true;
+
+          const requestedThinking = context.thinkingLevel?.trim();
+          if (requestedThinking) {
+            const thinkingOpt = findAcpThinkingConfigOption(activeSessionResult ?? currentSessionResult);
+            if (thinkingOpt) {
+              const matchedValue = matchAcpThinkingRawValue(requestedThinking, thinkingOpt.rawValues);
+              if (matchedValue && matchedValue !== (resolvedThinking ?? thinkingOpt.currentValue)) {
+                try {
+                  await client.request(
+                    'session/set_config_option',
+                    { sessionId, configId: thinkingOpt.configId, value: matchedValue },
+                    signal,
+                  );
+                  resolvedThinking = matchedValue;
+                } catch {
+                  // Ignore if the runtime rejects a thinking effort override on this model.
+                }
+              }
+            }
           }
-        }
 
-        emit({
-          type: 'session_bound',
-          nativeSessionId: sessionId,
-          ...(resolvedModel ? { model: resolvedModel } : {}),
-        });
-        signal.throwIfAborted();
-
-        const isSlashCommand = isExternalLeadingSlashCommand(content);
-        const basePrompt =
-          !existingBinding && instructions && !sessionMetaApplied && !isSlashCommand
-            ? `${instructions}\n\n${content}`
-            : content;
-        const promptText =
-          sessionPolicy.mode === 'plan' && !nativePlanModeApplied && !isSlashCommand
-            ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${basePrompt}`
-            : basePrompt;
-        const promptCaps = asRecord(asRecord(initializeResult.agentCapabilities)?.promptCapabilities);
-        const supportsImageBlocks = promptCaps?.image === true;
-        const promptBlocks = buildAcpPromptBlocks({
-          promptText,
-          attachments,
-          supportsImageBlocks,
-        });
-
-        acceptingPromptUpdates = true;
-        const promptResult = await client.request(
-          'session/prompt',
-          { sessionId, prompt: promptBlocks },
-          promptAbort.signal,
-          null,
-        );
-        clearTimeout(stopTimer);
-        stopTimer = undefined;
-        promptCompleted = true;
-
-        streamSequencer.flushAll();
-        const promptUsage = asRecord(promptResult.usage);
-        if (promptUsage) {
-          const input = typeof promptUsage.inputTokens === 'number' ? promptUsage.inputTokens : 0;
-          const output = typeof promptUsage.outputTokens === 'number' ? promptUsage.outputTokens : 0;
-          const totalTokens = typeof promptUsage.totalTokens === 'number' ? promptUsage.totalTokens : input + output;
-          if (input || output || totalTokens) {
-            emit({ type: 'usage', usage: { input, output, totalTokens } });
+          // Synchronize native ACP session mode when advertised (e.g. Plan vs Auto/Ask).
+          let nativePlanModeApplied = false;
+          const modeInfo = findAcpAvailableModes(activeSessionResult ?? currentSessionResult);
+          const targetMode = selectTargetAcpMode(modeInfo.availableModeIds, sessionPolicy, permissionMode);
+          if (targetMode) {
+            if (targetMode !== (resolvedMode ?? modeInfo.currentModeId)) {
+              try {
+                if (modeInfo.modeConfigId) {
+                  await client.request(
+                    'session/set_config_option',
+                    { sessionId, configId: modeInfo.modeConfigId, value: targetMode },
+                    signal,
+                  );
+                } else {
+                  await client.request('session/set_mode', { sessionId, modeId: targetMode }, signal);
+                }
+                resolvedMode = targetMode;
+              } catch {
+                // Best-effort mode sync; permission callbacks still enforce sessionPolicy.
+              }
+            }
+            if ((resolvedMode ?? modeInfo.currentModeId)?.toLowerCase() === 'plan') {
+              nativePlanModeApplied = true;
+            }
           }
-        }
 
-        const stopReason = str(promptResult.stopReason).toLowerCase();
-        if (stopReason === 'cancelled' || signal.aborted) {
-          emit({ type: 'turn_done', status: 'interrupted' });
-        } else if (stopReason === 'refusal' || stopReason === 'error') {
-          failed = true;
           emit({
-            type: 'turn_done',
-            status: 'failed',
-            errorMessage:
-              stopReason === 'refusal'
-                ? `${config.label} refused this request.`
-                : `${config.label} did not complete the turn.`,
+            type: 'session_bound',
+            nativeSessionId: sessionId,
+            ...(resolvedModel ? { model: resolvedModel } : {}),
           });
-        } else {
-          emit({ type: 'turn_done', status: 'completed' });
+          signal.throwIfAborted();
+
+          const isSlashCommand = isExternalLeadingSlashCommand(content);
+          const basePrompt =
+            !existingBinding && instructions && !sessionMetaApplied && !isSlashCommand
+              ? `${instructions}\n\n${content}`
+              : content;
+          const promptText =
+            sessionPolicy.mode === 'plan' && !nativePlanModeApplied && !isSlashCommand
+              ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${basePrompt}`
+              : basePrompt;
+          const promptCaps = asRecord(asRecord(initializeResult.agentCapabilities)?.promptCapabilities);
+          const supportsImageBlocks = promptCaps?.image === true;
+          const promptBlocks = buildAcpPromptBlocks({
+            promptText,
+            attachments,
+            supportsImageBlocks,
+          });
+
+          acceptingPromptUpdates = true;
+          const promptResult = await client.request(
+            'session/prompt',
+            { sessionId, prompt: promptBlocks },
+            promptAbort.signal,
+            null,
+          );
+          clearTimeout(stopTimer);
+          stopTimer = undefined;
+
+          const stopReason = str(promptResult.stopReason).toLowerCase();
+          if (
+            usedWarmClient
+            && warmAttempt === 0
+            && stopReason === 'cancelled'
+            && !signal.aborted
+            && !cancelSent
+            && !emittedPromptOutput
+          ) {
+            // A pooled ACP process can carry stale cancel state from a prior steer/stop.
+            // Discard it and retry once on a clean cold session/resume process.
+            acceptingPromptUpdates = false;
+            log.warn(
+              {
+                conversationId: context.conversationId,
+                sessionId,
+                label: config.label,
+                phase: 'acp_warm_cancelled_retry',
+              },
+              `${config.label} warm ACP session returned unexpected cancelled with no output; retrying on a fresh process`,
+            );
+            const staleClient = client;
+            client = undefined;
+            sessionId = undefined;
+            activeSessionResult = undefined;
+            resolvedModel = undefined;
+            resolvedThinking = undefined;
+            resolvedMode = undefined;
+            sessionMetaApplied = false;
+            tools.clear();
+            finishedTools.clear();
+            ignoredTools.clear();
+            await disposePooledExternalSession(context.conversationId, true);
+            await staleClient?.close(true);
+            signal.throwIfAborted();
+            continue;
+          }
+
+          promptCompleted = true;
+          lastStopReason = stopReason;
+
+          streamSequencer.flushAll();
+          const promptUsage = asRecord(promptResult.usage);
+          if (promptUsage) {
+            const input = typeof promptUsage.inputTokens === 'number' ? promptUsage.inputTokens : 0;
+            const output = typeof promptUsage.outputTokens === 'number' ? promptUsage.outputTokens : 0;
+            const totalTokens = typeof promptUsage.totalTokens === 'number' ? promptUsage.totalTokens : input + output;
+            if (input || output || totalTokens) {
+              emit({ type: 'usage', usage: { input, output, totalTokens } });
+            }
+          }
+
+          if (stopReason === 'cancelled' || signal.aborted) {
+            emit({ type: 'turn_done', status: 'interrupted' });
+          } else if (stopReason === 'refusal' || stopReason === 'error') {
+            failed = true;
+            emit({
+              type: 'turn_done',
+              status: 'failed',
+              errorMessage:
+                stopReason === 'refusal'
+                  ? `${config.label} refused this request.`
+                  : `${config.label} did not complete the turn.`,
+            });
+          } else {
+            emit({ type: 'turn_done', status: 'completed' });
+          }
+          break;
         }
       } catch (error) {
         failed = true;
@@ -1240,10 +1292,17 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         acceptingPromptUpdates = false;
         signal.removeEventListener('abort', onAbort);
         clearTimeout(stopTimer);
+        // Never return a process whose session/cancel crossed end_turn (unconsumed cancel
+        // would poison the next prompt) or that unexpectedly cancelled without an abort.
+        const cancelUnconsumed = cancelSent && lastStopReason !== 'cancelled';
+        const unexpectedCancel = !signal.aborted && lastStopReason === 'cancelled';
         const reusable =
           !failed
           && promptCompleted
           && !promptAbort.signal.aborted
+          && !cancelUnconsumed
+          && !unexpectedCancel
+          && (!signal.aborted || lastStopReason === 'cancelled')
           && Boolean(client && sessionId)
           && client!.isAlive();
         if (reusable && client && sessionId) {
@@ -1270,7 +1329,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           if (client) trackExternalSessionDisposal(context.conversationId, client.close(true), sessionId);
         } else {
           await disposePooledExternalSession(context.conversationId, true);
-          await client?.close(Boolean(failed));
+          await client?.close(Boolean(failed || unexpectedCancel));
         }
       }
     },

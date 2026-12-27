@@ -684,6 +684,8 @@ export async function* runExternalProjectTurn(
         return false;
       }
 
+      if (!acceptingSteers || signal.aborted) return false;
+
       emitAndPersistSteeredUser({
         displayContent: steerText,
         attachments: options?.attachments,
@@ -772,13 +774,14 @@ export async function* runExternalProjectTurn(
         // or inter-attempt attachment prep) so they never wait for a stale attempt to finish.
         while (!signal.aborted && pendingRestartSteers.length > 0) {
           const queuedSteer = pendingRestartSteers.shift()!;
-          emitAndPersistSteeredUser(queuedSteer);
-          queuedSteer.onHandled?.();
           const preparedQueued = await prepareExternalAttachments({
             attachments: queuedSteer.attachments,
             cwd,
           });
           attachmentCleanups.push(preparedQueued.cleanup);
+          signal.throwIfAborted();
+          emitAndPersistSteeredUser(queuedSteer);
+          queuedSteer.onHandled?.();
           activeContent = mergeRestartPromptContent(activeContent, queuedSteer.promptContent);
           activeAttachments = [...activeAttachments, ...preparedQueued.attachments];
           activeClientMessageId = queuedSteer.clientMessageId;
@@ -875,14 +878,16 @@ export async function* runExternalProjectTurn(
           failure = undefined;
           attemptSeq += 1;
 
-          emitAndPersistSteeredUser(nextSteer);
-          nextSteer.onHandled?.();
-
           const preparedNext = await prepareExternalAttachments({
             attachments: nextSteer.attachments,
             cwd,
           });
           attachmentCleanups.push(preparedNext.cleanup);
+          signal.throwIfAborted();
+
+          emitAndPersistSteeredUser(nextSteer);
+          nextSteer.onHandled?.();
+
           activeContent = carryForwardActivePrompt
             ? mergeRestartPromptContent(activeContent, nextSteer.promptContent)
             : nextSteer.promptContent;
@@ -895,7 +900,12 @@ export async function* runExternalProjectTurn(
 
         acceptingSteers = false;
         notifyNativeSteerState();
-        if (attemptFailure) failure = attemptFailure;
+        if (attemptFailure) {
+          failure = attemptFailure;
+        } else if (interrupted && !signal.aborted) {
+          interrupted = false;
+          failure = `${driver.label} cancelled the turn unexpectedly.`;
+        }
         break;
       }
 
