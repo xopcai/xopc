@@ -52,6 +52,9 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             LocalMotionAllowed provides motionAllowed,
             LocalCloudAuthActions provides CloudAuthActions(
               enabled = true,
+              fetchAuthProviders = gateway::fetchCloudAuthProviders,
+              startSocialSignIn = gateway::startCloudSocialSignIn,
+              completeSocialSignIn = gateway::completeCloudSocialSignIn,
               sendOtp = gateway::sendCloudOtp,
               signInWithOtp = gateway::signInCloudWithOtp,
               refreshBootstrap = gateway::refreshCloudBootstrap,

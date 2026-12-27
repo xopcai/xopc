@@ -64,6 +64,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, colorScheme: String,
   language: String, section: String, insets: PaddingValues, onBack: () -> Unit,
+  cloudProfile: GatewayProfile? = profile?.takeIf { it.isCloud },
+  fallbackSelfHostedName: String? = null,
+  onOpenCloudAccount: () -> Unit = {},
+  onOpenCloudSignIn: () -> Unit = {},
   onOpenGateways: () -> Unit = {},
   onOpenSharing: () -> Unit = {},
   onOpenStorage: () -> Unit = {},
@@ -101,6 +105,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
     }
   }
   val headerTitle = when (section) {
+    "account" -> stringResource(R.string.cloud_account_section)
     "notifications" -> stringResource(R.string.push_title)
     "storage" -> stringResource(R.string.settings_storage_cache)
     "appearance" -> stringResource(R.string.settings_appearance)
@@ -236,11 +241,27 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             initialSnapshot = storageSnapshot,
             onSnapshotUpdated = { storageSnapshot = it },
           )
+        } else if (currentSection == "account") {
+          if (cloudProfile != null) {
+            CloudAccountSettingsSection(
+              profile = cloudProfile,
+              actions = LocalCloudAuthActions.current,
+              fallbackHostName = fallbackSelfHostedName,
+            )
+          } else {
+            SettingsAccountHeaderCard(
+              cloudProfile = null,
+              onClick = onOpenCloudSignIn,
+            )
+          }
         } else if (currentSection == "about") {
           AboutAppContent(version, appUpdateState, appUpdateActions)
         } else {
-          if (profile != null && profile.isCloud) {
-            CloudAccountSettingsSection(profile, LocalCloudAuthActions.current)
+          if (LocalCloudAuthActions.current.enabled || cloudProfile != null) {
+            SettingsAccountHeaderCard(
+              cloudProfile = cloudProfile,
+              onClick = { if (cloudProfile != null) onOpenCloudAccount() else onOpenCloudSignIn() },
+            )
           }
           if (profile != null) {
             SettingsSectionLabel(R.string.settings_personalization)
@@ -249,8 +270,13 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
               "settings-privacy-memory")
           }
           SettingsSectionLabel(R.string.settings_connection_notifications)
-          SettingsRow(profile?.name ?: stringResource(R.string.gateways_title),
-            if (profile != null) stringResource(R.string.settings_active_gateway) else "", true, onOpenGateways)
+          SettingsRow(
+            stringResource(R.string.connections_title),
+            profile?.name ?: "",
+            true,
+            onOpenGateways,
+            "settings-gateways",
+          )
           if (profile != null && onOpenModelSettings != null) {
             SettingsRow(stringResource(R.string.ms_title), "", true, onOpenModelSettings, "settings-models")
           }
@@ -396,7 +422,7 @@ private fun SchemePreview(scheme: String, dark: Boolean, modifier: Modifier = Mo
 }
 
 @Composable
-private fun SettingsSectionLabel(label: Int) {
+internal fun SettingsSectionLabel(label: Int) {
   Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))

@@ -4,6 +4,7 @@ import { XopcGatewayProbe, XopcProfile } from '../model/gateway';
 import { pushNotifications } from '../service/pushNotifications';
 
 export type XopcGatewayPage = 'hidden' | 'manage' | 'add';
+export type XopcGatewayAddMode = 'welcome' | 'cloud' | 'self-hosted' | 'scan' | 'paste-link';
 
 export interface XopcGatewayProbeState {
   gatewayId: string; phase: string; result?: XopcGatewayProbe; error: string;
@@ -17,6 +18,8 @@ export class XopcConnectionViewModel {
   @Trace confirmationCode: string = '';
   @Trace errorMessage: string = '';
   @Trace gatewayPage: XopcGatewayPage = 'hidden';
+  @Trace gatewayAddMode: XopcGatewayAddMode = 'self-hosted';
+  @Trace accountSettingsTrigger: number = 0;
   @Trace profiles: XopcProfile[] = [];
   @Trace activeGatewayId: string = '';
   @Trace activeRouteId: string = '';
@@ -72,9 +75,20 @@ export class XopcConnectionViewModel {
     this.probeGeneration++;
     this.syncProfiles();
   }
-  addGateway(): void {
+  addGateway(mode: XopcGatewayAddMode = 'self-hosted'): void {
     if (this.busy) return;
-    this.gatewayPage = 'add'; this.errorMessage = '';
+    this.gatewayAddMode = mode;
+    this.gatewayPage = 'add';
+    this.errorMessage = '';
+  }
+
+  openCloudSignIn(): void {
+    this.addGateway('cloud');
+  }
+
+  requestOpenCloudAccount(): void {
+    this.gatewayPage = 'hidden';
+    this.accountSettingsTrigger++;
   }
 
   async activate(gatewayId: string): Promise<void> {
@@ -168,6 +182,45 @@ export class XopcConnectionViewModel {
     finally {
       this.busy = false; this.confirmationCode = ''; this.syncProfiles();
       if (!this.errorMessage && (this.gatewayPage === 'add' || this.profiles.length > 0)) this.gatewayPage = 'manage';
+    }
+  }
+
+  async fetchCloudAuthProviders(): Promise<string[]> {
+    const discovered = await gatewaySession.cloudAuth.fetchAuthProviders();
+    if (!discovered || discovered.providers.length === 0) return ['google', 'github'];
+    const supported = discovered.providers.filter((p: string): boolean => p === 'google' || p === 'github');
+    return supported.length > 0 ? supported : ['google', 'github'];
+  }
+
+  async startCloudSocialSignIn(provider: string): Promise<string> {
+    if (this.busy) throw new Error('BUSY');
+    this.busy = true; this.errorMessage = '';
+    try {
+      return await gatewaySession.cloudAuth.startSocialSignInUrl(provider);
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async completeCloudSocialSignIn(provider: string, callbackUri: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.errorMessage = '';
+    try {
+      const tokens = await gatewaySession.cloudAuth.completeSocialSignIn(provider, callbackUri, 'HarmonyOS');
+      realtimeClient.reset(); pushNotifications.reset();
+      const profile = await gatewaySession.activateCloudSession(tokens, tokens.email ?? '');
+      this.gatewayName = profile.name; this.connected = true;
+      if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
+      this.syncProfiles();
+      realtimeClient.start();
+    } catch (error) {
+      this.errorMessage = (error as Error).message;
+      throw error as Error;
+    } finally {
+      this.syncProfiles(); this.busy = false;
     }
   }
 

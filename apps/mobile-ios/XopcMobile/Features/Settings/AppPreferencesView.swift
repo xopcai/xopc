@@ -37,11 +37,12 @@ struct AppSettingsView: View {
                 } label: {
                     LabeledContent {
                         Text(gatewayName)
+                            .foregroundStyle(.secondary)
                     } label: {
-                        Label("Gateway 管理", systemImage: "network")
+                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "network")
                     }
                 }
-                .accessibilityLabel("Gateway 管理")
+                .accessibilityLabel(AppLocalization.string("connections_title", locale: locale))
                 NavigationLink {
                     ModelSettingsView(configuration: configuration)
                 } label: {
@@ -159,9 +160,9 @@ struct DisconnectedSettingsView: View {
                     Button {
                         onOpenGatewaySettings()
                     } label: {
-                        Label("Gateway 管理", systemImage: "network")
+                        Label(AppLocalization.string("connections_title", locale: locale), systemImage: "network")
                     }
-                    .accessibilityLabel("Gateway 管理")
+                    .accessibilityLabel(AppLocalization.string("connections_title", locale: locale))
                     .accessibilityIdentifier("settings-gateways")
                 }
                 Section("数据与分享") {

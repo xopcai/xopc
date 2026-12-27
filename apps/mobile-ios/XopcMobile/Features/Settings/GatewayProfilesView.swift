@@ -25,57 +25,133 @@ struct GatewayProfilesView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
     @State private var probeStates: [String: GatewayProbeState] = [:]
     @State private var probeRequests: [String: UUID] = [:]
     @State private var pathSnapshots: [String: XopcLinkPathSnapshot] = [:]
     @State private var reprobingProfiles: Set<String> = []
-    @State private var editing = false
+    @State private var showingAddSheet = false
+    @State private var pendingAddAction: PendingAddConnectionAction?
+    @State private var showingCloudAccount = false
+    @State private var editorLaunchMode: GatewayPairingLaunchMode?
     @State private var activationProfile: GatewayProfile?
     @State private var deleteProfile: GatewayProfile?
     @State private var detailProfile: GatewayProfile?
     @State private var renameProfile: GatewayProfile?
     @State private var renameText = ""
 
+    private var cloudProfile: GatewayProfile? {
+        profiles.first(where: \.isCloud)
+    }
+
+    private var selfHostedProfiles: [GatewayProfile] {
+        profiles.filter { !$0.isCloud }
+    }
+
+    private func localized(_ key: String) -> String {
+        AppLocalization.string(key, locale: locale)
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    if profiles.isEmpty {
-                        ContentUnavailableView {
-                            Label("还没有连接 Gateway", systemImage: "network")
-                        } description: {
-                            Text("在电脑上生成连接二维码后，点右上角添加。")
+                Section(localized("connections_section_cloud")) {
+                    if let cloudProfile {
+                        CloudConnectionRow(
+                            profile: cloudProfile,
+                            isActive: cloudProfile.id == activeProfileID,
+                            isSwitching: activationProfile?.id == cloudProfile.id,
+                            probe: probeStates[cloudProfile.id],
+                            onSelect: {
+                                guard cloudProfile.id != activeProfileID, activationProfile == nil else { return }
+                                activationProfile = cloudProfile
+                            },
+                            onDetails: { showingCloudAccount = true }
+                        )
+                    } else if let onAddCloud {
+                        Button(action: onAddCloud) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "icloud.fill")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(mobileTheme.action)
+                                    .frame(width: 38, height: 38)
+                                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(localized("登录 XOPC Cloud"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(mobileTheme.action)
+                                    Text(localized("connections_cloud_signin_hint"))
+                                        .mobileTextStyle(.caption)
+                                        .foregroundStyle(mobileTheme.secondary)
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.tertiary)
+                            }
+                            .padding(.vertical, 2)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("connections-inline-cloud-signin")
+                    }
+                }
+
+                Section {
+                    if selfHostedProfiles.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(localized("connections_self_hosted_empty_title"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.foreground)
+                            Text(localized("connections_self_hosted_empty_subtitle"))
+                                .mobileTextStyle(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                     } else {
-                        ForEach(profiles) { profile in
-                            GatewayProfileRow(
+                        ForEach(selfHostedProfiles) { profile in
+                            SelfHostedConnectionRow(
                                 profile: profile,
                                 isActive: profile.id == activeProfileID,
+                                isSwitching: activationProfile?.id == profile.id,
                                 isP2pActive: isActiveP2pProfile(profile),
                                 probe: probeStates[profile.id],
                                 pathSnapshot: pathSnapshots[profile.id],
-                                isReprobingNetwork: reprobingProfiles.contains(profile.id),
-                                onProbe: { Task { _ = await probe(profile) } },
-                                onReprobeNetwork: { Task { await reprobeNetwork(for: profile) } },
-                                onActivate: {
-                                    guard activationProfile == nil else { return }
+                                onSelect: {
+                                    guard profile.id != activeProfileID, activationProfile == nil else { return }
                                     activationProfile = profile
                                 },
+                                onDetails: { detailProfile = profile },
                                 onRename: {
                                     renameText = profile.name
                                     renameProfile = profile
                                 },
-                                onDetails: { detailProfile = profile },
                                 onRemove: { deleteProfile = profile }
                             )
                         }
                     }
+                } header: {
+                    Text(localized("connections_section_self_hosted"))
+                } footer: {
+                    Text(localized("connections_footer_note"))
                 }
+
                 if let storageError {
                     Section { Label(storageError, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
             }
-            .mobilePageTitle(Text("Gateway 管理"))
+            .refreshable {
+                await probeAll()
+                if let active = profiles.first(where: { $0.id == activeProfileID }) {
+                    await refreshPathSnapshot(for: active)
+                }
+            }
+            .mobilePageTitle(Text(localized("connections_title")))
+            .navigationDestination(isPresented: $showingCloudAccount) {
+                PlatformAccountView()
+            }
             .navigationDestination(item: $detailProfile) { profile in
                 let currentProfile = profiles.first(where: { $0.id == profile.id }) ?? profile
                 GatewayProfileDetailView(
@@ -92,7 +168,8 @@ struct GatewayProfilesView: View {
                     onRename: {
                         renameText = currentProfile.name
                         renameProfile = currentProfile
-                    }
+                    },
+                    onRemove: currentProfile.isCloud ? nil : { deleteProfile = currentProfile }
                 )
             }
             .toolbar {
@@ -102,32 +179,57 @@ struct GatewayProfilesView: View {
                 }
                 .mobileTransparentToolbarItem()
                 ToolbarItem(placement: .topBarTrailing) {
-                    if let onAddCloud {
-                        Menu {
-                            Button {
-                                onAddCloud()
-                            } label: {
-                                Label("登录 XOPC Cloud", systemImage: "icloud")
-                            }
-                            Button {
-                                editing = true
-                            } label: {
-                                Label("配对自托管 Gateway", systemImage: "qrcode.viewfinder")
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.body.weight(.semibold))
-                        }
-                        .accessibilityLabel("添加")
-                    } else {
-                        MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) { editing = true }
+                    MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) {
+                        showingAddSheet = true
                     }
+                    .accessibilityIdentifier("gateways-add")
                 }
                 .mobileTransparentToolbarItem()
             }
-            .sheet(isPresented: $editing) {
-                GatewayProfileEditor(onPair: onPair)
-                    .mobileSheetPreset(.large)
+            .sheet(isPresented: $showingAddSheet, onDismiss: {
+                guard let action = pendingAddAction else { return }
+                pendingAddAction = nil
+                switch action {
+                case .cloud:
+                    onAddCloud?()
+                case .standard:
+                    editorLaunchMode = .standard
+                case .scanQR:
+                    editorLaunchMode = .scanQR
+                case .pasteLink:
+                    editorLaunchMode = .pasteLink
+                }
+            }) {
+                AddConnectionSheet(
+                    hasCloudAccount: cloudProfile != nil,
+                    canSignInCloud: onAddCloud != nil,
+                    onSelectCloud: {
+                        pendingAddAction = .cloud
+                        showingAddSheet = false
+                    },
+                    onSelectPairIntro: {
+                        pendingAddAction = .standard
+                        showingAddSheet = false
+                    },
+                    onSelectScanQR: {
+                        pendingAddAction = .scanQR
+                        showingAddSheet = false
+                    },
+                    onSelectPasteLink: {
+                        pendingAddAction = .pasteLink
+                        showingAddSheet = false
+                    }
+                )
+                .mobileSheetPreset(.compact)
+            }
+            .sheet(item: $editorLaunchMode) { mode in
+                GatewayProfileEditor(
+                    onPair: onPair,
+                    canCancel: true,
+                    hasCloudAccount: cloudProfile != nil,
+                    initialMode: mode
+                )
+                .mobileSheetPreset(.large)
             }
             .confirmationDialog(
                 "移除 Gateway？",
@@ -140,6 +242,9 @@ struct GatewayProfilesView: View {
             ) {
                 Button("移除", role: .destructive) {
                     if let deleteProfile {
+                        if detailProfile?.id == deleteProfile.id {
+                            detailProfile = nil
+                        }
                         onRemove(deleteProfile.id)
                     }
                     deleteProfile = nil
@@ -166,8 +271,16 @@ struct GatewayProfilesView: View {
             .task(id: activationProfile?.id) {
                 guard let profile = activationProfile else { return }
                 defer { activationProfile = nil }
-                if await probe(profile), !Task.isCancelled, onActivate(profile.id) {
+                let reachable = await probe(profile)
+                guard !Task.isCancelled else { return }
+                if reachable, onActivate(profile.id) {
                     dismiss()
+                } else if !reachable {
+                    if profile.isCloud {
+                        showingCloudAccount = true
+                    } else {
+                        detailProfile = profile
+                    }
                 }
             }
             .task(id: profiles.map { "\($0.id)|\($0.baseURL.absoluteString)" }) { await probeAll() }
@@ -327,119 +440,354 @@ enum GatewayProbeState: Equatable {
     }
 }
 
-private struct GatewayProfileRow: View {
+private enum PendingAddConnectionAction {
+    case cloud
+    case standard
+    case scanQR
+    case pasteLink
+}
+
+enum GatewayPairingLaunchMode: String, Identifiable {
+    case standard
+    case scanQR
+    case pasteLink
+
+    var id: String { rawValue }
+}
+
+private struct CloudConnectionRow: View {
     let profile: GatewayProfile
     let isActive: Bool
+    let isSwitching: Bool
+    let probe: GatewayProbeState?
+    let onSelect: () -> Void
+    let onDetails: () -> Void
+
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+
+    private var emailText: String? {
+        CloudRuntimeStatus.shared.bootstrap?.user.email
+    }
+
+    private var statusColor: Color {
+        if let lifecycle = CloudRuntimeStatus.shared.bootstrap?.cell.lifecycle {
+            return lifecycle == "online" ? mobileTheme.success : mobileTheme.tertiary
+        }
+        switch probe {
+        case .online: return mobileTheme.success
+        case .warning: return mobileTheme.warningForeground
+        case .offline: return mobileTheme.danger
+        case .none, .checking: return mobileTheme.tertiary
+        }
+    }
+
+    private var statusSummary: String {
+        let stateText: String = if let lifecycle = CloudRuntimeStatus.shared.bootstrap?.cell.lifecycle {
+            AppLocalization.string(lifecycle == "online" ? "cloud_instance_online" : "cloud_instance_standby", locale: locale)
+        } else {
+            switch probe {
+            case .online, .warning: AppLocalization.string("cloud_instance_online", locale: locale)
+            case .offline: AppLocalization.string("离线", locale: locale)
+            case .none, .checking: AppLocalization.string("探测中", locale: locale)
+            }
+        }
+        if let emailText, !emailText.isEmpty {
+            return "\(emailText) · \(stateText)"
+        }
+        return stateText
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onSelect) {
+                HStack(spacing: 12) {
+                    Image(systemName: "icloud.fill")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.action)
+                        .frame(width: 38, height: 38)
+                        .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.name)
+                            .mobileTextStyle(.rowTitle)
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(statusColor)
+                                .frame(width: 7, height: 7)
+                            Text(statusSummary)
+                                .mobileTextStyle(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if isSwitching {
+                        ProgressView().controlSize(.small)
+                    } else if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("gateway-profile-\(profile.id)")
+
+            Button(action: onDetails) {
+                Image(systemName: "info.circle")
+                    .font(.body)
+                    .foregroundStyle(mobileTheme.tertiary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.string("platform_account_title", locale: locale))
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct SelfHostedConnectionRow: View {
+    let profile: GatewayProfile
+    let isActive: Bool
+    let isSwitching: Bool
     let isP2pActive: Bool
     let probe: GatewayProbeState?
     let pathSnapshot: XopcLinkPathSnapshot?
-    let isReprobingNetwork: Bool
-    let onProbe: () -> Void
-    let onReprobeNetwork: () -> Void
-    let onActivate: () -> Void
-    let onRename: () -> Void
+    let onSelect: () -> Void
     let onDetails: () -> Void
+    let onRename: () -> Void
     let onRemove: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
-    @State private var expanded = false
 
     private var isChinese: Bool {
         locale.identifier.hasPrefix("zh")
     }
 
+    private var statusColor: Color {
+        switch probe {
+        case .online: mobileTheme.success
+        case .warning: mobileTheme.warningForeground
+        case .offline: mobileTheme.danger
+        case .none, .checking: mobileTheme.tertiary
+        }
+    }
+
+    private var statusSummary: String {
+        if isP2pActive, let snapshot = pathSnapshot {
+            let base: String = switch snapshot.selectedKind {
+            case .directLan: isChinese ? "局域网直连" : "LAN Direct"
+            case .directIpv6: isChinese ? "IPv6 直连" : "IPv6 Direct"
+            case .directIpv4: isChinese ? "P2P 直连" : "P2P Direct"
+            case .relay: isChinese ? "加密中继" : "Encrypted Relay"
+            case .unknown: isChinese ? "P2P 连接" : "P2P Link"
+            }
+            if let rtt = snapshot.rttMs {
+                return "\(base) · \(rtt) ms"
+            }
+            return base
+        }
+        switch probe {
+        case .none, .checking:
+            return AppLocalization.string("探测中", locale: locale)
+        case let .online(ms, _, _):
+            return "\(AppLocalization.string("在线", locale: locale)) · \(ms) ms"
+        case let .warning(ms, _, _):
+            return "\(AppLocalization.string("高延迟", locale: locale)) · \(ms) ms"
+        case .offline:
+            return AppLocalization.string("离线", locale: locale)
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button {
-                MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { expanded.toggle() }
-            } label: {
+        HStack(spacing: 12) {
+            Button(action: onSelect) {
                 HStack(spacing: 12) {
-                    Image(systemName: profile.isCloud ? "icloud.fill" : "link")
-                        .mobileTextStyle(.sectionTitle)
-                        .foregroundStyle(.tint)
-                        .frame(width: 44, height: 44)
-                        .background(.blue.opacity(0.1), in: .rect(cornerRadius: 14))
-                    VStack(alignment: .leading, spacing: 4) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(width: 38, height: 38)
+                        .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.name)
+                            .mobileTextStyle(.rowTitle)
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(1)
                         HStack(spacing: 6) {
-                            Text(profile.name).mobileTextStyle(.rowTitle).foregroundStyle(.primary)
-                            if profile.isCloud {
-                                Text("Cloud")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.blue.opacity(0.12), in: Capsule())
-                            }
+                            Circle()
+                                .fill(statusColor)
+                                .frame(width: 7, height: 7)
+                            Text(statusSummary)
+                                .mobileTextStyle(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
                         }
-                        Text(profile.baseURL.host ?? profile.baseURL.absoluteString)
-                            .mobileTextStyle(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Text(profile.isCloud ? "云端状态" : "服务端版本")
-                            Text(verbatim: probe?.version ?? "—")
-                        }
-                        .mobileTextStyle(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer(minLength: 6)
-                    if isActive {
-                        Text("当前")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tint)
+                    Spacer(minLength: 4)
+                    if isSwitching {
+                        ProgressView().controlSize(.small)
+                    } else if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
                     }
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("gateway-profile-\(profile.id)")
-            HStack {
-                ProbeLabel(state: probe)
-                Spacer()
-                Button("探测", action: onProbe)
+
+            Button(action: onDetails) {
+                Image(systemName: "info.circle")
+                    .font(.body)
+                    .foregroundStyle(mobileTheme.tertiary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
             }
-            .mobileTextStyle(.caption)
-            if isP2pActive {
-                HStack(spacing: 8) {
-                    if let pathSnapshot {
-                        P2pPathBadge(snapshot: pathSnapshot)
-                    }
-                    Spacer()
-                    Button(action: onReprobeNetwork) {
-                        HStack(spacing: 4) {
-                            if isReprobingNetwork {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "antenna.radiowaves.left.and.right")
-                            }
-                            Text(isChinese ? "重新探测网络" : "Re-probe network")
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppLocalization.string("详情", locale: locale))
+        }
+        .padding(.vertical, 2)
+        .contextMenu {
+            Button(action: onDetails) { Label("详情", systemImage: "info.circle") }
+            Button(action: onRename) { Label("重命名", systemImage: "pencil") }
+            Divider()
+            Button(role: .destructive, action: onRemove) { Label("移除", systemImage: "trash") }
+        }
+    }
+}
+
+private struct AddConnectionSheet: View {
+    let hasCloudAccount: Bool
+    let canSignInCloud: Bool
+    let onSelectCloud: () -> Void
+    let onSelectPairIntro: () -> Void
+    let onSelectScanQR: () -> Void
+    let onSelectPasteLink: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
+
+    private func localized(_ key: String) -> String {
+        AppLocalization.string(key, locale: locale)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MobileSheetHeader(title: localized(hasCloudAccount ? "add_connection_sheet_title_self_hosted" : "add_connection_sheet_title")) {
+                dismiss()
+            }
+
+            VStack(spacing: 0) {
+                if !hasCloudAccount, canSignInCloud {
+                    sheetRow(
+                        icon: "icloud.fill",
+                        accentIcon: true,
+                        title: localized("登录 XOPC Cloud"),
+                        badge: localized("onboarding_recommended_badge"),
+                        subtitle: localized("add_connection_cloud_subtitle"),
+                        action: onSelectCloud
+                    )
+                    Divider().padding(.leading, 64)
+                    sheetRow(
+                        icon: "laptopcomputer",
+                        accentIcon: false,
+                        title: localized("add_connection_self_hosted_title"),
+                        badge: nil,
+                        subtitle: localized("add_connection_self_hosted_subtitle"),
+                        action: onSelectPairIntro
+                    )
+                } else {
+                    sheetRow(
+                        icon: "qrcode.viewfinder",
+                        accentIcon: true,
+                        title: localized("add_connection_scan_title"),
+                        badge: nil,
+                        subtitle: localized("add_connection_scan_subtitle"),
+                        action: onSelectScanQR
+                    )
+                    Divider().padding(.leading, 64)
+                    sheetRow(
+                        icon: "link",
+                        accentIcon: false,
+                        title: localized("pair_manual"),
+                        badge: nil,
+                        subtitle: localized("add_connection_link_subtitle"),
+                        action: onSelectPasteLink
+                    )
+                }
+            }
+            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(18), style: .continuous))
+
+            if hasCloudAccount {
+                Text(localized("add_connection_companion_note"))
+                    .mobileTextStyle(.caption)
+                    .foregroundStyle(mobileTheme.tertiary)
+                    .padding(.horizontal, 4)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
+        .padding(.top, 12)
+        .padding(.bottom, 20)
+        .background(mobileTheme.canvas.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    private func sheetRow(
+        icon: String,
+        accentIcon: Bool,
+        title: String,
+        badge: String?,
+        subtitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(accentIcon ? mobileTheme.action : mobileTheme.foreground)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        accentIcon ? mobileTheme.accentSoft : mobileTheme.input,
+                        in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                        if let badge {
+                            Text(badge)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.action)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(mobileTheme.accentSoft, in: Capsule())
                         }
                     }
-                    .disabled(isReprobingNetwork)
+                    Text(subtitle)
+                        .mobileTextStyle(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
                 }
-                .mobileTextStyle(.caption)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.tertiary)
             }
-            if expanded {
-                Divider()
-                Text(profile.baseURL.absoluteString)
-                    .mobileTextStyle(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                HStack(spacing: 12) {
-                    Button("详情", action: onDetails)
-                    Button("重命名", action: onRename)
-                    Spacer()
-                    Button("移除", role: .destructive, action: onRemove)
-                }
-                .mobileTextStyle(.secondary)
-                if !isActive {
-                    Button("切换", action: onActivate)
-                        .mobileTextStyle(.secondary)
-                        .disabled(probe?.isOnline != true)
-                }
-            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 8)
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
     }
 }
 
@@ -455,6 +803,7 @@ private struct GatewayProfileDetailView: View {
     let onReprobeNetwork: () -> Void
     let onSelectRoute: (URL) async throws -> Void
     let onRename: () -> Void
+    var onRemove: (() -> Void)?
     @Environment(\.locale) private var locale
     @State private var switchingRoute: URL?
     @State private var routeSwitchFailed = false
@@ -528,6 +877,13 @@ private struct GatewayProfileDetailView: View {
                     }
                     if routeSwitchFailed {
                         Text("无法连接所选线路，仍使用当前线路。").mobileTextStyle(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
+            if let onRemove {
+                Section {
+                    Button(role: .destructive, action: onRemove) {
+                        Label("移除此主机", systemImage: "trash")
                     }
                 }
             }
@@ -632,6 +988,8 @@ struct GatewayProfileEditor: View {
     let onPair: (String, @escaping @MainActor (String) -> Void) async throws -> Void
     let canCancel: Bool
     let onOpenSettings: (() -> Void)?
+    let hasCloudAccount: Bool
+    let initialMode: GatewayPairingLaunchMode
 
     @State private var link = ""
     @State private var showingScanner = false
@@ -641,16 +999,21 @@ struct GatewayProfileEditor: View {
     @State private var confirmationCode = ""
     @State private var errorMessage: String?
     @State private var pairingTask: Task<Void, Never>?
+    @State private var didApplyInitialMode = false
     @FocusState private var linkFocused: Bool
 
     init(
         onPair: @escaping (String, @escaping @MainActor (String) -> Void) async throws -> Void,
         canCancel: Bool = true,
-        onOpenSettings: (() -> Void)? = nil
+        onOpenSettings: (() -> Void)? = nil,
+        hasCloudAccount: Bool = false,
+        initialMode: GatewayPairingLaunchMode = .standard
     ) {
         self.onPair = onPair
         self.canCancel = canCancel
         self.onOpenSettings = onOpenSettings
+        self.hasCloudAccount = hasCloudAccount
+        self.initialMode = initialMode
     }
 
     private var isSecondaryHeader: Bool {
@@ -746,6 +1109,17 @@ struct GatewayProfileEditor: View {
         .interactiveDismissDisabled(isPairing)
         .onDisappear { pairingTask?.cancel() }
         .task {
+            if !didApplyInitialMode {
+                didApplyInitialMode = true
+                switch initialMode {
+                case .standard:
+                    break
+                case .scanQR:
+                    showingScanner = true
+                case .pasteLink:
+                    showingManualEntry = true
+                }
+            }
             if !canCancel, let pending = GatewayPairingService.shared.pendingLink() {
                 link = pending
                 connect()
@@ -775,6 +1149,21 @@ struct GatewayProfileEditor: View {
                 .lineSpacing(6)
                 .foregroundStyle(mobileTheme.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if hasCloudAccount, !isPairing, !showingManualEntry, !showingHelp {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(mobileTheme.action)
+                    Text(localized("pair_cloud_companion_callout"))
+                        .mobileTextStyle(.caption)
+                        .foregroundStyle(mobileTheme.action)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
+            }
 
             if !confirmationCode.isEmpty {
                 VStack(spacing: 12) {

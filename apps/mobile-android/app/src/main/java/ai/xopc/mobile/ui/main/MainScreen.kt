@@ -2068,7 +2068,7 @@ private class MainContentScope(
   fun popCurrentRoute() {
     val current = navState.topRoute
     if (current is MobileRoute.Settings && current.section == "gateways" && connection.gatewayBusy) return
-    if (current is MobileRoute.Settings && current.section == "add" && (connection.pairing || pairingScanning)) return
+    if (current is MobileRoute.Settings && (current.section == "add" || current.section == "add-link") && (connection.pairing || pairingScanning)) return
     val removed = navState.pop() ?: return
     onRoutePopped(removed)
   }
@@ -2371,7 +2371,7 @@ private class MainContentScope(
   val canPredictivePop = canHandleBack && !hasTransientUi && !sidebar.open && !navState.isAtRoot &&
     !(topRoute is MobileRoute.Settings &&
       ((topRoute.section == "gateways" && connection.gatewayBusy) ||
-        (topRoute.section == "add" && (connection.pairing || pairingScanning))))
+        ((topRoute.section == "add" || topRoute.section == "add-link") && (connection.pairing || pairingScanning))))
   var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
   var predictiveBackFromRight by remember { mutableStateOf(false) }
   MainBackHandlerEffect(
@@ -2870,9 +2870,19 @@ private class MainContentScope(
           )
         }
       } else {
-        PairingScreen(stringResource(R.string.pairing_title), connection, onPair, onCancelPairing,
-          onScanPairing, pairingScanning, pairingScanError, insets,
-          onSettings = { navState.push(MobileRoute.Settings()) })
+        PairingScreen(
+          title = stringResource(R.string.onboarding_welcome_title),
+          connection = connection,
+          onPair = onPair,
+          onCancelPairing = onCancelPairing,
+          onScanPairing = onScanPairing,
+          scanning = pairingScanning,
+          scanError = pairingScanError,
+          insets = insets,
+          onSettings = { navState.push(MobileRoute.Settings()) },
+          startMode = PairingStartMode.Welcome,
+          hasCloudAccount = connection.gatewayProfiles.any { it.isCloud },
+        )
       }
     } else {
       val isConversationsRootChat = activeTab == MobileTab.Conversations &&
@@ -3643,6 +3653,8 @@ private class MainContentScope(
                 val meState = if (profile == null) MeUiState(gatewayId = "")
                   else connection.me.takeIf { it.gatewayId == profile.gatewayId }
                     ?: MeUiState(gatewayId = profile.gatewayId, loading = true)
+                val cloudProfile = connection.gatewayProfiles.firstOrNull { it.isCloud }
+                val fallbackSelfHostedName = connection.gatewayProfiles.firstOrNull { !it.isCloud }?.name
                 when (route.section) {
                   "models" -> if (profile != null && modelSettingsAccess != null) {
                     ModelSettingsScreen(profile, modelSettingsAccess, rootInsets, ::popCurrentRoute)
@@ -3651,18 +3663,61 @@ private class MainContentScope(
                     BrowserVaultSettingsScreen(profile, browserPreviewAccess, rootInsets, ::popCurrentRoute)
                   }
                   "gateways" -> GatewayProfilesScreen(
-                    connection, insets,
+                    state = connection,
+                    insets = insets,
                     onBack = ::popCurrentRoute,
                     onAdd = { navState.push(MobileRoute.Settings("add")) },
+                    onAddCloud = { navState.push(MobileRoute.Settings("cloud-signin")) },
+                    onAddScanQR = {
+                      navState.push(MobileRoute.Settings("add"))
+                      onScanPairing()
+                    },
+                    onAddPasteLink = { navState.push(MobileRoute.Settings("add-link")) },
+                    onOpenCloudAccount = { navState.push(MobileRoute.Settings("account")) },
                     onProbe = onProbeGateway,
                     onActivate = onActivateGateway,
                     onSelectRoute = onSelectGatewayRoute,
                     onRename = onRenameGateway,
                     onRemove = onRemoveGateway,
                   )
+                  "cloud-signin" -> PairingScreen(
+                    title = stringResource(R.string.cloud_signin_title),
+                    connection = connection,
+                    onPair = onPair,
+                    onCancelPairing = onCancelPairing,
+                    onScanPairing = onScanPairing,
+                    scanning = pairingScanning,
+                    scanError = pairingScanError,
+                    insets = insets,
+                    onBack = ::popCurrentRoute,
+                    startMode = PairingStartMode.CloudSignIn,
+                    hasCloudAccount = cloudProfile != null,
+                  )
                   "add" -> PairingScreen(
-                    stringResource(R.string.gateways_add), connection, onPair, onCancelPairing, onScanPairing,
-                    pairingScanning, pairingScanError, insets, onBack = ::popCurrentRoute,
+                    title = stringResource(R.string.gateways_add),
+                    connection = connection,
+                    onPair = onPair,
+                    onCancelPairing = onCancelPairing,
+                    onScanPairing = onScanPairing,
+                    scanning = pairingScanning,
+                    scanError = pairingScanError,
+                    insets = insets,
+                    onBack = ::popCurrentRoute,
+                    startMode = PairingStartMode.SelfHosted,
+                    hasCloudAccount = cloudProfile != null,
+                  )
+                  "add-link" -> PairingScreen(
+                    title = stringResource(R.string.pairing_manual_title),
+                    connection = connection,
+                    onPair = onPair,
+                    onCancelPairing = onCancelPairing,
+                    onScanPairing = onScanPairing,
+                    scanning = pairingScanning,
+                    scanError = pairingScanError,
+                    insets = insets,
+                    onBack = ::popCurrentRoute,
+                    startMode = PairingStartMode.PasteLink,
+                    hasCloudAccount = cloudProfile != null,
                   )
                   "sharing" -> ShareCenterScreen(
                     state = connection.shares.takeIf { it.gatewayId == profile?.gatewayId }
@@ -3682,6 +3737,10 @@ private class MainContentScope(
                     section = route.section ?: "root",
                     insets = insets,
                     onBack = ::popCurrentRoute,
+                    cloudProfile = cloudProfile,
+                    fallbackSelfHostedName = fallbackSelfHostedName,
+                    onOpenCloudAccount = { navState.push(MobileRoute.Settings("account")) },
+                    onOpenCloudSignIn = { navState.push(MobileRoute.Settings("cloud-signin")) },
                     onOpenGateways = { navState.push(MobileRoute.Settings("gateways")) },
                     onOpenModelSettings = modelSettingsAccess?.let { { navState.push(MobileRoute.Settings("models")) } },
                     onOpenBrowserVault = browserPreviewAccess?.let { { navState.push(MobileRoute.Settings("browser-vault")) } },
@@ -4054,11 +4113,11 @@ private fun MainGatewayChangeEffect(
         navState.resetForGatewaySwitch()
       }
       onCloseSidebar()
-    } else if (topRoute is MobileRoute.Settings && topRoute.section == "add" &&
+    } else if (topRoute is MobileRoute.Settings && (topRoute.section == "add" || topRoute.section == "add-link") &&
       connection.gatewayChange == GatewayChange.Pair) {
       navState.pop()
     } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
-      !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add"))) {
+      !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add" || topRoute.section == "add-link" || topRoute.section == "cloud-signin"))) {
       val cid = connection.selectedConversationId
       if (initialTab == MobileTab.Ada) {
         navState.resetForGatewaySwitch(
@@ -4122,7 +4181,7 @@ private fun MainBackHandlerEffect(
     }
     if (topRoute is MobileRoute.Settings) {
       if (topRoute.section == "gateways" && gatewayBusy) return@BackHandler
-      if (topRoute.section == "add" && pairingBusy) return@BackHandler
+      if ((topRoute.section == "add" || topRoute.section == "add-link") && pairingBusy) return@BackHandler
     }
     onPopRoute()
   }

@@ -134,6 +134,7 @@ import { generatedMusicPlayback, XopcGeneratedMusicPlayback } from '../service/g
 import { XopcMusicMiniPlayer } from './MusicPlaybackView';
 import { voiceCall, XopcVoiceCall } from '../service/voiceCall';
 import { browserLiveController } from '../service/browserLiveAccess';
+import { connectionModel, XopcConnectionViewModel } from '../viewmodel/connectionViewModel';
 
 class XopcMoreCard {
   readonly label: Resource;
@@ -190,6 +191,7 @@ export struct XopcHomeView {
   @Param openSettingsOnMount: boolean = false;
   @Local profileOptions: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local connection: XopcConnectionViewModel = connectionModel;
   @Local capture: XopcNoteRecordingCapture = noteRecordingCapture;
   @Local recordingViewportWidth: number = 0;
   @Local sidebarOpen: boolean = false;
@@ -819,6 +821,13 @@ export struct XopcHomeView {
       } else {
         xopcToast(this.getUIContext(), isZh ? '网络异常，未读清除失败' : 'Network error, failed to clear unread');
       }
+    }
+  }
+
+  @Monitor('connection.accountSettingsTrigger')
+  onAccountSettingsTriggered(): void {
+    if (this.connection.accountSettingsTrigger > 0) {
+      this.navigate({ page: 'settings', itemId: 'account' });
     }
   }
 

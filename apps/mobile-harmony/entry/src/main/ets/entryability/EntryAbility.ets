@@ -27,6 +27,7 @@ import { noteRecordingCapture } from '../service/noteRecordingCapture';
 import { MUSIC_OPEN_URI } from '../model/musicPlayback';
 import { browserLiveController } from '../service/browserLiveAccess';
 import { mobileCacheService } from '../service/mobileCacheService';
+import { cloudSocialAuthInbox } from '../service/cloudAuth';
 
 const P2P_FOREGROUND_REPROBE_AFTER_MS: number = 5000;
 
@@ -85,6 +86,10 @@ export default class EntryAbility extends UIAbility {
         const shared = decodeShareHandoff(payload);
         if (shared && (shared.attachments ?? []).every((file: XopcIncomingShareAttachment): boolean => file.path.startsWith(this.context.filesDir + '/share-'))) shareIntake.receive(shared);
       }
+      return;
+    }
+    if (want.uri && want.uri.startsWith('xopc://auth/')) {
+      cloudSocialAuthInbox.deliver(want.uri);
       return;
     }
     if (want.uri) notificationNavigation.receive(want.uri);
