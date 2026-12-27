@@ -37,8 +37,10 @@ struct XopcIndex {
   @Local cloudEmail: string = '';
   @Local cloudOtp: string = '';
   @Local cloudOtpSent: boolean = false;
+  @Local cloudResendSec: number = 0;
   @Local cloudProviders: string[] = ['google', 'github'];
   @Local pendingSocialProvider: string = '';
+  private cloudResendTimerId: number = -1;
   private unsubscribeCloudOAuth?: () => void;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local cloudInviteCode: string = '';
@@ -76,8 +78,29 @@ struct XopcIndex {
 
   aboutToDisappear(): void {
     this.stopCloudWakeTimer();
+    this.stopCloudResendTimer();
     this.unsubscribeCloudOAuth?.();
     this.unsubscribeCloudOAuth = undefined;
+  }
+
+  private stopCloudResendTimer(): void {
+    if (this.cloudResendTimerId !== -1) {
+      clearInterval(this.cloudResendTimerId);
+      this.cloudResendTimerId = -1;
+    }
+  }
+
+  private startCloudResendCooldown(): void {
+    this.stopCloudResendTimer();
+    this.cloudResendSec = 60;
+    this.cloudResendTimerId = setInterval((): void => {
+      if (this.cloudResendSec <= 1) {
+        this.cloudResendSec = 0;
+        this.stopCloudResendTimer();
+      } else {
+        this.cloudResendSec--;
+      }
+    }, 1000);
   }
 
   @Computed get cloudBannerTopOffset(): number {
@@ -139,6 +162,9 @@ struct XopcIndex {
       this.invitation = '';
       this.cloudOtpSent = false;
       this.cloudOtp = '';
+      this.pendingSocialProvider = '';
+      this.stopCloudResendTimer();
+      this.cloudResendSec = 0;
       this.showHelp = false;
       const mode = this.connection.gatewayAddMode;
       this.cloudEntry = mode === 'cloud';
@@ -208,8 +234,15 @@ struct XopcIndex {
 
   private backFromGatewayFlow(): void {
     if (this.connection.busy || this.scanning) return;
+    this.pendingSocialProvider = '';
     if (this.connection.gatewayPage === 'add') {
-      if (this.manualEntry || this.showHelp) {
+      if (this.cloudEntry && this.cloudOtpSent) {
+        this.cloudOtpSent = false;
+        this.cloudOtp = '';
+        this.stopCloudResendTimer();
+        this.cloudResendSec = 0;
+        this.connection.errorMessage = '';
+      } else if (this.manualEntry || this.showHelp) {
         if (this.connection.gatewayAddMode === 'paste-link') {
           void this.connection.cancel();
         } else {
@@ -228,6 +261,15 @@ struct XopcIndex {
 
   private closeSecondary(): void {
     this.invitationEditor.stopEditing();
+    this.pendingSocialProvider = '';
+    if (this.cloudEntry && this.cloudOtpSent) {
+      this.cloudOtpSent = false;
+      this.cloudOtp = '';
+      this.stopCloudResendTimer();
+      this.cloudResendSec = 0;
+      this.connection.errorMessage = '';
+      return;
+    }
     if (this.manualEntry || this.showHelp) {
       this.manualEntry = false;
       this.showHelp = false;
@@ -238,6 +280,8 @@ struct XopcIndex {
     this.selfHostedEntry = false;
     this.cloudOtpSent = false;
     this.cloudOtp = '';
+    this.stopCloudResendTimer();
+    this.cloudResendSec = 0;
     this.connection.errorMessage = '';
   }
 
@@ -375,15 +419,15 @@ struct XopcIndex {
   @Builder
   connectionIntro() {
     Column({ space: 16 }) {
-      Text(this.connection.busy ? (this.connection.confirmationCode ? $r('app.string.pair_waiting') : $r('app.string.pair_connecting'))
+      Text((this.connection.busy && !this.cloudEntry) ? (this.connection.confirmationCode ? $r('app.string.pair_waiting') : $r('app.string.pair_connecting'))
         : this.showHelp ? $r('app.string.pair_help_title')
           : this.cloudEntry ? (this.cloudOtpSent ? $r('app.string.cloud_otp_title') : $r('app.string.cloud_signin_title'))
             : this.manualEntry ? $r('app.string.pair_manual_title')
               : $r('app.string.pair_title'))
         .id('connect-title').fontSize(30).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground).width('100%')
-      Text(this.connection.busy ? (this.connection.confirmationCode ? $r('app.string.pair_approve_hint') : $r('app.string.pair_connecting_hint'))
+      Text((this.connection.busy && !this.cloudEntry) ? (this.connection.confirmationCode ? $r('app.string.pair_approve_hint') : $r('app.string.pair_connecting_hint'))
         : this.showHelp ? $r('app.string.pair_help_steps')
-          : this.cloudEntry ? $r('app.string.cloud_signin_hint')
+          : this.cloudEntry ? (this.cloudOtpSent ? $r('app.string.cloud_otp_sent_subtitle', this.cloudEmail.trim()) : $r('app.string.cloud_signin_hint'))
             : this.manualEntry ? $r('app.string.pair_manual_hint')
               : $r('app.string.pair_hint'))
         .fontSize(15).lineHeight(24).fontColor(this.colors.secondary).width('100%')
@@ -402,7 +446,7 @@ struct XopcIndex {
         }.width('100%').padding(13).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accentSoft)
           .alignItems(VerticalAlign.Top)
       }
-      if (this.cloudEntry && !this.connection.busy) {
+      if (this.cloudEntry) {
         Column({ space: 14 }) {
           if (!this.cloudOtpSent && this.cloudProviders.length > 0) {
             Row({ space: 8 }) {
@@ -413,6 +457,7 @@ struct XopcIndex {
                 }.id('cloud-oauth-' + provider).layoutWeight(1).height(48)
                   .backgroundColor(this.colors.input).borderRadius(this.colors.corner(14))
                   .clipShape(this.colors.cornerClip(14)).clickEffect(xopcClickEffect())
+                  .enabled(!this.connection.busy)
                   .onClick((): void => { void this.launchSocialOAuth(provider); })
               }, (provider: string): string => provider)
             }.width('100%')
@@ -425,36 +470,58 @@ struct XopcIndex {
           if (!this.cloudOtpSent) {
             TextInput({ text: this.cloudEmail, placeholder: $r('app.string.cloud_email_placeholder') })
               .id('cloud-email-input').width('100%').height(48).fontSize(15).padding({ left: 14, right: 14 })
-              .type(InputType.Email)
+              .type(InputType.Email).enabled(!this.connection.busy)
               .backgroundColor(this.colors.input).fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
               .borderRadius(this.colors.corner(13))
               .onChange((text: string): void => { this.cloudEmail = text; this.connection.errorMessage = ''; })
             Button($r('app.string.cloud_send_otp')).id('cloud-send-otp').height(48).width('100%').fontSize(16)
               .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-              .enabled(this.cloudEmail.trim().includes('@'))
+              .enabled(!this.connection.busy && this.cloudEmail.trim().includes('@'))
               .onClick((): void => {
+                this.pendingSocialProvider = '';
                 void this.connection.sendCloudOtp(this.cloudEmail.trim()).then((): void => {
                   this.cloudOtpSent = true;
+                  this.startCloudResendCooldown();
                 }).catch((): void => {});
               })
           } else {
             TextInput({ text: this.cloudOtp, placeholder: $r('app.string.cloud_otp_placeholder') })
               .id('cloud-otp-input').width('100%').height(48).fontSize(17).padding({ left: 14, right: 14 })
-              .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center)
+              .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center).enabled(!this.connection.busy)
               .backgroundColor(this.colors.input).fontColor(this.colors.foreground).placeholderColor(this.colors.tertiary)
               .borderRadius(this.colors.corner(13))
               .onChange((text: string): void => { this.cloudOtp = text.replace(/[^0-9]/g, '').slice(0, 6); this.connection.errorMessage = ''; })
             Button($r('app.string.cloud_verify_and_start')).id('cloud-verify-otp').height(48).width('100%').fontSize(16)
               .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-              .enabled(this.cloudOtp.trim().length >= 6)
+              .enabled(!this.connection.busy && this.cloudOtp.trim().length >= 6)
               .onClick((): void => {
+                this.pendingSocialProvider = '';
                 void this.connection.signInCloudWithOtp(this.cloudEmail.trim(), this.cloudOtp.trim()).then((): void => {
                   this.cloudEntry = false; this.cloudOtpSent = false; this.cloudOtp = '';
+                  this.stopCloudResendTimer(); this.cloudResendSec = 0;
                 }).catch((): void => {});
               })
-            Button($r('app.string.cloud_change_email'), { type: ButtonType.Normal })
-              .height(40).backgroundColor(Color.Transparent).fontColor(this.colors.secondary).fontSize(14)
-              .onClick((): void => { this.cloudOtpSent = false; this.cloudOtp = ''; this.connection.errorMessage = ''; })
+            Row() {
+              Button($r('app.string.cloud_change_email'), { type: ButtonType.Normal })
+                .height(40).backgroundColor(Color.Transparent).fontColor(this.colors.secondary).fontSize(14)
+                .enabled(!this.connection.busy)
+                .onClick((): void => {
+                  this.cloudOtpSent = false; this.cloudOtp = '';
+                  this.stopCloudResendTimer(); this.cloudResendSec = 0;
+                  this.connection.errorMessage = '';
+                })
+              Blank().layoutWeight(1)
+              Button(this.cloudResendSec > 0 ? $r('app.string.cloud_resend_in', this.cloudResendSec) : $r('app.string.cloud_resend_code'),
+                { type: ButtonType.Normal })
+                .id('cloud-resend-otp').height(40).backgroundColor(Color.Transparent)
+                .fontColor(this.cloudResendSec > 0 ? this.colors.tertiary : this.colors.accent).fontSize(14)
+                .enabled(!this.connection.busy && this.cloudResendSec === 0)
+                .onClick((): void => {
+                  void this.connection.sendCloudOtp(this.cloudEmail.trim()).then((): void => {
+                    this.startCloudResendCooldown();
+                  }).catch((): void => {});
+                })
+            }.width('100%')
           }
         }.width('100%').padding(18).borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
         Text($r('app.string.cloud_companion_footnote'))
@@ -477,7 +544,7 @@ struct XopcIndex {
   @Builder
   connectionActions() {
     Column({ space: 6 }) {
-      if (this.connection.busy) {
+      if (this.connection.busy && !this.cloudEntry) {
         Button($r('app.string.cancel')).id('pairing-cancel').height(48).width('100%')
           .backgroundColor(this.colors.input).fontColor(this.colors.secondary).onClick((): void => { this.connection.cancel(); })
       } else if (this.showHelp) {

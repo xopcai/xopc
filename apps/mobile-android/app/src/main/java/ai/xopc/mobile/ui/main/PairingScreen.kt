@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class PairingStartMode {
@@ -97,7 +100,8 @@ internal fun PairingScreen(
   var cloudEmail by rememberSaveable { mutableStateOf("") }
   var cloudOtp by remember { mutableStateOf("") }
   var cloudOtpSent by rememberSaveable { mutableStateOf(false) }
-  var cloudBusy by remember { mutableStateOf(false) }
+  var cloudBusyAction by remember { mutableStateOf<String?>(null) }
+  var cloudResendSeconds by remember { mutableIntStateOf(0) }
   var cloudError by remember { mutableStateOf<String?>(null) }
   var pendingSocialProvider by rememberSaveable { mutableStateOf<String?>(null) }
   var discoveredProviders by remember { mutableStateOf<List<String>>(listOf("google", "github")) }
@@ -106,8 +110,16 @@ internal fun PairingScreen(
   val uriHandler = LocalUriHandler.current
   val scope = rememberCoroutineScope()
   val oauthCallbackUri by CloudSocialAuthInbox.callbackUri.collectAsStateWithLifecycle()
+  val cloudBusy = cloudBusyAction != null
   val busy = connection.pairing || connection.restoring || scanning || cloudBusy
   val socialUnavailableText = stringResource(R.string.cloud_auth_social_unavailable)
+
+  LaunchedEffect(cloudResendSeconds) {
+    if (cloudResendSeconds > 0) {
+      delay(1_000L)
+      cloudResendSeconds = (cloudResendSeconds - 1).coerceAtLeast(0)
+    }
+  }
 
   LaunchedEffect(step) {
     if (step == PairingStep.CloudSignIn && cloudActions.enabled) {
@@ -124,10 +136,10 @@ internal fun PairingScreen(
     val provider = pendingSocialProvider ?: return@LaunchedEffect
     CloudSocialAuthInbox.consume()
     pendingSocialProvider = null
-    cloudBusy = true
+    cloudBusyAction = "social:$provider"
     cloudError = null
     val res = cloudActions.completeSocialSignIn(provider, uri)
-    cloudBusy = false
+    cloudBusyAction = null
     res.onSuccess {
       onBack?.invoke()
     }.onFailure { err ->
@@ -137,6 +149,7 @@ internal fun PairingScreen(
 
   val navigateBack: () -> Unit = {
     if (!busy) {
+      pendingSocialProvider = null
       when (step) {
         PairingStep.PasteLink, PairingStep.Help -> {
           if (initialStep == PairingStep.PasteLink) {
@@ -150,6 +163,7 @@ internal fun PairingScreen(
           if (cloudOtpSent) {
             cloudOtpSent = false
             cloudOtp = ""
+            cloudResendSeconds = 0
             cloudError = null
           } else if (initialStep == PairingStep.Welcome) {
             step = PairingStep.Welcome
@@ -261,18 +275,24 @@ internal fun PairingScreen(
           email = cloudEmail,
           otp = cloudOtp,
           otpSent = cloudOtpSent,
-          busy = cloudBusy,
+          busyAction = cloudBusyAction,
+          resendSeconds = cloudResendSeconds,
           error = cloudError,
           providers = discoveredProviders,
           onEmailChange = { cloudEmail = it; cloudError = null },
           onOtpChange = { cloudOtp = it.filter(Char::isDigit).take(6); cloudError = null },
-          onChangeEmail = { cloudOtpSent = false; cloudOtp = ""; cloudError = null },
+          onChangeEmail = {
+            cloudOtpSent = false
+            cloudOtp = ""
+            cloudResendSeconds = 0
+            cloudError = null
+          },
           onSocialClick = { provider ->
-            cloudBusy = true
+            cloudBusyAction = "social:$provider"
             cloudError = null
             scope.launch {
               val res = cloudActions.startSocialSignIn(provider)
-              cloudBusy = false
+              cloudBusyAction = null
               res.onSuccess { authUrl ->
                 pendingSocialProvider = provider
                 runCatching { uriHandler.openUri(authUrl) }
@@ -286,24 +306,29 @@ internal fun PairingScreen(
             }
           },
           onSendOtp = {
-            cloudBusy = true
+            pendingSocialProvider = null
+            cloudBusyAction = "sendOtp"
             cloudError = null
             scope.launch {
               val res = cloudActions.sendOtp(cloudEmail.trim())
-              cloudBusy = false
-              res.onSuccess { cloudOtpSent = true }
-                .onFailure { cloudError = it.message ?: "SEND_OTP_FAILED" }
+              cloudBusyAction = null
+              res.onSuccess {
+                cloudOtpSent = true
+                cloudResendSeconds = 60
+              }.onFailure { cloudError = it.message ?: "SEND_OTP_FAILED" }
             }
           },
           onVerifyOtp = {
-            cloudBusy = true
+            pendingSocialProvider = null
+            cloudBusyAction = "verifyOtp"
             cloudError = null
             scope.launch {
               val res = cloudActions.signInWithOtp(cloudEmail.trim(), cloudOtp.trim())
-              cloudBusy = false
+              cloudBusyAction = null
               res.onSuccess {
                 cloudOtpSent = false
                 cloudOtp = ""
+                cloudResendSeconds = 0
                 onBack?.invoke()
               }.onFailure { cloudError = it.message ?: "SIGN_IN_FAILED" }
             }
@@ -513,7 +538,8 @@ private fun CloudSignInContent(
   email: String,
   otp: String,
   otpSent: Boolean,
-  busy: Boolean,
+  busyAction: String?,
+  resendSeconds: Int,
   error: String?,
   providers: List<String>,
   onEmailChange: (String) -> Unit,
@@ -523,6 +549,7 @@ private fun CloudSignInContent(
   onSendOtp: () -> Unit,
   onVerifyOtp: () -> Unit,
 ) {
+  val busy = busyAction != null
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -575,7 +602,13 @@ private fun CloudSignInContent(
               horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              if (provider == "google") {
+              if (busyAction == "social:$provider") {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              } else if (provider == "google") {
                 Image(
                   painter = painterResource(R.drawable.ic_provider_google),
                   contentDescription = null,
@@ -652,7 +685,7 @@ private fun CloudSignInContent(
             .testTag("cloud-send-otp"),
         ) {
           Text(
-            stringResource(if (busy) R.string.cloud_sending_otp else R.string.cloud_send_otp),
+            stringResource(if (busyAction == "sendOtp") R.string.cloud_sending_otp else R.string.cloud_send_otp),
             fontWeight = FontWeight.SemiBold,
           )
         }
@@ -697,15 +730,34 @@ private fun CloudSignInContent(
             .testTag("cloud-verify-otp"),
         ) {
           Text(
-            stringResource(if (busy) R.string.cloud_signing_in else R.string.cloud_verify_and_start),
+            stringResource(if (busyAction == "verifyOtp") R.string.cloud_signing_in else R.string.cloud_verify_and_start),
             fontWeight = FontWeight.SemiBold,
           )
         }
-        TextButton(
-          onClick = onChangeEmail,
-          enabled = !busy,
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(stringResource(R.string.cloud_change_email))
+          TextButton(
+            onClick = onChangeEmail,
+            enabled = !busy,
+          ) {
+            Text(stringResource(R.string.cloud_change_email))
+          }
+          TextButton(
+            onClick = onSendOtp,
+            enabled = !busy && resendSeconds == 0,
+            modifier = Modifier.testTag("cloud-resend-otp"),
+          ) {
+            Text(
+              if (resendSeconds > 0) {
+                stringResource(R.string.cloud_resend_in, resendSeconds)
+              } else {
+                stringResource(R.string.cloud_resend_code)
+              },
+            )
+          }
         }
       }
 

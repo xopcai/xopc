@@ -1582,6 +1582,8 @@
   <string name="cloud_or_email">或使用邮箱验证码</string>
   <string name="cloud_otp_title">输入验证码</string>
   <string name="cloud_otp_sent_subtitle">已向 %1$s 发送 6 位验证码。</string>
+  <string name="cloud_resend_code">重新发送</string>
+  <string name="cloud_resend_in">重新发送 (%1$ds)</string>
   <string name="cloud_companion_footnote">登录成功后会自动挂载 XOPC Cloud 工作空间；之后可在电脑版登录同一账号桥接本地代码仓库。</string>
   <string name="cloud_auth_social_unavailable">暂不支持此第三方登录，请改用邮箱验证码登录。</string>
   <string name="cloud_instance_online">运行中</string>

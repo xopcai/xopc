@@ -175,8 +175,15 @@ internal fun GatewayProfilesScreen(
                 val active = state.profile?.gatewayId == cloudProfile.gatewayId
                 val probe = state.gatewayProbes[cloudProfile.gatewayId]
                 val email = cloudProfile.cloudEmail ?: cloudRuntime.bootstrap?.email.orEmpty()
-                val cloudOnline = cloudRuntime.bootstrap?.cellReady == true || probe?.phase == "online"
-                val statusLabel = stringResource(if (cloudOnline) R.string.cloud_instance_online else R.string.cloud_instance_standby)
+                val cloudOffline = probe?.phase == "offline"
+                val cloudOnline = !cloudOffline && (cloudRuntime.bootstrap?.cellReady == true || probe?.phase == "online")
+                val statusLabel = stringResource(
+                  when {
+                    cloudOffline -> R.string.gateways_offline
+                    cloudOnline -> R.string.cloud_instance_online
+                    else -> R.string.cloud_instance_standby
+                  },
+                )
                 val summary = if (email.isNotBlank()) "$email · $statusLabel" else statusLabel
 
                 Row(
@@ -221,7 +228,13 @@ internal fun GatewayProfilesScreen(
                         modifier = Modifier
                           .size(7.dp)
                           .clip(CircleShape)
-                          .background(if (cloudOnline) statusColors.success else MaterialTheme.colorScheme.onSurfaceVariant),
+                          .background(
+                            when {
+                              cloudOffline -> MaterialTheme.colorScheme.error
+                              cloudOnline -> statusColors.success
+                              else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                          ),
                       )
                       Text(
                         text = summary,

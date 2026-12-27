@@ -990,6 +990,7 @@ struct GatewayProfileEditor: View {
     let onOpenSettings: (() -> Void)?
     let hasCloudAccount: Bool
     let initialMode: GatewayPairingLaunchMode
+    let autoResumePendingLink: Bool
 
     @State private var link = ""
     @State private var showingScanner = false
@@ -1007,13 +1008,15 @@ struct GatewayProfileEditor: View {
         canCancel: Bool = true,
         onOpenSettings: (() -> Void)? = nil,
         hasCloudAccount: Bool = false,
-        initialMode: GatewayPairingLaunchMode = .standard
+        initialMode: GatewayPairingLaunchMode = .standard,
+        autoResumePendingLink: Bool = false
     ) {
         self.onPair = onPair
         self.canCancel = canCancel
         self.onOpenSettings = onOpenSettings
         self.hasCloudAccount = hasCloudAccount
         self.initialMode = initialMode
+        self.autoResumePendingLink = autoResumePendingLink
     }
 
     private var isSecondaryHeader: Bool {
@@ -1120,7 +1123,7 @@ struct GatewayProfileEditor: View {
                     showingManualEntry = true
                 }
             }
-            if !canCancel, let pending = GatewayPairingService.shared.pendingLink() {
+            if !canCancel || autoResumePendingLink, let pending = GatewayPairingService.shared.pendingLink() {
                 link = pending
                 connect()
             }
@@ -1219,7 +1222,9 @@ struct GatewayProfileEditor: View {
 
     private func handleBack() {
         guard !isPairing, !showingScanner else { return }
-        if showingManualEntry || showingHelp {
+        if showingManualEntry, initialMode == .pasteLink, canCancel {
+            cancelPairing()
+        } else if showingManualEntry || showingHelp {
             closeSecondary()
         } else if canCancel {
             cancelPairing()
