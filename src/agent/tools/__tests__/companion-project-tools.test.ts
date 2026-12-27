@@ -137,7 +137,12 @@ describe('Hybrid Companion prompt context & project tools', () => {
       },
     });
 
-    const requestClarification = vi.fn(async () => ({ status: 'answered' as const, answer: 'approve_once' }));
+    const requestClarification = vi.fn(async (_ctx, req) => {
+      expect(req.kind).toBe('approval');
+      expect(req.approvalKey).toMatch(/^[a-f0-9]{64}$/);
+      expect(req.approval?.allowedDecisions).toEqual(['approve', 'deny']);
+      return { status: 'answered' as const, answer: 'approve' };
+    });
     const tools = createCompanionProjectTools({
       runtime,
       getConversationId: () => 'conv-1',

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
@@ -285,14 +287,22 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
           const pending = state.pendingPermission;
           const runId = getEmbeddedExecutionRunId();
           if (deps.requestClarification && runId) {
+            const approvalKey = createHash('sha256')
+              .update(JSON.stringify(['companion.coding.permission', jobId, pending.requestId]))
+              .digest('hex');
             const clarification = await deps.requestClarification(
               { conversationId: deps.getConversationId(), runId, toolCallId: `${toolCallId}:perm:${pending.requestId}` },
               {
-                question: `Allow local ${driver} on ${desktop.displayName} (${project.label}) to run:\n\n\`${pending.summary}\``,
-                choiceDetails: [
-                  { id: 'approve', label: 'Allow' },
-                  { id: 'deny', label: 'Deny' },
-                ],
+                kind: 'approval',
+                approvalKey,
+                question: `Allow local ${driver} on ${desktop.displayName} (${project.label}) to run \`${pending.summary}\`?`,
+                approval: {
+                  operation: `Local ${driver} tool permission`,
+                  target: `${desktop.displayName} · ${project.label}`,
+                  impact: pending.summary.slice(0, 500),
+                  riskTier: 'tier2',
+                  allowedDecisions: ['approve', 'deny'],
+                },
               },
             );
             if (clarification.status === 'waiting') {

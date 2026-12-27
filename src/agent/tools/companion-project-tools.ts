@@ -9,6 +9,7 @@ import {
   type EndpointToolRuntime,
 } from '../../endpoint-tools/index.js';
 import { resolveHybridCompanionViews } from '../../endpoint-tools/hybrid-companion-context.js';
+import { consumeClarificationApproval } from '../../storage/sqlite/clarification-wait-repository.js';
 import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
 
@@ -515,22 +516,78 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
           ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
         };
 
-        let payload = await invokeDesktopTool(
-          deps.runtime,
-          resolved.endpointId,
-          toolCallId,
-          'desktop.project.run_command',
-          baseArgs,
-          signal,
-        );
+        const conversationId = deps.getConversationId();
+        const approvalHash = computeCommandApprovalHash(resolved.project.id, params.argv, params.relativeCwd);
+        const approvalKey = createHash('sha256')
+          .update(JSON.stringify(['companion.project.exec', resolved.endpointId, approvalHash]))
+          .digest('hex');
 
-        // Bridge unattended remote approval back to the user's active mobile/web chat!
+        const signAndRunApproved = async (suffix: string) => {
+          const approvalId = randomUUID();
+          const approvedAt = Date.now();
+          const signature = deps.runtime.registry.signRemoteApproval(resolved.endpointId, {
+            approvalId,
+            argsHash: approvalHash,
+            approvedAt,
+          });
+          if (!signature) {
+            return {
+              ok: false,
+              error: 'COMPANION_OFFLINE',
+              message: 'Desktop connection dropped before remote approval could be signed.',
+            } as Record<string, unknown>;
+          }
+          return invokeDesktopTool(
+            deps.runtime,
+            resolved.endpointId,
+            `${toolCallId}:${suffix}`,
+            'desktop.project.run_command',
+            {
+              ...baseArgs,
+              remoteApproval: {
+                approvalId,
+                approved: true,
+                argsHash: approvalHash,
+                approvedAt,
+                signature,
+              },
+            },
+            signal,
+          );
+        };
+
+        // Check if this resumed turn already carries a persisted approval decision from mobile/web
+        const resumedDecision = consumeClarificationApproval(conversationId, approvalKey);
+        if (resumedDecision === 'denied') {
+          return formatToolResult(
+            { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
+            {
+              executionTarget: 'local_companion',
+              deviceName: resolved.deviceName,
+              endpointId: resolved.endpointId,
+              projectId: resolved.project.id,
+              projectLabel: resolved.project.label,
+            },
+          );
+        }
+
+        let payload = resumedDecision === 'approved'
+          ? await signAndRunApproved('resumed-approved')
+          : await invokeDesktopTool(
+              deps.runtime,
+              resolved.endpointId,
+              toolCallId,
+              'desktop.project.run_command',
+              baseArgs,
+              signal,
+            );
+
+        // Bridge unattended remote approval back to the user's active mobile/web chat as a native Approval Card
         if (
           payload.ok === false
           && (payload.error === 'PROJECT_REMOTE_APPROVAL_REQUIRED' || payload.error === 'PROJECT_COMMAND_CONFIRMATION_REQUIRED')
           && deps.requestClarification
         ) {
-          const conversationId = deps.getConversationId();
           const runId = getEmbeddedExecutionRunId();
           if (runId) {
             const cmdPreview = params.argv.join(' ').slice(0, 200);
@@ -540,11 +597,16 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
             const clarification = await deps.requestClarification(
               { conversationId, runId, toolCallId },
               {
-                question: `Allow running command on ${resolved.deviceName} in "${resolved.project.label}"?\n\n\`${cmdPreview}\`\n\n${reason}`,
-                choiceDetails: [
-                  { id: 'approve_once', label: 'Allow Once' },
-                  { id: 'deny', label: 'Deny' },
-                ],
+                kind: 'approval',
+                approvalKey,
+                question: `Allow running \`${cmdPreview}\` on ${resolved.deviceName} (${resolved.project.label})?`,
+                approval: {
+                  operation: 'Run local command',
+                  target: `${resolved.deviceName} · ${resolved.project.label}`,
+                  impact: `${cmdPreview} — ${reason}`.slice(0, 500),
+                  riskTier: 'tier2',
+                  allowedDecisions: ['approve', 'deny'],
+                },
               },
             );
             if (clarification.status === 'waiting') {
@@ -552,7 +614,7 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
                 {
                   ok: false,
                   error: 'APPROVAL_WAITING',
-                  message: `Waiting for user approval on mobile/web before running "${cmdPreview}" on ${resolved.deviceName}. End this turn now and resume once the user responds.`,
+                  message: `Waiting for user approval on mobile/web before running "${cmdPreview}" on ${resolved.deviceName}. End this turn now; once approved, re-invoke companion_project_exec with the same arguments.`,
                 },
                 {
                   executionTarget: 'local_companion',
@@ -564,7 +626,10 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
               );
             }
             const approved = clarification.status === 'answered'
-              && (clarification.answer === 'approve_once' || clarification.answer?.toLowerCase().includes('allow'));
+              && (clarification.answer === 'approve'
+                || clarification.answer === 'approve_once'
+                || clarification.answer === 'approve_session'
+                || clarification.answer?.toLowerCase().includes('allow'));
             if (!approved) {
               return formatToolResult(
                 { ok: false, error: 'PROJECT_COMMAND_DENIED', message: 'Command execution was denied by the user.' },
@@ -577,44 +642,7 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
                 },
               );
             }
-            // User approved remotely! Re-invoke with single-use HMAC-signed approval bound to this connection's turnToken.
-            const approvalId = randomUUID();
-            const approvedAt = Date.now();
-            const approvalHash = computeCommandApprovalHash(resolved.project.id, params.argv, params.relativeCwd);
-            const signature = deps.runtime.registry.signRemoteApproval(resolved.endpointId, {
-              approvalId,
-              argsHash: approvalHash,
-              approvedAt,
-            });
-            if (!signature) {
-              return formatToolResult(
-                { ok: false, error: 'COMPANION_OFFLINE', message: 'Desktop connection dropped before remote approval could be signed.' },
-                {
-                  executionTarget: 'local_companion',
-                  deviceName: resolved.deviceName,
-                  endpointId: resolved.endpointId,
-                  projectId: resolved.project.id,
-                  projectLabel: resolved.project.label,
-                },
-              );
-            }
-            payload = await invokeDesktopTool(
-              deps.runtime,
-              resolved.endpointId,
-              `${toolCallId}:approved`,
-              'desktop.project.run_command',
-              {
-                ...baseArgs,
-                remoteApproval: {
-                  approvalId,
-                  approved: true,
-                  argsHash: approvalHash,
-                  approvedAt,
-                  signature,
-                },
-              },
-              signal,
-            );
+            payload = await signAndRunApproved('approved');
           }
         }
 

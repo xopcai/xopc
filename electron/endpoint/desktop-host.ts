@@ -525,11 +525,18 @@ export class DesktopEndpointHost {
     const getLiveConnection = () => this.options.connection() ?? initialConnection;
     const isCloudConnection = (conn: DesktopGatewayTarget | { port: number; token: string }): conn is DesktopGatewayTarget =>
       'isCloud' in conn && Boolean(conn.isCloud);
+    let activeCloudToken: string | undefined = isCloudConnection(initialConnection)
+      ? await this.resolveCompanionDeviceToken()
+      : undefined;
+    const resolveEffectiveToken = (): string => {
+      const live = getLiveConnection();
+      return isCloudConnection(live) ? (activeCloudToken || live.token) : live.token;
+    };
     const base = 'origin' in initialConnection ? initialConnection.origin : localGatewayOrigin(initialConnection);
     const buildHeaders = (includeJson = true): Record<string, string> => {
       const live = getLiveConnection();
       return {
-        Authorization: `Bearer ${live.token}`,
+        Authorization: `Bearer ${resolveEffectiveToken()}`,
         ...(includeJson ? { 'Content-Type': 'application/json' } : {}),
         ...(isCloudConnection(live) ? { 'x-xopc-client-kind': 'electron' } : {}),
       };
@@ -537,9 +544,14 @@ export class DesktopEndpointHost {
     const fetchWithCloudRefresh = async (path: string, init: RequestInit): Promise<Response> => {
       let response = await fetch(base + path, { ...init, headers: { ...buildHeaders(init.method === 'POST'), ...(init.headers as Record<string, string> | undefined) } });
       const live = getLiveConnection();
-      if (response.status === 401 && isCloudConnection(live) && live.onCloudUnauthorized) {
-        const refreshed = await live.onCloudUnauthorized();
-        if (refreshed) {
+      if (response.status === 401 && isCloudConnection(live)) {
+        if (activeCloudToken) {
+          activeCloudToken = undefined;
+          await this.clearCachedCompanionDeviceToken();
+        }
+        const refreshed = live.onCloudUnauthorized ? await live.onCloudUnauthorized() : false;
+        activeCloudToken = await this.resolveCompanionDeviceToken();
+        if (refreshed || activeCloudToken) {
           response = await fetch(base + path, { ...init, headers: { ...buildHeaders(init.method === 'POST'), ...(init.headers as Record<string, string> | undefined) } });
         }
       }
@@ -565,7 +577,8 @@ export class DesktopEndpointHost {
     const identityDirectory = dirname(this.identityPath());
     const displayName = identity.data.displayName ?? 'xopc Desktop';
     const registerIdentity = async () => {
-      await assertGatewayCompatibility(getLiveConnection(), this.lifetime.signal);
+      const live = getLiveConnection();
+      await assertGatewayCompatibility({ ...live, token: resolveEffectiveToken() }, this.lifetime.signal);
       return request('/api/endpoint-tools/principals', {
         principalId: identity.data.principalId,
         publicKey: identity.data.publicKey,
@@ -759,7 +772,7 @@ export class DesktopEndpointHost {
       },
       uploadFile: (grant, file, context) => uploadDesktopFrame({
         base,
-        token: getLiveConnection().token,
+        token: resolveEffectiveToken(),
         endpointId,
         grant,
         file,
@@ -793,7 +806,7 @@ export class DesktopEndpointHost {
         const socket = isCloudConnection(live)
           ? new WebSocket(url, {
               headers: {
-                Authorization: `Bearer ${live.token}`,
+                Authorization: `Bearer ${resolveEffectiveToken()}`,
                 'x-xopc-client-kind': 'electron',
                 'x-xopc-ws-role': 'companion-endpoint',
               },
