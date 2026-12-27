@@ -1,5 +1,6 @@
 package ai.xopc.mobile.gateway
 
+import ai.xopc.mobile.ui.main.SideChatUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +14,7 @@ class SideChatRepositoryTest {
     lastActiveAt: String = "2026-12-10T10:00:00.000Z",
     expiresAt: String? = "2026-12-10T16:00:00.000Z",
     runId: String? = null,
+    messageCount: Int = 0,
     selections: List<SideChatSelection> = emptyList(),
   ) = SideChatView(
     id = id,
@@ -26,6 +28,7 @@ class SideChatRepositoryTest {
     lastSeenAt = lastActiveAt,
     expiresAt = expiresAt,
     runId = runId,
+    messageCount = messageCount,
     selections = selections,
     config = SideChatConfig("main", "openai/gpt-5", "high"),
   )
@@ -54,5 +57,32 @@ class SideChatRepositoryTest {
 
     assertEquals("> a\n> b\n\n", SideChatPresentation.formatQuoteForMainChat("a\nb", ""))
     assertEquals("hi\n\n> ans\n\n", SideChatPresentation.formatQuoteForMainChat("ans", "hi"))
+  }
+
+  @Test
+  fun evaluatesPromoteReadinessAndUnsentDraftState() {
+    val emptyIdle = sampleView(id = "empty", status = "idle", messageCount = 0)
+    val runningWithMsgs = sampleView(id = "busy", status = "running", runId = "run-1", messageCount = 2)
+    val waitingWithMsgs = sampleView(id = "waiting", status = "waiting-input", runId = null, messageCount = 2)
+    val ready = sampleView(id = "ready", status = "idle", messageCount = 2)
+
+    val state = SideChatUiState(
+      items = listOf(emptyIdle, runningWithMsgs, waitingWithMsgs, ready),
+      draftsById = mapOf("ready" to "unsent follow-up"),
+    )
+
+    assertFalse(state.hasMessagesFor("empty"))
+    assertFalse(state.canPromote("empty"))
+    assertTrue(state.hasMessagesFor("busy"))
+    assertFalse(state.canPromote("busy"))
+    assertTrue(state.isBusyForPromote("waiting"))
+    assertFalse(state.canPromote("waiting"))
+    assertTrue(state.hasMessagesFor("ready"))
+    assertTrue(state.canPromote("ready"))
+    assertTrue(state.hasDraftFor("ready"))
+    assertFalse(state.hasDraftFor("empty"))
+    assertFalse(state.copy(sendingIds = setOf("ready")).canPromote("ready"))
+    assertFalse(state.copy(promotingIds = setOf("ready")).canPromote("ready"))
+    assertFalse(state.copy(endedById = mapOf("ready" to SideChatEndedReason.PROMOTED)).canPromote("ready"))
   }
 }

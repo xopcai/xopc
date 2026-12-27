@@ -44,6 +44,10 @@ extension SideChatStore {
         if let existing = promotedConversationByID[id] {
             return existing
         }
+        guard canPromote(id) else { return nil }
+        promotingIDs.insert(id)
+        errorByID.removeValue(forKey: id)
+        defer { promotingIDs.remove(id) }
         let client = GatewayClient(configuration: configuration)
         do {
             let result = try await client.promoteSideChat(id: id)

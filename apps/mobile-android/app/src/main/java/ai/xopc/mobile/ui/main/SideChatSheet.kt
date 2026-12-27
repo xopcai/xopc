@@ -38,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -182,6 +183,7 @@ internal fun SideChatModalSheet(
   var messageActionsId by remember(sideChatId) { mutableStateOf<String?>(null) }
   var previewRequest by remember(sideChatId) { mutableStateOf<MessagePreviewRequest?>(null) }
   var settingsOpen by remember { mutableStateOf(false) }
+  var promoteDraftConfirmOpen by remember(sideChatId) { mutableStateOf(false) }
   var switcherOpen by remember { mutableStateOf(false) }
   var selectionExpanded by remember { mutableStateOf(false) }
   var followBottom by remember(sideChatId) { mutableStateOf(true) }
@@ -266,6 +268,23 @@ internal fun SideChatModalSheet(
   val activeAgentName = activeAgent?.let { agentDisplayName(it) } ?: activeAgentId
   val clarificationRequest = remember(item?.clarification, sideChatId, state.clockOffsetMs) {
     item?.clarification?.toClarificationRequest(sideChatId, state.clockOffsetMs)
+  }
+  val hasMessages = state.hasMessagesFor(sideChatId)
+  val hasDisplayMessages = state.hasSavedMessagesFor(sideChatId) || (hasMessages && sideChatId !in state.sendingIds)
+  val hasDraft = state.hasDraftFor(sideChatId)
+  val isPromoting = sideChatId in state.promotingIds
+  val isPromoteBusy = state.isBusyForPromote(sideChatId)
+  val showSavePill = item != null && endedReason == null && hasDisplayMessages
+  val canSaveNow = showSavePill && !isPromoteBusy && !isPromoting && connected
+  val requestSaveAsChat: () -> Unit = {
+    when {
+      isPromoting -> Unit
+      isPromoteBusy -> xopcShowToast(context, R.string.side_chat_save_busy)
+      !hasMessages -> xopcShowToast(context, R.string.side_chat_save_empty)
+      !connected -> Unit
+      hasDraft -> promoteDraftConfirmOpen = true
+      else -> onPromote()
+    }
   }
   val scheme = MaterialTheme.colorScheme
 
@@ -379,14 +398,24 @@ internal fun SideChatModalSheet(
       }
 
       // Message timeline aligned with main chat (ChatMessageCard + LiveExecutionStatusBar)
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth(),
+      ) {
       LazyColumn(
         state = listState,
         modifier = Modifier
-          .weight(1f)
           .fillMaxWidth()
+          .fillMaxHeight()
           .nestedScroll(scrollDirection)
           .testTag("side-chat-message-list"),
-        contentPadding = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX, vertical = 12.dp),
+        contentPadding = PaddingValues(
+          start = XopcDesignTokens.PagePaddingX,
+          end = XopcDesignTokens.PagePaddingX,
+          top = if (showSavePill) 48.dp else 12.dp,
+          bottom = 12.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         if (rows.isEmpty() && !showLiveStatus && endedReason == null) {
@@ -511,6 +540,47 @@ internal fun SideChatModalSheet(
           }
         }
       }
+      if (showSavePill) {
+        val pillTint = if (canSaveNow) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.55f)
+        Surface(
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(scheme).copy(alpha = 0.94f),
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = 8.dp, end = 12.dp)
+            .clip(CircleShape)
+            .clickable(enabled = !isPromoting && (canSaveNow || isPromoteBusy)) { requestSaveAsChat() }
+            .testTag("side-chat-save-pill"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (isPromoting) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 1.8.dp,
+                color = pillTint,
+              )
+            } else {
+              Icon(
+                painterResource(R.drawable.side_chat_promote),
+                contentDescription = null,
+                tint = pillTint,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+            Text(
+              text = stringResource(if (isPromoting) R.string.side_chat_saving_chat else R.string.side_chat_save_short),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              color = pillTint,
+            )
+          }
+        }
+      }
+      }
 
       // Expiring soon warning (final 5 minutes)
       if (item != null && endedReason == null && SideChatPresentation.isExpiringSoon(item, nowMs, state.clockOffsetMs)) {
@@ -611,7 +681,7 @@ internal fun SideChatModalSheet(
             sideChatId = sideChatId,
             draft = draft,
             draftAttachments = draftAttachments,
-            sending = sideChatId in state.sendingIds,
+            sending = sideChatId in state.sendingIds || isPromoting,
             onDraftChange = onDraftChange,
             onPickPhotos = {
               focusManager.clearFocus()
@@ -655,6 +725,7 @@ internal fun SideChatModalSheet(
       parentConversationId = parentConversationId,
       quotaMode = false,
       isZh = isZh,
+      connected = connected,
       onDismiss = { settingsOpen = false },
       onOpenSideChat = { nextId ->
         settingsOpen = false
@@ -664,13 +735,34 @@ internal fun SideChatModalSheet(
       onUpdateThinking = onUpdateThinking,
       onPromote = {
         settingsOpen = false
-        onPromote()
+        requestSaveAsChat()
       },
       onDelete = { targetId ->
         onDelete(targetId)
         if (targetId == sideChatId) settingsOpen = false
       },
       onClearAllIdle = onClearAllIdle,
+    )
+  }
+
+  if (promoteDraftConfirmOpen) {
+    AlertDialog(
+      onDismissRequest = { promoteDraftConfirmOpen = false },
+      title = { Text(stringResource(R.string.side_chat_save_draft_title)) },
+      text = { Text(stringResource(R.string.side_chat_save_draft_desc)) },
+      confirmButton = {
+        TextButton(onClick = {
+          promoteDraftConfirmOpen = false
+          onPromote()
+        }) {
+          Text(stringResource(R.string.side_chat_save_draft_action))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { promoteDraftConfirmOpen = false }) {
+          Text(stringResource(R.string.conversations_cancel))
+        }
+      },
     )
   }
 }
@@ -851,6 +943,7 @@ internal fun SideChatSettingsModalSheet(
   parentConversationId: String,
   quotaMode: Boolean,
   isZh: Boolean,
+  connected: Boolean = true,
   onDismiss: () -> Unit,
   onOpenSideChat: (String) -> Unit,
   onExtend: () -> Unit = {},
@@ -870,6 +963,7 @@ internal fun SideChatSettingsModalSheet(
   var thinkingMenuOpen by remember { mutableStateOf(false) }
   val nowMs = System.currentTimeMillis()
   val attentionColors = LocalAttentionColors.current
+  val settingsContext = LocalContext.current
 
   XopcBottomSheet(
     preset = XopcSheetPreset.Large,
@@ -1016,17 +1110,48 @@ internal fun SideChatSettingsModalSheet(
         Surface(shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
           Column(Modifier.fillMaxWidth()) {
             if (item != null && sideChatId !in state.endedById) {
-              val canSave = !item.isRunning && state.rowsFor(sideChatId).isNotEmpty()
+              val hasMessages = state.hasMessagesFor(sideChatId)
+              val isPromoting = sideChatId in state.promotingIds
+              val isPromoteBusy = state.isBusyForPromote(sideChatId)
+              val canSave = !isPromoteBusy && !isPromoting && hasMessages && connected
+              val statusHint = when {
+                isPromoting -> stringResource(R.string.side_chat_saving_chat)
+                isPromoteBusy -> stringResource(R.string.side_chat_save_busy)
+                !hasMessages -> stringResource(R.string.side_chat_save_empty)
+                else -> null
+              }
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .clickable(enabled = canSave, onClick = onPromote)
-                  .padding(horizontal = 14.dp, vertical = 13.dp),
+                  .clickable(enabled = !isPromoting && (canSave || isPromoteBusy || !hasMessages)) {
+                    when {
+                      isPromoteBusy -> xopcShowToast(settingsContext, R.string.side_chat_save_busy)
+                      !hasMessages -> xopcShowToast(settingsContext, R.string.side_chat_save_empty)
+                      !connected -> Unit
+                      else -> onPromote()
+                    }
+                  }
+                  .padding(horizontal = 14.dp, vertical = 13.dp)
+                  .testTag("side-chat-settings-save"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text(
-                  stringResource(R.string.side_chat_save_as_chat),
-                  color = if (canSave) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    stringResource(R.string.side_chat_save_as_chat),
+                    color = if (canSave) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                  )
+                  if (statusHint != null) {
+                    Text(
+                      statusHint,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                if (isPromoting) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
               }
               HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
@@ -1237,9 +1362,10 @@ internal fun SideChatCollarChipsRow(
   parentConversationId: String?,
   isZh: Boolean,
   onBeforeOpen: () -> Unit,
-  onOpenConversation: (String) -> Unit,
+  onOpenConversation: (String, String?, String?) -> Unit,
 ) {
   if (sideChats == null || parentConversationId.isNullOrBlank()) return
+  val collarContext = LocalContext.current
   val items = sideChatState.itemsForParent(parentConversationId)
   items.forEachIndexed { idx, entry ->
     SideChatCollarChip(
@@ -1253,7 +1379,10 @@ internal fun SideChatCollarChipsRow(
         sideChats.openSheet(entry.id)
       },
       onPromote = {
-        sideChats.promote(entry.id) { cid -> onOpenConversation(cid) }
+        sideChats.promote(entry.id) { cid ->
+          xopcShowToast(collarContext, R.string.side_chat_saved_title)
+          onOpenConversation(cid, entry.config.agentId, entry.preview)
+        }
       },
       onDelete = {
         sideChats.dispose(entry.id)
@@ -1274,15 +1403,17 @@ internal fun SideChatOverlays(
   onLoadMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ -> byteArrayOf() },
   onCopyText: ((String) -> Unit)? = null,
   onQuoteToMainChat: (String) -> Unit,
-  onOpenConversation: (String) -> Unit,
+  onOpenConversation: (String, String?, String?) -> Unit,
 ) {
   if (sideChats == null) return
   LaunchedEffect(gatewayId, parentConversationId) {
     if (gatewayId != null) sideChats.syncAll()
   }
+  val overlayContext = LocalContext.current
   val isZhLocale = remember { java.util.Locale.getDefault().language.startsWith("zh") }
   val activeSideChatId = sideChatState.openId
   if (sideChatState.sheetOpen && activeSideChatId != null) {
+    val activeItem = sideChatState.items.firstOrNull { it.id == activeSideChatId }
     SideChatModalSheet(
       state = sideChatState,
       sideChatId = activeSideChatId,
@@ -1304,16 +1435,17 @@ internal fun SideChatOverlays(
       onExtend = { sideChats.extend(activeSideChatId) },
       onUpdateThinking = { level -> sideChats.updateConfig(activeSideChatId, thinkingLevel = level) },
       onPromote = {
-        sideChats.promote(activeSideChatId) { cid ->
-          sideChats.collapseSheet()
-          onOpenConversation(cid)
+        sideChats.promote(activeSideChatId) {
+          xopcShowToast(overlayContext, R.string.side_chat_saved_title)
         }
       },
       onDelete = { targetId -> sideChats.dispose(targetId) },
       onClearAllIdle = { sideChats.clearAllIdle() },
       onRecreate = { sideChats.recreateFromEnded(activeSideChatId) },
       onQuoteToMainChat = onQuoteToMainChat,
-      onOpenPromotedChat = onOpenConversation,
+      onOpenPromotedChat = { cid ->
+        onOpenConversation(cid, activeItem?.config?.agentId, activeItem?.preview)
+      },
     )
   }
   if (sideChatState.quotaSheetOpen) {

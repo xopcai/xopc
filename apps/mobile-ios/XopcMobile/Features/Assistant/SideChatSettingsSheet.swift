@@ -14,6 +14,7 @@ struct SideChatSettingsSheet: View {
 
     @State private var showingAllManager = false
     @State private var showingDeleteConfirm = false
+    @State private var showingPromoteDraftConfirm = false
     @State private var pendingDeleteID: String?
     @State private var isBusy = false
     @State private var now = Date()
@@ -81,6 +82,18 @@ struct SideChatSettingsSheet: View {
                 Button(isZh ? "取消" : "Cancel", role: .cancel) { pendingDeleteID = nil }
             } message: {
                 Text(confirmDeleteMessage)
+            }
+            .alert(
+                isZh ? "保存已发送的内容？" : "Save sent messages?",
+                isPresented: $showingPromoteDraftConfirm
+            ) {
+                Button(isZh ? "仍然保存" : "Save anyway") {
+                    Task { await performPromote() }
+                }
+                Button(isZh ? "取消" : "Cancel", role: .cancel) {}
+            } message: {
+                Text(isZh ? "当前未发送草稿不会保存。你可以取消并先发送草稿。"
+                    : "The current unsent draft will not be saved. Cancel if you want to send it first.")
             }
         }
         .mobileSheetPreset(.medium)
@@ -189,31 +202,50 @@ struct SideChatSettingsSheet: View {
 
             // Save as formal chat & Manage all temporary chats
             VStack(spacing: 0) {
-                if let item, store.endedByID[sideChatID] == nil {
+                if item != nil, store.endedByID[sideChatID] == nil {
+                    let hasMessages = store.hasMessages(for: sideChatID)
+                    let isPromoting = store.promotingIDs.contains(sideChatID)
+                    let isPromoteBusy = store.isBusyForPromote(sideChatID)
+                    let canSave = !isBusy && !isPromoting && !isPromoteBusy && hasMessages
+                    let statusHint: String? = isPromoting
+                        ? (isZh ? "正在保存…" : "Saving…")
+                        : isPromoteBusy
+                            ? (isZh ? "回答完成后可保存" : "Save after the response finishes")
+                            : (!hasMessages ? (isZh ? "发送消息后可保存" : "Send a message first") : nil)
                     Button {
-                        Task {
-                            isBusy = true
-                            defer { isBusy = false }
-                            if let cid = await store.promote(id: sideChatID, using: configuration) {
-                                onClose()
-                                onPromoted(cid)
-                            }
+                        if store.hasDraft(for: sideChatID) {
+                            showingPromoteDraftConfirm = true
+                        } else {
+                            Task { await performPromote() }
                         }
                     } label: {
-                        HStack {
-                            Text(isZh ? "保存为正式对话" : "Save as regular chat")
-                                .font(.subheadline)
-                                .foregroundStyle(mobileTheme.foreground)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(isZh ? "保存为正式对话" : "Save as regular chat")
+                                    .font(.subheadline)
+                                    .foregroundStyle(canSave ? mobileTheme.foreground : mobileTheme.secondary)
+                                if let statusHint {
+                                    Text(statusHint)
+                                        .font(.caption)
+                                        .foregroundStyle(mobileTheme.secondary)
+                                }
+                            }
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
+                            if isPromoting {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(mobileTheme.secondary)
+                            }
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 13)
                     }
-                    .disabled(isBusy || item.isRunning || store.rows(for: sideChatID).isEmpty)
-                    .opacity(item.isRunning || store.rows(for: sideChatID).isEmpty ? 0.45 : 1)
+                    .disabled(!canSave)
+                    .opacity(canSave ? 1 : 0.65)
+                    .accessibilityIdentifier("side-chat-settings-save")
 
                     Rectangle().fill(mobileTheme.border).frame(height: 0.5)
                 }
@@ -376,6 +408,15 @@ private extension SideChatSettingsSheet {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    private func performPromote() async {
+        isBusy = true
+        defer { isBusy = false }
+        if let cid = await store.promote(id: sideChatID, using: configuration) {
+            onClose()
+            onPromoted(cid)
+        }
     }
 
     private func requestDelete(_ targetID: String) {

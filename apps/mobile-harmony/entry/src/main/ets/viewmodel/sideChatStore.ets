@@ -3,13 +3,17 @@ import { chatAnswerText, chatAttachments } from '../common/chatRichContent';
 import { reduceChatStream } from '../common/chatStream';
 import {
   buildSideChatReadingSnapshot,
+  canPromoteSideChat,
   estimateTextBytes,
+  hasSideChatDraft,
+  hasSideChatMessages,
   isSideChatDisplayableRow,
   isSideChatEmpty,
   parseSideChatHttpError,
   projectSideChatRows,
   pruneSideChatReadings,
   SIDE_CHAT_DRAFT_MAX_BYTES,
+  sideChatIsBusyForPromote,
   sideChatIsRunning,
   sideChatNeedsAttention,
   sortSideChatsForCollar,
@@ -77,6 +81,7 @@ export class XopcSideChatStore {
   private unreadIds: Set<string> = new Set<string>();
   private loadingIds: Set<string> = new Set<string>();
   private sendingIds: Set<string> = new Set<string>();
+  private promotingIds: Set<string> = new Set<string>();
   private sendInFlightById: Map<string, number> = new Map<string, number>();
   private sendChainById: Map<string, Promise<void>> = new Map<string, Promise<void>>();
   private stoppingIds: Set<string> = new Set<string>();
@@ -134,6 +139,7 @@ export class XopcSideChatStore {
     this.unreadIds.clear();
     this.loadingIds.clear();
     this.sendingIds.clear();
+    this.promotingIds.clear();
     this.sendInFlightById.clear();
     this.sendChainById.clear();
     this.stoppingIds.clear();
@@ -168,7 +174,20 @@ export class XopcSideChatStore {
   isUnread(id: string): boolean { return this.unreadIds.has(id); }
   isLoading(id: string): boolean { return this.loadingIds.has(id); }
   isSending(id: string): boolean { return this.sendingIds.has(id); }
+  isPromoting(id: string): boolean { return this.promotingIds.has(id); }
   isStopping(id: string): boolean { return this.stoppingIds.has(id); }
+  hasMessages(id: string): boolean { return hasSideChatMessages(this.getItem(id), this.rowsFor(id)); }
+  hasDraft(id: string): boolean { return hasSideChatDraft(this.draftFor(id)); }
+  isBusyForPromote(id: string): boolean { return sideChatIsBusyForPromote(this.getItem(id), this.sendingIds.has(id)); }
+  canPromote(id: string): boolean {
+    return canPromoteSideChat(
+      this.getItem(id),
+      this.rowsFor(id),
+      this.endedById.has(id),
+      this.promotingIds.has(id),
+      this.sendingIds.has(id),
+    );
+  }
   endedReason(id: string): XopcSideChatEndedReason | undefined { return this.endedById.get(id); }
   promotedConversationId(id: string): string { return this.promotedConversationById.get(id) || ''; }
   errorFor(id: string): string { return this.errorById.get(id) || ''; }
@@ -372,7 +391,7 @@ export class XopcSideChatStore {
 
   async sendMessage(sideChatId: string): Promise<boolean> {
     const item = this.getItem(sideChatId);
-    if (!item || this.endedById.has(sideChatId)) return false;
+    if (!item || this.endedById.has(sideChatId) || this.promotingIds.has(sideChatId)) return false;
     const draft = this.draftFor(sideChatId);
     const content = draft.text.trim();
     const wireAttachments: XopcInputAttachment[] = draft.attachments.map((att: XopcChatAttachment): XopcInputAttachment => ({
@@ -524,17 +543,23 @@ export class XopcSideChatStore {
 
   async promote(sideChatId: string): Promise<string | undefined> {
     if (this.endedById.has(sideChatId)) return this.promotedConversationById.get(sideChatId);
+    if (!this.canPromote(sideChatId)) return undefined;
+    this.promotingIds.add(sideChatId);
+    this.errorById.delete(sideChatId);
+    this.bump();
     try {
       const result = await sideChatRepository.promote(sideChatId);
       this.promotedConversationById.set(sideChatId, result.conversationId);
       this.markEnded(sideChatId, 'promoted');
       this.syncSubscriptions();
       this.syncHeartbeatTimer();
-      this.bump();
       return result.conversationId;
     } catch (error) {
       this.handleMutationError(sideChatId, error);
       return undefined;
+    } finally {
+      this.promotingIds.delete(sideChatId);
+      this.bump();
     }
   }
 
@@ -617,6 +642,7 @@ export class XopcSideChatStore {
     this.unreadIds.delete(sideChatId);
     this.loadingIds.delete(sideChatId);
     this.sendingIds.delete(sideChatId);
+    this.promotingIds.delete(sideChatId);
     this.sendInFlightById.delete(sideChatId);
     this.sendChainById.delete(sideChatId);
     this.stoppingIds.delete(sideChatId);

@@ -51,6 +51,7 @@ data class SideChatUiState(
   val promotedById: Map<String, String> = emptyMap(),
   val unreadIds: Set<String> = emptySet(),
   val sendingIds: Set<String> = emptySet(),
+  val promotingIds: Set<String> = emptySet(),
   val stoppingIds: Set<String> = emptySet(),
   val clarifySubmittingIds: Set<String> = emptySet(),
   val clarifyErrorById: Map<String, String> = emptyMap(),
@@ -83,6 +84,25 @@ data class SideChatUiState(
 
   fun draftAttachmentsFor(id: String): List<SideChatDraftAttachment> =
     draftAttachmentsById[id].orEmpty()
+
+  fun hasMessagesFor(id: String): Boolean =
+    rowsFor(id).isNotEmpty() || (items.firstOrNull { it.id == id }?.messageCount ?: 0) > 0
+
+  fun hasSavedMessagesFor(id: String): Boolean =
+    rowsById[id].orEmpty().isNotEmpty() || (items.firstOrNull { it.id == id }?.messageCount ?: 0) > 0
+
+  fun isBusyForPromote(id: String): Boolean {
+    val item = items.firstOrNull { it.id == id } ?: return false
+    return item.isRunning || item.needsAttention || item.status != "idle" || id in sendingIds
+  }
+
+  fun hasDraftFor(id: String): Boolean =
+    draftsById[id].orEmpty().isNotBlank() || draftAttachmentsById[id].orEmpty().isNotEmpty()
+
+  fun canPromote(id: String): Boolean {
+    if (items.none { it.id == id }) return false
+    return id !in endedById && id !in promotingIds && !isBusyForPromote(id) && hasMessagesFor(id)
+  }
 
   fun isEmpty(id: String): Boolean {
     val item = items.firstOrNull { it.id == id }
@@ -327,7 +347,7 @@ internal class SideChatController(
   fun sendMessage(id: String) {
     val snap = mutableState.value
     val item = snap.items.firstOrNull { it.id == id } ?: return
-    if (id in snap.endedById) return
+    if (id in snap.endedById || id in snap.promotingIds) return
     val rawDraft = snap.draftsById[id].orEmpty()
     val content = rawDraft.trim()
     val draftAttachments = snap.draftAttachmentsById[id].orEmpty()
@@ -498,12 +518,15 @@ internal class SideChatController(
     }
   }
 
-  fun promote(id: String, onPromoted: (String) -> Unit) {
-    val existing = mutableState.value.promotedById[id]
+  fun promote(id: String, onPromoted: (String) -> Unit = {}) {
+    val snap = mutableState.value
+    val existing = snap.promotedById[id]
     if (existing != null) {
       onPromoted(existing)
       return
     }
+    if (!snap.canPromote(id)) return
+    mutableState.update { it.copy(promotingIds = it.promotingIds + id, errorById = it.errorById - id) }
     scope.launch {
       try {
         val result = withContext(Dispatchers.IO) { repo.promote(id) }
@@ -516,12 +539,15 @@ internal class SideChatController(
             endedById = prev.endedById + (id to SideChatEndedReason.PROMOTED),
             liveMessagesById = prev.liveMessagesById - id,
             runProgressById = prev.runProgressById - id,
+            promotingIds = prev.promotingIds - id,
+            items = prev.items.map { if (it.id == id) it.copy(status = "idle", runId = null, clarification = null) else it },
           )
         }
         syncSubscriptions()
         syncHeartbeat()
         onPromoted(result.conversationId)
       } catch (error: Throwable) {
+        mutableState.update { it.copy(promotingIds = it.promotingIds - id) }
         handleMutationError(id, error)
       }
     }
@@ -926,6 +952,7 @@ internal class SideChatController(
         promotedById = prev.promotedById - id,
         unreadIds = prev.unreadIds - id,
         sendingIds = prev.sendingIds - id,
+        promotingIds = prev.promotingIds - id,
         stoppingIds = prev.stoppingIds - id,
         clarifySubmittingIds = prev.clarifySubmittingIds - id,
         clarifyErrorById = prev.clarifyErrorById - id,

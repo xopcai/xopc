@@ -23,6 +23,7 @@ final class SideChatStore {
     var promotedConversationByID: [String: String] = [:]
     var unreadIDs: Set<String> = []
     var sendingIDs: Set<String> = []
+    var promotingIDs: Set<String> = []
     var stoppingIDs: Set<String> = []
     var clarifySubmittingIDs: Set<String> = []
     var clarifyErrorByID: [String: String] = [:]
@@ -93,6 +94,7 @@ final class SideChatStore {
         promotedConversationByID.removeAll()
         unreadIDs.removeAll()
         sendingIDs.removeAll()
+        promotingIDs.removeAll()
         stoppingIDs.removeAll()
         clarifySubmittingIDs.removeAll()
         clarifyErrorByID.removeAll()
@@ -152,6 +154,26 @@ final class SideChatStore {
         var current = rowsByID[id] ?? []
         buffer.drain(into: &current)
         rowsByID[id] = current
+    }
+
+    func hasMessages(for id: String) -> Bool {
+        !(rowsByID[id]?.isEmpty ?? true) || (item(for: id)?.messageCount ?? 0) > 0
+    }
+
+    func isBusyForPromote(_ id: String) -> Bool {
+        guard let activeItem = item(for: id) else { return false }
+        return activeItem.isRunning || activeItem.needsAttention || activeItem.status != "idle" || sendingIDs.contains(id)
+    }
+
+    func hasDraft(for id: String) -> Bool {
+        let draft = draftsByID[id]
+        return !(draft?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(draft?.attachments.isEmpty ?? true)
+    }
+
+    func canPromote(_ id: String) -> Bool {
+        guard item(for: id) != nil else { return false }
+        return endedByID[id] == nil && !promotingIDs.contains(id) && !isBusyForPromote(id) && hasMessages(for: id)
     }
 
     func isEmpty(_ id: String) -> Bool {
@@ -317,6 +339,7 @@ extension SideChatStore {
         promotedConversationByID.removeValue(forKey: id)
         unreadIDs.remove(id)
         sendingIDs.remove(id)
+        promotingIDs.remove(id)
         stoppingIDs.remove(id)
         clarifySubmittingIDs.remove(id)
         clarifyErrorByID.removeValue(forKey: id)
@@ -342,7 +365,7 @@ extension SideChatStore {
 
 extension SideChatStore {
     func sendMessage(id: String, using configuration: GatewayConfiguration) async {
-        guard let current = item(for: id), endedByID[id] == nil else { return }
+        guard let current = item(for: id), endedByID[id] == nil, !promotingIDs.contains(id) else { return }
         let draft = draftsByID[id] ?? SideChatDraft()
         let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !draft.attachments.isEmpty else { return }

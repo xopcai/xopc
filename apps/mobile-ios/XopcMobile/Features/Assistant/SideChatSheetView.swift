@@ -18,6 +18,9 @@ struct SideChatSheetView: View {
     let onOpenPromotedChat: (String) -> Void
 
     @State private var showingSettings = false
+    @State private var showingPromoteDraftConfirm = false
+    @State private var saveHintMessage: String?
+    @State private var saveHintTask: Task<Void, Never>?
     @State private var selectionExpanded = false
     @State private var showingPhotoPicker = false
     @State private var showingFilePicker = false
@@ -59,6 +62,26 @@ struct SideChatSheetView: View {
 
     private var showLiveStatus: Bool {
         endedReason == nil && (item?.isRunning == true || runProgress.terminalStatus != nil)
+    }
+
+    private var hasMessages: Bool {
+        store.hasMessages(for: sideChatID)
+    }
+
+    private var isPromoting: Bool {
+        store.promotingIDs.contains(sideChatID)
+    }
+
+    private var isPromoteBusy: Bool {
+        store.isBusyForPromote(sideChatID)
+    }
+
+    private var showSavePill: Bool {
+        item != nil && endedReason == nil && hasMessages && !(store.sendingIDs.contains(sideChatID) && (item?.messageCount ?? 0) == 0)
+    }
+
+    private var canSaveNow: Bool {
+        showSavePill && !isPromoteBusy && !isPromoting
     }
 
     private var draftTextBinding: Binding<String> {
@@ -150,12 +173,26 @@ struct SideChatSheetView: View {
                 quotaMode: false,
                 onClose: { showingSettings = false },
                 onOpenSideChat: { nextID in store.open(nextID, using: configuration) },
-                onPromoted: { cid in
+                onPromoted: { _ in
                     showingSettings = false
-                    onCollapse()
-                    onOpenPromotedChat(cid)
                 }
             )
+        }
+        .alert(
+            isZh ? "保存已发送的内容？" : "Save sent messages?",
+            isPresented: $showingPromoteDraftConfirm
+        ) {
+            Button(isZh ? "仍然保存" : "Save anyway") {
+                Task { _ = await store.promote(id: sideChatID, using: configuration) }
+            }
+            Button(isZh ? "取消" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(isZh ? "当前未发送草稿不会保存。你可以取消并先发送草稿。"
+                : "The current unsent draft will not be saved. Cancel if you want to send it first.")
+        }
+        .onDisappear {
+            saveHintTask?.cancel()
+            saveHintTask = nil
         }
         .task {
             while !Task.isCancelled {
@@ -232,9 +269,15 @@ struct SideChatSheetView: View {
                             Color.clear.frame(height: 1).id("side-chat-bottom")
                         }
                         .padding(.horizontal, ChatAppearance.timelineHorizontalPadding)
-                        .padding(.vertical, 14)
+                        .padding(.top, showSavePill ? 48 : 14)
+                        .padding(.bottom, 14)
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if showSavePill {
+                        saveAsChatPill
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -473,7 +516,7 @@ private extension SideChatSheetView {
         let attachments = draftAttachmentsBinding.wrappedValue
         let hasPayload = !draftTextBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
         let expanded = isComposerFocused || hasPayload
-        let canAttach = attachments.count < AttachmentPolicy.maximumCount && !importingPhotos
+        let canAttach = attachments.count < AttachmentPolicy.maximumCount && !importingPhotos && !isPromoting
 
         return VStack(alignment: .leading, spacing: 8) {
             if importingPhotos {
@@ -505,7 +548,7 @@ private extension SideChatSheetView {
                     .lineLimit(1 ... 5)
                     .submitLabel(.send)
                     .onSubmit {
-                        if hasPayload {
+                        if hasPayload, !isPromoting {
                             sendDraft()
                         }
                     }
@@ -514,7 +557,7 @@ private extension SideChatSheetView {
                 },
                 trailing: {
                     ComposerSendButton(
-                        enabled: hasPayload && !importingPhotos,
+                        enabled: hasPayload && !importingPhotos && !isPromoting,
                         accessibilityID: "side-chat-send"
                     ) {
                         sendDraft()
@@ -553,5 +596,75 @@ private extension SideChatSheetView {
     private func sendDraft() {
         followBottom = true
         Task { await store.sendMessage(id: sideChatID, using: configuration) }
+    }
+
+    private var saveAsChatPill: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Button {
+                requestSaveAsChat()
+            } label: {
+                HStack(spacing: 6) {
+                    if isPromoting {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.caption.weight(.medium))
+                    }
+                    Text(isPromoting
+                        ? (isZh ? "正在保存…" : "Saving…")
+                        : (isZh ? "保存为对话" : "Save as chat"))
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(canSaveNow ? mobileTheme.foreground : mobileTheme.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(mobileTheme.panel.opacity(0.94), in: Capsule())
+                .opacity(canSaveNow ? 1 : 0.65)
+            }
+            .buttonStyle(.plain)
+            .disabled(isPromoting)
+            .accessibilityLabel(isZh ? "保存为对话" : "Save as chat")
+            .accessibilityIdentifier("side-chat-save-pill")
+
+            if let hint = saveHintMessage, !hint.isEmpty {
+                Text(hint)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(mobileTheme.panel.opacity(0.96), in: Capsule())
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, 8)
+        .padding(.trailing, 12)
+    }
+
+    private func requestSaveAsChat() {
+        guard !isPromoting else { return }
+        if isPromoteBusy {
+            showSaveHint(isZh ? "回答完成后可保存" : "Save after the response finishes")
+            return
+        }
+        guard hasMessages else {
+            showSaveHint(isZh ? "发送消息后可保存" : "Send a message first")
+            return
+        }
+        if store.hasDraft(for: sideChatID) {
+            showingPromoteDraftConfirm = true
+            return
+        }
+        Task { _ = await store.promote(id: sideChatID, using: configuration) }
+    }
+
+    private func showSaveHint(_ message: String) {
+        saveHintTask?.cancel()
+        saveHintMessage = message
+        saveHintTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            saveHintMessage = nil
+        }
     }
 }

@@ -1458,6 +1458,13 @@
     <string name="side_chat_keep_alive">Keep alive</string>
     <string name="side_chat_keep_alive_6h">Keep for 6 more hours</string>
     <string name="side_chat_save_as_chat">Save as regular chat</string>
+    <string name="side_chat_save_short">Save as chat</string>
+    <string name="side_chat_saving_chat">Saving…</string>
+    <string name="side_chat_save_busy">Save after the response finishes</string>
+    <string name="side_chat_save_empty">Send a message first</string>
+    <string name="side_chat_save_draft_title">Save sent messages?</string>
+    <string name="side_chat_save_draft_desc">The current unsent draft will not be saved. Cancel if you want to send it first.</string>
+    <string name="side_chat_save_draft_action">Save anyway</string>
     <string name="side_chat_saved_title">Saved as regular chat</string>
     <string name="side_chat_saved_desc">This side chat is now saved as an independent conversation. Your main task stays unchanged.</string>
     <string name="side_chat_open_saved">Open chat</string>

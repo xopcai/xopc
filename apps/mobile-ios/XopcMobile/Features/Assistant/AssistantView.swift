@@ -311,10 +311,13 @@ struct AssistantView<Dock: View>: View {
                             composerFocused = true
                         },
                         onOpenPromotedChat: { cid in
+                            let promoted = sideChats.item(for: sideChatID)
                             onOpenConversation?(ConversationSelection.existing(
                                 id: cid,
-                                title: "Side chat",
-                                agentId: conversation?.agentId ?? "main",
+                                title: promoted?.preview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                                    ? (promoted?.preview ?? "Side chat")
+                                    : "Side chat",
+                                agentId: promoted?.config.agentId ?? conversation?.agentId ?? "main",
                                 projectId: conversation?.projectId
                             ))
                         }
