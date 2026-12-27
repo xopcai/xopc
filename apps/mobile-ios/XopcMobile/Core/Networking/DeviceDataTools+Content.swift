@@ -238,7 +238,7 @@ extension DeviceDataTools {
         return try JSONSerialization.data(withJSONObject: ["type": "json", "value": ["id": event.eventIdentifier ?? event.calendarItemIdentifier]])
     }
 
-    private func allowCalendarWriteAccess(_ store: EKEventStore) async throws {
+    func allowCalendarWriteAccess(_ store: EKEventStore) async throws {
         if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
             guard try await store.requestWriteOnlyAccessToEvents() else { throw DeviceDataFailure(code: "PERMISSION_DENIED") }
         }
