@@ -10,7 +10,7 @@ enum RealtimeVoiceImageEncoder {
 
     static let defaultMaxDimension: CGFloat = 1024
     /// Keeps the complete JSON WebSocket control frame comfortably under the 64 KiB gateway `maxPayload`.
-    static let defaultMaxDataURLBytes = 48_000
+    static let defaultMaxDataURLBytes = 48000
 
     static func encodeJPEGDataURL(
         from rawData: Data,
@@ -200,6 +200,7 @@ struct RealtimeVoiceApprovalCardView: View {
         case .high: mobileTheme.danger
         }
     }
+
     private var riskBackground: Color {
         switch approval.riskLevel {
         case .low: mobileTheme.successSoft

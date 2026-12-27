@@ -14,10 +14,10 @@ struct XopcVoiceOpusConfig: Codable, Equatable, Sendable {
     var inbandFec: Bool
 
     init(
-        sampleRate: UInt32 = 24_000,
+        sampleRate: UInt32 = 24000,
         channels: UInt8 = 1,
-        uplinkBitrateBps: UInt32 = 24_000,
-        downlinkBitrateBps: UInt32 = 32_000,
+        uplinkBitrateBps: UInt32 = 24000,
+        downlinkBitrateBps: UInt32 = 32000,
         dtx: Bool = true,
         inbandFec: Bool = true
     ) {
@@ -50,8 +50,8 @@ struct XopcVoiceMediaConfig: Encodable, Equatable, Sendable {
         sessionId: String,
         mediaToken: String,
         connectionEpoch: UInt16 = 1,
-        sampleRateIn: UInt32 = 16_000,
-        sampleRateOut: UInt32 = 24_000,
+        sampleRateIn: UInt32 = 16000,
+        sampleRateOut: UInt32 = 24000,
         codec: String = "opus",
         opus: XopcVoiceOpusConfig? = XopcVoiceOpusConfig()
     ) {
@@ -195,7 +195,7 @@ final class XopcVoiceMediaBridge: XopcVoiceMediaSession, @unchecked Sendable {
     private var voiceHandle: OpaquePointer?
 
     fileprivate init(voiceHandle: OpaquePointer, datagram: Bool, sessionTag: UInt32) {
-        self.isDatagram = datagram
+        isDatagram = datagram
         self.sessionTag = sessionTag
         self.voiceHandle = voiceHandle
     }

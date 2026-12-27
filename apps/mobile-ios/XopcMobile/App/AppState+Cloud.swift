@@ -119,7 +119,7 @@ extension AppState {
         }
         if let bootstrap = await bootstrapTask {
             CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
-            if bootstrap.access?.allowed == true && !shouldPrewarm {
+            if bootstrap.access?.allowed == true, !shouldPrewarm {
                 try? await client.prewarm(accessToken: configuration.token, wait: false)
             }
         }

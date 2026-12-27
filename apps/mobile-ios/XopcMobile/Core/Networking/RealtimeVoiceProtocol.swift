@@ -54,7 +54,7 @@ enum RealtimeVoiceProtocol {
     static let webSocketPath = "/api/voice/realtime/v4/ws"
     static let proxyTransportQuery = "transport=voice-v4"
     static let maxFrameBytes = 64 * 1024
-    static let maxDatagramBytes = 1_200
+    static let maxDatagramBytes = 1200
     static let maxEventBytes = 64 * 1024
     static let headerBytes = 24
     static let magic: UInt32 = 0x584F_5034 // "XOP4"
@@ -187,8 +187,12 @@ enum RealtimeVoiceProtocol {
         audio: Data
     ) throws -> Data {
         var flags = extraFlags
-        if start { flags.insert(.start) }
-        if end { flags.insert(.end) }
+        if start {
+            flags.insert(.start)
+        }
+        if end {
+            flags.insert(.end)
+        }
         return try encodeFrame(RealtimeVoiceV4Frame(
             kind: .uplink,
             codec: codec,

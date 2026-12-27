@@ -483,7 +483,7 @@ struct AppRootView: View {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
-                    if appState.isUsingCloudGateway && !sidebarOpen {
+                    if appState.isUsingCloudGateway, !sidebarOpen {
                         CloudStatusBanner(
                             status: CloudRuntimeStatus.shared,
                             onRedeemInvite: { code in try await appState.redeemCloudInvite(code: code) },
@@ -2366,15 +2366,21 @@ struct AppRootView: View {
         }
     }
 
+    private func mobilePushProfile(gatewayID: String) -> GatewayProfile? {
+        appState.gatewayProfiles.first {
+            GatewayPairingService.shared.gatewayID(profileID: $0.id) == gatewayID
+                || push.gatewayID(forProfileID: $0.id) == gatewayID
+        } ?? appState.gatewayProfiles.first {
+            $0.isCloud && push.gatewayID(forProfileID: $0.id) == nil
+        }
+    }
+
     private func openMobilePush(_ route: String) async {
         guard scenePhase == .active else { return }
-        guard let click = MobilePushClick.decode(route),
-              let profile = appState.gatewayProfiles.first(where: {
-                  GatewayPairingService.shared.gatewayID(profileID: $0.id) == click.gatewayId
-                      || push.gatewayID(forProfileID: $0.id) == click.gatewayId
-              }) ?? appState.gatewayProfiles.first(where: {
-                  $0.isCloud && push.gatewayID(forProfileID: $0.id) == nil
-              }) else { push.forget(route); return }
+        guard let click = MobilePushClick.decode(route), let profile = mobilePushProfile(gatewayID: click.gatewayId) else {
+            push.forget(route)
+            return
+        }
         if appState.activeGatewayProfileID != profile.id {
             guard appState.activateGatewayProfile(id: profile.id) else { return }
         }
@@ -2382,15 +2388,24 @@ struct AppRootView: View {
         if profile.isCloud {
             Task { await appState.warmCloudSession(configuration: configuration) }
         }
+        await acknowledgeMobilePush(click, route: route, profileID: profile.id, configuration: configuration)
+    }
+
+    private func acknowledgeMobilePush(
+        _ click: MobilePushClick,
+        route: String,
+        profileID: String,
+        configuration: GatewayConfiguration
+    ) async {
         let retryDelays: [Duration] = [
             .milliseconds(600), .seconds(1), .milliseconds(1500), .seconds(2),
-            .seconds(2), .seconds(3), .seconds(3), .seconds(4), .seconds(4), .seconds(5),
+            .seconds(2), .seconds(3), .seconds(3), .seconds(4), .seconds(4), .seconds(5)
         ]
         var attempt = 0
-        while !Task.isCancelled, scenePhase == .active, appState.activeGatewayProfileID == profile.id {
+        while !Task.isCancelled, scenePhase == .active, appState.activeGatewayProfileID == profileID {
             do {
                 let ack = try await push.acknowledge(click.eventId, using: configuration)
-                guard !Task.isCancelled, appState.activeGatewayProfileID == profile.id else { return }
+                guard !Task.isCancelled, appState.activeGatewayProfileID == profileID else { return }
                 defer { push.forget(route) }
                 guard let target = ack.target else { return }
                 setSidebar(false)

@@ -111,7 +111,7 @@ extension GatewayClient {
         conversationID: String,
         clientID: String,
         epoch: Int,
-        graceMs: Int = 60_000
+        graceMs: Int = 60000
     ) async throws -> BrowserPreviewStatus {
         struct GraceBody: Encodable {
             let clientId: String

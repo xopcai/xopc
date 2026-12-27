@@ -18,7 +18,8 @@ struct ChatConnectionNotice: View {
     private var labels: Labels? {
         if CloudRuntimeStatus.shared.isWaking
             || CloudRuntimeStatus.shared.insufficientCredits
-            || CloudRuntimeStatus.shared.inviteRequired {
+            || CloudRuntimeStatus.shared.inviteRequired
+        {
             return nil
         }
         if phase == .connected {

@@ -54,6 +54,12 @@ struct GatewayProfilesView: View {
     }
 
     var body: some View {
+        profilesContent
+    }
+}
+
+private extension GatewayProfilesView {
+    var profilesContent: some View {
         NavigationStack {
             List {
                 Section(localized("connections_section_cloud")) {
@@ -452,7 +458,9 @@ enum GatewayPairingLaunchMode: String, Identifiable {
     case scanQR
     case pasteLink
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 }
 
 private struct CloudConnectionRow: View {
@@ -595,10 +603,10 @@ private struct SelfHostedConnectionRow: View {
         switch probe {
         case .none, .checking:
             return AppLocalization.string("探测中", locale: locale)
-        case let .online(ms, _, _):
-            return "\(AppLocalization.string("在线", locale: locale)) · \(ms) ms"
-        case let .warning(ms, _, _):
-            return "\(AppLocalization.string("高延迟", locale: locale)) · \(ms) ms"
+        case let .online(milliseconds, _, _):
+            return "\(AppLocalization.string("在线", locale: locale)) · \(milliseconds) ms"
+        case let .warning(milliseconds, _, _):
+            return "\(AppLocalization.string("高延迟", locale: locale)) · \(milliseconds) ms"
         case .offline:
             return AppLocalization.string("离线", locale: locale)
         }
@@ -689,8 +697,7 @@ private struct AddConnectionSheet: View {
                     sheetRow(
                         icon: "icloud.fill",
                         accentIcon: true,
-                        title: localized("登录 XOPC Cloud"),
-                        badge: localized("onboarding_recommended_badge"),
+                        label: (localized("登录 XOPC Cloud"), localized("onboarding_recommended_badge")),
                         subtitle: localized("add_connection_cloud_subtitle"),
                         action: onSelectCloud
                     )
@@ -698,8 +705,7 @@ private struct AddConnectionSheet: View {
                     sheetRow(
                         icon: "laptopcomputer",
                         accentIcon: false,
-                        title: localized("add_connection_self_hosted_title"),
-                        badge: nil,
+                        label: (localized("add_connection_self_hosted_title"), nil),
                         subtitle: localized("add_connection_self_hosted_subtitle"),
                         action: onSelectPairIntro
                     )
@@ -707,8 +713,7 @@ private struct AddConnectionSheet: View {
                     sheetRow(
                         icon: "qrcode.viewfinder",
                         accentIcon: true,
-                        title: localized("add_connection_scan_title"),
-                        badge: nil,
+                        label: (localized("add_connection_scan_title"), nil),
                         subtitle: localized("add_connection_scan_subtitle"),
                         action: onSelectScanQR
                     )
@@ -716,8 +721,7 @@ private struct AddConnectionSheet: View {
                     sheetRow(
                         icon: "link",
                         accentIcon: false,
-                        title: localized("pair_manual"),
-                        badge: nil,
+                        label: (localized("pair_manual"), nil),
                         subtitle: localized("add_connection_link_subtitle"),
                         action: onSelectPasteLink
                     )
@@ -740,12 +744,10 @@ private struct AddConnectionSheet: View {
         .background(mobileTheme.canvas.ignoresSafeArea())
     }
 
-    @ViewBuilder
     private func sheetRow(
         icon: String,
         accentIcon: Bool,
-        title: String,
-        badge: String?,
+        label: (title: String, badge: String?),
         subtitle: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -761,10 +763,10 @@ private struct AddConnectionSheet: View {
                     )
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(title)
+                        Text(label.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(mobileTheme.foreground)
-                        if let badge {
+                        if let badge = label.badge {
                             Text(badge)
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(mobileTheme.action)
@@ -1139,7 +1141,9 @@ struct GatewayProfileEditor: View {
             )
         }
     }
+}
 
+private extension GatewayProfileEditor {
     private var pairingIntro: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(headingText)

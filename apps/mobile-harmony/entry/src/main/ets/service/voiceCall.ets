@@ -1000,10 +1000,13 @@ export class XopcVoiceCall {
     if (!id) return;
     const generation = this.generation;
     const fadeMs = this.bargeInFadeMs();
-    const rawPlayedDurationMs =
-      typeof voiceCallAudio.bargeInFade === 'function'
-        ? await voiceCallAudio.bargeInFade(this.nativeStreamId, fadeMs)
-        : ((await voiceCallAudio.flush()), this.playedMs);
+    let rawPlayedDurationMs: number;
+    if (typeof voiceCallAudio.bargeInFade === 'function') {
+      rawPlayedDurationMs = await voiceCallAudio.bargeInFade(this.nativeStreamId, fadeMs);
+    } else {
+      await voiceCallAudio.flush();
+      rawPlayedDurationMs = this.playedMs;
+    }
     if (generation !== this.generation) return;
     const playedDurationMs = Number.isFinite(rawPlayedDurationMs)
       ? Math.max(0, Math.min(XOPC_MAX_BARGE_IN_PLAYED_MS, Math.round(rawPlayedDurationMs)))

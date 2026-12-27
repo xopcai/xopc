@@ -4,7 +4,9 @@ import Testing
 import UIKit
 @testable import XopcMobile
 
-struct ChatRenderingTests {
+struct ChatRenderingTests {}
+
+extension ChatRenderingTests {
     @Test func slashPaletteOnlyReplacesTheTokenAtTheCaret() {
         var draft = "📝 先写 /meet 然后补充"
         let caret = "📝 先写 /meet".utf16.count
@@ -157,8 +159,8 @@ struct ChatRenderingTests {
 
     @Test func generatedMediaEstimatedCreditsUsesTenThousandMicroPerCredit() {
         #expect(GeneratedMediaCard.estimatedCreditsLabel(300_000) == "预计 30.00 积分")
-        #expect(GeneratedMediaCard.estimatedCreditsLabel(84_320) == "预计 8.43 积分")
-        #expect(GeneratedMediaCard.estimatedCreditsLabel(5_000) == "预计 0.50 积分")
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(84320) == "预计 8.43 积分")
+        #expect(GeneratedMediaCard.estimatedCreditsLabel(5000) == "预计 0.50 积分")
         #expect(GeneratedMediaCard.estimatedCreditsLabel(0) == "预计 0.00 积分")
     }
 

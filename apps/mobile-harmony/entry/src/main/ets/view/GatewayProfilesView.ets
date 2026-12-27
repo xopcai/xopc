@@ -238,7 +238,7 @@ export struct XopcGatewayProfilesView {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 12 }) {
           Column() {
-            SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(19).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.computer')).fontSize(19).fontColor([this.colors.foreground])
           }.width(38).height(38).justifyContent(FlexAlign.Center)
             .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
           Column({ space: 3 }) {
@@ -295,7 +295,7 @@ export struct XopcGatewayProfilesView {
   addConnectionSheet() {
     Column({ space: 12 }) {
       XopcSheetHeader({
-        title: this.cloudProfile() ? $r('app.string.add_connection_sheet_title_self_hosted') : $r('app.string.add_connection_sheet_title'),
+        heading: this.cloudProfile() ? $r('app.string.add_connection_sheet_title_self_hosted') : $r('app.string.add_connection_sheet_title'),
         onClose: (): void => { this.showAddSheet = false; },
       })
       Column() {
@@ -322,7 +322,7 @@ export struct XopcGatewayProfilesView {
           Button({ type: ButtonType.Normal }) {
             Row({ space: 12 }) {
               Column() {
-                SymbolGlyph($r('sys.symbol.laptopcomputer')).fontSize(19).fontColor([this.colors.foreground])
+                SymbolGlyph($r('sys.symbol.computer')).fontSize(19).fontColor([this.colors.foreground])
               }.width(38).height(38).justifyContent(FlexAlign.Center)
                 .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
               Column({ space: 2 }) {
@@ -388,7 +388,7 @@ export struct XopcGatewayProfilesView {
       Column({ space: 12 }) {
         if (this.detailProfile()) {
           XopcSheetHeader({
-            title: this.detailProfile()!.name,
+            heading: this.detailProfile()!.name,
             onClose: (): void => { this.showDetailSheet = false; this.editingId = ''; },
           })
           Column({ space: 8 }) {

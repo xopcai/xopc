@@ -4,7 +4,9 @@ enum SpaceShareMode: String, Codable, CaseIterable, Hashable, Sendable, Identifi
     case snapshot
     case collaborative
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     var label: String {
         switch self {
@@ -26,7 +28,9 @@ enum SpaceShareAccessPolicy: String, Codable, CaseIterable, Hashable, Sendable, 
     case linkEdit = "link_edit"
     case inviteOnly = "invite_only"
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     var label: String {
         switch self {
@@ -41,7 +45,9 @@ enum SpaceShareCollaboratorRole: String, Codable, CaseIterable, Hashable, Sendab
     case editor
     case viewer
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
     var label: String {
         switch self {
@@ -112,7 +118,10 @@ struct SpaceShareBinding: Codable, Hashable, Sendable, Identifiable {
 }
 
 struct SpaceShareCollectionInfo: Codable, Hashable, Sendable, Identifiable {
-    var id: String { name }
+    var id: String {
+        name
+    }
+
     let name: String
     let title: String?
 
@@ -123,7 +132,10 @@ struct SpaceShareCollectionInfo: Codable, Hashable, Sendable, Identifiable {
 }
 
 struct SpaceShareCollaborator: Codable, Hashable, Sendable, Identifiable {
-    var id: String { email }
+    var id: String {
+        email
+    }
+
     let email: String
     let role: SpaceShareCollaboratorRole
     let createdAt: String
@@ -284,8 +296,7 @@ enum SpaceShareURLNormalizer {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 200 else { return false }
         let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return false }
-        guard !trimmed.contains(where: \.isWhitespace) else { return false }
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty, !trimmed.contains(where: \.isWhitespace) else { return false }
         let domainParts = parts[1].split(separator: ".", omittingEmptySubsequences: false)
         return domainParts.count >= 2 && domainParts.allSatisfy { !$0.isEmpty }
     }

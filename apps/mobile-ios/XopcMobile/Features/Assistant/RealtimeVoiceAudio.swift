@@ -7,7 +7,7 @@ import os
 // swiftlint:disable:next type_body_length
 final class RealtimeVoiceAudio {
     nonisolated static let defaultBargeInFadeMs: UInt16 = 15
-    nonisolated static let outputSampleRate: Double = 24_000
+    nonisolated static let outputSampleRate: Double = 24000
     nonisolated static let outputFrameSamples = 480
     nonisolated static let inputFrameBytes = 640
 
@@ -287,14 +287,16 @@ final class RealtimeVoiceAudio {
                 let samples = Array(pcmBuffer.prefix(sampleCount))
                 let shouldContinue = await MainActor.run { [weak self] () -> Bool in
                     guard let self,
-                          self.voiceMediaGeneration == expectedMediaGeneration,
-                          self.voiceMediaSession != nil
+                          voiceMediaGeneration == expectedMediaGeneration,
+                          voiceMediaSession != nil
                     else { return false }
-                    guard !self.isHeld else { return true }
-                    self.scheduleVoiceMediaFrame(samples: samples, frame: frame)
+                    guard !isHeld else { return true }
+                    scheduleVoiceMediaFrame(samples: samples, frame: frame)
                     return true
                 }
-                if !shouldContinue { return }
+                if !shouldContinue {
+                    return
+                }
             }
         }
     }
@@ -382,11 +384,11 @@ final class RealtimeVoiceAudio {
         duckTask = Task { @MainActor [weak self] in
             for step in 1 ... steps {
                 try? await Task.sleep(for: .milliseconds(stepDelayMs))
-                guard !Task.isCancelled, let self, let activePlayer = self.player, self.isDucked == ducked else { return }
+                guard !Task.isCancelled, let self, let activePlayer = self.player, isDucked == ducked else { return }
                 let progress = Float(step) / Float(steps)
                 activePlayer.volume = start + (target - start) * progress
             }
-            guard !Task.isCancelled, let self, let activePlayer = self.player, self.isDucked == ducked else { return }
+            guard !Task.isCancelled, let self, let activePlayer = self.player, isDucked == ducked else { return }
             activePlayer.volume = target
         }
     }
@@ -437,8 +439,8 @@ final class RealtimeVoiceAudio {
                 let expectedGeneration = playbackGeneration
                 prerollTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(Self.prerollDeadlineMs))
-                    guard !Task.isCancelled, let self, self.playbackGeneration == expectedGeneration else { return }
-                    self.flushPreroll()
+                    guard !Task.isCancelled, let self, playbackGeneration == expectedGeneration else { return }
+                    flushPreroll()
                 }
             }
         } else {
@@ -465,8 +467,8 @@ final class RealtimeVoiceAudio {
             }
             guard let reportTotal else { return }
             Task { @MainActor [weak self] in
-                guard let self, current == self.playbackGeneration else { return }
-                self.onPlayed?(responseID, reportTotal)
+                guard let self, current == playbackGeneration else { return }
+                onPlayed?(responseID, reportTotal)
             }
         }
     }
@@ -830,7 +832,7 @@ private extension RealtimeVoiceAudio {
             if reason == AVAudioSession.InterruptionType.began.rawValue {
                 Task { @MainActor [weak self] in
                     guard let self, !self.callKitManagedAudioSession else { return }
-                    self.onInterrupted?()
+                    onInterrupted?()
                 }
             }
         }
@@ -839,7 +841,7 @@ private extension RealtimeVoiceAudio {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.onRoute?(Self.routeName())
+                onRoute?(Self.routeName())
             }
         }
     }
@@ -943,19 +945,24 @@ enum RealtimeVoiceAudioError: Error {
 }
 
 #if DEBUG
-extension RealtimeVoiceAudio {
-    var voiceMediaGenerationForTesting: Int { voiceMediaGeneration }
-    var needsEngineReconfigureForTesting: Bool { needsEngineReconfigure }
+    extension RealtimeVoiceAudio {
+        var voiceMediaGenerationForTesting: Int {
+            voiceMediaGeneration
+        }
 
-    func configureCallKitStateForTesting(
-        managed: Bool,
-        audioSessionActive: Bool,
-        onRouteFailure: (() -> Void)? = nil
-    ) {
-        callKitManagedAudioSession = managed
-        callKitAudioSessionActive = audioSessionActive
-        needsEngineReconfigure = false
-        self.onRouteFailure = onRouteFailure
+        var needsEngineReconfigureForTesting: Bool {
+            needsEngineReconfigure
+        }
+
+        func configureCallKitStateForTesting(
+            managed: Bool,
+            audioSessionActive: Bool,
+            onRouteFailure: (() -> Void)? = nil
+        ) {
+            callKitManagedAudioSession = managed
+            callKitAudioSessionActive = audioSessionActive
+            needsEngineReconfigure = false
+            self.onRouteFailure = onRouteFailure
+        }
     }
-}
 #endif

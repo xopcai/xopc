@@ -125,8 +125,8 @@ struct RealtimeVoiceSession: Decodable, Sendable {
             && websocketPath == RealtimeVoiceProtocol.webSocketPath
             && connectionEpoch > 0
             && !resumeToken.isEmpty
-            && resumeGraceMs >= 5_000
-            && inputFormat.sampleRate == 16_000
+            && resumeGraceMs >= 5000
+            && inputFormat.sampleRate == 16000
             && inputFormat.channels == 1
             && inputFormat.encoding == "pcm_s16le"
             && media.frameDurationMs == 20
@@ -182,7 +182,9 @@ struct RealtimeVoiceApprovalRequest: Identifiable, Equatable, Sendable {
     let createdAt: Int?
     let expiresAt: Int?
 
-    var id: String { requestId }
+    var id: String {
+        requestId
+    }
 
     /// High-risk operations or approvals disallowing voice confirmation always require explicit tap.
     var requiresExplicitButtonTap: Bool {
@@ -198,12 +200,12 @@ struct RealtimeVoiceApprovalRequest: Identifiable, Equatable, Sendable {
 
     private static func stringify(_ value: ClarificationJSON) -> String {
         switch value {
-        case let .string(text): return text
-        case let .number(number): return number.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(number))" : "\(number)"
-        case let .bool(flag): return flag ? "true" : "false"
-        case .null: return "null"
+        case let .string(text): text
+        case let .number(number): number.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(number))" : "\(number)"
+        case let .bool(flag): flag ? "true" : "false"
+        case .null: "null"
         case .array, .object:
-            return (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         }
     }
 }
@@ -229,7 +231,9 @@ struct RealtimeVoiceArtifact: Identifiable, Equatable, Sendable {
     let url: String?
     let receivedAt: Date
 
-    var id: String { artifactId }
+    var id: String {
+        artifactId
+    }
 }
 
 struct RealtimeVoiceMediaQuality: Equatable, Sendable {
@@ -387,109 +391,4 @@ struct RealtimeVoiceControlMessage: Encodable, Sendable {
     }
 }
 
-/// Monotonic reply timing. All mutations belong to the call's MainActor.
-struct RealtimeVoiceFirstAudioTiming: Sendable {
-    private struct Reply: Sendable {
-        let stoppedAt: Double?
-        var received = false
-        var buffered = false
-    }
-
-    private var stoppedAt: Double?
-    private var replies: [String: Reply] = [:]
-
-    mutating func speechStarted() {
-        stoppedAt = nil
-    }
-
-    mutating func speechStopped(_ now: Double) {
-        stoppedAt = now
-    }
-
-    mutating func created(_ id: String) {
-        guard !id.isEmpty, replies[id] == nil else { return }
-        replies[id] = Reply(stoppedAt: stoppedAt)
-        stoppedAt = nil
-    }
-
-    mutating func received(_ id: String, now: Double) -> Double? {
-        guard var reply = replies[id], !reply.received else { return nil }
-        reply.received = true
-        replies[id] = reply
-        return reply.stoppedAt.map { max(0, now - $0) }
-    }
-
-    mutating func buffered(_ id: String, now: Double) -> Double? {
-        guard var reply = replies[id], reply.received, !reply.buffered else { return nil }
-        reply.buffered = true
-        replies[id] = reply
-        return reply.stoppedAt.map { max(0, now - $0) }
-    }
-
-    mutating func finish(_ id: String) {
-        replies.removeValue(forKey: id)
-    }
-
-    mutating func reset() {
-        stoppedAt = nil; replies.removeAll()
-    }
-}
-
-enum RealtimeVoiceReplyDisposition: Equatable, Sendable {
-    case start
-    case deferReply
-    case reject
-
-    static func resolve(
-        activeID: String,
-        activeDone: Bool,
-        incomingID: String,
-        pendingID: String = ""
-    ) -> Self {
-        if !pendingID.isEmpty, incomingID != pendingID {
-            return .reject
-        }
-        if incomingID.isEmpty || activeID.isEmpty || incomingID == activeID {
-            return .start
-        }
-        if activeDone {
-            return .deferReply
-        }
-        return .reject
-    }
-}
-
-/// Queues a single subsequent reply in wire order while the active response drains audio playback.
-struct RealtimeVoiceDeferredReplies<Item: Sendable>: Sendable {
-    static var maxItems: Int { 1024 }
-    static var maxBytes: Int { 512 * 1024 }
-
-    private(set) var responseID = ""
-    private var entries: [Item] = []
-    private var byteCount = 0
-
-    var isEmpty: Bool { entries.isEmpty }
-    mutating func begin(_ responseID: String) { self.responseID = responseID }
-
-    @discardableResult
-    mutating func append(_ item: Item, byteSize: Int) -> Bool {
-        guard byteSize >= 0, entries.count < Self.maxItems, byteCount + byteSize <= Self.maxBytes else {
-            return false
-        }
-        entries.append(item)
-        byteCount += byteSize
-        return true
-    }
-
-    mutating func takeAll() -> [Item] {
-        let taken = entries
-        reset()
-        return taken
-    }
-
-    mutating func reset() {
-        responseID = ""
-        entries.removeAll()
-        byteCount = 0
-    }
-}
+// Monotonic reply timing. All mutations belong to the call's MainActor.

@@ -7,7 +7,7 @@ const moduleProfile = read('../entry/src/main/module.json5');
 
 describe('Harmony startup flow', () => {
   it('renders the main page immediately while restoring connection state', () => {
-    expect(indexView).toContain('aboutToAppear(): void { this.restoreConnection(); }');
+    expect(indexView).toMatch(/aboutToAppear\(\): void \{\s*this\.restoreConnection\(\);/);
     expect(indexView).toContain('await this.connection.restore();');
     expect(indexView).not.toContain('launchVisible');
     expect(indexView).not.toContain('launchOverlay');
