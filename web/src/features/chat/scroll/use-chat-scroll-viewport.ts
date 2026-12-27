@@ -1,4 +1,7 @@
-import { chatVirtualScroll } from './chat-virtual-scroll';
+import {
+  CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT,
+  chatVirtualScroll,
+} from './chat-virtual-scroll';
 import {
   useCallback,
   useEffect,
@@ -18,6 +21,9 @@ import {
 } from '@/features/chat/scroll/chat-scroll-geometry';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { readChatScrollAnchor, restoreChatScrollAnchor, takeLinkedChatPosition, type ChatScrollAnchor } from './chat-scroll-anchor';
+
+/** Window after a tail shrink or virtualizer mount during which layout clamps cannot pause following. */
+const TAIL_COLLAPSE_SETTLE_MS = 160;
 
 /** Standard WheelEvent deltaY is already OS-adjusted (including macOS Natural Scrolling). */
 function wheelDeltaImpliesTowardOlderMessages(e: WheelEvent): boolean {
@@ -90,8 +96,10 @@ export function useChatScrollViewport({
   const virtualMeasurementObserverRef = useRef<MutationObserver | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const readingAnchorRef = useRef<ChatScrollAnchor | null>(null);
+  const readingAnchorDirtyRef = useRef(false);
   const readingAnchorFrameRef = useRef<number | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
+  const tailCollapseSettlingUntilRef = useRef(0);
   const measuredScrollHeightRef = useRef(0);
   const measuredClientHeightRef = useRef(0);
   const lastScrollTopRef = useRef<number | null>(null);
@@ -139,9 +147,24 @@ export function useChatScrollViewport({
   const setFollowing = useCallback((next: boolean) => {
     const changed = followingRef.current !== next;
     followingRef.current = next;
-    if (next) readingAnchorRef.current = null;
+    if (next) {
+      readingAnchorRef.current = null;
+      readingAnchorDirtyRef.current = false;
+    } else {
+      tailCollapseSettlingUntilRef.current = 0;
+    }
     if (changed) syncVirtualMeasurementObserver(next);
   }, [syncVirtualMeasurementObserver]);
+
+  const syncShrinkWhileFollowing = useCallback((el: HTMLElement) => {
+    // A pure shrink clamp already sits at distFromBottom === 0 (no scrollTop write),
+    // while a dip-then-regrowth net shrink still needs to snap back to the tail.
+    scrollChatToEnd(el);
+    measuredScrollHeightRef.current = el.scrollHeight;
+    measuredClientHeightRef.current = el.clientHeight;
+    recordScrollPosition(el);
+    tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+  }, [recordScrollPosition]);
 
   const reserveReplySpace = useCallback((messageRenderKey: string) => {
     const el = scrollRef.current;
@@ -153,7 +176,10 @@ export function useChatScrollViewport({
     setFollowing(near);
     updateAtBottom(near);
     pendingReplyAnchorRef.current = near ? messageRenderKey : null;
-    if (!near) readingAnchorRef.current = readChatScrollAnchor(el);
+    if (!near) {
+      readingAnchorRef.current = readChatScrollAnchor(el);
+      readingAnchorDirtyRef.current = false;
+    }
   }, [recordScrollPosition, setFollowing, updateAtBottom]);
 
   const updateReplySpace = useCallback(() => {
@@ -235,15 +261,29 @@ export function useChatScrollViewport({
   const onResize = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (!followingRef.current && !chatVirtualScroll(el)) restoreChatScrollAnchor(el, readingAnchorRef.current);
+    if (!followingRef.current && !chatVirtualScroll(el)) {
+      if (readingAnchorDirtyRef.current) {
+        readingAnchorRef.current = readChatScrollAnchor(el);
+        readingAnchorDirtyRef.current = false;
+      } else {
+        restoreChatScrollAnchor(el, readingAnchorRef.current);
+      }
+    }
     const replySpaceChanged = updateReplySpace();
+    const shrank = el.scrollHeight < measuredScrollHeightRef.current - 0.5;
     const grew = el.scrollHeight > measuredScrollHeightRef.current;
     const viewportShrank = el.clientHeight < measuredClientHeightRef.current;
+    if (followingRef.current && shrank) {
+      tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+    }
     measuredScrollHeightRef.current = el.scrollHeight;
     measuredClientHeightRef.current = el.clientHeight;
     // An unbuffered shrink is already clamped by the browser; only reassert the
-    // tail when growth, viewport shrink, or adjusted reply space needs it.
-    if (grew || viewportShrank || replySpaceChanged) scrollToEnd();
+    // tail when growth, viewport shrink, reply space, or a post-dip bounce left a gap.
+    if (grew || viewportShrank || replySpaceChanged
+      || (followingRef.current && shrank && chatScrollDistanceFromBottom(el) > 0.5)) {
+      scrollToEnd();
+    }
     recordScrollPosition(el);
     // Resizing the composer or keyboard must not re-enable following for history readers.
     updateAtBottom(isNearChatBottom(el));
@@ -252,8 +292,12 @@ export function useChatScrollViewport({
   const scheduleResize = useCallback(() => {
     const el = scrollRef.current;
     if (el && followingRef.current) {
-      if (chatVirtualScroll(el)) {
+      if (el.scrollHeight < measuredScrollHeightRef.current - 0.5) {
+        syncShrinkWhileFollowing(el);
+      } else if (chatVirtualScroll(el)) {
         scrollChatToEnd(el);
+        measuredScrollHeightRef.current = el.scrollHeight;
+        measuredClientHeightRef.current = el.clientHeight;
         recordScrollPosition(el);
       } else if (el.scrollHeight > measuredScrollHeightRef.current) scrollToEnd();
     }
@@ -263,7 +307,7 @@ export function useChatScrollViewport({
       resizeFrameRef.current = null;
       onResize();
     });
-  }, [onResize, recordScrollPosition, scrollToEnd]);
+  }, [onResize, recordScrollPosition, scrollToEnd, syncShrinkWhileFollowing]);
 
   const registerListContentRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -290,14 +334,20 @@ export function useChatScrollViewport({
         const replySpaceChanged = updateReplySpace();
         if (replySpaceChanged || records.some(record => record.target instanceof HTMLElement
           && record.target.hasAttribute('data-virtuoso-scroller'))) {
-          scrollChatToEnd(viewport);
-          recordScrollPosition(viewport);
+          if (viewport.scrollHeight < measuredScrollHeightRef.current - 0.5) {
+            syncShrinkWhileFollowing(viewport);
+          } else {
+            scrollChatToEnd(viewport);
+            measuredScrollHeightRef.current = viewport.scrollHeight;
+            measuredClientHeightRef.current = viewport.clientHeight;
+            recordScrollPosition(viewport);
+          }
         }
       });
       virtualMeasurementObserverRef.current = measurements;
       syncVirtualMeasurementObserver(followingRef.current);
     },
-    [recordScrollPosition, scheduleResize, syncVirtualMeasurementObserver, updateReplySpace],
+    [recordScrollPosition, scheduleResize, syncShrinkWhileFollowing, syncVirtualMeasurementObserver, updateReplySpace],
   );
 
   useEffect(() => {
@@ -350,11 +400,19 @@ export function useChatScrollViewport({
       scrollbarTopRef.current = el.scrollTop;
       if (!near && !layoutChanged && delta !== 0) setTowardLatest(delta > 0);
     }
-    // A queued layout scroll can arrive before ResizeObserver's frame. It must
-    // not revoke following while newly rendered content is still being measured,
-    // unless the user actively scrolled away from the tail.
-    if (!near && followingRef.current && layoutChanged && !scrolledUp) {
+    const settlingTailCollapse = followingRef.current
+      && performance.now() < tailCollapseSettlingUntilRef.current;
+    // A queued layout scroll can arrive before ResizeObserver's frame, or a
+    // tool-log collapse / virtualization switch can clamp scrollTop right before
+    // content grows back. Keep following unless the user actively scrolled away.
+    if (!near && followingRef.current && layoutChanged && (settlingTailCollapse || !scrolledUp)) {
       updateAtBottom(false);
+      scheduleResize();
+      return;
+    }
+    if (near && settlingTailCollapse && layoutChanged && scrolledUp) {
+      recordScrollPosition(el);
+      updateAtBottom(true);
       scheduleResize();
       return;
     }
@@ -367,13 +425,15 @@ export function useChatScrollViewport({
     setFollowing(nextFollowing);
     // In virtualized mode, Virtuoso + PrependAnchor own scroll anchoring; avoid
     // scanning every DOM row with getBoundingClientRect() on every scroll tick.
-    if (!near && !chatVirtualScroll(el)) {
+    if (!nextFollowing && !chatVirtualScroll(el)) {
+      readingAnchorDirtyRef.current = true;
       if (readingAnchorFrameRef.current === null) {
         readingAnchorFrameRef.current = requestAnimationFrame(() => {
           readingAnchorFrameRef.current = null;
           const viewport = scrollRef.current;
           if (viewport && !followingRef.current && !chatVirtualScroll(viewport)) {
             readingAnchorRef.current = readChatScrollAnchor(viewport);
+            readingAnchorDirtyRef.current = false;
           }
         });
       }
@@ -402,6 +462,8 @@ export function useChatScrollViewport({
     measuredClientHeightRef.current = 0;
     lastScrollTopRef.current = null;
     lastDistanceFromBottomRef.current = null;
+    tailCollapseSettlingUntilRef.current = 0;
+    readingAnchorDirtyRef.current = false;
     replyAnchorRef.current = null;
     replyAnchorElementRef.current = null;
     replyExtentRef.current = 0;
@@ -420,6 +482,7 @@ export function useChatScrollViewport({
       if (!restoreChatScrollAnchor(viewport, position.anchor)) viewport.scrollTop = position.top;
       recordScrollPosition(viewport);
       readingAnchorRef.current = readChatScrollAnchor(viewport);
+      readingAnchorDirtyRef.current = false;
       updateAtBottom(isNearChatBottom(viewport));
     } else {
       setFollowing(true);
@@ -441,14 +504,19 @@ export function useChatScrollViewport({
     prevMessageCountRef.current = count;
 
     if (!followingRef.current) return;
-    const contentGrew = (scrollRef.current?.scrollHeight ?? 0) > measuredScrollHeightRef.current;
+    const viewport = scrollRef.current;
+    if (viewport && viewport.scrollHeight < measuredScrollHeightRef.current - 0.5) {
+      syncShrinkWhileFollowing(viewport);
+    } else if (streamCompleted) {
+      tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+    }
+    const contentGrew = (viewport?.scrollHeight ?? 0) > measuredScrollHeightRef.current;
     if (count > prevCount || contentGrew || replySpaceChanged || streamCompleted) {
       scrollToEnd();
     }
     if (!streamCompleted && !sendingQuestion) return;
     // A long question or final wrapped line can commit in a nested layout update.
     // Bridge the gap until Virtuoso measures it, before the first paint.
-    const viewport = scrollRef.current;
     if (!viewport || !chatVirtualScroll(viewport)) return;
     let cancelled = false;
     let release: (() => void) | undefined;
@@ -469,7 +537,7 @@ export function useChatScrollViewport({
       release = () => { cancelAnimationFrame(frame); reset(); };
     });
     return () => { cancelled = true; release?.(); };
-  }, [chatMessages, streaming, showSessionLoading, recordScrollPosition, scrollToEnd, updateReplySpace]);
+  }, [chatMessages, streaming, showSessionLoading, recordScrollPosition, scrollToEnd, syncShrinkWhileFollowing, updateReplySpace]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -485,7 +553,8 @@ export function useChatScrollViewport({
       && !sameMessageRow(first, prev.first)
       && sameMessageRow(chatMessages[added], prev.first);
 
-    if (prepended && prev.scrollHeight > 0 && !restoreChatScrollAnchor(el, readingAnchorRef.current)) {
+    const anchor = readingAnchorDirtyRef.current ? null : readingAnchorRef.current;
+    if (prepended && prev.scrollHeight > 0 && !restoreChatScrollAnchor(el, anchor)) {
       el.scrollTop += newHeight - prev.scrollHeight;
     }
     if (prepended) recordScrollPosition(el);
@@ -586,12 +655,14 @@ export function useChatScrollViewport({
       if (!selection || selection.isCollapsed || !root.contains(selection.anchorNode)) return;
       stopFollowing();
       readingAnchorRef.current = readChatScrollAnchor(root);
+      readingAnchorDirtyRef.current = false;
     };
     const pauseForDisclosure = (event: MouseEvent) => {
       const element = event.target instanceof Element ? event.target : null;
       if (!element?.closest('button[aria-expanded="false"]:not([aria-haspopup]), summary')) return;
       stopFollowing();
       readingAnchorRef.current = readChatScrollAnchor(root);
+      readingAnchorDirtyRef.current = false;
     };
 
     const pauseForReading = () => {
@@ -599,7 +670,18 @@ export function useChatScrollViewport({
       setTowardLatest(false);
     };
 
+    const onVirtualScrollMounted = () => {
+      if (!followingRef.current) return;
+      scrollChatToEnd(root);
+      measuredScrollHeightRef.current = root.scrollHeight;
+      measuredClientHeightRef.current = root.clientHeight;
+      recordScrollPosition(root);
+      tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+      scheduleResize();
+    };
+
     root.addEventListener('chat-scroll-reading', pauseForReading);
+    root.addEventListener(CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT, onVirtualScrollMounted);
     root.addEventListener('wheel', onWheel, { passive: true });
     root.addEventListener('keydown', onKeyDown);
     root.addEventListener('pointerdown', onPointerDown);
@@ -615,6 +697,7 @@ export function useChatScrollViewport({
       endScrollbarDrag();
       viewportObserver.disconnect();
       root.removeEventListener('chat-scroll-reading', pauseForReading);
+      root.removeEventListener(CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT, onVirtualScrollMounted);
       root.removeEventListener('wheel', onWheel);
       root.removeEventListener('keydown', onKeyDown);
       root.removeEventListener('pointerdown', onPointerDown);

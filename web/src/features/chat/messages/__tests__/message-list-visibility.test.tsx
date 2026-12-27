@@ -8,10 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '@/features/chat/messages/messages.types';
 import type { MessageRowDescriptor } from '@/features/chat/messages/virtual-message-rows';
 
+const virtualPropsSpy = vi.hoisted(() => ({ initialHeights: undefined as number[] | undefined }));
 vi.mock('@/features/extensions/extension-provider', () => ({ useUiExtensions: () => [] }));
 vi.mock('@/features/chat/messages/virtual-message-rows', () => ({
-  VirtualMessageRows: ({ rows, renderRow }: { rows: MessageRowDescriptor[]; renderRow: (row: MessageRowDescriptor) => ReactNode }) =>
-    <div data-virtual-rows>{rows.map(row => <div key={row.index}>{renderRow(row)}</div>)}</div>,
+  VirtualMessageRows: ({ rows, renderRow, initialHeights }: {
+    rows: MessageRowDescriptor[];
+    renderRow: (row: MessageRowDescriptor) => ReactNode;
+    initialHeights?: number[];
+  }) => {
+    virtualPropsSpy.initialHeights = initialHeights;
+    return <div data-virtual-rows>{rows.map(row => <div key={row.index}>{renderRow(row)}</div>)}</div>;
+  },
 }));
 
 import { MessageList } from '@/features/chat/messages/message-list';
@@ -153,5 +160,34 @@ describe('MessageList visible rows', () => {
     expect(rows()[1].classList.contains('-mt-5')).toBe(true);
     expect(container.querySelectorAll('[data-chat-time-separator]')).toHaveLength(2);
     expect(rows()[2].querySelector('time')?.getAttribute('datetime')).toBe(new Date(start + 32 * 60_000).toISOString());
+  });
+
+  it('measures live row heights before promoting a growing conversation into VirtualMessageRows', () => {
+    virtualPropsSpy.initialHeights = undefined;
+    const scrollRef = createRef<HTMLDivElement>();
+    scrollRef.current = container;
+    const initial = [answer('Turn 1'), answer('Turn 2')];
+    act(() => root.render(<MemoryRouter><MessageList messages={initial} personal
+      streaming={false} progress={null} reasoningLevel="on" showAssistantWorkLog={false}
+      hideAssistantActions conversationId="promote-test" registerListContentRef={() => {}}
+      scrollRef={scrollRef} /></MemoryRouter>));
+    expect(container.querySelector('[data-virtual-rows]')).toBeNull();
+
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const idx = this.getAttribute('data-chat-message-index');
+      if (idx !== null) return new DOMRect(0, 0, 700, 300 + Number(idx) * 25);
+      return originalRect.call(this);
+    });
+    const promoted = Array.from({ length: 12 }, (_, index) => answer(`Turn ${index + 1}`));
+    act(() => root.render(<MemoryRouter><MessageList messages={promoted} personal
+      streaming={false} progress={null} reasoningLevel="on" showAssistantWorkLog={false}
+      hideAssistantActions conversationId="promote-test" registerListContentRef={() => {}}
+      scrollRef={scrollRef} /></MemoryRouter>));
+    expect(container.querySelector('[data-virtual-rows]')).not.toBeNull();
+    expect(virtualPropsSpy.initialHeights).toEqual([
+      300, 357, 382, 407, 432, 457, 482, 507, 532, 557, 582, 607,
+    ]);
+    rectSpy.mockRestore();
   });
 });

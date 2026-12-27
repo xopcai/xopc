@@ -15,6 +15,12 @@ export function chatVirtualScroll(root: HTMLElement): ChatVirtualScroll | undefi
   return viewports.get(root);
 }
 
+export const CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT = 'chat-virtual-scroll-mounted';
+
 export function pauseChatTailFollowing(root: HTMLElement): void {
   root.dispatchEvent(new Event('chat-scroll-reading'));
+}
+
+export function notifyChatVirtualScrollMounted(root: HTMLElement): void {
+  root.dispatchEvent(new Event(CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT));
 }

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 
 import { ImageLightboxProvider } from '@/components/ui/image-lightbox';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
@@ -162,9 +162,11 @@ export const MessageList = memo(function MessageList({
   }, [list]);
   const needsWindow = Boolean(scrollRef && list.length && (hasMoreHistory || heavyTranscript));
   const [windowed, setWindowed] = useState(needsWindow);
+  const [transitionHeights, setTransitionHeights] = useState<number[] | undefined>(undefined);
   // Switching scrollers during a live append would pull a reader back to the tail.
-  const virtualized = Boolean(scrollRef && list.length && (windowed || (needsWindow && !readingHistory)));
-  if (windowed !== virtualized) setWindowed(virtualized);
+  // Keep initial heavy sessions virtualized on first render, and measure live DOM row
+  // heights in layout before promoting a short transcript so scrollHeight never collapses.
+  const virtualized = Boolean(scrollRef && list.length && windowed);
   const lastCommittedIndex = list.findLastIndex(message => !message.pendingSteer);
   useChatReadAloud(managesReadAloud ? conversationId : null, list, streaming || sending, personal);
 
@@ -229,6 +231,36 @@ export const MessageList = memo(function MessageList({
     }
     return { rows, entryFor, isStreamingRow, followUpTriggerFor, followUpAsyncHandleTriggerFor };
   }, [list, lastCommittedIndex, personal, reasoningLevel, sending, showAssistantWorkLog, streaming, timelineEntries]);
+
+  useLayoutEffect(() => {
+    if (!scrollRef || !list.length) {
+      if (windowed) setWindowed(false);
+      if (transitionHeights) setTransitionHeights(undefined);
+      return;
+    }
+    if (windowed || !needsWindow || readingHistory) return;
+    const root = scrollRef.current;
+    const measured = root
+      ? rows.map((row, offset) => {
+          const selector = row.index < list.length
+            ? `[data-chat-message-index="${row.index}"]`
+            : `[data-chat-timeline-index="${row.index}"]`;
+          const el = root.querySelector<HTMLElement>(selector);
+          const height = el?.getBoundingClientRect().height ?? 0;
+          if (height <= 0) return 0;
+          const gap = offset === 0 ? 0 : row.compactTop ? 12 : 32;
+          // Only message rows keep their negative top margin (-mt-5) in virtualized mode;
+          // compactTop timeline entries swap -mt-5 for VirtualMessageRows' pt-3 wrapper.
+          const marginTop = el && row.index < list.length
+            ? Number.parseFloat(window.getComputedStyle(el).marginTop) || 0
+            : 0;
+          return Math.max(32, Math.round(height + gap + marginTop));
+        })
+      : [];
+    const hasMeasured = measured.some((height) => height > 0);
+    setTransitionHeights(hasMeasured ? measured.map((height) => (height > 0 ? height : 210)) : undefined);
+    setWindowed(true);
+  }, [list.length, needsWindow, readingHistory, rows, scrollRef, transitionHeights, windowed]);
 
   const showWelcome = list.length === 0 && timelineEntries.length === 0 && !streaming && !sending && !runError;
   const lastUserIndex = list.findLastIndex((message) => message.role === 'user' && !message.pendingSteer);
@@ -438,6 +470,7 @@ export const MessageList = memo(function MessageList({
       <div ref={registerListContentRef} className={cn('w-full min-w-0 pb-8', !virtualized && 'flex flex-col gap-8')}
         data-chat-virtualized={virtualized || undefined}>
         {virtualized && scrollRef ? <VirtualMessageRows rows={rows} scrollRef={scrollRef}
+          initialHeights={transitionHeights}
           renderRow={renderRow} footer={footer} /> : <>{rows.map(renderRow)}{footer}</>}
       </div>
     </InlinePreviewSchedulerProvider>
