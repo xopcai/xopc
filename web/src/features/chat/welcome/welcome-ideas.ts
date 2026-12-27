@@ -195,12 +195,38 @@ const CLOUD_STARTER_IDEAS: readonly CapabilityIdeaDefinition[] = [
     icon: 'schedule',
     unexplored: (readiness) => !readiness.hasAutomations,
     zh: {
-      title: '创建 7×24 云端定时任务（休眠也会准点醒来）',
-      prompt: '帮我创建一个云端定时任务：每天早上 9:00 自动联网搜索 AI 行业重要热点，整理成简短摘要发给我。',
+      title: '创建 7×24 云端定时简报（休眠准点醒来并推送手机）',
+      prompt: '帮我创建一个云端定时任务：每天早上 9:00 自动联网搜索 AI 行业重要热点，整理成简短摘要并推送通知给我。',
     },
     en: {
-      title: 'Create a 24/7 cloud schedule (wakes automatically)',
-      prompt: 'Create a daily 9:00 AM cloud schedule that searches the web for top AI news and sends me a concise morning brief.',
+      title: 'Create a 24/7 cloud brief (wakes & pushes to mobile)',
+      prompt: 'Create a daily 9:00 AM cloud schedule that searches the web for top AI news and sends me a concise morning brief notification.',
+    },
+  },
+  {
+    id: 'cloud:connect-apps',
+    icon: 'mcp',
+    unexplored: (readiness) => !readiness.hasConnectedTools,
+    zh: {
+      title: '一键 OAuth 免配接入 Gmail、日历或 GitHub',
+      prompt: '帮我看看有哪些云端托管连接器（如 Gmail、Google Calendar、GitHub）可以直接一键 OAuth 授权，并带我完成首次连接。',
+    },
+    en: {
+      title: 'One-click managed OAuth for Gmail, Calendar & GitHub',
+      prompt: 'Show me which managed cloud connectors (like Gmail, Google Calendar, or GitHub) I can authorize in one click and walk me through connecting my first one.',
+    },
+  },
+  {
+    id: 'cloud:cloud-browser',
+    icon: 'browser',
+    unexplored: (readiness) => !readiness.hasProjects,
+    zh: {
+      title: '用云端托管浏览器打开网页调研（支持随时接管登录）',
+      prompt: '帮我打开内置云端浏览器访问 Hacker News 首页，总结今天最热的 5 条技术讨论；如果遇到需要登录的页面随时交给我接管。',
+    },
+    en: {
+      title: 'Browse live web pages in the cloud browser (with takeover)',
+      prompt: 'Open the managed cloud browser to visit Hacker News, summarize the top 5 engineering discussions today, and hand over live control if any page needs login.',
     },
   },
   {

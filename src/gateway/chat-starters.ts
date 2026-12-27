@@ -58,6 +58,7 @@ export interface BuildMobileChatStartersInput {
   pendingPromotions?: readonly AutonomyPromotionProposal[];
   consumedKeys?: ReadonlySet<string>;
   readiness?: WelcomeReadinessSnapshot;
+  cloudCell?: boolean;
   projectNameLookup?: (projectId: string) => string | undefined;
 }
 
@@ -529,6 +530,106 @@ function cardsFromTaskSnapshot(
   return cards;
 }
 
+function buildCloudColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' | 'en'): MobileChatStarterCard[] {
+  const isEstablishedUser = readiness.hasConnectedTools
+    && readiness.hasNotes
+    && readiness.hasAutomations
+    && readiness.hasProjects;
+  if (isEstablishedUser) return [];
+
+  const definitions: Array<{ unexplored: boolean; card: MobileChatStarterCard }> = [
+    {
+      unexplored: !readiness.hasNotes,
+      card: {
+        id: 'cloud:research-note',
+        source: 'welcome_readiness',
+        iconKind: 'research',
+        title: locale === 'zh' ? '联网深度调研并沉淀笔记' : 'Deep web research saved to Notes',
+        teaser: locale === 'zh' ? '内置云端搜索，无需配置 API Key' : 'Built-in cloud search, zero setup',
+        summary: locale === 'zh'
+          ? '云端空间已内置实时联网搜索，无需配置任何搜索引擎 Key。现在就可以让我追踪最新行业动态并自动保存为结构化笔记。'
+          : 'Your Cloud workspace includes built-in live web search with zero API key setup. Ask me to research any topic and save a structured note.',
+        citations: [],
+        ctaLabel: locale === 'zh' ? '开始联网调研' : 'Run web research',
+        prefillPrompt: locale === 'zh'
+          ? '帮我联网调研本周 AI Agent 领域最值得关注的 3 个新进展，并整理成一份结构化笔记保存下来。'
+          : 'Search the web for the 3 most notable AI Agent developments this week and save a clear structured summary into my notes.',
+        feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:research-note' },
+      },
+    },
+    {
+      unexplored: !readiness.hasAutomations,
+      card: {
+        id: 'cloud:scheduled-brief',
+        source: 'welcome_readiness',
+        iconKind: 'digest',
+        title: locale === 'zh' ? '开启 7×24 云端定时简报' : 'Create a 24/7 cloud briefing',
+        teaser: locale === 'zh' ? '休眠也会准点醒来并推送到手机' : 'Wakes automatically & pushes to mobile',
+        summary: locale === 'zh'
+          ? '创建定时任务后，即使云端实例处于休眠状态，也会在预定时间自动唤醒执行，并把结果摘要推送到你的手机。'
+          : 'Scheduled automations automatically wake your hibernated Cloud workspace on time and deliver a concise summary notification to your phone.',
+        citations: [],
+        ctaLabel: locale === 'zh' ? '创建定时简报' : 'Create schedule',
+        prefillPrompt: locale === 'zh'
+          ? '帮我创建一个云端定时任务：每天早上 9:00 自动联网搜索 AI 行业重要热点，整理成简短摘要并推送通知给我。'
+          : 'Create a daily 9:00 AM cloud schedule that searches the web for top AI news and sends a concise morning brief notification to my phone.',
+        feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:scheduled-brief' },
+      },
+    },
+    {
+      unexplored: !readiness.hasConnectedTools,
+      card: {
+        id: 'cloud:one-click-connectors',
+        source: 'welcome_readiness',
+        iconKind: 'integration',
+        title: locale === 'zh' ? '一键免配授权 Gmail 与日历' : 'One-click OAuth for Gmail & Calendar',
+        teaser: locale === 'zh' ? '托管连接器秒级授权，无需自配密钥' : 'Managed cloud connectors, zero API keys',
+        summary: locale === 'zh'
+          ? '云端已预置托管连接器，支持一键 OAuth 授权接入 Gmail、Google Calendar、GitHub 等常用服务，接入后可自动汇总日程与邮件线索。'
+          : 'Authorize Gmail, Google Calendar, GitHub, and more in one click via managed cloud OAuth—no developer keys or MCP config needed.',
+        citations: [{
+          anchorText: locale === 'zh' ? '托管连接器' : 'Managed connectors',
+          sourceType: 'communication',
+          sourceLabel: locale === 'zh' ? '一键连接' : 'Connections',
+          excerpt: locale === 'zh' ? '在连接页面选择常用服务一键完成 OAuth 授权。' : 'Pick a managed service in Connections to authorize in one click.',
+          href: '/capabilities/connections',
+        }],
+        ctaLabel: locale === 'zh' ? '一键连接工具' : 'Connect tools',
+        navigateHref: '/capabilities/connections',
+        prefillPrompt: locale === 'zh'
+          ? '帮我列出当前可直接一键 OAuth 授权的云端托管连接器（如 Gmail、Google Calendar、GitHub），并引导我完成首次授权。'
+          : 'Show me which managed cloud connectors (like Gmail, Google Calendar, or GitHub) I can authorize in one click and guide me through connecting my first one.',
+        feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:one-click-connectors' },
+      },
+    },
+    {
+      unexplored: !readiness.hasProjects,
+      card: {
+        id: 'cloud:image-and-browser',
+        source: 'welcome_readiness',
+        iconKind: 'project',
+        title: locale === 'zh' ? '体验云端生图与托管浏览器' : 'Try cloud image AI & managed browser',
+        teaser: locale === 'zh' ? '内置生图模型，网页操作支持实时接管' : 'Built-in image AI & live browser takeover',
+        summary: locale === 'zh'
+          ? '云端空间已内置生图能力与托管浏览器：可直接生成概念插画，或让我打开网页深度操作并在需要登录时由你实时接管。'
+          : 'Generate visual concepts with built-in cloud image AI, or have me browse live web pages in a managed cloud browser with instant human takeover.',
+        citations: [],
+        ctaLabel: locale === 'zh' ? '生成概念图' : 'Generate visual',
+        prefillPrompt: locale === 'zh'
+          ? '帮我用内置云端生图能力创作一张极简科技风格的「个人 AI 助手工作台」概念插画，16:9 比例，柔和蓝灰光影。'
+          : 'Use the built-in cloud image generator to create a clean minimalist tech concept illustration of a personal AI workspace (16:9, calm slate-blue lighting).',
+        feedbackTarget: { kind: 'readiness_idea', targetId: 'cloud:image-and-browser' },
+      },
+    },
+  ];
+
+  const ordered = [
+    ...definitions.filter((item) => item.unexplored),
+    ...definitions.filter((item) => !item.unexplored),
+  ];
+  return ordered.slice(0, 4).map((item) => item.card);
+}
+
 function buildColdStartCards(readiness: WelcomeReadinessSnapshot, locale: 'zh' | 'en'): MobileChatStarterCard[] {
   const isEstablishedUser = readiness.hasConnectedTools
     && readiness.hasWebSearch
@@ -770,7 +871,9 @@ export function buildMobileChatStarters(input: BuildMobileChatStartersInput): Mo
 
   let isColdStart = false;
   if (cards.length === 0 && input.readiness) {
-    const coldStartCards = buildColdStartCards(input.readiness, input.locale);
+    const coldStartCards = input.cloudCell
+      ? buildCloudColdStartCards(input.readiness, input.locale)
+      : buildColdStartCards(input.readiness, input.locale);
     for (const card of coldStartCards) {
       pushUnique(card);
     }

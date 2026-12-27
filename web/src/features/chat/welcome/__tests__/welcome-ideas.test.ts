@@ -307,8 +307,8 @@ describe('welcome-ideas', () => {
     expect(items.map((item) => item.id)).toEqual([
       'cloud:research-note',
       'cloud:scheduled-brief',
-      'cloud:image-create',
-      'cloud:understand-me',
+      'cloud:connect-apps',
+      'cloud:cloud-browser',
     ]);
     expect(items.every((item) => item.submitMode === 'send')).toBe(true);
     expect(items.some((item) => item.id.includes('pick-workspace') || item.id.startsWith('setup:'))).toBe(false);
