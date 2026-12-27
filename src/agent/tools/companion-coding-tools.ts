@@ -18,6 +18,7 @@ export interface CompanionCodingToolsDeps {
 
 export interface CompanionCodingToolDetails {
   executionTarget: 'local_companion';
+  deviceId?: string;
   deviceName?: string;
   endpointId?: string;
   projectId?: string;
@@ -26,6 +27,8 @@ export interface CompanionCodingToolDetails {
   driver?: 'claude' | 'codex';
   externalSessionId?: string;
   worktreeBranch?: string;
+  offlineReason?: 'offline' | 'paused' | 'screen_locked';
+  suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
 }
 
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -114,6 +117,24 @@ const RespondCodingPermissionSchema = Type.Object({
   jobId: Type.String({ minLength: 1 }),
   requestId: Type.String({ minLength: 1 }),
   decision: Type.Union([Type.Literal('approve'), Type.Literal('deny')]),
+  waitForCompletion: Type.Optional(Type.Boolean({ description: 'Continue waiting and streaming progress until the next prompt or completion (default true).' })),
+  device: Type.Optional(Type.String()),
+});
+
+const DiffCodingSchema = Type.Object({
+  jobId: Type.String({ minLength: 1, description: 'Coding job UUID returned by companion_coding_run.' }),
+  device: Type.Optional(Type.String()),
+});
+
+const FinalizeCodingSchema = Type.Object({
+  jobId: Type.String({ minLength: 1, description: 'Completed coding job UUID.' }),
+  action: Type.Union([
+    Type.Literal('merge_to_current'),
+    Type.Literal('keep_branch'),
+    Type.Literal('discard'),
+  ], {
+    description: 'merge_to_current: merge worktree branch into current repo branch; keep_branch: commit to branch and remove temp worktree; discard: remove worktree and branch.',
+  }),
   device: Type.Optional(Type.String()),
 });
 
@@ -125,6 +146,227 @@ const RespondCodingPermissionSchema = Type.Object({
 export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): AgentTool[] {
   const pollIntervalMs = deps.pollIntervalMs ?? 1_500;
   const maxWaitMs = deps.maxWaitMs ?? 10 * 60_000;
+  const statusLongPollMs = pollIntervalMs >= 100 ? 15_000 : 0;
+
+  const pollJobUntilSettled = async (input: {
+    desktop: { endpointId: string; displayName: string };
+    toolCallId: string;
+    jobId: string;
+    driver?: 'claude' | 'codex';
+    projectId?: string;
+    projectLabel?: string;
+    initialWorktreeBranch?: string;
+    initialNextSeq?: number;
+    signal?: AbortSignal;
+    onUpdate?: (partial: AgentToolResult<CompanionCodingToolDetails>) => void;
+  }): Promise<AgentToolResult<CompanionCodingToolDetails>> => {
+    const { desktop, toolCallId, jobId, driver, projectId, projectLabel, initialWorktreeBranch, signal, onUpdate } = input;
+    let nextSeq = input.initialNextSeq ?? 0;
+    const deadline = Date.now() + maxWaitMs;
+    let pollIndex = 0;
+
+    while (Date.now() < deadline) {
+      if (signal?.aborted) {
+        await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:cancel`, 'desktop.coding.control', {
+          jobId,
+          action: 'cancel',
+        }).catch(() => {});
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'CANCELLED', jobId }) }],
+          details: {
+            executionTarget: 'local_companion',
+            deviceName: desktop.displayName,
+            endpointId: desktop.endpointId,
+            ...(projectId ? { projectId } : {}),
+            ...(projectLabel ? { projectLabel } : {}),
+            jobId,
+            ...(driver ? { driver } : {}),
+          },
+        };
+      }
+
+      const statusRes = await invokeDesktop(
+        deps.runtime,
+        desktop.endpointId,
+        `${toolCallId}:poll:${pollIndex++}`,
+        'desktop.coding.status',
+        {
+          jobId,
+          sinceSeq: nextSeq,
+          ...(statusLongPollMs > 0 && pollIndex > 1 ? { waitMs: statusLongPollMs } : {}),
+        },
+        signal,
+      );
+
+      if (statusRes.ok !== true || !statusRes.result || typeof statusRes.result !== 'object') {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ ...statusRes, jobId }) }],
+          details: {
+            executionTarget: 'local_companion',
+            deviceName: desktop.displayName,
+            endpointId: desktop.endpointId,
+            ...(projectId ? { projectId } : {}),
+            ...(projectLabel ? { projectLabel } : {}),
+            jobId,
+            ...(driver ? { driver } : {}),
+          },
+        };
+      }
+
+      const state = statusRes.result as {
+        status: string;
+        driver?: 'claude' | 'codex';
+        nextSeq: number;
+        events?: Array<{ seq: number; kind: string; text: string; toolName?: string }>;
+        pendingPermission?: { requestId: string; toolName: string; summary: string };
+        externalSessionId?: string;
+        worktreeBranch?: string;
+        summary?: string;
+        gitDiffStat?: string;
+        changedFiles?: string[];
+        error?: string;
+      };
+      const resolvedDriver = state.driver ?? driver ?? 'claude';
+      const resolvedLabel = projectLabel ?? 'local project';
+
+      nextSeq = state.nextSeq;
+      if (state.events?.length && onUpdate) {
+        const latest = state.events[state.events.length - 1]!;
+        onUpdate({
+          content: [{ type: 'text', text: `[${desktop.displayName} · ${resolvedLabel} · ${resolvedDriver}] ${latest.text}` }],
+          details: {
+            executionTarget: 'local_companion',
+            deviceName: desktop.displayName,
+            endpointId: desktop.endpointId,
+            ...(projectId ? { projectId } : {}),
+            ...(projectLabel ? { projectLabel } : {}),
+            jobId,
+            driver: resolvedDriver,
+            worktreeBranch: state.worktreeBranch ?? initialWorktreeBranch,
+          },
+        });
+      }
+
+      if (state.status === 'waiting_permission' && state.pendingPermission) {
+        const pending = state.pendingPermission;
+        const runId = getEmbeddedExecutionRunId();
+        if (deps.requestClarification && runId) {
+          const approvalKey = createHash('sha256')
+            .update(JSON.stringify(['companion.coding.permission', jobId, pending.requestId]))
+            .digest('hex');
+          const clarification = await deps.requestClarification(
+            { conversationId: deps.getConversationId(), runId, toolCallId: `${toolCallId}:perm:${pending.requestId}` },
+            {
+              kind: 'approval',
+              approvalKey,
+              question: `Allow local ${resolvedDriver} on ${desktop.displayName} (${resolvedLabel}) to run \`${pending.summary}\`?`,
+              approval: {
+                operation: `Local ${resolvedDriver} tool permission`,
+                target: `${desktop.displayName} · ${resolvedLabel}`,
+                impact: pending.summary.slice(0, 500),
+                riskTier: 'tier2',
+                allowedDecisions: ['approve', 'deny'],
+              },
+            },
+          );
+          if (clarification.status === 'waiting') {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  ok: false,
+                  error: 'PERMISSION_WAITING',
+                  jobId,
+                  pendingPermission: pending,
+                  message: `Waiting for user permission decision on mobile/web for local ${resolvedDriver}. End this turn now; once the user replies, call companion_coding_respond with jobId "${jobId}" and requestId "${pending.requestId}" (it will automatically continue waiting until completion).`,
+                }),
+              }],
+              details: {
+                executionTarget: 'local_companion',
+                deviceName: desktop.displayName,
+                endpointId: desktop.endpointId,
+                ...(projectId ? { projectId } : {}),
+                ...(projectLabel ? { projectLabel } : {}),
+                jobId,
+                driver: resolvedDriver,
+              },
+            };
+          }
+          const allow = clarification.status === 'answered'
+            && (clarification.answer === 'approve' || clarification.answer?.toLowerCase().includes('allow'));
+          await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:resp:${pending.requestId}`, 'desktop.coding.control', {
+            jobId,
+            action: allow ? 'approve_permission' : 'deny_permission',
+            requestId: pending.requestId,
+          }, signal);
+        } else {
+          await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:deny:${pending.requestId}`, 'desktop.coding.control', {
+            jobId,
+            action: 'deny_permission',
+            requestId: pending.requestId,
+          }, signal);
+        }
+      }
+
+      if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: state.status === 'completed',
+              jobId,
+              driver: resolvedDriver,
+              status: state.status,
+              deviceName: desktop.displayName,
+              ...(projectLabel ? { projectLabel } : {}),
+              ...(state.worktreeBranch ? { worktreeBranch: state.worktreeBranch } : {}),
+              ...(state.externalSessionId ? { externalSessionId: state.externalSessionId } : {}),
+              ...(state.summary ? { summary: state.summary } : {}),
+              ...(state.gitDiffStat ? { gitDiffStat: state.gitDiffStat } : {}),
+              ...(state.changedFiles ? { changedFiles: state.changedFiles } : {}),
+              ...(state.error ? { error: state.error } : {}),
+            }),
+          }],
+          details: {
+            executionTarget: 'local_companion',
+            deviceName: desktop.displayName,
+            endpointId: desktop.endpointId,
+            ...(projectId ? { projectId } : {}),
+            ...(projectLabel ? { projectLabel } : {}),
+            jobId,
+            driver: resolvedDriver,
+            externalSessionId: state.externalSessionId,
+            worktreeBranch: state.worktreeBranch,
+          },
+        };
+      }
+
+      if (statusLongPollMs === 0) {
+        await sleep(pollIntervalMs, signal);
+      }
+    }
+
+    return {
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          ok: true,
+          status: 'running',
+          jobId,
+          message: `Local ${driver ?? 'coding'} job is still running on ${desktop.displayName}. Use companion_coding_status with jobId "${jobId}" to check progress.`,
+        }),
+      }],
+      details: {
+        executionTarget: 'local_companion',
+        deviceName: desktop.displayName,
+        endpointId: desktop.endpointId,
+        ...(projectId ? { projectId } : {}),
+        ...(projectLabel ? { projectLabel } : {}),
+        jobId,
+        ...(driver ? { driver } : {}),
+      },
+    };
+  };
 
   const runTool: AgentTool = {
     name: 'companion_coding_run',
@@ -137,12 +379,23 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
       const desktop = findCodingDesktop(deps.runtime, params.device);
       if (!desktop) {
         const views = resolveHybridCompanionViews(deps.runtime);
-        const hint = views.find((v) => v.paused)
-          ? 'Desktop Companion is paused (Kill Switch active).'
-          : 'No desktop companion with local coding support is online. Offer to wait for the Mac to reconnect or clone a GitHub repo into Cloud Sandbox.';
+        const paused = views.find((v) => v.paused);
+        const locked = views.find((v) => v.screenLocked && v.unattendedMode === 'locked_block');
+        const offlineReason = paused ? 'paused' : locked ? 'screen_locked' : 'offline';
+        const hint = paused
+          ? `Desktop Companion "${paused.displayName}" is paused (Kill Switch active).`
+          : locked
+            ? `Desktop Companion "${locked.displayName}" is screen-locked and unattended mode is disabled.`
+            : 'No desktop companion with local coding support is online. Offer to wait for the Mac to reconnect or clone a GitHub repo into Cloud Sandbox.';
         return {
-          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'COMPANION_OFFLINE', message: hint }) }],
-          details: { executionTarget: 'local_companion' },
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: paused ? 'COMPANION_PAUSED' : locked ? 'COMPANION_SCREEN_LOCKED' : 'COMPANION_OFFLINE', message: hint }) }],
+          details: {
+            executionTarget: 'local_companion',
+            offlineReason,
+            ...(paused?.deviceId ? { deviceId: paused.deviceId, deviceName: paused.displayName } : {}),
+            ...(locked?.deviceId ? { deviceId: locked.deviceId, deviceName: locked.displayName } : {}),
+            suggestedActions: paused ? ['resume_companion', 'fallback_cloud_sandbox'] : ['fallback_cloud_sandbox', 'retry'],
+          },
         };
       }
 
@@ -203,203 +456,17 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
       }
 
       const started = startRes.result as { jobId: string; worktreeBranch?: string };
-      const jobId = started.jobId;
-      let nextSeq = 0;
-      const deadline = Date.now() + maxWaitMs;
-      let pollIndex = 0;
-
-      while (Date.now() < deadline) {
-        if (signal?.aborted) {
-          await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:cancel`, 'desktop.coding.control', {
-            jobId,
-            action: 'cancel',
-          }).catch(() => {});
-          return {
-            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'CANCELLED', jobId }) }],
-            details: {
-              executionTarget: 'local_companion',
-              deviceName: desktop.displayName,
-              endpointId: desktop.endpointId,
-              projectId: project.id,
-              projectLabel: project.label,
-              jobId,
-              driver,
-            },
-          };
-        }
-
-        const statusRes = await invokeDesktop(
-          deps.runtime,
-          desktop.endpointId,
-          `${toolCallId}:poll:${pollIndex++}`,
-          'desktop.coding.status',
-          { jobId, sinceSeq: nextSeq },
-          signal,
-        );
-
-        if (statusRes.ok !== true || !statusRes.result || typeof statusRes.result !== 'object') {
-          return {
-            content: [{ type: 'text', text: JSON.stringify({ ...statusRes, jobId }) }],
-            details: {
-              executionTarget: 'local_companion',
-              deviceName: desktop.displayName,
-              endpointId: desktop.endpointId,
-              projectId: project.id,
-              projectLabel: project.label,
-              jobId,
-              driver,
-            },
-          };
-        }
-
-        const state = statusRes.result as {
-          status: string;
-          nextSeq: number;
-          events?: Array<{ seq: number; kind: string; text: string; toolName?: string }>;
-          pendingPermission?: { requestId: string; toolName: string; summary: string };
-          externalSessionId?: string;
-          worktreeBranch?: string;
-          summary?: string;
-          gitDiffStat?: string;
-          changedFiles?: string[];
-          error?: string;
-        };
-
-        nextSeq = state.nextSeq;
-        if (state.events?.length && onUpdate) {
-          const latest = state.events[state.events.length - 1]!;
-          onUpdate({
-            content: [{ type: 'text', text: `[${desktop.displayName} · ${project.label} · ${driver}] ${latest.text}` }],
-            details: {
-              executionTarget: 'local_companion',
-              deviceName: desktop.displayName,
-              endpointId: desktop.endpointId,
-              projectId: project.id,
-              projectLabel: project.label,
-              jobId,
-              driver,
-              worktreeBranch: state.worktreeBranch ?? started.worktreeBranch,
-            },
-          });
-        }
-
-        if (state.status === 'waiting_permission' && state.pendingPermission) {
-          const pending = state.pendingPermission;
-          const runId = getEmbeddedExecutionRunId();
-          if (deps.requestClarification && runId) {
-            const approvalKey = createHash('sha256')
-              .update(JSON.stringify(['companion.coding.permission', jobId, pending.requestId]))
-              .digest('hex');
-            const clarification = await deps.requestClarification(
-              { conversationId: deps.getConversationId(), runId, toolCallId: `${toolCallId}:perm:${pending.requestId}` },
-              {
-                kind: 'approval',
-                approvalKey,
-                question: `Allow local ${driver} on ${desktop.displayName} (${project.label}) to run \`${pending.summary}\`?`,
-                approval: {
-                  operation: `Local ${driver} tool permission`,
-                  target: `${desktop.displayName} · ${project.label}`,
-                  impact: pending.summary.slice(0, 500),
-                  riskTier: 'tier2',
-                  allowedDecisions: ['approve', 'deny'],
-                },
-              },
-            );
-            if (clarification.status === 'waiting') {
-              return {
-                content: [{
-                  type: 'text',
-                  text: JSON.stringify({
-                    ok: false,
-                    error: 'PERMISSION_WAITING',
-                    jobId,
-                    pendingPermission: pending,
-                    message: `Waiting for user permission decision on mobile/web for local ${driver}. End this turn now; once the user replies, call companion_coding_respond with jobId "${jobId}" and requestId "${pending.requestId}" (then poll companion_coding_status).`,
-                  }),
-                }],
-                details: {
-                  executionTarget: 'local_companion',
-                  deviceName: desktop.displayName,
-                  endpointId: desktop.endpointId,
-                  projectId: project.id,
-                  projectLabel: project.label,
-                  jobId,
-                  driver,
-                },
-              };
-            }
-            const allow = clarification.status === 'answered'
-              && (clarification.answer === 'approve' || clarification.answer?.toLowerCase().includes('allow'));
-            await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:resp:${pending.requestId}`, 'desktop.coding.control', {
-              jobId,
-              action: allow ? 'approve_permission' : 'deny_permission',
-              requestId: pending.requestId,
-            }, signal);
-          } else {
-            await invokeDesktop(deps.runtime, desktop.endpointId, `${toolCallId}:deny:${pending.requestId}`, 'desktop.coding.control', {
-              jobId,
-              action: 'deny_permission',
-              requestId: pending.requestId,
-            }, signal);
-          }
-        }
-
-        if (state.status === 'completed' || state.status === 'failed' || state.status === 'cancelled') {
-          return {
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                ok: state.status === 'completed',
-                jobId,
-                driver,
-                status: state.status,
-                deviceName: desktop.displayName,
-                projectLabel: project.label,
-                ...(state.worktreeBranch ? { worktreeBranch: state.worktreeBranch } : {}),
-                ...(state.externalSessionId ? { externalSessionId: state.externalSessionId } : {}),
-                ...(state.summary ? { summary: state.summary } : {}),
-                ...(state.gitDiffStat ? { gitDiffStat: state.gitDiffStat } : {}),
-                ...(state.changedFiles ? { changedFiles: state.changedFiles } : {}),
-                ...(state.error ? { error: state.error } : {}),
-              }),
-            }],
-            details: {
-              executionTarget: 'local_companion',
-              deviceName: desktop.displayName,
-              endpointId: desktop.endpointId,
-              projectId: project.id,
-              projectLabel: project.label,
-              jobId,
-              driver,
-              externalSessionId: state.externalSessionId,
-              worktreeBranch: state.worktreeBranch,
-            },
-          };
-        }
-
-        await sleep(pollIntervalMs, signal);
-      }
-
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify({
-            ok: true,
-            status: 'running',
-            jobId,
-            message: `Local ${driver} job is still running on ${desktop.displayName}. Use companion_coding_status with jobId "${jobId}" to check progress.`,
-          }),
-        }],
-        details: {
-          executionTarget: 'local_companion',
-          deviceName: desktop.displayName,
-          endpointId: desktop.endpointId,
-          projectId: project.id,
-          projectLabel: project.label,
-          jobId,
-          driver,
-        },
-      };
+      return pollJobUntilSettled({
+        desktop,
+        toolCallId,
+        jobId: started.jobId,
+        driver,
+        projectId: project.id,
+        projectLabel: project.label,
+        initialWorktreeBranch: started.worktreeBranch,
+        signal,
+        onUpdate,
+      });
     },
   };
 
@@ -464,27 +531,65 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
   const respondTool: AgentTool = {
     name: 'companion_coding_respond',
     label: 'Respond to Local Coding Agent Permission',
-    description: 'Deliver the user\'s approve or deny decision to a waiting local Claude Code / Codex job after mobile/web clarification resumes.',
+    description: 'Deliver the user\'s approve or deny decision to a waiting local Claude Code / Codex job after mobile/web clarification resumes, and automatically continue streaming progress until completion.',
     parameters: RespondCodingPermissionSchema,
-    async execute(toolCallId, raw, signal) {
+    async execute(toolCallId, raw, signal, onUpdate) {
       const params = raw as Static<typeof RespondCodingPermissionSchema>;
       const desktop = findCodingDesktop(deps.runtime, params.device);
       if (!desktop) {
         return {
           content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'COMPANION_OFFLINE' }) }],
-          details: { executionTarget: 'local_companion' },
+          details: { executionTarget: 'local_companion', offlineReason: 'offline', suggestedActions: ['retry'] },
         };
       }
       const res = await invokeDesktop(
         deps.runtime,
         desktop.endpointId,
-        toolCallId,
+        `${toolCallId}:ctrl`,
         'desktop.coding.control',
         {
           jobId: params.jobId,
           action: params.decision === 'approve' ? 'approve_permission' : 'deny_permission',
           requestId: params.requestId,
         },
+        signal,
+      );
+      if (res.ok !== true || params.waitForCompletion === false) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify(res) }],
+          details: { executionTarget: 'local_companion', deviceName: desktop.displayName, endpointId: desktop.endpointId, jobId: params.jobId },
+        };
+      }
+      return pollJobUntilSettled({
+        desktop,
+        toolCallId,
+        jobId: params.jobId,
+        signal,
+        onUpdate,
+      });
+    },
+  };
+
+  const diffTool: AgentTool = {
+    name: 'companion_coding_diff',
+    label: 'Inspect Local Coding Agent Diff',
+    description: 'Return the full unified git diff and changed files produced by a local Claude Code / Codex job (including isolated worktree branches).',
+    parameters: DiffCodingSchema,
+    async execute(toolCallId, raw, signal) {
+      const params = raw as Static<typeof DiffCodingSchema>;
+      const desktop = findCodingDesktop(deps.runtime, params.device);
+      if (!desktop) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'COMPANION_OFFLINE' }) }],
+          details: { executionTarget: 'local_companion', offlineReason: 'offline', suggestedActions: ['retry'] },
+        };
+      }
+      const res = await invokeDesktop(
+        deps.runtime,
+        desktop.endpointId,
+        toolCallId,
+        'desktop.coding.diff',
+        { jobId: params.jobId },
         signal,
       );
       return {
@@ -494,5 +599,34 @@ export function createCompanionCodingTools(deps: CompanionCodingToolsDeps): Agen
     },
   };
 
-  return [runTool, statusTool, respondTool, cancelTool];
+  const finalizeTool: AgentTool = {
+    name: 'companion_coding_finalize',
+    label: 'Finalize Local Coding Worktree',
+    description: 'Merge a completed local coding agent worktree branch into the current branch, keep the branch while cleaning the temporary worktree, or discard the branch and worktree.',
+    parameters: FinalizeCodingSchema,
+    async execute(toolCallId, raw, signal) {
+      const params = raw as Static<typeof FinalizeCodingSchema>;
+      const desktop = findCodingDesktop(deps.runtime, params.device);
+      if (!desktop) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'COMPANION_OFFLINE' }) }],
+          details: { executionTarget: 'local_companion', offlineReason: 'offline', suggestedActions: ['retry'] },
+        };
+      }
+      const res = await invokeDesktop(
+        deps.runtime,
+        desktop.endpointId,
+        toolCallId,
+        'desktop.coding.finalize',
+        { jobId: params.jobId, action: params.action },
+        signal,
+      );
+      return {
+        content: [{ type: 'text', text: JSON.stringify(res) }],
+        details: { executionTarget: 'local_companion', deviceName: desktop.displayName, endpointId: desktop.endpointId, jobId: params.jobId },
+      };
+    },
+  };
+
+  return [runTool, statusTool, respondTool, diffTool, finalizeTool, cancelTool];
 }

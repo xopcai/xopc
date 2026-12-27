@@ -11,6 +11,7 @@ import {
   XopcCloudAuthClient,
   XopcCloudAuthError,
   XopcCloudBootstrap,
+  XopcCloudCompanionDevice,
   XopcCloudTokens,
 } from './cloudAuth';
 import { secureOrigin } from '../common/protocol';
@@ -439,6 +440,40 @@ export class XopcGatewaySession {
       const boot = await this.cloudAuth.bootstrap(bearer, origin);
       cloudRuntimeStatus.updateBootstrap(boot);
       return boot;
+    }
+  }
+
+  async fetchCloudCompanionDevices(): Promise<XopcCloudCompanionDevice[]> {
+    const current = this.profile;
+    if (!current || !isCloudProfile(current)) return [];
+    const origin = this.cloudOriginFor(current);
+    let bearer = await this.accessToken();
+    try {
+      return await this.cloudAuth.fetchCompanionDevices(bearer, origin);
+    } catch (error) {
+      if (!(error instanceof XopcCloudAuthError) || error.status !== 401) throw error as Error;
+      this.tokens = undefined;
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access'));
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access-exp'));
+      bearer = await this.accessToken();
+      return await this.cloudAuth.fetchCompanionDevices(bearer, origin);
+    }
+  }
+
+  async setCloudCompanionPaused(deviceId: string, paused: boolean): Promise<void> {
+    const current = this.profile;
+    if (!current || !isCloudProfile(current)) throw new Error('NOT_CLOUD_PROFILE');
+    const origin = this.cloudOriginFor(current);
+    let bearer = await this.accessToken();
+    try {
+      await this.cloudAuth.setCompanionPaused(bearer, deviceId, paused, origin);
+    } catch (error) {
+      if (!(error instanceof XopcCloudAuthError) || error.status !== 401) throw error as Error;
+      this.tokens = undefined;
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access'));
+      await this.store.remove(gatewayCredentialKey(current.gatewayId, 'access-exp'));
+      bearer = await this.accessToken();
+      await this.cloudAuth.setCompanionPaused(bearer, deviceId, paused, origin);
     }
   }
 

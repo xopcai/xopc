@@ -30,6 +30,8 @@ const GROUPS: Record<Exclude<ToolGroupId, 'other'>, readonly string[]> = {
     'companion_project_exec',
     'companion_coding_run',
     'companion_coding_status',
+    'companion_coding_diff',
+    'companion_coding_finalize',
     'companion_coding_cancel',
     'companion_coding_respond',
     'sandbox_list_dir',

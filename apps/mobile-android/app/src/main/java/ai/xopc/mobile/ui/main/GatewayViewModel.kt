@@ -1310,6 +1310,13 @@ class GatewayViewModel internal constructor(application: Application, internal v
   suspend fun refreshCloudBootstrap(): ai.xopc.mobile.gateway.CloudBootstrap? =
     runCatching { withContext(Dispatchers.IO) { session.refreshCloudBootstrap() } }.getOrNull()
 
+  suspend fun fetchCloudCompanionDevices(): List<ai.xopc.mobile.gateway.CloudCompanionDevice> =
+    runCatching { withContext(Dispatchers.IO) { session.fetchCloudCompanionDevices() } }.getOrDefault(emptyList())
+
+  suspend fun setCloudCompanionPaused(deviceId: String, paused: Boolean): Result<Unit> = runCatching {
+    withContext(Dispatchers.IO) { session.setCloudCompanionPaused(deviceId, paused) }
+  }
+
   suspend fun redeemCloudInvite(code: String): Result<Unit> = runCatching {
     withContext(Dispatchers.IO) { session.redeemCloudInvite(code) }
     loadConversations()

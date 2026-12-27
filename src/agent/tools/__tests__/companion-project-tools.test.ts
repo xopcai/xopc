@@ -159,4 +159,57 @@ describe('Hybrid Companion prompt context & project tools', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.result.stdout).toBe('pushed');
   });
+
+  it('computes stable approvalKey bound to principalId across desktop endpoint reconnects', async () => {
+    const seenKeys: string[] = [];
+    const makeRuntimeWithEndpoint = (endpointId: string) => {
+      const attached = [
+        {
+          endpointId,
+          principalId: 'mac-stable-principal',
+          displayName: 'Mic MacBook Pro',
+          kind: 'desktop',
+          platform: 'darwin',
+          tools: [
+            { descriptor: { name: 'desktop.project.list_mounts' }, revision: 'r1' },
+            { descriptor: { name: 'desktop.project.run_command' }, revision: 'r1' },
+          ],
+        },
+      ];
+      return {
+        registry: {
+          list: () => attached,
+          getTool: (epId: string, toolName: string) =>
+            attached.find((e) => e.endpointId === epId)?.tools.find((t) => t.descriptor.name === toolName),
+          signRemoteApproval: () => 'b'.repeat(64),
+        },
+        invocations: {
+          invoke: vi.fn(async (req: { toolName: string }) => {
+            if (req.toolName === 'desktop.project.list_mounts') {
+              return { content: [{ type: 'json', value: { ok: true, result: { projects: [{ id: PROJECT_ID, label: 'xopc', tier: 'dev_exec' }] } } }] };
+            }
+            return { content: [{ type: 'json', value: { ok: false, error: 'PROJECT_REMOTE_APPROVAL_REQUIRED', message: 'confirm' } }] };
+          }),
+        },
+      } as unknown as EndpointToolRuntime;
+    };
+
+    for (const epId of ['mac-stable-principal:ep-1', 'mac-stable-principal:ep-2']) {
+      const tools = createCompanionProjectTools({
+        runtime: makeRuntimeWithEndpoint(epId),
+        getConversationId: () => 'conv-reconnect',
+        requestClarification: async (_ctx, req) => {
+          if (req.approvalKey) seenKeys.push(req.approvalKey);
+          return { status: 'waiting' as const };
+        },
+      });
+      const execTool = tools.find((t) => t.name === 'companion_project_exec')!;
+      await runWithEmbeddedExecutionSession('conv-reconnect', () =>
+        execTool.execute('call-r', { project: 'xopc', argv: ['git', 'push'] }),
+      'run-r');
+    }
+
+    expect(seenKeys).toHaveLength(2);
+    expect(seenKeys[0]).toBe(seenKeys[1]);
+  });
 });

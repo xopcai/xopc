@@ -19,6 +19,7 @@ import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { createLogger } from '../../utils/logger.js';
 import { cloudCellActivityMiddleware, createCloudCellControlApp } from '../cloud-cell-control.js';
 import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
+import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from '../cloud-cell-companion-hint.js';
 import type { GatewayService } from '../service.js';
 import { resolveAllowedBrowserOrigins, resolveGatewayServiceListenPort } from '../host.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
@@ -220,6 +221,10 @@ export function createHonoApp(config: HonoAppConfig): Hono {
         { error: 'Unauthorized', code: 'invalid_edge_assertion' },
         401,
       );
+    }
+    const companionHintHeader = c.req.header(CLOUD_CELL_COMPANION_HINT_HEADER);
+    if (companionHintHeader) {
+      ingestCloudCellCompanionHint(companionHintHeader);
     }
     return next();
   });

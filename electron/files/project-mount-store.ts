@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 
 import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
+import { applyLoginShellPath, resolveLoginShellPath } from '../infra/login-shell-path.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -257,7 +258,7 @@ export function classifyCommandSafety(argv: string[]): { autoAllow: boolean; rea
   return { autoAllow: false, reason: `Command "${bin}" is not on the auto-run allowlist.` };
 }
 
-function buildSanitizedChildEnv(projectRoot: string): NodeJS.ProcessEnv {
+function buildSanitizedChildEnv(projectRoot: string, loginPath?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
@@ -266,7 +267,7 @@ function buildSanitizedChildEnv(projectRoot: string): NodeJS.ProcessEnv {
   }
   env.CI = 'true';
   env.PWD = projectRoot;
-  return env;
+  return applyLoginShellPath(env, loginPath);
 }
 
 function buildSimpleUnifiedDiff(filePath: string, before: string, after: string): string {
@@ -980,12 +981,13 @@ export class ProjectMountStore {
 
     const timeoutMs = Math.min(120_000, Math.max(1_000, typeof args.timeoutMs === 'number' ? args.timeoutMs : 60_000));
     const startedAt = Date.now();
+    const loginPath = await resolveLoginShellPath().catch(() => undefined);
 
     return new Promise<ReturnType<typeof jsonOk>>((resolvePromise) => {
       const child = spawn(argv[0]!, argv.slice(1), {
         cwd,
         shell: false,
-        env: buildSanitizedChildEnv(mount.path),
+        env: buildSanitizedChildEnv(mount.path, loginPath),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 

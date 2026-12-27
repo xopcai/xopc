@@ -54,6 +54,7 @@ export class DesktopEndpointHost {
   private controller?: EndpointToolHostController;
   private claim?: EndpointTurnClaim;
   private retry?: ReturnType<typeof setTimeout>;
+  private resumeSettleTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private connecting = false;
   private paused = false;
@@ -306,6 +307,25 @@ export class DesktopEndpointHost {
     this.emitCompanionState();
   }
 
+  onSystemSuspend(): void {
+    clearTimeout(this.resumeSettleTimer);
+    this.resumeSettleTimer = undefined;
+    this.standbyClient?.setSuspended(true);
+  }
+
+  onSystemResume(): void {
+    if (this.stopped) return;
+    this.standbyClient?.forceReconnect('system_resume');
+    clearTimeout(this.resumeSettleTimer);
+    this.resumeSettleTimer = setTimeout(() => {
+      this.resumeSettleTimer = undefined;
+      if (!this.stopped && this.standbyClient && !this.standbyClient.isConnected()) {
+        this.standbyClient.forceReconnect('system_resume_settle');
+      }
+    }, 3_000);
+    this.resumeSettleTimer.unref?.();
+  }
+
   async changeDeviceFolder(value: unknown): Promise<DeviceFolderSnapshot | undefined> {
     const input = deviceFolderChangeSchema.parse(value);
     const publish = this.publishFolders;
@@ -422,6 +442,14 @@ export class DesktopEndpointHost {
       await this.connect();
       this.error = undefined;
     } catch (error) {
+      if (error instanceof Error && (error.message === 'CELL_HIBERNATED' || error.message.includes('HTTP 409'))) {
+        const conn = this.options.connection();
+        if (conn && 'isCloud' in conn && conn.isCloud) {
+          this.cellHibernated = true;
+          this.error = undefined;
+          return;
+        }
+      }
       if (!this.reenrollmentRequired) {
         this.error = error instanceof Error && error.message === GATEWAY_PROTOCOL_INCOMPATIBLE
           ? getDesktopEndpointMessages(getElectronShellLanguage()).protocolIncompatible
@@ -538,7 +566,9 @@ export class DesktopEndpointHost {
       return {
         Authorization: `Bearer ${resolveEffectiveToken()}`,
         ...(includeJson ? { 'Content-Type': 'application/json' } : {}),
-        ...(isCloudConnection(live) ? { 'x-xopc-client-kind': 'electron' } : {}),
+        ...(isCloudConnection(live)
+          ? { 'x-xopc-client-kind': 'electron', 'x-xopc-ws-role': 'companion-endpoint' }
+          : {}),
       };
     };
     const fetchWithCloudRefresh = async (path: string, init: RequestInit): Promise<Response> => {
@@ -566,6 +596,10 @@ export class DesktopEndpointHost {
       });
       if (!result.ok) {
         const error = await result.json().catch(() => null);
+        if (result.status === 409 && error?.error?.code === 'cell_hibernated' && isCloudConnection(getLiveConnection())) {
+          this.cellHibernated = true;
+          throw new Error('CELL_HIBERNATED');
+        }
         if (!this.stopped && path === '/api/endpoint-tools/principals' && result.status === 403 && error?.error?.code === 'PRINCIPAL_REVOKED') {
           this.principalRevoked();
         }
@@ -1008,6 +1042,8 @@ export class DesktopEndpointHost {
     this.syncPowerSaveBlocker();
     this.lifetime.abort();
     clearTimeout(this.retry);
+    clearTimeout(this.resumeSettleTimer);
+    this.resumeSettleTimer = undefined;
     this.standbyClient?.close();
     this.standbyClient = undefined;
     this.options.embeddedBrowser?.revokeAllGrants('host_closed');

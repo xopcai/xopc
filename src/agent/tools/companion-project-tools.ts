@@ -21,11 +21,14 @@ export interface CompanionProjectToolsDeps {
 
 export interface CompanionProjectToolDetails {
   executionTarget: 'local_companion';
+  deviceId?: string;
   deviceName?: string;
   endpointId?: string;
   projectId?: string;
   projectLabel?: string;
   fallbackHint?: string;
+  offlineReason?: 'offline' | 'paused' | 'screen_locked';
+  suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
 }
 
 interface MountedProjectRef {
@@ -49,6 +52,10 @@ function extractJsonValue(result: { content: Array<{ type: string; value?: unkno
 
 function buildOfflineGuidance(runtime: EndpointToolRuntime): {
   code: 'COMPANION_OFFLINE' | 'COMPANION_PAUSED' | 'COMPANION_SCREEN_LOCKED';
+  offlineReason: 'offline' | 'paused' | 'screen_locked';
+  deviceId?: string;
+  deviceName?: string;
+  suggestedActions: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
   message: string;
   fallbackHint: string;
 } {
@@ -57,6 +64,10 @@ function buildOfflineGuidance(runtime: EndpointToolRuntime): {
   if (paused) {
     return {
       code: 'COMPANION_PAUSED',
+      offlineReason: 'paused',
+      deviceId: paused.deviceId,
+      deviceName: paused.displayName,
+      suggestedActions: ['resume_companion', 'fallback_cloud_sandbox'],
       message: `Local Companion "${paused.displayName}" is currently paused (Kill Switch enabled).`,
       fallbackHint: 'Resume the Companion bridge from desktop/mobile or fall back to Cloud Sandbox for portable tasks.',
     };
@@ -65,12 +76,18 @@ function buildOfflineGuidance(runtime: EndpointToolRuntime): {
   if (locked) {
     return {
       code: 'COMPANION_SCREEN_LOCKED',
+      offlineReason: 'screen_locked',
+      deviceId: locked.deviceId,
+      deviceName: locked.displayName,
+      suggestedActions: ['fallback_cloud_sandbox', 'retry'],
       message: `Local Companion "${locked.displayName}" is screen-locked and unattended project access is disabled.`,
       fallbackHint: 'Enable "Unattended mode while locked" on your desktop to allow remote project access when away, or use Cloud Sandbox for portable work.',
     };
   }
   return {
     code: 'COMPANION_OFFLINE',
+    offlineReason: 'offline',
+    suggestedActions: ['fallback_cloud_sandbox', 'retry'],
     message: 'No online Local Companion desktop is currently attached to this Cloud workspace.',
     fallbackHint: 'For portable scripts, public repos, or general tasks, seamlessly fall back to Cloud Sandbox tools (`exec_command`, `read`, `write`). For uncommitted local code, inform the user their Mac is offline.',
   };
@@ -142,13 +159,31 @@ async function resolveProjectOnDesktop(
   preferredDevice?: string,
   signal?: AbortSignal,
 ): Promise<
-  | { ok: true; endpointId: string; deviceName: string; project: MountedProjectRef }
-  | { ok: false; error: string; message: string; fallbackHint?: string }
+  | { ok: true; endpointId: string; principalId: string; deviceName: string; project: MountedProjectRef }
+  | {
+      ok: false;
+      error: string;
+      message: string;
+      fallbackHint?: string;
+      offlineReason?: 'offline' | 'paused' | 'screen_locked';
+      deviceId?: string;
+      deviceName?: string;
+      suggestedActions?: Array<'resume_companion' | 'fallback_cloud_sandbox' | 'retry'>;
+    }
 > {
   const desktop = resolveOnlineDesktopEndpoint(runtime, preferredDevice);
   if (!desktop) {
     const offline = buildOfflineGuidance(runtime);
-    return { ok: false, error: offline.code, message: offline.message, fallbackHint: offline.fallbackHint };
+    return {
+      ok: false,
+      error: offline.code,
+      message: offline.message,
+      fallbackHint: offline.fallbackHint,
+      offlineReason: offline.offlineReason,
+      ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
+      ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
+      suggestedActions: offline.suggestedActions,
+    };
   }
 
   const trimmed = projectRef.trim();
@@ -161,7 +196,7 @@ async function resolveProjectOnDesktop(
     const byLabel = !byId ? hintView.projects.find((p) => p.label.toLowerCase() === trimmed.toLowerCase()) : undefined;
     const found = byId ?? byLabel;
     if (found) {
-      return { ok: true, endpointId: desktop.endpointId, deviceName: desktop.displayName, project: found };
+      return { ok: true, endpointId: desktop.endpointId, principalId: desktop.principalId, deviceName: desktop.displayName, project: found };
     }
   }
 
@@ -181,7 +216,7 @@ async function resolveProjectOnDesktop(
       message: `No authorized local project matched "${trimmed}" on "${desktop.displayName}". Available projects: ${available}.`,
     };
   }
-  return { ok: true, endpointId: desktop.endpointId, deviceName: desktop.displayName, project: chosen };
+  return { ok: true, endpointId: desktop.endpointId, principalId: desktop.principalId, deviceName: desktop.displayName, project: chosen };
 }
 
 function formatToolResult(
@@ -282,7 +317,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
             message: error.message || offline.message,
             fallbackHint: offline.fallbackHint,
           },
-          { executionTarget: 'local_companion', fallbackHint: offline.fallbackHint },
+          {
+            executionTarget: 'local_companion',
+            fallbackHint: offline.fallbackHint,
+            offlineReason: offline.offlineReason,
+            ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
+            ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
+            suggestedActions: offline.suggestedActions,
+          },
         );
       }
       throw error;
@@ -304,7 +346,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
             const offline = buildOfflineGuidance(deps.runtime);
             return formatToolResult(
               { ok: false, error: offline.code, message: offline.message, fallbackHint: offline.fallbackHint },
-              { executionTarget: 'local_companion', fallbackHint: offline.fallbackHint },
+              {
+            executionTarget: 'local_companion',
+            fallbackHint: offline.fallbackHint,
+            offlineReason: offline.offlineReason,
+            ...(offline.deviceId ? { deviceId: offline.deviceId } : {}),
+            ...(offline.deviceName ? { deviceName: offline.deviceName } : {}),
+            suggestedActions: offline.suggestedActions,
+          },
             );
           }
           const projects = await fetchMountedProjects(deps.runtime, desktop.endpointId, toolCallId, signal);
@@ -316,7 +365,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
 
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
         const payload = await invokeDesktopTool(
           deps.runtime,
@@ -351,7 +407,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
         const params = raw as Static<typeof ReadSchema>;
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
         const payload = await invokeDesktopTool(
           deps.runtime,
@@ -387,7 +450,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
         const params = raw as Static<typeof GrepSchema>;
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
         const payload = await invokeDesktopTool(
           deps.runtime,
@@ -425,7 +495,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
         const params = raw as Static<typeof GitSchema>;
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
         const payload = await invokeDesktopTool(
           deps.runtime,
@@ -461,7 +538,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
         const params = raw as Static<typeof EditSchema>;
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
         const isPatch = params.mode === 'patch';
         const payload = await invokeDesktopTool(
@@ -506,7 +590,14 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
         const params = raw as Static<typeof ExecSchema>;
         const resolved = await resolveProjectOnDesktop(deps.runtime, params.project, toolCallId, params.device, signal);
         if (!resolved.ok) {
-          return formatToolResult(resolved, { executionTarget: 'local_companion', fallbackHint: resolved.fallbackHint });
+          return formatToolResult(resolved, {
+            executionTarget: 'local_companion',
+            fallbackHint: resolved.fallbackHint,
+            ...(resolved.offlineReason ? { offlineReason: resolved.offlineReason } : {}),
+            ...(resolved.deviceId ? { deviceId: resolved.deviceId } : {}),
+            ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+            ...(resolved.suggestedActions ? { suggestedActions: resolved.suggestedActions } : {}),
+          });
         }
 
         const baseArgs: Record<string, unknown> = {
@@ -518,8 +609,10 @@ export function createCompanionProjectTools(deps: CompanionProjectToolsDeps): Ag
 
         const conversationId = deps.getConversationId();
         const approvalHash = computeCommandApprovalHash(resolved.project.id, params.argv, params.relativeCwd);
+        // Bind approvalKey to durable `principalId` (not transient `endpointId`) so approvals survive
+        // brief desktop reconnects while the user reviews the card on mobile.
         const approvalKey = createHash('sha256')
-          .update(JSON.stringify(['companion.project.exec', resolved.endpointId, approvalHash]))
+          .update(JSON.stringify(['companion.project.exec', resolved.principalId, approvalHash]))
           .digest('hex');
 
         const signAndRunApproved = async (suffix: string) => {

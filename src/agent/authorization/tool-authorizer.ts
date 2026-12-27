@@ -231,6 +231,12 @@ export function createAgentTurnToolPolicy(
       if (decision.outcome === 'deny') {
         return { block: true, reason: decision.reason ?? `${policy?.id ?? toolName} is denied by policy.` };
       }
+      // `companion_project_exec` enforces edge-sovereign command safety classification on the desktop
+      // and bridges non-allowlisted commands to a single HMAC-bound Clarification Approval Card.
+      // Delegating confirmation here prevents duplicate approval cards (hard safety floor & policy denies still apply above).
+      if (toolName === 'companion_project_exec') {
+        return;
+      }
       const detail = JSON.stringify(args ?? {});
       const approvalToolId = policy?.id ?? toolName;
       const approvalKey = createHash('sha256').update(`${approvalToolId}\0${detail}`).digest('hex');

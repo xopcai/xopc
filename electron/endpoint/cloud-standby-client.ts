@@ -55,7 +55,9 @@ export class CloudStandbyClient {
   private ws?: WebSocket;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private pingTimer?: ReturnType<typeof setInterval>;
+  private pongTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
+  private suspended = false;
   private connected = false;
   private retryDelayMs = 1_500;
   private lastCellLifecycle: string = 'wakeable';
@@ -87,10 +89,41 @@ export class CloudStandbyClient {
     }
   }
 
+  setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    if (suspended) {
+      clearTimeout(this.retryTimer);
+      clearTimeout(this.pongTimer);
+    }
+  }
+
+  forceReconnect(reason = 'system_resume'): void {
+    if (this.stopped) return;
+    this.suspended = false;
+    this.retryDelayMs = 1_500;
+    clearTimeout(this.retryTimer);
+    clearInterval(this.pingTimer);
+    clearTimeout(this.pongTimer);
+    const current = this.ws;
+    this.ws = undefined;
+    this.connected = false;
+    if (current) {
+      try {
+        current.terminate();
+      } catch {
+        /* ignore */
+      }
+    }
+    log.debug({ reason }, 'Forcing CloudStandbyClient reconnect');
+    this.options.onStateChange?.(false, this.lastCellLifecycle);
+    this.connect();
+  }
+
   close(): void {
     this.stopped = true;
     clearTimeout(this.retryTimer);
     clearInterval(this.pingTimer);
+    clearTimeout(this.pongTimer);
     this.connected = false;
     if (this.ws) {
       try {
@@ -103,12 +136,12 @@ export class CloudStandbyClient {
   }
 
   private scheduleReconnect(delayMs?: number): void {
-    if (this.stopped) return;
+    if (this.stopped || this.suspended) return;
     clearTimeout(this.retryTimer);
     const wait = delayMs ?? this.retryDelayMs;
     this.retryDelayMs = Math.min(this.retryDelayMs * 2, 30_000);
     this.retryTimer = setTimeout(() => {
-      if (!this.stopped) this.connect();
+      if (!this.stopped && !this.suspended) this.connect();
     }, wait);
     this.retryTimer.unref?.();
   }
@@ -154,9 +187,22 @@ export class CloudStandbyClient {
       });
 
       clearInterval(this.pingTimer);
+      clearTimeout(this.pongTimer);
       this.pingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'companion.ping', ts: Date.now() }));
+          clearTimeout(this.pongTimer);
+          this.pongTimer = setTimeout(() => {
+            if (this.ws === ws) {
+              log.warn('CloudStandbyClient pong watchdog timed out; terminating zombie socket');
+              try {
+                ws.terminate();
+              } catch {
+                /* ignore */
+              }
+            }
+          }, 10_000);
+          this.pongTimer.unref?.();
         }
       }, 25_000);
       this.pingTimer.unref?.();
@@ -170,6 +216,10 @@ export class CloudStandbyClient {
         return;
       }
       const type = typeof msg.type === 'string' ? msg.type : '';
+      clearTimeout(this.pongTimer);
+      if (type === 'companion.pong') {
+        return;
+      }
       if (type === 'companion.ack') {
         const lifecycle = typeof msg.cellLifecycle === 'string' ? msg.cellLifecycle : 'wakeable';
         this.lastCellLifecycle = lifecycle;
@@ -200,6 +250,7 @@ export class CloudStandbyClient {
       if (this.ws === ws) this.ws = undefined;
       this.connected = false;
       clearInterval(this.pingTimer);
+      clearTimeout(this.pongTimer);
       this.options.onStateChange?.(false, this.lastCellLifecycle);
       if (res.statusCode === 401) {
         void Promise.resolve(this.options.onAuthRejected?.())
@@ -218,6 +269,7 @@ export class CloudStandbyClient {
       this.ws = undefined;
       this.connected = false;
       clearInterval(this.pingTimer);
+      clearTimeout(this.pongTimer);
       this.options.onStateChange?.(false, this.lastCellLifecycle);
       this.scheduleReconnect();
     };

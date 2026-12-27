@@ -34,6 +34,9 @@ private struct PlatformAccountView: View {
     @State private var confirmingDeleteAccount = false
     @State private var deleteBusy = false
     @State private var refreshCreditsBusy = false
+    @State private var companionDevices: [CloudCompanionDeviceSummary] = []
+    @State private var companionBusy = false
+    @State private var togglingCompanionID: String?
     @State private var actionError: String?
 
     private var cloudStatus: CloudRuntimeStatus {
@@ -139,6 +142,72 @@ private struct PlatformAccountView: View {
                 }
 
                 Section {
+                    if companionBusy && companionDevices.isEmpty {
+                        ProgressView()
+                    } else if companionDevices.isEmpty {
+                        Text(verbatim: isZhLocale
+                            ? "暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地代码仓库与 Claude Code。"
+                            : "No desktop companion online. Sign in on XOPC Desktop to bridge local repos & Claude Code.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(companionDevices) { device in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: device.kind == "browser_extension" ? "globe" : "laptopcomputer")
+                                        .foregroundStyle(.secondary)
+                                    Text(verbatim: device.displayName)
+                                        .font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    Text(verbatim: companionStatusLabel(for: device))
+                                        .font(.caption)
+                                        .foregroundStyle(device.paused ? .orange : (device.screenLocked == true && device.unattendedMode != "locked_projects_only" ? .secondary : .green))
+                                }
+                                if let projects = device.projects, !projects.isEmpty {
+                                    Text(verbatim: projects.map { p in
+                                        if let branch = p.gitBranch, !branch.isEmpty {
+                                            return "\(p.label) (\(branch))"
+                                        }
+                                        return p.label
+                                    }.joined(separator: " · "))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                if let agents = device.codingAgents, !agents.isEmpty {
+                                    Text(verbatim: (isZhLocale ? "本地编码代理：" : "Local agents: ") + agents.joined(separator: ", "))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if device.kind == "desktop" {
+                                    Button {
+                                        Task { await toggleCompanionPause(device) }
+                                    } label: {
+                                        Label(
+                                            device.paused
+                                                ? (isZhLocale ? "远程恢复桥接" : "Resume bridge")
+                                                : (isZhLocale ? "远程暂停（Kill Switch）" : "Pause bridge (Kill Switch)"),
+                                            systemImage: device.paused ? "play.circle" : "pause.circle"
+                                        )
+                                        .font(.caption.weight(.medium))
+                                    }
+                                    .disabled(togglingCompanionID == device.deviceId)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    Button {
+                        Task { await refreshCompanions() }
+                    } label: {
+                        Label(isZhLocale ? "刷新本机伴侣状态" : "Refresh local companions", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(companionBusy)
+                } header: {
+                    Text(verbatim: isZhLocale ? "本机伴侣（Hybrid Bridge）" : "Local Companion (Hybrid Bridge)")
+                }
+
+                Section {
                     Button(role: .destructive) {
                         confirmingDeleteAccount = true
                     } label: {
@@ -172,6 +241,7 @@ private struct PlatformAccountView: View {
             }
             if hasCloudProfile {
                 await refreshCredits()
+                await refreshCompanions()
             }
         }
         .sheet(isPresented: $showingCloudSignIn) {
@@ -191,6 +261,52 @@ private struct PlatformAccountView: View {
             Text(localized("cloud_account_delete_confirm_message"))
         }
         .interactiveDismissDisabled(session.busy || deleteBusy || nonce != nil)
+    }
+
+    private var isZhLocale: Bool {
+        locale.identifier.lowercased().hasPrefix("zh")
+    }
+
+    private func companionStatusLabel(for device: CloudCompanionDeviceSummary) -> String {
+        if device.paused {
+            return isZhLocale ? "已暂停" : "Paused"
+        }
+        if device.screenLocked == true, device.unattendedMode != "locked_projects_only" {
+            return isZhLocale ? "锁屏拦截" : "Locked"
+        }
+        if let active = device.activeToolLabel, !active.isEmpty {
+            return isZhLocale ? "执行中" : "Running"
+        }
+        return isZhLocale ? "在线" : "Online"
+    }
+
+    private func refreshCompanions() async {
+        guard !companionBusy, let profile = appState.cloudProfile else { return }
+        companionBusy = true
+        defer { companionBusy = false }
+        do {
+            let config = try await appState.refreshCloudProfile(id: profile.id, force: false)
+            companionDevices = try await CloudAuthClient(baseURL: config.baseURL).fetchCompanionDevices(accessToken: config.token)
+        } catch {
+            // Non-fatal: keep previous snapshot
+        }
+    }
+
+    private func toggleCompanionPause(_ device: CloudCompanionDeviceSummary) async {
+        guard togglingCompanionID == nil, let profile = appState.cloudProfile else { return }
+        togglingCompanionID = device.deviceId
+        defer { togglingCompanionID = nil }
+        do {
+            let config = try await appState.refreshCloudProfile(id: profile.id, force: false)
+            try await CloudAuthClient(baseURL: config.baseURL).setCompanionPaused(
+                accessToken: config.token,
+                deviceId: device.deviceId,
+                paused: !device.paused
+            )
+            await refreshCompanions()
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 
     private func refreshCredits() async {

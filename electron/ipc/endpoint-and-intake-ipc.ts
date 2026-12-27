@@ -21,6 +21,12 @@ export function registerEndpointHostSystemHooks(
   powerMonitor.on('unlock-screen', () => {
     getEndpointHost()?.setScreenLocked(false);
   });
+  powerMonitor.on('suspend', () => {
+    getEndpointHost()?.onSystemSuspend();
+  });
+  powerMonitor.on('resume', () => {
+    getEndpointHost()?.onSystemResume();
+  });
 }
 
 export interface EndpointAndIntakeIpcDeps {

@@ -52,9 +52,11 @@ struct CloudCreditsSummary: Codable, Equatable, Sendable {
     let expiring: [CloudExpiringCreditLot]?
     let isPaid: Bool?
 
+    static let microPerCredit: Double = 10_000.0
+
     static func formatCredits(microString: String?) -> String {
         guard let microString, let micro = Int64(microString) else { return "0.00" }
-        let credits = Double(micro) / 1_000_000.0
+        let credits = Double(micro) / Self.microPerCredit
         return String(format: "%.2f", max(0, credits))
     }
 
@@ -98,6 +100,35 @@ struct CloudAccessSummary: Codable, Equatable, Sendable {
     let source: String?
     let waitlistStatus: String?
     let reason: String?
+}
+
+struct CloudCompanionProjectSummary: Decodable, Equatable, Sendable, Identifiable {
+    let id: String
+    let label: String
+    let tier: String
+    let gitBranch: String?
+    let allowCodingAgent: Bool?
+}
+
+struct CloudCompanionDeviceSummary: Decodable, Equatable, Sendable, Identifiable {
+    let deviceId: String
+    let kind: String
+    let displayName: String
+    let platform: String
+    let paused: Bool
+    let screenLocked: Bool?
+    let unattendedMode: String?
+    let activeToolLabel: String?
+    let chromeConnected: Bool?
+    let projects: [CloudCompanionProjectSummary]?
+    let codingAgents: [String]?
+
+    var id: String { deviceId }
+}
+
+struct CloudCompanionDevicesResponse: Decodable, Equatable, Sendable {
+    let ok: Bool
+    let online: [CloudCompanionDeviceSummary]
 }
 
 struct CloudBootstrapPayload: Decodable, Equatable, Sendable {
@@ -259,6 +290,30 @@ struct CloudAuthClient: Sendable {
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await perform(request)
         guard (200 ..< 300).contains(response.statusCode) || response.statusCode == 202 else {
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+    }
+
+    func fetchCompanionDevices(accessToken: String) async throws -> [CloudCompanionDeviceSummary] {
+        var request = makeJSONRequest(path: "/api/cloud/companion/devices", method: "GET", body: nil)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await perform(request)
+        guard (200 ..< 300).contains(response.statusCode) else {
+            throw mapError(statusCode: response.statusCode, data: data)
+        }
+        return try decode(CloudCompanionDevicesResponse.self, from: data).online
+    }
+
+    func setCompanionPaused(accessToken: String, deviceId: String, paused: Bool) async throws {
+        struct Payload: Encodable {
+            let paused: Bool
+        }
+        let encodedId = deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceId
+        let body = try JSONEncoder().encode(Payload(paused: paused))
+        var request = makeJSONRequest(path: "/api/cloud/companion/devices/\(encodedId)/pause", method: "POST", body: body)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await perform(request)
+        guard (200 ..< 300).contains(response.statusCode) else {
             throw mapError(statusCode: response.statusCode, data: data)
         }
     }
