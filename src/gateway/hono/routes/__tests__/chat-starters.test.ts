@@ -220,4 +220,32 @@ describe('Chat starter routes', () => {
     expect(payload.cards).toEqual([]);
     expect(payload.isColdStart).toBe(false);
   });
+
+  it('returns zero-config Cloud superpower starter cards when running in Cloud Cell mode', async () => {
+    const prevCloudCell = process.env.XOPC_CLOUD_CELL;
+    process.env.XOPC_CLOUD_CELL = 'true';
+    try {
+      vi.spyOn(userProfile, 'getUserProfileSnapshot').mockReturnValue({ callName: 'Ada', timezone: 'Asia/Shanghai' });
+      vi.spyOn(proactiveHub, 'listProactiveInboxItems').mockReturnValue([]);
+      vi.spyOn(proactiveHub, 'listPulseDigests').mockReturnValue([]);
+
+      const app = createApp();
+      const res = await app.request('/api/chat/starters?locale=zh');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; payload: unknown };
+      const payload = MobileChatStartersResponseSchema.parse(body.payload);
+      expect(payload.isColdStart).toBe(true);
+      expect(payload.cards.map((c) => c.id)).toEqual([
+        'cloud:research-note',
+        'cloud:scheduled-brief',
+        'cloud:one-click-connectors',
+        'cloud:image-and-browser',
+      ]);
+      // Must never ask Cloud users to configure a web search API key
+      expect(payload.cards.some((c) => c.id === 'readiness:web-search')).toBe(false);
+    } finally {
+      if (prevCloudCell === undefined) delete process.env.XOPC_CLOUD_CELL;
+      else process.env.XOPC_CLOUD_CELL = prevCloudCell;
+    }
+  });
 });

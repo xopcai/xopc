@@ -36,6 +36,7 @@ import {
   type WelcomeReadinessSnapshot,
 } from '../../chat-starters.js';
 import { getAssistantOwnerId } from '../../security/gateway-principal.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const Feedback = z.object({
@@ -362,12 +363,14 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       }
     })();
 
+    const cloudCell = isCloudCellMode();
     const consumedKeys = new Set(starterFeedback.get(ownerId)?.filter(entry => entry.until > now).map(entry => entry.id));
     const preliminary = buildMobileChatStarters({
       consumedKeys,
       locale,
       now,
       limit,
+      cloudCell,
       taskId: rawTaskId,
       taskSnapshot,
       projectId: rawTaskId ? undefined : rawProjectId,
@@ -390,6 +393,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
       locale,
       now,
       limit,
+      cloudCell,
       greeting,
       proactiveItems,
       pulseDigests,
