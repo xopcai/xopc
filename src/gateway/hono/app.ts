@@ -20,6 +20,12 @@ import { createLogger } from '../../utils/logger.js';
 import { cloudCellActivityMiddleware, createCloudCellControlApp } from '../cloud-cell-control.js';
 import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
 import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from '../cloud-cell-companion-hint.js';
+import {
+  CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
+  CLOUD_CELL_MODEL_TOKEN_HEADER,
+  ensureCloudCellCatalogWarm,
+  ingestCloudCellModelToken,
+} from '../cloud-cell-model-auth.js';
 import type { GatewayService } from '../service.js';
 import { resolveAllowedBrowserOrigins, resolveGatewayServiceListenPort } from '../host.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
@@ -225,6 +231,11 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     const companionHintHeader = c.req.header(CLOUD_CELL_COMPANION_HINT_HEADER);
     if (companionHintHeader) {
       ingestCloudCellCompanionHint(companionHintHeader);
+    }
+    const edgeModelToken = c.req.header(CLOUD_CELL_MODEL_TOKEN_HEADER)?.trim();
+    if (edgeModelToken) {
+      ingestCloudCellModelToken(edgeModelToken, c.req.header(CLOUD_CELL_MODEL_ROUTER_URL_HEADER));
+      await ensureCloudCellCatalogWarm().catch(() => {});
     }
     return next();
   });
