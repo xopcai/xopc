@@ -4,7 +4,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
+import {
+  notifyChatVirtualScrollMounted,
+  registerChatVirtualScroll,
+} from '@/features/chat/scroll/chat-virtual-scroll';
 
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
@@ -970,6 +973,199 @@ describe('useChatScrollViewport', () => {
     });
     expect(top).toBe(1050);
     expect(viewport?.atBottom).toBe(false);
+  });
+
+  it('keeps following when tool-log collapse clamps scrollTop right before regrowth, while respecting real upward wheel', () => {
+    act(() => root.render(<Harness streaming />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 5800;
+    let top = 5100;
+    Object.defineProperties(el, {
+      clientHeight: { get: () => 700 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 700)); },
+      },
+    });
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(5100);
+
+    // Stream completes and tool log collapses (-1500px), clamping scrollTop to 3600.
+    height = 4300;
+    top = 3600;
+    act(() => root.render(<Harness streaming={false} />));
+
+    // Before the queued clamp scroll event runs, actions/older rows grow scrollHeight back to 4900.
+    height = 4900;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(4200);
+    expect(viewport?.atBottom).toBe(true);
+
+    // A genuine upward wheel gesture right after collapse still pauses following immediately.
+    act(() => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      top = 3500;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    height = 5100;
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(3500);
+    expect(viewport?.atBottom).toBe(false);
+  });
+
+  it('re-pins to the bottom when a tool-log shrink dips and partially regrows below the prior height', () => {
+    act(() => root.render(<Harness streaming />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 5800;
+    let top = 5100;
+    Object.defineProperties(el, {
+      clientHeight: { get: () => 700 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 700)); },
+      },
+    });
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(5100);
+
+    // Stream completes; height dips to 4200 (clamping top to 3500) then bounces to 4500 (net shrink vs 5800)
+    // before the queued scroll event and ResizeObserver run.
+    act(() => root.render(<Harness streaming={false} />));
+    height = 4500;
+    top = 3500;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(3800);
+    expect(viewport?.atBottom).toBe(true);
+  });
+
+  it('keeps following when virtual scrolling mounts mid-conversation with a smaller initial estimate', () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 9000;
+    let top = 8300;
+    Object.defineProperties(el, {
+      clientHeight: { get: () => 700 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 700)); },
+      },
+    });
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(8300);
+
+    // VirtualMessageRows mounts with estimated height 2520, clamping scrollTop to 1820.
+    const unregister = registerChatVirtualScroll(el, { end: vi.fn(), reveal: () => false });
+    height = 2520;
+    top = 1820;
+    act(() => notifyChatVirtualScrollMounted(el));
+
+    // Virtuoso measures the real heights back to 9000 as the clamp scroll event arrives.
+    height = 9000;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(8300);
+    expect(viewport?.atBottom).toBe(true);
+    unregister();
+  });
+
+  it('does not snap back to a stale reading anchor when resize fires before the scroll anchor frame', () => {
+    const messages: Message[] = [
+      { role: 'user', renderKey: 'row-1', timestamp: 1, content: [{ type: 'text', text: 'Earlier' }] },
+      { role: 'assistant', renderKey: 'row-2', timestamp: 2, content: [{ type: 'text', text: 'Middle' }] },
+      { role: 'user', renderKey: 'row-3', timestamp: 3, content: [{ type: 'text', text: 'Latest' }] },
+    ];
+    act(() => root.render(<Harness messages={messages} />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 2400;
+    let top = 1700;
+    Object.defineProperties(el, {
+      clientHeight: { get: () => 700 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 700)); },
+      },
+    });
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 700, 700);
+    const rowTops: Record<string, number> = { 'row-1': 100, 'row-2': 800, 'row-3': 1600 };
+    for (const row of el.querySelectorAll<HTMLElement>('[data-chat-message-row]')) {
+      const key = row.dataset.messageRenderKey!;
+      row.getBoundingClientRect = () => new DOMRect(0, rowTops[key] - top, 700, 300);
+    }
+
+    // Step 1: Scroll up to row-1 and flush frames so readingAnchorRef locks onto row-1.
+    top = 80;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(80);
+
+    // Step 2: Scroll down to row-2 (still !near). A resize arrives before the anchor refresh frame.
+    top = 780;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      height = 2460;
+      observers.get(el.firstElementChild!)?.();
+    });
+    expect(top).toBe(780);
+  });
+
+  it('refreshes stale reading anchors when a collapse lands inside the near-bottom threshold without following', () => {
+    const messages: Message[] = [
+      { role: 'user', renderKey: 'row-1', timestamp: 1, content: [{ type: 'text', text: 'Earlier' }] },
+      { role: 'assistant', renderKey: 'row-2', timestamp: 2, content: [{ type: 'text', text: 'Latest' }] },
+    ];
+    act(() => root.render(<Harness messages={messages} />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 2400;
+    let top = 1700;
+    Object.defineProperties(el, {
+      clientHeight: { get: () => 700 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 700)); },
+      },
+    });
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 700, 700);
+    const rowTops: Record<string, number> = { 'row-1': 100, 'row-2': 1000 };
+    for (const row of el.querySelectorAll<HTMLElement>('[data-chat-message-row]')) {
+      const key = row.dataset.messageRenderKey!;
+      row.getBoundingClientRect = () => new DOMRect(0, rowTops[key] - top, 700, 300);
+    }
+
+    // Step 1: User scrolls up to row-1 -> readingAnchorRef records row-1 at offset 20.
+    top = 80;
+    act(() => {
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+      observers.get(el.firstElementChild!)?.();
+    });
+
+    // Step 2: Tool log collapses while user moved near the bottom without triggering scrolledDown.
+    height = 1700;
+    top = 950; // distFromBottom = 50 (near = true)
+    // Simulate a non-downward near-bottom stop (e.g. collapse clamp or slight upward nudge).
+    act(() => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true }));
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+
+    // Step 3: Composer dock resize triggers onResize; must NOT jump back to row-1 (top=80).
+    height = 1740;
+    act(() => observers.get(el.firstElementChild!)?.());
+    expect(top).toBe(950);
   });
 
 });

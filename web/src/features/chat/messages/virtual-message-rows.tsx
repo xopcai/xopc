@@ -1,8 +1,8 @@
 import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type ListProps, type VirtuosoHandle } from 'react-virtuoso';
 
-import { chatScrollBehavior, chatScrollDistanceFromBottom, chatScrollTopInset } from '@/features/chat/scroll/chat-scroll-geometry';
-import { pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
+import { chatScrollBehavior, chatScrollTopInset, scrollChatToEnd } from '@/features/chat/scroll/chat-scroll-geometry';
+import { notifyChatVirtualScrollMounted, pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
 
 import { LongHistoryTail, MeasuringChatTail } from './measuring-chat-tail';
 
@@ -130,17 +130,19 @@ class PrependAnchor extends Component<AnchorProps> {
 }
 
 /** Keep selected history mounted as the user scrolls through the virtual window. */
-export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
+export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initialHeights }: {
   rows: MessageRowDescriptor[];
   scrollRef: RefObject<HTMLDivElement | null>;
   footer: ReactNode;
   renderRow: (row: MessageRowDescriptor) => ReactNode;
+  initialHeights?: number[];
 }) {
   const handle = useRef<VirtuosoHandle>(null);
   const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
   // A long final answer commonly fills the whole viewport. Seed this
   // estimate only once so appends and prepends retain measured heights.
   const [initialWindow] = useState(() => {
+    if (initialHeights?.length === rows.length && rows.length > 0) return;
     const last = rows.at(-1);
     if (rows.length > MAX_INITIAL_ITEMS || (!last?.longAnswer && !last?.toolAnswer)) return;
     // A collapsed tool log may leave several earlier messages visible.
@@ -148,6 +150,14 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
     return { key: last.key, count: rows.length, visible };
   });
   const [initialTail] = useState(() => {
+    if (initialHeights?.length === rows.length && rows.length > 0) {
+      return {
+        key: rows.at(-1)!.key,
+        heights: initialHeights,
+        total: initialHeights.reduce((sum, height) => sum + height, 0),
+        measuredTransition: true,
+      };
+    }
     const last = rows.at(-1);
     if (!last?.longAnswer) return;
     const heights = rows.map(row => row === last ? 1200 : ESTIMATED_ROW_HEIGHT);
@@ -155,9 +165,11 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       key: last.key,
       heights,
       total: heights.reduce((sum, height) => sum + height, 0),
+      measuredTransition: false,
     };
   });
-  const startOverscan = initialTail || rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
+  const startOverscan = !initialTail?.measuredTransition && (initialTail || rows.length > PROGRESSIVE_OVERSCAN_ROW_THRESHOLD)
+    ? INITIAL_OVERSCAN : HISTORY_OVERSCAN;
   const [baseOverscan, setBaseOverscan] = useState(startOverscan);
   const [selectionExtra, setSelectionExtra] = useState({ top: 0, bottom: 0 });
   const [position, setPosition] = useState({ rows, first: 1_000_000_000 });
@@ -203,8 +215,14 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
       reveal: index => revealOffset(rows.findIndex(row => row.index === index || row.aliases.includes(index))),
       revealKey: key => revealOffset(rows.findIndex(row => row.key === key)),
       end: smooth => {
-        // The initial seek may have already placed the viewport at its limit.
-        if (!smooth && Math.abs(chatScrollDistanceFromBottom(parent)) <= 0.5) return;
+        const lastItemIndex = position.first + rows.length - 1;
+        const lastMounted = rows.length > 0 && Boolean(parent.querySelector(`[data-item-index="${lastItemIndex}"]`));
+        // When the tail item is already mounted and following instantaneously,
+        // snap directly to DOM scrollHeight so Virtuoso's stale sizeTree cannot seek upward.
+        if (!smooth && lastMounted) {
+          scrollChatToEnd(parent);
+          return;
+        }
         handle.current?.scrollToIndex({ index: 'LAST', align: 'end',
           // Virtuoso includes its Footer, but the outer list and scroll container own extra padding.
           offset: (parseFloat(getComputedStyle(parent).paddingBottom) || 0)
@@ -245,7 +263,9 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
   // mounts the first rows, discards them and only then measures the tail.
   // Virtuoso replaces the estimate with the measured height after mount.
   useLayoutEffect(() => {
-    if (parent) parent.scrollTop = parent.scrollHeight;
+    if (!parent) return;
+    parent.scrollTop = parent.scrollHeight;
+    notifyChatVirtualScrollMounted(parent);
   }, [parent]);
 
   const seed = baseOverscan === INITIAL_OVERSCAN && rows.length === initialWindow?.count
@@ -280,7 +300,7 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer }: {
             row = currentByKey.get(descriptor.key) ?? descriptor;
           }
           return <div className={row === rows[0] ? undefined : row.compactTop ? 'pt-3' : 'pt-8'}>
-            <LongHistoryTail value={baseOverscan === INITIAL_OVERSCAN && row.key === initialTail?.key}>
+            <LongHistoryTail value={baseOverscan === INITIAL_OVERSCAN && !initialTail?.measuredTransition && row.key === initialTail?.key}>
               {initialWindow ? <Row row={row} renderRow={renderRow} /> : renderRow(row)}
             </LongHistoryTail>
           </div>;
