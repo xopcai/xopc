@@ -7,6 +7,7 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AutomationRun } from '../automations/domain/types.js';
+import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { markdownNotificationPreview } from './plain-text.js';
@@ -286,11 +287,57 @@ function chatSchedulePlan(payload: unknown): NotificationPlan | null {
   return null;
 }
 
-export function notificationPlanFromGatewayEvent(type: string, payload: unknown): NotificationPlan | null {
-  if (type === 'assistant.reply.delivered') return personalReplyPlan(payload);
-  if (type === 'agent.run.ended') return chatPlan(payload);
-  if (type === 'session.schedule.updated') return chatSchedulePlan(payload);
-  if (type === 'task.attention_required.v2' || type === 'task.phase_changed.v2') return taskPlan(payload);
-  if (type === 'automation.run.completed') return automationPlan(payload);
-  return null;
+const AIGC_EXCERPT_NOTIFICATION_TYPES = new Set<ProductNotificationType>([
+  'chat.completed',
+  'automation.completed',
+]);
+
+function prefixAigcTag(text: string, prefix: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return text;
+  if (trimmed.startsWith(prefix)) return trimmed;
+  return `${prefix} ${trimmed}`;
+}
+
+/**
+ * Apply TC260 Intelligent Dialogue §7.2a background excerpt tagging when
+ * `policy.chat.backgroundNotificationTag` is enabled. Pure status/action alerts
+ * (e.g. `task.needs_input`, `browser.assistance`) are left untagged.
+ */
+export function applyComplianceToNotificationPlan(
+  plan: NotificationPlan,
+  policy?: ResolvedCompliancePolicy,
+): NotificationPlan {
+  if (!policy?.chat.backgroundNotificationTag) return plan;
+  if (!AIGC_EXCERPT_NOTIFICATION_TYPES.has(plan.notification.type)) return plan;
+  if (plan.notification.payload?.scheduleOutcome === 'expired') return plan;
+  if (!plan.notification.body) return plan;
+  return {
+    ...plan,
+    notification: {
+      ...plan.notification,
+      body: {
+        en: prefixAigcTag(plan.notification.body.en, '[AI-generated]'),
+        zh: prefixAigcTag(plan.notification.body.zh, '[AI生成]'),
+      },
+      payload: {
+        ...(plan.notification.payload ?? {}),
+        aigc: true,
+      },
+    },
+  };
+}
+
+export function notificationPlanFromGatewayEvent(
+  type: string,
+  payload: unknown,
+  compliancePolicy?: ResolvedCompliancePolicy,
+): NotificationPlan | null {
+  let plan: NotificationPlan | null = null;
+  if (type === 'assistant.reply.delivered') plan = personalReplyPlan(payload);
+  else if (type === 'agent.run.ended') plan = chatPlan(payload);
+  else if (type === 'session.schedule.updated') plan = chatSchedulePlan(payload);
+  else if (type === 'task.attention_required.v2' || type === 'task.phase_changed.v2') plan = taskPlan(payload);
+  else if (type === 'automation.run.completed') plan = automationPlan(payload);
+  return plan ? applyComplianceToNotificationPlan(plan, compliancePolicy) : null;
 }

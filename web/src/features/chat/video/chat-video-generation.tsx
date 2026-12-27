@@ -7,6 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { useMediaJobRefresh } from '@/features/chat/use-media-job-refresh';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
+import { AigcBadgePill } from '@/features/compliance/aigc-disclosure';
 import { MediaGenerationCard, MediaGenerationDetails, MediaGenerationPreview } from '@/features/chat/media-generation-card';
 import { findMediaGenerationReplyIndexes, mediaTimelineId, previousVideoTranscriptsId } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
@@ -239,6 +240,7 @@ function VideoJobCard({ job, url, language }: {
           <h3 className="truncate font-medium text-fg" title={title}>{title}</h3>
           <p className="text-xs text-fg-muted">{videoSpecs(job, language)}</p>
         </div>
+        <AigcBadgePill variant="media" kind={job.imageName ? 'synthesize' : 'generate'} language={language} />
         <span role="status" className="shrink-0 text-xs text-fg-muted">{m.status[job.state]}</span>
       </div>
       {isActive(job) && (
@@ -248,7 +250,7 @@ function VideoJobCard({ job, url, language }: {
       {job.error && <p className="text-xs text-danger">{job.error}</p>}
       {job.state === 'completed' && <>
         <div>
-          <MediaGenerationPreview kind="video" language={language} title={title}
+          <MediaGenerationPreview kind="video" language={language} title={title} aigcKind={job.imageName ? 'synthesize' : 'generate'}
             trigger={<button type="button" aria-label={language === 'zh' ? `预览 ${title}` : `Preview ${title}`}
               style={videoFrameStyle(aspectRatio)}
               className="group relative grid max-w-[min(100%,22rem)] cursor-pointer place-items-center overflow-hidden rounded-lg bg-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">

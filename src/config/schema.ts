@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { ComplianceConfigSchema } from '../compliance/config.js';
 import { TracingConfigSchema } from '../observability/config.js';
 import { PlatformConfigSchema } from '../platform/contracts.js';
 import { UserContextConfigSchema } from '../user-context/config.js';
@@ -43,6 +44,7 @@ export type { TelegramConfig } from '../../extensions/telegram/src/config-schema
 export { WeixinAccountConfigSchema, WeixinConfigSchema } from '../../extensions/weixin/src/config-schema.js';
 export type { WeixinConfig } from '../../extensions/weixin/src/config-schema.js';
 
+export * from '../compliance/config.js';
 export * from './agent-default-models.js';
 export * from './schema/browser.js';
 export * from './schema/gateway-and-tunnel.js';
@@ -60,6 +62,7 @@ function stripRetiredConfigKeys(value: unknown): unknown {
 }
 
 const BaseConfigSchema = z.object({
+  compliance: ComplianceConfigSchema.prefault({}),
   observability: z.object({ tracing: TracingConfigSchema.prefault({}) }).optional(),
   userContext: UserContextConfigSchema.prefault({}),
   session: SessionConfigSchema,

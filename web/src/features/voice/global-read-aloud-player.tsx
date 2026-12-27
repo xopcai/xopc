@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { AigcBadgePill } from '@/features/compliance/aigc-disclosure';
 import { chatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -59,7 +60,10 @@ export function GlobalReadAloudPlayer() {
           <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-controls={detailsId}
             className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-fg">{state.source?.title}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-sm font-medium text-fg">{state.source?.title}</span>
+                <AigcBadgePill variant="voice" language={zh ? 'zh' : 'en'} />
+              </span>
               <span className="block text-xs text-fg-muted"><span role="status">{status}</span>{!failed && !preparing ? <span className="tabular-nums"> · {formatTime(state.currentTime)}</span> : null}</span>
             </span>
             <ChevronDown aria-hidden className={cn('size-4 shrink-0 text-fg-muted', expanded && 'rotate-180')} />

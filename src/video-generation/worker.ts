@@ -1,3 +1,5 @@
+import { resolveCompliancePolicy } from '../compliance/profiles.js';
+import type { Config } from '../config/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { deleteVideoArtifact, storeVideoArtifact, videoArtifactExists } from './artifact.js';
 import { beginVideoSubmission, claimVideoJob, getVideoJob, updateVideoJob } from './repository.js';
@@ -11,6 +13,8 @@ const RETRY_MS = 30_000;
 export class VideoGenerationWorker {
   private timer?: ReturnType<typeof setInterval>;
   private work?: Promise<void>;
+
+  constructor(private readonly getConfig?: () => Config | undefined) {}
 
   start(): void {
     if (this.timer) return;
@@ -53,10 +57,15 @@ export class VideoGenerationWorker {
       return;
     }
 
+    const compliancePolicy = resolveCompliancePolicy(this.getConfig?.());
+
     if (row.state === 'queued') {
       if (!beginVideoSubmission(id, token)) return;
       try {
-        const providerTaskId = await provider.submit(key, row);
+        const providerTaskId = await provider.submit(key, {
+          ...row,
+          watermark: compliancePolicy.media.preferUpstreamWatermark,
+        });
         updateVideoJob(id, token, 'submitted', { providerTaskId, delayMs: POLL_MS });
       } catch (error) {
         if (error instanceof VideoProviderError && error.rejected) {
@@ -85,7 +94,11 @@ export class VideoGenerationWorker {
           }
           if (!updateVideoJob(id, token, 'saving', { keepLease: true })) return;
           saving = true;
-          await storeVideoArtifact(id, await fetchProviderVideo(provider, result.url));
+          await storeVideoArtifact(id, await fetchProviderVideo(provider, result.url), {
+            policy: compliancePolicy,
+            isCloudOrigin: row.model_ref.startsWith('xopc-cloud/'),
+            contentProducerOverride: provider.name,
+          });
           if (!updateVideoJob(id, token, 'completed') && !getVideoJob(row.conversation_id, id)) {
             await deleteVideoArtifact(id);
           }

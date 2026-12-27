@@ -223,7 +223,8 @@ function GeneratedImageTile({ job, asset, index, baseUrl, language, multiple }: 
   const zh = language === 'zh';
   const frameStyle = imageFrameStyle(asset.width && asset.height ? `${asset.width}:${asset.height}` : job.aspectRatio, multiple);
   const title = multiple ? `${job.title} · ${index + 1} / ${job.images.length}` : job.title;
-  return <MediaGenerationPreview kind="image" language={language} title={job.title}
+  const aigcKind = job.parentId ? 'synthesize' : 'generate';
+  return <MediaGenerationPreview kind="image" language={language} title={job.title} aigcKind={aigcKind}
     trigger={<button type="button" aria-label={zh ? `预览 ${title}` : `Preview ${title}`}
       className={cn('inline-flex max-w-[min(100%,22rem)] cursor-zoom-in items-center justify-center overflow-hidden rounded-lg bg-surface-inset',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent', !url && 'min-h-11')}

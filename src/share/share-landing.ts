@@ -28,6 +28,7 @@ body{font-family:var(--font-sans);background:var(--canvas);color:var(--text);min
 .name{font-size:1.125rem;font-weight:600;word-break:break-all;text-align:center;margin-bottom:.5rem}
 .meta{font-size:.875rem;color:var(--muted);text-align:center;margin-bottom:.25rem}
 .desc{font-size:.875rem;color:var(--muted);margin:1rem 0;padding:.75rem;background:var(--grouped);border-radius:var(--radius-lg)}
+.aigc-banner{font-size:.8125rem;line-height:1.5;color:var(--text);background:var(--grouped);border:1px solid var(--edge-subtle);border-left:3px solid var(--accent);border-radius:var(--radius-lg);padding:.6rem .85rem;margin:.85rem 0;text-align:left}
 .btn{display:inline-block;padding:.6rem 1.4rem;background:var(--accent);color:var(--on-accent);text-decoration:none;border-radius:var(--radius-lg);font-weight:500;font-size:.95rem;border:none;cursor:pointer;transition:background .15s;margin:.25rem}
 .btn.secondary{background:var(--inset);color:var(--text)}
 .btn:hover{background:var(--accent-hover)}
@@ -59,11 +60,31 @@ export interface ShareLandingOgOptions {
   description?: string;
 }
 
+export interface ShareAigcDisclosure {
+  /** Human-readable explicit disclosure text (e.g. "此分享内容包含由 AI 生成的内容"). */
+  text: string;
+}
+
+function renderAigcBanner(disclosure?: ShareAigcDisclosure | null): string {
+  if (!disclosure?.text?.trim()) return '';
+  return `<div class="aigc-banner" role="note">${escapeHtml(disclosure.text.trim())}</div>`;
+}
+
+function renderAigcMetaTag(aigcMetaJson?: string | null): string {
+  if (!aigcMetaJson?.trim()) return '';
+  return `<meta name="AIGC" content="${escapeHtml(aigcMetaJson.trim())}">`;
+}
+
 /** Lightweight public shell for state-owned snapshots. Crawlers get metadata; browsers continue to the SPA preview. */
 export function renderSnapshotShareLandingPage(
   record: NoteShareRecord | SessionShareRecord,
   previewUrl: string,
-  options: { label: 'Note' | 'conversation'; og?: ShareLandingOgOptions },
+  options: {
+    label: 'Note' | 'conversation';
+    og?: ShareLandingOgOptions;
+    aigcDisclosure?: ShareAigcDisclosure | null;
+    aigcMetaJson?: string | null;
+  },
 ): string {
   const title = escapeHtml(record.fileName);
   const description = escapeHtml(record.description ?? `A ${options.label} shared via xopc`);
@@ -74,6 +95,10 @@ export function renderSnapshotShareLandingPage(
     url: options?.og?.absoluteShareUrl ?? null,
     image: options?.og?.absoluteThumbnailUrl ?? null,
   });
+  const aigcMeta = renderAigcMetaTag(options.aigcMetaJson);
+  const aigcNotice = options.aigcDisclosure?.text?.trim()
+    ? `<p role="note">${escapeHtml(options.aigcDisclosure.text.trim())}</p>`
+    : '';
   return `<!DOCTYPE html>
 <html lang="zh">
 <head>
@@ -81,11 +106,13 @@ export function renderSnapshotShareLandingPage(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
+${aigcMeta}
 ${ogTags}
 <title>${title} — xopc Share</title>
 <meta http-equiv="refresh" content="0;url=${target}">
 </head>
 <body>
+${aigcNotice}
 <p><a href="${target}">Open shared ${options.label}</a></p>
 <script>location.replace(${JSON.stringify(previewUrl)})</script>
 </body>
@@ -105,6 +132,7 @@ export function renderShareLandingPage(
     playbackSource?: string;
     /** Social card / unfurl metadata. */
     og?: ShareLandingOgOptions;
+    aigcDisclosure?: ShareAigcDisclosure | null;
   },
 ): string {
   const fileName = escapeHtml(record.fileName);
@@ -167,6 +195,7 @@ ${ogTags}
 <div class="icon">📄</div>
 <div class="name">${fileName}</div>
 <div class="meta">${size} · 有效期至 ${expiresDate}</div>
+${renderAigcBanner(options?.aigcDisclosure)}
 ${description ? `<div class="desc">${description}</div>` : ''}
 ${player}
 <div class="actions">
@@ -202,7 +231,7 @@ export function renderFolderLandingPage(
   record: ShareRecord,
   listing: DirectoryListing | null,
   urls: { tree: (path: string) => string; file: (path: string) => string; zip: (path: string) => string },
-  options?: { og?: ShareLandingOgOptions },
+  options?: { og?: ShareLandingOgOptions; aigcDisclosure?: ShareAigcDisclosure | null },
 ): string {
   const folderName = escapeHtml(record.fileName);
   const description = record.description ? escapeHtml(record.description) : '';
@@ -246,6 +275,7 @@ ${ogTags}
 <div class="icon">📁</div>
 <div class="name">${folderName}</div>
 <div class="meta">${entryCount} 项 · ${totalSize} · 有效期至 ${expiresDate}</div>
+${renderAigcBanner(options?.aigcDisclosure)}
 ${description ? `<div class="desc">${description}</div>` : ''}
 <div class="actions">
 <a class="btn" href="${escapeHtml(zipUrl)}">⬇ 下载全部为 ZIP</a>

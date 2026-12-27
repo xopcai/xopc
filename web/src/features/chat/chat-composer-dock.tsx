@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 
+import { ChatComplianceNotice } from '@/features/compliance/aigc-disclosure';
 import { ChatComposer } from '@/features/chat/composer/chat-composer';
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
 import { ConversationPlanDock } from '@/features/chat/messages/conversation-plan-dock';
@@ -247,6 +248,7 @@ export function ChatComposerDock({
               schedule={activeSchedulesList[0] ?? activeDraftsList[0] ?? undefined}
             />
           </div>
+          {!readOnly ? <ChatComplianceNotice compact={embedded && !personal} /> : null}
           {scheduleEnabled && conversationId && scheduleDialogOpen !== null ? (
             <ChatScheduleDialog
               open={scheduleDialogOpen}

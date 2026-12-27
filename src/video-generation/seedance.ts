@@ -41,7 +41,7 @@ export async function submitSeedanceVideo(key: string, job: VideoProviderInput):
       }] : []),
     ],
     ratio: job.ratio, duration: job.duration, resolution: job.resolution.toLowerCase(),
-    generate_audio: false, watermark: true,
+    generate_audio: false, watermark: job.watermark ?? true,
   });
   if (typeof result.id !== 'string' || !/^[\w-]{1,128}$/.test(result.id)) {
     throw new Error('Ark did not return a valid task ID');

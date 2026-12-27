@@ -13,6 +13,7 @@ import {
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { MarkdownView } from '@/components/markdown/markdown-view';
 import { Button } from '@/components/ui/button';
+import { AigcBadgePill } from '@/features/compliance/aigc-disclosure';
 import { cn } from '@/lib/cn';
 
 import type { TextAssistFormat, TextAssistIntent, TextAssistScenario } from './ai-text-assist-api';
@@ -257,7 +258,10 @@ export function AiTextAssistButton({
               onOpenAutoFocus={(event) => event.preventDefault()}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge px-4 py-3">
-                <Dialog.Title className="text-base font-semibold text-fg">{labels.title}</Dialog.Title>
+                <div className="flex min-w-0 items-center gap-2">
+                  <Dialog.Title className="text-base font-semibold text-fg">{labels.title}</Dialog.Title>
+                  <AigcBadgePill variant="office-partial" language={locale.startsWith('zh') ? 'zh' : 'en'} />
+                </div>
                 <Dialog.Close asChild>
                   <Button type="button" variant="ghost" className="size-9 shrink-0 p-0" aria-label={labels.close}>
                     <X className="size-5" strokeWidth={1.75} />
@@ -318,9 +322,10 @@ export function AiTextAssistButton({
                 </div>
                 <div className="flex min-h-0 flex-col overflow-hidden">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="min-w-0 text-xs font-medium text-fg-muted">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-fg-muted">
                       <span>{labels.editedSuggestion}</span>
-                      {loading ? <span className="ml-2 font-normal">{labels.loading}</span> : null}
+                      <AigcBadgePill variant="office-partial" language={locale.startsWith('zh') ? 'zh' : 'en'} />
+                      {loading ? <span className="ml-1 font-normal">{labels.loading}</span> : null}
                     </div>
                     <SlidingTabList className="flex shrink-0 items-center gap-1 rounded-lg border border-edge bg-surface-inset p-0.5" role="group" aria-label={labels.editedSuggestion} indicatorClassName="rounded-md bg-surface-panel shadow-surface">
                       <button

@@ -1,5 +1,7 @@
 import { type ProductNotificationType } from '@xopcai/gateway-contract';
 
+import { resolveCompliancePolicy } from '../compliance/profiles.js';
+import type { Config } from '../config/schema.js';
 import { createLogger } from '../utils/logger.js';
 
 import { getNotificationDevice, listDeliverableNotificationDevices, listRevokedPlatformPushDevices,
@@ -62,6 +64,7 @@ export class NotificationService {
     fetch?: typeof fetch;
     allowsNotification?: (notification: NotificationPlan['notification']) => boolean;
     sendPush?: typeof sendPlatformPush;
+    getConfig?: () => Config | undefined;
   }) {}
 
   start(): void {
@@ -93,7 +96,8 @@ export class NotificationService {
 
   /** Throws on persistence failure so durable producers can retry the handoff. */
   persistGatewayEvent(type: string, payload: unknown) {
-    const plan = notificationPlanFromGatewayEvent(type, payload);
+    const compliancePolicy = this.options.getConfig ? resolveCompliancePolicy(this.options.getConfig()) : undefined;
+    const plan = notificationPlanFromGatewayEvent(type, payload, compliancePolicy);
     if (!plan) return null;
     return this.persistPlan(plan);
   }
