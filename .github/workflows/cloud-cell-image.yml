@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "Dockerfile.cloud-cell"
+      - "scripts/build-gateway-bundle.mjs"
       - "src/agent/**"
       - "src/automations/**"
       - "src/gateway/**"

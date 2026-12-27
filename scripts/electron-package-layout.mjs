@@ -10,6 +10,7 @@ export const DESKTOP_PACKAGE_PATHS = [
   'out/preload/screenshot-overlay.cjs', 'out/preload/screenshot-overlay.html',
   'out/preload/screenshot-pin.cjs', 'out/preload/screenshot-pin.html',
   'out/server/index.js', 'out/server/gateway.js', 'out/server/result-extraction.js', 'out/server/codemode-worker.js',
+  'out/server/worker.js',
   'out/server/runtime-files.json',
   'out/server/schema.sql', 'out/server/workspace-templates/AGENTS.md',
   'dist/gateway/static/root/index.html',

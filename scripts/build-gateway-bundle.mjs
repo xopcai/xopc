@@ -271,6 +271,18 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
   const piEntry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'));
   cpSync(join(dirname(piEntry), 'bundle/chunks/codemode-worker.js'), join(root, serverDir, 'codemode-worker.js'));
 
+  // Browser scripts use pi-codemode's default worker URL relative to the bundled host.
+  await esbuild.build({
+    entryPoints: [fileURLToPath(import.meta.resolve('@earendil-works/pi-codemode/worker'))],
+    outfile: join(root, serverDir, 'worker.js'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: ['quickjs-wasi'],
+    minify,
+  });
+
   const requiredPiRuntimeModules = [
     ...['anthropic', 'openai-codex', 'openai-chatgpt', 'github-copilot', 'openrouter',
       'kimi-coding', 'meta', 'xai', 'radius'].map(name => `auth/oauth/${name}.js`),
