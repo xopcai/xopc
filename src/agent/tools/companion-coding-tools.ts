@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
-import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
+import { EndpointToolExecutionError, type EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { resolveHybridCompanionViews } from '../../endpoint-tools/hybrid-companion-context.js';
 import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
@@ -41,10 +41,14 @@ function extractJson(result: { content: Array<{ type: string; value?: unknown }>
   return { ok: false, error: 'INVALID_DESKTOP_RESPONSE' };
 }
 
-function findCodingDesktop(runtime: EndpointToolRuntime, preferredDevice?: string) {
+function findCodingDesktop(
+  runtime: EndpointToolRuntime,
+  preferredDevice?: string,
+  requiredTool = 'desktop.coding.start',
+) {
   const desktops = runtime.registry
     .list()
-    .filter((ep) => ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === 'desktop.coding.start'));
+    .filter((ep) => ep.kind === 'desktop' && ep.tools.some((t) => t.descriptor.name === requiredTool));
   if (desktops.length === 0) return null;
   if (preferredDevice?.trim()) {
     const q = preferredDevice.trim().toLowerCase();
@@ -65,15 +69,33 @@ async function invokeDesktop(
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const tool = runtime.registry.getTool(endpointId, toolName);
-  const res = await runtime.invocations.invoke({
-    endpointId,
-    toolCallId,
-    toolName,
-    arguments: args,
-    descriptorRevision: tool?.revision ?? 'unknown',
-    signal,
-  });
-  return extractJson(res);
+  if (!tool) {
+    return {
+      ok: false,
+      error: 'TOOL_UNSUPPORTED',
+      message: `Connected desktop does not support "${toolName}". Update XOPC Desktop to use this capability.`,
+    };
+  }
+  try {
+    const res = await runtime.invocations.invoke({
+      endpointId,
+      toolCallId,
+      toolName,
+      arguments: args,
+      descriptorRevision: tool.revision ?? 'unknown',
+      signal,
+    });
+    return extractJson(res);
+  } catch (error) {
+    if (error instanceof EndpointToolExecutionError && (error.code === 'ENDPOINT_OFFLINE' || error.code === 'PERMISSION_DENIED')) {
+      return {
+        ok: false,
+        error: error.code === 'PERMISSION_DENIED' ? 'COMPANION_PERMISSION_DENIED' : 'COMPANION_OFFLINE',
+        message: error.message || 'Desktop Companion disconnected while executing local coding tool.',
+      };
+    }
+    throw error;
+  }
 }
 
 async function sleep(ms: number, signal?: AbortSignal): Promise<void> {

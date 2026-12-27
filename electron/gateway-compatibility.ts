@@ -7,11 +7,14 @@ export const GATEWAY_PROTOCOL_INCOMPATIBLE = 'GATEWAY_PROTOCOL_INCOMPATIBLE';
 
 /** Compare executable contracts, not release labels (dev builds may share a version). */
 export async function assertGatewayCompatibility(
-  connection: { port?: number; origin?: string; token: string },
+  connection: { port?: number; origin?: string; token: string; extraHeaders?: Record<string, string> },
   signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${connection.origin ?? localGatewayOrigin({ port: connection.port! })}/api/endpoint-tools/compatibility`, {
-    headers: { Authorization: `Bearer ${connection.token}` },
+    headers: {
+      Authorization: `Bearer ${connection.token}`,
+      ...connection.extraHeaders,
+    },
     redirect: 'error',
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
   });
