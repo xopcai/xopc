@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Coins, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
-import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
+import { type CloudBootstrapResponse, buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -13,6 +13,39 @@ function readWelcomeDismissed(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Builds clear, user-type-aware welcome banner copy for Cloud Mode:
+ * - Paid / purchased-balance accounts see their available Credits without misleading "trial" phrasing.
+ * - Free-only accounts see their granted free Credits and monthly allowance clearly.
+ */
+export function formatCloudWelcomeCopy(
+  credits: CloudBootstrapResponse['credits'],
+  zh: boolean,
+): string {
+  const availableMicro = Number(credits.availableCreditMicro ?? 0);
+  const purchasedMicro = Number(credits.purchasedCreditMicro ?? 0);
+  const monthlyMicro = Number(credits.monthlyFreeCreditMicro ?? 0);
+  const available = formatCloudCredits(credits.availableCreditMicro);
+  const monthlyText = monthlyMicro > 0 ? formatCloudCredits(monthlyMicro) : null;
+  const hasPurchasedBalance = Boolean(credits.isPaid) || (Number.isFinite(purchasedMicro) && purchasedMicro > 0);
+
+  if (hasPurchasedBalance) {
+    return zh
+      ? `云端空间已就绪，当前可用 ${available} Credits${monthlyText ? `（另有每月 ${monthlyText} 免费额度）` : ''}`
+      : `Cloud workspace ready — ${available} Credits available${monthlyText ? ` (plus ${monthlyText}/mo free allowance)` : ''}`;
+  }
+
+  if (Number.isFinite(availableMicro) && availableMicro > 0) {
+    return zh
+      ? `已赠送 ${available} 免费额度${monthlyText ? `（每月补充 ${monthlyText}）` : ''}，云端模型、联网搜索与生图开箱即用`
+      : `${available} free Credits included${monthlyText ? ` (${monthlyText} added monthly)` : ''} — cloud models, web search & image generation ready`;
+  }
+
+  return zh
+    ? `云端模型、联网搜索与生图已就绪${monthlyText ? `（每月赠送 ${monthlyText} 免费额度）` : ''}`
+    : `Cloud models, web search & image generation ready${monthlyText ? ` (${monthlyText}/mo free allowance)` : ''}`;
 }
 
 /**
@@ -120,9 +153,7 @@ export function CloudWakingBanner() {
 
   if (!cloudMode || !cloudBootstrap || welcomeDismissed) return null;
 
-  const available = formatCloudCredits(cloudBootstrap.credits.availableCreditMicro);
-  const monthlyMicro = Number(cloudBootstrap.credits.monthlyFreeCreditMicro ?? 0);
-  const monthlyText = monthlyMicro > 0 ? formatCloudCredits(monthlyMicro) : null;
+  const welcomeCopy = formatCloudWelcomeCopy(cloudBootstrap.credits, zh);
 
   const dismissWelcome = () => {
     setWelcomeDismissed(true);
@@ -139,11 +170,7 @@ export function CloudWakingBanner() {
       className="flex flex-wrap items-center justify-center gap-2 border-b border-edge-subtle bg-surface-subtle/70 px-4 py-1.5 text-xs text-fg-secondary"
     >
       <Sparkles className="size-3.5 shrink-0 text-accent" aria-hidden />
-      <span>
-        {zh
-          ? `已到账 ${available} 体验 Credits${monthlyText ? `（含每月 ${monthlyText} 免费刷新）` : ''}，云端模型、联网搜索与生图已就绪`
-          : `${available} Credits ready${monthlyText ? ` (includes ${monthlyText}/mo free refresh)` : ''} — cloud models, web search & image generation are active`}
-      </span>
+      <span>{welcomeCopy}</span>
       <button
         type="button"
         onClick={dismissWelcome}

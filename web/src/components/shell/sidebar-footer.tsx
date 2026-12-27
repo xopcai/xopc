@@ -8,6 +8,7 @@ import type { DevicePairingTargetKind } from '@xopcai/gateway-contract';
 import { AboutDialog } from '@/components/shell/about-dialog';
 import { Loopi } from '@/components/brand/loopi';
 import { SidebarAppMenu } from '@/components/shell/sidebar-app-menu';
+import { SidebarCloudCompanion } from '@/components/shell/sidebar-cloud-companion';
 import {
   DEVICE_PAIRING_READINESS_KEY,
   fetchDevicePairingReadiness,
@@ -128,6 +129,7 @@ export function SidebarFooter({
           </button>
         </div>
       ) : null}
+      <SidebarCloudCompanion collapsed={collapsed} onNavigate={onNavigate} />
       <Popover.Root open={open} onOpenChange={setOpen}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-1.5">

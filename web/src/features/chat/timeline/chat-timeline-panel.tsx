@@ -1,14 +1,16 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { History, Wrench, X } from 'lucide-react';
-import { memo, useMemo, useState, useSyncExternalStore } from 'react';
-import { Virtuoso } from 'react-virtuoso';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { Button } from '@/components/ui/button';
 import { formatChatMessageTime } from '@/features/chat/messages/message-time';
+import { chatScrollBehavior } from '@/features/chat/scroll/chat-scroll-geometry';
 import type { SessionTimelineItem } from '@/features/chat/session/session-manager';
 import type { ActiveMessageIndexSource } from '@/features/chat/use-chat-timeline-scroll-sync';
 
 const noopSubscribe = () => () => {};
+const PANEL_BOTTOM_SNAP_TURNS = 2;
 import {
   activeTimelineIndex,
   buildTimeline,
@@ -134,6 +136,8 @@ export const ChatTimelinePanel = memo(function ChatTimelinePanel({
   onSelectMessage: (messageIndex: number) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const virtuosoRef = useRef<VirtuosoHandle | null>(null);
+  const wasOpenRef = useRef(false);
   const isSource = typeof activeMessageIndex !== 'number';
   const rawActiveIndex = useSyncExternalStore(
     isSource && open ? activeMessageIndex.subscribe : noopSubscribe,
@@ -146,10 +150,35 @@ export const ChatTimelinePanel = memo(function ChatTimelinePanel({
     let users = 0;
     return items.some(item => item.kind === 'turn' && item.role === 'user' && ++users >= 4);
   }, [items]);
+  const activeIndex = turns.length > 0 ? activeTimelineIndex(turns, resolvedActiveMessageIndex) : 0;
+
+  useEffect(() => {
+    if (!open || turns.length === 0) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      return;
+    }
+    const handle = virtuosoRef.current;
+    if (!handle) return;
+    const behavior: 'auto' | 'smooth' = chatScrollBehavior() === 'smooth' ? 'smooth' : 'auto';
+    if (activeIndex >= turns.length - 1) {
+      handle.scrollToIndex({ index: turns.length - 1, align: 'end', behavior });
+    } else {
+      handle.scrollIntoView({ index: activeIndex, behavior });
+    }
+  }, [activeIndex, open, turns.length]);
 
   if (!hasTimeline) return null;
 
-  const activeTurnId = turns[activeTimelineIndex(turns, resolvedActiveMessageIndex)]?.id;
+  const activeTurnId = turns[activeIndex]?.id;
+  const initialVirtuosoLocation = turns.length > 0
+    ? activeIndex >= turns.length - PANEL_BOTTOM_SNAP_TURNS
+      ? { index: turns.length - 1, align: 'end' as const }
+      : { index: activeIndex, align: 'center' as const }
+    : 0;
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -186,8 +215,10 @@ export const ChatTimelinePanel = memo(function ChatTimelinePanel({
             </Dialog.Close>
           </div>
           <Virtuoso
+            ref={virtuosoRef}
             className="min-h-0 flex-1"
             data={turns}
+            initialTopMostItemIndex={initialVirtuosoLocation}
             computeItemKey={(_, turn) => turn.id}
             itemContent={(_, turn) => (
               <TimelineRow
