@@ -12,6 +12,7 @@ import ai.xopc.mobile.gateway.ChatScheduleTriggerResult
 import ai.xopc.mobile.gateway.ClarificationCommand
 import ai.xopc.mobile.gateway.SecretSubmission
 
+import ai.xopc.mobile.gateway.CloudRuntimeStatus
 import ai.xopc.mobile.gateway.ComposerPaletteItem
 import ai.xopc.mobile.gateway.ProgressTaskEdit
 
@@ -66,12 +67,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -2510,7 +2515,10 @@ private class MainContentScope(
           .dockBackdrop(MaterialTheme.colorScheme.background)
           .padding(top = ROOT_DOCK_TOP_PADDING),
       ) {
-          if (conversationId != null) ChatConnectionNotice(
+          val cloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+          val cloudBannerSuppressesNotice = connection.profile.isCloud &&
+            (cloudRuntime.isWaking || cloudRuntime.insufficientCredits || cloudRuntime.inviteRequired)
+          if (conversationId != null && !cloudBannerSuppressesNotice) ChatConnectionNotice(
             status = activeChatConnection.realtimeStatus,
             stage = activeChatConnection.realtimeNoticeStage,
             syncFailed = activeChatConnection.chatSyncError,
@@ -3712,7 +3720,14 @@ private class MainContentScope(
     },
     overlays = { sidebarWidth ->
       val onAboutScreen = (topRoute as? MobileRoute.Settings)?.section == "about"
-      Column(modifier = Modifier.align(Alignment.TopCenter)) {
+      Column(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+          .padding(top = XOPC_PAGE_HEADER_HEIGHT + 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
         AppUpdateBanner(
           state = appUpdateState,
           actions = appUpdateActions,

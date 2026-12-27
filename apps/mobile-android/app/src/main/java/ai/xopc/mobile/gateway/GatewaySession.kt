@@ -615,6 +615,27 @@ class GatewaySession internal constructor(
     return result
   }
 
+  @Volatile private var lastCloudPrewarmAtMs: Long = 0L
+
+  /**
+   * Fires a non-blocking Cloud Cell prewarm (`/api/cloud/prewarm?wait=false`) when the active
+   * profile is Cloud, throttled to once every 8 seconds so cold launch and foreground resume
+   * begin waking a hibernated Cell immediately instead of waiting for API 503 retries.
+   */
+  fun prewarmCloudIfNeeded() {
+    val active = synchronized(this) { profile } ?: return
+    if (!active.isCloud) return
+    val now = System.currentTimeMillis()
+    if (now - lastCloudPrewarmAtMs < 8_000L) return
+    lastCloudPrewarmAtMs = now
+    runCatching {
+      val bearer = token()
+      if (bearer.isNotBlank()) {
+        cloudAuth.prewarm(cloudOriginFor(active), bearer)
+      }
+    }
+  }
+
   fun refreshCloudBootstrap(): CloudBootstrap? {
     val active = synchronized(this) { profile } ?: return null
     if (!active.isCloud) return null
@@ -1579,7 +1600,7 @@ class GatewaySession internal constructor(
     internal const val HAPPY_EYEBALLS_STAGGER_MS = 1_800L
     internal const val PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS = 10_000L
     internal val CLOUD_WAKE_BACKOFF_MS = longArrayOf(
-      1_500L, 2_000L, 2_500L, 3_000L, 3_500L, 4_000L, 4_500L, 4_500L, 5_000L, 5_000L,
+      600L, 1_000L, 1_500L, 2_000L, 2_500L, 3_000L, 3_000L, 3_500L, 4_000L, 4_000L,
     )
     @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
     private val refreshLocks = ConcurrentHashMap<String, Any>()

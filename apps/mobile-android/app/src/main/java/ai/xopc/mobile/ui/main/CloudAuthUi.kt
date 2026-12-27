@@ -6,23 +6,33 @@ import ai.xopc.mobile.gateway.CloudBootstrap
 import ai.xopc.mobile.gateway.CloudRuntimeStatus
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.theme.themedCorners
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal data class CloudAuthActions(
@@ -58,72 +69,118 @@ internal fun CloudRuntimeBanner(
   visible: Boolean,
   modifier: Modifier = Modifier,
 ) {
-  if (!visible) return
   val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
   val actions = LocalCloudAuthActions.current
   val uriHandler = LocalUriHandler.current
-  if (runtime.inviteRequired) {
-    CloudInviteGateBanner(
-      revoked = runtime.accessRevoked,
-      waitlistPending = runtime.waitlistStatus == "pending",
-      reason = runtime.accessReason,
-      actions = actions,
-      modifier = modifier,
-    )
-    return
-  }
-  if (!runtime.isWaking && !runtime.insufficientCredits) return
+  val showBanner = visible && (runtime.inviteRequired || runtime.isWaking || runtime.insufficientCredits)
 
-  val isCredits = runtime.insufficientCredits
-  val containerColor = if (isCredits) {
-    MaterialTheme.colorScheme.errorContainer
-  } else {
-    MaterialTheme.colorScheme.secondaryContainer
-  }
-  val contentColor = if (isCredits) {
-    MaterialTheme.colorScheme.onErrorContainer
-  } else {
-    MaterialTheme.colorScheme.onSecondaryContainer
+  var elapsedSec by remember(runtime.wakeStartedAtMs) { mutableIntStateOf(0) }
+  LaunchedEffect(runtime.isWaking, runtime.wakeStartedAtMs) {
+    if (!runtime.isWaking) {
+      elapsedSec = 0
+      return@LaunchedEffect
+    }
+    val startedAt = runtime.wakeStartedAtMs ?: System.currentTimeMillis()
+    while (true) {
+      elapsedSec = ((System.currentTimeMillis() - startedAt) / 1_000L).toInt().coerceAtLeast(0)
+      delay(1_000L)
+    }
   }
 
-  Row(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 8.dp)
-      .clip(themedCorners(16))
-      .background(containerColor)
-      .padding(horizontal = 14.dp, vertical = 10.dp)
-      .testTag(if (isCredits) "cloud-credits-banner" else "cloud-waking-banner"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  AnimatedVisibility(
+    visible = showBanner,
+    enter = fadeIn() + slideInVertically { -it / 2 },
+    exit = fadeOut() + slideOutVertically { -it / 2 },
+    modifier = modifier.fillMaxWidth(),
   ) {
-    if (!isCredits) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(16.dp),
-        strokeWidth = 2.dp,
-        color = contentColor,
-      )
-    }
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(
-        text = stringResource(if (isCredits) R.string.cloud_credits_exhausted_title else R.string.cloud_waking_title),
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = contentColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = stringResource(if (isCredits) R.string.cloud_credits_exhausted_hint else R.string.cloud_waking_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = contentColor,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    if (isCredits) {
-      TextButton(onClick = { runCatching { uriHandler.openUri(CLOUD_CONSOLE_BILLING_URL) } }) {
-        Text(stringResource(R.string.cloud_open_console), color = contentColor)
+    when {
+      runtime.inviteRequired -> {
+        CloudInviteGateBanner(
+          revoked = runtime.accessRevoked,
+          waitlistPending = runtime.waitlistStatus == "pending",
+          reason = runtime.accessReason,
+          actions = actions,
+        )
+      }
+      runtime.insufficientCredits -> {
+        Surface(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .testTag("cloud-credits-banner"),
+          shape = themedCorners(16),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          tonalElevation = 2.dp,
+          shadowElevation = 2.dp,
+          border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = stringResource(R.string.cloud_credits_exhausted_title),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(R.string.cloud_credits_exhausted_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            TextButton(onClick = { runCatching { uriHandler.openUri(CLOUD_CONSOLE_BILLING_URL) } }) {
+              Text(stringResource(R.string.cloud_open_console), color = MaterialTheme.colorScheme.primary)
+            }
+          }
+        }
+      }
+      runtime.isWaking -> {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            modifier = Modifier.testTag("cloud-waking-banner"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+            tonalElevation = 2.dp,
+            shadowElevation = 2.dp,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              val label = stringResource(R.string.cloud_waking_title)
+              Text(
+                text = if (elapsedSec >= 2) "$label · ${elapsedSec}s" else label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
       }
     }
   }

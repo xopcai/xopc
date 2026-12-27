@@ -1369,7 +1369,7 @@
     {"name":"cloud_delete_account","value":"注销账号"},
     {"name":"cloud_deleting_account","value":"正在注销…"},
     {"name":"cloud_delete_account_confirm","value":"注销后将永久删除你的 XOPC Cloud 账号、云端工作空间与全部数据，且无法恢复。"},
-    {"name":"cloud_waking_title","value":"正在唤醒云端实例…"},
+    {"name":"cloud_waking_title","value":"正在唤醒云端空间…"},
     {"name":"cloud_waking_hint","value":"你的专属云端空间正在恢复运行，通常几秒内就绪。"},
     {"name":"cloud_credits_exhausted_title","value":"云端积分不足"},
     {"name":"cloud_credits_exhausted_hint","value":"请前往网页控制台充值积分后继续使用云端模型。"},

@@ -370,33 +370,41 @@ struct XopcIndex {
         }
       }.id('cloud-invite-banner')
         .width('100%').alignItems(HorizontalAlign.Start)
-        .padding({ left: 14, right: 14, top: 12, bottom: 12 }).margin({ left: 16, right: 16, top: 8 })
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 }).margin({ left: 16, right: 16, top: 64 })
         .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
-    } else if (this.connection.connected && (this.cloudRuntime.isWaking || this.cloudRuntime.insufficientCredits)) {
+        .border({ width: 0.5, color: this.colors.line })
+    } else if (this.connection.connected && this.cloudRuntime.insufficientCredits) {
       Row({ space: 10 }) {
-        if (!this.cloudRuntime.insufficientCredits) {
-          LoadingProgress().width(18).height(18).color(this.colors.accent)
-        }
         Column({ space: 2 }) {
-          Text(this.cloudRuntime.insufficientCredits ? $r('app.string.cloud_credits_exhausted_title') : $r('app.string.cloud_waking_title'))
-            .fontSize(13).fontWeight(FontWeight.Medium)
-            .fontColor(this.cloudRuntime.insufficientCredits ? this.colors.danger : this.colors.foreground)
-          Text(this.cloudRuntime.insufficientCredits ? $r('app.string.cloud_credits_exhausted_hint') : $r('app.string.cloud_waking_hint'))
+          Text($r('app.string.cloud_credits_exhausted_title'))
+            .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.danger)
+          Text($r('app.string.cloud_credits_exhausted_hint'))
             .fontSize(12).fontColor(this.colors.secondary).maxLines(2)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.cloudRuntime.insufficientCredits) {
-          Button($r('app.string.cloud_open_console'), { type: ButtonType.Normal })
-            .height(34).padding({ left: 10, right: 10 }).fontSize(12)
-            .backgroundColor(Color.Transparent).fontColor(this.colors.danger)
-            .onClick((): void => {
-              const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-              void ctx?.openLink(CLOUD_CONSOLE_BILLING_URL, { appLinkingOnly: false }).catch((): void => {});
-            })
-        }
-      }.id(this.cloudRuntime.insufficientCredits ? 'cloud-credits-banner' : 'cloud-waking-banner')
-        .width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 }).margin({ left: 16, right: 16, top: 8 })
-        .backgroundColor(this.cloudRuntime.insufficientCredits ? this.colors.dangerSoft : this.colors.panel)
+        Button($r('app.string.cloud_open_console'), { type: ButtonType.Normal })
+          .height(34).padding({ left: 10, right: 10 }).fontSize(12)
+          .backgroundColor(Color.Transparent).fontColor(this.colors.danger)
+          .onClick((): void => {
+            const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            void ctx?.openLink(CLOUD_CONSOLE_BILLING_URL, { appLinkingOnly: false }).catch((): void => {});
+          })
+      }.id('cloud-credits-banner')
+        .width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 }).margin({ left: 16, right: 16, top: 64 })
+        .backgroundColor(this.colors.dangerSoft)
         .borderRadius(this.colors.corner(14))
+    } else if (this.connection.connected && this.cloudRuntime.isWaking) {
+      Row() {
+        Row({ space: 8 }) {
+          LoadingProgress().width(14).height(14).color(this.colors.accent)
+          Text($r('app.string.cloud_waking_title'))
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).maxLines(1)
+        }.id('cloud-waking-banner')
+          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+          .backgroundColor(this.colors.panel)
+          .borderRadius(999)
+          .border({ width: 0.5, color: this.colors.line })
+          .shadow({ radius: 8, color: '#14000000', offsetY: 2 })
+      }.width('100%').justifyContent(FlexAlign.Center).margin({ top: 64 })
     }
     XopcVoiceCallView({ call: this.call, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
     XopcBrowserLiveHost({ live: this.browserLive, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
