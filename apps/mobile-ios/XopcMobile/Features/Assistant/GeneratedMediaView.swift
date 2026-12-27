@@ -60,6 +60,10 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
         ["queued", "submitting", "submitted", "running", "saving"].contains(item.state ?? "")
     }
 
+    static func estimatedCreditsLabel(_ creditMicro: Int) -> String {
+        "预计 \(CloudCreditsSummary.formatCredits(microString: String(creditMicro))) 积分"
+    }
+
     var order: Double {
         item.draftCreatedAt ?? item.createdAt
     }
@@ -318,7 +322,7 @@ struct GeneratedMediaRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let estimate = card.item.estimatedCreditMicro {
-                    Text("预计 \(Double(estimate) / 1_000_000, format: .number.precision(.fractionLength(2))) 积分")
+                    Text(GeneratedMediaCard.estimatedCreditsLabel(estimate))
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

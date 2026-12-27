@@ -53,11 +53,14 @@ struct CloudCreditsSummary: Codable, Equatable, Sendable {
     let isPaid: Bool?
 
     static let microPerCredit: Double = 10_000.0
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     static func formatCredits(microString: String?) -> String {
-        guard let microString, let micro = Int64(microString) else { return "0.00" }
+        guard let microString,
+              let micro = Int64(microString.trimmingCharacters(in: .whitespacesAndNewlines))
+        else { return "0.00" }
         let credits = Double(micro) / Self.microPerCredit
-        return String(format: "%.2f", max(0, credits))
+        return String(format: "%.2f", locale: Self.posixLocale, max(0, credits))
     }
 
     var availableFormatted: String {

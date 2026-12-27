@@ -227,4 +227,52 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     expect(cloudCalls).toContain('/api/cloud/account/delete');
     expect(restoredSession.currentProfile()).toBeUndefined();
   });
+
+  it('parses availableCreditMicro from /api/cloud/bootstrap using 10,000 micro-credits per credit', async () => {
+    cloudRuntimeStatus.reset();
+    cloudRuntimeStatus.markInsufficientCredits();
+    const payloads = [
+      {
+        user: { id: 'u1', email: 'ada@example.com' },
+        credits: { availableCreditMicro: '20000', minWakeCreditMicro: '30000' },
+        cell: { lifecycle: 'wakeable' },
+      },
+      {
+        user: { id: 'u1', email: 'ada@example.com' },
+        credits: { availableCreditMicro: '7010000', minWakeCreditMicro: '30000' },
+        cell: { lifecycle: 'online' },
+      },
+      {
+        user: { id: 'u1', email: 'ada@example.com' },
+        credits: { availableCreditMicro: '84320', minWakeCreditMicro: '30000' },
+        cell: { lifecycle: 'online' },
+      },
+      {
+        user: { id: 'u1', email: 'ada@example.com' },
+        credits: { availableCreditMicro: '5000', minWakeCreditMicro: '0' },
+        cell: { lifecycle: 'online' },
+      },
+    ];
+    const client = new XopcCloudAuthClient(async () => ({
+      status: 200,
+      body: JSON.stringify(payloads.shift()),
+    }));
+
+    const low = await client.bootstrap('acc-1');
+    expect(low.creditsBalance).toBe(2);
+    expect(low.availableCreditMicro).toBe(20000);
+    cloudRuntimeStatus.updateBootstrap(low);
+    expect(cloudRuntimeStatus.insufficientCredits).toBe(true);
+
+    const toppedUp = await client.bootstrap('acc-1');
+    expect(toppedUp.creditsBalance).toBe(701);
+    cloudRuntimeStatus.updateBootstrap(toppedUp);
+    expect(cloudRuntimeStatus.insufficientCredits).toBe(false);
+
+    const fractional = await client.bootstrap('acc-1');
+    expect(fractional.creditsBalance).toBe(8.43);
+
+    const subOne = await client.bootstrap('acc-1');
+    expect(subOne.creditsBalance).toBe(0.5);
+  });
 });

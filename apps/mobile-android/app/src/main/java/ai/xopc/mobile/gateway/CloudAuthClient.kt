@@ -14,6 +14,7 @@ import org.json.JSONObject
 const val DEFAULT_CLOUD_ORIGIN = "https://app.xopc.ai"
 const val CLOUD_CLIENT_KIND = "android"
 const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/billing"
+internal const val CLOUD_MICRO_PER_CREDIT = 10_000L
 
 data class CloudTokens(
   val accessToken: String,
@@ -52,6 +53,8 @@ data class CloudBootstrap(
   val email: String? = null,
   val displayName: String? = null,
   val creditsBalance: Long? = null,
+  val availableCreditMicro: Long? = null,
+  val minWakeCreditMicro: Long? = null,
   val cellState: String? = null,
   val cellReady: Boolean = false,
   val accessAllowed: Boolean = true,
@@ -124,6 +127,11 @@ object CloudRuntimeStatus {
   }
 
   fun updateBootstrap(bootstrap: CloudBootstrap) {
+    val hasEnoughCredits = when {
+      bootstrap.availableCreditMicro != null ->
+        bootstrap.availableCreditMicro >= maxOf(1L, bootstrap.minWakeCreditMicro ?: 0L)
+      else -> (bootstrap.creditsBalance ?: 1L) > 0L
+    }
     mutableState.update { current ->
       current.copy(
         bootstrap = bootstrap,
@@ -131,7 +139,7 @@ object CloudRuntimeStatus {
         accessRevoked = bootstrap.accessStatus == "revoked",
         waitlistStatus = bootstrap.waitlistStatus ?: current.waitlistStatus,
         accessReason = bootstrap.accessReason,
-        insufficientCredits = if ((bootstrap.creditsBalance ?: 1L) > 0L) false else current.insufficientCredits,
+        insufficientCredits = if (hasEnoughCredits) false else current.insufficientCredits,
       )
     }
   }
@@ -285,7 +293,10 @@ class CloudAuthClient(
     val user = json.optJSONObject("user")
     val credits = json.optJSONObject("credits")
     val cell = json.optJSONObject("cell")
+    val availableMicro = parseCreditMicro(credits, "availableCreditMicro")
+    val minWakeMicro = parseCreditMicro(credits, "minWakeCreditMicro")
     val balance = when {
+      availableMicro != null -> maxOf(0L, availableMicro) / CLOUD_MICRO_PER_CREDIT
       credits?.has("balance") == true && !credits.isNull("balance") -> credits.optLong("balance")
       credits?.has("available") == true && !credits.isNull("available") -> credits.optLong("available")
       json.has("creditsBalance") && !json.isNull("creditsBalance") -> json.optLong("creditsBalance")
@@ -302,6 +313,8 @@ class CloudAuthClient(
       email = user?.optString("email")?.takeIf(String::isNotBlank),
       displayName = user?.optString("name")?.takeIf(String::isNotBlank),
       creditsBalance = balance,
+      availableCreditMicro = availableMicro,
+      minWakeCreditMicro = minWakeMicro,
       cellState = cellState,
       cellReady = cellReady,
       accessAllowed = accessAllowed,
@@ -309,6 +322,16 @@ class CloudAuthClient(
       waitlistStatus = access?.optString("waitlistStatus")?.takeIf(String::isNotBlank),
       accessReason = access?.optString("reason")?.takeIf(String::isNotBlank),
     )
+  }
+
+  private fun parseCreditMicro(json: JSONObject?, key: String): Long? {
+    if (json == null || !json.has(key) || json.isNull(key)) return null
+    val raw = json.opt(key) ?: return null
+    return when (raw) {
+      is Number -> raw.toLong()
+      is String -> raw.trim().toLongOrNull()
+      else -> null
+    }
   }
 
   fun redeemInviteCode(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String, code: String) {

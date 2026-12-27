@@ -3,7 +3,7 @@ import { XopcPreviewVideo } from './ChatMediaView';
 import { xopcToast } from '../common/dialogActions';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { generatedImagePath, generatedMediaTime, isGeneratedMediaInProgress } from '../common/generatedMedia';
+import { formatGeneratedMediaCreditEstimate, generatedImagePath, generatedMediaTime, isGeneratedMediaInProgress } from '../common/generatedMedia';
 import { parseVideoAspectRatio } from '../common/videoPreview';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcGeneratedImageArtifact, XopcGeneratedMediaCard, XopcGeneratedMediaKind } from '../model/generatedMedia';
@@ -188,8 +188,7 @@ export struct XopcGeneratedMediaRow {
       }
       if (this.card.draft) {
         if (this.card.item.estimatedCreditMicro !== undefined) {
-          Text(this.zh ? '预估 ' + (this.card.item.estimatedCreditMicro / 1000000).toFixed(2) + ' 积分'
-            : 'Estimated ' + (this.card.item.estimatedCreditMicro / 1000000).toFixed(2) + ' credits')
+          Text(formatGeneratedMediaCreditEstimate(this.card.item.estimatedCreditMicro, this.zh))
             .width('100%').fontSize(13).fontColor(this.colors.chat.secondary)
         } else if (this.card.item.estimatedCostFen !== undefined) {
           Text((this.zh ? '预估 ¥' : 'Estimated ¥') + (this.card.item.estimatedCostFen / 100).toFixed(2))

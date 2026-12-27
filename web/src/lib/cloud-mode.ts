@@ -123,13 +123,16 @@ export function isCloudModeEnabled(): boolean {
   return import.meta.env.VITE_XOPC_CLOUD_MODE === 'true';
 }
 
+/** Micro-credits per 1 Credit, aligned with `@xopcai/gateway-contract` (`creditUnitSchema.microPerCredit`). */
+const MICRO_PER_CREDIT = 10_000;
+
 /**
- * Formats integer `creditMicro` (1,000,000 = 1.00 Credit) into a compact human-readable label.
+ * Formats integer `creditMicro` (10,000 = 1.00 Credit) into a compact human-readable label.
  */
 export function formatCloudCredits(creditMicro: string | number | null | undefined): string {
   const numeric = typeof creditMicro === 'number' ? creditMicro : Number(creditMicro ?? 0);
   if (!Number.isFinite(numeric) || numeric <= 0) return '0.00';
-  const credits = numeric / 1_000_000;
+  const credits = numeric / MICRO_PER_CREDIT;
   return credits >= 100 ? credits.toFixed(1) : credits.toFixed(2);
 }
 

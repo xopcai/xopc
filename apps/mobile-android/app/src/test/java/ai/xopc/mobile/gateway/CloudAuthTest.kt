@@ -262,4 +262,35 @@ class CloudAuthTest {
     assertTrue(cloudCalls.contains("/api/cloud/account/delete"))
     assertNull(store.read("refresh.${profile.gatewayId}"))
   }
+
+  @Test
+  fun bootstrapParsesAvailableCreditMicroUsingTenThousandMicroPerCredit() {
+    CloudRuntimeStatus.reset()
+    CloudRuntimeStatus.markInsufficientCredits()
+
+    val responses = ArrayDeque(listOf(
+      """{"user":{"id":"u1","email":"ada@example.com"},"credits":{"availableCreditMicro":"20000","minWakeCreditMicro":"30000"},"cell":{"lifecycle":"wakeable"}}""",
+      """{"user":{"id":"u1","email":"ada@example.com"},"credits":{"availableCreditMicro":"7010000","minWakeCreditMicro":"30000"},"cell":{"lifecycle":"online"}}""",
+      """{"user":{"id":"u1","email":"ada@example.com"},"credits":{"availableCreditMicro":"84320","minWakeCreditMicro":"30000"},"cell":{"lifecycle":"online"}}""",
+    ))
+    val client = CloudAuthClient(
+      transport = CloudHttpTransport { _, _, _, _, _ -> CloudHttpResponse(200, responses.removeFirst()) },
+    )
+
+    val low = client.bootstrap(accessToken = "acc-1")
+    assertEquals(2L, low.creditsBalance)
+    assertEquals(20_000L, low.availableCreditMicro)
+    CloudRuntimeStatus.updateBootstrap(low)
+    assertTrue(CloudRuntimeStatus.state.value.insufficientCredits)
+
+    val toppedUp = client.bootstrap(accessToken = "acc-1")
+    assertEquals(701L, toppedUp.creditsBalance)
+    assertEquals(7_010_000L, toppedUp.availableCreditMicro)
+    CloudRuntimeStatus.updateBootstrap(toppedUp)
+    assertFalse(CloudRuntimeStatus.state.value.insufficientCredits)
+
+    val fractional = client.bootstrap(accessToken = "acc-1")
+    assertEquals(8L, fractional.creditsBalance)
+    assertEquals(84_320L, fractional.availableCreditMicro)
+  }
 }

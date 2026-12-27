@@ -226,13 +226,18 @@ export function GatewayRealtimeBridge() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refresh(false);
     };
+    const onRunFinished = () => refresh(false);
     const stopConnected = subscribeAppEvent('gateway-realtime-connected', () => refresh(false));
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('run-completed', onRunFinished);
+    window.addEventListener('agent-run-ended', onRunFinished);
     return () => {
       stopConnected();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('run-completed', onRunFinished);
+      window.removeEventListener('agent-run-ended', onRunFinished);
     };
   }, [identity]);
 
