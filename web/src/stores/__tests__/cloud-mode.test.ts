@@ -138,8 +138,8 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
   });
 
   it('builds returnTo billing URLs and auto-clears cloudInsufficientCredits when refreshCloudBootstrap sees topped-up balance', async () => {
-    const purchaseUrl = buildCloudBillingUrl('https://console.xopc.ai', '/models/credits/purchase');
-    expect(purchaseUrl).toContain('https://console.xopc.ai/models/credits/purchase?returnTo=');
+    const purchaseUrl = buildCloudBillingUrl('https://console.xopc.ai', '/models/billing?pane=topup');
+    expect(purchaseUrl).toContain('https://console.xopc.ai/models/billing?pane=topup&returnTo=');
 
     useGatewayStore.setState({ cloudInsufficientCredits: true });
     const calls: string[] = [];

@@ -1,7 +1,7 @@
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-export const TUNNEL_CONSOLE_REGISTRATION_KEY_URL = 'https://console.xopc.ai/access/client';
+export const TUNNEL_CONSOLE_REGISTRATION_KEY_URL = 'https://console.xopc.ai/access/keys?tab=tunnel';
 
 export function tunnelApiErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;

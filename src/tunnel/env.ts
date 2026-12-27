@@ -105,7 +105,7 @@ export function tunnelRegistrationSecretRequiredMessage(brokerUrl?: string): str
   return (
     `Tunnel registration secret is required for ${brokerLabel}. ` +
     'Authorize XOPC from Remote access → Public internet, or create a Tunnel Registration Key at ' +
-    'https://console.xopc.ai/access/client and save it there manually.'
+    'https://console.xopc.ai/access/keys?tab=tunnel and save it there manually.'
   );
 }
 

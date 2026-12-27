@@ -142,7 +142,7 @@ export function formatCloudCredits(creditMicro: string | number | null | undefin
  */
 export function buildCloudBillingUrl(
   consoleUrl: string | null | undefined,
-  path: '/models/billing' | '/models/credits/purchase' = '/models/billing',
+  path: '/models/billing' | '/models/billing?pane=topup' | '/models/billing?pane=requests' = '/models/billing',
 ): string {
   const base = (consoleUrl?.trim() || 'https://console.xopc.ai').replace(/\/+$/, '');
   try {
