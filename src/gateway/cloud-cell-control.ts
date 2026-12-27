@@ -1,15 +1,69 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
+import { resolveXopcDatabasePath } from '../storage/sqlite/paths.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
-import { ensureCloudCellCatalogWarm, ingestCloudCellModelToken } from './cloud-cell-model-auth.js';
+import { queryLogs } from '../utils/logger/log-store.js';
+import type { LogEntry, LogLevel, LogQuery } from '../utils/logger/types.js';
+import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from './cloud-cell-companion-hint.js';
+import {
+  ensureCloudCellCatalogWarm,
+  getCloudCellModelTokenStatus,
+  ingestCloudCellModelToken,
+  type CloudCellModelTokenStatus,
+} from './cloud-cell-model-auth.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { safeEqualSecret } from './security/secret-equal.js';
 
 const log = createLogger('Gateway:CloudCell');
+
+export interface CloudCellSanitizedLogEntry {
+  timestamp: string;
+  level: string;
+  module: string | null;
+  msg: string;
+  phase: string | null;
+  tool: string | null;
+  requestId: string | null;
+  errorMessage: string | null;
+}
+
+export interface CloudCellDiagnosticsSnapshot {
+  ok: true;
+  collectedAtMs: number;
+  pid: number;
+  nodeVersion: string;
+  platform: string;
+  status: CloudCellStatusSnapshot;
+  memory: {
+    rssMb: number;
+    heapUsedMb: number;
+    heapTotalMb: number;
+    externalMb: number;
+  };
+  storage: {
+    stateDir: string;
+    dbOpen: boolean;
+    dbSizeBytes: number | null;
+    walSizeBytes: number | null;
+    shmSizeBytes: number | null;
+    diskTotalBytes: number | null;
+    diskFreeBytes: number | null;
+    diskUsedPct: number | null;
+  };
+  runtime: {
+    activeRuns: Array<{ kind: 'session' | 'automation'; id: string; ageSec: number | null }>;
+    enabledAutomationsCount: number;
+    activeSchedulesCount: number;
+    nextWakeAtMs: number | null;
+  };
+  modelAuth: CloudCellModelTokenStatus;
+}
 
 export interface CloudCellRuntimeHooks {
   getActiveRunsCount?: () => number;
@@ -18,6 +72,8 @@ export interface CloudCellRuntimeHooks {
   getNextWakeAtMs?: () => number | null;
   onBeforeQuiesce?: () => Promise<void> | void;
   checkpointStorage?: () => boolean;
+  queryLogs?: (query: LogQuery) => Promise<LogEntry[]>;
+  clearStaleRuns?: (minAgeSec: number) => number;
 }
 
 export interface CloudCellStatusSnapshot {
@@ -210,6 +266,169 @@ function defaultCheckpointStorage(): boolean {
   }
 }
 
+const SECRET_TOKEN_RE = /\b(Bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{12,}|xopc_[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,})\b/g;
+
+function sanitizeDiagnosticText(value: unknown, maxLen = 300): string {
+  if (typeof value !== 'string') return '';
+  const scrubbed = value.replace(SECRET_TOKEN_RE, '[REDACTED]').replace(/\s+/g, ' ').trim();
+  return scrubbed.length > maxLen ? `${scrubbed.slice(0, maxLen)}…` : scrubbed;
+}
+
+function projectSanitizedLogEntry(entry: LogEntry): CloudCellSanitizedLogEntry {
+  const errObj = entry.err && typeof entry.err === 'object' ? (entry.err as { message?: unknown }) : null;
+  const rawErr =
+    typeof entry.errorMessage === 'string'
+      ? entry.errorMessage
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : null;
+  return {
+    timestamp: typeof entry.timestamp === 'string' ? entry.timestamp : new Date().toISOString(),
+    level: typeof entry.level === 'string' ? entry.level : 'info',
+    module: typeof entry.module === 'string' && entry.module.trim() ? entry.module.trim() : null,
+    msg: sanitizeDiagnosticText(entry.message ?? '', 300),
+    phase: typeof entry.phase === 'string' && entry.phase.trim() ? entry.phase.trim().slice(0, 80) : null,
+    tool:
+      typeof entry.tool === 'string' && entry.tool.trim()
+        ? entry.tool.trim().slice(0, 80)
+        : typeof entry.toolName === 'string' && entry.toolName.trim()
+          ? entry.toolName.trim().slice(0, 80)
+          : null,
+    requestId:
+      typeof entry.requestId === 'string' && entry.requestId.trim()
+        ? entry.requestId.trim().slice(0, 80)
+        : null,
+    errorMessage: rawErr ? sanitizeDiagnosticText(rawErr, 300) : null,
+  };
+}
+
+function readFileSizeOrNull(filePath: string): number | null {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return null;
+  }
+}
+
+function collectStorageDiagnostics(env: NodeJS.ProcessEnv): CloudCellDiagnosticsSnapshot['storage'] {
+  const stateDir = env.XOPC_STATE_DIR?.trim() || path.dirname(resolveXopcDatabasePath());
+  const dbPath = resolveXopcDatabasePath();
+  const dbSizeBytes = readFileSizeOrNull(dbPath);
+  const walSizeBytes = readFileSizeOrNull(`${dbPath}-wal`);
+  const shmSizeBytes = readFileSizeOrNull(`${dbPath}-shm`);
+  let diskTotalBytes: number | null = null;
+  let diskFreeBytes: number | null = null;
+  let diskUsedPct: number | null = null;
+  try {
+    const targetDir = fs.existsSync(stateDir) ? stateDir : path.dirname(dbPath);
+    if (typeof fs.statfsSync === 'function' && fs.existsSync(targetDir)) {
+      const stat = fs.statfsSync(targetDir);
+      const bsize = Number(stat.bsize ?? 0);
+      const blocks = Number(stat.blocks ?? 0);
+      const bavail = Number(stat.bavail ?? stat.bfree ?? 0);
+      if (bsize > 0 && blocks > 0) {
+        diskTotalBytes = bsize * blocks;
+        diskFreeBytes = bsize * bavail;
+        diskUsedPct = Math.round(((diskTotalBytes - diskFreeBytes) / diskTotalBytes) * 1000) / 10;
+      }
+    }
+  } catch {
+    /* statfs unavailable in minimal environments */
+  }
+  return {
+    stateDir,
+    dbOpen: isXopcDatabaseOpen(),
+    dbSizeBytes,
+    walSizeBytes,
+    shmSizeBytes,
+    diskTotalBytes,
+    diskFreeBytes,
+    diskUsedPct,
+  };
+}
+
+function collectRuntimeDiagnostics(
+  nowMs: number,
+  nextWakeAtMs: number | null,
+): CloudCellDiagnosticsSnapshot['runtime'] {
+  const activeRuns: CloudCellDiagnosticsSnapshot['runtime']['activeRuns'] = [];
+  let enabledAutomationsCount = 0;
+  let activeSchedulesCount = 0;
+  if (!isXopcDatabaseOpen()) {
+    return { activeRuns, enabledAutomationsCount, activeSchedulesCount, nextWakeAtMs };
+  }
+  const db = getSqliteDatabase();
+  try {
+    const rows = db
+      .prepare(
+        'SELECT active_run_id, updated_at_ms FROM session_input_runtime WHERE active_run_id IS NOT NULL LIMIT 25',
+      )
+      .all() as Array<{ active_run_id: string; updated_at_ms?: number | null }>;
+    for (const row of rows) {
+      const updatedMs = typeof row.updated_at_ms === 'number' ? row.updated_at_ms : null;
+      activeRuns.push({
+        kind: 'session',
+        id: String(row.active_run_id),
+        ageSec: updatedMs !== null ? Math.max(0, Math.floor((nowMs - updatedMs) / 1000)) : null,
+      });
+    }
+  } catch {
+    /* optional table */
+  }
+  try {
+    const autoRows = db
+      .prepare(
+        "SELECT id, json_extract(state_json, '$.runningRunId') AS run_id, updated_at FROM automations WHERE enabled = 1",
+      )
+      .all() as Array<{ id: string; run_id?: string | null; updated_at?: number | string | null }>;
+    enabledAutomationsCount = autoRows.length;
+    for (const row of autoRows) {
+      if (row.run_id) {
+        const updatedMs =
+          typeof row.updated_at === 'number'
+            ? row.updated_at
+            : typeof row.updated_at === 'string'
+              ? Date.parse(row.updated_at)
+              : Number.NaN;
+        activeRuns.push({
+          kind: 'automation',
+          id: String(row.run_id),
+          ageSec: Number.isFinite(updatedMs) ? Math.max(0, Math.floor((nowMs - updatedMs) / 1000)) : null,
+        });
+      }
+    }
+  } catch {
+    /* optional table */
+  }
+  try {
+    const schedRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM chat_schedules WHERE status = 'active'")
+      .get() as { cnt: number } | undefined;
+    activeSchedulesCount = Number(schedRow?.cnt ?? 0);
+  } catch {
+    /* optional table */
+  }
+  return { activeRuns, enabledAutomationsCount, activeSchedulesCount, nextWakeAtMs };
+}
+
+function defaultClearStaleRuns(minAgeSec: number): number {
+  if (!isXopcDatabaseOpen()) return 0;
+  const cutoffMs = Date.now() - Math.max(60, minAgeSec) * 1000;
+  let cleared = 0;
+  try {
+    const db = getSqliteDatabase();
+    const res = db
+      .prepare(
+        'UPDATE session_input_runtime SET active_run_id = NULL WHERE active_run_id IS NOT NULL AND updated_at_ms <= ?',
+      )
+      .run(cutoffMs);
+    cleared += Number(res.changes ?? 0);
+  } catch {
+    /* optional table */
+  }
+  return cleared;
+}
+
 export interface CreateCloudCellControlAppOptions {
   state?: CloudCellState;
   env?: NodeJS.ProcessEnv;
@@ -234,6 +453,8 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
   const getNextWakeAtMs = hooks.getNextWakeAtMs ?? defaultNextWakeAtMs;
   const onBeforeQuiesce = hooks.onBeforeQuiesce;
   const checkpointStorage = hooks.checkpointStorage ?? defaultCheckpointStorage;
+  const queryLogsFn = hooks.queryLogs ?? queryLogs;
+  const clearStaleRunsFn = hooks.clearStaleRuns ?? defaultClearStaleRuns;
 
   let lastCpuUsage = process.cpuUsage();
   let lastCpuSampleMs = Date.now();
@@ -295,10 +516,10 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     return c.json({ ok: true, ready: true, quiescing: false });
   });
 
-  app.get('/internal/status', (c) => {
+  const buildStatusSnapshot = (): CloudCellStatusSnapshot => {
     const activeRuns = getActiveRuns();
     const resources = sampleResourceUsage(activeRuns, state.inflight);
-    const snapshot: CloudCellStatusSnapshot = {
+    return {
       ok: true,
       tenantId,
       instanceId,
@@ -316,7 +537,110 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       rssMb: resources.rssMb,
       cpuAnomaly: resources.cpuAnomaly,
     };
-    return c.json(snapshot);
+  };
+
+  app.get('/internal/status', (c) => c.json(buildStatusSnapshot()));
+
+  app.get('/internal/diagnostics', (c) => {
+    const collectedAtMs = Date.now();
+    const status = buildStatusSnapshot();
+    const mem = process.memoryUsage();
+    const toMb = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
+    const diagnostics: CloudCellDiagnosticsSnapshot = {
+      ok: true,
+      collectedAtMs,
+      pid: process.pid,
+      nodeVersion: process.version,
+      platform: process.platform,
+      status,
+      memory: {
+        rssMb: toMb(mem.rss),
+        heapUsedMb: toMb(mem.heapUsed),
+        heapTotalMb: toMb(mem.heapTotal),
+        externalMb: toMb(mem.external),
+      },
+      storage: collectStorageDiagnostics(env),
+      runtime: collectRuntimeDiagnostics(collectedAtMs, status.nextWakeAtMs),
+      modelAuth: getCloudCellModelTokenStatus(collectedAtMs),
+    };
+    return c.json(diagnostics);
+  });
+
+  app.get('/internal/logs', async (c) => {
+    const rawLevels = (c.req.query('levels') ?? 'warn,error,fatal').trim();
+    const allowedLevels = new Set<LogLevel>(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
+    const levels = rawLevels
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s): s is LogLevel => allowedLevels.has(s as LogLevel));
+    const rawLimit = Number(c.req.query('limit') ?? '80');
+    const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 80));
+    const q = c.req.query('q')?.trim() || undefined;
+    const rawSinceMs = Number(c.req.query('sinceMs'));
+    const from = Number.isFinite(rawSinceMs) && rawSinceMs > 0 ? new Date(rawSinceMs).toISOString() : undefined;
+
+    try {
+      const entries = await queryLogsFn({
+        levels: levels.length > 0 ? levels : ['warn', 'error', 'fatal'],
+        limit,
+        q,
+        from,
+        order: 'desc',
+      });
+      return c.json({
+        ok: true,
+        items: entries.map(projectSanitizedLogEntry),
+      });
+    } catch (err) {
+      const em = err instanceof Error ? err.message : String(err);
+      log.warn({ err }, `Cloud Cell internal log query failed: ${em}`);
+      return c.json({ ok: false, error: 'Failed to read Cell logs' }, 500);
+    }
+  });
+
+  app.post('/internal/recover', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      action?: unknown;
+      staleRunMinAgeSec?: unknown;
+    } | null;
+    const action = typeof body?.action === 'string' ? body.action.trim() : '';
+
+    if (action === 'wal_checkpoint') {
+      const walCheckpointed = checkpointStorage();
+      log.info({ tenantId, instanceId, action, walCheckpointed }, 'Cloud Cell soft-recover executed');
+      return c.json({ ok: true, action, walCheckpointed });
+    }
+
+    if (action === 'close_browsers') {
+      const beforePinnedBrowsers = getPinnedBrowserSessions();
+      if (onBeforeQuiesce) {
+        await onBeforeQuiesce();
+      }
+      const afterPinnedBrowsers = getPinnedBrowserSessions();
+      log.info(
+        { tenantId, instanceId, action, beforePinnedBrowsers, afterPinnedBrowsers },
+        'Cloud Cell soft-recover closed managed browsers',
+      );
+      return c.json({ ok: true, action, beforePinnedBrowsers, afterPinnedBrowsers });
+    }
+
+    if (action === 'clear_stale_runs') {
+      const minAgeSec = Math.max(
+        60,
+        Math.min(86_400, Number(body?.staleRunMinAgeSec ?? 600) || 600),
+      );
+      const clearedRuns = clearStaleRunsFn(minAgeSec);
+      log.warn(
+        { tenantId, instanceId, action, minAgeSec, clearedRuns },
+        'Cloud Cell soft-recover cleared stale runs',
+      );
+      return c.json({ ok: true, action, minAgeSec, clearedRuns });
+    }
+
+    return c.json(
+      { ok: false, error: 'Invalid recovery action (expected wal_checkpoint, close_browsers, or clear_stale_runs)' },
+      400,
+    );
   });
 
   app.post('/internal/model-token', async (c) => {
@@ -331,6 +655,19 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     }
     const updated = ingestCloudCellModelToken(token, routerUrl);
     void ensureCloudCellCatalogWarm();
+    return c.json({ ok: true, updated });
+  });
+
+  app.post('/internal/companion-hint', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { headerValue?: unknown };
+    const headerValue =
+      typeof body.headerValue === 'string' && body.headerValue.trim()
+        ? body.headerValue.trim()
+        : c.req.header(CLOUD_CELL_COMPANION_HINT_HEADER)?.trim() ?? '';
+    if (!headerValue) {
+      return c.json({ ok: false, error: 'Missing companion hint' }, 400);
+    }
+    const updated = ingestCloudCellCompanionHint(headerValue, { force: true });
     return c.json({ ok: true, updated });
   });
 

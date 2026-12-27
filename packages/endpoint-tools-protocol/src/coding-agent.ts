@@ -99,7 +99,7 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     confirmation: 'never',
     requiresForeground: false,
     requiredPermissions: ['project-coding-read'],
-    timeoutMs: 15_000,
+    timeoutMs: 25_000,
     maxConcurrency: 2,
     supportsCancellation: true,
     idempotent: true,
@@ -164,6 +164,7 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
       properties: {
         jobId: uuidSchema,
         sinceSeq: { type: 'integer', minimum: 0 },
+        waitMs: { type: 'integer', minimum: 0, maximum: 20_000 },
       },
     },
     outputSchema: jsonOutputEnvelope({
@@ -220,7 +221,7 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     confirmation: 'never',
     requiresForeground: false,
     requiredPermissions: ['project-coding-read'],
-    timeoutMs: 15_000,
+    timeoutMs: 25_000,
     maxConcurrency: 2,
     supportsCancellation: true,
     idempotent: true,
@@ -265,5 +266,87 @@ export function desktopCodingDescriptors(): EndpointToolDescriptor[] {
     resultKinds: ['json'],
   };
 
-  return [probe, start, status, control];
+  const diff: EndpointToolDescriptor = {
+    name: 'desktop.coding.diff',
+    title: 'Inspect local coding agent git diff',
+    description:
+      'Returns the unified git diff and changed files produced by a local coding agent job (including isolated worktree branches).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId'],
+      properties: {
+        jobId: uuidSchema,
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'diff', 'truncated'],
+      properties: {
+        jobId: uuidSchema,
+        worktreeBranch: { type: 'string', maxLength: 160 },
+        gitDiffStat: { type: 'string', maxLength: 8_192 },
+        diff: { type: 'string', maxLength: 65_536 },
+        truncated: { type: 'boolean' },
+        changedFiles: {
+          type: 'array',
+          maxItems: 100,
+          items: { type: 'string', maxLength: 512 },
+        },
+      },
+    }),
+    policyId: DESKTOP_CODING_READ_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'read',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-read'],
+    timeoutMs: 15_000,
+    maxConcurrency: 2,
+    supportsCancellation: true,
+    idempotent: true,
+    resultKinds: ['json'],
+  };
+
+  const finalize: EndpointToolDescriptor = {
+    name: 'desktop.coding.finalize',
+    title: 'Finalize local coding agent worktree',
+    description:
+      'Merges a completed local coding agent worktree branch into the repository current branch, keeps the branch while removing the temporary worktree, or discards the worktree and branch.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'action'],
+      properties: {
+        jobId: uuidSchema,
+        action: { enum: ['merge_to_current', 'keep_branch', 'discard'] },
+      },
+    },
+    outputSchema: jsonOutputEnvelope({
+      type: 'object',
+      additionalProperties: false,
+      required: ['jobId', 'action', 'applied'],
+      properties: {
+        jobId: uuidSchema,
+        action: { enum: ['merge_to_current', 'keep_branch', 'discard'] },
+        applied: { type: 'boolean' },
+        branch: { type: 'string', maxLength: 160 },
+        message: { type: 'string', maxLength: 1_000 },
+      },
+    }),
+    policyId: DESKTOP_CODING_WRITE_POLICY_ID,
+    sensitivity: 'private',
+    effect: 'write',
+    confirmation: 'never',
+    requiresForeground: false,
+    requiredPermissions: ['project-coding-exec'],
+    timeoutMs: 30_000,
+    maxConcurrency: 1,
+    supportsCancellation: true,
+    idempotent: false,
+    resultKinds: ['json'],
+  };
+
+  return [probe, start, status, control, diff, finalize];
 }

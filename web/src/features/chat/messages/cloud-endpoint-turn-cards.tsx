@@ -1,4 +1,4 @@
-import { Cloud, Download, FileCheck2, Loader2, RefreshCw, WifiOff } from 'lucide-react';
+import { Cloud, Download, FileCheck2, GitBranch, Laptop, Loader2, Lock, PauseCircle, PlayCircle, RefreshCw, WifiOff } from 'lucide-react';
 import { memo, useState } from 'react';
 import { useSWRConfig } from 'swr';
 
@@ -6,6 +6,8 @@ import type { ToolUseContent } from '@/features/chat/messages/messages.types';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 import { executionTargetPath } from '@/features/endpoint-tools/execution-device-picker';
 import { managedDevicesKey } from '@/features/endpoint-tools/management-api';
+import { CLOUD_COMPANION_DEVICES_KEY } from '@/features/gateway/use-cloud-companion-devices';
+import { setCloudCompanionPaused } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
@@ -25,8 +27,24 @@ export interface OfflinePrivateEndpointNotice {
   displayName: string;
 }
 
+export interface LocalCompanionExecutionNotice {
+  status: 'running' | 'ready';
+  deviceName?: string;
+  projectLabel?: string;
+  worktreeBranch?: string;
+  driver?: string;
+}
+
+export interface OfflineLocalCompanionNotice {
+  reason: 'offline' | 'paused' | 'screen_locked';
+  deviceId?: string;
+  deviceName?: string;
+}
+
 export interface CloudEndpointTurnState {
   cloudWorkspaceStatus: 'running' | 'ready' | null;
+  localCompanion: LocalCompanionExecutionNotice | null;
+  offlineLocalCompanion: OfflineLocalCompanionNotice | null;
   artifacts: ExportedCloudArtifact[];
   offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null;
 }
@@ -36,6 +54,21 @@ const SANDBOX_WORKSPACE_TOOLS = new Set([
   'sandbox_read_file',
   'sandbox_write_file',
   'sandbox_exec_command',
+]);
+
+const LOCAL_COMPANION_TOOLS = new Set([
+  'companion_project_list',
+  'companion_project_read',
+  'companion_project_grep',
+  'companion_project_git',
+  'companion_project_edit',
+  'companion_project_exec',
+  'companion_coding_run',
+  'companion_coding_status',
+  'companion_coding_respond',
+  'companion_coding_diff',
+  'companion_coding_finalize',
+  'companion_coding_cancel',
 ]);
 
 const ARTIFACT_TOOLS = new Set([
@@ -109,6 +142,8 @@ export function extractCloudEndpointTurnState(
 ): CloudEndpointTurnState {
   let sawSandboxRunning = false;
   let sawSandboxDone = false;
+  let localCompanion = null as LocalCompanionExecutionNotice | null;
+  let offlineLocalCompanion = null as OfflineLocalCompanionNotice | null;
   const artifactsBySha = new Map<string, ExportedCloudArtifact>();
   let offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null = null;
 
@@ -117,6 +152,47 @@ export function extractCloudEndpointTurnState(
     const liveDetails = asRecord(block.details);
     const mergedDetails = { ...(asRecord(parsed.details) ?? {}), ...(liveDetails ?? {}) };
     const inferredKind = inferEndpointKindFromBlock(block, mergedDetails);
+
+    const isCompanionStep = LOCAL_COMPANION_TOOLS.has(block.name) || mergedDetails.executionTarget === 'local_companion';
+    if (isCompanionStep) {
+      const deviceName = typeof mergedDetails.deviceName === 'string' ? mergedDetails.deviceName : undefined;
+      const deviceId = typeof mergedDetails.deviceId === 'string' ? mergedDetails.deviceId : undefined;
+      const projectLabel = typeof mergedDetails.projectLabel === 'string' ? mergedDetails.projectLabel : undefined;
+      const worktreeBranch = typeof mergedDetails.worktreeBranch === 'string' ? mergedDetails.worktreeBranch : undefined;
+      const driver = typeof mergedDetails.driver === 'string' ? mergedDetails.driver : undefined;
+      const rawReason = mergedDetails.offlineReason;
+      let parsedBodyError = '';
+      if (parsed.text) {
+        try {
+          const json = JSON.parse(parsed.text) as { ok?: boolean; error?: unknown };
+          if (json.ok === false && typeof json.error === 'string') parsedBodyError = json.error;
+        } catch {
+          /* ignore non-JSON partial output */
+        }
+      }
+      const offlineReason: 'offline' | 'paused' | 'screen_locked' | null =
+        rawReason === 'paused' || parsedBodyError === 'COMPANION_PAUSED'
+          ? 'paused'
+          : rawReason === 'screen_locked' || parsedBodyError === 'COMPANION_SCREEN_LOCKED'
+            ? 'screen_locked'
+            : rawReason === 'offline' || parsedBodyError === 'COMPANION_OFFLINE'
+              ? 'offline'
+              : null;
+
+      if (offlineReason) {
+        offlineLocalCompanion = { reason: offlineReason, deviceId, deviceName };
+      } else if (block.status !== 'error' && block.activity?.status !== 'failed') {
+        const running = block.status === 'running' || block.activity?.status === 'running';
+        const prev: LocalCompanionExecutionNotice | null = localCompanion;
+        localCompanion = {
+          status: running ? 'running' : 'ready',
+          deviceName: deviceName ?? prev?.deviceName,
+          projectLabel: projectLabel ?? prev?.projectLabel,
+          worktreeBranch: worktreeBranch ?? prev?.worktreeBranch,
+          driver: driver ?? prev?.driver,
+        };
+      }
+    }
 
     const isSandboxStep = SANDBOX_WORKSPACE_TOOLS.has(block.name)
       ? !inferredKind || inferredKind === 'sandbox'
@@ -179,6 +255,8 @@ export function extractCloudEndpointTurnState(
 
   return {
     cloudWorkspaceStatus: sawSandboxRunning ? 'running' : sawSandboxDone ? 'ready' : null,
+    localCompanion,
+    offlineLocalCompanion,
     artifacts: [...artifactsBySha.values()],
     offlinePersonalEndpoint,
   };
@@ -200,9 +278,13 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
   const [switchingCloud, setSwitchingCloud] = useState(false);
   const [switchedToCloud, setSwitchedToCloud] = useState(false);
   const [rechecking, setRechecking] = useState(false);
+  const [resumingCompanion, setResumingCompanion] = useState(false);
+  const [resumedCompanion, setResumedCompanion] = useState(false);
 
   const hasContent = Boolean(
     state.cloudWorkspaceStatus
+      || state.localCompanion
+      || state.offlineLocalCompanion
       || state.artifacts.length > 0
       || state.offlinePersonalEndpoint,
   );
@@ -256,6 +338,7 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
       const targetPath = executionTargetPath(conversationId);
       await Promise.all([
         mutate(managedDevicesKey()),
+        mutate(CLOUD_COMPANION_DEVICES_KEY),
         ...(targetPath ? [mutate(targetPath)] : []),
       ]);
     } finally {
@@ -263,8 +346,144 @@ export const CloudEndpointTurnCards = memo(function CloudEndpointTurnCards({
     }
   };
 
+  const handleResumeLocalCompanion = async (deviceId: string) => {
+    if (resumingCompanion) return;
+    setResumingCompanion(true);
+    try {
+      const ok = await setCloudCompanionPaused(deviceId, false);
+      if (ok) {
+        setResumedCompanion(true);
+        await mutate(CLOUD_COMPANION_DEVICES_KEY);
+      }
+    } finally {
+      setResumingCompanion(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-2" data-cloud-endpoint-turn-cards>
+      {state.localCompanion ? (
+        <div
+          data-local-companion-strip={state.localCompanion.status}
+          className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-inset px-2.5 py-1 text-xs text-fg-muted"
+        >
+          {state.localCompanion.status === 'running' ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
+          ) : (
+            <Laptop className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
+          )}
+          <span className="truncate font-medium text-fg">
+            {state.localCompanion.deviceName ?? (zh ? '本机伴侣' : 'Local Companion')}
+          </span>
+          {state.localCompanion.projectLabel ? (
+            <span className="truncate text-fg-muted">· {state.localCompanion.projectLabel}</span>
+          ) : null}
+          {state.localCompanion.driver ? (
+            <span className="rounded bg-surface-panel px-1.5 py-0.5 font-mono text-[10px] text-fg">
+              {state.localCompanion.driver}
+            </span>
+          ) : null}
+          {state.localCompanion.worktreeBranch ? (
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-fg-subtle">
+              <GitBranch className="size-3 shrink-0" aria-hidden />
+              {state.localCompanion.worktreeBranch}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {state.offlineLocalCompanion ? (
+        <div
+          data-offline-local-companion={state.offlineLocalCompanion.reason}
+          className="rounded-xl border border-warning/30 bg-warning-soft/30 p-3.5 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            {state.offlineLocalCompanion.reason === 'paused' ? (
+              <PauseCircle className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
+            ) : state.offlineLocalCompanion.reason === 'screen_locked' ? (
+              <Lock className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
+            ) : (
+              <WifiOff className="mt-0.5 size-4 shrink-0 text-warning-fg" aria-hidden />
+            )}
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-medium text-fg">
+                {state.offlineLocalCompanion.reason === 'paused'
+                  ? (zh
+                      ? `本机伴侣「${state.offlineLocalCompanion.deviceName ?? 'Mac'}」已暂停（Kill Switch）`
+                      : `Local Companion “${state.offlineLocalCompanion.deviceName ?? 'Desktop'}” is paused (Kill Switch)`)
+                  : state.offlineLocalCompanion.reason === 'screen_locked'
+                    ? (zh
+                        ? `本机伴侣「${state.offlineLocalCompanion.deviceName ?? 'Mac'}」已锁屏拦截`
+                        : `Local Companion “${state.offlineLocalCompanion.deviceName ?? 'Desktop'}” is screen-locked`)
+                    : (zh
+                        ? '本机伴侣当前离线，未在云端盲猜本地仓库'
+                        : 'Local Companion is offline — skipped reading local repo')}
+              </p>
+              <p className="leading-relaxed text-fg-muted">
+                {state.offlineLocalCompanion.reason === 'paused'
+                  ? (zh
+                      ? '可以一键远程恢复本机桥接并重试，或切换至云端沙箱处理便携任务。'
+                      : 'Resume the remote bridge below and retry, or continue portable work in Cloud Sandbox.')
+                  : state.offlineLocalCompanion.reason === 'screen_locked'
+                    ? (zh
+                        ? '请在桌面端开启「出门无值守模式（锁屏允许项目读写）」以支持锁屏远程访问，或改在云端沙箱处理。'
+                        : 'Enable “Unattended mode while locked” in Desktop Settings for lock-screen project access, or continue in Cloud Sandbox.')
+                    : (zh
+                        ? '打开桌面端登录 XOPC Cloud 后将自动秒连；便携脚本或公开仓库可直接回退到云端沙箱执行。'
+                        : 'Open XOPC Desktop to reconnect automatically, or run portable tasks / GitHub clones in Cloud Sandbox.')}
+              </p>
+              {!readonly ? (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                  {state.offlineLocalCompanion.reason === 'paused' && state.offlineLocalCompanion.deviceId ? (
+                    <button
+                      type="button"
+                      disabled={resumingCompanion || resumedCompanion}
+                      onClick={() => void handleResumeLocalCompanion(state.offlineLocalCompanion!.deviceId!)}
+                      className={cn(
+                        'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60',
+                        resumedCompanion
+                          ? 'border border-edge bg-surface-inset text-fg-muted'
+                          : 'bg-accent text-white hover:opacity-95',
+                      )}
+                    >
+                      <PlayCircle className="size-3.5" aria-hidden />
+                      <span>
+                        {resumedCompanion
+                          ? (zh ? '已远程恢复，请重试' : 'Resumed — retry now')
+                          : (zh ? '一键远程恢复桥接' : 'Resume bridge remotely')}
+                      </span>
+                    </button>
+                  ) : null}
+                  {conversationId ? (
+                    <button
+                      type="button"
+                      disabled={switchingCloud || switchedToCloud}
+                      onClick={() => void handleSwitchToCloudWorkspace()}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-60"
+                    >
+                      <Cloud className="size-3.5" aria-hidden />
+                      <span>
+                        {switchedToCloud
+                          ? (zh ? '已切换至云端沙箱' : 'Switched to Cloud Sandbox')
+                          : (zh ? '改用云端沙箱' : 'Use Cloud Sandbox')}
+                      </span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={rechecking}
+                    onClick={() => void handleRecheckDevice()}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn('size-3.5', rechecking && 'animate-spin')} aria-hidden />
+                    <span>{zh ? '刷新状态' : 'Recheck'}</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
       {state.cloudWorkspaceStatus ? (
         <div
           data-cloud-workspace-strip={state.cloudWorkspaceStatus}

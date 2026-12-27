@@ -55,6 +55,8 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
               sendOtp = gateway::sendCloudOtp,
               signInWithOtp = gateway::signInCloudWithOtp,
               refreshBootstrap = gateway::refreshCloudBootstrap,
+              fetchCompanionDevices = gateway::fetchCloudCompanionDevices,
+              setCompanionPaused = gateway::setCloudCompanionPaused,
               redeemInvite = gateway::redeemCloudInvite,
               joinWaitlist = gateway::joinCloudWaitlist,
               signOutCloud = gateway::removeGateway,

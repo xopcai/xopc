@@ -16,6 +16,28 @@ export interface XopcCloudTokens {
   displayName?: string;
 }
 
+export interface XopcCloudCompanionProject {
+  id: string;
+  label: string;
+  tier: string;
+  gitBranch?: string;
+  allowCodingAgent?: boolean;
+}
+
+export interface XopcCloudCompanionDevice {
+  deviceId: string;
+  kind: string;
+  displayName: string;
+  platform: string;
+  paused: boolean;
+  screenLocked?: boolean;
+  unattendedMode?: string;
+  activeToolLabel?: string;
+  chromeConnected?: boolean;
+  projects: XopcCloudCompanionProject[];
+  codingAgents: string[];
+}
+
 export interface XopcCloudBootstrap {
   userId?: string;
   email?: string;
@@ -429,6 +451,87 @@ export class XopcCloudAuthClient {
       '/api/cloud/account/delete',
       'POST',
       JSON.stringify({ confirm: 'DELETE' }),
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+  }
+
+  async fetchCompanionDevices(
+    accessToken: string,
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<XopcCloudCompanionDevice[]> {
+    const res = await this.request(
+      secureOrigin(origin),
+      '/api/cloud/companion/devices',
+      'GET',
+      undefined,
+      {
+        'Authorization': 'Bearer ' + accessToken,
+        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
+    const parsed = JSON.parse(res.body) as Record<string, Object>;
+    const rawList = parsed['online'];
+    if (!Array.isArray(rawList)) return [];
+    const devices: XopcCloudCompanionDevice[] = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const item = rawList[i] as Record<string, Object>;
+      if (!item || typeof item['deviceId'] !== 'string') continue;
+      const rawProjects = item['projects'];
+      const projects: XopcCloudCompanionProject[] = [];
+      if (Array.isArray(rawProjects)) {
+        for (let j = 0; j < rawProjects.length; j++) {
+          const p = rawProjects[j] as Record<string, Object>;
+          if (p && typeof p['id'] === 'string' && typeof p['label'] === 'string') {
+            projects.push({
+              id: p['id'] as string,
+              label: p['label'] as string,
+              tier: typeof p['tier'] === 'string' ? (p['tier'] as string) : 'read_only',
+              gitBranch: typeof p['gitBranch'] === 'string' ? (p['gitBranch'] as string) : undefined,
+              allowCodingAgent: p['allowCodingAgent'] === true,
+            });
+          }
+        }
+      }
+      const rawAgents = item['codingAgents'];
+      const codingAgents: string[] = [];
+      if (Array.isArray(rawAgents)) {
+        for (let k = 0; k < rawAgents.length; k++) {
+          if (typeof rawAgents[k] === 'string') codingAgents.push(rawAgents[k] as string);
+        }
+      }
+      devices.push({
+        deviceId: item['deviceId'] as string,
+        kind: typeof item['kind'] === 'string' ? (item['kind'] as string) : 'desktop',
+        displayName: typeof item['displayName'] === 'string' ? (item['displayName'] as string) : 'xopc Desktop',
+        platform: typeof item['platform'] === 'string' ? (item['platform'] as string) : 'desktop',
+        paused: item['paused'] === true,
+        screenLocked: item['screenLocked'] === true,
+        unattendedMode: typeof item['unattendedMode'] === 'string' ? (item['unattendedMode'] as string) : undefined,
+        activeToolLabel: typeof item['activeToolLabel'] === 'string' ? (item['activeToolLabel'] as string) : undefined,
+        chromeConnected: item['chromeConnected'] === true,
+        projects,
+        codingAgents,
+      });
+    }
+    return devices;
+  }
+
+  async setCompanionPaused(
+    accessToken: string,
+    deviceId: string,
+    paused: boolean,
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<void> {
+    const res = await this.request(
+      secureOrigin(origin),
+      `/api/cloud/companion/devices/${encodeURIComponent(deviceId)}/pause`,
+      'POST',
+      JSON.stringify({ paused }),
       {
         'Authorization': 'Bearer ' + accessToken,
         'x-xopc-client-kind': CLOUD_CLIENT_KIND,

@@ -36,6 +36,7 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'companion_project_grep',
   'companion_project_git',
   'companion_coding_status',
+  'companion_coding_diff',
   'sandbox_list_dir',
   'sandbox_read_file',
 ]);

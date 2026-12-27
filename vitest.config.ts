@@ -79,6 +79,7 @@ export default defineConfig({
             'electron/__tests__/menu.test.ts',
             'electron/__tests__/tray.test.ts',
             'electron/__tests__/project-mount-store.test.ts',
+            'electron/__tests__/login-shell-path.test.ts',
             'electron/__tests__/local-coding-runner.test.ts',
             'electron/__tests__/understanding-sources-ipc.test.ts',
             'electron/__tests__/window-lifecycle.test.ts',

@@ -14,6 +14,7 @@ import {
 } from '@xopcai/endpoint-tools-protocol';
 
 import type { ProjectAuditEntry, ProjectMountStore } from '../files/project-mount-store.js';
+import { applyLoginShellPath, resolveLoginShellPath } from '../infra/login-shell-path.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -62,6 +63,7 @@ interface ActiveCodingJob {
   timeoutTimer?: ReturnType<typeof setTimeout>;
   finalized?: boolean;
   journalPath: string;
+  waiters: Set<() => void>;
 }
 
 export interface LocalCodingRunnerOptions {
@@ -89,7 +91,7 @@ function jsonErr(error: string, message?: string) {
   };
 }
 
-function buildCodingChildEnv(cwd: string): NodeJS.ProcessEnv {
+function buildCodingChildEnv(cwd: string, loginPath?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, val] of Object.entries(process.env)) {
     if (val === undefined) continue;
@@ -98,17 +100,19 @@ function buildCodingChildEnv(cwd: string): NodeJS.ProcessEnv {
     env[key] = val;
   }
   env.PWD = cwd;
-  return env;
+  return applyLoginShellPath(env, loginPath);
 }
 
 async function defaultResolveBinary(
   driver: DesktopCodingDriver,
 ): Promise<{ available: boolean; command: string; version?: string }> {
   const cmd = driver === 'claude' ? 'claude' : 'codex';
+  const loginPath = await resolveLoginShellPath().catch(() => undefined);
   try {
     const { stdout } = await execFileAsync(cmd, ['--version'], {
       timeout: 5_000,
       maxBuffer: 16 * 1024,
+      env: applyLoginShellPath({ ...process.env }, loginPath),
     });
     const version = stdout.trim().split('\n')[0]?.slice(0, 120) || undefined;
     return { available: true, command: cmd, ...(version ? { version } : {}) };
@@ -170,6 +174,13 @@ export class LocalCodingRunner {
     return probed.filter((a) => a.available).map((a) => a.id);
   }
 
+  private wakeWaiters(job: ActiveCodingJob): void {
+    if (job.waiters.size === 0) return;
+    const list = [...job.waiters];
+    job.waiters.clear();
+    for (const wake of list) wake();
+  }
+
   private pushEvent(job: ActiveCodingJob, kind: LocalCodingEvent['kind'], text: string, toolName?: string): void {
     const evt: LocalCodingEvent = {
       seq: job.nextSeq,
@@ -184,6 +195,7 @@ export class LocalCodingRunner {
       job.events.splice(0, job.events.length - MAX_EVENTS_IN_MEMORY);
     }
     void appendFile(job.journalPath, `${JSON.stringify(evt)}\n`, 'utf8').catch(() => {});
+    this.wakeWaiters(job);
   }
 
   private async readGitHead(cwd: string): Promise<string | undefined> {
@@ -317,6 +329,18 @@ export class LocalCodingRunner {
     if (typeof frame.thread_id === 'string' && frame.thread_id.trim()) {
       job.externalSessionId = frame.thread_id.trim().slice(0, 200);
     }
+    const type = typeof frame.type === 'string' ? frame.type : '';
+    if (type === 'turn.failed' || type === 'error') {
+      const errObj = frame.error && typeof frame.error === 'object' ? (frame.error as { message?: unknown }) : undefined;
+      const msg = typeof errObj?.message === 'string'
+        ? errObj.message
+        : typeof frame.message === 'string'
+          ? frame.message
+          : 'Codex reported an error';
+      job.error = msg.slice(0, 1_000);
+      this.pushEvent(job, 'error', job.error);
+      return;
+    }
     const item = frame.item && typeof frame.item === 'object' ? (frame.item as Record<string, unknown>) : undefined;
     if (item) {
       if (item.type === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
@@ -398,9 +422,16 @@ export class LocalCodingRunner {
       nextSeq: 0,
       summaryChunks: [],
       journalPath,
+      waiters: new Set(),
     };
     this.jobs.set(jobId, job);
     this.pushEvent(job, 'status', `Started ${driver} in ${mount.label}${worktreeBranch ? ` (worktree ${worktreeBranch})` : ''}`);
+
+    const codexSandboxArgs = permissionMode === 'plan'
+      ? ['--sandbox', 'read-only']
+      : permissionMode === 'auto_edit'
+        ? ['--full-auto', '--sandbox', 'workspace-write']
+        : ['--sandbox', 'workspace-write'];
 
     const spawnArgs = driver === 'claude'
       ? [
@@ -413,17 +444,29 @@ export class LocalCodingRunner {
           ...(model ? ['--model', model] : []),
           ...(resumeSessionId ? ['--resume', resumeSessionId] : []),
         ]
-      : [
-          'exec',
-          '--json',
-          ...(model ? ['--model', model] : []),
-          prompt,
-        ];
+      : resumeSessionId
+        ? [
+            'exec',
+            'resume',
+            resumeSessionId,
+            '--json',
+            ...codexSandboxArgs,
+            ...(model ? ['--model', model] : []),
+            prompt,
+          ]
+        : [
+            'exec',
+            '--json',
+            ...codexSandboxArgs,
+            ...(model ? ['--model', model] : []),
+            prompt,
+          ];
 
+    const loginPath = await resolveLoginShellPath().catch(() => undefined);
     const child = this.spawnFn(binInfo.command, spawnArgs, {
       cwd,
       shell: false,
-      env: buildCodingChildEnv(cwd),
+      env: buildCodingChildEnv(cwd, loginPath),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     job.child = child;
@@ -544,11 +587,39 @@ export class LocalCodingRunner {
     });
   }
 
-  private handleStatus(args: Record<string, unknown>) {
+  private async handleStatus(args: Record<string, unknown>, signal?: AbortSignal) {
     const jobId = String(args.jobId ?? '');
     const job = this.jobs.get(jobId);
     if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
     const sinceSeq = typeof args.sinceSeq === 'number' && args.sinceSeq >= 0 ? Math.trunc(args.sinceSeq) : 0;
+    const waitMs = typeof args.waitMs === 'number' && Number.isFinite(args.waitMs)
+      ? Math.min(15_000, Math.max(0, Math.trunc(args.waitMs)))
+      : 0;
+
+    if (
+      waitMs > 0
+      && job.status === 'running'
+      && !job.pendingPermission
+      && !job.events.some((e) => e.seq >= sinceSeq)
+      && !signal?.aborted
+    ) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          job.waiters.delete(finish);
+          signal?.removeEventListener('abort', finish);
+          resolve();
+        };
+        job.waiters.add(finish);
+        const timer = setTimeout(finish, waitMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', finish, { once: true });
+      });
+    }
+
     const events = job.events.filter((e) => e.seq >= sinceSeq).slice(0, 100);
     const summary = job.summaryChunks.length > 0
       ? job.summaryChunks.join('\n\n').slice(-16_384)
@@ -577,6 +648,133 @@ export class LocalCodingRunner {
       ...(job.error ? { error: job.error } : {}),
       ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
     });
+  }
+
+  private async handleDiff(args: Record<string, unknown>) {
+    const jobId = String(args.jobId ?? '');
+    const job = this.jobs.get(jobId);
+    if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
+
+    try {
+      const [statusRes, statRes, diffRes] = await Promise.all([
+        execFileAsync('git', ['status', '--short'], { cwd: job.cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        execFileAsync('git', ['diff', '--stat', 'HEAD'], { cwd: job.cwd, timeout: 6_000, maxBuffer: 64 * 1024 }).catch(() => ({ stdout: '' })),
+        execFileAsync('git', ['diff', 'HEAD'], { cwd: job.cwd, timeout: 8_000, maxBuffer: 256 * 1024 }).catch(() => ({ stdout: '' })),
+      ]);
+      let rawDiff = diffRes.stdout;
+      if (!rawDiff.trim() && job.gitBaselineSha) {
+        const committed = await execFileAsync('git', ['diff', `${job.gitBaselineSha}..HEAD`], {
+          cwd: job.cwd,
+          timeout: 8_000,
+          maxBuffer: 256 * 1024,
+        }).catch(() => ({ stdout: '' }));
+        rawDiff = committed.stdout;
+      }
+      const maxChars = 60_000;
+      const truncated = rawDiff.length > maxChars;
+      const diff = truncated ? `${rawDiff.slice(0, maxChars)}\n... (diff truncated)` : rawDiff;
+      const changedFiles = statusRes.stdout
+        .split('\n')
+        .map((l) => l.trim().replace(/^[A-Z?]{1,2}\s+/, ''))
+        .filter(Boolean)
+        .slice(0, 100);
+      const gitDiffStat = (statRes.stdout.trim() || job.gitDiffStat || '').slice(0, 8_192) || undefined;
+      return jsonOk({
+        jobId: job.jobId,
+        ...(job.worktreeBranch ? { worktreeBranch: job.worktreeBranch } : {}),
+        ...(gitDiffStat ? { gitDiffStat } : {}),
+        diff,
+        truncated,
+        ...(changedFiles.length > 0 ? { changedFiles } : job.changedFiles ? { changedFiles: job.changedFiles } : {}),
+      });
+    } catch (err) {
+      return jsonErr('CODING_DIFF_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private async handleFinalize(args: Record<string, unknown>) {
+    const jobId = String(args.jobId ?? '');
+    const action = String(args.action ?? '');
+    const job = this.jobs.get(jobId);
+    if (!job) return jsonErr('CODING_JOB_NOT_FOUND', `Unknown coding job ${jobId}`);
+    if (job.status === 'running' || job.status === 'waiting_permission') {
+      return jsonErr('CODING_JOB_STILL_ACTIVE', 'Wait for or cancel the coding job before finalizing its worktree.');
+    }
+    if (!job.worktreeBranch || job.cwd === job.repoRoot) {
+      return jsonOk({
+        jobId: job.jobId,
+        action,
+        applied: false,
+        message: 'This coding job ran directly in the main workspace without an isolated worktree.',
+      });
+    }
+
+    const branch = job.worktreeBranch;
+    if (action === 'discard') {
+      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], {
+        cwd: job.repoRoot,
+        timeout: 10_000,
+      }).catch(() => {});
+      await execFileAsync('git', ['branch', '-D', branch], {
+        cwd: job.repoRoot,
+        timeout: 5_000,
+      }).catch(() => {});
+      job.cwd = job.repoRoot;
+      return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Removed worktree and deleted branch ${branch}.` });
+    }
+
+    if (action === 'keep_branch') {
+      // Auto-commit uncommitted worktree changes onto the isolated branch before removing worktree dir
+      const wtStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.cwd, timeout: 6_000 }).catch(() => ({ stdout: '' }));
+      if (wtStatus.stdout.trim()) {
+        await execFileAsync('git', ['add', '-A'], { cwd: job.cwd, timeout: 6_000 });
+        await execFileAsync(
+          'git',
+          ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
+          { cwd: job.cwd, timeout: 10_000 },
+        );
+      }
+      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], {
+        cwd: job.repoRoot,
+        timeout: 10_000,
+      }).catch(() => {});
+      job.cwd = job.repoRoot;
+      return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Saved changes on branch ${branch} and cleaned temporary worktree.` });
+    }
+
+    if (action === 'merge_to_current') {
+      const mainStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.repoRoot, timeout: 6_000 });
+      if (mainStatus.stdout.trim()) {
+        return jsonErr(
+          'CODING_MAIN_TREE_DIRTY',
+          `Main repository "${job.projectLabel}" has uncommitted changes. Commit or stash them, or choose keep_branch instead.`,
+        );
+      }
+      const wtStatus = await execFileAsync('git', ['status', '--porcelain'], { cwd: job.cwd, timeout: 6_000 }).catch(() => ({ stdout: '' }));
+      if (wtStatus.stdout.trim()) {
+        await execFileAsync('git', ['add', '-A'], { cwd: job.cwd, timeout: 6_000 });
+        await execFileAsync(
+          'git',
+          ['-c', 'commit.gpgsign=false', '-c', 'user.name=xopc', '-c', 'user.email=xopc@local', 'commit', '-m', `xopc: coding job ${job.jobId.slice(0, 8)}`],
+          { cwd: job.cwd, timeout: 10_000 },
+        );
+      }
+      try {
+        await execFileAsync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-edit', branch], { cwd: job.repoRoot, timeout: 15_000 });
+      } catch (mergeErr) {
+        await execFileAsync('git', ['merge', '--abort'], { cwd: job.repoRoot, timeout: 5_000 }).catch(() => {});
+        return jsonErr(
+          'CODING_MERGE_CONFLICT',
+          `Merging ${branch} into current branch failed (${mergeErr instanceof Error ? mergeErr.message : String(mergeErr)}). Reverted merge cleanly; branch ${branch} is preserved.`,
+        );
+      }
+      await execFileAsync('git', ['worktree', 'remove', '--force', job.cwd], { cwd: job.repoRoot, timeout: 10_000 }).catch(() => {});
+      await execFileAsync('git', ['branch', '-d', branch], { cwd: job.repoRoot, timeout: 5_000 }).catch(() => {});
+      job.cwd = job.repoRoot;
+      return jsonOk({ jobId: job.jobId, action, applied: true, branch, message: `Merged ${branch} into current branch and cleaned up worktree.` });
+    }
+
+    return jsonErr('CODING_INVALID_ACTION');
   }
 
   private handleControl(args: Record<string, unknown>) {
@@ -634,15 +832,15 @@ export class LocalCodingRunner {
     const byName = new Map(desktopCodingDescriptors().map((d) => [d.name, d]));
     const wrap = (
       name: string,
-      handler: (args: Record<string, unknown>) => Promise<ReturnType<typeof jsonOk | typeof jsonErr>> | ReturnType<typeof jsonOk | typeof jsonErr>,
+      handler: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<ReturnType<typeof jsonOk | typeof jsonErr>> | ReturnType<typeof jsonOk | typeof jsonErr>,
     ): EndpointToolDefinition => {
       const descriptor = byName.get(name);
       if (!descriptor) throw new Error(`Missing coding descriptor: ${name}`);
       return {
         descriptor,
-        execute: async (args) => {
+        execute: async (args, context) => {
           try {
-            return await handler(args);
+            return await handler(args, context?.signal);
           } catch (err) {
             const code = err instanceof Error ? err.message : 'CODING_OPERATION_FAILED';
             if (/^(?:PROJECT|CODING)_[A-Z_]+$/.test(code)) return jsonErr(code);
@@ -655,14 +853,17 @@ export class LocalCodingRunner {
     return [
       wrap('desktop.coding.probe', async () => jsonOk({ agents: await this.probeAgents() })),
       wrap('desktop.coding.start', (args) => this.handleStart(args)),
-      wrap('desktop.coding.status', (args) => this.handleStatus(args)),
+      wrap('desktop.coding.status', (args, signal) => this.handleStatus(args, signal)),
       wrap('desktop.coding.control', (args) => this.handleControl(args)),
+      wrap('desktop.coding.diff', (args) => this.handleDiff(args)),
+      wrap('desktop.coding.finalize', (args) => this.handleFinalize(args)),
     ];
   }
 
   dispose(): void {
     for (const job of this.jobs.values()) {
       if (job.timeoutTimer) clearTimeout(job.timeoutTimer);
+      this.wakeWaiters(job);
       try {
         job.child?.kill('SIGTERM');
       } catch {

@@ -903,6 +903,32 @@ export const BUILTIN_TOOL_CATALOG = [
     },
   },
   {
+    id: 'companion_coding_diff',
+    category: 'devices',
+    exposure: 'deferred',
+    deferredGroup: 'devices',
+    readOnly: true,
+    scope: 'all',
+    promptSummary: 'Inspect the unified git diff produced by a local desktop coding job',
+    description: {
+      en: 'Inspect the unified git diff and changed files from a local coding agent job.',
+      zh: '查看桌面端本地编码智能体任务产出的完整 Git Diff 与变更文件列表。',
+    },
+  },
+  {
+    id: 'companion_coding_finalize',
+    category: 'devices',
+    exposure: 'deferred',
+    deferredGroup: 'devices',
+    readOnly: false,
+    scope: 'all',
+    promptSummary: 'Merge, keep branch, or discard a completed local coding agent Git worktree',
+    description: {
+      en: 'Merge, keep, or discard a completed local coding agent Git worktree branch.',
+      zh: '合并、保留分支或清理桌面端本地编码任务产出的 Git Worktree。',
+    },
+  },
+  {
     id: 'sandbox_list_dir',
     category: 'devices',
     exposure: 'deferred',

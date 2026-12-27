@@ -10,6 +10,7 @@ import {
 } from '../common/themePalette';
 import { appSettings, XopcSettings } from '../service/settings';
 import { gatewaySession } from '../service/gatewaySession';
+import { XopcCloudCompanionDevice } from '../service/cloudAuth';
 import { common } from '@kit.AbilityKit';
 import { pushNotifications, XopcPushNotifications } from '../service/pushNotifications';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcHubRow, XopcSectionLabel } from './MobileComponents';
@@ -66,6 +67,9 @@ export struct XopcSettingsView {
   @Local cache: XopcMobileCacheService = mobileCacheService;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local deletingCloudAccount: boolean = false;
+  @Local companionDevices: XopcCloudCompanionDevice[] = [];
+  @Local loadingCompanions: boolean = false;
+  @Local togglingCompanionId: string = '';
   aboutToAppear(): void {
     this.selectedLanguage = this.preferences.language;
     this.selectedTheme = this.preferences.theme;
@@ -74,10 +78,43 @@ export struct XopcSettingsView {
     if (!this.section) {
       if (gatewaySession.currentProfile()?.kind === 'cloud') {
         void connectionModel.refreshCloudBootstrap();
+        void this.refreshCompanions();
       }
       const context = this.getUIContext().getHostContext();
       if (context) void this.cache.refresh(context).catch((): void => {});
     }
+  }
+
+  private async refreshCompanions(): Promise<void> {
+    if (this.loadingCompanions) return;
+    this.loadingCompanions = true;
+    try {
+      this.companionDevices = await gatewaySession.fetchCloudCompanionDevices();
+    } catch (_) {
+      // Keep last known snapshot
+    } finally {
+      this.loadingCompanions = false;
+    }
+  }
+
+  private async toggleCompanionPause(dev: XopcCloudCompanionDevice): Promise<void> {
+    if (this.togglingCompanionId) return;
+    this.togglingCompanionId = dev.deviceId;
+    try {
+      await gatewaySession.setCloudCompanionPaused(dev.deviceId, !dev.paused);
+      await this.refreshCompanions();
+    } catch (error) {
+      this.error = (error as Error).message;
+    } finally {
+      this.togglingCompanionId = '';
+    }
+  }
+
+  private companionStatusText(dev: XopcCloudCompanionDevice): string {
+    if (dev.paused) return '已暂停';
+    if (dev.screenLocked && dev.unattendedMode !== 'locked_projects_only') return '锁屏拦截';
+    if (dev.activeToolLabel) return '执行中';
+    return '在线';
   }
   private languageLabel(): ResourceStr {
     return this.selectedLanguage === 'zh-CN' ? '中文' : this.selectedLanguage === 'en-US' ? 'English' : $r('app.string.system');
@@ -296,6 +333,54 @@ export struct XopcSettingsView {
             })
         }.width('100%')
       }.id('cloud-account-section').width('100%').padding(16).margin({ bottom: 8 })
+        .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('本机伴侣（Hybrid Bridge）')
+            .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).layoutWeight(1)
+          Button(this.loadingCompanions ? '刷新中…' : '刷新', { type: ButtonType.Normal })
+            .height(30).padding({ left: 8, right: 8 })
+            .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
+            .enabled(!this.loadingCompanions)
+            .onClick((): void => { void this.refreshCompanions(); })
+        }.width('100%')
+
+        if (this.companionDevices.length === 0) {
+          Text('暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地仓库与 Claude Code。')
+            .fontSize(12).fontColor(this.colors.secondary).width('100%')
+        } else {
+          ForEach(this.companionDevices, (dev: XopcCloudCompanionDevice) => {
+            Column({ space: 4 }) {
+              Row({ space: 8 }) {
+                Text(dev.displayName)
+                  .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                Text(this.companionStatusText(dev))
+                  .fontSize(12).fontColor(dev.paused ? this.colors.danger : this.colors.accent)
+              }.width('100%')
+              if (dev.projects.length > 0) {
+                Text(dev.projects.map((p): string => p.gitBranch ? `${p.label} (${p.gitBranch})` : p.label).join(' · '))
+                  .fontSize(12).fontColor(this.colors.secondary).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
+              if (dev.codingAgents.length > 0) {
+                Text(`本地编码代理：${dev.codingAgents.join(', ')}`)
+                  .fontSize(11).fontColor(this.colors.secondary).width('100%')
+              }
+              if (dev.kind === 'desktop') {
+                Row() {
+                  Button(dev.paused ? '远程恢复桥接' : '远程暂停（Kill Switch）', { type: ButtonType.Normal })
+                    .height(32).padding({ left: 0, right: 8 })
+                    .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
+                    .enabled(this.togglingCompanionId !== dev.deviceId)
+                    .onClick((): void => { void this.toggleCompanionPause(dev); })
+                }.width('100%')
+              }
+            }.width('100%').padding(12).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.surface)
+          }, (dev: XopcCloudCompanionDevice): string => dev.deviceId)
+        }
+      }.id('cloud-companion-section').width('100%').padding(16).margin({ bottom: 8 })
         .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
     }
     if (gatewaySession.currentProfile()) {

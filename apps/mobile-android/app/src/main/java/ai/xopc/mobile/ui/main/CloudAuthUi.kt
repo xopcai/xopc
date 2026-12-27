@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.CLOUD_CONSOLE_BILLING_URL
 import ai.xopc.mobile.gateway.CloudBootstrap
+import ai.xopc.mobile.gateway.CloudCompanionDevice
 import ai.xopc.mobile.gateway.CloudRuntimeStatus
 import ai.xopc.mobile.gateway.GatewayProfile
 import ai.xopc.mobile.theme.themedCorners
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,6 +59,8 @@ internal data class CloudAuthActions(
   val sendOtp: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signInWithOtp: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val refreshBootstrap: suspend () -> CloudBootstrap? = { null },
+  val fetchCompanionDevices: suspend () -> List<CloudCompanionDevice> = { emptyList() },
+  val setCompanionPaused: suspend (String, Boolean) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val redeemInvite: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val joinWaitlist: suspend () -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signOutCloud: (String) -> Unit = {},
@@ -402,6 +407,150 @@ internal fun CloudAccountSettingsSection(
           color = MaterialTheme.colorScheme.error,
         )
       }
+    }
+  }
+
+  // Local Companion (Hybrid Bridge) zero-wake status & remote Kill Switch
+  var companions by remember(profile.gatewayId) { mutableStateOf<List<CloudCompanionDevice>>(emptyList()) }
+  var loadingCompanions by remember(profile.gatewayId) { mutableStateOf(false) }
+  var togglingDeviceId by remember(profile.gatewayId) { mutableStateOf<String?>(null) }
+  var companionError by remember(profile.gatewayId) { mutableStateOf<String?>(null) }
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh"
+
+  LaunchedEffect(profile.gatewayId) {
+    loadingCompanions = true
+    companions = actions.fetchCompanionDevices()
+    loadingCompanions = false
+  }
+
+  Spacer(Modifier.height(8.dp))
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(themedCorners(16))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow)
+      .padding(16.dp)
+      .testTag("cloud-companion-section"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = if (isZh) "本机伴侣（Hybrid Bridge）" else "Local Companion (Hybrid Bridge)",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      TextButton(
+        onClick = {
+          scope.launch {
+            loadingCompanions = true
+            companions = actions.fetchCompanionDevices()
+            loadingCompanions = false
+          }
+        },
+        enabled = !loadingCompanions,
+      ) {
+        Text(if (isZh) "刷新" else "Refresh")
+      }
+    }
+
+    if (companions.isEmpty()) {
+      Text(
+        text = if (isZh) {
+          "暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地仓库与 Claude Code。"
+        } else {
+          "No desktop companion online. Sign in on XOPC Desktop to bridge local repos & Claude Code."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    } else {
+      companions.forEach { dev ->
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(themedCorners(12))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = dev.displayName,
+              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            val statusLabel = when {
+              dev.paused -> if (isZh) "已暂停" else "Paused"
+              dev.screenLocked && dev.unattendedMode != "locked_projects_only" -> if (isZh) "锁屏拦截" else "Locked"
+              !dev.activeToolLabel.isNullOrBlank() -> if (isZh) "执行中" else "Running"
+              else -> if (isZh) "在线" else "Online"
+            }
+            Text(
+              text = statusLabel,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (dev.paused) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+            )
+          }
+          if (dev.projects.isNotEmpty()) {
+            Text(
+              text = dev.projects.joinToString(" · ") { p ->
+                if (!p.gitBranch.isNullOrBlank()) "${p.label} (${p.gitBranch})" else p.label
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          if (dev.codingAgents.isNotEmpty()) {
+            Text(
+              text = (if (isZh) "本地编码代理：" else "Local agents: ") + dev.codingAgents.joinToString(", "),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          if (dev.kind == "desktop") {
+            TextButton(
+              onClick = {
+                scope.launch {
+                  togglingDeviceId = dev.deviceId
+                  companionError = null
+                  val result = actions.setCompanionPaused(dev.deviceId, !dev.paused)
+                  result.onFailure { companionError = it.message }
+                  companions = actions.fetchCompanionDevices()
+                  togglingDeviceId = null
+                }
+              },
+              enabled = togglingDeviceId != dev.deviceId,
+            ) {
+              Text(
+                if (dev.paused) {
+                  if (isZh) "远程恢复桥接" else "Resume bridge"
+                } else {
+                  if (isZh) "远程暂停（Kill Switch）" else "Pause bridge (Kill Switch)"
+                },
+              )
+            }
+          }
+        }
+      }
+    }
+    if (!companionError.isNullOrBlank()) {
+      Text(
+        text = companionError.orEmpty(),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+      )
     }
   }
 

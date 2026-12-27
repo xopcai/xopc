@@ -25,6 +25,28 @@ data class CloudTokens(
   val displayName: String? = null,
 )
 
+data class CloudCompanionProject(
+  val id: String,
+  val label: String,
+  val tier: String,
+  val gitBranch: String? = null,
+  val allowCodingAgent: Boolean = false,
+)
+
+data class CloudCompanionDevice(
+  val deviceId: String,
+  val kind: String,
+  val displayName: String,
+  val platform: String,
+  val paused: Boolean,
+  val screenLocked: Boolean = false,
+  val unattendedMode: String = "locked_block",
+  val activeToolLabel: String? = null,
+  val chromeConnected: Boolean = false,
+  val projects: List<CloudCompanionProject> = emptyList(),
+  val codingAgents: List<String> = emptyList(),
+)
+
 data class CloudBootstrap(
   val userId: String? = null,
   val email: String? = null,
@@ -343,6 +365,90 @@ class CloudAuthClient(
     val res = transport.execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/account/delete",
+      "POST",
+      body,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+  }
+
+  fun fetchCompanionDevices(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String): List<CloudCompanionDevice> {
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/companion/devices",
+      "GET",
+      null,
+      mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
+      ),
+    )
+    if (res.status !in 200..299) throw parseCloudError(res)
+    val online = JSONObject(res.body).optJSONArray("online") ?: return emptyList()
+    val out = mutableListOf<CloudCompanionDevice>()
+    for (i in 0 until online.length()) {
+      val item = online.optJSONObject(i) ?: continue
+      val deviceId = item.optString("deviceId").takeIf(String::isNotBlank) ?: continue
+      val projectsJson = item.optJSONArray("projects")
+      val projects = buildList {
+        if (projectsJson != null) {
+          for (j in 0 until projectsJson.length()) {
+            val p = projectsJson.optJSONObject(j) ?: continue
+            val pid = p.optString("id").takeIf(String::isNotBlank) ?: continue
+            val label = p.optString("label").takeIf(String::isNotBlank) ?: continue
+            add(
+              CloudCompanionProject(
+                id = pid,
+                label = label,
+                tier = p.optString("tier", "read_only"),
+                gitBranch = p.optString("gitBranch").takeIf(String::isNotBlank),
+                allowCodingAgent = p.optBoolean("allowCodingAgent", false),
+              ),
+            )
+          }
+        }
+      }
+      val agentsJson = item.optJSONArray("codingAgents")
+      val codingAgents = buildList {
+        if (agentsJson != null) {
+          for (k in 0 until agentsJson.length()) {
+            agentsJson.optString(k).takeIf(String::isNotBlank)?.let(::add)
+          }
+        }
+      }
+      out.add(
+        CloudCompanionDevice(
+          deviceId = deviceId,
+          kind = item.optString("kind", "desktop"),
+          displayName = item.optString("displayName", "xopc Desktop"),
+          platform = item.optString("platform", "desktop"),
+          paused = item.optBoolean("paused", false),
+          screenLocked = item.optBoolean("screenLocked", false),
+          unattendedMode = item.optString("unattendedMode", "locked_block"),
+          activeToolLabel = item.optString("activeToolLabel").takeIf(String::isNotBlank),
+          chromeConnected = item.optBoolean("chromeConnected", false),
+          projects = projects,
+          codingAgents = codingAgents,
+        ),
+      )
+    }
+    return out
+  }
+
+  fun setCompanionPaused(
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    accessToken: String,
+    deviceId: String,
+    paused: Boolean,
+  ) {
+    val encodedId = java.net.URLEncoder.encode(deviceId, "UTF-8").replace("+", "%20")
+    val body = JSONObject().put("paused", paused).toString()
+    val res = transport.execute(
+      PairingProtocol.secureOrigin(origin),
+      "/api/cloud/companion/devices/$encodedId/pause",
       "POST",
       body,
       mapOf(

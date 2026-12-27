@@ -657,6 +657,44 @@ class GatewaySession internal constructor(
     return bootstrap
   }
 
+  fun fetchCloudCompanionDevices(): List<CloudCompanionDevice> {
+    val active = synchronized(this) { profile } ?: return emptyList()
+    if (!active.isCloud) return emptyList()
+    val origin = cloudOriginFor(active)
+    val bearer = token()
+    return try {
+      cloudAuth.fetchCompanionDevices(origin, bearer)
+    } catch (error: CloudAuthException) {
+      if (error.status != 401) throw error
+      val refreshed = synchronized(tokenLock) {
+        if (accessToken == bearer) accessToken = null
+        store.remove("access.${active.gatewayId}")
+        store.remove("access-exp.${active.gatewayId}")
+        token()
+      }
+      cloudAuth.fetchCompanionDevices(origin, refreshed)
+    }
+  }
+
+  fun setCloudCompanionPaused(deviceId: String, paused: Boolean) {
+    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
+    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
+    val origin = cloudOriginFor(active)
+    val bearer = token()
+    try {
+      cloudAuth.setCompanionPaused(origin, bearer, deviceId, paused)
+    } catch (error: CloudAuthException) {
+      if (error.status != 401) throw error
+      val refreshed = synchronized(tokenLock) {
+        if (accessToken == bearer) accessToken = null
+        store.remove("access.${active.gatewayId}")
+        store.remove("access-exp.${active.gatewayId}")
+        token()
+      }
+      cloudAuth.setCompanionPaused(origin, refreshed, deviceId, paused)
+    }
+  }
+
   fun redeemCloudInvite(code: String): CloudBootstrap? {
     val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
     require(active.isCloud) { "NOT_CLOUD_PROFILE" }
