@@ -6,6 +6,7 @@ import {
   XOPC_RADIUS_SM,
   XOPC_SHEET_PADDING_X,
 } from '../common/designTokens';
+import { xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import {
   XopcSpaceAccentPreset,
@@ -16,6 +17,7 @@ import {
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
 import { XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
+import { XopcSpaceShareSheet } from './SpaceShareSheet';
 
 interface AccentPresetOption {
   id: XopcSpaceAccentPreset;
@@ -69,6 +71,7 @@ export struct XopcSpaceQuickSettingsSheet {
   @Local saving: boolean = false;
   @Local statusBanner: string = '';
   @Local errorMessage: string = '';
+  @Local showShareSheet: boolean = false;
 
   aboutToAppear(): void {
     this.editedName = this.space.name;
@@ -140,6 +143,14 @@ export struct XopcSpaceQuickSettingsSheet {
       this.errorMessage = err instanceof Error ? err.message : '切换版本失败';
     }
     this.saving = false;
+  }
+
+  @Builder
+  private shareSheetBuilder() {
+    XopcSpaceShareSheet({
+      space: this.space,
+      onClose: (): void => { this.showShareSheet = false; },
+    })
   }
 
   @Builder
@@ -296,6 +307,16 @@ export struct XopcSpaceQuickSettingsSheet {
           // App Actions & Navigation
           Column({ space: 4 }) {
             this.actionRow(
+              $r('sys.symbol.share'),
+              '云端分享 (*.xopc.space)',
+              '发布与协作',
+              'space-settings-share',
+              (): void => {
+                this.showShareSheet = true;
+              },
+            )
+
+            this.actionRow(
               $r('sys.symbol.wand_and_stars'),
               '微调这个应用',
               '',
@@ -440,5 +461,6 @@ export struct XopcSpaceQuickSettingsSheet {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors.panel)
+    .bindSheet($$this.showShareSheet, this.shareSheetBuilder, xopcSheetOptions('large'))
   }
 }
