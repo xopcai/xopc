@@ -33,7 +33,10 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     @State private var takeoverPulseTask: Task<Void, Never>?
     @State private var keyboardHeight: CGFloat = 0
     @State private var canvasHeight: CGFloat = 0
+    @State private var otpCodeDraft = ""
+    @State private var qrSavedNotice = false
     @FocusState private var addressFieldFocused: Bool
+    @FocusState private var otpFieldFocused: Bool
 
     private var vaultLease: BrowserVaultLease? {
         guard isTakeover, store.hasControlFrame else { return nil }
@@ -103,9 +106,15 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 if store.isSliderDragMode, isTakeover {
                     sliderDragModeBar
                 }
+                if isTakeover, showQuickOtpBar {
+                    quickOtpInputBar
+                }
                 gestureCanvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+                if isTakeover, showQrHelperBar {
+                    quickQrHelperBar
+                }
                 if let codeExpiry {
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
                         let seconds = Int(ceil(codeExpiry.timeIntervalSince(tick.date)))
@@ -131,7 +140,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
 
             if isTakeover {
                 BrowserHiddenTextInput(
-                    isFocused: !showingVault && !isEditingAddress && store.shouldActivateKeyboard,
+                    isFocused: !showingVault && !isEditingAddress && !otpFieldFocused && store.shouldActivateKeyboard,
                     focusInfo: store.remoteFocus,
                     vaultQuickFillLabel: quickFillVaultLabel,
                     onVaultQuickFill: { handleKeyboardVaultQuickFill() },
@@ -373,6 +382,7 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             }
 
             if isTakeover {
+                let resolvedReady = store.looksResolved || status?.looksResolved == true
                 Button {
                     MobileHaptics.medium()
                     Task { await store.handback() }
@@ -380,15 +390,18 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                     HStack(spacing: 5) {
                         if store.isBusy {
                             ProgressView().controlSize(.mini).tint(mobileTheme.onAction)
+                        } else if resolvedReady {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2.weight(.semibold))
                         }
-                        Text(store.isBusy ? "正在交还…" : "交给助手")
+                        Text(store.isBusy ? "正在交还…" : (resolvedReady ? "已完成，交还助手" : "交给助手"))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(mobileTheme.onAction)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
-                    .background(mobileTheme.action, in: Capsule())
+                    .background(resolvedReady ? Color.green : mobileTheme.action, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isBusy)
@@ -486,6 +499,91 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             .padding(.vertical, 5)
         }
         .background(Color(red: 14.0 / 255.0, green: 16.0 / 255.0, blue: 20.0 / 255.0))
+    }
+
+    private var showQuickOtpBar: Bool {
+        status?.assistanceCategory == .mfa
+            || status?.assistanceFormHints?.hasOtpInput == true
+            || store.remoteFocus?.autocomplete == "one-time-code"
+    }
+
+    private var showQrHelperBar: Bool {
+        status?.assistanceFormHints?.hasQrLoginCue == true
+    }
+
+    private var quickOtpInputBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "key.horizontal.fill")
+                .font(.caption)
+                .foregroundStyle(mobileTheme.action)
+            TextField("短信/动态验证码（支持自动填充）", text: $otpCodeDraft)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.white)
+                .textContentType(.oneTimeCode)
+                .keyboardType(.asciiCapableNumberPad)
+                .focused($otpFieldFocused)
+                .submitLabel(.send)
+                .onSubmit { sendOtpDraft() }
+            Button {
+                sendOtpDraft()
+            } label: {
+                Text("填入")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(mobileTheme.action, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(otpCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.08))
+    }
+
+    private var quickQrHelperBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "qrcode")
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.85))
+            Text(qrSavedNotice ? "已保存到相册，可前往微信/App 相册扫码" : "手机无法直扫本机二维码？可存图扫码")
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.85))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                Task {
+                    let ok = await store.saveCurrentFrameToPhotos()
+                    if ok {
+                        MobileHaptics.medium()
+                        qrSavedNotice = true
+                        try? await Task.sleep(for: .seconds(4))
+                        qrSavedNotice = false
+                    }
+                }
+            } label: {
+                Text(qrSavedNotice ? "已保存" : "保存二维码")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.18), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(0.08))
+    }
+
+    private func sendOtpDraft() {
+        let code = otpCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        store.sendInput(.text(code))
+        otpCodeDraft = ""
+        otpFieldFocused = false
+        MobileHaptics.medium()
     }
 
     private var addressToolbar: some View {

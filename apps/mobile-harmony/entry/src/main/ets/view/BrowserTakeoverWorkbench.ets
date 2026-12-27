@@ -58,6 +58,7 @@ export struct XopcBrowserTakeoverWorkbench {
   @Local copiedUrl: boolean = false;
   @Local toolsMenuOpen: boolean = false;
   @Local vaultOpenTrigger: number = 0;
+  @Local otpDraft: string = '';
   @Local reticleVisible: boolean = false;
   @Local reticleX: number = 0;
   @Local reticleY: number = 0;
@@ -601,7 +602,9 @@ export struct XopcBrowserTakeoverWorkbench {
         Button({ type: ButtonType.Normal }) {
           Text(this.live.busyAction === 'handback'
             ? $r('app.string.browser_takeover_handing_back')
-            : $r('app.string.browser_takeover_handback'))
+            : ((this.live.looksResolved || this.live.status?.looksResolved === true)
+              ? '已完成，交还助手'
+              : $r('app.string.browser_takeover_handback')))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.onAccent)
@@ -610,7 +613,9 @@ export struct XopcBrowserTakeoverWorkbench {
         .height(32)
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
-        .backgroundColor(this.colors.accent)
+        .backgroundColor((this.live.looksResolved || this.live.status?.looksResolved === true)
+          ? '#16A34A'
+          : this.colors.accent)
         .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '')
         .onClick((): void => {
@@ -635,6 +640,54 @@ export struct XopcBrowserTakeoverWorkbench {
       .padding({ top: this.topInset + 8, bottom: 6, left: 12, right: 12 })
       .backgroundColor(this.colors.surface)
       .alignItems(VerticalAlign.Center)
+
+      // Quick OTP input bar for MFA / verification code takeover
+      if (this.live.status?.assistanceCategory === 'mfa'
+        || this.live.status?.assistanceFormHints?.hasOtpInput === true
+        || this.live.focus?.autocomplete === 'one-time-code') {
+        Row({ space: 8 }) {
+          TextInput({ text: this.otpDraft, placeholder: '输入短信 / 动态验证码' })
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(13)
+            .type(InputType.Number)
+            .backgroundColor(this.colors.panel)
+            .borderRadius(8)
+            .padding({ left: 10, right: 10 })
+            .onChange((val: string): void => {
+              this.otpDraft = val.slice(0, 32);
+            })
+            .onSubmit((): void => {
+              const code = this.otpDraft.trim();
+              if (code.length > 0) {
+                const evt: BrowserTextEvent = { kind: 'text', text: code };
+                this.live.sendInteractiveInput(evt);
+                this.otpDraft = '';
+              }
+            })
+          Button('填入', { type: ButtonType.Normal })
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(8)
+            .fontSize(12)
+            .fontColor(this.colors.onAccent)
+            .backgroundColor(this.colors.accent)
+            .enabled(this.otpDraft.trim().length > 0)
+            .onClick((): void => {
+              const code = this.otpDraft.trim();
+              if (code.length > 0) {
+                const evt: BrowserTextEvent = { kind: 'text', text: code };
+                this.live.sendInteractiveInput(evt);
+                this.otpDraft = '';
+                xopcHaptic('medium');
+              }
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 4, bottom: 6 })
+        .backgroundColor(this.colors.surface)
+        .alignItems(VerticalAlign.Center)
+      }
 
       // Compact Multi-Tab Strip
       if ((this.live.status?.tabs?.length ?? 0) > 0) {

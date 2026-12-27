@@ -169,6 +169,15 @@ const managedEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   epoch: z.number().int().positive(),
 });
+const managedPauseGraceBodySchema = z.strictObject({
+  clientId: managedClientIdSchema,
+  epoch: z.number().int().positive(),
+  graceMs: z.number().int().min(10_000).max(60_000).optional(),
+});
+const managedRecoverAssistanceBodySchema = z.strictObject({
+  clientId: managedClientIdSchema,
+  waitId: z.string().min(1).max(160).optional(),
+});
 const managedOptionalEpochBodySchema = z.strictObject({
   clientId: managedClientIdSchema,
   epoch: z.number().int().positive().optional(),
@@ -554,6 +563,44 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
   });
 
+  authenticated.post('/api/browser/managed/:conversationId/pause-grace', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c) || !service.managedBrowserLive) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser control is not authorized.' } }, 403);
+    const parsed = managedPauseGraceBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid background grace request.' } }, 400);
+    try {
+      const actor = managedActor(c, parsed.data.clientId);
+      const payload = service.managedBrowserLive.pauseForBackgroundGrace(
+        c.req.param('conversationId'),
+        actor.actorKey,
+        parsed.data.epoch,
+        parsed.data.graceMs,
+      );
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return managedErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/browser/managed/:conversationId/recover-assistance', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canViewBrowserPreview(c) || !service.managedBrowserLive) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser recovery is not authorized.' } }, 403);
+    const parsed = managedRecoverAssistanceBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid recovery request.' } }, 400);
+    try {
+      const actor = managedActor(c, parsed.data.clientId);
+      const payload = await service.recoverManagedBrowserAssistance(
+        c.req.param('conversationId'),
+        parsed.data.waitId,
+        actor.actorKey,
+        actor.deviceId,
+      );
+      return c.json({ ok: true, payload });
+    } catch (error) {
+      return managedErrorResponse(c, error);
+    }
+  });
+
   authenticated.post('/api/browser/managed/:conversationId/release', async (c) => {
     c.header('Cache-Control', 'no-store');
     if (!canViewBrowserPreview(c) || !service.managedBrowserLive) return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser control is not authorized.' } }, 403);
@@ -613,8 +660,10 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     }
     try {
       const actor = managedActor(c, parsed.data.clientId);
-      await service.managedBrowserLive.stopTask(c.req.param('conversationId'), actor.actorKey,
+      const conversationId = c.req.param('conversationId');
+      await service.managedBrowserLive.stopTask(conversationId, actor.actorKey,
         parsed.data.browserSessionId, parsed.data.assistanceId, parsed.data.runId);
+      service.emit?.('browser.assistance.settled', { conversationId });
       return c.json({ ok: true });
     } catch (error) {
       return managedErrorResponse(c, error);

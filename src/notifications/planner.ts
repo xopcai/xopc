@@ -108,6 +108,13 @@ function taskPlan(payload: unknown): NotificationPlan | null {
         : undefined;
   if (!type) return null;
   const waitId = typeof data.waitId === 'string' ? data.waitId : undefined;
+  if (type === 'task.needs_input' && waitId && isXopcDatabaseOpen()) {
+    const browserWait = getSqliteDatabase()
+      .prepare("SELECT json_extract(condition_json, '$.browserAssistanceId') AS assistanceId FROM task_waits WHERE task_id = ? AND wait_id = ?")
+      .get(taskId, waitId) as { assistanceId: string | null } | undefined;
+    // Browser takeover waits publish a dedicated high-priority browser assistance notification with direct WebRTC route.
+    if (browserWait?.assistanceId) return null;
+  }
   const target = { kind: 'task' as const, taskId };
   const notificationPayload = { taskId, sourceEventId, ...(waitId ? { waitId } : {}) };
   if (!isTaskInputNotificationActionable({ type, target, payload: notificationPayload })) return null;

@@ -2,8 +2,16 @@ export interface XopcNotificationTarget { kind: string; conversationId?: string;
 export interface XopcNotificationRoute { gatewayId: string; eventId: string; target: XopcNotificationTarget; }
 
 export function isBrowserTakeoverNotification(target: XopcNotificationTarget): boolean {
-  return target.kind === 'browser_takeover' || (target.kind === 'chat' && typeof target.browserWaitId === 'string'
-    && /^[A-Za-z0-9_.:-]{1,160}$/.test(target.browserWaitId));
+  if (target.kind === 'browser_takeover') return true;
+  const hasValidWait = typeof target.browserWaitId === 'string'
+    && /^[A-Za-z0-9_.:-]{1,160}$/.test(target.browserWaitId);
+  if (!hasValidWait) return false;
+  if (target.kind === 'chat') return true;
+  if (target.kind === 'task' && typeof target.conversationId === 'string'
+    && /^[A-Za-z0-9_.:-]{1,160}$/.test(target.conversationId)) {
+    return true;
+  }
+  return false;
 }
 
 export function notificationRoute(json: string, gatewayId: string): XopcNotificationRoute | undefined {

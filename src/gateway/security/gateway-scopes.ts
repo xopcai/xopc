@@ -91,7 +91,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return 'vault.manage';
   }
   if (method === 'GET' && /^\/api\/browser\/managed\/[^/]+\/frame$/.test(path)) return 'sessions.read';
-  if (method === 'POST' && /^\/api\/browser\/managed\/[^/]+\/(?:takeover|heartbeat|release|handback|input|viewport|stop|vault-fill|vault-totp|vault-save)$/.test(path)) return 'agents.run';
+  if (method === 'POST' && /^\/api\/browser\/managed\/[^/]+\/(?:takeover|heartbeat|pause-grace|recover-assistance|release|handback|input|viewport|stop|vault-fill|vault-totp|vault-save)$/.test(path)) return 'agents.run';
   if (method === 'GET' && /^\/api\/browser\/assistance\/[^/]+\/vault$/.test(path)) return 'sessions.read';
   if (method === 'POST' && /^\/api\/browser\/assistance\/[^/]+\/(?:vault-login|vault-otp)$/.test(path)) return 'agents.run';
   if (method === 'POST' && /^\/api\/browser\/extension\/[^/]+\/(?:focus|resume)$/.test(path)) return 'agents.run';

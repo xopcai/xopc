@@ -34,8 +34,15 @@ private val notificationTargetId = Regex("[A-Za-z0-9_.:-]{1,160}")
 internal fun JSONObject.isBrowserTakeoverTarget(): Boolean = when (optString("kind")) {
   "browser_takeover" -> true
   "chat" -> (opt("browserWaitId") as? String)?.matches(notificationTargetId) == true
+  "task" -> (opt("browserWaitId") as? String)?.matches(notificationTargetId) == true
+    && (opt("conversationId") as? String)?.matches(notificationTargetId) == true
   else -> false
 }
+
+internal data class MobilePushAckResult(
+  val target: JSONObject?,
+  val browserTakeover: JSONObject? = null,
+)
 
 internal fun isBrowserTakeoverPush(data: Map<String, String>, route: String): Boolean {
   if (data["kind"] == "browser_takeover" || data["category"] == "browser_takeover") return true
@@ -224,10 +231,14 @@ internal class MobilePushClient(private val context: Context, private val sessio
     return null
   }
 
-  suspend fun acknowledge(click: MobilePushClick, expectedProfileGatewayId: String = click.gatewayId): JSONObject? =
+  suspend fun acknowledge(click: MobilePushClick, expectedProfileGatewayId: String = click.gatewayId): MobilePushAckResult =
     withContext(Dispatchers.IO) {
-      JSONObject(session.request("/api/notifications/${click.eventId}/ack", "POST",
-        """{"surface":"mobile"}""", expectedGatewayId = expectedProfileGatewayId)).optJSONObject("target")
+      val parsed = JSONObject(session.request("/api/notifications/${click.eventId}/ack", "POST",
+        """{"surface":"mobile"}""", expectedGatewayId = expectedProfileGatewayId))
+      MobilePushAckResult(
+        target = parsed.optJSONObject("target"),
+        browserTakeover = parsed.optJSONObject("browserTakeover"),
+      )
     }
 }
 
@@ -259,6 +270,18 @@ class XopcFirebaseMessagingService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
     val route = message.data[pushRouteExtra] ?: return
     val click = MobilePushClick.decode(route) ?: return
+    if (message.data["xopc_action"] == "dismiss") {
+      val manager = NotificationManagerCompat.from(this)
+      val tag = message.data["tag"]?.takeIf(String::isNotBlank)
+        ?: message.data["browserWaitId"]?.takeIf(String::isNotBlank)?.let { "bw:$it" }
+      if (tag != null) {
+        // Cancel both FCM background system-tray notifications (id=0) and app-posted notifications.
+        manager.cancel(tag, 0)
+        manager.cancel(tag, (click.gatewayId + ":" + tag).hashCode())
+      }
+      manager.cancel((click.gatewayId + ":" + click.eventId).hashCode())
+      return
+    }
     val title = message.notification?.title?.takeIf(String::isNotBlank)
       ?: message.data["title"]?.takeIf(String::isNotBlank)
     val body = message.notification?.body?.takeIf(String::isNotBlank)
@@ -272,7 +295,9 @@ class XopcFirebaseMessagingService : FirebaseMessagingService() {
     val targetChannel = if (isTakeover) browserTakeoverChannelId else channelId
     val intent = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
       .putExtra(pushRouteExtra, route)
-    val id = (click.gatewayId + ":" + click.eventId).hashCode()
+    val tag = message.data["tag"]?.takeIf(String::isNotBlank)
+      ?: message.data["browserWaitId"]?.takeIf(String::isNotBlank)?.let { "bw:$it" }
+    val id = if (tag != null) (click.gatewayId + ":" + tag).hashCode() else (click.gatewayId + ":" + click.eventId).hashCode()
     val open = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val builder = NotificationCompat.Builder(this, targetChannel)
       .setSmallIcon(R.drawable.brand_mark_monochrome)
@@ -284,6 +309,9 @@ class XopcFirebaseMessagingService : FirebaseMessagingService() {
       builder.setPriority(NotificationCompat.PRIORITY_HIGH)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
     }
-    try { manager.notify(id, builder.build()) } catch (_: SecurityException) { }
+    try {
+      if (tag != null) manager.notify(tag, id, builder.build())
+      else manager.notify(id, builder.build())
+    } catch (_: SecurityException) { }
   }
 }

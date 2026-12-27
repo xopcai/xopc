@@ -89,6 +89,17 @@ interface ManagedEpochBody {
   epoch: number;
 }
 
+interface ManagedPauseGraceBody {
+  clientId: string;
+  epoch: number;
+  graceMs: number;
+}
+
+interface ManagedRecoverAssistanceBody {
+  clientId: string;
+  waitId?: string;
+}
+
 interface ManagedOptionalEpochBody {
   clientId: string;
   epoch?: number;
@@ -213,6 +224,7 @@ interface InboundDcMessage {
   snapshot?: Object;
   focus?: Object;
   active?: boolean;
+  looksResolved?: boolean;
   controlOwner?: string;
   code?: string;
   message?: string;
@@ -645,6 +657,28 @@ export class BrowserLiveAccess {
     return parsed;
   }
 
+  async pauseGrace(conversationId: string, clientId: string, epoch: number, graceMs: number = 60000): Promise<BrowserLiveStatus | undefined> {
+    const body: ManagedPauseGraceBody = { clientId, epoch, graceMs };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/pause-grace',
+      'POST',
+      JSON.stringify(body)
+    );
+    return parseEnvelopeStatus(raw);
+  }
+
+  async recoverAssistance(conversationId: string, clientId: string, waitId?: string): Promise<BrowserLiveStatus> {
+    const body: ManagedRecoverAssistanceBody = waitId ? { clientId, waitId } : { clientId };
+    const raw = await gatewaySession.request(
+      '/api/browser/managed/' + encodeURIComponent(conversationId) + '/recover-assistance',
+      'POST',
+      JSON.stringify(body)
+    );
+    const parsed = parseEnvelopeStatus(raw);
+    if (!parsed) throw new Error('INVALID_BROWSER_STATUS');
+    return parsed;
+  }
+
   async handbackExtension(conversationId: string): Promise<void> {
     const raw = await gatewaySession.request(
       '/api/browser/extension/' + encodeURIComponent(conversationId) + '/resume',
@@ -797,6 +831,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
   @Trace panOffsetY: number = 0;
   @Trace focusPulseRevision: number = 0;
   @Trace backgroundPrivacyShield: boolean = false;
+  @Trace looksResolved: boolean = false;
   @Trace assistanceVaultOpen: boolean = false;
   @Trace assistanceVaultConversationId: string = '';
   @Trace assistanceVaultId: string = '';
@@ -1216,6 +1251,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     this.displayMode = mode;
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
+    this.looksResolved = false;
     this.stopInlineThumbnailLoop(false);
     this.errorMessage = '';
     this.resetZoom();
@@ -1228,6 +1264,24 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       return;
     }
     this.ensureStreamStarted(latest);
+  }
+
+  async openTakeoverFromNotification(conversationId: string, browserWaitId?: string): Promise<void> {
+    if (!conversationId) return;
+    let latest = await this.refreshStatus(conversationId);
+    if (!latest || !latest.available || latest.status === 'ended') {
+      try {
+        const recovered = await this.access.recoverAssistance(conversationId, this.clientId(), browserWaitId);
+        this.updateStatusCache(conversationId, recovered);
+        latest = recovered;
+      } catch (_) {
+        // Wait may already be settled or non-recoverable; stay on the conversation view.
+        return;
+      }
+    }
+    if (latest && latest.available && latest.mode === 'managed' && latest.browserSessionId) {
+      await this.startTakeover(conversationId, latest);
+    }
   }
 
   async startTakeover(conversationId: string, target?: BrowserLiveStatus): Promise<void> {
@@ -1247,6 +1301,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     this.displayMode = 'takeover';
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
+    this.looksResolved = false;
     this.stopInlineThumbnailLoop(true);
     this.busyAction = 'takeover';
     this.errorMessage = '';
@@ -1312,6 +1367,7 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     this.busyAction = 'release';
     this.backgroundPrivacyShield = false;
     this.backgroundResumeConversationId = '';
+    this.looksResolved = false;
     this.keyboardOpen = false;
     this.dragSliderMode = false;
     this.focus = undefined;
@@ -1500,17 +1556,36 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
       this.applyPrivacyMode(true);
     }
     if (inTakeover) {
-      this.backgroundPrivacyShield = true;
-      this.backgroundResumeConversationId = this.conversationId;
+      const cat = this.status?.assistanceCategory;
+      const allowGrace = (cat === 'login' || cat === 'mfa' || cat === 'captcha' || cat === 'payment')
+        && (this.status?.controlEpoch ?? 0) > 0
+        && this.conversationId !== '';
       this.keyboardOpen = false;
       this.dragSliderMode = false;
       this.stopHeartbeatLoop();
       this.releaseSnapshotPixelMap();
       const privacyMsg: WebBridgePrivacyMessage = { type: 'privacy', active: true };
       this.postToWebBridge(privacyMsg);
-      void this.releaseControlIfOwned();
-      if (this.displayMode === 'takeover') {
-        this.displayMode = 'watch';
+      if (allowGrace && this.status) {
+        const cid = this.conversationId;
+        const epoch = this.status.controlEpoch;
+        void this.access.pauseGrace(cid, this.clientId(), epoch, 60000).then((graced: BrowserLiveStatus | undefined): void => {
+          if (graced) this.updateStatusCache(cid, graced);
+        }).catch((): void => {
+          this.backgroundPrivacyShield = true;
+          this.backgroundResumeConversationId = cid;
+          void this.releaseControlIfOwned();
+          if (this.displayMode === 'takeover') {
+            this.displayMode = 'watch';
+          }
+        });
+      } else {
+        this.backgroundPrivacyShield = true;
+        this.backgroundResumeConversationId = this.conversationId;
+        void this.releaseControlIfOwned();
+        if (this.displayMode === 'takeover') {
+          this.displayMode = 'watch';
+        }
       }
     }
   }
@@ -1530,7 +1605,11 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
           this.applyPrivacyMode(true);
           return;
         }
-        if (this.displayMode !== 'takeover' && !latest.ownControl) {
+        if (this.displayMode === 'takeover' && latest.ownControl) {
+          const resumePrivacyMsg: WebBridgePrivacyMessage = { type: 'privacy', active: false };
+          this.postToWebBridge(resumePrivacyMsg);
+          this.startHeartbeatLoop();
+        } else if (this.displayMode !== 'takeover' && !latest.ownControl) {
           this.applyPrivacyMode(false);
         }
         this.ensureStreamStarted(latest);
@@ -1691,10 +1770,17 @@ export class XopcBrowserLiveController implements XopcLiveWebBridge {
     if (msg.type === 'status' && msg.snapshot) {
       const parsed = parseBrowserLiveStatus(msg.snapshot);
       if (parsed && this.conversationId) {
+        if (parsed.looksResolved === true) this.looksResolved = true;
         this.updateStatusCache(this.conversationId, parsed);
         if (!parsed.available || parsed.status === 'ended') {
           this.closeInternal(false);
         }
+      }
+      return;
+    }
+    if (msg.type === 'takeover_hint') {
+      if (msg.looksResolved === true) {
+        this.looksResolved = true;
       }
       return;
     }

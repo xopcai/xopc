@@ -1051,7 +1051,7 @@ export struct XopcHomeView {
       this.placeDestination(stack, item, false, false);
     }
     if (isBrowserTakeoverNotification(route.target) && route.target.conversationId) {
-      void browserLiveController.refreshStatus(route.target.conversationId);
+      void browserLiveController.openTakeoverFromNotification(route.target.conversationId, route.target.browserWaitId);
     }
   }
 

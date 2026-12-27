@@ -879,6 +879,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/browser/tabs',
       '/api/browser/preview/conv-1/outcome-thumbnail',
       '/api/browser/managed/conv-1/viewport',
+      '/api/browser/managed/conv-1/pause-grace',
+      '/api/browser/managed/conv-1/recover-assistance',
       '/api/browser/managed/conv-1/stop',
       '/api/browser/managed/conv-1/focus-window',
       '/api/browser/managed/conv-1/vault-fill',

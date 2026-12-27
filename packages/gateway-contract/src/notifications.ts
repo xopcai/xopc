@@ -7,7 +7,12 @@ export const NotificationTargetSchema = z.discriminatedUnion('kind', [
     assistant: z.boolean().optional(),
     browserWaitId: z.string().min(1).max(160).optional(),
   }),
-  z.object({ kind: z.literal('task'), taskId: z.string().min(1) }),
+  z.object({
+    kind: z.literal('task'),
+    taskId: z.string().min(1),
+    conversationId: z.string().min(1).optional(),
+    browserWaitId: z.string().min(1).max(160).optional(),
+  }),
   z.object({
     kind: z.literal('automation_run'),
     automationId: z.string().min(1),

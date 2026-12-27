@@ -90,6 +90,7 @@ export interface BrowserLiveStatus {
   controlEpoch: number;
   vaultOrigin?: string;
   privacyPaused: boolean;
+  looksResolved?: boolean;
   focus?: RemoteFocusInfo;
   tabs?: BrowserTabSummary[];
 }
@@ -520,6 +521,7 @@ export function parseBrowserLiveStatus(raw: Object | undefined | null): BrowserL
     controlOwner: readString(rec, 'controlOwner'),
     controlEpoch: epochRaw !== undefined && epochRaw >= 0 ? Math.floor(epochRaw) : 0,
     privacyPaused: readBoolean(rec, 'privacyPaused') ?? false,
+    looksResolved: readBoolean(rec, 'looksResolved'),
     focus: parseRemoteFocusInfo(rec['focus']),
     tabs: parseBrowserTabs(rec['tabs'])
   };

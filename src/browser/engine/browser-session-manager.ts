@@ -25,6 +25,7 @@ import {
   type BrowserRuntimeProfile,
 } from '../runtime/browser-profile.js';
 import { BrowserUploadStaging } from '../upload-staging.js';
+import { assertBrowserUrlAllowed, matchesDomainRule } from '../url-policy.js';
 import type { BrowserVaultService } from '../vault/browser-vault.js';
 import { BrowserCodeEngine, type BrowserScriptOutcome } from './browser-engine.js';
 import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
@@ -212,6 +213,38 @@ export class BrowserSessionManager {
   getRuntimeContext(conversationId: string): string | undefined {
     if (!this.sessions.has(conversationId) && !this.readTabBinding(conversationId)) return undefined;
     return formatBrowserRuntimeContext(this.describeProfile(conversationId));
+  }
+
+  async recoverAssistanceSession(
+    conversationId: string,
+    url: string,
+    preferredTarget?: BrowserPreferredTarget,
+  ): Promise<{ sessionId: string; url: string; title: string }> {
+    const config = this.options.getConfig();
+    const allowedPrivateHosts = config.security?.allowedPrivateHosts ?? [];
+    let privateHostAllowed = false;
+    try {
+      const hostname = new URL(url).hostname;
+      privateHostAllowed = allowedPrivateHosts.some((rule) => matchesDomainRule(hostname, rule));
+    } catch {
+      privateHostAllowed = false;
+    }
+    assertBrowserUrlAllowed(url, { privateHostAllowed });
+    const active = await this.ensureSession(conversationId, preferredTarget ?? 'builtin');
+    active.pinned = true;
+    active.lastUsedAt = Date.now();
+    await active.controller.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+    const currentUrl = active.controller.safePageUrl() || url;
+    const currentTitle = await active.controller.safePageTitle();
+    this.options.liveSink?.setSource(conversationId, {
+      browserSessionId: active.sessionId,
+      handle: active.liveHandle,
+      url: currentUrl,
+      title: currentTitle,
+      driver: toActivityDriver(active.unified.backendKind),
+    });
+    this.options.liveSink?.notifyNeedsUser?.(conversationId);
+    return { sessionId: active.sessionId, url: currentUrl, title: currentTitle };
   }
 
   async executeScript(

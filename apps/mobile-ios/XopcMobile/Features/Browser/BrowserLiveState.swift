@@ -58,6 +58,8 @@ final class BrowserLiveStore {
     private(set) var isAppInactive = false
     private(set) var isScreenCaptured = UIScreen.main.isCaptured
     private(set) var backgroundReleasedForPrivacy = false
+    private(set) var looksResolved = false
+    private(set) var isRecoveringAssistance = false
     private(set) var webViewSessionID = UUID()
 
     var isSliderDragMode = false
@@ -265,6 +267,7 @@ final class BrowserLiveStore {
         activeConversationID = conversationID
         presentation = preferMiniPiP ? .miniPiP : .fullWatch
         backgroundReleasedForPrivacy = false
+        looksResolved = false
         inlineThumbnailTask?.cancel()
         inlineThumbnailTask = nil
         inlineThumbnailConversationID = nil
@@ -282,6 +285,7 @@ final class BrowserLiveStore {
         clearDismissedAutoOpen(for: conversationID)
         let switchingConversation = activeConversationID != conversationID
         errorMessage = nil
+        looksResolved = target.looksResolved == true
 
         if switchingConversation, activeConversationID != nil {
             closeViewer(releaseRemoteControl: true, markDismissed: false)
@@ -299,6 +303,54 @@ final class BrowserLiveStore {
         }
         pendingTakeover = target
         resumePendingTakeover()
+    }
+
+    func openTakeoverFromNotification(conversationID: String, ack: BrowserTakeoverAckInfo?) async {
+        guard !conversationID.isEmpty, let configuration, configuration.isUsableForNetwork else { return }
+        if ack?.state == "settled" {
+            await refreshStatus(for: conversationID)
+            return
+        }
+        if ack?.state == "recoverable" {
+            isRecoveringAssistance = true
+            defer { isRecoveringAssistance = false }
+            if let recovered = try? await GatewayClient(configuration: configuration).recoverManagedBrowserAssistance(
+                conversationID: conversationID,
+                clientID: clientID,
+                waitId: ack?.waitId
+            ) {
+                applyAuthoritativeStatus(recovered, for: conversationID)
+                if recovered.available, recovered.mode == .managed {
+                    openTakeoverDirectly(conversationID: conversationID, target: recovered)
+                    return
+                }
+            }
+        }
+        await refreshStatus(for: conversationID)
+        if let current = status(for: conversationID), current.available, current.mode == .managed,
+           current.browserSessionId?.isEmpty == false
+        {
+            openTakeoverDirectly(conversationID: conversationID, target: current)
+        }
+    }
+
+    func saveCurrentFrameToPhotos() async -> Bool {
+        guard let conversationID = activeConversationID, let configuration, configuration.isUsableForNetwork else {
+            return false
+        }
+        if let image = fallbackFrameImage {
+            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+            return true
+        }
+        guard let fetched = try? await GatewayClient(configuration: configuration).fetchManagedBrowserFrame(
+            conversationID: conversationID,
+            after: 0,
+            clientID: clientID
+        ), case let .frame(data, _, _, _) = fetched, let image = UIImage(data: data) else {
+            return false
+        }
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        return true
     }
 
     private func resumePendingTakeover() {
@@ -339,11 +391,13 @@ final class BrowserLiveStore {
         }
         let closingRequestID = activeRequestID
         let shouldRelease = releaseRemoteControl && ownsControlLease
+        looksResolved = false
 
         leaseRenewTask?.cancel()
         leaseRenewTask = nil
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
+        looksResolved = false
         snapshotPollTask?.cancel()
         snapshotPollTask = nil
 
@@ -456,6 +510,7 @@ final class BrowserLiveStore {
         let epochToRelease = controlEpoch > 0 ? controlEpoch : nil
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
+        looksResolved = false
         ownsControlLease = false
         isKeyboardForcedOpen = false
         isSliderDragMode = false
@@ -488,6 +543,7 @@ final class BrowserLiveStore {
         let epochToHandback = ownsControlLease && controlEpoch > 0 ? controlEpoch : nil
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
+        looksResolved = false
         isKeyboardForcedOpen = false
         isSliderDragMode = false
         remoteFocus = nil
@@ -724,7 +780,15 @@ final class BrowserLiveStore {
                 leaseRenewTask?.cancel()
                 leaseRenewTask = nil
                 if ownsControlLease {
-                    backgroundReleasedForPrivacy = true
+                    let category = activeStatus?.assistanceCategory
+                    let allowBackgroundGrace = (category == .login || category == .mfa || category == .captcha || category == .payment)
+                        && activeStatus?.controlEpoch != nil
+                        && activeConversationID != nil
+                        && configuration != nil
+                    if allowBackgroundGrace {
+                        self.controlHeartbeatTask?.cancel()
+                        self.controlHeartbeatTask = nil
+                    }
                     var bgTaskID: UIBackgroundTaskIdentifier = .invalid
                     bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "xopc.browser.release") {
                         if bgTaskID != .invalid {
@@ -739,7 +803,22 @@ final class BrowserLiveStore {
                                 bgTaskID = .invalid
                             }
                         }
-                        await release(minimizeAfter: false)
+                        if allowBackgroundGrace,
+                           let conversationID = self.activeConversationID,
+                           let epoch = self.activeStatus?.controlEpoch,
+                           let configuration = self.configuration,
+                           let graced = try? await GatewayClient(configuration: configuration).pauseManagedBrowserForBackgroundGrace(
+                               conversationID: conversationID,
+                               clientID: self.clientID,
+                               epoch: epoch,
+                               graceMs: 60_000
+                           )
+                        {
+                            self.applyAuthoritativeStatus(graced, for: conversationID)
+                            return
+                        }
+                        self.backgroundReleasedForPrivacy = true
+                        await self.release(minimizeAfter: false)
                     }
                 }
             }
@@ -748,6 +827,9 @@ final class BrowserLiveStore {
             if let activeConversationID {
                 Task {
                     await refreshStatus(for: activeConversationID)
+                    if self.ownsControlLease, self.controlHeartbeatTask == nil {
+                        self.startControlHeartbeat(conversationID: activeConversationID)
+                    }
                     if let requestID = self.activeRequestID, self.leaseRenewTask == nil {
                         self.startLeaseRenewLoop(requestID: requestID)
                     }
@@ -1178,6 +1260,7 @@ final class BrowserLiveStore {
         struct BaseMessage: Decodable {
             let type: String
             let active: Bool?
+            let looksResolved: Bool?
             let code: String?
             let message: String?
             let focus: RemoteFocusInfo?
@@ -1188,7 +1271,12 @@ final class BrowserLiveStore {
         switch message.type {
         case "status":
             if let snapshot = message.snapshot, let conversationID = activeConversationID {
+                if snapshot.looksResolved == true { looksResolved = true }
                 applyAuthoritativeStatus(snapshot, for: conversationID)
+            }
+        case "takeover_hint":
+            if message.looksResolved == true {
+                looksResolved = true
             }
         case "focus":
             if let focus = message.focus {
@@ -1312,6 +1400,9 @@ final class BrowserLiveStore {
 
     private func applyAuthoritativeStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
+            if activeConversationID == conversationID {
+                looksResolved = false
+            }
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
             inlineThumbnailsByConversation.removeValue(forKey: conversationID)
             syncInlineThumbnailLoop(for: conversationID, status: nil)
@@ -1322,6 +1413,13 @@ final class BrowserLiveStore {
             return
         }
 
+        if activeConversationID == conversationID {
+            if status.looksResolved == true {
+                looksResolved = true
+            } else if status.ownControl != true {
+                looksResolved = false
+            }
+        }
         statusesByConversation[conversationID] = status
         maybeAutoOpenMiniPiP(for: conversationID, status: status)
         guard activeConversationID == conversationID else { return }
@@ -1346,6 +1444,9 @@ final class BrowserLiveStore {
 
     private func applyBroadcastStatus(_ status: BrowserPreviewStatus, for conversationID: String) {
         if !status.available || status.resolvedStatus == .ended {
+            if activeConversationID == conversationID {
+                looksResolved = false
+            }
             statusesByConversation[conversationID] = status.outcome == nil ? nil : status
             inlineThumbnailsByConversation.removeValue(forKey: conversationID)
             syncInlineThumbnailLoop(for: conversationID, status: nil)
@@ -1394,6 +1495,7 @@ final class BrowserLiveStore {
     private func handleControlLost(message: String?) {
         controlHeartbeatTask?.cancel()
         controlHeartbeatTask = nil
+        looksResolved = false
         ownsControlLease = false
         isKeyboardForcedOpen = false
         isSliderDragMode = false

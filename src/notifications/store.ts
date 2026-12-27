@@ -339,3 +339,13 @@ export function cancelNotificationDelivery(eventId: string, deviceId: string): v
     last_error = 'Clarification is no longer actionable', updated_at = ?
     WHERE event_id = ? AND device_id = ? AND status = 'pending'`).run(Date.now(), eventId, deviceId);
 }
+
+export function listDeliveredPushTargetsByDedupeKey(dedupeKey: string): NotificationDelivery[] {
+  const now = Date.now();
+  return (getSqliteDatabase().prepare(
+    `${DELIVERY_JOIN}
+     WHERE e.dedupe_key = ?
+       AND d.status IN ('accepted', 'delivered')
+       AND n.enabled = 1 AND n.permissions = 'granted' AND n.lease_expires_at > ?`,
+  ).all(dedupeKey, now) as NotificationDeliveryRow[]).map(deliveryFromRow);
+}

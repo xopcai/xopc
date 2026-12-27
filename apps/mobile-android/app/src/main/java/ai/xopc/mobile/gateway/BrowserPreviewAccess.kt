@@ -74,6 +74,7 @@ internal data class BrowserPreviewStatus(
   val controlEpoch: Int = 0,
   val vaultOrigin: String? = null,
   val privacyPaused: Boolean = false,
+  val looksResolved: Boolean = false,
   val focus: RemoteFocusInfo? = null,
   val tabs: List<BrowserTabSummary> = emptyList(),
 )
@@ -147,6 +148,7 @@ internal fun parseBrowserPreviewStatus(json: JSONObject): BrowserPreviewStatus {
     controlEpoch = json.optInt("controlEpoch", 0),
     vaultOrigin = json.optString("vaultOrigin").takeIf { it.isNotBlank() && it != "null" },
     privacyPaused = json.optBoolean("privacyPaused"),
+    looksResolved = json.optBoolean("looksResolved", false),
     focus = parseRemoteFocusInfo(json.optJSONObject("focus")),
     tabs = parseBrowserTabs(json.optJSONArray("tabs")),
   )
@@ -533,6 +535,42 @@ internal class BrowserPreviewAccess(private val gateway: GatewaySession, private
         "/api/browser/managed/$conversationId/heartbeat",
         method = "POST",
         body = JSONObject().put("clientId", clientId).put("epoch", epoch).toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseStatus(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun managedPauseGrace(
+    gatewayId: String,
+    conversationId: String,
+    clientId: String,
+    epoch: Int,
+    graceMs: Int = 60_000,
+  ): BrowserPreviewStatus =
+    runInterruptible(Dispatchers.IO) {
+      val raw = gateway.request(
+        "/api/browser/managed/$conversationId/pause-grace",
+        method = "POST",
+        body = JSONObject().put("clientId", clientId).put("epoch", epoch).put("graceMs", graceMs).toString(),
+        expectedGatewayId = gatewayId,
+      )
+      parseStatus(JSONObject(raw).getJSONObject("payload"))
+    }
+
+  suspend fun managedRecoverAssistance(
+    gatewayId: String,
+    conversationId: String,
+    clientId: String,
+    waitId: String? = null,
+  ): BrowserPreviewStatus =
+    runInterruptible(Dispatchers.IO) {
+      val body = JSONObject().put("clientId", clientId).apply {
+        if (!waitId.isNullOrBlank()) put("waitId", waitId)
+      }
+      val raw = gateway.request(
+        "/api/browser/managed/$conversationId/recover-assistance",
+        method = "POST",
+        body = body.toString(),
         expectedGatewayId = gatewayId,
       )
       parseStatus(JSONObject(raw).getJSONObject("payload"))

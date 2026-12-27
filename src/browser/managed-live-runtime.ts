@@ -40,9 +40,40 @@ import type {
 const log = createLogger('ManagedBrowserLive');
 
 export const MANAGED_BROWSER_CONTROL_LEASE_MS = 10_000;
+export const MANAGED_BROWSER_BACKGROUND_GRACE_MS = 60_000;
 const SCREENCAST_IDLE_STOP_MS = 15_000;
 const MAX_PENDING_INPUTS = 32;
 const MAX_WEBRTC_VIEWERS_PER_CONVERSATION = 2;
+
+const BARRIER_URL_RE = /(?:^|[/?#._-])(?:login|signin|sign-in|log-in|passport|sso|oauth|authorize|auth\/login|account\/login|cas\/login|captcha|challenge|verify|turnstile|arkose|geetest|waf-verify|security-check|2fa|mfa|otp|checkout|payment|pay|cashier)(?:$|[/?#._-])/i;
+
+function isHttpUrl(raw?: string): boolean {
+  return Boolean(raw && /^https?:\/\//i.test(raw.trim()));
+}
+
+function normalizedUrlPath(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return raw.trim();
+  }
+}
+
+function computeLooksResolved(wait: ReturnType<typeof browserAssistance>, currentUrl: string): boolean {
+  if (!wait || wait.status !== 'open' || !isHttpUrl(currentUrl) || !isHttpUrl(wait.checkpoint.url)) {
+    return false;
+  }
+  const category = wait.checkpoint.category;
+  const startedOnBarrier = BARRIER_URL_RE.test(wait.checkpoint.url)
+    || category === 'login'
+    || category === 'captcha'
+    || category === 'mfa'
+    || category === 'payment';
+  if (!startedOnBarrier) return false;
+  if (normalizedUrlPath(currentUrl) === normalizedUrlPath(wait.checkpoint.url)) return false;
+  return !BARRIER_URL_RE.test(currentUrl);
+}
 
 const ALLOWED_KEYS = new Set<BrowserInteractiveKey>([
   'Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Home', 'End',
@@ -106,6 +137,8 @@ export interface ManagedBrowserLiveSnapshot {
   controlOwner?: string;
   controlEpoch: number;
   privacyPaused: boolean;
+  /** True when the user appears to have navigated past the login/verification barrier during takeover. */
+  looksResolved?: boolean;
   hasThumbnail?: boolean;
   focus?: RemoteFocusInfo;
 }
@@ -184,6 +217,7 @@ interface ManagedLiveEntry {
   /** Last non-sensitive Agent-driven JPEG frame kept for post-run visual receipt (cleared on human takeover). */
   lastCleanFrame?: Uint8Array;
   lastCleanFrameAt?: number;
+  lastResolvedHintUrl?: string;
   frameWaiters: Set<FrameWaiter>;
   webrtcViewers: Map<string, WebRtcViewerSession>;
   inputQueue: Promise<unknown>;
@@ -519,10 +553,16 @@ export class ManagedBrowserLiveRuntime {
   isSessionPinned(conversationId: string): boolean {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed) return false;
-    if (entry.controlOwner && entry.controlOwner.leaseExpiresAt > Date.now()) return true;
+    const now = Date.now();
+    if (entry.controlOwner && entry.controlOwner.leaseExpiresAt > now) return true;
     if (entry.runId && activeBrowserApproval(conversationId, entry.runId)) return true;
     const wait = browserAssistance(conversationId);
-    return Boolean(wait && ['open', 'queued', 'resuming'].includes(wait.status));
+    if (!wait) return false;
+    if (wait.status === 'queued' || wait.status === 'resuming') return true;
+    if (wait.status === 'open') {
+      return !wait.pinDeadlineAt || now < wait.pinDeadlineAt;
+    }
+    return false;
   }
 
   isHumanControlled(conversationId: string): boolean {
@@ -599,6 +639,9 @@ export class ManagedBrowserLiveRuntime {
           ...(approvalTargetRect ? { targetRect: approvalTargetRect } : {}),
         }
       : undefined;
+    const looksResolved = ownControl && openWait?.status === 'open'
+      ? computeLooksResolved(openWait, url || entry.url)
+      : false;
     return {
       available: !entry.stopped,
       mode: 'managed',
@@ -633,6 +676,7 @@ export class ManagedBrowserLiveRuntime {
       controlOwner: owner?.deviceName,
       controlEpoch: entry.controlEpoch,
       privacyPaused,
+      ...(looksResolved ? { looksResolved: true } : {}),
       ...(ownControl && entry.latestFocus ? { focus: entry.latestFocus } : {}),
     };
   }
@@ -825,6 +869,7 @@ export class ManagedBrowserLiveRuntime {
         });
       }
       entry.controlEpoch += 1;
+      entry.lastResolvedHintUrl = undefined;
       entry.controlOwner = {
         actorKey: actor.actorKey,
         principalId: actor.principalId,
@@ -865,7 +910,45 @@ export class ManagedBrowserLiveRuntime {
       throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Browser control lease is no longer active.', 409);
     }
     entry.controlOwner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
+    this.maybeEmitTakeoverResolvedHint(entry);
     return this.status(conversationId, actorKey)!;
+  }
+
+  /**
+   * Temporarily extends the control lease (up to 60s) when a mobile user switches to
+   * SMS / Authenticator / WeChat during login, MFA, or CAPTCHA verification so control
+   * is not lost while fetching a verification code or scanning a QR code.
+   */
+  pauseForBackgroundGrace(
+    conversationId: string,
+    actorKey: string,
+    epoch: number,
+    graceMs = MANAGED_BROWSER_BACKGROUND_GRACE_MS,
+  ): ManagedBrowserLiveSnapshot {
+    const entry = this.requireLiveEntry(conversationId);
+    this.expireControlLeaseIfNeeded(entry);
+    if (!entry.controlOwner || entry.controlOwner.actorKey !== actorKey || entry.controlOwner.epoch !== epoch) {
+      throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Browser control lease is no longer active.', 409);
+    }
+    const clampedGrace = Math.min(MANAGED_BROWSER_BACKGROUND_GRACE_MS, Math.max(MANAGED_BROWSER_CONTROL_LEASE_MS, Math.floor(graceMs)));
+    entry.controlOwner.leaseExpiresAt = Date.now() + clampedGrace;
+    return this.status(conversationId, actorKey)!;
+  }
+
+  private maybeEmitTakeoverResolvedHint(entry: ManagedLiveEntry): void {
+    const owner = entry.controlOwner;
+    if (!owner) return;
+    const wait = browserAssistance(entry.conversationId);
+    const currentUrl = entry.handle.getUrl() || '';
+    if (!currentUrl || currentUrl === entry.lastResolvedHintUrl) return;
+    if (!computeLooksResolved(wait, currentUrl)) return;
+    entry.lastResolvedHintUrl = currentUrl;
+    for (const viewer of entry.webrtcViewers.values()) {
+      if (!viewer.closed && viewer.peer.actor.actorKey === owner.actorKey) {
+        viewer.publisher?.sendControl({ type: 'takeover_hint', looksResolved: true, url: currentUrl });
+      }
+    }
+    this.emitStatusChanged(entry.conversationId);
   }
 
   release(conversationId: string, actorKey: string, epoch?: number): ManagedBrowserLiveSnapshot | undefined {
@@ -916,6 +999,7 @@ export class ManagedBrowserLiveRuntime {
     }
     entry.controlOwner = undefined;
     entry.vaultOwner = undefined;
+    entry.lastResolvedHintUrl = undefined;
     this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
     this.refreshViewerPrivacy(entry);
@@ -952,6 +1036,7 @@ export class ManagedBrowserLiveRuntime {
     if (!entry || entry.closed) return;
     entry.controlOwner = undefined;
     entry.vaultOwner = undefined;
+    entry.lastResolvedHintUrl = undefined;
     this.stopFocusProbe(entry);
     this.deps.setHumanControlled?.(conversationId, false);
     this.refreshViewerPrivacy(entry);
@@ -1604,6 +1689,9 @@ export class ManagedBrowserLiveRuntime {
     for (const entry of [...this.entries.values()]) {
       if (entry.closed) continue;
       this.expireControlLeaseIfNeeded(entry);
+      if (entry.controlOwner) {
+        this.maybeEmitTakeoverResolvedHint(entry);
+      }
       for (const viewer of [...entry.webrtcViewers.values()]) {
         if (viewer.expiresAt <= now || !viewer.peer.isActive() || !this.available(entry.conversationId)) {
           this.closeWebRtcSessionInternal(entry, viewer, 'expired');

@@ -40,8 +40,27 @@ struct MobilePushTarget: Decodable, Equatable, Sendable {
     }
 
     var isBrowserTakeover: Bool {
-        kind == "browser_takeover" || (kind == "chat" && browserWaitId.map(MobilePushClick.validID) == true)
+        kind == "browser_takeover"
+            || ((kind == "chat" || kind == "task")
+                && browserWaitId.map(MobilePushClick.validID) == true
+                && conversationId.map(MobilePushClick.validID) == true)
     }
+}
+
+struct BrowserTakeoverAckInfo: Decodable, Equatable, Sendable {
+    let state: String
+    let waitId: String?
+    let conversationId: String?
+    let browserSessionId: String?
+    let category: String?
+    let url: String?
+    let title: String?
+    let reason: String?
+}
+
+struct MobilePushAckResult: Equatable, Sendable {
+    let target: MobilePushTarget?
+    let browserTakeover: BrowserTakeoverAckInfo?
 }
 
 private struct MobilePushRegistration: Encodable {
@@ -56,6 +75,7 @@ private struct MobilePushResponse: Decodable {
     let ok: Bool
     let gatewayId: String?
     let target: MobilePushTarget?
+    let browserTakeover: BrowserTakeoverAckInfo?
 }
 
 @MainActor @Observable final class MobilePush {
@@ -250,11 +270,11 @@ private struct MobilePushResponse: Decodable {
 
     private var activeForegroundChat: MobilePushForegroundChat?
 
-    func acknowledge(_ eventID: String, using configuration: GatewayConfiguration) async throws -> MobilePushTarget? {
+    func acknowledge(_ eventID: String, using configuration: GatewayConfiguration) async throws -> MobilePushAckResult {
         let body = try JSONEncoder().encode(["surface": "mobile"])
         let result: MobilePushResponse = try await GatewayClient(configuration: configuration)
             .request(path: "/api/notifications/\(eventID)/ack", method: "POST", body: body, timeout: 15)
-        return result.target
+        return MobilePushAckResult(target: result.target, browserTakeover: result.browserTakeover)
     }
 }
 
@@ -270,6 +290,35 @@ final class MobilePushDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     func application(_: UIApplication, didFailToRegisterForRemoteNotificationsWithError _: Error) {
         MobilePush.shared.didFailRegistration()
+    }
+
+    func application(
+        _: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard let action = userInfo["xopc_action"] as? String, action == "dismiss" else {
+            completionHandler(.noData)
+            return
+        }
+        let targetWaitID = userInfo["browserWaitId"] as? String
+        let targetConversationID = userInfo["conversationId"] as? String
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+            let matching = delivered.compactMap { item -> String? in
+                let info = item.request.content.userInfo
+                if let targetWaitID, let itemWait = info["browserWaitId"] as? String, itemWait == targetWaitID {
+                    return item.request.identifier
+                }
+                if let targetConversationID, item.request.content.threadIdentifier == "browser-takeover:\(targetConversationID)" {
+                    return item.request.identifier
+                }
+                return nil
+            }
+            if !matching.isEmpty {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: matching)
+            }
+            completionHandler(matching.isEmpty ? .noData : .newData)
+        }
     }
 
     nonisolated func userNotificationCenter(
