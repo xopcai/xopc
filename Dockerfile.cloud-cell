@@ -99,7 +99,7 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     fi && \
     apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git gosu hostname libnss3-tools lsof openssl procps python3 tini && \
+      ca-certificates curl git gosu hostname libnss3-tools lsof nftables openssl procps python3 tini && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
@@ -163,6 +163,59 @@ if [ "$(id -u)" = "0" ]; then
     chown -R node:node "$STATE_DIR" /home/node/.config/xopc
   else
     chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" /home/node/.config/xopc 2>/dev/null || true
+  fi
+  # Layer 2 L4 Kernel Egress Lock (runs once as root right before permanently dropping privileges via gosu).
+  # Complements Fly.io host-level Network Policy by restricting destination IPs to Fly 6PN proxy, fdaa::3 DNS, and optional TURN relays.
+  if [ "${XOPC_EGRESS_L4_LOCK:-}" = "true" ] && [ -n "${HTTP_PROXY:-}" ] && command -v nft >/dev/null 2>&1; then
+    ORG_6PN_PREFIX="fdaa::/16"
+    if [ -r /proc/net/if_inet6 ]; then
+      RAW_6PN="$(awk '$1 ~ /^fdaa/ { print $1; exit }' /proc/net/if_inet6 || true)"
+      if [ "${#RAW_6PN}" -eq 32 ]; then
+        ORG_6PN_PREFIX="${RAW_6PN:0:4}:${RAW_6PN:4:4}:${RAW_6PN:8:4}::/48"
+      fi
+    fi
+    PROXY_PORT="$(printf '%s' "$HTTP_PROXY" | sed -nE 's|^https?://[^/:]+:([0-9]+).*|\1|p')"
+    PROXY_PORT="${PROXY_PORT:-8080}"
+    S3_PORT="$(printf '%s' "${LITESTREAM_S3_ENDPOINT:-}" | sed -nE 's|^https?://[^/:]+:([0-9]+).*|\1|p')"
+    S3_PORT="${S3_PORT:-8081}"
+    if [ "$PROXY_PORT" = "$S3_PORT" ]; then
+      NFT_PROXY_PORTS="$PROXY_PORT"
+    else
+      NFT_PROXY_PORTS="${PROXY_PORT}, ${S3_PORT}"
+    fi
+    NFT_CONF="/tmp/xopc-egress.nft"
+    {
+      printf 'table inet xopc_egress {\n'
+      printf '  chain output {\n'
+      printf '    type filter hook output priority 0; policy drop;\n'
+      printf '    oifname "lo" accept\n'
+      printf '    ct state established,related accept\n'
+      printf '    ip6 nexthdr icmpv6 accept\n'
+      printf '    ip6 daddr fdaa::3 udp dport 53 accept\n'
+      printf '    ip6 daddr fdaa::3 tcp dport 53 accept\n'
+      printf '    ip6 daddr %s tcp dport { %s } accept\n' "$ORG_6PN_PREFIX" "$NFT_PROXY_PORTS"
+      if [ -n "${XOPC_EGRESS_ALLOWED_TURN_IPS:-}" ]; then
+        IFS=',' read -ra TURN_IPS <<< "$XOPC_EGRESS_ALLOWED_TURN_IPS"
+        for RAW_IP in "${TURN_IPS[@]}"; do
+          CLEAN_IP="$(printf '%s' "$RAW_IP" | tr -d '[:space:]')"
+          if printf '%s' "$CLEAN_IP" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'; then
+            printf '    ip daddr %s udp dport 3478 accept\n' "$CLEAN_IP"
+            printf '    ip daddr %s tcp dport { 3478, 5349 } accept\n' "$CLEAN_IP"
+          fi
+        done
+      fi
+      printf '    meta l4proto tcp reject with tcp reset\n'
+      printf '    reject\n'
+      printf '  }\n'
+      printf '}\n'
+    } > "$NFT_CONF"
+    nft delete table inet xopc_egress 2>/dev/null || true
+    if nft -f "$NFT_CONF" 2>/dev/null; then
+      echo "[cloud-cell] L4 netfilter egress lock enabled (6pn=${ORG_6PN_PREFIX}, ports=${NFT_PROXY_PORTS}, turn=${XOPC_EGRESS_ALLOWED_TURN_IPS:-none})" >&2
+    else
+      echo "[cloud-cell] WARN: L4 netfilter egress lock skipped (nftables unsupported in this runtime)" >&2
+    fi
+    rm -f "$NFT_CONF"
   fi
   exec gosu node "$0" "$@"
 fi
