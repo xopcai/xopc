@@ -76,9 +76,10 @@ run('codelinter', ['-c', join(project, 'code-linter.json5'), '-f', 'json', '-e',
 const diagnostics = JSON.parse(readFileSync(lintReport, 'utf8')).flatMap((file) => file.messages ?? []);
 if (diagnostics.length) throw new Error(`CodeLinter returned ${diagnostics.length} diagnostics.`);
 const app = JSON.parse(readFileSync(join(project, 'AppScope/app.json5'), 'utf8')).app;
+const defaultToolchain = process.platform === 'linux' ? '26.0.0.865' : '26.0.0.821';
 writeFileSync(join(output, 'build-info.json'), JSON.stringify({
   commit: process.env.GITHUB_SHA ?? 'local',
-  toolchain: '26.0.0.821',
+  toolchain: process.env.HARMONY_TOOLS_VERSION || defaultToolchain,
   minimumApi: 23,
   targetApi: 26,
   compatibleSdkVersion: product.compatibleSdkVersion,

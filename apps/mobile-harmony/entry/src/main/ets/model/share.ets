@@ -27,9 +27,11 @@ export interface XopcShareItem {
 export interface XopcShareListPayload { shares: XopcShareItem[]; }
 export interface XopcShareListEnvelope { ok: boolean; payload: XopcShareListPayload; }
 
+export type XopcHostedPublicationKind = 'session_document' | 'note_document' | 'static_site' | 'file_artifact' | 'living_space';
+
 export interface XopcHostedPublicationRecord {
   id: string;
-  kind: 'session_document' | 'note_document' | 'static_site' | 'file_artifact' | 'living_space';
+  kind: XopcHostedPublicationKind;
   title: string;
   description?: string | null;
   status: 'staging' | 'active' | 'revoked' | 'suspended';

@@ -51,7 +51,7 @@ import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
-import { XopcSessionsViewModel } from '../viewmodel/SessionsViewModel';
+import { XopcSessionsViewModel } from '../viewmodel/sessionsViewModel';
 import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewModel';
 import { XopcSidebarGroupBy, XopcSidebarSessionFilter, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';

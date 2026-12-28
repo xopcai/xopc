@@ -1,6 +1,6 @@
 import { gatewaySession } from './gatewaySession';
 import {
-  XopcHostedNotePublicationEnvelope, XopcHostedPublicationListEnvelope, XopcHostedPublicationRecord,
+  XopcHostedNotePublicationEnvelope, XopcHostedPublicationKind, XopcHostedPublicationListEnvelope, XopcHostedPublicationRecord,
   XopcSessionSharePreview, XopcSessionSharePreviewEnvelope, XopcShareItem, XopcShareKind, XopcShareListEnvelope,
   XopcShareResult, XopcShareResultEnvelope
 } from '../model/share';
@@ -29,7 +29,7 @@ function validateShare(result: XopcShareResult): XopcShareResult {
   return result;
 }
 
-function mapHostedKind(kind: XopcHostedPublicationRecord['kind']): XopcShareKind {
+function mapHostedKind(kind: XopcHostedPublicationKind): XopcShareKind {
   if (kind === 'note_document') return 'note';
   if (kind === 'session_document') return 'session';
   if (kind === 'static_site') return 'site';
