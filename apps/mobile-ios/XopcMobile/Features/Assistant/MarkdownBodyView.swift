@@ -14,6 +14,7 @@ struct MarkdownBodyView: View {
     var onToggleTask: ((Int, Bool) -> Void)?
     var onBlockTap: ((Int) -> Void)?
     var onOpenAttachment: ((NoteAttachment) -> Void)?
+    var inlineSelection: InlineMarkdownSelectionConfig?
 
     private static let syncParseLimitUTF16 = 16384
 
@@ -47,49 +48,30 @@ struct MarkdownBodyView: View {
         let entries = buildRenderEntries(from: displayedParts)
         let mathEnabled = displayedParts.reduce(0) { $0 + MathMarkdownSyntax.candidateCount($1.block) } <= 256
 
+        let useInlineProseSelection = inlineSelection != nil && !streaming && !collapsibleHeadings && onBlockTap == nil
+        let segments = useInlineProseSelection
+            ? MarkdownRenderSegment.build(
+                from: entries,
+                mathEnabled: mathEnabled,
+                collapsibleHeadings: collapsibleHeadings,
+                spacingAt: { blockTopSpacing(at: $0, in: entries) }
+            )
+            : []
+
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                if !entry.hidden {
-                    MarkdownPartView(
-                        entry: entry,
-                        configuration: configuration,
-                        conversationID: conversationID,
-                        noteID: noteID,
-                        noteAttachments: noteAttachments,
-                        streaming: streaming && entry.id == allParts.last?.id,
-                        mathEnabled: mathEnabled,
-                        collapsibleHeadings: collapsibleHeadings,
-                        isCollapsed: collapsedHeadings.contains(entry.id),
-                        onToggleCollapse: {
-                            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
-                                if collapsedHeadings.contains(entry.id) {
-                                    collapsedHeadings.remove(entry.id)
-                                } else {
-                                    collapsedHeadings.insert(entry.id)
-                                }
-                            }
-                        },
-                        onToggleTask: onToggleTask,
-                        onBlockTap: onBlockTap,
-                        onOpenAttachment: onOpenAttachment
-                    )
-                    .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
-                                in: .rect(cornerRadius: 6))
-                    .padding(.top, blockTopSpacing(at: index, in: entries))
-                    .id(entry.id)
-                }
+            if useInlineProseSelection, let selectionConfig = inlineSelection {
+                inlineSegmentedBody(segments: segments, mathEnabled: mathEnabled, selectionConfig: selectionConfig)
+            } else {
+                standardEntriesBody(entries: entries, allParts: allParts, mathEnabled: mathEnabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .chatTextSelection(textSelectable)
         .environment(\.openURL, OpenURLAction { url in
-            if ChatMessageLink.resolve(url.absoluteString) != nil {
-                parentOpenURL(url)
+            if handleMarkdownURLResult(url) {
                 return .handled
             }
-            guard ChatMessageLink.externalURL(url) else { return .discarded }
-            pendingExternalURL = url
-            return .handled
+            return .discarded
         })
         .alert("打开外部链接？", isPresented: Binding(
             get: { pendingExternalURL != nil },
@@ -116,6 +98,20 @@ struct MarkdownBodyView: View {
             parseTask?.cancel()
             parseTask = nil
         }
+    }
+
+    private func handleMarkdownURL(_ url: URL) {
+        _ = handleMarkdownURLResult(url)
+    }
+
+    private func handleMarkdownURLResult(_ url: URL) -> Bool {
+        if ChatMessageLink.resolve(url.absoluteString) != nil {
+            parentOpenURL(url)
+            return true
+        }
+        guard ChatMessageLink.externalURL(url) else { return false }
+        pendingExternalURL = url
+        return true
     }
 
     private func updateProjection(for target: String?) {
@@ -241,6 +237,87 @@ struct MarkdownBodyView: View {
 }
 
 private extension MarkdownBodyView {
+    @ViewBuilder
+    func inlineSegmentedBody(
+        segments: [MarkdownRenderSegment],
+        mathEnabled: Bool,
+        selectionConfig: InlineMarkdownSelectionConfig
+    ) -> some View {
+        ForEach(segments) { segment in
+            switch segment {
+            case let .proseRun(segmentID, proseEntries, topSpacing):
+                InlineSelectableMarkdownTextView(
+                    segmentID: segmentID,
+                    entries: proseEntries,
+                    config: selectionConfig,
+                    onOpenLink: handleMarkdownURL
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, topSpacing)
+                .id(segmentID)
+            case let .richBlock(entry, topSpacing):
+                MarkdownPartView(
+                    entry: entry,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    noteID: noteID,
+                    noteAttachments: noteAttachments,
+                    streaming: false,
+                    mathEnabled: mathEnabled,
+                    collapsibleHeadings: false,
+                    isCollapsed: false,
+                    onToggleCollapse: {},
+                    onToggleTask: onToggleTask,
+                    onBlockTap: nil,
+                    onOpenAttachment: onOpenAttachment
+                )
+                .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
+                            in: .rect(cornerRadius: 6))
+                .padding(.top, topSpacing)
+                .id(entry.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func standardEntriesBody(
+        entries: [MarkdownRenderEntry],
+        allParts: [MarkdownPart],
+        mathEnabled: Bool
+    ) -> some View {
+        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            if !entry.hidden {
+                MarkdownPartView(
+                    entry: entry,
+                    configuration: configuration,
+                    conversationID: conversationID,
+                    noteID: noteID,
+                    noteAttachments: noteAttachments,
+                    streaming: streaming && entry.id == allParts.last?.id,
+                    mathEnabled: mathEnabled,
+                    collapsibleHeadings: collapsibleHeadings,
+                    isCollapsed: collapsedHeadings.contains(entry.id),
+                    onToggleCollapse: {
+                        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                            if collapsedHeadings.contains(entry.id) {
+                                collapsedHeadings.remove(entry.id)
+                            } else {
+                                collapsedHeadings.insert(entry.id)
+                            }
+                        }
+                    },
+                    onToggleTask: onToggleTask,
+                    onBlockTap: onBlockTap,
+                    onOpenAttachment: onOpenAttachment
+                )
+                .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
+                            in: .rect(cornerRadius: 6))
+                .padding(.top, blockTopSpacing(at: index, in: entries))
+                .id(entry.id)
+            }
+        }
+    }
+
     func groupedImageStack(
         in parts: [MarkdownPart],
         at index: Int,

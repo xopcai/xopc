@@ -66,6 +66,15 @@ struct MessageBubble: View {
     @State private var peakStreamingBubbleWidth: CGFloat = 0
     @State private var isMemoryRefsPresented = false
     @State private var inspectingMemoryDoc: MemoryReceipt?
+    @State private var inlineSelectionSegmentID: UUID?
+    @State private var inlineSelectedText = ""
+    @State private var inlineCanExpandParagraph = false
+    @State private var inlineIsAllSelected = false
+    @State private var inlineSelectionCommand: ChatInlineSelectionCommand?
+    @State private var inlineCommandSeq = 0
+    @State private var copiedWholeMessage = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
+    @State private var inlineShareItem: InlineSharePayload?
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
@@ -143,9 +152,12 @@ struct MessageBubble: View {
                 }
             }
             .environment(\.chatTextSelectionEnabled, false)
-            .modifier(MessageContextMenu(enabled: hasMessageActions, onOpen: { isActionsPresented = true }) {
+            .modifier(MessageContextMenu(enabled: hasMessageActions && !usesDirectInlineSelection, onOpen: { isActionsPresented = true }) {
                 messageMenuActions
             })
+            if showsAssistantFooterBar {
+                assistantFooterBar
+            }
         }
         .padding(.top, showsReaction ? ChatAppearance.reactionTopClearance : 0)
         // Keep accessibility bounds on the bubble before expanding its alignment frame.
@@ -153,11 +165,11 @@ struct MessageBubble: View {
         .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
         .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
         .swipeToReply(
-            enabled: canSwipeToReply && onReply != nil && message.canQuote && !isSelectingText && !isDetailPresented && !isActionsPresented
+            enabled: canSwipeToReply && onReply != nil && message.canQuote && !isSelectingText && !hasInlineSelection && !isDetailPresented && !isActionsPresented
         ) {
             onReply?(message)
         }
-        .onChange(of: isDetailPresented || isActionsPresented || isSelectingText) { _, presented in
+        .onChange(of: isDetailPresented || isActionsPresented || isSelectingText || hasInlineSelection) { _, presented in
             if presented {
                 onReading()
             }
@@ -165,6 +177,11 @@ struct MessageBubble: View {
         .onChange(of: message.id) {
             displayedAssistantText = nil
             peakStreamingBubbleWidth = 0
+            resetInlineSelectionState()
+        }
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
         }
         .onChange(of: displayedAssistantText) { _, nextText in
             guard message.role == "assistant" else { return }
@@ -234,6 +251,10 @@ struct MessageBubble: View {
             messageMenuActions
             Button("取消", role: .cancel) {}
         }
+        .sheet(item: $inlineShareItem) { payload in
+            InlineActivityShareSheet(text: payload.text)
+                .presentationDetents([.medium, .large])
+        }
         .alert(saveFeedback, isPresented: $isSaveFeedbackPresented) {
             Button("好", role: .cancel) {}
         }
@@ -299,6 +320,224 @@ struct MessageBubble: View {
     private var hasMessageActions: Bool {
         (message.role == "assistant" && (!message.isPending || !message.text.isEmpty || (canStopRun && onStopRun != nil)))
             || (message.role == "user" && (!message.text.isEmpty || (onReply != nil && message.canQuote)))
+    }
+
+    private var hasInlineSelection: Bool {
+        !inlineSelectedText.isEmpty
+    }
+
+    private var isActivelyStreamingAssistant: Bool {
+        message.role == "assistant" && (message.isPending || (displayedAssistantText != nil && displayedAssistantText != message.text))
+    }
+
+    private var usesDirectInlineSelection: Bool {
+        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant && !message.text.isEmpty
+    }
+
+    private var showsAssistantFooterBar: Bool {
+        message.role == "assistant" && !showsPreview && !isActivelyStreamingAssistant && hasMessageActions
+    }
+
+    private func resetInlineSelectionState() {
+        inlineSelectionSegmentID = nil
+        inlineSelectedText = ""
+        inlineCanExpandParagraph = false
+        inlineIsAllSelected = false
+        inlineSelectionCommand = nil
+    }
+
+    private func sendInlineSelectionCommand(_ kind: ChatInlineSelectionCommandKind) {
+        inlineCommandSeq += 1
+        inlineSelectionCommand = ChatInlineSelectionCommand(
+            id: inlineCommandSeq,
+            targetSegmentID: inlineSelectionSegmentID,
+            kind: kind
+        )
+    }
+
+    private func triggerCopyFeedback() {
+        copiedWholeMessage = true
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            copiedWholeMessage = false
+        }
+    }
+
+    private var inlineSelectionConfig: InlineMarkdownSelectionConfig? {
+        guard usesDirectInlineSelection else { return nil }
+        return InlineMarkdownSelectionConfig(
+            activeSegmentID: inlineSelectionSegmentID,
+            command: inlineSelectionCommand,
+            onSelectionChanged: { segmentID, selected, canExpand, isAll in
+                if selected.isEmpty {
+                    if inlineSelectionSegmentID == segmentID {
+                        inlineSelectionSegmentID = nil
+                        inlineSelectedText = ""
+                        inlineCanExpandParagraph = false
+                        inlineIsAllSelected = false
+                    }
+                } else {
+                    inlineSelectionSegmentID = segmentID
+                    inlineSelectedText = selected
+                    inlineCanExpandParagraph = canExpand
+                    inlineIsAllSelected = isAll
+                }
+            },
+            onCopySelection: { _ in
+                triggerCopyFeedback()
+            },
+            onAskInSideChat: onAskInSideChat,
+            onReply: (onReply != nil && message.canQuote) ? { onReply?(message) } : nil,
+            onShareSelection: { text in
+                inlineShareItem = InlineSharePayload(text: text)
+            },
+            onOpenMoreActions: {
+                isActionsPresented = true
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var assistantFooterBar: some View {
+        let isZh = locale.language.languageCode?.identifier == "zh"
+        Group {
+            if hasInlineSelection {
+                HStack(spacing: 6) {
+                    Text(isZh ? "已选 \(inlineSelectedText.count) 字" : "\(inlineSelectedText.count) selected")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+
+                    if inlineCanExpandParagraph {
+                        Button(isZh ? "选此段" : "Paragraph") {
+                            sendInlineSelectionCommand(.selectParagraph)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(mobileTheme.input, in: .capsule)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-inline-select-paragraph-\(message.id)")
+                    }
+
+                    Button(inlineIsAllSelected ? (isZh ? "取消" : "Clear") : (isZh ? "全选" : "All")) {
+                        sendInlineSelectionCommand(inlineIsAllSelected ? .clearSelection : .selectAll)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(mobileTheme.input, in: .capsule)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-inline-select-all-\(message.id)")
+
+                    Button {
+                        UIPasteboard.general.string = inlineSelectedText
+                        sendInlineSelectionCommand(.clearSelection)
+                        triggerCopyFeedback()
+                    } label: {
+                        Label(isZh ? "复制" : "Copy", systemImage: "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.onAction)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(mobileTheme.action, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-inline-select-copy-\(message.id)")
+
+                    Button {
+                        sendInlineSelectionCommand(.clearSelection)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(mobileTheme.input, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isZh ? "取消选择" : "Clear selection")
+                    .accessibilityIdentifier("chat-inline-select-clear-\(message.id)")
+                }
+                .accessibilityIdentifier("chat-inline-selection-toolbar-\(message.id)")
+            } else {
+                HStack(spacing: 2) {
+                    if !message.text.isEmpty {
+                        Button {
+                            UIPasteboard.general.string = message.text
+                            triggerCopyFeedback()
+                        } label: {
+                            Image(systemName: copiedWholeMessage ? "checkmark" : "doc.on.doc")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(copiedWholeMessage ? mobileTheme.action : mobileTheme.secondary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isZh ? "复制" : "Copy")
+                        .accessibilityIdentifier("chat-quick-copy-\(message.id)")
+
+                        if !message.attachments.contains(where: \.isAudio), !ChatSpeechText.chunks(from: message.text).isEmpty {
+                            let isPlaying = readAloud.sourceID == message.id && readAloud.state == .playing
+                            Button {
+                                readAloud.toggle(
+                                    id: message.id,
+                                    text: message.text,
+                                    locale: locale,
+                                    gateway: GatewayClient(configuration: configuration),
+                                    conversationID: conversationID
+                                )
+                            } label: {
+                                Image(systemName: isPlaying ? "pause" : "speaker.wave.2")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(isPlaying ? mobileTheme.action : mobileTheme.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canReadAloud || readAloud.state == .loading)
+                            .accessibilityLabel(isPlaying ? (isZh ? "暂停朗读" : "Pause") : (isZh ? "朗读" : "Read aloud"))
+                            .accessibilityIdentifier("chat-quick-read-\(message.id)")
+                        }
+
+                        if let onAskInSideChat {
+                            Button {
+                                onAskInSideChat(message.text)
+                            } label: {
+                                Image(systemName: "bubble.left.and.bubble.right")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isZh ? "侧边追问" : "Ask in side chat")
+                            .accessibilityIdentifier("chat-quick-side-chat-\(message.id)")
+                        }
+                    }
+
+                    Menu {
+                        messageMenuActions
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .frame(width: 30, height: 30)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isZh ? "更多操作" : "More actions")
+                    .accessibilityIdentifier("chat-more-\(message.id)")
+                }
+                .accessibilityIdentifier("chat-assistant-footer-\(message.id)")
+            }
+        }
+        .frame(height: 30, alignment: .leading)
+        .padding(.leading, 4)
+        .padding(.top, 2)
     }
 
     private func presentTextSelection() {
@@ -613,6 +852,7 @@ struct MessageBubble: View {
                     configuration: configuration,
                     conversationID: conversationID,
                     animate: animateStreaming,
+                    inlineSelection: inlineSelectionConfig,
                     onDisplayedTextChange: { text in
                         if displayedAssistantText != text {
                             displayedAssistantText = text
@@ -837,6 +1077,21 @@ private extension MessageBubble {
         }
         isSaveFeedbackPresented = true
     }
+}
+
+private struct InlineSharePayload: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+private struct InlineActivityShareSheet: UIViewControllerRepresentable {
+    let text: String
+
+    func makeUIViewController(context _: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_: UIActivityViewController, context _: Context) {}
 }
 
 private struct MessageContextMenu<Items: View>: ViewModifier {

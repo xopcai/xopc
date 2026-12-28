@@ -66,6 +66,7 @@ internal data class ChatTextSelectionRequest(
   val text: String,
   val messageId: String = "",
   val allowSideChat: Boolean = false,
+  val initialAnchorFraction: Float? = null,
 )
 
 @Composable
@@ -83,22 +84,68 @@ internal fun shareMessageText(context: Context, text: String) {
   runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
 
-private fun initialSelectionRange(text: String): TextRange {
+internal fun computeSelectionParagraphRanges(text: String): List<TextRange> {
+  if (text.isEmpty()) return emptyList()
+  val ranges = mutableListOf<TextRange>()
+  var index = 0
+  val total = text.length
+  while (index < total) {
+    while (index < total && text[index] == '\n') index++
+    if (index >= total) break
+    val start = index
+    val nextBreak = text.indexOf('\n', start)
+    val end = if (nextBreak >= 0) nextBreak else total
+    if (end > start) {
+      ranges += TextRange(start, end)
+    }
+    index = if (nextBreak >= 0) nextBreak + 1 else total
+  }
+  return ranges
+}
+
+internal fun expandSelectionToParagraph(text: String, current: TextRange): TextRange? {
+  if (current.collapsed || text.isEmpty()) return null
+  val selStart = current.min.coerceIn(0, text.length)
+  val selEnd = current.max.coerceIn(selStart, text.length)
+  if (selEnd <= selStart) return null
+  val paragraphs = computeSelectionParagraphRanges(text)
+  var unionStart = Int.MAX_VALUE
+  var unionEnd = -1
+  for (para in paragraphs) {
+    if (selStart < para.end && selEnd > para.start) {
+      if (para.start < unionStart) unionStart = para.start
+      if (para.end > unionEnd) unionEnd = para.end
+    }
+  }
+  if (unionEnd <= unionStart) return null
+  return TextRange(unionStart, unionEnd)
+}
+
+internal fun canExpandSelectionToParagraph(text: String, current: TextRange): Boolean {
+  val expanded = expandSelectionToParagraph(text, current) ?: return false
+  return expanded.start < current.min || expanded.end > current.max
+}
+
+internal fun initialSelectionRange(text: String, anchorFraction: Float? = null): TextRange {
   val total = text.length
   if (total <= 0) return TextRange.Zero
   if (total <= 160) return TextRange(0, total)
-  var start = 0
-  while (start < total && text[start].isWhitespace()) start++
-  if (start >= total) return TextRange(0, total)
-  val newline = text.indexOf('\n', start)
-  val end = if (newline > start) newline else total
-  return TextRange(start, end.coerceIn(start, total))
+  val paragraphs = computeSelectionParagraphRanges(text)
+  if (paragraphs.isEmpty()) return TextRange(0, total)
+  if (anchorFraction != null) {
+    val clamped = anchorFraction.coerceIn(0f, 1f)
+    val index = ((clamped * paragraphs.size).toInt()).coerceIn(0, paragraphs.lastIndex)
+    return paragraphs[index]
+  }
+  // Avoid forcefully jumping to paragraph 0 when no anchor was provided on long text.
+  return TextRange.Zero
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ChatTextSelectionSheet(
   sourceText: String,
+  initialAnchorFraction: Float? = null,
   onCopy: (String) -> Unit,
   onAskInSideChat: ((String) -> Unit)? = null,
   onDismiss: () -> Unit,
@@ -148,9 +195,13 @@ internal fun ChatTextSelectionSheet(
         initialized = true
         delay(100)
         runCatching { focusRequester.requestFocus() }
-        val initial = initialSelectionRange(state.text.toString())
+        val initial = initialSelectionRange(state.text.toString(), initialAnchorFraction)
         if (!initial.collapsed) {
           state.edit { selection = initial }
+        }
+        if (initialAnchorFraction != null && scrollState.maxValue > 0) {
+          val targetScroll = (initialAnchorFraction.coerceIn(0f, 1f) * scrollState.maxValue).toInt()
+          scrollState.scrollTo(targetScroll)
         }
       }
 
@@ -227,6 +278,28 @@ internal fun ChatTextSelectionSheet(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          val canExpandParagraph = remember(state.text, state.selection) {
+            canExpandSelectionToParagraph(state.text.toString(), state.selection)
+          }
+          if (canExpandParagraph) {
+            FilledTonalButton(
+              onClick = {
+                val expanded = expandSelectionToParagraph(state.text.toString(), state.selection)
+                if (expanded != null) {
+                  state.edit { selection = expanded }
+                }
+              },
+              shape = themedCorners(12),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+              modifier = Modifier.height(40.dp).testTag("message-selection-paragraph"),
+            ) {
+              Text(
+                text = if (isZh) "选此段" else "Paragraph",
+                style = MaterialTheme.typography.labelLarge,
+              )
+            }
+          }
+
           FilledTonalButton(
             onClick = {
               state.edit {

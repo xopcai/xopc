@@ -32,11 +32,17 @@ export struct XopcChatMessageContent {
   @Param showWaiting: boolean = true;
   @Param showFailure: boolean = true;
   @Param textSelectable: boolean = false;
+  @Param inlineSelectionEnabled: boolean = false;
+  @Param canReply: boolean = false;
   @Param previewEligible: boolean = false;
   @Param selectingText: boolean = false;
   @Param selectionOrigin: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
   @Param canAskInSideChat: boolean = false;
   @Event onAskInSideChat: (text: string) => void = (_text: string): void => {};
+  @Event onInlineSelectionChange: (segmentId: string, selectedText: string) => void =
+    (_segmentId: string, _selectedText: string): void => {};
+  @Event onInlineReply: () => void = (): void => {};
+  @Event onInlineMoreActions: () => void = (): void => {};
   @Event onEndSelection: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
@@ -303,11 +309,22 @@ export struct XopcChatMessageContent {
         if (this.row.role === 'assistant') {
           Repeat<XopcChatBlock>(this.body).each((item: RepeatItem<XopcChatBlock>) => {
             if (item.item.kind === 'text' && item.item.text) {
-              XopcChatAnswerView({ textSelectable: this.textSelectable, content: item.item.text, conversationId: this.conversationId,
+              XopcChatAnswerView({
+                textSelectable: this.textSelectable,
+                inlineSelectionEnabled: this.inlineSelectionEnabled && !this.row.live,
+                canAskInSideChat: this.canAskInSideChat,
+                canReply: this.canReply,
+                content: item.item.text,
+                conversationId: this.conversationId,
                 reveal: this.animateStreaming && !item.item.conversationSurface,
                 liveStreaming: this.animateStreaming && item.item.conversationSurface === true,
                 onReading: this.onReading,
-                onNavigate: this.onNavigate })
+                onNavigate: this.onNavigate,
+                onInlineSelectionChange: this.onInlineSelectionChange,
+                onInlineAskInSideChat: this.onAskInSideChat,
+                onInlineReply: this.onInlineReply,
+                onInlineMoreActions: this.onInlineMoreActions,
+              })
             } else if (item.item.review) {
               Column({ space: 10 }) {
                 Text($r('app.string.chat_review')).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
@@ -394,8 +411,16 @@ struct XopcChatAnswerView {
   @Param reveal: boolean = false;
   @Param liveStreaming: boolean = false;
   @Param textSelectable: boolean = false;
+  @Param inlineSelectionEnabled: boolean = false;
+  @Param canAskInSideChat: boolean = false;
+  @Param canReply: boolean = false;
   @Event onReading: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
+  @Event onInlineSelectionChange: (segmentId: string, selectedText: string) => void =
+    (_segmentId: string, _selectedText: string): void => {};
+  @Event onInlineAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
+  @Event onInlineReply: () => void = (): void => {};
+  @Event onInlineMoreActions: () => void = (): void => {};
   @Local displayedText: string = '';
   private pacer: XopcAdaptiveStreamPacer = new XopcAdaptiveStreamPacer(0);
   private revealTimer: number = -1;
@@ -463,8 +488,21 @@ struct XopcChatAnswerView {
     }, intervalMs);
   }
   build() {
-    XopcMarkdownView({ textSelectable: this.textSelectable, content: this.displayedText, conversationId: this.conversationId, compactReading: true,
+    XopcMarkdownView({
+      textSelectable: this.textSelectable || this.inlineSelectionEnabled,
+      inlineSelectionEnabled: this.inlineSelectionEnabled,
+      canAskInSideChat: this.canAskInSideChat,
+      canReply: this.canReply,
+      content: this.displayedText,
+      conversationId: this.conversationId,
+      compactReading: true,
       streaming: this.liveStreaming || this.displayedText.length < this.content.length,
-      onReading: this.onReading, onNavigate: this.onNavigate })
+      onReading: this.onReading,
+      onNavigate: this.onNavigate,
+      onInlineSelectionChange: this.onInlineSelectionChange,
+      onInlineAskInSideChat: this.onInlineAskInSideChat,
+      onInlineReply: this.onInlineReply,
+      onInlineMoreActions: this.onInlineMoreActions,
+    })
   }
 }

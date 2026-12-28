@@ -4320,12 +4320,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         let answer = app.descendants(matching: .any)["chat-message-assistant-ai-1"].firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 5))
         answer.press(forDuration: 1)
-        let select = app.buttons["选择文本"].firstMatch
-        XCTAssertTrue(select.waitForExistence(timeout: 5))
-        select.tap()
         let selection = app.descendants(matching: .any)["chat-inline-text-selection"].firstMatch
         XCTAssertTrue(selection.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["message-detail-content"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["chat-text-selection-sheet"].exists)
         capture("message-inline-text-selection")
         let copy = app.menuItems["复制"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
@@ -4347,9 +4345,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         capture("message-long-press")
         app.buttons.matching(NSPredicate(format: "label == %@", "再次编辑")).firstMatch.tap()
         XCTAssertEqual(app.textFields["assistant-chat-composer"].value as? String, "请整理移动端布局")
-        let answer = app.descendants(matching: .any)["chat-message-assistant-ai-1"].firstMatch
-        XCTAssertTrue(answer.waitForExistence(timeout: 5))
-        answer.press(forDuration: 1)
+        let more = app.buttons["chat-more-ai-1"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
         app.buttons.matching(NSPredicate(format: "label == %@", "消息详情")).firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any)["message-detail-content"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["消息详情"].exists)

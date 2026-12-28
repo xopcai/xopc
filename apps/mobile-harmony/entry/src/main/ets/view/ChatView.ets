@@ -642,6 +642,12 @@ export struct XopcChatView {
   @Local textSelectionMessageId: string = '';
   @Local textSelectionCanSideChat: boolean = false;
   @Local selectingMessageId: string = '';
+  @Local inlineSelectingRowId: string = '';
+  @Local inlineSelectingSegmentId: string = '';
+  @Local inlineSelectedCount: number = 0;
+  @Local copiedMessageId: string = '';
+  @Local inlineMoreMenuRowId: string = '';
+  private copiedMessageTimer: number = -1;
   private pendingUserMenuAction: string = '';
   private pendingAssistantMenuAction: string = '';
   private assistantMenuTouch: XopcChatMenuTouch = { rowId: '', x: 0, y: 0 };
@@ -1747,7 +1753,7 @@ export struct XopcChatView {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
     const viewportWidth = this.messageViewportWidth > 0 ? this.messageViewportWidth : this.sidebarSwipeWidth;
     if (!finger || event.source !== SourceType.TouchScreen || !this.activePage
-      || !!this.selectingMessageId || this.panelOpen || this.voiceHeld
+      || !!this.selectingMessageId || !!this.inlineSelectingRowId || this.panelOpen || this.voiceHeld
       || !isQuotableChatRow(row)
       || !canStartSwipeToReplyPan(
         finger.globalX - event.offsetX - this.messageViewportLeftX,
@@ -2097,6 +2103,10 @@ export struct XopcChatView {
   onConnectionWaitTarget(): void {
     this.readAloudMenuOpen = false;
     this.selectingMessageId = '';
+    this.inlineSelectingRowId = '';
+    this.inlineSelectingSegmentId = '';
+    this.inlineSelectedCount = 0;
+    this.inlineMoreMenuRowId = '';
     this.voice.dismissError(); this.composerNotice.clear();
     this.connectionWait.start(this.chat.selectedId);
     this.scheduleVm.start(this.chat.selectedId);
@@ -2131,7 +2141,7 @@ export struct XopcChatView {
   }
   @Monitor('activePage')
   onActivityChange(): void {
-    if (!this.activePage) { this.composerNotice.clear(); this.selectingMessageId = ''; this.resetSwipeReplyImmediate(); }
+    if (!this.activePage) { this.composerNotice.clear(); this.selectingMessageId = ''; this.inlineSelectingRowId = ''; this.inlineSelectingSegmentId = ''; this.inlineSelectedCount = 0; this.inlineMoreMenuRowId = ''; this.resetSwipeReplyImmediate(); }
     this.visible = this.activePage;
     if (!this.activePage) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
     if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.chat.deactivate(); }
@@ -2167,7 +2177,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
@@ -2947,6 +2957,141 @@ export struct XopcChatView {
     else if (action) void this.messageAction(action, row);
   }
 
+  private usesDirectInlineSelection(row: XopcChatRow): boolean {
+    if (row.role !== 'assistant' || row.live) return false;
+    const isPreview = chatMessagePreviewEligible(row.id, this.latestMessageId, this.preferences.collapseLongMessages)
+      && chatMessageNeedsPreview(row);
+    if (isPreview) return false;
+    return !!chatAnswerText(row).trim();
+  }
+
+  private showsAssistantFooterBar(row: XopcChatRow): boolean {
+    if (row.role !== 'assistant' || row.live) return false;
+    const isPreview = chatMessagePreviewEligible(row.id, this.latestMessageId, this.preferences.collapseLongMessages)
+      && chatMessageNeedsPreview(row);
+    return !isPreview;
+  }
+
+  private triggerQuickCopy(row: XopcChatRow): void {
+    const answer = chatAnswerText(row);
+    if (!answer) return;
+    void copyChatMessage(answer).then((): void => {
+      this.copiedMessageId = row.id;
+      if (this.copiedMessageTimer !== -1) clearTimeout(this.copiedMessageTimer);
+      this.copiedMessageTimer = setTimeout((): void => {
+        this.copiedMessageId = '';
+        this.copiedMessageTimer = -1;
+      }, 1500);
+      xopcToast(this.getUIContext(), $r('app.string.chat_copied'));
+    });
+  }
+
+  private handleInlineSelectionChange(rowId: string, segmentId: string, selectedText: string): void {
+    if (selectedText.length > 0) {
+      this.inlineSelectingRowId = rowId;
+      this.inlineSelectingSegmentId = segmentId;
+      this.inlineSelectedCount = selectedText.length;
+      this.pauseAutomaticScroll();
+    } else if (this.inlineSelectingRowId === rowId && this.inlineSelectingSegmentId === segmentId) {
+      this.inlineSelectingRowId = '';
+      this.inlineSelectingSegmentId = '';
+      this.inlineSelectedCount = 0;
+    }
+  }
+
+  @Builder
+  private assistantFooterBar(row: XopcChatRow) {
+    Row({ space: 6 }) {
+      if (this.inlineSelectingRowId === row.id && this.inlineSelectedCount > 0) {
+        Text(appSettings.effectiveLanguage().startsWith('zh')
+          ? ('已选 ' + this.inlineSelectedCount.toString() + ' 字')
+          : (this.inlineSelectedCount.toString() + ' selected'))
+          .fontSize(12)
+          .fontColor(this.colors.secondary)
+      } else {
+        if (chatAnswerText(row).trim()) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.copiedMessageId === row.id ? $r('sys.symbol.checkmark') : $r('sys.symbol.doc_plaintext'))
+              .fontSize(15)
+              .fontColor([this.copiedMessageId === row.id ? this.colors.chat.action : this.colors.secondary])
+          }
+            .id('chat-assistant-copy-' + row.id)
+            .width(30)
+            .height(30)
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .accessibilityText($r('app.string.chat_copy'))
+            .onClick((): void => { this.triggerQuickCopy(row); })
+
+          if (!(row.media || []).some((file: XopcHistoryMedia): boolean => file.mimeType.startsWith('audio/'))) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(this.reader.sourceId === row.id && this.reader.state === 'playing'
+                ? $r('sys.symbol.pause') : $r('sys.symbol.speaker_wave_2'))
+                .fontSize(15)
+                .fontColor([this.reader.sourceId === row.id && this.reader.state === 'playing'
+                  ? this.colors.chat.action : this.colors.secondary])
+            }
+              .id('chat-assistant-read-' + row.id)
+              .width(30)
+              .height(30)
+              .padding(0)
+              .backgroundColor(Color.Transparent)
+              .enabled(this.reader.state !== 'loading')
+              .accessibilityText($r('app.string.chat_read_aloud'))
+              .onClick((): void => { void this.messageAction('read', row); })
+          }
+
+          if (this.canOpenSideChat) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.ellipsis_bubble'))
+                .fontSize(15)
+                .fontColor([this.colors.secondary])
+            }
+              .id('chat-assistant-side-chat-' + row.id)
+              .width(30)
+              .height(30)
+              .padding(0)
+              .backgroundColor(Color.Transparent)
+              .enabled(!this.sideChats.creating)
+              .accessibilityText($r('app.string.side_chat_ask_action'))
+              .onClick((): void => {
+                const content = chatAnswerText(row);
+                if (content) {
+                  void this.launchNewSideChat([{ id: 'msg-' + row.id, type: 'message', messageId: row.id, role: row.role, content }]);
+                }
+              })
+          }
+        }
+
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.ellipsis_circle'))
+            .fontSize(15)
+            .fontColor([this.colors.secondary])
+        }
+          .id('chat-assistant-more-' + row.id)
+          .width(30)
+          .height(30)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .accessibilityText($r('app.string.more'))
+          .bindMenu(this.inlineMoreMenuRowId === row.id, this.assistantMessageMenu(row), {
+            aboutToAppear: (): void => { this.beginMessageMenu(); },
+            onDisappear: (): void => {
+              this.inlineMoreMenuRowId = '';
+              this.finishAssistantMenu(row);
+            },
+          })
+          .onClick((): void => {
+            this.inlineMoreMenuRowId = row.id;
+          })
+      }
+    }
+      .id('chat-assistant-footer-' + row.id)
+      .height(30)
+      .padding({ left: 4, top: 2 })
+      .alignItems(VerticalAlign.Center)
+  }
+
   @Builder
   assistantMessageMenu(row: XopcChatRow) {
     Menu() {
@@ -3298,12 +3443,19 @@ export struct XopcChatView {
               Column() {
                 Column() {
                   XopcChatMessageContent({ skillLabels: this.skillLabels, row: item.item, onReading: (): void => { this.pauseAutomaticScroll(); }, animateStreaming: item.item.live === true && this.atBottom && this.activePage && this.layout.foreground && !this.layout.reduceMotion, conversationId: this.chat.selectedId,
+                    inlineSelectionEnabled: this.usesDirectInlineSelection(item.item),
+                    canReply: isQuotableChatRow(item.item),
                     selectingText: this.selectingMessageId === item.item.id,
                     selectionOrigin: this.selectionOrigin,
                     canAskInSideChat: this.canOpenSideChat,
                     onAskInSideChat: (snippet: string): void => {
                       void this.launchNewSideChat([{ id: 'sel-' + Date.now().toString(36), type: 'text', text: snippet, sourceMessageId: item.item.id }]);
                     },
+                    onInlineSelectionChange: (segmentId: string, selectedText: string): void => {
+                      this.handleInlineSelectionChange(item.item.id, segmentId, selectedText);
+                    },
+                    onInlineReply: (): void => { this.beginReplyToRow(item.item, true); },
+                    onInlineMoreActions: (): void => { this.inlineMoreMenuRowId = item.item.id; },
                     onEndSelection: (): void => { if (this.selectingMessageId === item.item.id) this.selectingMessageId = ''; },
                     previewEligible: chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages),
                     onShowMore: (row: XopcChatRow): void => { this.openMessageDetail(row); },
@@ -3335,12 +3487,15 @@ export struct XopcChatView {
                       this.assistantMenuTouch = { rowId: item.item.id, x: touch.windowX, y: touch.windowY };
                     }
                   })
-                  .bindContextMenu((!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id
+                  .bindContextMenu((!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id && !this.usesDirectInlineSelection(item.item)
                     ? this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress, {
                     hapticFeedbackMode: HapticFeedbackMode.ENABLED,
                     aboutToAppear: (): void => { this.beginMessageMenu(); },
                     onDisappear: (): void => { this.finishAssistantMenu(item.item); }
                   })
+                if (this.showsAssistantFooterBar(item.item)) {
+                  this.assistantFooterBar(item.item)
+                }
               }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
               }
               if (this.assistantConversation && item.item.live && (!chatAnswerStarted(item.item) || chatHasRunningTool(item.item)) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
@@ -3780,7 +3935,7 @@ export struct XopcChatView {
   private judgeSidebarPan(event: PanGestureEvent, recognizers: GestureRecognizer[]): GestureJudgeResult {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
     if (!finger || event.source !== SourceType.TouchScreen || !this.sidebarSwipeEnabled || !this.activePage
-      || !!this.selectingMessageId || this.textSelectionOpen
+      || !!this.selectingMessageId || !!this.inlineSelectingRowId || this.textSelectionOpen
       || this.panelOpen || this.voiceHeld
       || !canStartChatSidebarPan(finger.globalX - event.offsetX, this.sidebarSwipeWidth, event.offsetX, event.offsetY)) {
       return GestureJudgeResult.REJECT;

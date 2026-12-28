@@ -33,7 +33,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -350,9 +356,19 @@ internal fun MarkdownContent(
   onToggleTask: ((Int, Boolean) -> Unit)? = null,
   collapsibleHeadings: Boolean = false,
   onBlockTap: ((Int) -> Unit)? = null,
+  onSelectionActiveChange: ((Boolean) -> Unit)? = null,
+  onInlineAskInSideChat: ((String) -> Unit)? = null,
+  onInlineReply: (() -> Unit)? = null,
+  onInlineMoreActions: (() -> Unit)? = null,
 ) {
   CompositionLocalProvider(
     LocalMarkdownSelection provides (selectable && onBlockTap == null),
+    LocalMarkdownSelectionCallbacks provides MarkdownInlineSelectionCallbacks(
+      onSelectionActiveChange = onSelectionActiveChange,
+      onAskInSideChat = onInlineAskInSideChat,
+      onReply = onInlineReply,
+      onMoreActions = onInlineMoreActions,
+    ),
     LocalMarkdownImageRenderer provides renderImage,
     LocalMarkdownImageGroupRenderer provides renderImageGroup,
     LocalMarkdownTaskToggle provides onToggleTask,
@@ -371,9 +387,121 @@ internal fun MarkdownContent(
   }
 }
 
+private data class MarkdownInlineSelectionCallbacks(
+  val onSelectionActiveChange: ((Boolean) -> Unit)? = null,
+  val onAskInSideChat: ((String) -> Unit)? = null,
+  val onReply: (() -> Unit)? = null,
+  val onMoreActions: (() -> Unit)? = null,
+)
+
+private val LocalMarkdownSelectionCallbacks = compositionLocalOf { MarkdownInlineSelectionCallbacks() }
+
 @Composable
 internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit) {
-  if (enabled) SelectionContainer(content = content) else content()
+  if (!enabled) {
+    content()
+    return
+  }
+  val context = LocalContext.current
+  val callbacks = LocalMarkdownSelectionCallbacks.current
+  val baseToolbar = LocalTextToolbar.current
+  val sideChatLabel = stringResource(R.string.side_chat_ask_action)
+  val replyLabel = stringResource(R.string.assistant_reply)
+  val moreLabel = stringResource(R.string.assistant_message_more)
+  var selectionActive by remember { mutableStateOf(false) }
+  var latestCopyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+  val wrappedToolbar = remember(baseToolbar, callbacks.onSelectionActiveChange, callbacks.onAskInSideChat) {
+    if (callbacks.onSelectionActiveChange == null && callbacks.onAskInSideChat == null) {
+      baseToolbar
+    } else {
+      object : TextToolbar {
+        override val status: TextToolbarStatus
+          get() = baseToolbar.status
+
+        override fun showMenu(
+          rect: Rect,
+          onCopyRequested: (() -> Unit)?,
+          onPasteRequested: (() -> Unit)?,
+          onCutRequested: (() -> Unit)?,
+          onSelectAllRequested: (() -> Unit)?,
+        ) {
+          latestCopyAction = onCopyRequested
+          if (!selectionActive) {
+            selectionActive = true
+            callbacks.onSelectionActiveChange?.invoke(true)
+          }
+          baseToolbar.showMenu(
+            rect,
+            onCopyRequested,
+            onPasteRequested,
+            onCutRequested,
+            onSelectAllRequested,
+          )
+        }
+
+        override fun hide() {
+          latestCopyAction = null
+          if (selectionActive) {
+            selectionActive = false
+            callbacks.onSelectionActiveChange?.invoke(false)
+          }
+          baseToolbar.hide()
+        }
+      }
+    }
+  }
+
+  androidx.compose.runtime.DisposableEffect(callbacks.onSelectionActiveChange) {
+    onDispose {
+      latestCopyAction = null
+      if (selectionActive) {
+        selectionActive = false
+        callbacks.onSelectionActiveChange?.invoke(false)
+      }
+    }
+  }
+
+  CompositionLocalProvider(LocalTextToolbar provides wrappedToolbar) {
+    val selectionModifier = Modifier
+      .claimSidebarRightSwipe(selectionActive)
+      .then(
+        if (callbacks.onAskInSideChat != null || callbacks.onReply != null || callbacks.onMoreActions != null) {
+          Modifier.appendTextContextMenuComponents {
+            callbacks.onAskInSideChat?.let { askSideChat ->
+              item("xopc-inline-side-chat", sideChatLabel, R.drawable.chat_dock_conversations) {
+                val copyAction = latestCopyAction
+                if (copyAction != null) {
+                  copyAction()
+                  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                  val snippet = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                  if (snippet.isNotEmpty()) {
+                    askSideChat(snippet)
+                  }
+                }
+                close()
+              }
+            }
+            callbacks.onReply?.let { reply ->
+              item("xopc-inline-reply", replyLabel, R.drawable.message_reply) {
+                reply()
+                close()
+              }
+            }
+            callbacks.onMoreActions?.let { more ->
+              item("xopc-inline-more", moreLabel, R.drawable.action_more_horizontal) {
+                more()
+                close()
+              }
+            }
+          }
+        } else {
+          Modifier
+        },
+      )
+    SelectionContainer(modifier = selectionModifier, content = content)
+  }
 }
 
 @Composable
@@ -1226,7 +1354,7 @@ private fun MarkdownTable(
     var tableCopyJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val isZh = context.resources.configuration.locales[0].language == "zh"
+      val isZh = context.resources.configuration.locales[0].language == "zh"
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       if (!streaming && allRows.isNotEmpty()) {
         Row(

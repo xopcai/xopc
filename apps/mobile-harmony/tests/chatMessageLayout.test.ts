@@ -163,17 +163,17 @@ describe('chat message layout parity', () => {
     expect(detailSheet).toContain(".id('chat-message-detail-scroll')");
   });
 
-  it('keeps assistant actions out of the reading flow and opens them on long press', () => {
+  it('enables direct in-place text selection for completed assistant messages and exposes compact footer actions', () => {
     const cardStart = chat.indexOf(".id('chat-assistant-card-' + item.item.id)");
     const cardEnd = chat.indexOf('this.generatedMediaRows({ replyId: item.item.id })', cardStart);
     const assistantCard = chat.slice(cardStart, cardEnd);
 
     expect(chat).not.toContain('assistantMessageActions(row: XopcChatRow)');
     expect(chat).not.toContain('assistantReplyActions');
-    expect(chat).not.toMatch(/chat-reply-(copy|read|more)-/);
     expect(assistantCard).toMatch(
-      /\.bindContextMenu\(\(!item\.item\.live \|\| !!this\.chat\.runId\) && this\.selectingMessageId !== item\.item\.id\s*\? this\.assistantMessageMenu\(item\.item\) : undefined, ResponseType\.LongPress/,
+      /\.bindContextMenu\(\(!item\.item\.live \|\| !!this\.chat\.runId\) && this\.selectingMessageId !== item\.item\.id && !this\.usesDirectInlineSelection\(item\.item\)\s*\? this\.assistantMessageMenu\(item\.item\) : undefined, ResponseType\.LongPress/,
     );
+    expect(assistantCard).toContain('this.assistantFooterBar(item.item)');
     expect(chat).toMatch(/if \(this\.chat\.runId && row\.live\) \{\s*actions\.push\(\{\s*id: 'stop',/);
     expect(chat).toContain("MenuItem({ content: action.label, symbolStartIcon: new SymbolGlyphModifier(action.symbol) })");
   });

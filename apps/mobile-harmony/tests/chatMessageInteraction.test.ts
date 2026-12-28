@@ -37,15 +37,19 @@ describe('chat message interactions', () => {
   });
 
   it('keeps the inline expand controls for long code blocks and tables', () => {
-    const expand = /Button\(this\.expandedBlocks\.has\(item\.item\.id\) \? \$r\('app.string.chat_collapse_content'\) : \$r\('app.string.chat_view_more'\)\)/g;
+    const expand = /Button\(this\.expandedBlocks\.has\(block\.id\) \? \$r\('app.string.chat_collapse_content'\) : \$r\('app.string.chat_view_more'\)\)/g;
     expect(markdown.match(expand)).toHaveLength(2);
-    expect(markdown).toContain('if (markdownCodePreview(item.item.text).length < item.item.text.length)');
-    expect(markdown).toContain('if ((item.item.rows || []).length > 40)');
+    expect(markdown).toContain('if (markdownCodePreview(block.text).length < block.text.length)');
+    expect(markdown).toContain('if ((block.rows || []).length > 40)');
   });
 
-  it('opens anchored long-press menus with haptics and opens the dedicated text selection sheet', () => {
+  it('enables direct in-place text selection on completed assistant messages with quick footer actions', () => {
     expect(chat).not.toContain('assistantMessageActions(');
-    expect(chat).toContain('this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress');
+    expect(chat).toContain('inlineSelectionEnabled: this.usesDirectInlineSelection(item.item)');
+    expect(chat).toContain('&& !this.usesDirectInlineSelection(item.item)');
+    expect(chat).toContain('this.assistantFooterBar(item.item)');
+    expect(chat).toContain(".id('chat-assistant-copy-' + row.id)");
+    expect(chat).toContain(".id('chat-assistant-more-' + row.id)");
     expect(chat).toContain('this.userMessageMenu(item.item) : undefined, ResponseType.LongPress');
     expect(chat.match(/hapticFeedbackMode: HapticFeedbackMode.ENABLED/g)).toHaveLength(2);
     for (const id of ['copy', 'select', 'save', 'read', 'detail', 'regenerate', 'copy-code']) {
@@ -56,10 +60,12 @@ describe('chat message interactions', () => {
     expect(chat).toMatch(/if \(action === 'select'\) \{[\s\S]*?this\.openTextSelection\(/);
     expect(chat).toContain("else if (action === 'detail') this.openMessageDetail(row);");
     expect(chat).toContain('XopcChatTextSelectionSheet({');
-    expect(selection).toContain('this.controller.setTextSelection(range[0], range[1], { menuPolicy: MenuPolicy.HIDE })');
+    expect(selection).toContain('this.controller.setTextSelection(range.start, range.end, { menuPolicy: MenuPolicy.HIDE })');
     expect(selection).toContain('TextMenuItemId.SELECT_ALL');
     expect(selection).toContain('shareSelectedChatText');
     expect(selection).toContain('copyChatMessage(text)');
+    expect(markdown).toContain('struct XopcMarkdownProseGroup');
+    expect(markdown).toContain('.editMenuOptions(this.inlineEditMenu())');
     expect(detailSheet).toContain('textSelectable: true');
     expect(content).toContain('@Param textSelectable: boolean = false;');
     expect(markdown).toContain('.copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)');

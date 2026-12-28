@@ -98,7 +98,7 @@ struct ChatTextSelectionSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-text-selection-sheet")
         .mobileSheetPreset(.large)
-        .interactiveDismissDisabled(hasSelection)
+        .interactiveDismissDisabled(true)
     }
 
     private var bottomActionBar: some View {
@@ -435,10 +435,13 @@ final class ChatSelectionTextView: UITextView, UITextViewDelegate {
         let targetRange: NSRange
         if totalLength <= 160 || blockRanges.isEmpty {
             targetRange = NSRange(location: 0, length: totalLength)
-        } else {
-            let fraction = min(max(initialAnchorFraction ?? 0, 0), 1)
+        } else if let anchor = initialAnchorFraction {
+            let fraction = min(max(anchor, 0), 1)
             let targetIndex = min(blockRanges.count - 1, max(0, Int(floor(fraction * CGFloat(blockRanges.count)))))
             targetRange = blockRanges[targetIndex]
+        } else {
+            // Avoid forcefully jumping to paragraph 0 on long messages when no anchor was provided.
+            return
         }
 
         selectedRange = targetRange
