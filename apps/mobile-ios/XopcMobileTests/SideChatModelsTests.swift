@@ -73,7 +73,7 @@ final class SideChatModelsTests: XCTestCase {
             makeView(id: "empty", status: "idle", messageCount: 0),
             makeView(id: "busy", status: "running", runId: "run-1", messageCount: 2),
             makeView(id: "waiting", status: "waiting-input", runId: nil, messageCount: 2),
-            makeView(id: "ready", status: "idle", messageCount: 2),
+            makeView(id: "ready", status: "idle", messageCount: 2)
         ]
         store.draftsByID["ready"] = SideChatDraft(text: "unsent", attachments: [])
 
