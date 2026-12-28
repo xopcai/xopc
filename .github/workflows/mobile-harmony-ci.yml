@@ -145,11 +145,12 @@ jobs:
       - name: Resolve trusted HarmonyOS source
         id: source
         env:
+          PREPARE_ONLY: ${{ inputs.prepare_only }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           BATCH_CANDIDATE: ${{ inputs.batch_candidate }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -z "$EXPECTED_SHA" && -z "$BATCH_CANDIDATE" ]]; then
+          if [[ "$PREPARE_ONLY" == true || ( -z "$EXPECTED_SHA" && -z "$BATCH_CANDIDATE" ) ]]; then
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
             test "$GITHUB_REF" = refs/heads/main
