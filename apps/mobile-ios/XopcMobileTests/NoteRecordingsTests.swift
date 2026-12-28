@@ -174,4 +174,11 @@ struct NoteRecordingsTests {
         #expect(NoteRecordingSuggestionAction.extractKeyPointsAndTodos.initialPrompt(locale: chineseLocale) != nil)
         #expect(NoteRecordingSuggestionAction.openDirectChat.initialPrompt(locale: chineseLocale) == nil)
     }
+
+    @Test func supportsMultiHourRecordingLimitAndClockFormatting() {
+        #expect(NoteRecordingCaptureController.maxDurationSeconds >= 4 * 60 * 60)
+        #expect(voiceNoteTime(65) == "01:05")
+        #expect(voiceNoteTime(3600) == "01:00:00")
+        #expect(voiceNoteTime(2 * 3600 + 15 * 60 + 9) == "02:15:09")
+    }
 }

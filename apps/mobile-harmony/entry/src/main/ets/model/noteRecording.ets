@@ -56,8 +56,10 @@ export interface XopcNoteRecordingFinishInput {
   language?: string;
   segments?: XopcNoteRecordingSegment[];
   wav?: Uint8Array;
+  filePath?: string;
   fileName?: string;
   mimeType?: string;
+  liveInterrupted?: boolean;
 }
 
 export interface XopcNoteRecordingDeleteResponse {

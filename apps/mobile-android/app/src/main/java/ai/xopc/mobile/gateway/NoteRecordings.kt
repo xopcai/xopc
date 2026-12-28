@@ -13,7 +13,11 @@ internal const val NOTE_RECORDING_LIVE_WS_PATH = "/api/notes/recordings/live/v1/
 internal const val NOTE_RECORDING_LIVE_WS_PROTOCOL = "xopc-note-recording-live-v1"
 internal const val NOTE_RECORDING_SAMPLE_RATE = 16_000
 internal const val NOTE_RECORDING_BYTES_PER_MS = NOTE_RECORDING_SAMPLE_RATE * 2 / 1000
-internal const val NOTE_RECORDING_MAX_PCM_BYTES = 31 * 1024 * 1024
+/** Max single-clip recording duration: 4 hours (~57.6 MB at 32 kbps AAC-LC). */
+internal const val NOTE_RECORDING_MAX_DURATION_MS = 4L * 60 * 60 * 1000
+internal const val NOTE_RECORDING_AAC_BIT_RATE = 32_000
+/** Fallback uncompressed WAV ceiling (~2h 11m at 16 kHz PCM16 mono, comfortably under 256 MiB gateway cap). */
+internal const val NOTE_RECORDING_MAX_PCM_BYTES = 240 * 1024 * 1024
 
 internal fun noteRecordingWavHeader(pcmBytes: Int): ByteArray =
   ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -93,10 +97,11 @@ internal interface NoteRecordingsGateway {
     recordingId: String,
     durationMs: Long,
     audioFile: File? = null,
-    mimeType: String = "audio/wav",
+    mimeType: String = "audio/mp4",
     transcriptText: String? = null,
     language: String? = null,
     segments: List<NoteRecordingSegment>? = null,
+    liveInterrupted: Boolean = false,
   ): NoteRecording
   suspend fun downloadAudio(gatewayId: String, noteId: String, recordingId: String, destination: File)
   suspend fun delete(gatewayId: String, noteId: String, recordingId: String)
@@ -179,23 +184,23 @@ internal class NoteRecordingsAccess(private val gateway: GatewaySession) : NoteR
     transcriptText: String?,
     language: String?,
     segments: List<NoteRecordingSegment>?,
+    liveInterrupted: Boolean,
   ): NoteRecording = scoped(gatewayId) {
     requireRecordingId(noteId)
     requireRecordingId(recordingId)
     val safeDurationMs = durationMs.coerceAtLeast(0L)
     val path = "/api/notes/$noteId/recordings/$recordingId/finish"
     val raw = if (audioFile != null && audioFile.exists() && audioFile.length() > 0L) {
-      val audioBytes = audioFile.readBytes()
-      val (contentType, parts) = buildRecordingFinishMultipart(
-        audioBytes = audioBytes,
-        fileName = audioFile.name.ifBlank { "recording.wav" },
+      val (contentType, prefix, suffix) = buildRecordingFinishMultipartEnvelope(
+        fileName = audioFile.name.ifBlank { if (mimeType.contains("wav")) "recording.wav" else "recording.m4a" },
         mimeType = mimeType,
         durationMs = safeDurationMs,
         transcriptText = transcriptText,
         language = language,
         segments = segments,
+        liveInterrupted = liveInterrupted,
       )
-      gateway.writeProductMedia(path, "POST", contentType, parts)
+      gateway.writeProductMediaFile(path, "POST", contentType, prefix, audioFile, suffix)
     } else {
       val body = JSONObject().put("durationMs", safeDurationMs).apply {
         transcriptText?.trim()?.takeIf(String::isNotEmpty)?.let { put("transcriptText", it) }
@@ -226,21 +231,22 @@ internal class NoteRecordingsAccess(private val gateway: GatewaySession) : NoteR
   }
 }
 
-internal fun buildRecordingFinishMultipart(
-  audioBytes: ByteArray,
+internal fun buildRecordingFinishMultipartEnvelope(
   fileName: String,
   mimeType: String,
   durationMs: Long,
   transcriptText: String? = null,
   language: String? = null,
   segments: List<NoteRecordingSegment>? = null,
+  liveInterrupted: Boolean = false,
   boundary: String = "xopc-${UUID.randomUUID()}",
-): Pair<String, List<ByteArray>> {
-  val safeName = fileName.replace(Regex("[\"\\\\\\r\\n]"), "_").ifBlank { "recording.wav" }
+): Triple<String, ByteArray, ByteArray> {
+  val safeName = fileName.replace(Regex("[\"\\\\\\r\\n]"), "_").ifBlank { "recording.m4a" }
   val fields = linkedMapOf("durationMs" to durationMs.coerceAtLeast(0L).toString())
   transcriptText?.trim()?.takeIf(String::isNotEmpty)?.let { fields["transcriptText"] = it }
   language?.trim()?.takeIf(String::isNotEmpty)?.let { fields["language"] = it }
   segments?.takeIf { it.isNotEmpty() }?.let { fields["segmentsJson"] = encodeNoteRecordingSegments(it).toString() }
+  if (liveInterrupted) fields["liveInterrupted"] = "true"
   val prefix = buildString {
     fields.forEach { (name, value) ->
       append("--").append(boundary).append("\r\n")
@@ -252,11 +258,35 @@ internal fun buildRecordingFinishMultipart(
     append("Content-Type: ").append(mimeType).append("\r\n\r\n")
   }
   val suffix = "\r\n--$boundary--\r\n"
-  return "multipart/form-data; boundary=$boundary" to listOf(
+  return Triple(
+    "multipart/form-data; boundary=$boundary",
     prefix.toByteArray(Charsets.UTF_8),
-    audioBytes,
     suffix.toByteArray(Charsets.UTF_8),
   )
+}
+
+internal fun buildRecordingFinishMultipart(
+  audioBytes: ByteArray,
+  fileName: String,
+  mimeType: String,
+  durationMs: Long,
+  transcriptText: String? = null,
+  language: String? = null,
+  segments: List<NoteRecordingSegment>? = null,
+  liveInterrupted: Boolean = false,
+  boundary: String = "xopc-${UUID.randomUUID()}",
+): Pair<String, List<ByteArray>> {
+  val (contentType, prefix, suffix) = buildRecordingFinishMultipartEnvelope(
+    fileName = fileName,
+    mimeType = mimeType,
+    durationMs = durationMs,
+    transcriptText = transcriptText,
+    language = language,
+    segments = segments,
+    liveInterrupted = liveInterrupted,
+    boundary = boundary,
+  )
+  return contentType to listOf(prefix, audioBytes, suffix)
 }
 
 internal fun encodeNoteRecordingSegments(segments: List<NoteRecordingSegment>): JSONArray = JSONArray().apply {

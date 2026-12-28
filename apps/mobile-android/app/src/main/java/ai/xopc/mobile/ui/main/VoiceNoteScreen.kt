@@ -7,7 +7,13 @@ import ai.xopc.mobile.gateway.NoteRecordingsGateway
 import ai.xopc.mobile.theme.themedCorners
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,6 +83,7 @@ internal fun NoteRecordingCapture(
   var pendingClip by remember(gatewayId, noteId) { mutableStateOf<FinishedAudioClip?>(null) }
   val liveText = live?.transcript?.collectAsState()?.value.orEmpty()
   val liveSegments = live?.segments?.collectAsState()?.value.orEmpty()
+  val liveReconnecting = live?.reconnecting?.collectAsState()?.value ?: false
   var elapsed by remember { mutableIntStateOf(0) }
   var busy by remember { mutableStateOf(false) }
   var issue by remember { mutableIntStateOf(0) }
@@ -100,17 +107,51 @@ internal fun NoteRecordingCapture(
       view.keepScreenOn = true
       onDispose { view.keepScreenOn = previous }
     }
+    DisposableEffect(context) {
+      NoteRecordingForegroundController.start(context)
+      val audioManager = context.getSystemService(AudioManager::class.java)
+      val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+          if (recorder.phase == "recording") {
+            recorder.pauseRecording()
+            live?.pause()
+          }
+        }
+      }
+      val focusRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build(),
+          )
+          .setOnAudioFocusChangeListener(focusListener, Handler(Looper.getMainLooper()))
+          .build()
+      } else {
+        null
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+        runCatching { audioManager?.requestAudioFocus(focusRequest) }
+      }
+      onDispose {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+          runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
+        }
+        NoteRecordingForegroundController.stop(context)
+      }
+    }
+  }
+
+  LaunchedEffect(recorder.phase) {
+    if (recorder.phase == "recording" || recorder.phase == "paused") {
+      NoteRecordingForegroundController.updateState(context, paused = recorder.phase == "paused")
+    }
   }
 
   DisposableEffect(owner, recorder) {
-    val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_STOP && (recorder.phase == "recording" || recorder.phase == "paused")) {
-        recorder.stopRecording()
-      }
-    }
-    owner.lifecycle.addObserver(observer)
     onDispose {
-      owner.lifecycle.removeObserver(observer)
+      NoteRecordingForegroundController.stop(context)
       live?.close()
       pendingClip?.file?.delete()
       recorder.cancel()
@@ -136,7 +177,8 @@ internal fun NoteRecordingCapture(
         val stream = access.openLiveStream(gatewayId, resolvedNoteId, started.id, languageHint)
         live = stream
         elapsed = 0
-        recorder.start(context.cacheDir) { pcm, offsetMs ->
+        val recordingsDir = File(context.filesDir, "note-recordings")
+        recorder.start(recordingsDir) { pcm, offsetMs ->
           stream?.audio(pcm, offsetMs)
         }
       } catch (cancelled: CancellationException) {
@@ -166,10 +208,11 @@ internal fun NoteRecordingCapture(
           recordingId = rec.id,
           durationMs = clip.durationMs,
           audioFile = clip.file,
-          mimeType = "audio/wav",
+          mimeType = clip.mimeType,
           transcriptText = finalTranscript,
           language = languageHint,
           segments = finalSegments.takeIf { it.isNotEmpty() },
+          liveInterrupted = stream?.interrupted == true,
         )
         stream?.close()
         live = null
@@ -324,9 +367,8 @@ internal fun NoteRecordingCapture(
                   ) {}
                   Text(
                     text = stringResource(
-                      if (recorder.phase == "paused") R.string.voice_recording_paused_seconds
-                      else R.string.voice_recording_seconds,
-                      elapsed,
+                      if (recorder.phase == "paused") R.string.note_recording_status_paused
+                      else R.string.note_recording_status_live,
                     ),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (recorder.phase == "paused") MaterialTheme.colorScheme.onSurfaceVariant
@@ -342,6 +384,31 @@ internal fun NoteRecordingCapture(
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurface,
               )
+              if (recorder.phase == "recording") {
+                val level = recorder.audioLevel.coerceIn(0.08f, 1f)
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.height(18.dp),
+                ) {
+                  listOf(0.55f, 0.85f, 1.0f, 0.78f, 0.62f).forEach { factor ->
+                    Surface(
+                      shape = CircleShape,
+                      color = MaterialTheme.colorScheme.error,
+                      modifier = Modifier
+                        .width(3.dp)
+                        .height((4f + 14f * level * factor).dp),
+                    ) {}
+                  }
+                }
+              }
+              if (liveReconnecting) {
+                Text(
+                  text = stringResource(R.string.note_recording_live_reconnecting),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
 
@@ -1112,5 +1179,12 @@ private fun NoteTranscriptSheet(
 
 internal fun formatRecordingClock(milliseconds: Long): String {
   val seconds = milliseconds.coerceAtLeast(0L) / 1_000L
-  return "%02d:%02d".format(seconds / 60, seconds % 60)
+  val hours = seconds / 3_600L
+  val minutes = (seconds % 3_600L) / 60L
+  val remainder = seconds % 60L
+  return if (hours > 0L) {
+    "%02d:%02d:%02d".format(hours, minutes, remainder)
+  } else {
+    "%02d:%02d".format(minutes, remainder)
+  }
 }

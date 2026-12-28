@@ -1249,6 +1249,13 @@
     <string name="note_recording_in_progress">正在录音…</string>
     <string name="note_recording_raw_transcript">原始逐字稿</string>
     <string name="note_recording_finishing">正在保存录音…</string>
+    <string name="note_recording_notification_channel">笔记录音</string>
+    <string name="note_recording_notification_title">正在录制语音笔记</string>
+    <string name="note_recording_notification_paused_title">语音录音已暂停</string>
+    <string name="note_recording_notification_text">点击返回录音界面</string>
+    <string name="note_recording_live_reconnecting">实时字幕重连中…</string>
+    <string name="note_recording_status_live">正在录音</string>
+    <string name="note_recording_status_paused">录音已暂停</string>
     <string name="note_recording_dismiss_suggestions">收起建议</string>
     <string name="note_recording_suggest_organize">结合手记整理成笔记</string>
     <string name="note_recording_suggest_extract">提炼要点与待办</string>

@@ -1255,6 +1255,13 @@
     <string name="note_recording_in_progress">Recording…</string>
     <string name="note_recording_raw_transcript">Raw transcript</string>
     <string name="note_recording_finishing">Saving recording…</string>
+    <string name="note_recording_notification_channel">Note recording</string>
+    <string name="note_recording_notification_title">Recording note</string>
+    <string name="note_recording_notification_paused_title">Recording paused</string>
+    <string name="note_recording_notification_text">Tap to return to your recording</string>
+    <string name="note_recording_live_reconnecting">Reconnecting live transcript…</string>
+    <string name="note_recording_status_live">Recording</string>
+    <string name="note_recording_status_paused">Paused</string>
     <string name="note_recording_dismiss_suggestions">Dismiss suggestions</string>
     <string name="note_recording_suggest_organize">Organize with my notes</string>
     <string name="note_recording_suggest_extract">Extract key points &amp; tasks</string>

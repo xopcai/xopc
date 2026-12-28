@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   NOTE_RECORDING_CODEC_PCM_S16LE,
+  NOTE_RECORDING_MAX_DURATION_MS,
   NOTE_RECORDING_TRACK_MIX,
   xopcAudioLevel,
   xopcEncodeLiveAudioFrame,
@@ -42,7 +43,10 @@ describe('note recording audio helpers', () => {
     expect(xopcPcmDurationMs(32000)).toBe(1000);
     expect(xopcPcmDurationMs(-100)).toBe(0);
     expect(xopcFormatCaptureTime(65000)).toBe('01:05');
+    expect(xopcFormatCaptureTime(3600000)).toBe('01:00:00');
+    expect(xopcFormatCaptureTime((2 * 3600 + 15 * 60 + 9) * 1000)).toBe('02:15:09');
     expect(xopcFormatCaptureTime(-5000)).toBe('00:00');
+    expect(NOTE_RECORDING_MAX_DURATION_MS).toBeGreaterThanOrEqual(4 * 60 * 60 * 1000);
     expect(xopcAudioLevel(new Uint8Array())).toBe(0);
     const loud = new Uint8Array(160);
     const view = new DataView(loud.buffer);

@@ -289,6 +289,18 @@ enum GatewayRequestProof {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func digest(fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try autoreleasepool { try handle.read(upToCount: 64 * 1024) }
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     // The signed wire format has independent fields in a fixed order.
     // swiftlint:disable:next function_parameter_count
     static func message(gatewayID: String, credential: String, method: String, target: String,
@@ -962,6 +974,32 @@ final class GatewayPairingService {
         return request
     }
 
+    func signedRequest(_ original: URLRequest, bodyFileURL: URL) throws -> URLRequest {
+        let bodyHash = try GatewayRequestProof.digest(fileURL: bodyFileURL)
+        return try signedRequest(original, bodyHash: bodyHash)
+    }
+
+    func signedRequest(_ original: URLRequest, bodyHash: String) throws -> URLRequest {
+        var request = original
+        XopcClientMetadata.apply(to: &request)
+        XopcLinkLoopback.apply(to: &request)
+        guard let authorization = request.value(forHTTPHeaderField: "Authorization"),
+              authorization.hasPrefix("Bearer xopc_at_") else { return request }
+        let token = String(authorization.dropFirst(7))
+        guard let gatewayID = proofTokens[token], let url = request.url,
+              url.scheme == "https" || XopcLinkLoopback.guardToken(for: url) != nil,
+              let origin = XopcLinkLoopback.origin(of: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { throw GatewayPairingError.missingCredentials }
+        guard proofOrigins[origin] == gatewayID else { throw GatewayPairingError.identityMismatch }
+        let target = components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
+        let headers = ["Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token"]
+            .map { original.value(forHTTPHeaderField: $0) ?? "" }
+        try request.setValue(requestProof(gatewayID: gatewayID, credential: token, method: original.httpMethod ?? "GET",
+                                          target: target, bodyHash: bodyHash, headers: headers), forHTTPHeaderField: "X-Xopc-Proof")
+        return request
+    }
+
     func signedSocketRequest(_ original: URLRequest, ticket: String) throws -> URLRequest {
         guard let url = original.url, let origin = XopcLinkLoopback.origin(of: url),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -986,9 +1024,16 @@ final class GatewayPairingService {
     private func requestProof(gatewayID: String, credential: String, method: String, target: String,
                               body: Data, headers: [String]) throws -> String
     {
+        try requestProof(gatewayID: gatewayID, credential: credential, method: method, target: target,
+                         bodyHash: GatewayRequestProof.digest(body), headers: headers)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func requestProof(gatewayID: String, credential: String, method: String, target: String,
+                              bodyHash: String, headers: [String]) throws -> String
+    {
         let timestamp = Int(Date().timeIntervalSince1970 * 1000) + (proofOffsets[gatewayID] ?? 0)
         let nonce = random(24)
-        let bodyHash = GatewayRequestProof.digest(body)
         let message = GatewayRequestProof.message(gatewayID: gatewayID, credential: credential, method: method,
                                                   target: target, bodyHash: bodyHash, headers: headers, timestamp: timestamp, nonce: nonce)
         let signature = try deviceKey().signature(for: Data(message.utf8)).rawRepresentation.base64URLEncodedString()

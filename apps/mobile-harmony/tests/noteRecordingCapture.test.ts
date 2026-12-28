@@ -67,6 +67,30 @@ vi.mock('@kit.BackgroundTasksKit', () => ({
 vi.mock('@kit.PerformanceAnalysisKit', () => ({
   hilog: { warn: vi.fn(), info: vi.fn() },
 }));
+vi.mock('@kit.ArkTS', () => ({
+  util: { generateRandomUUID: () => 'test-uuid' },
+}));
+vi.mock('@kit.CoreFileKit', () => ({
+  fileIo: {
+    OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4, READ_ONLY: 8 },
+    mkdir: vi.fn(async () => {}),
+    listFile: vi.fn(async () => []),
+    stat: vi.fn(async () => ({ isFile: () => true, mtime: Math.floor(Date.now() / 1000) })),
+    open: vi.fn(),
+    write: vi.fn(async () => 0),
+    close: vi.fn(async () => {}),
+    unlink: vi.fn(async () => {}),
+  },
+}));
+vi.mock('../entry/src/main/ets/service/noteRecordingAacNative.ets', () => ({
+  noteAacNativeBridge: {
+    isAvailable: () => false,
+    open: () => 0,
+    feed: () => false,
+    finish: async () => false,
+    abort: () => {},
+  },
+}));
 vi.mock('../entry/src/main/ets/repository/noteRecordingRepository.ets', () => ({
   XopcNoteRecordingRepository: class {},
 }));

@@ -21,9 +21,19 @@ struct NoteRecordingLiveBanner: View {
                     Text(statusHeadline)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
-                    Text(voiceNoteTime(controller.duration))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(controller.isPaused ? mobileTheme.secondary : mobileTheme.danger)
+                    HStack(spacing: 8) {
+                        Text(voiceNoteTime(controller.duration))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(controller.isPaused ? mobileTheme.secondary : mobileTheme.danger)
+                        if controller.isRecording, !controller.isPaused {
+                            liveMeterBars
+                        }
+                        if controller.liveReconnecting {
+                            Text("重连字幕中…")
+                                .font(.caption2)
+                                .foregroundStyle(mobileTheme.secondary)
+                        }
+                    }
                 }
 
                 Spacer(minLength: 8)
@@ -156,7 +166,19 @@ struct NoteRecordingLiveBanner: View {
             let clipLabel = String(format: AppLocalization.string("录音 %lld", locale: locale), locale: locale, clipIndex)
             return "\(prefix) · \(clipLabel)"
         }
-        return AppLocalization.resolve(controller.recorder.statusText, locale: locale)
+        return AppLocalization.resolve(controller.statusText, locale: locale)
+    }
+
+    private var liveMeterBars: some View {
+        let level = CGFloat(max(0.08, min(1.0, controller.normalizedPower)))
+        return HStack(spacing: 2) {
+            Capsule().fill(mobileTheme.danger).frame(width: 2.5, height: max(4, 12 * level * 0.72))
+            Capsule().fill(mobileTheme.danger).frame(width: 2.5, height: max(4, 14 * level))
+            Capsule().fill(mobileTheme.danger).frame(width: 2.5, height: max(4, 12 * level * 0.84))
+        }
+        .frame(height: 14)
+        .animation(.easeOut(duration: 0.1), value: controller.normalizedPower)
+        .accessibilityHidden(true)
     }
 
     private var livePreviewLine: String? {

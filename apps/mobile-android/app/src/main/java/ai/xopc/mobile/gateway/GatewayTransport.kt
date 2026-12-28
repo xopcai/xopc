@@ -58,6 +58,10 @@ interface GatewayHttp {
   fun writeProductMedia(origin: String, path: String, method: String, bearer: String,
     contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String =
     throw UnsupportedOperationException("PRODUCT_MEDIA_UNAVAILABLE")
+  fun writeProductMediaFile(origin: String, path: String, method: String, bearer: String,
+    contentType: String, prefix: ByteArray, file: File, suffix: ByteArray,
+    headers: Map<String, String>): String =
+    writeProductMedia(origin, path, method, bearer, contentType, listOf(prefix, file.readBytes(), suffix), headers)
   fun transcribeAudio(origin: String, bearer: String, bytes: ByteArray, language: String): String =
     throw UnsupportedOperationException("TRANSCRIPTION_UNAVAILABLE")
   fun transcribeAudioWithHeaders(origin: String, bearer: String, bytes: ByteArray, language: String,
@@ -244,7 +248,7 @@ class GatewayTransport(
     if (bearer.isNotEmpty()) builder.header("Authorization", "Bearer $bearer")
     headers.forEach { (k, v) -> builder.header(k, v) }
     DeviceRequestProof.apply(builder, url, "GET", bearer, emptyList()) { headers[it] }
-    return executeCall(clientWithTimeouts(10_000, 30_000), builder.build()) { res ->
+    return executeCall(clientWithTimeouts(10_000, 120_000), builder.build()) { res ->
       if (res.code !in 200..299) throw buildHttpException(res)
       res.body.byteStream().use(read)
     }
@@ -289,7 +293,27 @@ class GatewayTransport(
       if (name == "Content-Type") contentType else headers[name]
     }
     builder.method(method, partsRequestBody(contentType.toMediaType(), parts))
-    return executeCall(clientWithTimeouts(10_000, 60_000), builder.build()) { res ->
+    return executeCall(clientWithTimeouts(10_000, 120_000), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
+    }
+  }
+
+  override fun writeProductMediaFile(origin: String, path: String, method: String, bearer: String,
+    contentType: String, prefix: ByteArray, file: File, suffix: ByteArray,
+    headers: Map<String, String>): String {
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Content-Type", contentType)
+    builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.applyMultipartFile(builder, url, method, bearer, prefix, file, suffix) { name ->
+      if (name == "Content-Type") contentType else headers[name]
+    }
+    builder.method(method, streamingMultipartRequestBody(contentType.toMediaType(), prefix, file, suffix))
+    return executeCall(clientWithTimeouts(15_000, 300_000), builder.build()) { res ->
       if (res.code !in 200..299) throw buildHttpException(res)
       res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
     }
@@ -376,6 +400,29 @@ class GatewayTransport(
       override fun contentLength(): Long = parts.sumOf { it.size.toLong() }
       override fun writeTo(sink: BufferedSink) {
         parts.forEach { sink.write(it) }
+      }
+    }
+
+  private fun streamingMultipartRequestBody(
+    mediaType: MediaType,
+    prefix: ByteArray,
+    file: File,
+    suffix: ByteArray,
+  ): RequestBody =
+    object : RequestBody() {
+      override fun contentType(): MediaType = mediaType
+      override fun contentLength(): Long = prefix.size.toLong() + file.length() + suffix.size.toLong()
+      override fun writeTo(sink: BufferedSink) {
+        sink.write(prefix)
+        val buffer = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+          while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            sink.write(buffer, 0, read)
+          }
+        }
+        sink.write(suffix)
       }
     }
 

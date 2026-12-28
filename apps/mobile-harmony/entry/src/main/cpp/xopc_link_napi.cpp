@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "napi/native_api.h"
+#include "oh_aac_recorder.h"
 #include "oh_voice_audio.h"
 
 #ifdef XOPC_LINK_FFI_LINKED
@@ -18,6 +19,9 @@
 namespace {
 
 std::mutex g_mutex;
+std::mutex g_aac_mutex;
+std::unordered_map<int32_t, std::shared_ptr<xopc::OhAacM4aRecorder>> g_aac_recorders;
+int32_t g_next_aac_handle = 1;
 
 #ifdef XOPC_LINK_FFI_LINKED
 constexpr const char* kDefaultRuntimeKey = "default";
@@ -903,6 +907,156 @@ napi_value NapiVoiceClose(napi_env env, napi_callback_info /*info*/) {
   return promise;
 }
 
+napi_value NapiNoteAacOpen(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3] = {nullptr, nullptr, nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t fd = -1;
+  int32_t sampleRate = 16000;
+  int32_t bitRate = 32000;
+  if (argc >= 1 && argv[0] != nullptr) {
+    napi_get_value_int32(env, argv[0], &fd);
+  }
+  if (argc >= 2 && argv[1] != nullptr) {
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, argv[1], &type) == napi_ok && type == napi_number) {
+      napi_get_value_int32(env, argv[1], &sampleRate);
+    }
+  }
+  if (argc >= 3 && argv[2] != nullptr) {
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, argv[2], &type) == napi_ok && type == napi_number) {
+      napi_get_value_int32(env, argv[2], &bitRate);
+    }
+  }
+  int32_t handleId = 0;
+  if (fd >= 0) {
+    auto recorder = std::make_shared<xopc::OhAacM4aRecorder>();
+    if (recorder->Open(fd, sampleRate, bitRate)) {
+      std::lock_guard<std::mutex> lock(g_aac_mutex);
+      handleId = g_next_aac_handle++;
+      if (handleId <= 0) {
+        g_next_aac_handle = 2;
+        handleId = 1;
+      }
+      g_aac_recorders[handleId] = std::move(recorder);
+    }
+  }
+  napi_value result = nullptr;
+  napi_create_int32(env, handleId, &result);
+  return result;
+}
+
+napi_value NapiNoteAacFeed(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr, nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t handleId = 0;
+  void* data = nullptr;
+  size_t byteLength = 0;
+  bool ok = false;
+  if (argc >= 2 && argv[0] != nullptr && argv[1] != nullptr &&
+      napi_get_value_int32(env, argv[0], &handleId) == napi_ok &&
+      napi_get_arraybuffer_info(env, argv[1], &data, &byteLength) == napi_ok) {
+    std::shared_ptr<xopc::OhAacM4aRecorder> recorder;
+    {
+      std::lock_guard<std::mutex> lock(g_aac_mutex);
+      auto it = g_aac_recorders.find(handleId);
+      if (it != g_aac_recorders.end()) recorder = it->second;
+    }
+    if (recorder) {
+      ok = recorder->Feed(static_cast<const uint8_t*>(data), byteLength);
+    }
+  }
+  napi_value result = nullptr;
+  napi_get_boolean(env, ok, &result);
+  return result;
+}
+
+struct AacFinishWork {
+  std::shared_ptr<xopc::OhAacM4aRecorder> recorder;
+  bool ok = false;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+napi_value NapiNoteAacFinish(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t handleId = 0;
+  if (argc >= 1 && argv[0] != nullptr) {
+    napi_get_value_int32(env, argv[0], &handleId);
+  }
+  std::shared_ptr<xopc::OhAacM4aRecorder> recorder;
+  {
+    std::lock_guard<std::mutex> lock(g_aac_mutex);
+    auto it = g_aac_recorders.find(handleId);
+    if (it != g_aac_recorders.end()) {
+      recorder = std::move(it->second);
+      g_aac_recorders.erase(it);
+    }
+  }
+  napi_deferred deferred = nullptr;
+  napi_value promise = nullptr;
+  napi_create_promise(env, &deferred, &promise);
+  if (!recorder) {
+    napi_value res = nullptr;
+    napi_get_boolean(env, false, &res);
+    napi_resolve_deferred(env, deferred, res);
+    return promise;
+  }
+  auto job = std::make_unique<AacFinishWork>();
+  job->recorder = std::move(recorder);
+  job->deferred = deferred;
+  const auto execute = [](napi_env, void* data) {
+    auto* work = static_cast<AacFinishWork*>(data);
+    work->ok = work->recorder->Finish();
+    work->recorder.reset();
+  };
+  const auto complete = [](napi_env env, napi_status /*status*/, void* data) {
+    std::unique_ptr<AacFinishWork> work(static_cast<AacFinishWork*>(data));
+    napi_value res = nullptr;
+    napi_get_boolean(env, work->ok, &res);
+    napi_resolve_deferred(env, work->deferred, res);
+    napi_delete_async_work(env, work->work);
+  };
+  if (napi_create_async_work(env, nullptr, MakeString(env, "xopcNoteAacFinish"), execute, complete,
+      job.get(), &job->work) == napi_ok && napi_queue_async_work(env, job->work) == napi_ok) {
+    job.release();
+  } else {
+    if (job->work != nullptr) napi_delete_async_work(env, job->work);
+    job->recorder->Abort();
+    napi_value res = nullptr;
+    napi_get_boolean(env, false, &res);
+    napi_resolve_deferred(env, deferred, res);
+  }
+  return promise;
+}
+
+napi_value NapiNoteAacAbort(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  int32_t handleId = 0;
+  if (argc >= 1 && argv[0] != nullptr) {
+    napi_get_value_int32(env, argv[0], &handleId);
+  }
+  std::shared_ptr<xopc::OhAacM4aRecorder> recorder;
+  {
+    std::lock_guard<std::mutex> lock(g_aac_mutex);
+    auto it = g_aac_recorders.find(handleId);
+    if (it != g_aac_recorders.end()) {
+      recorder = std::move(it->second);
+      g_aac_recorders.erase(it);
+    }
+  }
+  if (recorder) {
+    recorder->Abort();
+  }
+  return MakeUndefined(env);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
       {"isAvailable", nullptr, NapiIsAvailable, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -920,6 +1074,10 @@ napi_value Init(napi_env env, napi_value exports) {
       {"voiceUpdateEpoch", nullptr, NapiVoiceUpdateEpoch, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"voiceGetStats", nullptr, NapiVoiceGetStats, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"voiceClose", nullptr, NapiVoiceClose, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"noteAacOpen", nullptr, NapiNoteAacOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"noteAacFeed", nullptr, NapiNoteAacFeed, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"noteAacFinish", nullptr, NapiNoteAacFinish, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"noteAacAbort", nullptr, NapiNoteAacAbort, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;
