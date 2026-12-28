@@ -49,8 +49,6 @@ import {
   type EmbeddedOutboundProxyConfig,
 } from './profile-store.js';
 import { SiteSessionHandoffManager } from './site-handoff.js';
-import { fillSiteLogin, SiteLoginStore } from './site-login.js';
-import type { BrowserSiteLoginRequest } from '../ipc/electron-api-contract.js';
 import { browserHttpUrl, clipBrowserBounds } from './url-policy.js';
 import type {
   BrowserBounds,
@@ -211,13 +209,11 @@ export class EmbeddedBrowserHost {
   }>();
   private readonly activePickers = new Map<string, () => void>();
   private readonly profileStore?: EmbeddedBrowserProfileStore;
-  private readonly siteLogins?: SiteLoginStore;
   readonly handoff: SiteSessionHandoffManager;
 
   constructor(private win: BrowserWindow, private readonly options: EmbeddedBrowserHostOptions = {}) {
     if (options.userDataDir) {
       this.profileStore = new EmbeddedBrowserProfileStore(options.userDataDir);
-      this.siteLogins = new SiteLoginStore(options.userDataDir);
     }
     this.handoff = new SiteSessionHandoffManager(
       {
@@ -1476,47 +1472,6 @@ export class EmbeddedBrowserHost {
     }
   }
 
-  async siteLogin(input: BrowserSiteLoginRequest): Promise<{ ok: boolean; saved?: boolean; error?: string }> {
-    const tab = this.tabs.get(input?.tabId);
-    const store = this.siteLogins;
-    const url = tab && URL.parse(tab.contents.getURL());
-    if (!store || !tab || !url || url.protocol !== 'https:' || url.origin !== input.origin
-      || this.active !== input.tabId || this.screenLocked || tab.navigating || tab.state.managed || this.grantsByTab.has(input.tabId)) {
-      return { ok: false, error: 'Use the saved login from a visible HTTPS tab under your control.' };
-    }
-    try {
-      if (input.action === 'forget') {
-        await store.forget(tab.partition, url.origin);
-        return { ok: true, saved: false };
-      }
-      if (!store.available()) return { ok: false, error: 'The operating system credential store is unavailable.' };
-      if (input.action === 'status') return { ok: true, saved: await store.has(tab.partition, url.origin) };
-      if (input.action === 'save') {
-        if (typeof input.username !== 'string' || !input.username.trim() || input.username.length > 512
-          || typeof input.password !== 'string' || !input.password || input.password.length > 4096) {
-          return { ok: false, error: 'Enter a username and password.' };
-        }
-        await store.save(tab.partition, url.origin, { username: input.username, password: input.password });
-        return { ok: true, saved: true };
-      }
-      if (input.action !== 'fill') return { ok: false, error: 'Unsupported saved login action.' };
-      const frame = tab.contents.mainFrame;
-      const generation = tab.documentGeneration;
-      const login = await store.get(tab.partition, url.origin);
-      if (!login) return { ok: false, saved: false, error: 'No login is saved for this site.' };
-      if (this.active !== input.tabId || this.screenLocked || tab.navigating || tab.documentGeneration !== generation
-        || this.grantsByTab.has(input.tabId) || tab.contents.mainFrame !== frame) {
-        return { ok: false, error: 'The browser changed while reading the saved login.' };
-      }
-      const filled = await tab.contents.executeJavaScriptInIsolatedWorld(1001, [{
-        code: `(${fillSiteLogin.toString()})(${JSON.stringify(url.origin)}, ${JSON.stringify(url.href)}, ${JSON.stringify(login)})`,
-      }]);
-      return filled === true ? { ok: true, saved: true } : { ok: false, saved: true, error: 'Open the site’s supported sign-in form and try again.' };
-    } catch {
-      return { ok: false, error: 'The saved login operation could not be completed.' };
-    }
-  }
-
   private handleOverlayStopFromWebContents(wc: Electron.WebContents): void {
     for (const tab of this.tabs.values()) {
       if (tab.contents !== wc) continue;
@@ -1917,7 +1872,6 @@ export function registerBrowserIpc(
     host(e).handoff.cancel(input.tabId, 'user_cancelled');
     return { ok: true };
   });
-  ipc.handle('browser:site-login', (e, input: BrowserSiteLoginRequest) => host(e).siteLogin(input));
   ipc.handle('browser:capture-screenshot', (e, id: string) => host(e).captureScreenshot(id));
   ipc.handle('browser:pick-element', (e, id: string) => host(e).pickElement(id));
   ipc.handle('browser:cancel-pick-element', (e, id: string) => host(e).cancelPickElement(id));

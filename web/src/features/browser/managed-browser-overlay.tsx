@@ -61,7 +61,7 @@ export function ManagedBrowserOverlay({
   canDirectTakeover: boolean;
   isFullscreen: boolean;
   busy: boolean;
-  onApproveDecision?: (decision: 'approve' | 'deny') => Promise<void>;
+  onApproveDecision?: (decision: 'approve' | 'approve_session' | 'deny') => Promise<void>;
   onTakeover?: () => void;
   onHandback?: () => void;
   onStop?: () => void;
@@ -173,7 +173,7 @@ export function ManagedBrowserOverlay({
       || (overlay?.targetRect && overlay.targetRect.y + overlay.targetRect.height > 0.78)),
   );
 
-  const handleDecision = async (decision: 'approve' | 'deny') => {
+  const handleDecision = async (decision: 'approve' | 'approve_session' | 'deny') => {
     if (!armed || submitting || !onApproveDecision) return;
     setSubmitting(true);
     setApprovalError('');
@@ -337,7 +337,7 @@ export function ManagedBrowserOverlay({
               {approvalError ? (
                 <p role="alert" className="mt-1.5 text-[11px] text-rose-500">{approvalError}</p>
               ) : null}
-              <div className="mt-2.5 flex items-center justify-end gap-1.5">
+              <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
                 <Button
                   type="button"
                   variant="secondary"
@@ -346,8 +346,24 @@ export function ManagedBrowserOverlay({
                   className="h-7 gap-1 rounded-lg px-2.5 text-xs"
                 >
                   <X className="size-3.5" aria-hidden />
-                  {zh ? '拒绝' : 'Deny'}
+                  {pendingApproval.operation === 'Fill saved login'
+                    ? (zh ? '我自己填' : 'I will fill it')
+                    : (zh ? '拒绝' : 'Deny')}
                 </Button>
+                {pendingApproval.allowedDecisions?.includes('approve_session') ? (
+                  <Button
+                    type="button"
+                    variant="tonal"
+                    disabled={!armed || submitting}
+                    title={pendingApproval.rememberLabel}
+                    onClick={() => { void handleDecision('approve_session'); }}
+                    className="h-7 gap-1 rounded-lg px-2.5 text-xs"
+                  >
+                    {pendingApproval.operation === 'Fill saved login'
+                      ? (zh ? '以后自动填' : 'Always autofill')
+                      : (zh ? '本会话允许' : 'Allow session')}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="primary"

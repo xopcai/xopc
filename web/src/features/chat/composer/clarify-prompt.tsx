@@ -27,7 +27,7 @@ import type { ChatMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
+import { isRightBrowserPaneOpenForScope, isRightManagedPreviewOpenForScope, useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { ClarificationChoice } from '../clarification/clarification-choice';
 import { ClarificationWizard } from '../clarification/clarification-wizard';
 import { buildApprovalCommandViewModel, type ApprovalTagTone } from './approval-command-view';
@@ -119,6 +119,16 @@ function ClarifyPromptBody({
   const expired = remaining === 0;
   const disabled = submitting || busy || expired;
   const approval = prompt.kind === 'approval';
+  const rawApprovalOp = prompt.approval?.operation;
+  const isBrowserApprovalPrompt = approval && (
+    rawApprovalOp === 'Fill saved login'
+    || rawApprovalOp === 'Open website'
+    || rawApprovalOp === 'Submit form'
+    || rawApprovalOp === 'Upload files'
+  );
+  const rightManagedBrowserOpen = useRightWorkspaceStore((state) => (
+    isBrowserApprovalPrompt ? isRightManagedPreviewOpenForScope(state, prompt.conversationId) : false
+  ));
   const choices = prompt.choiceDetails ?? [];
   const compose = editing || !choices.length;
   const trimmedLength = draft.trim().length;
@@ -247,10 +257,13 @@ function ClarifyPromptBody({
     const rawOp = prompt.approval?.operation;
     const isVaultFillApproval = rawOp === 'Fill saved login';
     const isBrowserApproval = isVaultFillApproval || rawOp === 'Open website' || rawOp === 'Submit form' || rawOp === 'Upload files';
+    // Single Focal Surface: when the right-hand managed browser stage is open, ManagedBrowserOverlay
+    // renders the target-anchored approval pill directly on the browser canvas.
+    if (rightManagedBrowserOpen) return null;
     const headerTitle = commandView
       ? commandView.title
       : isVaultFillApproval
-        ? (zh ? '确认使用密码本填入' : 'Confirm password book autofill')
+        ? (zh ? '确认使用凭据库填入' : 'Confirm Vault autofill')
         : rawOp === 'Open website'
           ? (zh ? '确认打开网页' : 'Confirm opening website')
           : rawOp === 'Submit form'
@@ -569,7 +582,11 @@ function ClarifyPromptBody({
               disabled={disabled} onClick={() => {
                 const text = denyGuidance.trim();
                 void submit({ decision: 'deny', ...(text ? { response: { text } } : {}) });
-                if (isVaultFillApproval && prompt.conversationId) {
+                if (
+                  isVaultFillApproval
+                  && prompt.conversationId
+                  && !isRightBrowserPaneOpenForScope(useRightWorkspaceStore.getState(), prompt.conversationId)
+                ) {
                   useRightWorkspaceStore.getState().openBrowserPreview(prompt.conversationId, 'managed');
                 }
               }}>
@@ -578,7 +595,9 @@ function ClarifyPromptBody({
             {canApproveSession && rememberScope ? (
               <Button variant="tonal" className="h-9 basis-full rounded-lg text-xs font-medium sm:basis-auto"
                 disabled={disabled} title={rememberScope.label} onClick={() => void submit({ decision: 'approve_session' })}>
-                {labels.clarifyApproveForSession}
+                {isVaultFillApproval
+                  ? (zh ? '允许，且此站点以后自动填入' : 'Allow & always autofill')
+                  : labels.clarifyApproveForSession}
               </Button>
             ) : null}
           </div>

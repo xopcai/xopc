@@ -55,7 +55,7 @@ import { usePlaywrightInstall } from '@/features/settings/browser/use-playwright
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
+import { isRightBrowserPaneOpenForScope, useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import type { MessageContent } from './messages.types';
 
@@ -263,6 +263,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   runId?: string;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
+  const rightBrowserOpen = useRightWorkspaceStore((state) => isRightBrowserPaneOpenForScope(state, conversationId));
   const { search } = useLocation();
   const card = useRef<HTMLElement>(null);
   const clientId = useMemo(() => crypto.randomUUID(), []);
@@ -599,7 +600,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {canHandbackHuman ? (
+          {canHandbackHuman && !rightBrowserOpen ? (
             <Button
               type="button"
               variant="primary"
@@ -610,7 +611,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
               {zh ? '交给助手' : 'Hand back'}
             </Button>
           ) : null}
-          {!expanded && openWatch && !isLoginError ? (
+          {!rightBrowserOpen && !expanded && openWatch && !isLoginError ? (
             <Button
               type="button"
               variant="secondary"
@@ -620,7 +621,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
             >
               {zh ? '查看页面' : 'View page'}
             </Button>
-          ) : expanded && !showInlineViewport && !needsUser && !human && !stopped && openWatch ? (
+          ) : !rightBrowserOpen && expanded && !showInlineViewport && !needsUser && !human && !stopped && openWatch ? (
             <Button
               type="button"
               variant="secondary"
@@ -631,7 +632,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
               {openAction}
             </Button>
           ) : null}
-          {expanded && !stopped && canStopTask ? (
+          {!rightBrowserOpen && expanded && !stopped && canStopTask ? (
             <BrowserStopButton
               key={target?.browserSessionId}
               zh={zh}
@@ -700,7 +701,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       ) : null}
 
       {/* Unified horizontal Primary-left / Secondary-right action bar */}
-      {expanded && !stopped && needsUser && !blocking && (openWatch || canResumeDirectly) ? (
+      {!rightBrowserOpen && expanded && !stopped && needsUser && !blocking && (openWatch || canResumeDirectly) ? (
         <div className={`flex flex-wrap items-center gap-2 pb-3 ${showInlineViewport || inlineVaultCategory ? 'px-2.5' : 'px-3 pl-[52px]'}`}>
           {openWatch ? (
             <Button

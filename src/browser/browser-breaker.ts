@@ -188,8 +188,8 @@ export function observeBrowserAfterCall(
   const nowMs = input.nowMs ?? Date.now();
   const normalizedCode = (input.errorCode ?? '').trim().toUpperCase();
 
-  if (input.takeoverTriggered) {
-    // Handing over to the human resets streak counters so resume starts clean.
+  if (input.takeoverTriggered || normalizedCode === 'APPROVAL_WAITING') {
+    // Handing over to the human or suspending for approval resets streak counters so resume starts clean.
     resetBrowserProgressOnHandback(state, parseHttpHost(input.url));
     return {};
   }

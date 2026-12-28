@@ -6,6 +6,7 @@ import type { BrowserSessionManager, BrowserPreferredTarget } from '../../../../
 import type { BrowserNotReadyError } from '../../../../browser/readiness.js';
 import { browserDelegateContext } from '../../../../browser/subagent-registry.js';
 import { getEmbeddedExecutionRunId } from '../../../embedded/execution-context.js';
+import { getSecretRefInjection, markSecretRefsUnused } from '../../executor.js';
 
 export const BrowserToolSchema = Type.Object({
   code: Type.String({
@@ -57,6 +58,26 @@ export function createBrowserTool(
       const params = rawParams as BrowserToolInput;
       const taskId = deps.getTaskId();
       const preferredTarget: BrowserPreferredTarget | undefined = params.browserTarget;
+
+      // Enforce zero plaintext secret-ref splicing into browser JS: credentials must flow
+      // through origin-bound isolated-world `vault.fill(...)` or human `user.takeover(...)`.
+      if (getSecretRefInjection('code') || /\bsecret-ref:[0-9a-f]{32}\b/.test(params.code)) {
+        markSecretRefsUnused(['code']);
+        return {
+          content: [{
+            type: 'text',
+            text: 'Blocked: do not embed `secret-ref:` handles inside `browser` JavaScript code. Use `await vault.list()` / `await vault.fill(id, { submit: true })` for saved site logins, or call `await user.takeover({ category: "login", reason: "..." })` so the user can enter credentials securely without exposing plaintext to browser scripts.',
+          }],
+          details: {
+            ok: false,
+            kind: 'browser_error',
+            error: {
+              code: 'SECRET_IN_BROWSER_CODE_BLOCKED',
+              message: 'Secret references cannot be spliced into browser JavaScript code.',
+            },
+          },
+        };
+      }
 
       if (deps.getReadiness && !deps.sessionManager.getSessionId(taskId)) {
         const readinessErr = await deps.getReadiness(preferredTarget);
@@ -121,11 +142,28 @@ export function createBrowserTool(
           };
         }
 
+        if (outcome.error?.code === 'APPROVAL_WAITING') {
+          return {
+            content: [{ type: 'text', text: `${outcome.factsHeader}\n${outcome.error.message}` }],
+            details: {
+              ok: false,
+              kind: 'browser_approval_waiting',
+              browserSessionId: outcome.sessionId,
+              backend: outcome.backendKind,
+              ...(outcome.url ? { url: outcome.url } : {}),
+              ...(outcome.title ? { title: outcome.title } : {}),
+              error: outcome.error,
+            },
+          };
+        }
+
+        const observedUrl = outcome.url?.trim() || undefined;
+        const observedTitle = outcome.title?.trim() || undefined;
+
         if (outcome.ok && params.note?.trim()) {
-          const headerMatch = /^\[Browser[^\]]*\|\s*URL:\s*([^|\]]+?)(?:\s*\|\s*Title:\s*([^\]]+?))?\]/m.exec(outcome.factsHeader);
           deps.sessionManager.hostFacts.recordNote(taskId, {
-            url: headerMatch?.[1]?.trim(),
-            title: headerMatch?.[2]?.trim(),
+            url: observedUrl,
+            title: observedTitle,
             note: params.note,
           });
         }
@@ -134,10 +172,6 @@ export function createBrowserTool(
           { type: 'text', text: outcome.text },
           ...outcome.images.map((img) => ({ type: 'image' as const, data: img.data, mimeType: img.mimeType })),
         ];
-
-        const headerUrlMatch = /^\[Browser[^\]]*\|\s*URL:\s*([^|\]]+?)(?:\s*\|\s*Title:\s*([^\]]+?))?\]/m.exec(outcome.factsHeader);
-        const observedUrl = headerUrlMatch?.[1]?.trim();
-        const observedTitle = headerUrlMatch?.[2]?.trim();
 
         return {
           content,

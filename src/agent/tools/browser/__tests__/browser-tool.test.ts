@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BrowserSessionManager } from '../../../../browser/engine/browser-session-manager.js';
+import { executeWithSecretProtection } from '../../executor.js';
 import { createBrowserTool } from '../tool/browser-tool.js';
 
 describe('createBrowserTool', () => {
@@ -86,6 +87,70 @@ describe('createBrowserTool', () => {
       category: 'mfa',
       reason: 'Enter SMS verification code',
       browserSessionId: 'sess-3',
+    });
+  });
+
+  it('surfaces browser_approval_waiting cleanly when script suspends for user approval', async () => {
+    const sessionManager = {
+      getSessionId: () => 'sess-4',
+      executeScript: vi.fn(async () => ({
+        ok: false,
+        sessionId: 'sess-4',
+        backendKind: 'managed_chrome' as const,
+        factsHeader: '[Browser | managed_chrome | https://app.example/login]',
+        url: 'https://app.example/login',
+        title: 'Sign in',
+        text: '',
+        images: [],
+        error: { code: 'APPROVAL_WAITING', message: 'Waiting for user approval to fill saved login.' },
+      })),
+    } as unknown as BrowserSessionManager;
+
+    const tool = createBrowserTool({
+      sessionManager,
+      getTaskId: () => 'conv-4',
+    });
+
+    const res = await tool.execute('tc-4', { code: 'return await vault.fill("v1");' });
+    expect(res.details).toMatchObject({
+      ok: false,
+      kind: 'browser_approval_waiting',
+      url: 'https://app.example/login',
+      title: 'Sign in',
+    });
+  });
+
+  it('blocks secret-ref handles spliced into browser code and restores unused secret references', async () => {
+    const executeScript = vi.fn();
+    const restoreSecretRef = vi.fn(async () => {});
+    const sessionManager = {
+      getSessionId: () => 'sess-5',
+      executeScript,
+    } as unknown as BrowserSessionManager;
+
+    const tool = createBrowserTool({
+      sessionManager,
+      getTaskId: () => 'conv-5',
+    });
+
+    const ref = `secret-ref:${'a'.repeat(32)}`;
+    const result = await executeWithSecretProtection(
+      'browser',
+      { code: `await page.fill("#pw", "${ref}");` },
+      undefined,
+      (resolvedParams) => tool.execute('tc-5', resolvedParams),
+      {
+        getSecretConversationId: () => 'conv-5',
+        consumeSecretRef: async () => ({ value: 'DoNotSpliceIntoJs!', sensitive: true, origin: 'https://app.example' }),
+        restoreSecretRef,
+      },
+    );
+
+    expect(executeScript).not.toHaveBeenCalled();
+    expect(restoreSecretRef).toHaveBeenCalledTimes(1);
+    expect(result.details).toMatchObject({
+      ok: false,
+      error: { code: 'SECRET_IN_BROWSER_CODE_BLOCKED' },
     });
   });
 });

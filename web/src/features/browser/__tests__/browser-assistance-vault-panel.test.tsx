@@ -115,6 +115,7 @@ describe('BrowserAssistanceVaultPanel', () => {
       username: '13812348888',
       password: 'Secret12306!',
       saveToVault: true,
+      deferSaveUntilVerified: true,
       policy: 'ask',
       autoResume: true,
     });

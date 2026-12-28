@@ -193,6 +193,8 @@ export interface ManagedBrowserPendingApproval {
   question: string;
   riskTier?: string;
   expiresAt?: number;
+  allowedDecisions?: Array<'approve' | 'approve_session' | 'deny'>;
+  rememberLabel?: string;
   /** Optional normalized [0, 1] viewport bounding box for target-anchored approval UI. */
   targetRect?: {
     x: number;

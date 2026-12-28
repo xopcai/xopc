@@ -379,12 +379,22 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const input = z.strictObject({ waitId: z.uuid(), tabId: z.number().int().positive(), origin: z.string().max(600) })
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: { message: 'Invalid Chrome handback.' } }, 400);
+    const isCompatibleOrigin = (() => {
+      if (input.data.origin === current.target.origin) return true;
+      const candidate = URL.parse(input.data.origin);
+      const expected = URL.parse(current.target.origin);
+      if (!candidate || !expected || candidate.protocol !== expected.protocol || candidate.port !== expected.port) {
+        return false;
+      }
+      if (candidate.protocol !== 'http:' && candidate.protocol !== 'https:') return false;
+      return candidate.hostname.endsWith(`.${expected.hostname}`) || expected.hostname.endsWith(`.${candidate.hostname}`);
+    })();
     if (
       current.wait.status === 'cancelled'
       || current.wait.status === 'completed'
       || input.data.waitId !== current.wait.id
       || input.data.tabId !== current.target.tabId
-      || input.data.origin !== current.target.origin
+      || !isCompatibleOrigin
     ) {
       return c.json({ error: { message: 'Return to the original site in the same Chrome tab.' } }, 409);
     }

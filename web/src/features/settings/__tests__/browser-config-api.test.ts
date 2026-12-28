@@ -71,9 +71,18 @@ describe('browser config API', () => {
       driver: { kind: 'cdp', endpoint: 'http://127.0.0.1:9333' },
       observation: { maxNodes: 240, maxCharacters: 16_000, visualFallback: false },
       limits: { actionTimeoutMs: 20_000, sessionTimeoutMs: 600_000 },
+      routing: {
+        localChromeDomains: [],
+      },
       security: {
         privateNetworks: 'deny',
         allowedPrivateHosts: ['localhost'],
+        domainPolicy: {
+          mode: 'open',
+          allowlist: [],
+          denylist: [],
+          protectedPaymentPatterns: true,
+        },
         crossDomainNavigation: 'ask',
         uploads: 'deny',
         consequentialActions: 'allow',
@@ -86,5 +95,13 @@ describe('browser config API', () => {
     expect(validateBrowserSettings({ ...state, driverKind: 'cdp', cdpEndpoint: 'not a URL' })).toMatch(/valid CDP/i);
     expect(validateBrowserSettings({ ...state, driverKind: 'chrome_attach', attachPort: '99999' })).toMatch(/Attach port/i);
     expect(validateBrowserSettings({ ...state, maxNodes: 501 })).toMatch(/Max nodes/i);
+    expect(validateBrowserSettings({ ...state, domainDenylist: 'https://evil.com/path' })).toMatch(/Invalid denylist domain/i);
+    expect(validateBrowserSettings({ ...state, allowedPrivateHosts: '*.internal' })).toMatch(/Invalid private host/i);
+    expect(validateBrowserSettings({
+      ...state,
+      domainPolicyMode: 'allowlist',
+      domainAllowlist: 'example.com\n*.corp.example',
+      localChromeDomains: '*.intranet.local',
+    })).toBeNull();
   });
 });

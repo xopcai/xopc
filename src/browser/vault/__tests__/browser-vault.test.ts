@@ -101,4 +101,50 @@ describe('BrowserVaultService', () => {
     expect(reloaded.delete(created.id)).toBe(true);
     expect(reloaded.list()).toHaveLength(0);
   });
+
+  it('resolves live op:// 1Password password and TOTP references on demand', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xopc-browser-vault-op-'));
+    tempDirs.push(dir);
+    const resolveSingle = async (ref: { provider: string; reference: string }) => {
+      if (ref.provider === 'onepassword' && ref.reference === 'op://Personal/GitHub/password') {
+        return 'LiveResolved1PasswordSecret!';
+      }
+      if (ref.provider === 'onepassword' && ref.reference === 'op://Personal/GitHub/otp') {
+        return 'JBSWY3DPEHPK3PXP';
+      }
+      throw new Error('Unexpected reference');
+    };
+    const vault = new BrowserVaultService({
+      credentialsDir: dir,
+      secretResolver: { resolveSingle } as never,
+    });
+    expect(() => vault.create({
+      origin: 'https://github.com',
+      label: 'Bad OP Ref',
+      username: 'alice@example.com',
+      password: 'op://invalid',
+      policy: 'ask',
+    })).toThrow(BrowserVaultError);
+
+    const entry = vault.create({
+      origin: 'https://github.com',
+      label: 'GitHub (1Password)',
+      username: 'alice@example.com',
+      password: 'op://Personal/GitHub/password',
+      totpSecret: 'op://Personal/GitHub/otp',
+      policy: 'ask',
+    });
+
+    // Stored ciphertext never contains the live password or resolved TOTP seed.
+    const raw = readFileSync(join(dir, 'browser-vault.enc.json'), 'utf8');
+    expect(raw).not.toContain('LiveResolved1PasswordSecret!');
+    expect(raw).not.toContain('JBSWY3DPEHPK3PXP');
+
+    const resolved = await vault.resolveSecretForOriginAsync(entry.id, 'https://github.com/login');
+    expect(resolved.secret.username).toBe('alice@example.com');
+    expect(resolved.secret.password).toBe('LiveResolved1PasswordSecret!');
+
+    const totp = await vault.generateTotpForOriginAsync(entry.id, 'https://github.com/sessions/two-factor');
+    expect(totp.code).toMatch(/^\d{6}$/);
+  });
 });

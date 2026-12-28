@@ -149,7 +149,7 @@ export async function resumeChromeExtensionTask(conversationId: string): Promise
 export async function resolveBrowserApprovalDecision(
   requestId: string,
   expectedVersion: number,
-  decision: 'approve' | 'deny',
+  decision: 'approve' | 'approve_session' | 'deny',
   idempotencyKey: string,
 ): Promise<void> {
   await fetchJson(apiUrl(`/api/clarifications/${encodeURIComponent(requestId)}/responses`), {
@@ -318,12 +318,26 @@ export function useManagedBrowserControl(
     if (!keepalive) void refresh();
   }, [clientId, path, refresh]);
 
+  const pauseGrace = useCallback(async (keepalive = false) => {
+    const current = statusRef.current;
+    if (!current?.ownControl) return;
+    try {
+      await apiFetch(apiUrl(`${path}/pause-grace`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, epoch: current.controlEpoch, graceMs: 60_000 }),
+        keepalive,
+      });
+    } catch { /* Fall back to server lease expiry if unreachable. */ }
+  }, [clientId, path]);
+
   useEffect(() => {
     if (!enabled) return;
     mounted.current = true;
     setResolved(false);
     void refresh();
-    const onHidden = () => { if (document.hidden) void release(true); else void refresh(); };
+    // Preserve control lease for 60s on tab/window switch (e.g. copying an OTP from email/WeChat/1Password).
+    const onHidden = () => { if (document.hidden) void pauseGrace(true); else void refresh(); };
     const onPageHide = () => { void release(true); };
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', onPageHide);
@@ -336,7 +350,7 @@ export function useManagedBrowserControl(
       unsubscribe();
       void release(true);
     };
-  }, [conversationId, enabled, refresh, release]);
+  }, [conversationId, enabled, pauseGrace, refresh, release]);
 
   const pollStatus = enabled && isPreviewActive(status);
   const transitioning = Boolean(status?.takeoverPending || status?.assistanceStatus === 'queued' || status?.assistanceStatus === 'resuming');

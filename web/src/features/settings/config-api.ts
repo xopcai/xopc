@@ -40,6 +40,11 @@ export interface BrowserSettingsState {
   actionTimeoutMs: number;
   sessionTimeoutMs: number;
   allowedPrivateHosts: string;
+  domainPolicyMode: 'open' | 'allowlist';
+  domainAllowlist: string;
+  domainDenylist: string;
+  protectedPaymentPatterns: boolean;
+  localChromeDomains: string;
   crossDomainNavigation: 'allow' | 'ask' | 'deny';
   uploads: 'allow' | 'ask' | 'deny';
   consequentialActions: 'allow' | 'ask' | 'deny';
@@ -65,6 +70,11 @@ const defaults: BrowserSettingsState = {
   actionTimeoutMs: 30_000,
   sessionTimeoutMs: 900_000,
   allowedPrivateHosts: '',
+  domainPolicyMode: 'open',
+  domainAllowlist: '',
+  domainDenylist: '',
+  protectedPaymentPatterns: true,
+  localChromeDomains: '',
   crossDomainNavigation: 'allow',
   uploads: 'ask',
   consequentialActions: 'ask',
@@ -103,7 +113,12 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
   const profile = record(browser.profile);
   const observation = record(browser.observation);
   const limits = record(browser.limits);
+  const routing = record(browser.routing);
   const security = record(browser.security);
+  const domainPolicy = record(security.domainPolicy);
+  const stringLines = (value: unknown) => (
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').join('\n') : ''
+  );
   const kind = typeof driver.kind === 'string' && VALID_DRIVER_KINDS.has(driver.kind as BrowserDriverKindSetting)
     ? driver.kind as BrowserDriverKindSetting
     : defaults.driverKind;
@@ -132,9 +147,12 @@ export function parseBrowserSettings(config: unknown): BrowserSettingsState {
     visualFallback: observation.visualFallback !== false,
     actionTimeoutMs: numberValue(limits.actionTimeoutMs, defaults.actionTimeoutMs),
     sessionTimeoutMs: numberValue(limits.sessionTimeoutMs, defaults.sessionTimeoutMs),
-    allowedPrivateHosts: Array.isArray(security.allowedPrivateHosts)
-      ? security.allowedPrivateHosts.filter((value): value is string => typeof value === 'string').join('\n')
-      : '',
+    allowedPrivateHosts: stringLines(security.allowedPrivateHosts),
+    domainPolicyMode: domainPolicy.mode === 'allowlist' ? 'allowlist' : 'open',
+    domainAllowlist: stringLines(domainPolicy.allowlist),
+    domainDenylist: stringLines(domainPolicy.denylist),
+    protectedPaymentPatterns: domainPolicy.protectedPaymentPatterns !== false,
+    localChromeDomains: stringLines(routing.localChromeDomains),
     crossDomainNavigation: policy(security.crossDomainNavigation, defaults.crossDomainNavigation),
     uploads: policy(security.uploads, defaults.uploads),
     consequentialActions: policy(security.consequentialActions, defaults.consequentialActions),
@@ -181,6 +199,7 @@ export function buildBrowserConfig(state: BrowserSettingsState): Record<string, 
       break;
   }
 
+  const parseLines = (text: string) => text.split('\n').map((entry) => entry.trim().toLowerCase()).filter(Boolean);
   const includeProfile = state.driverKind === 'managed_chrome' || state.driverKind === 'playwright';
   return {
     enabled: state.enabled,
@@ -193,14 +212,49 @@ export function buildBrowserConfig(state: BrowserSettingsState): Record<string, 
     } : {}),
     observation: { maxNodes: state.maxNodes, maxCharacters: state.maxCharacters, visualFallback: state.visualFallback },
     limits: { actionTimeoutMs: state.actionTimeoutMs, sessionTimeoutMs: state.sessionTimeoutMs },
+    routing: {
+      localChromeDomains: parseLines(state.localChromeDomains),
+    },
     security: {
       privateNetworks: 'deny',
-      allowedPrivateHosts: state.allowedPrivateHosts.split('\n').map((host) => host.trim()).filter(Boolean),
+      allowedPrivateHosts: parseLines(state.allowedPrivateHosts),
+      domainPolicy: {
+        mode: state.domainPolicyMode,
+        allowlist: parseLines(state.domainAllowlist),
+        denylist: parseLines(state.domainDenylist),
+        protectedPaymentPatterns: state.protectedPaymentPatterns,
+      },
       crossDomainNavigation: state.crossDomainNavigation,
       uploads: state.uploads,
       consequentialActions: state.consequentialActions,
     },
   };
+}
+
+function isValidDomainRule(raw: string): boolean {
+  const value = raw.trim().toLowerCase();
+  if (!value || value.includes('/') || (value.includes(':') && !value.startsWith('['))) {
+    return false;
+  }
+  const host = value.startsWith('*.') ? value.slice(2) : value;
+  if (!host || host.includes('*')) return false;
+  try {
+    return new URL(`http://${host}`).hostname === host;
+  } catch {
+    return false;
+  }
+}
+
+function isValidExactHost(raw: string): boolean {
+  const value = raw.trim().toLowerCase();
+  if (!value || value.includes('*') || value.includes('/') || (value.includes(':') && !value.startsWith('['))) {
+    return false;
+  }
+  try {
+    return new URL(`http://${value}`).hostname === value;
+  } catch {
+    return false;
+  }
 }
 
 export function validateBrowserSettings(state: BrowserSettingsState): string | null {
@@ -223,6 +277,22 @@ export function validateBrowserSettings(state: BrowserSettingsState): string | n
       }
     } catch {
       return 'Enter a valid CDP endpoint URL.';
+    }
+  }
+  for (const host of state.allowedPrivateHosts.split('\n').map((s) => s.trim()).filter(Boolean)) {
+    if (!isValidExactHost(host)) {
+      return `Invalid private host "${host}". Use a hostname or IP without scheme, port, or wildcards.`;
+    }
+  }
+  for (const [label, text] of [
+    ['allowlist domain', state.domainAllowlist],
+    ['denylist domain', state.domainDenylist],
+    ['local Chrome domain', state.localChromeDomains],
+  ] as const) {
+    for (const rule of text.split('\n').map((s) => s.trim()).filter(Boolean)) {
+      if (!isValidDomainRule(rule)) {
+        return `Invalid ${label} "${rule}". Use a hostname, IP, or *.example.com wildcard without scheme or path.`;
+      }
     }
   }
   if (!Number.isInteger(state.maxNodes) || state.maxNodes < 20 || state.maxNodes > 500) return 'Max nodes must be between 20 and 500.';

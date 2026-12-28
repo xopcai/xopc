@@ -598,7 +598,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     };
   }, [busy, ended, liveSessionId, ownControl, privacyPaused, status?.available, stopTask]);
 
-  const handleApprovalDecision = useCallback(async (decision: 'approve' | 'deny') => {
+  const handleApprovalDecision = useCallback(async (decision: 'approve' | 'approve_session' | 'deny') => {
     const active = statusRef.current?.pendingApproval;
     if (!active) return;
     const signature = `${active.requestId}:${active.version}:${decision}`;

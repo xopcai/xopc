@@ -5,6 +5,7 @@ import { chatScrollTopInset } from '@/features/chat/scroll/chat-scroll-geometry'
 import { isSessionSliceLive, useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
+import { isRightBrowserPaneOpenForScope, useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import {
   isActiveBrowserPreview,
@@ -48,6 +49,7 @@ export function ChatFloatingBrowserBar({
   frameClassName?: string;
 }) {
   const zh = useLocaleStore((state) => state.language === 'zh');
+  const rightBrowserOpen = useRightWorkspaceStore((state) => isRightBrowserPaneOpenForScope(state, conversationId));
   const sliceLive = useChatSessionStore((state) => (
     conversationId ? isSessionSliceLive(state.sessions[conversationId]) : false
   ));
@@ -58,7 +60,7 @@ export function ChatFloatingBrowserBar({
   const [offscreen, setOffscreen] = useState(false);
 
   const { data, mutate } = useBrowserPreviewStatus(
-    enabled && conversationId ? conversationId : null,
+    enabled && !rightBrowserOpen && conversationId ? conversationId : null,
     isLive ? 1200 : 3500,
   );
   const target = isActiveBrowserPreview(data, isLive) ? data : undefined;

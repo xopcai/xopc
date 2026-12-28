@@ -6,6 +6,7 @@ import { browserVaultOrigin } from '@xopcai/gateway-contract';
 
 import { resolveStateDir } from '../../config/paths.js';
 import { writeTextAtomicSync } from '../../infra/write-file-atomic.js';
+import { SecretResolver } from '../../secrets/secret-resolver.js';
 import { parsePasswordManagerCsv } from './csv-import.js';
 import { generateTotpCode, parseTotpSecret } from './totp.js';
 import { isSensitiveFinancialOrigin } from './vault-security.js';
@@ -184,6 +185,8 @@ export interface BrowserVaultServiceOptions {
   credentialsDir?: string;
   /** Optional key storage backend (e.g., OS Keychain wrapper in desktop host). */
   keyBackend?: BrowserVaultKeyBackend;
+  /** Optional external secret resolver (defaults to local 1Password CLI `op://` resolver). */
+  secretResolver?: SecretResolver;
 }
 
 /**
@@ -198,6 +201,7 @@ export class BrowserVaultService {
   private readonly dataPath: string;
   private readonly auditPath: string;
   private readonly keyBackend?: BrowserVaultKeyBackend;
+  private secretResolver?: SecretResolver;
   private cachedKey?: Buffer;
 
   constructor(options?: BrowserVaultServiceOptions) {
@@ -207,6 +211,7 @@ export class BrowserVaultService {
     this.dataPath = join(this.credentialsDir, 'browser-vault.enc.json');
     this.auditPath = join(this.credentialsDir, 'browser-vault-audit.json');
     this.keyBackend = options?.keyBackend ?? (!options?.credentialsDir ? consumeElectronKeychainEnvBackend() : undefined);
+    this.secretResolver = options?.secretResolver;
   }
 
   getKeyProtection(): BrowserVaultKeyProtection {
@@ -280,9 +285,7 @@ export class BrowserVaultService {
     if (!username || username.length > 512) {
       throw new BrowserVaultError('INVALID_INPUT', 'Username must be between 1 and 512 characters.', 400);
     }
-    if (!password || password.length > 4096) {
-      throw new BrowserVaultError('INVALID_INPUT', 'Password must be between 1 and 4096 characters.', 400);
-    }
+    assertValidPasswordInput(password);
     const totpSecret = normalizeOptionalTotp(input.totpSecret);
     const policy = normalizePolicyForOrigin(input.policy ?? (sensitiveOrigin ? 'manual_only' : 'ask'), origin);
     const host = new URL(origin).hostname;
@@ -331,8 +334,8 @@ export class BrowserVaultService {
     if (!nextUsername || nextUsername.length > 512) {
       throw new BrowserVaultError('INVALID_INPUT', 'Username must be between 1 and 512 characters.', 400);
     }
-    if (input.password !== undefined && (!input.password || input.password.length > 4096)) {
-      throw new BrowserVaultError('INVALID_INPUT', 'Password must be between 1 and 4096 characters.', 400);
+    if (input.password !== undefined) {
+      assertValidPasswordInput(input.password);
     }
     const nextPolicy = input.policy !== undefined
       ? normalizePolicyForOrigin(input.policy, existing.origin)
@@ -512,6 +515,69 @@ export class BrowserVaultService {
   }
 
   /**
+   * Async TOTP generator supporting locally encrypted secrets and live `op://` references.
+   */
+  async generateTotpForOriginAsync(
+    id: string,
+    currentUrlOrOrigin: string,
+    nowMs = Date.now(),
+  ): Promise<{ meta: BrowserVaultEntryMeta; code: string; remainingSeconds: number; period: number }> {
+    const { meta, secret } = await this.resolveSecretForOriginAsync(id, currentUrlOrOrigin);
+    if (!secret.totpSecret) {
+      throw new BrowserVaultError('VAULT_TOTP_NOT_CONFIGURED', 'This credential does not have a TOTP 2FA secret configured.', 400);
+    }
+    try {
+      const generated = generateTotpCode(secret.totpSecret, nowMs);
+      return { meta, ...generated };
+    } catch {
+      throw new BrowserVaultError('VAULT_TOTP_INVALID', 'Saved TOTP secret is invalid.', 500);
+    }
+  }
+
+  /**
+   * Async credential resolution supporting live `op://vault/item/field` 1Password references
+   * on demand without persisting plaintext passwords in the local Vault file.
+   */
+  async resolveSecretForOriginAsync(
+    id: string,
+    currentUrlOrOrigin: string,
+  ): Promise<{ meta: BrowserVaultEntryMeta; secret: BrowserVaultSecret }> {
+    const resolved = this.resolveSecretForOrigin(id, currentUrlOrOrigin);
+    const passwordRef = resolved.secret.password.trim();
+    const totpRef = resolved.secret.totpSecret?.trim();
+    const needsOpPassword = passwordRef.startsWith('op://');
+    const needsOpTotp = Boolean(totpRef && totpRef.startsWith('op://'));
+    if (!needsOpPassword && !needsOpTotp) {
+      return resolved;
+    }
+    const resolver = this.secretResolver ?? (this.secretResolver = new SecretResolver());
+    try {
+      const [livePassword, liveTotp] = await Promise.all([
+        needsOpPassword
+          ? resolver.resolveSingle({ provider: 'onepassword', reference: passwordRef })
+          : Promise.resolve(resolved.secret.password),
+        needsOpTotp
+          ? resolver.resolveSingle({ provider: 'onepassword', reference: totpRef! })
+          : Promise.resolve(resolved.secret.totpSecret),
+      ]);
+      return {
+        meta: resolved.meta,
+        secret: {
+          username: resolved.secret.username,
+          password: livePassword,
+          ...(liveTotp ? { totpSecret: liveTotp } : {}),
+        },
+      };
+    } catch (err) {
+      throw new BrowserVaultError(
+        'VAULT_EXTERNAL_RESOLVE_FAILED',
+        err instanceof Error ? err.message : 'Failed to resolve 1Password reference via `op` CLI.',
+        502,
+      );
+    }
+  }
+
+  /**
    * Decrypt a credential strictly for a matching live page origin.
    * Refuses cross-origin requests to prevent credential phishing/exfiltration.
    */
@@ -686,12 +752,30 @@ function sanitizeVaultText(value: string): string {
   return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
 }
 
+const ONEPASSWORD_REF_RE = /^op:\/\/[^/\r\n]+(?:\/[^/\r\n]+){2,3}(?:\?[a-z-]+=[A-Za-z0-9_-]+)?$/;
+
+function assertValidPasswordInput(password: string): void {
+  if (!password || password.length > 4096) {
+    throw new BrowserVaultError('INVALID_INPUT', 'Password must be between 1 and 4096 characters.', 400);
+  }
+  const trimmed = password.trim();
+  if (trimmed.startsWith('op://') && !ONEPASSWORD_REF_RE.test(trimmed)) {
+    throw new BrowserVaultError('INVALID_INPUT', 'Invalid 1Password reference. Use op://vault/item/field.', 400);
+  }
+}
+
 function normalizeOptionalTotp(raw?: string): string | undefined {
   if (raw === undefined) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (trimmed.length > 512) {
     throw new BrowserVaultError('INVALID_INPUT', 'TOTP secret must be at most 512 characters.', 400);
+  }
+  if (trimmed.startsWith('op://')) {
+    if (!ONEPASSWORD_REF_RE.test(trimmed)) {
+      throw new BrowserVaultError('INVALID_TOTP', 'Invalid 1Password TOTP reference. Use op://vault/item/field.', 400);
+    }
+    return trimmed;
   }
   try {
     parseTotpSecret(trimmed);

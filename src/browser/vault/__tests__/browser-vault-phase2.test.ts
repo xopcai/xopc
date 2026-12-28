@@ -46,7 +46,7 @@ afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
-async function createVaultEngine(requestApproval?: (req: ApprovalRequest) => Promise<boolean>) {
+async function createVaultEngine(requestApproval?: (req: ApprovalRequest) => Promise<boolean | 'approved' | 'waiting' | 'denied'>) {
   const dir = mkdtempSync(join(tmpdir(), 'xopc-vault-p2-'));
   tempDirs.push(dir);
   const vault = new BrowserVaultService({ credentialsDir: dir });
@@ -91,7 +91,7 @@ describe('Browser Vault Phase 2 — Agent-blind autofill & Sentinel approval', (
     const secret = 'UltraSecret12306Pass!';
     const autoSecret = 'AutoFillSecretPassword!';
 
-    let approvalHandler: (req: ApprovalRequest) => Promise<boolean> = async () => false;
+    let approvalHandler: (req: ApprovalRequest) => Promise<boolean | 'approved' | 'waiting' | 'denied'> = async () => false;
     const requestApproval = vi.fn((req: ApprovalRequest) => approvalHandler(req));
     const f = await createVaultEngine(requestApproval);
 
@@ -141,12 +141,23 @@ describe('Browser Vault Phase 2 — Agent-blind autofill & Sentinel approval', (
       expect(manualRes.takeover?.category).toBe('login');
       expect(await f.page.locator('#pass').inputValue()).toBe('');
 
-      // 3. ask entry: denied refuses fill.
-      approvalHandler = async () => false;
+      // 3a. ask entry returning 'waiting' suspends cleanly with APPROVAL_WAITING (not a bogus decline).
+      approvalHandler = async () => 'waiting';
+      const waitingRes = await f.run(`return await vault.fill(${JSON.stringify(askEntry.id)});`);
+      expect(waitingRes.ok).toBe(false);
+      expect(waitingRes.error?.code).toBe('APPROVAL_WAITING');
+      expect(waitingRes.takeover).toBeUndefined();
+      expect(await f.page.locator('#pass').inputValue()).toBe('');
+
+      // 3b. ask entry: denied transitions into TAKEOVER_REQUIRED and records denied audit.
+      approvalHandler = async () => 'denied';
       const deniedRes = await f.run(`return await vault.fill(${JSON.stringify(askEntry.id)});`);
       expect(deniedRes.ok).toBe(false);
+      expect(deniedRes.error?.code).toBe('TAKEOVER_REQUIRED');
+      expect(deniedRes.takeover?.category).toBe('login');
       expect(deniedRes.text).toContain('declined');
       expect(await f.page.locator('#pass').inputValue()).toBe('');
+      expect(f.vault.listAudit(10).some((e) => e.action === 'denied' && e.credentialId === askEntry.id)).toBe(true);
 
       // 4. ask entry: TOCTOU mutation during approval aborts fill.
       approvalHandler = async () => {

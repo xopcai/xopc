@@ -223,6 +223,13 @@ function replaceSecretRefsCopyOnWrite<T>(
     const replaced = value.replace(SECRET_REF_SCAN_PATTERN, (match) => {
       const found = resolved.get(match);
       if (found) {
+        if (path) {
+          const prev = injectedPaths.get(path);
+          injectedPaths.set(path, {
+            sensitive: (prev?.sensitive ?? false) || found.sensitive,
+            ...(found.origin ? { origin: found.origin } : prev?.origin ? { origin: prev.origin } : {}),
+          });
+        }
         recordRefPath(match, path || '__root__');
         return found.value;
       }

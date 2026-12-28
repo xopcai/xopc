@@ -28,6 +28,10 @@ import {
   rebindBrowserAssistanceSession,
   requireBrowserAssistance,
 } from '../browser/assistance.js';
+import {
+  BROWSER_ACTION_APPROVAL_PREFIX,
+  BROWSER_VAULT_AUTO_SCOPE_PREFIX,
+} from '../browser/browser-approval.js';
 import { ManagedBrowserLiveError, ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import { shutdownAllManagedChrome } from '../browser/managed-chrome/index.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';
@@ -273,6 +277,7 @@ export class GatewayService {
     pinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.pinSession(conversationId),
     unpinSession: (conversationId) => this.managedBrowserRuntimes.get(conversationId)?.unpinSession(conversationId),
     setHumanControlled: (conversationId, active) => this.managedBrowserRuntimes.get(conversationId)?.setHumanControlled(conversationId, active),
+    markProtectedValues: (conversationId, values) => this.managedBrowserRuntimes.get(conversationId)?.markProtectedValues(conversationId, values),
     suspendForTakeover: (conversationId, checkpoint) => {
       const runId = this.agentRunner?.getActiveRunId(conversationId);
       if (!runId) return;
@@ -520,6 +525,69 @@ export class GatewayService {
             ? this.agentService.getLastAssistantPlainText(input.conversationId)
             : '连接已保存，但后续读取未完成。请在原微信私聊查看状态或重试；尚未验证业务结果。',
         ),
+      canTransitionBrowserVaultDenyToTakeover: (conversationId) => Boolean(
+        this.managedBrowserRuntimes.get(conversationId)?.getSessionId(conversationId)
+        ?? this.managedBrowserLive.status(conversationId, 'owner')?.browserSessionId,
+      ),
+      onBrowserVaultApprovalDecision: (wait, decision) => {
+        if (!wait.originToolCallId.startsWith(BROWSER_ACTION_APPROVAL_PREFIX)) return;
+        const signature = wait.approval?.rememberScope?.signature;
+        const credentialId = signature?.startsWith(BROWSER_VAULT_AUTO_SCOPE_PREFIX)
+          ? signature.slice(BROWSER_VAULT_AUTO_SCOPE_PREFIX.length)
+          : undefined;
+        if (decision === 'approve_session' && credentialId) {
+          try {
+            const meta = this.browserVault.getMeta(credentialId);
+            if (meta && !meta.sensitiveOrigin && meta.policy !== 'auto') {
+              this.browserVault.update(credentialId, { policy: 'auto' });
+            }
+          } catch (err) {
+            log.warn({ err, credentialId, conversationId: wait.conversationId }, 'Failed to upgrade Vault credential policy to auto');
+          }
+          return;
+        }
+        if (decision === 'deny') {
+          if (credentialId) {
+            try {
+              const meta = this.browserVault.getMeta(credentialId);
+              if (meta) {
+                this.browserVault.recordAudit({
+                  action: 'denied',
+                  credentialId: meta.id,
+                  origin: meta.origin,
+                  actorKind: 'owner',
+                  actorLabel: meta.label,
+                  conversationId: wait.conversationId,
+                  outcome: 'denied',
+                  detail: 'User chose manual browser takeover instead of autofill',
+                });
+              }
+            } catch {
+              // Best-effort audit record.
+            }
+          }
+          const runtime = this.managedBrowserRuntimes.get(wait.conversationId);
+          const liveSnapshot = this.managedBrowserLive.status(wait.conversationId, 'owner');
+          const browserSessionId = runtime?.getSessionId(wait.conversationId) ?? liveSnapshot?.browserSessionId;
+          if (!browserSessionId) return;
+          const url = liveSnapshot?.url || wait.approval?.target || '';
+          const title = liveSnapshot?.title || '';
+          try {
+            requireBrowserAssistance(wait.conversationId, wait.originRunId, `${wait.originToolCallId}:manual`, {
+              browserSessionId,
+              category: 'login',
+              reason: '用户选择手动登录，请在浏览器中完成登录后交还控制权。',
+              url,
+              title,
+            }, false);
+            runtime?.pinSession(wait.conversationId);
+            this.managedBrowserLive.notifyNeedsUser(wait.conversationId);
+            runtime?.focusNativeWindowIfAvailable(wait.conversationId);
+          } catch (err) {
+            log.warn({ err, conversationId: wait.conversationId }, 'Failed to transition denied Vault approval into browser takeover');
+          }
+        }
+      },
       onSessionInputSettled: (settled) => {
         this.chatSchedules.onAgentRunSettled(settled);
       },

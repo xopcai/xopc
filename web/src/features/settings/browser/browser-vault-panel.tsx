@@ -295,7 +295,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
   return (
-    <section className="rounded-2xl bg-surface-base p-4 sm:p-5" aria-label={zh ? '密码本' : 'Password Book'}>
+    <section className="rounded-2xl bg-surface-base p-4 sm:p-5" aria-label={zh ? '凭据库' : 'Vault'}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-[min(100%,18rem)] flex-1 items-start gap-2.5">
           <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent" aria-hidden>
@@ -303,7 +303,7 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-fg">{zh ? '密码本' : 'Password Book'}</h2>
+              <h2 className="text-sm font-semibold text-fg">{zh ? '凭据库 (Vault)' : 'Vault'}</h2>
               {keyProtection ? (
                 <span
                   title={keyProtection.detail}
@@ -448,6 +448,9 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                       required={!editing.id}
                       value={editing.password}
                       onChange={(event) => setEditing({ ...editing, password: event.target.value })}
+                      placeholder={providers.some((p) => p.id === 'onepassword' && p.installed)
+                        ? (zh ? '密码，或 op://vault/item/field' : 'Password or op://vault/item/field')
+                        : undefined}
                       autoComplete="off"
                       maxLength={4096}
                       className={inputClass}
@@ -455,23 +458,31 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                   </label>
                 </div>
 
-                <div className="space-y-1.5 text-xs">
-                  <span className="block font-medium">{zh ? '助手何时可以填入' : 'When can the assistant fill this login?'}</span>
-                  <PopoverSelect
-                    ariaLabel={zh ? '填充策略' : 'Autofill policy'}
-                    value={editing.policy}
-                    options={policyOptions}
-                    allowEmpty={false}
-                    placeholder={zh ? '选择策略' : 'Choose policy'}
-                    onChange={(value) => setEditing({ ...editing, policy: value as BrowserVaultPolicy })}
-                  />
-                  <p className="text-fg-muted" role="status">
-                    {isEditingFinancial && <><ShieldAlert className="mr-1 inline size-3.5" aria-hidden />{zh ? '金融或支付网站不能自动填入。' : 'Automatic fill is disabled on financial sites. '}</>}
-                    {editing.policy === 'auto' ? (zh ? '助手可以在这个网站使用此账号，无需再次询问。' : 'Your assistant can use this login here without asking again.')
-                      : editing.policy === 'ask' ? (zh ? '每次填入前，你都可以核对网站和账号，再决定是否允许。' : 'Review the site and login before each fill.')
-                        : (zh ? '助手不能使用这个账号。接管浏览器后，你可以自己填入。' : 'Only you can fill this login during takeover.')}
+                {editing.id ? (
+                  <div className="space-y-1.5 text-xs">
+                    <span className="block font-medium">{zh ? '助手何时可以填入' : 'When can the assistant fill this login?'}</span>
+                    <PopoverSelect
+                      ariaLabel={zh ? '填充策略' : 'Autofill policy'}
+                      value={editing.policy}
+                      options={policyOptions}
+                      allowEmpty={false}
+                      placeholder={zh ? '选择策略' : 'Choose policy'}
+                      onChange={(value) => setEditing({ ...editing, policy: value as BrowserVaultPolicy })}
+                    />
+                    <p className="text-fg-muted" role="status">
+                      {isEditingFinancial && <><ShieldAlert className="mr-1 inline size-3.5" aria-hidden />{zh ? '金融或支付网站不能自动填入。' : 'Automatic fill is disabled on financial sites. '}</>}
+                      {editing.policy === 'auto' ? (zh ? '助手可以在这个网站使用此账号，无需再次询问。' : 'Your assistant can use this login here without asking again.')
+                        : editing.policy === 'ask' ? (zh ? '每次填入前，你都可以核对网站和账号，再决定是否允许。' : 'Review the site and login before each fill.')
+                          : (zh ? '助手不能使用这个账号。接管浏览器后，你可以自己填入。' : 'Only you can fill this login during takeover.')}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-fg-muted" role="status">
+                    {isEditingFinancial
+                      ? <><ShieldAlert className="mr-1 inline size-3.5" aria-hidden />{zh ? '金融或支付网站默认仅支持接管时手动填入。' : 'Financial sites default to manual-only fill during takeover.'}</>
+                      : (zh ? '新保存的登录默认在每次填入前确认；确认弹窗中可一键升级为以后自动填入。' : 'New logins ask before filling; you can enable auto-fill directly from the approval prompt.')}
                   </p>
-                </div>
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="block text-xs text-fg">
                     <div className="mb-1 flex items-center justify-between gap-2">

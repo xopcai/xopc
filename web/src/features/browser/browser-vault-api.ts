@@ -144,6 +144,7 @@ export type AssistanceVaultLoginPayload =
       label?: string;
       totpSecret?: string;
       saveToVault?: boolean;
+      deferSaveUntilVerified?: boolean;
       policy?: BrowserVaultPolicy;
       autoResume?: boolean;
     };
@@ -155,6 +156,7 @@ export interface AssistanceVaultLoginResult {
   filledPassword: boolean;
   resumed: boolean;
   savedEntry?: BrowserVaultEntry;
+  stagedSave?: boolean;
   saveWarning?: string;
 }
 
@@ -191,6 +193,18 @@ export function vaultErrorText(error: unknown, zh: boolean): string {
   switch (body?.error?.code) {
     case 'INVALID_TOTP': return zh ? '请检查动态码密钥，支持 Base32 或 otpauth:// 地址。' : 'Check your Base32 key or otpauth:// URL.';
     case 'INVALID_CSV': return zh ? '请检查 CSV 列名、引号和内容，每次最多导入 2,000 行。' : 'Check CSV headers, quotes and values. Import up to 2,000 rows at a time.';
+    case 'VAULT_KEY_UNAVAILABLE':
+      return zh
+        ? '浏览器凭据库密钥保存在系统钥匙串中，请先启动 xopc Desktop 以解锁。'
+        : 'Browser vault key is stored in OS Keychain. Start xopc Desktop to unlock it.';
+    case 'VAULT_POLICY_RESTRICTED':
+      return zh
+        ? '金融或敏感网站仅支持手动登录，无法设为自动填入。'
+        : 'Financial or sensitive sites require manual sign-in and cannot use auto-fill.';
+    case 'VAULT_EXTERNAL_RESOLVE_FAILED':
+      return zh
+        ? '无法通过 1Password CLI 读取 op:// 引用，请确认已完成 `op` 登录授权。'
+        : 'Could not resolve the 1Password op:// reference. Ensure 1Password CLI is signed in and unlocked.';
     case 'VAULT_CORRUPT':
     case 'VAULT_KEY_CORRUPT':
     case 'VAULT_DECRYPT_FAILED':

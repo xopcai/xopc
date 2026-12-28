@@ -57,7 +57,7 @@ describe('browser vault surfaces', () => {
 
   it('drops the open form on a site change and ignores responses for the previous lease', async () => {
     await act(async () => root.render(<ManagedBrowserVaultMenu {...props} />));
-    await click('Password Book');
+    await click('Vault');
     await click('Save a new login');
     const field = document.querySelector<HTMLInputElement>('input[name="password"]')!;
     field.value = 'unsaved';
@@ -69,7 +69,7 @@ describe('browser vault surfaces', () => {
     await act(async () => root.render(<ManagedBrowserVaultMenu {...props} epoch={2} origin="https://other.test" />));
     await act(async () => finish({ entries: [entry], canManage: true }));
     expect(container.textContent).not.toContain('1');
-    await click('Password Book');
+    await click('Vault');
     expect(document.body.textContent).not.toContain('Example account');
     expect(document.body.textContent).not.toContain('Save a new login');
   });

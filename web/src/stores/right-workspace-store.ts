@@ -54,6 +54,28 @@ export type WorkspaceTab = BrowserTab | TerminalTab | UiSurfaceTab | { id: strin
 export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; assistantDetailsOpen?: boolean };
 export const EMPTY_WORKSPACE_PANE: WorkspacePane = { open: false, tabs: [], activeId: null };
 
+export function isRightBrowserPaneOpenForScope(
+  state: { panes: Record<string, WorkspacePane> },
+  scope?: string | null,
+): boolean {
+  if (!scope) return false;
+  const pane = state.panes[scope];
+  if (!pane?.open) return false;
+  const active = pane.tabs.find((t) => t.id === pane.activeId);
+  return active?.kind === 'browser-preview' || active?.kind === 'browser';
+}
+
+export function isRightManagedPreviewOpenForScope(
+  state: { panes: Record<string, WorkspacePane> },
+  scope?: string | null,
+): boolean {
+  if (!scope) return false;
+  const pane = state.panes[scope];
+  if (!pane?.open) return false;
+  const active = pane.tabs.find((t) => t.id === pane.activeId);
+  return active?.kind === 'browser-preview' && active.mode !== 'extension';
+}
+
 type Stored = { panes: Record<string, WorkspacePane>; width: number; personalTasksWidth: number; personalPreviewChatWidth: number; treeWidth: number; fileTreeOpen: boolean; sideTreeOpen: boolean };
 const defaults: Stored = { panes: {}, width: 0, personalTasksWidth: 0, personalPreviewChatWidth: 0, treeWidth: 240, fileTreeOpen: false, sideTreeOpen: false };
 function read(): Stored {
