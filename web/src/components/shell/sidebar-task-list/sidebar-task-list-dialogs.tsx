@@ -14,6 +14,7 @@ import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { formControlBorderFocusClass } from '@/lib/form-field-width';
 import { useListKeyboardNavigation } from '@/lib/use-list-keyboard-navigation';
 
@@ -171,6 +172,7 @@ export function SidebarTaskListDialogs({
                     maxLength={160}
                   />
                 </label>
+                {!isCloudModeEnabled() ? (
                 <div className="grid gap-1.5 text-sm">
                   <span className="font-medium text-fg">{projectsText.workspaceRoot}</span>
                   <button
@@ -216,6 +218,7 @@ export function SidebarTaskListDialogs({
                     </label>
                   ) : null}
                 </div>
+                ) : null}
                 {createProjectError ? (
                   <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
                     {createProjectError}
@@ -239,7 +242,7 @@ export function SidebarTaskListDialogs({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {!workspacePicker.hasNativePicker && workspacePicker.modalOpen ? (
+      {!isCloudModeEnabled() && !workspacePicker.hasNativePicker && workspacePicker.modalOpen ? (
         <Suspense fallback={null}>
           <WorkingDirectoryPickerModal
             open={workspacePicker.modalOpen}

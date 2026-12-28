@@ -1,7 +1,12 @@
 import type { StoredLanguage } from '@/lib/storage';
 import { messages, tabLabel, type Tab } from '@/i18n/messages';
 import { capabilitySettingsPath, pathForTab } from '@/navigation';
-import { isSettingsPathVisibleInMode, isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
+import {
+  isAppPathBlockedByCloudMode,
+  isSettingsPathVisibleInMode,
+  isSettingsTabVisibleInMode,
+} from '@/navigation/settings-nav-visibility';
 import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
 import { CHANNELS_HUB_PATH, channelDetailPath } from '@/features/channels/channels-routes';
 import { capabilityPath } from '@/navigation/product-navigation';
@@ -45,8 +50,15 @@ function filterRouteSeedsBySettingsMode(
   seeds: RouteHitSeed[],
   settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode'],
 ): RouteHitSeed[] {
+  const cloudMode = isCloudModeEnabled();
   return seeds.filter((seed) => {
+    if (cloudMode && seed.id === 'route:agents:external') {
+      return false;
+    }
     const pathname = seed.path.split('?')[0] ?? seed.path;
+    if (isAppPathBlockedByCloudMode(pathname)) {
+      return false;
+    }
     return isSettingsPathVisibleInMode(pathname, settingsMode);
   });
 }
@@ -142,10 +154,12 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
     },
     {
       id: 'route:devices',
-      title: m.nav.settingsDevices,
-      subtitle: language === 'zh' ? '管理已配对的手机与本机浏览器' : 'Manage paired phones and local browsers',
+      title: isCloudModeEnabled() ? (language === 'zh' ? '本机桥接' : 'Local bridge') : m.nav.settingsDevices,
+      subtitle: isCloudModeEnabled()
+        ? (language === 'zh' ? '管理 Cloud Companion 桌面端与本机 Chrome 桥接' : 'Manage Cloud Companion desktop and local Chrome bridges')
+        : (language === 'zh' ? '管理已配对的手机与本机浏览器' : 'Manage paired phones and local browsers'),
       path: capabilityPath('devices'),
-      keywords: ['device', 'devices', 'phone', 'mobile', 'pairing', 'qr', '设备', '手机', '配对'],
+      keywords: ['device', 'devices', 'phone', 'mobile', 'pairing', 'qr', 'companion', 'bridge', '设备', '手机', '配对', '桥接'],
     },
     {
       id: 'route:memory',

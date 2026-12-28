@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -279,7 +280,9 @@ export function AgentPluginDialog({
                   {currentExtension ? (zh ? '更新包来源' : 'Update package source') : (zh ? '安装包来源' : 'Package source')}
                 </label>
                 <p className="mt-0.5 text-xs text-fg-muted">
-                  {zh ? '输入 github:组织/仓库、Git / ZIP 地址或宿主目录；marketplace 可选择插件。' : 'Enter github:owner/repo, a Git / ZIP URL or a Gateway directory. Marketplaces let you choose a plugin.'}
+                  {isCloudModeEnabled()
+                    ? (zh ? '输入 github:组织/仓库 或远程 Git / ZIP 地址；marketplace 可选择插件。' : 'Enter github:owner/repo or a remote Git / ZIP URL. Marketplaces let you choose a plugin.')
+                    : (zh ? '输入 github:组织/仓库、Git / ZIP 地址或宿主目录；marketplace 可选择插件。' : 'Enter github:owner/repo, a Git / ZIP URL or a Gateway directory. Marketplaces let you choose a plugin.')}
                 </p>
               </div>
             </div>
@@ -288,23 +291,25 @@ export function AgentPluginDialog({
               className={fieldClass}
               value={source}
               onChange={event => updateSource(event.target.value)}
-              placeholder={zh ? '/插件目录/或/插件.zip' : '/plugin/folder/or/plugin.zip'}
+              placeholder={isCloudModeEnabled() ? 'github:owner/repo' : (zh ? '/插件目录/或/插件.zip' : '/plugin/folder/or/plugin.zip')}
               autoComplete="off"
               spellCheck={false}
               required
             />
-            <div className="mt-2 flex flex-wrap gap-2">
-              {desktopFileApi ? <>
-                <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(pickDirectory)}>
-                  <FolderOpen className="size-4" aria-hidden />{zh ? '选择目录' : 'Choose directory'}
-                </Button>
-                <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(pickZip)}>
-                  <FileArchive className="size-4" aria-hidden />{zh ? '选择 ZIP' : 'Choose ZIP'}
-                </Button>
-              </> : <Button type="button" variant="secondary" disabled={busy} onClick={() => setSourcePickerOpen(true)}>
-                <FolderOpen className="size-4" aria-hidden />{zh ? '选择文件或目录' : 'Choose file or folder'}
-              </Button>}
-            </div>
+            {!isCloudModeEnabled() ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {desktopFileApi ? <>
+                  <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(pickDirectory)}>
+                    <FolderOpen className="size-4" aria-hidden />{zh ? '选择目录' : 'Choose directory'}
+                  </Button>
+                  <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(pickZip)}>
+                    <FileArchive className="size-4" aria-hidden />{zh ? '选择 ZIP' : 'Choose ZIP'}
+                  </Button>
+                </> : <Button type="button" variant="secondary" disabled={busy} onClick={() => setSourcePickerOpen(true)}>
+                  <FolderOpen className="size-4" aria-hidden />{zh ? '选择文件或目录' : 'Choose file or folder'}
+                </Button>}
+              </div>
+            ) : null}
           </div>
           <Button type="submit" variant="secondary" disabled={busy || !source}>{zh ? '检查安装包' : 'Inspect package'}</Button>
         </form> : null}
@@ -338,7 +343,7 @@ export function AgentPluginDialog({
         </Button>
       </div> : null}
     </Dialog.Content>
-    {!desktopFileApi ? <WorkingDirectoryPickerModal
+    {!desktopFileApi && !isCloudModeEnabled() ? <WorkingDirectoryPickerModal
       open={sourcePickerOpen}
       onOpenChange={setSourcePickerOpen}
       initialAbsolutePath={localDefaultPath}

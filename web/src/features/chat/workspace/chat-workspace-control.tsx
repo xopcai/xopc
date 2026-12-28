@@ -8,6 +8,7 @@ import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import {
@@ -112,7 +113,7 @@ export function ChatWorkspaceControl({
             </span>
           ) : null}
         </button> : null}
-        {directoryOnly && canChangeWorkspace ? (
+        {directoryOnly && canChangeWorkspace && !isCloudModeEnabled() ? (
           <button
             type="button"
             disabled={pickerDisabled}
@@ -131,7 +132,7 @@ export function ChatWorkspaceControl({
         ) : null}
       </div>
 
-      {directoryOnly && !directoryPicker.hasNativePicker ? (
+      {directoryOnly && !isCloudModeEnabled() && !directoryPicker.hasNativePicker ? (
         <WorkingDirectoryPickerModal
           open={directoryPicker.modalOpen}
           onOpenChange={directoryPicker.setModalOpen}

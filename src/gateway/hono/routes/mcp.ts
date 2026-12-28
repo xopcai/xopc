@@ -8,6 +8,8 @@ import { loadMergedMcpConfig } from '../../../agent/mcp/config.js';
 import { getWorkspacePath } from '../../../config/workspace-path-helpers.js';
 import { isManagedConnectorServer } from '../../../connectors/materialize.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 
 export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
@@ -37,11 +39,24 @@ export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void
       return c.json({ ok: false, error: error instanceof McpDraftError ? error.message : 'MCP draft operation failed.' }, error instanceof McpDraftError ? error.status : 500);
     }
   };
-  app.post('/api/mcp/drafts', deps.strictRateLimitMiddleware, draftRoute(async c => {
+  app.post('/api/mcp/drafts', deps.strictRateLimitMiddleware, async (c) => {
     const body = await c.req.json().catch(() => null);
-    if (!body || typeof body.serverId !== 'string' || body.sourceServerId !== undefined && typeof body.sourceServerId !== 'string') throw new McpDraftError(400, 'Invalid MCP draft request.');
-    return drafts.create(owner(c), body);
-  }));
+    if (!body || typeof body.serverId !== 'string' || (body.sourceServerId !== undefined && typeof body.sourceServerId !== 'string')) {
+      return c.json({ ok: false, error: 'Invalid MCP draft request.' }, 400);
+    }
+    const serverConfig = body.server && typeof body.server === 'object' ? body.server as Record<string, unknown> : null;
+    if (
+      isCloudCellMode()
+      && (body.transport === 'stdio' || typeof serverConfig?.command === 'string' || typeof body.command === 'string')
+    ) {
+      return cloudCellUnavailableResponse(c, 'Local stdio MCP servers');
+    }
+    try {
+      return c.json({ ok: true, payload: await drafts.create(owner(c), body) });
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof McpDraftError ? error.message : 'MCP draft operation failed.' }, error instanceof McpDraftError ? error.status : 500);
+    }
+  });
   app.post('/api/mcp/drafts/:id/probe', deps.strictRateLimitMiddleware, draftRoute(c => drafts.probe(owner(c), paramId(c))));
   app.post('/api/mcp/drafts/:id/auth', deps.strictRateLimitMiddleware, draftRoute(c => drafts.authorize(owner(c), paramId(c))));
   app.get('/api/mcp/drafts/:id/auth', draftRoute(c => drafts.authorization(owner(c), paramId(c))));

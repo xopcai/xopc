@@ -30,6 +30,7 @@ import { InstallConnectorDialog } from '@/features/connectors/components/install
 import { buildInitialDraft, type InstallDraft } from '@/features/connectors/components/install-connector-draft';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { messages } from '@/i18n/messages';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -470,7 +471,10 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
         refreshLabel={cs.refreshConnections}
         onBrowseCatalog={() => { setSelectedSource(STORE_CONNECTOR_SOURCE); selectTab('discover'); }}
         onAddCustomServer={openAddCustomServer}
-        localConnections={state.catalog.map(definition => ({
+        localConnections={(isCloudModeEnabled()
+          ? state.catalog.filter(definition => definition.id !== 'local-files' && definition.id !== 'filesystem')
+          : state.catalog
+        ).map(definition => ({
           id: definition.id,
           label: definition.id === 'local-files' ? cs.addLocalFiles : definition.id === 'filesystem' ? cs.addFilesystem : definition.displayName,
           onSelect: () => openLocalConnector(definition),

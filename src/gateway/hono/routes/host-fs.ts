@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
+import { rejectInCloudCell } from '../../security/cloud-cell-guard.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createGatewayRouteLogger('HostFs');
@@ -63,6 +64,7 @@ async function listWindowsDrives(): Promise<
 }
 
 export function registerHostFsRoutes(authenticated: Hono, _deps: AuthenticatedRouteDeps): void {
+  authenticated.use('/api/host/fs/*', rejectInCloudCell('Host filesystem browsing'));
   authenticated.get('/api/host/fs/meta', (c) => {
     return c.json({
       ok: true,

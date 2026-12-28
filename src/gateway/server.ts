@@ -92,7 +92,9 @@ export class GatewayServer {
       await this.stop(opts);
     });
 
-    await configureTunnelFromGatewayConfig(this.service.currentConfig, { deferWellKnownFetch: true });
+    if (!isCloudCellMode()) {
+      await configureTunnelFromGatewayConfig(this.service.currentConfig, { deferWellKnownFetch: true });
+    }
 
     const app = createHonoApp({ service: this.service, listenHost: bindHost });
 
@@ -143,41 +145,44 @@ export class GatewayServer {
     };
 
     // Only this listener is handed to frpc. Forwarded headers never select its policy.
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tunnelServer = serve({
-          fetch: (request, env) => app.fetch(request, { ...env, [TUNNEL_INGRESS]: true }),
-          port: 0,
-          hostname: '127.0.0.1',
-        }, (address) => {
-          tunnelServer.off('error', reject);
-          getTunnelService().setIngressPort(address.port);
-          resolve();
+    // Cloud Cells sit behind Cloud Edge and never run local FRP tunnel or Iroh P2P listeners.
+    if (!isCloudCellMode()) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tunnelServer = serve({
+            fetch: (request, env) => app.fetch(request, { ...env, [TUNNEL_INGRESS]: true }),
+            port: 0,
+            hostname: '127.0.0.1',
+          }, (address) => {
+            tunnelServer.off('error', reject);
+            getTunnelService().setIngressPort(address.port);
+            resolve();
+          });
+          tunnelServer.once('error', reject);
+          this.tunnelServer = tunnelServer;
+          attachUpgrade(tunnelServer, 'tunnel');
         });
-        tunnelServer.once('error', reject);
-        this.tunnelServer = tunnelServer;
-        attachUpgrade(tunnelServer, 'tunnel');
-      });
 
-      // Dedicated loopback remote-ingress listener for xopc-link-daemon so P2P works
-      // regardless of `gateway.bind` and never inherits loopback trust.
-      await new Promise<void>((resolve, reject) => {
-        const p2pServer = serve({
-          fetch: (request, env) => app.fetch(request, { ...env, [P2P_INGRESS]: true }),
-          port: 0,
-          hostname: '127.0.0.1',
-        }, (address) => {
-          p2pServer.off('error', reject);
-          getP2pLinkService().setIngressPort(address.port);
-          resolve();
+        // Dedicated loopback remote-ingress listener for xopc-link-daemon so P2P works
+        // regardless of `gateway.bind` and never inherits loopback trust.
+        await new Promise<void>((resolve, reject) => {
+          const p2pServer = serve({
+            fetch: (request, env) => app.fetch(request, { ...env, [P2P_INGRESS]: true }),
+            port: 0,
+            hostname: '127.0.0.1',
+          }, (address) => {
+            p2pServer.off('error', reject);
+            getP2pLinkService().setIngressPort(address.port);
+            resolve();
+          });
+          p2pServer.once('error', reject);
+          this.p2pServer = p2pServer;
+          attachUpgrade(p2pServer, 'p2p');
         });
-        p2pServer.once('error', reject);
-        this.p2pServer = p2pServer;
-        attachUpgrade(p2pServer, 'p2p');
-      });
-    } catch (err) {
-      await this.stop();
-      throw err;
+      } catch (err) {
+        await this.stop();
+        throw err;
+      }
     }
 
     this.server = serve(
@@ -211,6 +216,8 @@ export class GatewayServer {
       await control.start({
         hooks: {
           getActiveConnectionsCount: () => this.serverSockets.get(this.server!)?.size ?? 0,
+          getPinnedBrowserSessionsCount: () => this.service.getPinnedBrowserSessionsCount(),
+          onBeforeQuiesce: () => this.service.shutdownManagedBrowsersForQuiesce(),
         },
       });
       this.cloudCellControl = control;

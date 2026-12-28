@@ -39,8 +39,8 @@ import {
   type ProviderConfig,
 } from '@/features/settings/models-json-api';
 import {
-  PROVIDER_PRESET_OPTIONS,
   PROVIDER_PRESETS,
+  getVisibleProviderPresetOptions,
   modelsJsonPresetKeyForProviderId,
   providerIdForPreset,
   selectClassName,
@@ -733,7 +733,7 @@ function ConfigureCustomStep({
             className={selectClassName()}
           >
             <SelectOption value="custom">{labels.presetCustom}</SelectOption>
-            {PROVIDER_PRESET_OPTIONS.map((option) => (
+            {getVisibleProviderPresetOptions().map((option) => (
               <SelectOption key={option.key} value={option.key}>
                 {option.label}
               </SelectOption>

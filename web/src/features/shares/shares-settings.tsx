@@ -18,6 +18,7 @@ import { useCallback, useMemo, useReducer, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { uiPatchReducer } from '@/lib/settings-form-draft';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
@@ -457,13 +458,19 @@ function HostedPublicationsSection({
         <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{t.error}</p>
       ) : !data?.connected ? (
         <div className="space-y-3">
-          <p className="text-sm text-fg-muted">{t.hostedDisconnected}</p>
-          <OAuthProviderConnect
-            providerId="xopc-share"
-            displayName="XOPC Hosted Share"
-            connected={false}
-            onConnected={onChanged}
-          />
+          <p className="text-sm text-fg-muted">
+            {isCloudModeEnabled()
+              ? (language === 'zh' ? '云端托管分享由当前 XOPC Cloud 会话自动授权，如暂不可用请刷新页面重试。' : 'Hosted sharing is authenticated automatically by your XOPC Cloud session. Refresh to retry if unavailable.')
+              : t.hostedDisconnected}
+          </p>
+          {!isCloudModeEnabled() ? (
+            <OAuthProviderConnect
+              providerId="xopc-share"
+              displayName="XOPC Hosted Share"
+              connected={false}
+              onConnected={onChanged}
+            />
+          ) : null}
         </div>
       ) : (
         <div className="space-y-3">

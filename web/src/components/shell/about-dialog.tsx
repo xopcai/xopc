@@ -11,6 +11,7 @@ import {
 import type { ElectronUpdateState, NpmUpdateStatus } from '@/features/updater/use-update-status';
 import { messages } from '@/i18n/messages';
 import { webBuildInfo } from '@/lib/build-info';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { showActivity } from '@/stores/activity-store';
@@ -66,6 +67,7 @@ export function AboutDialog({
   const d = m.aboutDialog;
   const tp = m.updatePanel;
   const { isElectron, electron, electronCheck, checkNow, npm, runNpmUpdate, npmUpdateRunning } = useUpdateStatus();
+  const showUpdateControls = isElectron || !isCloudModeEnabled();
 
   const [manualCheckTriggered, setManualCheckTriggered] = useState(false);
   const [npmCheckBusy, setNpmCheckBusy] = useState(false);
@@ -168,49 +170,51 @@ export function AboutDialog({
                 <span className="text-fg-muted">{d.versionLabel}</span>
                 <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:justify-start">
                   <span className="font-mono text-[13px] text-fg tabular-nums">{webBuildInfo.version}</span>
-                  <button
-                    type="button"
-                    className={cn(
-                      'shrink-0 rounded-md border border-edge bg-surface-base px-2 py-0.5 text-[11px] font-medium text-fg-muted',
-                      'transition-colors hover:bg-surface-hover hover:text-fg',
-                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                    )}
-                    onClick={() => {
-                      if (isElectron) {
-                        window.dispatchEvent(new CustomEvent(XOPC_ELECTRON_UPDATE_RECHECK_EVENT));
-                        setManualCheckTriggered(true);
-                        electronCheck();
-                      } else {
-                        setManualCheckTriggered(true);
-                        setNpmCheckFailed(false);
-                        setNpmCheckBusy(true);
-                        void (async () => {
-                          const ok = await checkNow();
-                          setNpmCheckBusy(false);
-                          if (!ok) setNpmCheckFailed(true);
-                        })();
+                  {showUpdateControls ? (
+                    <button
+                      type="button"
+                      className={cn(
+                        'shrink-0 rounded-md border border-edge bg-surface-base px-2 py-0.5 text-[11px] font-medium text-fg-muted',
+                        'transition-colors hover:bg-surface-hover hover:text-fg',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                      )}
+                      onClick={() => {
+                        if (isElectron) {
+                          window.dispatchEvent(new CustomEvent(XOPC_ELECTRON_UPDATE_RECHECK_EVENT));
+                          setManualCheckTriggered(true);
+                          electronCheck();
+                        } else {
+                          setManualCheckTriggered(true);
+                          setNpmCheckFailed(false);
+                          setNpmCheckBusy(true);
+                          void (async () => {
+                            const ok = await checkNow();
+                            setNpmCheckBusy(false);
+                            if (!ok) setNpmCheckFailed(true);
+                          })();
+                        }
+                      }}
+                      disabled={
+                        (isElectron &&
+                          ['checking', 'available', 'downloading', 'downloaded', 'installing'].includes(electron?.state ?? '')) ||
+                        (!isElectron && (npmCheckBusy || npmUpdateRunning))
                       }
-                    }}
-                    disabled={
-                      (isElectron &&
-                        ['checking', 'available', 'downloading', 'downloaded', 'installing'].includes(electron?.state ?? '')) ||
-                      (!isElectron && (npmCheckBusy || npmUpdateRunning))
-                    }
-                  >
-                    {isElectron && electron?.state === 'checking' ? (
-                      <span className="flex items-center gap-1">
-                        <Loader2 className="size-3 animate-spin" />
-                        {d.checkUpdatesChecking}
-                      </span>
-                    ) : !isElectron && npmCheckBusy ? (
-                      <span className="flex items-center gap-1">
-                        <Loader2 className="size-3 animate-spin" />
-                        {d.checkUpdatesChecking}
-                      </span>
-                    ) : (
-                      d.checkUpdates
-                    )}
-                  </button>
+                    >
+                      {isElectron && electron?.state === 'checking' ? (
+                        <span className="flex items-center gap-1">
+                          <Loader2 className="size-3 animate-spin" />
+                          {d.checkUpdatesChecking}
+                        </span>
+                      ) : !isElectron && npmCheckBusy ? (
+                        <span className="flex items-center gap-1">
+                          <Loader2 className="size-3 animate-spin" />
+                          {d.checkUpdatesChecking}
+                        </span>
+                      ) : (
+                        d.checkUpdates
+                      )}
+                    </button>
+                  ) : null}
                 </div>
               </div>
               {isElectron && manualCheckTriggered && (
@@ -221,7 +225,7 @@ export function AboutDialog({
                   d={d}
                 />
               )}
-              {!isElectron && manualCheckTriggered && (
+              {showUpdateControls && !isElectron && manualCheckTriggered && (
                 <NpmAboutUpdateHint
                   checking={npmCheckBusy}
                   checkFailed={npmCheckFailed}

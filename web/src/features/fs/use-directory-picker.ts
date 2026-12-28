@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { pushRecentDir } from '@/features/fs/directory-path-utils';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 
 export type UseDirectoryPickerOptions = {
   /** Opens modal at this path (web) or as native dialog default directory (Electron). */
@@ -47,6 +48,7 @@ export function useDirectoryPicker(options: UseDirectoryPickerOptions = {}): Use
   );
 
   const pick = useCallback(() => {
+    if (isCloudModeEnabled()) return;
     if (hasNativePicker) {
       void (async () => {
         setPicking(true);

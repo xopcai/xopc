@@ -5,6 +5,7 @@ import { GatewayTokenForm } from '@/components/shell/gateway-token-form';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { SETTINGS_SHELL_CONTENT_Z, SETTINGS_SHELL_OVERLAY_Z } from '@/lib/settings-shell-dialog-layer';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -12,6 +13,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 export function TokenDialog() {
   const tokenInputRef = useRef<HTMLInputElement>(null);
   const open = useGatewayStore((s) => s.tokenDialogOpen);
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
   const baseUrl = useGatewayStore((s) => s.baseUrl);
   const tokenExpired = useGatewayStore((s) => s.tokenExpired);
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
@@ -21,6 +23,8 @@ export function TokenDialog() {
 
   const language = useLocaleStore((s) => s.language);
   const { token: t, tunnelSettings } = messages(language);
+
+  if (cloudMode) return null;
 
   const canDismiss = Boolean(storedToken) && !tokenExpired;
 

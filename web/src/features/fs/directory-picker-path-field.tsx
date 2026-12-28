@@ -4,6 +4,7 @@ import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import { DirectoryPickerTrigger } from '@/features/fs/directory-picker-trigger';
 import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
 import type { MessageBundle } from '@/i18n/messages';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 
 type Props = {
@@ -31,6 +32,7 @@ export function DirectoryPickerPathField({
   autoFocus,
   trailing,
 }: Props) {
+  const cloudMode = isCloudModeEnabled();
   const picker = useDirectoryPicker({ initialPath: value, onPicked: onChange });
 
   const trimmed = value.trim();
@@ -54,19 +56,21 @@ export function DirectoryPickerPathField({
           spellCheck={false}
         />
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <DirectoryPickerTrigger
-            compact
-            value={value}
-            onPick={picker.pick}
-            disabled={disabled || picker.picking}
-            title={pickTitle}
-            aria-label={wd.selectWorkingDirectory}
-          />
+          {!cloudMode ? (
+            <DirectoryPickerTrigger
+              compact
+              value={value}
+              onPick={picker.pick}
+              disabled={disabled || picker.picking}
+              title={pickTitle}
+              aria-label={wd.selectWorkingDirectory}
+            />
+          ) : null}
           {trailing}
         </div>
       </div>
 
-      {!picker.hasNativePicker ? (
+      {!cloudMode && !picker.hasNativePicker ? (
         <WorkingDirectoryPickerModal
           open={picker.modalOpen}
           onOpenChange={picker.setModalOpen}

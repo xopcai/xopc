@@ -783,7 +783,7 @@ export class GatewayService {
   refreshAgentCatalog(): void {
     revokeAllExternalSessionMcpGrants();
     this._agentService?.applyRuntimeConfiguration(this.config);
-    if (this.running && !this.stopping) {
+    if (this.running && !this.stopping && !isCloudCellMode()) {
       void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
     }
     this.emit('agent.catalog', {});
@@ -1086,7 +1086,9 @@ export class GatewayService {
     setImmediate(() => {
       if (!this.running || this.stopping) return;
       void this.channelExtensionCoordinator.runPostReadySidecars();
-      void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
+      if (!isCloudCellMode()) {
+        void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
+      }
     }).unref();
   }
 
@@ -1277,7 +1279,11 @@ export class GatewayService {
       this.configCoordinator.startHotReloader();
     }
 
-    if (process.env.XOPC_DISABLE_UPDATE_CHECK === '1' || process.env.XOPC_DISABLE_UPDATE_CHECK === 'true') {
+    if (
+      isCloudCellMode()
+      || process.env.XOPC_DISABLE_UPDATE_CHECK === '1'
+      || process.env.XOPC_DISABLE_UPDATE_CHECK === 'true'
+    ) {
       this.stopGatewayUpdateCheck = null;
     } else {
       this.stopGatewayUpdateCheck = scheduleGatewayUpdateCheck({
@@ -1289,8 +1295,10 @@ export class GatewayService {
       });
     }
 
-    wireTunnelEventsToGateway(this);
-    wireP2pLinkEventsToGateway(this);
+    if (!isCloudCellMode()) {
+      wireTunnelEventsToGateway(this);
+      wireP2pLinkEventsToGateway(this);
+    }
 
     void import('../share/share-auto.js')
       .then(({ runStagingSweep }) => runStagingSweep(
@@ -1348,13 +1356,15 @@ export class GatewayService {
   async onHttpListening(): Promise<void> {
     await this.applyStartupReadyDelayForTesting();
     this.markGatewayReady();
-    setActiveExternalMcpGatewayPort(this.getEffectiveListenPort());
-    // Run remote exposure auto-start concurrently so a slow/unreachable tunnel
-    // (e.g. frpc login timeout) never blocks deferred channel connects or outbound delivery.
-    void this.runExposureAutoStartIfConfigured().catch((err) => {
-      const em = err instanceof Error ? err.message : String(err);
-      log.warn({ err, errorMessage: em, phase: 'exposure_autostart' }, `Exposure auto-start failed: ${em}`);
-    });
+    if (!isCloudCellMode()) {
+      setActiveExternalMcpGatewayPort(this.getEffectiveListenPort());
+      // Run remote exposure auto-start concurrently so a slow/unreachable tunnel
+      // (e.g. frpc login timeout) never blocks deferred channel connects or outbound delivery.
+      void this.runExposureAutoStartIfConfigured().catch((err) => {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, errorMessage: em, phase: 'exposure_autostart' }, `Exposure auto-start failed: ${em}`);
+      });
+    }
 
     if (this.serviceConfig.deferChannelConnectUntilAfterHttp !== true) {
       return;
@@ -1496,12 +1506,14 @@ export class GatewayService {
     this.notificationService?.stop();
 
     await Promise.all([
-      stopTailscaleExposure().catch((err) => {
-        log.warn({ err }, 'Tailscale exposure shutdown failed');
-      }),
-      stopP2pLinkExposure().catch((err) => {
-        log.warn({ err }, 'P2P link exposure shutdown failed');
-      }),
+      ...(isCloudCellMode() ? [] : [
+        stopTailscaleExposure().catch((err) => {
+          log.warn({ err }, 'Tailscale exposure shutdown failed');
+        }),
+        stopP2pLinkExposure().catch((err) => {
+          log.warn({ err }, 'P2P link exposure shutdown failed');
+        }),
+      ]),
       this.configCoordinator.stopHotReloader(),
     ]);
 

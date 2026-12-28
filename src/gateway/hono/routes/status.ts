@@ -5,6 +5,8 @@ import type { Context } from 'hono';
 import type { Hono } from 'hono';
 
 import type { Config } from '../../../config/schema.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import { getGatewayAgentEffectiveConfig } from '../../agents-admin.js';
 import { isSTTAvailable, mergeSttConfigFromAppConfig } from '../../../voice/stt/index.js';
@@ -112,6 +114,9 @@ export function registerStatusRoutes(authenticated: Hono, deps: AuthenticatedRou
    * POST /api/gateway/restart — respawn gateway process when supported (foreground `xopc gateway`).
    */
   authenticated.post('/api/gateway/restart', strictRateLimitMiddleware, (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Gateway restart');
+    }
     const result = service.triggerGatewayProcessRestart();
     if (!result.ok) {
       return c.json({ ok: false, error: result.mode, message: result.message ?? 'Restart failed' }, 400);
@@ -124,7 +129,7 @@ export function registerStatusRoutes(authenticated: Hono, deps: AuthenticatedRou
    * so embedded Gateway flushes checkpoints and restart sentinels before process termination).
    */
   authenticated.post('/api/runtime/shutdown', strictRateLimitMiddleware, async (c) => {
-    if (isRemoteIngress(c)) {
+    if (isRemoteIngress(c) || isCloudCellMode()) {
       return c.json({ ok: false, error: 'forbidden', message: 'Runtime shutdown is restricted to loopback' }, 403);
     }
     const expectedSecret = process.env[EMBEDDED_BROWSER_LAUNCH_ENV]?.trim();

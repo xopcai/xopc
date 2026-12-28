@@ -42,6 +42,7 @@ import { useProjectCreateCodingAgent } from '@/features/projects/use-project-cre
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { formatMediumDate } from '@/lib/date-formatters';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -359,6 +360,7 @@ export function ProjectsPage() {
                   {management.descriptionLabel}
                   <textarea className="min-h-28 resize-none rounded-lg border border-edge bg-surface-base px-3 py-2 font-normal leading-6 outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2_000} placeholder={management.descriptionPlaceholder} />
                 </label>
+                {!isCloudModeEnabled() ? (
                 <div className="grid gap-1.5 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-fg">{t.workspaceRoot}</span>
@@ -436,6 +438,7 @@ export function ProjectsPage() {
                     </label>
                   ) : null}
                 </div>
+                ) : null}
                 {createError ? (
                   <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{createError}</p>
                 ) : null}
@@ -455,7 +458,7 @@ export function ProjectsPage() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {!workspacePicker.hasNativePicker ? (
+      {!isCloudModeEnabled() && !workspacePicker.hasNativePicker ? (
         <WorkingDirectoryPickerModal
           open={workspacePicker.modalOpen}
           onOpenChange={workspacePicker.setModalOpen}

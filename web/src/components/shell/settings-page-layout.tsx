@@ -1,7 +1,7 @@
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
@@ -27,7 +27,12 @@ import {
   SETTINGS_SHELL_NAV_GROUPS,
 } from '@/navigation';
 import type { SettingsShellNavGroup } from '@/navigation';
-import { isSettingsPathVisibleInMode, isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
+import {
+  isSettingsPathBlockedByCloudMode,
+  isSettingsPathVisibleInMode,
+  isSettingsTabVisibleInMode,
+} from '@/navigation/settings-nav-visibility';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';
 import { clampSettingsRailWidthPx, useSettingsRailStore } from '@/stores/settings-rail-store';
@@ -62,6 +67,14 @@ const mobileToolbarButtonClass = cn(
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-panel',
   APP_CHROME_NO_DRAG_CLASS,
 );
+
+function resolveSettingsTabLabel(tab: SettingsShellNavGroup['tabs'][number], language: StoredLanguage, personalName: string): string {
+  if (tab === 'settingsAssistant') return personalName;
+  if (tab === 'settingsSystem' && isCloudModeEnabled()) {
+    return language === 'zh' ? '安全与通知' : 'Security & Notifications';
+  }
+  return tabLabel(language, tab);
+}
 
 function visibleSettingsNavTabs(group: SettingsShellNavGroup, settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode']) {
   return group.tabs.filter((tab) => isSettingsTabVisibleInMode(tab, settingsMode));
@@ -119,7 +132,7 @@ function SettingsNavGroupBlock({
             }
           >
             <TabIcon tab={tab} className="size-5 shrink-0 opacity-90" />
-            <span className="min-w-0 flex-1 truncate">{tab === 'settingsAssistant' ? personalName : tabLabel(language, tab)}</span>
+            <span className="min-w-0 flex-1 truncate">{resolveSettingsTabLabel(tab, language, personalName)}</span>
             {mobile ? <ChevronRight className="size-4 shrink-0 text-fg-subtle" aria-hidden /> : null}
           </NavLink>
         ))}
@@ -268,13 +281,12 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
     [location, railNavGroups, settingsMode],
   );
 
-  const settingsPathBlocked = !isSettingsPathVisibleInMode(location.pathname, settingsMode);
+  const blockedByCloudMode = isSettingsPathBlockedByCloudMode(location.pathname);
+  const settingsPathBlocked = !blockedByCloudMode && !isSettingsPathVisibleInMode(location.pathname, settingsMode);
 
-  const activeTitle = activeSettingsTab === 'settingsAssistant'
-    ? personalName
-    : activeSettingsTab
-      ? tabLabel(language, activeSettingsTab)
-      : m.nav.settings;
+  const activeTitle = activeSettingsTab
+    ? resolveSettingsTabLabel(activeSettingsTab, language, personalName)
+    : m.nav.settings;
 
   const handleSelectMobileItem = useCallback(() => {
     selectedFromListRef.current = true;
@@ -333,28 +345,27 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
     </div>
   );
 
-  const detailContent = (
-    <>
-      {settingsPathBlocked ? (
-        <div className="p-5">
-          <SettingsAdvancedSection
-            title={language === 'zh' ? '高级设置' : 'Advanced settings'}
-            summary={language === 'zh' ? '此页面用于自定义运行环境或诊断服务。显示高级设置后可继续访问当前页面。' : 'This page contains environment or service diagnostics. Show advanced settings to continue to this destination.'}
-          >
-            {null}
-          </SettingsAdvancedSection>
-          <Link to="/settings/overview" className="mt-4 inline-block text-sm text-accent-fg hover:underline">
-            {language === 'zh' ? '返回设置总览' : 'Back to settings overview'}
-          </Link>
-        </div>
-      ) : null}
-      <Suspense fallback={<SettingsRouteFallback />}>
-        <div key={location.pathname} hidden={settingsPathBlocked} className="settings-content-enter min-h-full">
-          <SettingsScope tab={activeSettingsTab} />
-          <Outlet />
-        </div>
-      </Suspense>
-    </>
+  const detailContent = blockedByCloudMode ? (
+    <Navigate to="/settings/overview" replace />
+  ) : settingsPathBlocked ? (
+    <div className="p-5">
+      <SettingsAdvancedSection
+        title={language === 'zh' ? '高级设置' : 'Advanced settings'}
+        summary={language === 'zh' ? '此页面用于自定义运行环境或诊断服务。显示高级设置后可继续访问当前页面。' : 'This page contains environment or service diagnostics. Show advanced settings to continue to this destination.'}
+      >
+        {null}
+      </SettingsAdvancedSection>
+      <Link to="/settings/overview" className="mt-4 inline-block text-sm text-accent-fg hover:underline">
+        {language === 'zh' ? '返回设置总览' : 'Back to settings overview'}
+      </Link>
+    </div>
+  ) : (
+    <Suspense fallback={<SettingsRouteFallback />}>
+      <div key={location.pathname} className="settings-content-enter min-h-full">
+        <SettingsScope tab={activeSettingsTab} />
+        <Outlet />
+      </div>
+    </Suspense>
   );
 
   const showingList = isMobile && mobileView === 'list';

@@ -13,10 +13,13 @@ import { getConnectorInstallation, getConnectorConnection, listConnectorConnecti
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 export function registerCliConnectorRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
   const admin: MiddlewareHandler = async (c, next) => {
+    if (isCloudCellMode()) return cloudCellUnavailableResponse(c, 'CLI connectors');
     if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ ok: false, error: 'Connector administration requires gateway.admin.' }, 403);
     c.header('Cache-Control', 'no-store');
     await next();

@@ -24,6 +24,7 @@ import {
   type AvatarRollbackSnapshot,
   type SetAvatarInput,
 } from './avatar.js';
+import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
 import { inspectSelfConfig } from './inspect.js';
 import type {
   SelfConfigAvatarTarget,
@@ -244,7 +245,7 @@ export class SelfConfigService {
     return inspectSelfConfig(config, {
       domain,
       ownerId,
-      desktopPower: this.deps.getDesktopPowerSnapshot?.(),
+      desktopPower: isCloudCellMode() ? undefined : this.deps.getDesktopPowerSnapshot?.(),
     });
   }
 
@@ -421,6 +422,13 @@ export class SelfConfigService {
     rawPatch: Record<string, unknown>,
     options: { dryRun?: boolean; conversationId?: string },
   ): Promise<SelfConfigMutationResult> {
+    if (isCloudCellMode()) {
+      return {
+        ok: false,
+        tier: 1,
+        error: 'Desktop power settings are not available in XOPC Cloud.',
+      };
+    }
     const parsed = DesktopPowerPatchSchema.safeParse(rawPatch);
     if (!parsed.success) {
       return {

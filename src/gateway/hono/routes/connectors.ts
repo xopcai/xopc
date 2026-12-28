@@ -1,6 +1,8 @@
 import { registerCliConnectorRoutes } from './cli-connectors.js';
 import type { Hono } from 'hono';
 import { createLogger } from '../../../utils/logger.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 
 import { resolveDefaultAgentId } from '../../../agent/agent-scope.js';
 import { updateConnectorAccount } from '../../../storage/sqlite/connector-account-repository.js';
@@ -674,6 +676,9 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.post('/api/connectors/:id/source-sync', strictRateLimitMiddleware, async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local folder source sync');
+    }
     const config = service.currentConfig as Config;
     try {
       const result = await ingestLocalFolderSource({

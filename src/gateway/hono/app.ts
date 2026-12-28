@@ -18,7 +18,7 @@ import {
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { createLogger } from '../../utils/logger.js';
 import { cloudCellActivityMiddleware, createCloudCellControlApp } from '../cloud-cell-control.js';
-import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
+import { EDGE_ASSERTION_HEADER, isCloudCellMode, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
 import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from '../cloud-cell-companion-hint.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
@@ -439,7 +439,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   // Authenticate before reading potentially large note bodies. The bridge rechecks the grant at dispatch.
   app.use(MCP_BRIDGE_PATH, async (c, next) => {
-    if (isRemoteIngress(c)) return c.notFound();
+    if (isRemoteIngress(c) || isCloudCellMode()) return c.notFound();
     const host = c.req.header('host') ?? '';
     const token = getMcpBearerToken(c.req.header('Authorization'));
     if (!isLoopbackIpAddress(resolveRequestRemoteAddress(c))

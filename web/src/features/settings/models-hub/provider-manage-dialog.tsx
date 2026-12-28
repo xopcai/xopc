@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import type { ConfiguredModel } from '@/features/chat/api/registry-api';
 import { ModelEditDialogContent } from '@/features/settings/models-hub/models-model-edit-dialog';
 import { ProviderApiKeyField } from '@/features/settings/provider-api-key-field';
@@ -232,8 +233,10 @@ function ManageBuiltinProvider({
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const providerLabels = messages(language).providersSettings;
+  const cloudMode = isCloudModeEnabled();
+  const isEdgeManagedCloudProvider = cloudMode && activeProviderId === 'xopc-cloud';
   const supportsApiKey = Boolean(pairedAuth) || row?.supportsApiKey !== false;
-  const supportsOAuth = Boolean(pairedAuth) || row?.supportsOAuth === true;
+  const supportsOAuth = !isEdgeManagedCloudProvider && (Boolean(pairedAuth) || row?.supportsOAuth === true);
   const pairedHint = pairedAuth
     ? (language === 'zh'
       ? `选择接入方式：API Key（${pairedAuth.apiKeyProvider.name}）按量计费；账号登录（${pairedAuth.oauthProvider.setupProfile?.name ?? pairedAuth.oauthProvider.name}）使用套餐月度额度。`
@@ -492,6 +495,14 @@ function ManageBuiltinProvider({
                 <ExternalLink className="size-3" aria-hidden />
               </Link>
             ) : null}
+          </div>
+        ) : null}
+
+        {isEdgeManagedCloudProvider ? (
+          <div className="rounded-lg border border-edge-subtle bg-surface-panel/60 px-3 py-2.5 text-sm text-fg-muted">
+            {language === 'zh'
+              ? 'XOPC Cloud 账号已由云端工作空间自动接入并托管，无需手动 OAuth 授权或断开。'
+              : 'XOPC Cloud authentication is managed automatically by your cloud workspace.'}
           </div>
         ) : null}
 

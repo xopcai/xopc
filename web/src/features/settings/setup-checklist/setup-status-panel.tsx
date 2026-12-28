@@ -23,6 +23,7 @@ import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skele
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { interaction } from '@/lib/interaction';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -339,23 +340,25 @@ export function SetupStatusPanel() {
             )}
           </SettingsFormSection>
 
-          <RuntimeReadiness />
-          <SettingsAdvancedGate>
-            <SettingsFormSection>
-              <SettingsFormSectionHeader icon={Stethoscope} title={s.diagnosticsTitle} />
-              {diagnosticAttentionSignals.length ? (
-                <div className="mt-3 flex flex-col gap-1 [&>*]:rounded-lg [&>*]:bg-surface-base/45 [&>*]:px-3">
-                  {diagnosticAttentionSignals.map((signal) => (
-                    <DiagnosticSignalRow key={signal.id} signal={signal} fixLabel={s.fixIssue} />
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-3 py-2 text-sm text-fg-muted">
-                  {snapshot.diagnosticSignals.length ? s.diagnosticsAllClear : s.diagnosticsEmpty}
-                </p>
-              )}
-            </SettingsFormSection>
-          </SettingsAdvancedGate>
+          {!isCloudModeEnabled() ? <RuntimeReadiness /> : null}
+          {!isCloudModeEnabled() ? (
+            <SettingsAdvancedGate>
+              <SettingsFormSection>
+                <SettingsFormSectionHeader icon={Stethoscope} title={s.diagnosticsTitle} />
+                {diagnosticAttentionSignals.length ? (
+                  <div className="mt-3 flex flex-col gap-1 [&>*]:rounded-lg [&>*]:bg-surface-base/45 [&>*]:px-3">
+                    {diagnosticAttentionSignals.map((signal) => (
+                      <DiagnosticSignalRow key={signal.id} signal={signal} fixLabel={s.fixIssue} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 py-2 text-sm text-fg-muted">
+                    {snapshot.diagnosticSignals.length ? s.diagnosticsAllClear : s.diagnosticsEmpty}
+                  </p>
+                )}
+              </SettingsFormSection>
+            </SettingsAdvancedGate>
+          ) : null}
         </>
       )}
     </SettingsPageFrame>

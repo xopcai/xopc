@@ -13,6 +13,7 @@ import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/setti
 import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
 import { enableDesktopNotificationsWithTest } from '@/features/electron/desktop-notifications';
 import { BrowserNotificationSettings } from '@/features/notifications/browser-notification-settings';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { isElectron } from '@/lib/electron-env';
 import type { StoredLanguage } from '@/lib/storage';
 import { messages } from '@/i18n/messages';
@@ -331,19 +332,24 @@ export function SystemSettingsPanel() {
     };
   }, [api, load]);
 
-  if (!isElectron() || !api) {
+  const cloudMode = isCloudModeEnabled();
+  if (cloudMode || !isElectron() || !api) {
     return (
-      <BrowserNotificationSettings>
+      <BrowserNotificationSettings
+        pageTitle={cloudMode ? (language === 'zh' ? '安全与通知' : 'Security & Notifications') : undefined}
+      >
         <ComplianceSettingsCard />
         <CloudSecurityBackupCard />
-        <SettingsAdvancedSection
-          title={t.desktopApp.title}
-          summary={language === 'zh'
-            ? '查看数据库升级状态与服务数据维护信息。'
-            : 'Inspect database migration history and service data maintenance status.'}
-        >
-          <MigrationStatusCard messages={t.desktopApp.migrations} />
-        </SettingsAdvancedSection>
+        {!cloudMode ? (
+          <SettingsAdvancedSection
+            title={t.desktopApp.title}
+            summary={language === 'zh'
+              ? '查看数据库升级状态与服务数据维护信息。'
+              : 'Inspect database migration history and service data maintenance status.'}
+          >
+            <MigrationStatusCard messages={t.desktopApp.migrations} />
+          </SettingsAdvancedSection>
+        ) : null}
       </BrowserNotificationSettings>
     );
   }

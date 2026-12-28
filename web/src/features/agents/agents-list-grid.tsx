@@ -27,6 +27,7 @@ import {
   type GatewayAgentRow,
 } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 
 export const agentDirectoryGrid = 'grid grid-cols-1 gap-3.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3';
@@ -168,21 +169,22 @@ export function AgentsListGrid({
     return relevant && (probe.status === 'unauthenticated' || probe.status === 'warning' || probe.status === 'error');
   });
 
+  const cloudMode = isCloudModeEnabled();
   const standardTotal = allBuckets.assistants.length + allBuckets.experts.length;
-  const externalTotal = allBuckets.external.length;
+  const externalTotal = cloudMode ? 0 : allBuckets.external.length;
   const allChatableTotal = standardTotal + externalTotal;
 
   const tabs: readonly PageTabItem<AgentDirectoryTab>[] = [
     { id: 'all', label: messages.listTabAll, count: allChatableTotal },
     { id: 'standard', label: messages.listTabStandard, count: standardTotal },
-    {
-      id: 'external',
+    ...(!cloudMode ? [{
+      id: 'external' as const,
       label: messages.listTabExternal,
       count: externalTotal,
       suffix: externalNeedsAttention ? (
         <span className="inline-block size-1.5 rounded-full bg-warning-solid" aria-hidden />
       ) : undefined,
-    },
+    }] : []),
     ...(storeContent !== undefined
       ? [{ id: 'store' as const, label: zh ? '智能体市场' : 'Agent Store', icon: Store }]
       : []),
@@ -356,7 +358,7 @@ export function AgentsListGrid({
           ariaLabel={messages.listTabsAria}
           tabIdPrefix="agents-directory-tab"
         />
-        {activeTab !== 'store' && onTuiDefaultAgentChange && enabledAgents.length > 0 ? (
+        {!cloudMode && activeTab !== 'store' && onTuiDefaultAgentChange && enabledAgents.length > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-fg-muted">
               {tuiDefaultAgentSaving ? (
@@ -410,7 +412,7 @@ export function AgentsListGrid({
         </section>
       ) : null}
 
-      {activeTab === 'all' && showExternalSectionInAll ? (
+      {!cloudMode && activeTab === 'all' && showExternalSectionInAll ? (
         <section aria-labelledby={`${headingId}-external`} data-external-agents-section>
           <SectionHeading
             id={`${headingId}-external`}
@@ -434,7 +436,7 @@ export function AgentsListGrid({
         </section>
       ) : null}
 
-      {activeTab === 'all' && !showExternalSectionInAll && !query ? (
+      {!cloudMode && activeTab === 'all' && !showExternalSectionInAll && !query ? (
         <div
           data-external-agents-promo
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-edge-strong bg-surface-panel/75 px-4 py-3"
@@ -484,7 +486,7 @@ export function AgentsListGrid({
         </section>
       ) : null}
 
-      {activeTab === 'external' ? (
+      {!cloudMode && activeTab === 'external' ? (
         <>
           {filteredBuckets.external.length > 0 ? (
             <section aria-labelledby={`${headingId}-external-connected`} data-external-connected-section>

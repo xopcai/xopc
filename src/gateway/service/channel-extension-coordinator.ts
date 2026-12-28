@@ -20,6 +20,7 @@ import { prewarmModelRegistry } from '../../providers/index.js';
 import type { ModelCatalogSyncService } from '../../providers/model-catalog-sync-service.js';
 import { createLogger } from '../../utils/logger.js';
 import { resolveChannelConnectDeferSet } from '../resolve-channel-connect-defer.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
 import type { GatewayStartupTrace } from '../startup-trace.js';
 import type {
   GatewayChannelStartupPhase1Metrics,
@@ -229,9 +230,11 @@ export class GatewayChannelExtensionCoordinator {
 
   async runPostReadySidecars(): Promise<void> {
     const config = this.deps.getConfig();
-    void import('../../browser/providers/browser-ext-install.js')
-      .then(({ ensureBrowserExtensionOnStartup }) => ensureBrowserExtensionOnStartup(config))
-      .catch((err) => log.warn({ err }, 'Browser extension artifact ensure failed'));
+    if (!isCloudCellMode()) {
+      void import('../../browser/providers/browser-ext-install.js')
+        .then(({ ensureBrowserExtensionOnStartup }) => ensureBrowserExtensionOnStartup(config))
+        .catch((err) => log.warn({ err }, 'Browser extension artifact ensure failed'));
+    }
 
     const trace = this.deps.getStartupTrace();
     try {

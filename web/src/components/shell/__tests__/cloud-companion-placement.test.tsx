@@ -234,6 +234,6 @@ describe('Cloud Companion layered placement', () => {
       expect(container.textContent).toContain('Studio-Mac');
     });
     expect(container.textContent).toContain('生成独立 Chrome 配对码');
-    expect(container.querySelector('[data-testid="device-connections-panel"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="device-connections-panel"]')).toBeNull();
   });
 });

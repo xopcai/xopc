@@ -79,11 +79,13 @@ export function CapabilitiesPage() {
       startExtra: null,
       main: headerMain,
       end: section === 'devices'
-        ? hasToken ? <Suspense fallback={null}><ConnectDeviceButton zh={language.startsWith('zh')} /></Suspense> : null
+        ? hasToken && !cloudMode && !isCloudModeEnabled()
+          ? <Suspense fallback={null}><ConnectDeviceButton zh={language.startsWith('zh')} /></Suspense>
+          : null
         : <CapabilityHeaderActions contribution={currentContribution} />,
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, currentContribution, hasToken, headerMain, language, section, setPageHeader]);
+  }, [clearPageHeader, cloudMode, currentContribution, hasToken, headerMain, language, section, setPageHeader]);
 
   if (section === 'extensions' && detailId) return <Navigate replace to={pluginDetailPath(detailId, searchParams.get('from') === 'connections' ? 'connections' : searchParams.get('from') === 'skills' ? 'skills' : 'installed', searchParams.get('connect') === '1', searchParams.get('returnTo') ?? undefined)} />;
   if (!parsedSection) return <Navigate to={capabilityPath(CAPABILITY_SECTIONS[0])} replace />;
@@ -105,9 +107,11 @@ export function CapabilitiesPage() {
             {cloudBridgeEnabled ? (
               <CloudCompanionBridgePanel isCloudMode className="mb-5 mt-3 lg:mt-4" />
             ) : null}
-            {hasToken ? <DeviceConnectionsPanel zh={language.startsWith('zh')} /> : (
-              <p className="mt-3 rounded-xl bg-surface-panel px-4 py-3 text-sm text-fg-muted lg:mt-4">{messageBundle.connectorsSettings.tokenHint}</p>
-            )}
+            {!cloudMode && !isCloudModeEnabled() ? (
+              hasToken ? <DeviceConnectionsPanel zh={language.startsWith('zh')} /> : (
+                <p className="mt-3 rounded-xl bg-surface-panel px-4 py-3 text-sm text-fg-muted lg:mt-4">{messageBundle.connectorsSettings.tokenHint}</p>
+              )
+            ) : null}
           </section>
         ) : null}
         {section === 'channels' ? <ChannelsPage channelId={detailId} onHeaderActionChange={onHeaderActionChange} /> : null}

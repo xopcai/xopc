@@ -53,6 +53,9 @@ import { auditModelReferences } from '../../../providers/model-reference-auditor
 import { getProviderRegistry } from '../../../providers/plugin-registry.js';
 import type { ProviderModelDefinition } from '../../../extensions/types/providers.js';
 import type { GatewayService } from '../../service.js';
+import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from '../../../auth/oauth/registry.js';
+import { assertSafeUrl, SsrfBlockedError } from '../../../media-shared/http/ssrf-guard.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { respondStartupUnavailable } from '../lib/startup-unavailable.js';
 import { buildCapabilityPlansForConfig } from '../../../capabilities/readiness/index.js';
@@ -342,6 +345,16 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
     if (!isProviderApiDiscoverable(providerApi)) {
       return c.json({ ok: false, error: { message: 'Model discovery requires an OpenAI-compatible API type' } }, 400);
     }
+    if (isCloudCellMode()) {
+      try {
+        await assertSafeUrl(rawBaseUrl, { allowPrivateNetwork: false });
+      } catch (error) {
+        const message = error instanceof SsrfBlockedError
+          ? `Private or loopback model endpoints are not allowed in XOPC Cloud (${error.reason}).`
+          : (error instanceof Error ? error.message : 'Invalid model discovery URL');
+        return c.json({ ok: false, error: { message } }, 403);
+      }
+    }
 
     try {
       const models = await discoverProviderModels({
@@ -500,7 +513,16 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
 
   // GET /api/providers/meta - Get provider metadata (categories, display names)
   authenticated.get('/api/providers/meta', async (c) => {
-    const providers = sortProvidersForPicker([...new Set([...getAllProviders(), ...getDomesticProviderPresetIds()])]);
+    const cloudCell = isCloudCellMode();
+    const providers = sortProvidersForPicker([...new Set([...getAllProviders(), ...getDomesticProviderPresetIds()])])
+      .filter((provider) => {
+        if (!cloudCell) return true;
+        const metaEntry = PROVIDER_META[provider];
+        if (metaEntry?.supportsOAuth && metaEntry.supportsApiKey === false && getOAuthProviderCloudSupport(provider) === 'unsupported') {
+          return false;
+        }
+        return true;
+      });
     const pluginRegistry = getProviderRegistry();
     const modelCounts = new Map<string, number>();
     for (const model of getAllModels()) modelCounts.set(model.provider, (modelCounts.get(model.provider) ?? 0) + 1);
@@ -516,12 +538,14 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
         const authState = await getProviderAuthState(provider);
         const configured = authState.authMode !== 'none' || (await isProviderConfigured(provider));
         const registryModelCount = modelCounts.get(provider) ?? 0;
+        const rawSupportsOAuth = plugin ? false : (PROVIDER_META[provider]?.supportsOAuth ?? false);
+        const supportsOAuth = rawSupportsOAuth && (!cloudCell || isOAuthProviderSupportedInRuntime(provider));
         return {
           id: provider,
-          setupProfile: getProviderSetupProfile(provider, PROVIDER_META[provider]?.name ?? domesticPreset?.displayName ?? provider, PROVIDER_META[provider]?.supportsOAuth, resolveProviderApiBaseUrl(provider)),
+          setupProfile: getProviderSetupProfile(provider, PROVIDER_META[provider]?.name ?? domesticPreset?.displayName ?? provider, supportsOAuth, resolveProviderApiBaseUrl(provider)),
           name: plugin?.name ?? domesticPreset?.displayName ?? PROVIDER_META[provider]?.name ?? provider,
           category: plugin ? ('extension' as const) : PROVIDER_META[provider]?.category || (domesticPreset ? 'domestic' : 'specialty'),
-          supportsOAuth: plugin ? false : (PROVIDER_META[provider]?.supportsOAuth ?? false),
+          supportsOAuth,
           supportsApiKey: plugin ? false : (PROVIDER_META[provider]?.supportsApiKey ?? true),
           configured,
           onboardingFeatured: featuredProviders.has(provider),

@@ -1,5 +1,7 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 
+import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from '../auth/oauth/registry.js';
+import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
 import {
   getAllModels,
   getAllProviders,
@@ -258,8 +260,17 @@ export function sortProvidersForPicker(providers: readonly string[]): string[] {
 }
 
 export async function getProviderCatalogViews(): Promise<ProviderCatalogView[]> {
+  const cloudCell = isCloudCellMode();
   const pluginRegistry = getProviderRegistry();
-  const providers = sortProvidersForPicker([...new Set([...getAllProviders(), ...getDomesticProviderPresetIds()])]);
+  const providers = sortProvidersForPicker([...new Set([...getAllProviders(), ...getDomesticProviderPresetIds()])])
+    .filter((provider) => {
+      if (!cloudCell) return true;
+      const meta = PROVIDER_META[provider];
+      if (meta?.supportsOAuth && meta.supportsApiKey === false && getOAuthProviderCloudSupport(provider) === 'unsupported') {
+        return false;
+      }
+      return true;
+    });
   const modelCounts = new Map<string, number>();
   for (const model of getAllModels()) {
     modelCounts.set(model.provider, (modelCounts.get(model.provider) ?? 0) + 1);
@@ -270,11 +281,12 @@ export async function getProviderCatalogViews(): Promise<ProviderCatalogView[]> 
       const plugin = pluginRegistry.get(provider);
       const meta = PROVIDER_META[provider];
       const domesticPreset = getDomesticProviderPreset(provider);
+      const rawSupportsOAuth = plugin ? false : (meta?.supportsOAuth ?? false);
       return {
         id: provider,
         name: plugin?.name ?? domesticPreset?.displayName ?? getProviderDisplayName(provider),
         category: plugin ? 'extension' : (meta?.category ?? (domesticPreset ? 'domestic' : 'specialty')),
-        supportsOAuth: plugin ? false : (meta?.supportsOAuth ?? false),
+        supportsOAuth: rawSupportsOAuth && (!cloudCell || isOAuthProviderSupportedInRuntime(provider)),
         supportsApiKey: plugin ? false : (meta?.supportsApiKey ?? true),
         configured: plugin ? true : await isProviderConfigured(provider),
         onboardingFeatured: FEATURED_PROVIDER_ORDER.includes(provider),

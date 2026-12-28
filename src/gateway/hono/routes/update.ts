@@ -16,6 +16,7 @@ import {
 import { getUpdateAvailable, runGatewayUpdateCheck } from '../../../infra/update-startup.js';
 import { PACKAGE_VERSION } from '../../../package-version.js';
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
+import { rejectInCloudCell } from '../../security/cloud-cell-guard.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const log = createGatewayRouteLogger('Update');
@@ -31,6 +32,7 @@ function mapUpdateFailure(result: UpdateRunResult, channel: UpdateChannel) {
 
 export function registerUpdateRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { strictRateLimitMiddleware, service } = deps;
+  authenticated.use('/api/update/*', rejectInCloudCell('Software updates'));
 
   authenticated.get('/api/update/status', (c) => {
     const update = getUpdateAvailable();
