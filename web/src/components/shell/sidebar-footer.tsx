@@ -233,7 +233,7 @@ export function SidebarFooter({
               }}
               onDeviceConnectClick={() => {
                 setOpen(false);
-                setPairingDialog({ open: true });
+                setPairingDialog({ open: true, targetKind: cloudMode ? 'mobile' : undefined });
               }}
               deviceSummary={deviceSummary}
             />

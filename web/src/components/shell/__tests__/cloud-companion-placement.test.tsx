@@ -196,6 +196,7 @@ describe('Cloud Companion layered placement', () => {
     expect(bridgeLink).not.toBeNull();
     expect(bridgeLink?.textContent).toContain('本机桥接');
     expect(bridgeLink?.textContent).toContain('未连接');
+    expect(appMenu?.textContent).toContain('连接手机端');
   });
 
   it('renders full CloudCompanionBridgePanel inside /capabilities/devices in cloud mode', async () => {
@@ -230,6 +231,7 @@ describe('Cloud Companion layered placement', () => {
     });
 
     await vi.waitFor(() => {
+      expect(container.textContent).toContain('xopc 手机端');
       expect(container.textContent).toContain('Cloud Companion 本机桥接');
       expect(container.textContent).toContain('Studio-Mac');
     });

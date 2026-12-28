@@ -16,6 +16,7 @@ import { createOAuthAsyncHandler } from '../../hono/oauth-async.js';
 import { createOAuthHandler } from '../../hono/oauth.js';
 import { registerConfigRoutes } from '../../hono/routes/config.js';
 import { registerAgentsRoutes } from '../../hono/routes/agents.js';
+import { registerDeviceAuthPublicRoutes, registerDeviceRoutes } from '../../hono/routes/devices.js';
 import { registerModelsRoutes } from '../../hono/routes/models.js';
 import {
   mountAppLazyRoutePrefixes,
@@ -280,5 +281,65 @@ describe('Cloud Cell surface guards (XOPC_CLOUD_CELL=true)', () => {
 
     const runtimeModelsRes = await app.request('/api/agents/main/runtime-models');
     expect(runtimeModelsRes.status).toBe(403);
+  });
+
+  it('blocks self-hosted device-pairing and local gateway auth routes in Cloud Cell mode', async () => {
+    process.env.XOPC_CLOUD_CELL = 'true';
+    const publicApp = new Hono();
+    registerDeviceAuthPublicRoutes(publicApp);
+
+    const authApp = new Hono();
+    registerDeviceRoutes(authApp, {
+      strictRateLimitMiddleware: async (_c, next) => next(),
+      service: {
+        currentConfig: ConfigSchema.parse({}),
+      },
+    } as never);
+
+    const publicCases: Array<[string, string]> = [
+      ['POST', '/api/gateway-identity/challenge'],
+      ['POST', '/api/device-auth/refresh'],
+      ['POST', '/api/device-auth/execution-stops'],
+      ['POST', '/api/device-pairing/probe'],
+      ['POST', '/api/device-pairing/requests'],
+      ['POST', '/api/device-pairing/requests/req-1/status'],
+      ['POST', '/api/device-pairing/requests/req-1/complete'],
+      ['POST', '/api/device-pairing/requests/req-1/cancel'],
+    ];
+
+    for (const [method, path] of publicCases) {
+      const res = await publicApp.request(path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      expect(res.status, `expected 403 for ${method} ${path}`).toBe(403);
+      expect(await res.json()).toMatchObject({
+        ok: false,
+        code: CLOUD_CELL_UNAVAILABLE_CODE,
+        error: CLOUD_CELL_UNAVAILABLE_CODE,
+      });
+    }
+
+    const authCases: Array<[string, string]> = [
+      ['GET', '/api/device-pairing/readiness'],
+      ['POST', '/api/device-pairing/setups'],
+      ['GET', '/api/device-pairing/setups/setup-1'],
+      ['DELETE', '/api/device-pairing/setups/setup-1'],
+      ['POST', '/api/device-pairing/requests/req-1/decision'],
+    ];
+
+    for (const [method, path] of authCases) {
+      const res = await authApp.request(path, {
+        method,
+        ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}),
+      });
+      expect(res.status, `expected 403 for ${method} ${path}`).toBe(403);
+      expect(await res.json()).toMatchObject({
+        ok: false,
+        code: CLOUD_CELL_UNAVAILABLE_CODE,
+        error: CLOUD_CELL_UNAVAILABLE_CODE,
+      });
+    }
   });
 });

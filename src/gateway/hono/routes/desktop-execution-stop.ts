@@ -5,6 +5,8 @@ import { z } from 'zod';
 
 import { recordDesktopExecutionStop } from '../../../storage/sqlite/desktop-execution-stop-repository.js';
 import { signGatewayPayload } from '../../../storage/sqlite/gateway-identity-repository.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { publicDeviceRateLimit, type PairingPublicRouteOptions } from '../middleware/public-device-rate-limit.js';
 
 /** Independently signature-authenticated, purpose-limited stop receipt. It cannot mint tokens, grant scopes or review outcomes. */
@@ -12,6 +14,9 @@ export function registerDesktopExecutionStopPublicRoutes(app: Hono, options?: Pa
   const input = z.strictObject({ signed: signedDesktopExecutionStopSchema, nonce: z.string().regex(/^[A-Za-z0-9_-]{32,64}$/) });
   app.post('/api/device-auth/execution-stops', publicDeviceRateLimit('execution-stop', options), bodyLimit({ maxSize: 2048,
     onError: c => c.json({ ok: false, error: { code: 'BODY_LIMIT' } }, 413) }), async c => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local desktop execution stop');
+    }
     c.header('Cache-Control', 'no-store');
     const parsed = input.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST' } }, 400);

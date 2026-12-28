@@ -18,7 +18,9 @@ import {
 } from '@/features/workspace/workspace-api';
 import { messages } from '@/i18n/messages';
 import { apiFetch } from '@/lib/fetch';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 
 export type AtMentionItemKind =
   | 'file' | 'endpoint' | 'note' | 'session' | 'skill' | 'agent'
@@ -303,13 +305,18 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
           '绑定',
         )
       ) {
+        const cloudMode = useGatewayStore.getState().cloudMode || isCloudModeEnabled();
         items.push({
           id: 'endpoint:pair-companion',
           kind: 'endpoint',
           name: zh ? '连接电脑或手机伴侣端…' : 'Connect computer or phone companion…',
-          description: zh
-            ? '按需授权访问本机文件夹、浏览器或相机'
-            : 'Grant on-demand access to local folders, browser, or camera',
+          description: cloudMode
+            ? (zh
+                ? '使用同一 XOPC Cloud 账号登录手机端，或通过桌面伴侣桥接本机项目与 Chrome'
+                : 'Sign in with your XOPC Cloud account on mobile, or bridge local projects & Chrome via Desktop')
+            : (zh
+                ? '按需授权访问本机文件夹、浏览器或相机'
+                : 'Grant on-demand access to local folders, browser, or camera'),
           endpointId: '',
           endpointKind: 'desktop',
           lifecycle: 'online',
