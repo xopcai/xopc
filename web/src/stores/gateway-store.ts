@@ -1,15 +1,27 @@
 import { create } from 'zustand';
 import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import {
+  enableRuntimeCloudMode,
+  fetchCloudAuthProviders,
   fetchCloudBootstrap,
   isCloudModeEnabled,
   triggerCloudPrewarm,
   type CloudBootstrapResponse,
 } from '@/lib/cloud-mode';
 
+const CLOUD_EDGE_ERROR_CODES = new Set([
+  'unauthorized',
+  'instance_waking',
+  'cell_quiescing',
+  'insufficient_credits',
+  'invite_required',
+  'access_revoked',
+]);
+
 export type BrowserSession = {
   conversationId: string;
   tunnel?: boolean;
+  cloud?: boolean;
   realtimeCursors: Record<'gateway' | 'sessions' | 'resources:automations', number>;
 };
 
@@ -228,16 +240,16 @@ export const useGatewayStore = create<GatewayState>((set) => ({
   openTokenDialog: () => set({ tokenDialogOpen: true }),
   closeTokenDialog: () => set({ tokenDialogOpen: false }),
   onUnauthorized: () => {
-    set({
+    set((state) => ({
       conversationId: undefined,
       realtimeCursors: undefined,
       tokenDialogOpen: false,
-      tokenExpired: true,
+      tokenExpired: state.tokenExpired || Boolean(state.conversationId),
       cloudBootstrap: null,
       cloudWaking: false,
       cloudWakeRetryAfterMs: null,
       cloudInsufficientCredits: false,
-    });
+    }));
     window.dispatchEvent(new CustomEvent('gateway-auth-expired'));
   },
 }));
@@ -313,11 +325,33 @@ export async function initGatewayFromWindow(): Promise<void> {
     const response = await fetch('/api/browser-session', { credentials: 'same-origin', redirect: 'error', headers: getWebClientMetadataHeaders(), signal: AbortSignal.timeout(8_000) });
     if (response.ok) {
       const body = await response.json() as BrowserSession;
+      if (body.cloud === true) {
+        enableRuntimeCloudMode();
+        await initGatewayFromWindow();
+        return;
+      }
       useGatewayStore.setState({ tunnelBrowser: body.tunnel === true, credentialModeKnown: true });
-      if (body.conversationId) { useGatewayStore.getState().setBrowserSession(body.conversationId, body.realtimeCursors); return; }
+      if (body.conversationId) { useGatewayStore.getState().setBrowserSession(body.conversationId, body.realtimeCursors); }
+      return;
+    }
+    const body = await response.json().catch(() => null) as {
+      ok?: boolean;
+      code?: string;
+      error?: { code?: string };
+    } | null;
+    if (
+      body?.ok === false
+      && typeof body.error?.code === 'string'
+      && CLOUD_EDGE_ERROR_CODES.has(body.error.code)
+    ) {
+      const providers = await fetchCloudAuthProviders();
+      if (providers?.ok) {
+        enableRuntimeCloudMode();
+        await initGatewayFromWindow();
+        return;
+      }
     }
     if (response.status !== 401) return;
-    const body = await response.json().catch(() => null) as { code?: string } | null;
     if (body?.code === 'browser_pairing_required') {
       useGatewayStore.setState({ tunnelBrowser: true, credentialModeKnown: true });
       return;

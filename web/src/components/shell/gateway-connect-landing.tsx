@@ -1,5 +1,6 @@
 import { DesktopGatewayConnection } from '@/features/settings/desktop-gateway-connection';
-import { ChevronDown, ExternalLink } from 'lucide-react';
+import { ChevronDown, ExternalLink, LoaderCircle } from 'lucide-react';
+import { useState } from 'react';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { BrandLogo } from '@/components/shell/brand-logo';
@@ -21,16 +22,18 @@ export function GatewayConnectLanding() {
   const gatewayIdentityError = useGatewayStore((s) => s.gatewayIdentityError);
   const tunnelBrowser = useGatewayStore((s) => s.tunnelBrowser);
   const credentialModeKnown = useGatewayStore((s) => s.credentialModeKnown);
+  const cloudMode = useGatewayStore((s) => s.cloudMode);
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
 
   const cloudBootstrap = useGatewayStore((s) => s.cloudBootstrap);
+  const [retrying, setRetrying] = useState(false);
 
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const l = m.gatewayLanding;
   const appearanceLabel = m.appearanceSettings.pageTitle;
 
-  if (isCloudModeEnabled()) {
+  if (cloudMode || isCloudModeEnabled()) {
     if (cloudBootstrap?.access && !cloudBootstrap.access.allowed) {
       return <CloudInviteGate />;
     }
@@ -62,7 +65,7 @@ export function GatewayConnectLanding() {
             >
               {gatewayIdentityError}
             </div>
-          ) : tokenExpired ? (
+          ) : tokenExpired && credentialModeKnown ? (
             <div
               className="mt-5 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-sm text-fg"
               role="status"
@@ -77,7 +80,17 @@ export function GatewayConnectLanding() {
             className="mt-6"
           /> : <div className="mt-6 space-y-3">
             <p role="status" className="text-sm text-fg-muted">{m.token.gatewayUnreachable}</p>
-            <Button type="button" variant="secondary" onClick={() => void initGatewayFromWindow()}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={retrying}
+              onClick={() => {
+                if (retrying) return;
+                setRetrying(true);
+                void initGatewayFromWindow().finally(() => setRetrying(false));
+              }}
+            >
+              {retrying ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : null}
               {language === 'zh' ? '重试' : 'Retry'}
             </Button>
           </div>}

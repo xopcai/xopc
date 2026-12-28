@@ -165,7 +165,7 @@ function AppShellContent() {
     : new URLSearchParams(search).get(TASK_DETAIL_MODAL_PARAM);
   const rawTaskDetailId = matchPath('/tasks/:taskId', pathname)?.params.taskId;
   const taskDetailId = rawTaskDetailId && rawTaskDetailId !== 'automations' && rawTaskDetailId !== 'calendar' ? rawTaskDetailId : undefined;
-  const { data: workspaceTask } = useTaskDetailQuery(taskModalId ?? taskDetailId ?? '', {
+  const { data: workspaceTask } = useTaskDetailQuery(token ? (taskModalId ?? taskDetailId ?? '') : '', {
     keepPreviousData: false,
     revalidateOnMount: false,
   });

@@ -5,7 +5,12 @@ import type { GatewayState } from '@/stores/gateway-store';
 import { APP_CHROME_DRAG_CLASS } from './app-chrome';
 import { GatewayConnectLanding } from './gateway-connect-landing';
 
-const state = vi.hoisted(() => ({ credentialModeKnown: true, tunnelBrowser: false }));
+const state = vi.hoisted(() => ({
+  credentialModeKnown: true,
+  tunnelBrowser: false,
+  tokenExpired: false,
+  cloudMode: false,
+}));
 vi.mock('@/stores/gateway-store', () => ({
   useGatewayStore: (select: (snapshot: Partial<GatewayState>) => unknown) => select(state),
   initGatewayFromWindow: vi.fn(),
@@ -21,7 +26,12 @@ vi.mock('@/lib/storage', async (importOriginal) => {
 });
 
 describe('GatewayConnectLanding', () => {
-  beforeEach(() => { state.tunnelBrowser = false; });
+  beforeEach(() => {
+    state.credentialModeKnown = true;
+    state.tunnelBrowser = false;
+    state.tokenExpired = false;
+    state.cloudMode = false;
+  });
   it('provides an Electron drag region while a gateway token is required', () => {
     const html = renderToStaticMarkup(<GatewayConnectLanding />);
 
@@ -48,5 +58,20 @@ describe('GatewayConnectLanding', () => {
     expect(html).toContain('Browser pairing code');
     expect(html).not.toContain('Where do I find my token?');
     expect(html).not.toContain('Enter your gateway token');
+  });
+
+  it('does not show the session-expired token prompt when the gateway is unreachable', () => {
+    state.credentialModeKnown = false;
+    state.tokenExpired = true;
+    const html = renderToStaticMarkup(<GatewayConnectLanding />);
+    expect(html).toContain('The gateway could not be reached');
+    expect(html).not.toContain('Your session expired');
+  });
+
+  it('renders CloudAuthLanding when cloudMode is enabled in store state', () => {
+    state.cloudMode = true;
+    const html = renderToStaticMarkup(<GatewayConnectLanding />);
+    expect(html).toContain('Sign in to XOPC Cloud');
+    expect(html).not.toContain('The gateway could not be reached');
   });
 });

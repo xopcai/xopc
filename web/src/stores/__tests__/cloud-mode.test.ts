@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { buildCloudBillingUrl, formatCloudCredits } from '@/lib/cloud-mode';
+import { buildCloudBillingUrl, formatCloudCredits, isCloudModeEnabled } from '@/lib/cloud-mode';
 import { __resetAuthBarrierForTests, apiFetch } from '@/lib/fetch';
 import { isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
 import { initGatewayFromWindow, useGatewayStore } from '../gateway-store';
@@ -219,5 +219,103 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
     await useGatewayStore.getState().refreshCloudBootstrap();
     expect(useGatewayStore.getState().conversationId).toBe('cw_ws-2:cell');
     expect(calls).toContain('/api/cloud/prewarm?wait=false');
+  });
+
+  it('detects Cloud Mode from <meta name="xopc-cloud-mode" content="true">', () => {
+    delete window.__XOPC_CLOUD_MODE__;
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'xopc-cloud-mode');
+    meta.setAttribute('content', 'true');
+    document.head.appendChild(meta);
+    try {
+      expect(isCloudModeEnabled()).toBe(true);
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it('auto-switches to Cloud Mode when /api/browser-session hits unauthenticated cloud-edge 401', async () => {
+    delete window.__XOPC_CLOUD_MODE__;
+    useGatewayStore.setState({ cloudMode: false, credentialModeKnown: false, conversationId: undefined });
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === '/api/browser-session') {
+          return Response.json(
+            { ok: false, error: { code: 'unauthorized', message: 'Authentication required' } },
+            { status: 401 },
+          );
+        }
+        if (url === '/api/cloud/auth/providers') {
+          return Response.json({
+            ok: true,
+            emailOtp: true,
+            passkey: true,
+            providers: ['google'],
+            consoleUrl: 'https://console.xopc.ai',
+          });
+        }
+        if (url === '/api/cloud/bootstrap') {
+          return Response.json(
+            { ok: false, error: { code: 'unauthorized', message: 'Authentication required' } },
+            { status: 401 },
+          );
+        }
+        return new Response('unexpected', { status: 500 });
+      }),
+    );
+
+    await initGatewayFromWindow();
+
+    expect(calls).toEqual(['/api/browser-session', '/api/cloud/auth/providers', '/api/cloud/bootstrap']);
+    expect(isCloudModeEnabled()).toBe(true);
+    expect(useGatewayStore.getState().cloudMode).toBe(true);
+    expect(useGatewayStore.getState().credentialModeKnown).toBe(true);
+    expect(useGatewayStore.getState().conversationId).toBeUndefined();
+  });
+
+  it('auto-switches to Cloud Mode when authenticated /api/browser-session returns cloud: true', async () => {
+    delete window.__XOPC_CLOUD_MODE__;
+    useGatewayStore.setState({ cloudMode: false, credentialModeKnown: false, conversationId: undefined });
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === '/api/browser-session') {
+          return Response.json({ conversationId: 'cell-gw:u-1', cloud: true });
+        }
+        if (url === '/api/cloud/bootstrap') {
+          return Response.json({
+            ok: true,
+            user: { id: 'u-1', name: 'Alice', email: 'alice@example.com' },
+            tenant: { organizationId: 'org-1', workspaceId: 'ws-1', principalId: 'p-1', roles: ['owner'] },
+            credits: { availableCreditMicro: '500000', reservedCreditMicro: '0', minWakeCreditMicro: '30000' },
+            cell: {
+              endpointId: 'cw_ws-1:cell',
+              lifecycle: 'online',
+              activeGeneration: 1,
+              onlineSince: 1000,
+              hibernatedAt: null,
+              nextWakeAtMs: null,
+              wakeRequired: false,
+            },
+            consoleUrl: 'https://console.xopc.ai',
+          });
+        }
+        return new Response('unexpected', { status: 500 });
+      }),
+    );
+
+    await initGatewayFromWindow();
+
+    expect(calls).toEqual(['/api/browser-session', '/api/cloud/bootstrap']);
+    expect(isCloudModeEnabled()).toBe(true);
+    expect(useGatewayStore.getState().cloudMode).toBe(true);
+    expect(useGatewayStore.getState().conversationId).toBe('cw_ws-1:cell');
   });
 });
