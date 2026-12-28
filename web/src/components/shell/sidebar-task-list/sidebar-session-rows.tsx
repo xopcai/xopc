@@ -66,7 +66,7 @@ function SessionBatch({ sessions, projectNames, activeIndex, children, start }: 
   const labels = !render && projectNames
     ? rows.filter(row => row.projectId && projectNames.get(row.projectId)).length : 0;
   return (
-    <div ref={ref} data-sidebar-window={start} className="flex flex-col gap-0.5"
+    <div ref={ref} data-sidebar-window={start} className="flex flex-col gap-0.5 [contain:layout_style]"
       style={render ? undefined : { height: `${rows.length * 2 + labels * 0.75 - 0.125}rem` }}>
       {render ? rows.map((row, offset) => children(row, start + offset)) : null}
     </div>

@@ -38,11 +38,24 @@ export function NavDragHost() {
   const tileHeight = overflowSlots[0]?.height ?? (source?.kind === 'overflow' ? source.originRect.height : 64);
   const rowWidth = Math.max(sidebarRowWidth, source?.kind === 'visible' ? source.originRect.width : 180);
 
+  const showDragShield = phase === 'dragging' && source !== null;
+
   return (
     <>
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </div>
+
+      {showDragShield
+        ? createPortal(
+            <div
+              data-nav-drag-shield=""
+              aria-hidden="true"
+              className="fixed inset-0 z-[79] cursor-grabbing select-none"
+            />,
+            document.body,
+          )
+        : null}
 
       {showOverlay
         ? createPortal(

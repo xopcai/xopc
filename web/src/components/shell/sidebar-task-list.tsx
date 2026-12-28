@@ -1,6 +1,6 @@
 import { resolveSessionIdentity, type SidebarSessionFilter } from '@xopcai/gateway-contract';
 import { FolderPlus, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type UIEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type UIEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -69,7 +69,7 @@ import { SidebarSessionRows } from './sidebar-task-list/sidebar-session-rows';
 import { SidebarTaskRow } from './sidebar-task-list/sidebar-task-row';
 import { useSidebarSessionData } from './sidebar-task-list/use-sidebar-session-data';
 
-export function SidebarTaskList({
+export const SidebarTaskList = memo(function SidebarTaskList({
   onNavigate,
   scrollHeader,
 }: {
@@ -78,9 +78,9 @@ export function SidebarTaskList({
 }) {
   const gateway = useGatewayStore((state) => state.baseUrl);
   return <SidebarTaskListContent key={gateway} gateway={gateway} onNavigate={onNavigate} scrollHeader={scrollHeader} />;
-}
+});
 
-function SidebarTaskListContent({
+const SidebarTaskListContent = memo(function SidebarTaskListContent({
   onNavigate,
   gateway,
   scrollHeader,
@@ -778,7 +778,8 @@ function SidebarTaskListContent({
             onScroll={onScroll}
           >
             {scrollHeader}
-            {activeFilterBanner}
+            <div className="[contain:layout_style]">
+              {activeFilterBanner}
             {archivedOnly ? (
               <div className="px-2">
                 <div className="flex items-center justify-between gap-1 px-2 pb-1">
@@ -996,6 +997,7 @@ function SidebarTaskListContent({
                 )}
               </>
             )}
+            </div>
           </div>
 
           <SidebarTaskListDialogs
@@ -1052,4 +1054,4 @@ function SidebarTaskListContent({
       </SidebarAgentsContext>
     </TaskGroupsContext>
   );
-}
+});

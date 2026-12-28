@@ -30,6 +30,7 @@ export const SidebarColumn = memo(function SidebarColumn() {
   const setExpandedWidthPx = useSidebarStore((s) => s.setExpandedWidthPx);
   const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
   const setMobileNavOpen = useAppShellStore((s) => s.setMobileNavOpen);
+  const handleSidebarNavigate = useCallback(() => setMobileNavOpen(false), [setMobileNavOpen]);
   const [widthResizing, setWidthResizing] = useState(false);
   const runtime = getShellChromeRuntime();
   const chromeLayout = resolveShellChromeLayout({
@@ -183,7 +184,7 @@ export const SidebarColumn = memo(function SidebarColumn() {
         ) : reserveDesktopChromeHeight ? (
           <div aria-hidden="true" className={cn('hidden shrink-0 md:block', APP_CHROME_BAR_CLASS)} />
         ) : null}
-        <SidebarNav collapsed={false} onNavigate={() => setMobileNavOpen(false)} />
+        <SidebarNav collapsed={false} onNavigate={handleSidebarNavigate} />
         {!sidebarCollapsed ? (
           <div
             role="separator"

@@ -45,6 +45,11 @@ type ActiveDragSession = {
   visibleSlots: SlotMetric[];
   rowPitch: number;
   sidebarRowWidth: number;
+  sidebarRect: NavRect | null;
+  moreRect: NavRect | null;
+  popoverEl: HTMLElement | null;
+  popoverRect: NavRect | null;
+  geometryDirty: boolean;
   sourceIndex: number | null;
   overflowSlots: NavGridSlot[];
   overflowAppendSlot: NavGridSlot | null;
@@ -55,9 +60,8 @@ type ActiveDragSession = {
   moreAutoOpened: boolean;
   moreOpenTimer: ReturnType<typeof setTimeout> | null;
   moreCloseTimer: ReturnType<typeof setTimeout> | null;
+  morePopoverMeasureRafId: number;
   rafId: number;
-  prevCursor: string;
-  prevUserSelect: string;
 };
 
 let activeSession: ActiveDragSession | null = null;
@@ -339,6 +343,10 @@ function clearMoreTimers(session: ActiveDragSession): void {
     clearTimeout(session.moreCloseTimer);
     session.moreCloseTimer = null;
   }
+  if (session.morePopoverMeasureRafId !== 0) {
+    cancelAnimationFrame(session.morePopoverMeasureRafId);
+    session.morePopoverMeasureRafId = 0;
+  }
 }
 
 function scheduleMoreOpen(session: ActiveDragSession): void {
@@ -353,6 +361,15 @@ function scheduleMoreOpen(session: ActiveDragSession): void {
     if (activeSession !== session || !session.activated) return;
     bridge.setMoreOpen(true);
     session.moreAutoOpened = true;
+    // Radix Popper positions asynchronously; refresh the cached popover rect once settled.
+    session.morePopoverMeasureRafId = requestAnimationFrame(() => {
+      session.morePopoverMeasureRafId = 0;
+      if (activeSession !== session || !session.activated) return;
+      session.popoverEl = null;
+      session.popoverRect = null;
+      session.overflowSlots = [];
+      session.overflowAppendSlot = null;
+    });
   }, MORE_HOVER_OPEN_MS);
 }
 
@@ -378,19 +395,71 @@ function canDemoteFromVisible(): boolean {
   return bridge.getVisibleIds().length > MIN_VISIBLE_NAV_ITEMS;
 }
 
+function refreshSessionGeometry(session: ActiveDragSession): void {
+  session.visibleSlots = measureVisibleSlots(navDragRegistry.sidebarVisibleEl);
+  session.rowPitch = computeRowPitch(session.visibleSlots);
+  session.sidebarRect = navDragRegistry.sidebarVisibleEl
+    ? toNavRect(navDragRegistry.sidebarVisibleEl.getBoundingClientRect())
+    : null;
+  session.sidebarRowWidth = session.sidebarRect && session.sidebarRect.width > 80
+    ? session.sidebarRect.width
+    : Math.max(session.source.originRect.width, 208);
+  session.moreRect = navDragRegistry.sidebarMoreTriggerEl
+    ? toNavRect(navDragRegistry.sidebarMoreTriggerEl.getBoundingClientRect())
+    : null;
+
+  const visibleIdx = session.visibleSlots.findIndex((slot) => slot.id === session.source.id);
+  session.sourceIndex = session.source.kind === 'visible' && visibleIdx >= 0 ? visibleIdx : null;
+
+  const popoverEl = navDragRegistry.sidebarPopoverEl;
+  session.popoverEl = popoverEl;
+  session.popoverRect = popoverEl ? toNavRect(popoverEl.getBoundingClientRect()) : null;
+
+  const overflowMeasured = measureOverflowGrid(navDragRegistry.sidebarPopoverGridEl);
+  session.overflowSlots = overflowMeasured.slots;
+  session.overflowAppendSlot = overflowMeasured.appendSlot;
+  session.overflowColumns = overflowMeasured.columns;
+  const overflowIdx = overflowMeasured.slots.findIndex((slot) => slot.id === session.source.id);
+  session.sourceOverflowIndex = session.source.kind === 'overflow' && overflowIdx >= 0 ? overflowIdx : null;
+  session.geometryDirty = false;
+}
+
 function evaluatePointerTarget(session: ActiveDragSession): void {
+  if (session.geometryDirty) {
+    refreshSessionGeometry(session);
+    useNavDragStore.getState().setDragView({
+      rowPitch: session.rowPitch,
+      sidebarRowWidth: session.sidebarRowWidth,
+      overflowSlots: session.overflowSlots,
+      overflowAppendSlot: session.overflowAppendSlot,
+      overflowColumns: session.overflowColumns,
+    });
+  }
+
   const { x, y, source } = session;
   const bridge = navDragRegistry.sidebarBridge;
   const popoverOpen = Boolean(bridge?.isMoreOpen());
-  const popoverRect = popoverOpen && navDragRegistry.sidebarPopoverEl
-    ? toNavRect(navDragRegistry.sidebarPopoverEl.getBoundingClientRect())
-    : null;
-  const moreRect = navDragRegistry.sidebarMoreTriggerEl
-    ? toNavRect(navDragRegistry.sidebarMoreTriggerEl.getBoundingClientRect())
-    : null;
-  const sidebarRect = navDragRegistry.sidebarVisibleEl
-    ? toNavRect(navDragRegistry.sidebarVisibleEl.getBoundingClientRect())
-    : null;
+  let popoverRect: NavRect | null = null;
+  if (popoverOpen && navDragRegistry.sidebarPopoverEl) {
+    const cachedEmpty = !session.popoverRect || (session.popoverRect.width <= 0 && session.popoverRect.height <= 0);
+    if (session.popoverEl !== navDragRegistry.sidebarPopoverEl || cachedEmpty) {
+      session.popoverEl = navDragRegistry.sidebarPopoverEl;
+      session.popoverRect = toNavRect(navDragRegistry.sidebarPopoverEl.getBoundingClientRect());
+      session.overflowSlots = [];
+      session.overflowAppendSlot = null;
+    }
+    popoverRect = session.popoverRect;
+  } else if (session.popoverEl || session.popoverRect) {
+    session.popoverEl = null;
+    session.popoverRect = null;
+    session.overflowSlots = [];
+    session.overflowAppendSlot = null;
+  }
+  const moreRect = session.moreRect;
+  const sidebarRect = session.sidebarRect;
+  const effectiveSidebarBottom = sidebarRect
+    ? sidebarRect.bottom + (source.kind === 'overflow' && session.activeZone === 'sidebar-visible' ? session.rowPitch : 0)
+    : 0;
 
   let nextZone: NavDropZone = null;
   let nextIndex: number | null = null;
@@ -451,7 +520,7 @@ function evaluatePointerTarget(session: ActiveDragSession): void {
     && x >= sidebarRect.left - SIDEBAR_HIT_PAD_X
     && x <= sidebarRect.right + SIDEBAR_HIT_PAD_X
     && y >= sidebarRect.top - SIDEBAR_HIT_PAD_Y
-    && y <= sidebarRect.bottom + (moreRect ? 2 : SIDEBAR_HIT_PAD_Y)
+    && y <= effectiveSidebarBottom + (moreRect ? 2 : SIDEBAR_HIT_PAD_Y)
   ) {
     nextZone = 'sidebar-visible';
     const excludeId = source.kind === 'visible' ? source.id : null;
@@ -477,12 +546,8 @@ function evaluatePointerTarget(session: ActiveDragSession): void {
 function cleanupSession(session: ActiveDragSession, closeMore = false): void {
   cancelAnimationFrame(session.rafId);
   clearMoreTimers(session);
-  if (session.activated) {
-    document.body.style.cursor = session.prevCursor;
-    document.body.style.userSelect = session.prevUserSelect;
-    if (closeMore || session.moreAutoOpened) {
-      navDragRegistry.sidebarBridge?.setMoreOpen(false);
-    }
+  if (session.activated && (closeMore || session.moreAutoOpened)) {
+    navDragRegistry.sidebarBridge?.setMoreOpen(false);
   }
   if (activeSession === session) {
     activeSession = null;
@@ -730,28 +795,9 @@ function handleWindowPointerMove(event: PointerEvent): void {
 
     session.activated = true;
     event.preventDefault();
+    // Measure all DOM geometry in one read pass before any store updates or DOM writes.
+    refreshSessionGeometry(session);
     window.getSelection?.()?.removeAllRanges?.();
-    session.prevCursor = document.body.style.cursor;
-    session.prevUserSelect = document.body.style.userSelect;
-    document.body.style.cursor = 'grabbing';
-    document.body.style.userSelect = 'none';
-
-    session.visibleSlots = measureVisibleSlots(navDragRegistry.sidebarVisibleEl);
-    session.rowPitch = computeRowPitch(session.visibleSlots);
-    const sidebarRect = navDragRegistry.sidebarVisibleEl?.getBoundingClientRect();
-    session.sidebarRowWidth = sidebarRect && sidebarRect.width > 80
-      ? sidebarRect.width
-      : Math.max(session.source.originRect.width, 208);
-
-    const visibleIdx = session.visibleSlots.findIndex((slot) => slot.id === session.source.id);
-    session.sourceIndex = session.source.kind === 'visible' && visibleIdx >= 0 ? visibleIdx : null;
-
-    const overflowMeasured = measureOverflowGrid(navDragRegistry.sidebarPopoverGridEl);
-    session.overflowSlots = overflowMeasured.slots;
-    session.overflowAppendSlot = overflowMeasured.appendSlot;
-    session.overflowColumns = overflowMeasured.columns;
-    const overflowIdx = overflowMeasured.slots.findIndex((slot) => slot.id === session.source.id);
-    session.sourceOverflowIndex = session.source.kind === 'overflow' && overflowIdx >= 0 ? overflowIdx : null;
 
     useNavDragStore.getState().setDragView({
       phase: 'dragging',
@@ -823,6 +869,26 @@ function handleWindowClickCapture(event: MouseEvent): void {
   }
 }
 
+function handleWindowGeometryChange(event: Event): void {
+  const session = activeSession;
+  if (!session || !session.activated) return;
+  if (event.type === 'scroll') {
+    const target = event.target;
+    if (
+      target !== window
+      && target !== document
+      && (!(target instanceof Node)
+        || (
+          (!navDragRegistry.sidebarVisibleEl || !target.contains(navDragRegistry.sidebarVisibleEl))
+          && (!navDragRegistry.sidebarPopoverEl || !target.contains(navDragRegistry.sidebarPopoverEl))
+        ))
+    ) {
+      return;
+    }
+  }
+  session.geometryDirty = true;
+}
+
 function ensureWindowListeners(): void {
   if (windowListenersAttached || typeof window === 'undefined') return;
   windowListenersAttached = true;
@@ -832,6 +898,8 @@ function ensureWindowListeners(): void {
   window.addEventListener('keydown', handleWindowKeyDown);
   window.addEventListener('blur', handleWindowBlur);
   window.addEventListener('click', handleWindowClickCapture, true);
+  window.addEventListener('scroll', handleWindowGeometryChange, { capture: true, passive: true });
+  window.addEventListener('resize', handleWindowGeometryChange, { passive: true });
 }
 
 /**
@@ -867,6 +935,11 @@ export function beginNavPointerDrag(
     visibleSlots: [],
     rowPitch: 38,
     sidebarRowWidth: 208,
+    sidebarRect: null,
+    moreRect: null,
+    popoverEl: null,
+    popoverRect: null,
+    geometryDirty: false,
     sourceIndex: null,
     overflowSlots: [],
     overflowAppendSlot: null,
@@ -877,9 +950,8 @@ export function beginNavPointerDrag(
     moreAutoOpened: false,
     moreOpenTimer: null,
     moreCloseTimer: null,
+    morePopoverMeasureRafId: 0,
     rafId: 0,
-    prevCursor: '',
-    prevUserSelect: '',
   };
 }
 
