@@ -125,6 +125,7 @@ export const useNavOrderStore = create<NavOrderStoreState>((set, get) => ({
 
   setVisibleAppCount: (count) => {
     const next = clampVisibleAppCount(count);
+    if (next === get().visibleAppCount) return;
     set({ visibleAppCount: next });
     persistVisibleCount(next);
   },

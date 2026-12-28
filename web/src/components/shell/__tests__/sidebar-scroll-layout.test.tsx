@@ -15,13 +15,18 @@ vi.mock('@/features/extensions/extension-provider', () => ({
   useUiExtensions: () => extensions.items,
 }));
 
+const sidebarTaskListRenderCount = vi.hoisted(() => ({ count: 0 }));
+
 vi.mock('@/components/shell/sidebar-task-list', () => ({
-  SidebarTaskList: ({ scrollHeader }: { scrollHeader?: ReactNode }) => (
-    <div data-testid="sidebar-scroll-region">
-      {scrollHeader}
-      <div data-testid="session-list" />
-    </div>
-  ),
+  SidebarTaskList: ({ scrollHeader }: { scrollHeader?: ReactNode }) => {
+    sidebarTaskListRenderCount.count += 1;
+    return (
+      <div data-testid="sidebar-scroll-region">
+        {scrollHeader}
+        <div data-testid="session-list" />
+      </div>
+    );
+  },
 }));
 
 import { SidebarNav } from '@/components/shell/sidebar';
@@ -36,6 +41,8 @@ afterEach(() => {
   useNavOrderStore.getState().resetNav();
   localStorage.clear();
   extensions.items.length = 0;
+  sidebarTaskListRenderCount.count = 0;
+  vi.restoreAllMocks();
 });
 
 describe('sidebar scroll layout', () => {
@@ -119,5 +126,58 @@ describe('sidebar scroll layout', () => {
 
     expect(separator.getAttribute('aria-valuenow')).toBe(String(MAX_VISIBLE_NAV_ITEMS));
     expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/extra-extension-0/main"]')).not.toBeNull();
+  });
+
+  it('does not re-render SidebarTaskList or spam storage when dragging the top nav resize separator', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+
+    act(() => {
+      root.render(<MemoryRouter><SidebarNav /></MemoryRouter>);
+    });
+
+    expect(sidebarTaskListRenderCount.count).toBe(1);
+    const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
+    separator.setPointerCapture = vi.fn();
+    separator.hasPointerCapture = vi.fn(() => true);
+    separator.releasePointerCapture = vi.fn();
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const storeNotifySpy = vi.fn();
+    const unsubscribe = useNavOrderStore.subscribe(storeNotifySpy);
+
+    const dispatchPointer = (type: string, clientY: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      act(() => {
+        separator.dispatchEvent(event);
+      });
+    };
+
+    try {
+      dispatchPointer('pointerdown', 200);
+      // Multiple sub-row pointer moves should not notify subscribers or write localStorage.
+      dispatchPointer('pointermove', 196);
+      dispatchPointer('pointermove', 192);
+      dispatchPointer('pointermove', 188);
+      expect(storeNotifySpy).toHaveBeenCalledTimes(0);
+      expect(setItemSpy).toHaveBeenCalledTimes(0);
+
+      // Crossing two rows updates visibleAppCount without re-rendering SidebarTaskList.
+      dispatchPointer('pointermove', 160);
+      dispatchPointer('pointermove', 158);
+      dispatchPointer('pointermove', 120);
+      dispatchPointer('pointerup', 120);
+
+      expect(useNavOrderStore.getState().visibleAppCount).toBe(2);
+      expect(separator.getAttribute('aria-valuenow')).toBe('2');
+      expect(storeNotifySpy).toHaveBeenCalledTimes(2);
+      expect(setItemSpy).toHaveBeenCalledTimes(2);
+      expect(sidebarTaskListRenderCount.count).toBe(1);
+    } finally {
+      unsubscribe();
+    }
   });
 });

@@ -278,6 +278,38 @@ describe('flat product primary navigation', () => {
     expect(container.querySelector('a[href="/capabilities/extensions"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
   });
 
+  it('avoids body style invalidation and repeated layout reads during pointer drag moves', () => {
+    addMockExtensions(2);
+    renderAt('/capabilities/extensions', <SidebarNavItems />);
+    const { visibleList, visibleLinks, moreBtn } = mockSidebarGeometry();
+    const visibleRectSpy = vi.mocked(visibleList.getBoundingClientRect);
+    const moreRectSpy = vi.mocked(moreBtn!.getBoundingClientRect);
+    const capabilities = visibleLinks[3];
+
+    dispatchPointer(capabilities, 'pointerdown', { clientX: 60, clientY: 230 });
+    dispatchPointer(window, 'pointermove', { clientX: 60, clientY: 200 });
+
+    expect(document.body.style.cursor).toBe('');
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.querySelector('[data-nav-drag-shield]')).not.toBeNull();
+
+    const readsAfterActivation = {
+      visible: visibleRectSpy.mock.calls.length,
+      more: moreRectSpy.mock.calls.length,
+    };
+
+    // High-frequency moves across visible slots should reuse cached geometry without DOM reflow reads.
+    for (let y = 195; y >= 105; y -= 10) {
+      dispatchPointer(window, 'pointermove', { clientX: 60, clientY: y });
+    }
+
+    expect(visibleRectSpy.mock.calls.length).toBe(readsAfterActivation.visible);
+    expect(moreRectSpy.mock.calls.length).toBe(readsAfterActivation.more);
+
+    dispatchPointer(window, 'pointerup', { clientX: 60, clientY: 110 });
+    expect(document.body.querySelector('[data-nav-drag-shield]')).toBeNull();
+  });
+
   it('promotes an item out of More into visible sidebar (auto-expanding visible count) and demotes back to More', () => {
     addMockExtensions(2);
     renderAt('/', <SidebarNavItems />);

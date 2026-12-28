@@ -660,7 +660,7 @@ export function SidebarNavItems({
 
         <div
           aria-hidden="true"
-          className="pointer-events-none shrink-0 transition-[height] duration-180 [transition-timing-function:cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+          className="pointer-events-none shrink-0"
           style={{ height: showOverflowSpacer ? `${rowPitch}px` : '0px' }}
         />
       </div>
