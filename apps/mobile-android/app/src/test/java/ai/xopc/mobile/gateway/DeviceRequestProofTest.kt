@@ -57,6 +57,56 @@ class DeviceRequestProofTest {
     assertNull(captured.headers["content-type"])
   }
 
+  @Test fun gatewayTransportParsesRetryAfterOn503Responses() {
+    val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    val origin = "http://127.0.0.1:${server.localPort}"
+    val guardToken = "0123456789abcdef".repeat(4)
+    val done = CountDownLatch(1)
+    XopcLinkLoopback.register(origin, guardToken)
+    val worker = Thread {
+      try {
+        server.accept().use { socket ->
+          val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+          while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) break
+          }
+          val responseBody = """{"code":"instance_waking","message":"Waking"}"""
+          val response = "HTTP/1.1 503 Service Unavailable\r\n" +
+            "Content-Type: application/json\r\n" +
+            "Retry-After: 2\r\n" +
+            "Content-Length: ${responseBody.length}\r\n" +
+            "Connection: close\r\n\r\n$responseBody"
+          socket.getOutputStream().write(response.toByteArray(Charsets.UTF_8))
+          socket.getOutputStream().flush()
+        }
+      } finally {
+        done.countDown()
+      }
+    }
+    worker.isDaemon = true
+    worker.start()
+    try {
+      val error = assertThrows(GatewayHttpException::class.java) {
+        GatewayTransport().requestWithHeaders(
+          origin = origin,
+          path = "/api/models",
+          method = "GET",
+          body = "",
+          bearer = "test-owner-token",
+          headers = mapOf("x-xopc-client-kind" to "android"),
+        )
+      }
+      assertTrue(done.await(5, TimeUnit.SECONDS))
+      assertEquals(503, error.status)
+      assertEquals("instance_waking", error.code)
+      assertEquals(2_000L, error.retryAfterMs)
+    } finally {
+      XopcLinkLoopback.unregister(origin, guardToken)
+      server.close()
+    }
+  }
+
   private data class CapturedHttpRequest(val requestLine: String, val headers: Map<String, String>)
 
   private fun captureSingleLoopbackRequest(block: (String) -> String): CapturedHttpRequest {

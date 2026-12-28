@@ -63,7 +63,9 @@ import android.graphics.Bitmap
 import java.io.IOException
 
 internal fun Exception.isChatConnectionError(): Boolean = this is IOException ||
-  (this is ai.xopc.mobile.gateway.GatewayHttpException && status in 502..504) || message == "NO_VERIFIED_ROUTE"
+  (this is ai.xopc.mobile.gateway.GatewayHttpException && status in setOf(408, 429, 502, 503, 504)) ||
+  (this is ai.xopc.mobile.gateway.CloudAuthException && status in setOf(408, 429, 502, 503, 504)) ||
+  message == "NO_VERIFIED_ROUTE"
 
 data class ProgressUiState(
   val gatewayId: String? = null,

@@ -268,18 +268,31 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
     gateway.evaluateBestRoute(gateway.currentNetworkEnvironment(), forceFailover)
 
   override suspend fun probeRouteHealth(origin: String, expectedGatewayId: String): Boolean {
-    if (gateway.currentProfile()?.gatewayId != expectedGatewayId) return false
+    val profile = gateway.currentProfile() ?: return false
+    if (profile.gatewayId != expectedGatewayId) return false
+    val cloudBearer = if (profile.isCloud) {
+      withContext(Dispatchers.IO) { runCatching { gateway.token() }.getOrNull() }
+    } else null
     val request = Request.Builder().url("$origin/api/health").apply {
       XopcLinkLoopback.guard(origin)?.let { header(XopcLinkLoopback.GUARD_HEADER, it) }
+      if (profile.isCloud) {
+        header("x-xopc-client-kind", CLOUD_CLIENT_KIND)
+        if (!cloudBearer.isNullOrBlank()) header("Authorization", "Bearer $cloudBearer")
+      }
     }.build()
     return suspendCancellableCoroutine { continuation ->
       val call = routeHealthHttp.newCall(request)
-      call.timeout().timeout(2, TimeUnit.SECONDS)
+      call.timeout().timeout(3, TimeUnit.SECONDS)
       continuation.invokeOnCancellation { call.cancel() }
       call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = continuation.resume(false)
         override fun onResponse(call: Call, response: Response) {
-          response.use { continuation.resume(it.isSuccessful) }
+          response.use { res ->
+            // On Cloud, 503 (cell waking/quiescing) or 401 (token rotation needed) proves the edge is
+            // reachable while the silent WebSocket is stale and should be replaced immediately.
+            val reachable = res.isSuccessful || (profile.isCloud && res.code in setOf(401, 503))
+            continuation.resume(reachable)
+          }
         }
       })
     }
@@ -320,7 +333,7 @@ internal class RealtimeClient internal constructor(
     gateway: GatewaySession,
     deviceTools: DeviceTools? = null,
     identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
-    http: OkHttpClient = OkHttpClient.Builder().withLoopbackNoProxy().followRedirects(false).build(),
+    http: OkHttpClient = GatewayHttpClients.baseClient,
   ) : this(
     hostGateway = SessionGatewayAdapter(gateway, http),
     webSocketFactory = http,

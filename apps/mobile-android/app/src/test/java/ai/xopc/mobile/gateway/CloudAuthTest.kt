@@ -1,9 +1,14 @@
 package ai.xopc.mobile.gateway
 
+import ai.xopc.mobile.ui.main.isChatConnectionError
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.IOException
 import java.lang.reflect.Proxy
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.After
@@ -338,5 +343,231 @@ class CloudAuthTest {
     assertEquals("direct_a", direct.accessToken)
     assertEquals("direct_r", direct.refreshToken)
     assertEquals("gh@example.com", direct.email)
+  }
+
+  @Test
+  fun cloudSessionRetriesTransientIoAndEdge5xxOnSafeRequestsOnly() {
+    val (ctx, store) = memoryStoreAndContext()
+    val cloudClient = CloudAuthClient(
+      transport = CloudHttpTransport { _, _, _, _, _ -> CloudHttpResponse(200, """{"ok":true}""") },
+    )
+    val ioGetAttempts = AtomicInteger(0)
+    val proxy502Attempts = AtomicInteger(0)
+    val domain503Attempts = AtomicInteger(0)
+    val nonIdempotentPostAttempts = AtomicInteger(0)
+    val idempotentPostAttempts = AtomicInteger(0)
+    val retryAfter503Attempts = AtomicInteger(0)
+
+    val fakeHttp = object : GatewayHttp {
+      override fun request(origin: String, path: String, method: String, body: String, bearer: String): String =
+        requestWithHeaders(origin, path, method, body, bearer, emptyMap())
+
+      override fun requestWithHeaders(
+        origin: String,
+        path: String,
+        method: String,
+        body: String,
+        bearer: String,
+        headers: Map<String, String>,
+      ): String = when (path) {
+        "/api/models" -> {
+          if (ioGetAttempts.incrementAndGet() <= 2) throw IOException("unexpected end of stream")
+          """{"ok":true,"payload":{"models":[]}}"""
+        }
+        "/api/agents" -> {
+          if (proxy502Attempts.incrementAndGet() == 1) throw GatewayHttpException(502, null, "Bad Gateway")
+          """{"ok":true,"agents":[]}"""
+        }
+        "/api/voice/check" -> {
+          domain503Attempts.incrementAndGet()
+          throw GatewayHttpException(503, "VOICE_DISABLED", "Disabled")
+        }
+        "/api/sessions/abc/inputs" -> {
+          if (headers.containsKey("Idempotency-Key")) {
+            if (idempotentPostAttempts.incrementAndGet() == 1) throw IOException("connection reset")
+            """{"ok":true,"retried":true}"""
+          } else {
+            nonIdempotentPostAttempts.incrementAndGet()
+            throw IOException("connection reset")
+          }
+        }
+        "/api/retry-after-wake" -> {
+          if (retryAfter503Attempts.incrementAndGet() == 1) {
+            throw GatewayHttpException(503, null, null, "", retryAfterMs = 1_500L)
+          }
+          """{"ok":true,"wokeByHeader":true}"""
+        }
+        else -> """{"ok":true}"""
+      }
+    }
+
+    val session = GatewaySession(
+      context = ctx,
+      http = fakeHttp,
+      identity = DeviceIdentity(),
+      store = store,
+      linkTransport = XopcLinkTransport(context = null, store = store),
+      registerAsPrimary = false,
+      cloudAuth = cloudClient,
+      cloudWakeDelaysMs = longArrayOf(0L, 0L),
+      transientRetryDelaysMs = longArrayOf(0L, 0L),
+    )
+    val futureExp = System.currentTimeMillis() + 3_600_000L
+    session.activateCloudSession(
+      tokens = CloudTokens("acc-1", "ref-1", futureExp, futureExp + 86_400_000L),
+      email = "ada@example.com",
+    )
+
+    // Stale keep-alive IOException on GET retries transparently up to 2 times
+    assertTrue(session.request("/api/models").contains("models"))
+    assertEquals(3, ioGetAttempts.get())
+
+    // Transient edge 502 without domain error code retries transparently on GET
+    assertTrue(session.request("/api/agents").contains("agents"))
+    assertEquals(2, proxy502Attempts.get())
+
+    // Explicit application-level 503 (e.g. VOICE_DISABLED) is NOT retried
+    try {
+      session.request("/api/voice/check")
+      fail("Expected VOICE_DISABLED 503")
+    } catch (expected: GatewayHttpException) {
+      assertEquals("VOICE_DISABLED", expected.code)
+      assertEquals(1, domain503Attempts.get())
+    }
+
+    // Non-idempotent POST without Idempotency-Key fails immediately without duplicating write
+    try {
+      session.request("/api/sessions/abc/inputs", "POST", "{}")
+      fail("Expected IOException")
+    } catch (_: IOException) {
+      assertEquals(1, nonIdempotentPostAttempts.get())
+    }
+
+    // POST with Idempotency-Key retries transparently on IOException
+    val idempotentRes = session.request(
+      "/api/sessions/abc/inputs",
+      "POST",
+      "{}",
+      headers = mapOf("Idempotency-Key" to UUID.randomUUID().toString()),
+    )
+    assertTrue(idempotentRes.contains("retried"))
+    assertEquals(2, idempotentPostAttempts.get())
+
+    // 503 with Retry-After header triggers Cloud waking retry even without waking body
+    assertTrue(session.request("/api/retry-after-wake").contains("wokeByHeader"))
+    assertEquals(2, retryAfter503Attempts.get())
+    assertFalse(CloudRuntimeStatus.state.value.isWaking)
+
+    // Offline network fails fast without transient retries
+    session.updateNetworkEnvironment(NetworkEnvironment.OFFLINE)
+    ioGetAttempts.set(0)
+    try {
+      session.request("/api/models")
+      fail("Expected fast fail while offline")
+    } catch (_: IOException) {
+      assertEquals(1, ioGetAttempts.get())
+    }
+  }
+
+  @Test
+  fun cloudWakeClearsWhenRetriesExhaustAndConcurrent401PreservesRefreshedToken() {
+    val (ctx, store) = memoryStoreAndContext()
+    val refreshCalls = AtomicInteger(0)
+    val cloudClient = CloudAuthClient(
+      transport = CloudHttpTransport { _, path, _, _, _ ->
+        when (path) {
+          "/api/cloud/mobile/auth/refresh" -> {
+            val n = refreshCalls.incrementAndGet()
+            CloudHttpResponse(200, """{"accessToken":"acc-fresh-$n","refreshToken":"ref-fresh-$n","expiresIn":3600}""")
+          }
+          else -> CloudHttpResponse(200, """{"ok":true}""")
+        }
+      },
+    )
+    val bothSaw401 = CountDownLatch(2)
+    val fakeHttp = object : GatewayHttp {
+      override fun request(origin: String, path: String, method: String, body: String, bearer: String): String =
+        requestWithHeaders(origin, path, method, body, bearer, emptyMap())
+
+      override fun requestWithHeaders(
+        origin: String,
+        path: String,
+        method: String,
+        body: String,
+        bearer: String,
+        headers: Map<String, String>,
+      ): String = when (path) {
+        "/api/always-waking" -> throw GatewayHttpException(503, "instance_waking", "Still waking")
+        "/api/race-401" -> {
+          if (bearer == "acc-stale") {
+            bothSaw401.countDown()
+            assertTrue(bothSaw401.await(3, TimeUnit.SECONDS))
+            throw GatewayHttpException(401, "unauthorized", "Expired")
+          }
+          """{"ok":true,"bearer":"$bearer"}"""
+        }
+        else -> """{"ok":true}"""
+      }
+    }
+
+    val session = GatewaySession(
+      context = ctx,
+      http = fakeHttp,
+      identity = DeviceIdentity(),
+      store = store,
+      linkTransport = XopcLinkTransport(context = null, store = store),
+      registerAsPrimary = false,
+      cloudAuth = cloudClient,
+      cloudWakeDelaysMs = longArrayOf(0L, 0L),
+      transientRetryDelaysMs = longArrayOf(),
+    )
+    val futureExp = System.currentTimeMillis() + 3_600_000L
+    val profile = session.activateCloudSession(
+      tokens = CloudTokens("acc-stale", "ref-initial", futureExp, futureExp + 86_400_000L),
+      email = "ada@example.com",
+    )
+
+    // Exhausted 503 wake retries must NOT leave CloudRuntimeStatus.isWaking stuck true
+    try {
+      session.request("/api/always-waking")
+      fail("Expected 503 after wake exhaustion")
+    } catch (expected: GatewayHttpException) {
+      assertEquals(503, expected.status)
+    }
+    assertFalse(CloudRuntimeStatus.state.value.isWaking)
+
+    // Concurrent 401s must refresh only once and keep the refreshed token persisted in store
+    val results = arrayOfNulls<String>(2)
+    val t1 = Thread { results[0] = session.request("/api/race-401") }
+    val t2 = Thread { results[1] = session.request("/api/race-401") }
+    t1.start()
+    t2.start()
+    t1.join(5_000)
+    t2.join(5_000)
+    assertEquals(1, refreshCalls.get())
+    assertTrue(results[0]?.contains("acc-fresh-1") == true)
+    assertTrue(results[1]?.contains("acc-fresh-1") == true)
+    assertEquals("acc-fresh-1", store.read("access.${profile.gatewayId}"))
+    assertNotNull(store.read("access-exp.${profile.gatewayId}"))
+  }
+
+  @Test
+  fun parseRetryAfterAndChatConnectionErrorClassification() {
+    assertEquals(2_000L, parseRetryAfterMs("2"))
+    assertEquals(1_500L, parseRetryAfterMs("1.5"))
+    assertEquals(0L, parseRetryAfterMs("0"))
+    assertNull(parseRetryAfterMs(null))
+    assertNull(parseRetryAfterMs("   "))
+    assertNull(parseRetryAfterMs("not-a-number"))
+
+    assertTrue(IOException("reset").isChatConnectionError())
+    assertTrue(GatewayHttpException(502).isChatConnectionError())
+    assertTrue(GatewayHttpException(503).isChatConnectionError())
+    assertTrue(GatewayHttpException(504).isChatConnectionError())
+    assertTrue(GatewayHttpException(408).isChatConnectionError())
+    assertTrue(CloudAuthException(503, "unavailable", "Busy").isChatConnectionError())
+    assertFalse(GatewayHttpException(401).isChatConnectionError())
+    assertFalse(GatewayHttpException(404).isChatConnectionError())
+    assertFalse(CloudAuthException(401, "unauthorized", "Denied").isChatConnectionError())
   }
 }
