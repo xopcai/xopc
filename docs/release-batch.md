@@ -12,7 +12,7 @@ The [December 27 batch](https://github.com/xopcai/xopc/actions/runs/52128283462)
 
 Commit the planned versions on `main`. Use `node scripts/bump-patch-version.mjs`, `pnpm run sync:browser-ext-version`, `node scripts/apps/mobile-native/bump-patch-version.mjs` and `pnpm run mobile:ios:generate` as applicable. Update HarmonyOS `versionName` and `versionCode` in `apps/mobile-harmony/AppScope/app.json5`. Commit the generated iOS project.
 
-Run **xopc Release Candidate** on `main` with the default `lane=all`. It runs the common checks before starting native Apple and Huawei builds. It tests the npm tarball and prepares the Electron installers, signed Android packages, iOS IPA, and HarmonyOS APP. Electron builds the shared Gateway and web assets once on Linux. Electron installers still build and verify on their target runners. The iOS job reuses successful simulator tests from main-branch iOS CI when the checked commit is an ancestor and the build inputs match. It runs the tests itself when evidence is unavailable or inputs change. The IPA and HarmonyOS APP are stored encrypted and bound to the source and version.
+Run **xopc Release Candidate** on `main` with the default `lane=all`. It runs the common checks alongside the native builds. Lint, architecture rules, React Doctor, and streaming contract checks must pass before the candidate can be published. It tests the npm tarball and prepares the Electron installers, signed Android packages, iOS IPA, and HarmonyOS APP. Electron builds the shared Gateway and web assets once on Linux. Electron installers still build and verify on their target runners. The iOS job reuses successful simulator tests from main-branch iOS CI when the checked commit is an ancestor and the build inputs match. It runs the tests itself when evidence is unavailable or inputs change. The IPA and HarmonyOS APP are stored encrypted and bound to the source and version.
 
 To allow independent retries before the other platforms finish, dispatch the platform lanes separately on the same `main` commit. The available lanes are `npm`, `electron`, `android`, `ios`, and `harmony`.
 
@@ -87,10 +87,40 @@ For the optional Huawei tools cache, set a separate `HARMONY_TOOLS_CACHE_KEY` se
 1. Retry a run cancelled before a runner acquired it. Use its existing candidate lane and SHA so successful artifacts remain reusable.
 2. If GitHub has provisioned the organization with `macos-26-xlarge` capacity, set `IOS_RELEASE_MACOS_RUNNER` or `ELECTRON_RELEASE_MACOS_RUNNER` to that label and verify a single candidate lane before using it for a batch. Clear the variable to return to the standard runner. [GitHub larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners)
 3. If the pinned iOS runner repeatedly times out in the queue, check whether `macos-latest` currently provides the workflow's pinned Xcode and iOS SDK on Apple Silicon. Set `IOS_RELEASE_MACOS_RUNNER` to `macos-latest` and run the iOS candidate. Clear the variable to return to `macos-26`.
-4. For HarmonyOS, verify the official Linux SDK and signing flow before moving candidate jobs to Ubuntu. [HarmonyOS CI setup](../apps/mobile-harmony/docs/ci.md)
+4. For HarmonyOS, verify the official Linux SDK and signing flow before moving candidate jobs to Ubuntu. [HarmonyOS CI setup](https://github.com/xopcai/xopc/blob/main/apps/mobile-harmony/docs/ci.md)
 
 Use a local Apple Silicon Mac for independent builds and diagnostics. A local Mac with 15 logical cores and Xcode 26.4.1 completed an unsigned Release archive in 3 minutes 57 seconds using prebuilt native dependencies and fresh Xcode DerivedData. The GitHub build uses Xcode 26.5, and its signed archive and export include work beyond this local measurement.
 
 In an isolated checkout with dependencies installed, `XOPC_IOS_XCFRAMEWORK=device pnpm run mobile:ios:generate` prepares device-only dependencies for an unsigned Release archive. The default local generation still supports Intel and Apple Silicon simulators. A local unsigned archive is a build check and does not qualify as a signed release candidate.
 
 Keep the daily-use Mac off the public repository's self-hosted runner pool. A local production fallback would use a dedicated, isolated Mac or VM in a private release repository, checked-out trusted source, and a verified artifact handoff into the candidate workflow. That handoff is not configured. npm Trusted Publishing requires a GitHub-hosted runner, so local builds address runner capacity but still need the GitHub publishing control plane. [GitHub runner security](https://docs.github.com/en/actions/reference/security/secure-use) · [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+
+### Local pre-release preflight
+
+Before pushing a release commit or dispatching `xopc Release Candidate`, run the parallel local preflight on your Apple Silicon Mac to catch lint, architecture, type, streaming-contract, Swift style, and version-manifest issues in seconds instead of consuming GitHub macOS runner capacity:
+
+```sh
+pnpm run release:preflight
+```
+
+Use `pnpm run release:preflight -- --quick` to skip full TypeScript typechecking when iterating rapidly.
+
+### Watch and recover candidate runs
+
+Pass the candidate run IDs from the same batch to the watcher. It reports each lane as it progresses and exits when all supplied runs finish. Use `--retry` for up to two recovery attempts (`--max-retries 2`, configurable `0-3`) on a run whose `conclusion` is `failure` or `cancelled` and whose only unsuccessful jobs were macOS jobs with no runner, no executed steps, a GitHub runner-acquisition failure annotation, and no human cancellation annotation.
+
+```sh
+node scripts/watch-release-candidate.mjs --retry IOS_RUN ELECTRON_RUN HARMONY_RUN
+```
+
+The watcher retries failed jobs on their original run, so it can keep the same candidate SHA and reuse completed work. Run one watcher per batch. Stop it with Ctrl-C when pausing recovery. Any submitted retry continues on GitHub. For an ambiguous retry response, check the run and attempt on GitHub before issuing another request.
+
+The npm candidate can use all four test shards from a push or manual main CI run at the exact same SHA as soon as the `Test` job and all four test shards succeed (without waiting for unrelated CI jobs). If those test jobs are still running, the candidate waits up to ten minutes while npm packaging proceeds, and falls back immediately if any test shard fails or evidence is unavailable. npm public verification keeps retrying temporary registry errors and stops immediately on a package identity or checksum mismatch. The clean-package installation and startup checks always run when building a fresh npm candidate.
+
+### Migrating HarmonyOS native builds to Linux
+
+`mobile-harmony-ci.yml` already supports `ubuntu-latest` via repository variables `HARMONY_LINUX_TOOLS_SHA256` and `HARMONY_NATIVE_RUNNER`. To verify and switch off macOS:
+
+1. Set repository variable `HARMONY_LINUX_TOOLS_SHA256` to the official Huawei Linux x64 CLI tools archive SHA-256.
+2. Run a verification dispatch on `main`: `gh workflow run mobile-harmony-ci.yml --ref main -f release_channel=verify -f native_runner=linux -f expected_version=<AppScope versionName>`.
+3. Once the Linux signed APP verification passes, set repository variable `HARMONY_NATIVE_RUNNER=linux` to move all HarmonyOS candidate and CI builds off macOS runners.

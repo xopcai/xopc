@@ -25,10 +25,10 @@ import { createLogger } from '../../utils/logger.js';
 import { cloudCellActivityMiddleware, createCloudCellControlApp } from '../cloud-cell-control.js';
 import { EDGE_ASSERTION_HEADER, isCloudCellMode, verifyCloudEdgeAssertion } from '../security/cloud-edge-assertion.js';
 import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from '../cloud-cell-companion-hint.js';
+import { ensureCloudCellCatalogWarm } from '../cloud-cell-catalog-warm.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
   CLOUD_CELL_MODEL_TOKEN_HEADER,
-  ensureCloudCellCatalogWarm,
   ingestCloudCellModelToken,
 } from '../cloud-cell-model-auth.js';
 import type { GatewayService } from '../service.js';

@@ -25,11 +25,11 @@ vi.mock('../../providers/xopc-cloud-catalog-coordinator.js', () => ({
 }));
 
 import {
-  __resetCloudCellModelAuthForTests,
   ensureCloudCellCatalogWarm,
-  ingestCloudCellModelToken,
   registerCloudCellCapabilitySetupRunner,
-} from '../cloud-cell-model-auth.js';
+  resetCloudCellCatalogWarmForTests,
+} from '../cloud-cell-catalog-warm.js';
+import { __resetCloudCellModelAuthForTests, ingestCloudCellModelToken } from '../cloud-cell-model-auth.js';
 
 describe('Cloud Cell capability auto-wiring', () => {
   const originalCloudCell = process.env.XOPC_CLOUD_CELL;
@@ -44,10 +44,12 @@ describe('Cloud Cell capability auto-wiring', () => {
       coordinatorState.modelCount = 6;
     };
     __resetCloudCellModelAuthForTests();
+    resetCloudCellCatalogWarmForTests();
   });
 
   afterEach(() => {
     __resetCloudCellModelAuthForTests();
+    resetCloudCellCatalogWarmForTests();
     if (originalCloudCell === undefined) delete process.env.XOPC_CLOUD_CELL;
     else process.env.XOPC_CLOUD_CELL = originalCloudCell;
   });

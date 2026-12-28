@@ -49,9 +49,18 @@ jobs:
             console.log('Native terminal spawn/output/exit passed');
           });
           NODE
+      - name: Cache audio test dependencies
+        id: ffmpeg-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/xopc-ffmpeg/package
+          key: xopc-ffmpeg-4.1.0-${{ runner.os }}-${{ runner.arch }}
       - name: Install audio test dependencies
         run: |
-          if ! command -v ffmpeg >/dev/null; then
+          if [[ -x "$RUNNER_TEMP/xopc-ffmpeg/package/ffmpeg" ]]; then
+            echo "$RUNNER_TEMP/xopc-ffmpeg/package" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/xopc-ffmpeg/package:$PATH"
+          elif ! command -v ffmpeg >/dev/null; then
             mkdir -p "$RUNNER_TEMP/xopc-ffmpeg"
             npm pack @ffmpeg-installer/linux-x64@4.1.0 --pack-destination "$RUNNER_TEMP/xopc-ffmpeg" --silent
             tar -xzf "$RUNNER_TEMP/xopc-ffmpeg/ffmpeg-installer-linux-x64-4.1.0.tgz" -C "$RUNNER_TEMP/xopc-ffmpeg" package/ffmpeg
@@ -60,7 +69,17 @@ jobs:
             export PATH="$RUNNER_TEMP/xopc-ffmpeg/package:$PATH"
           fi
           ffmpeg -version
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned browser test runtime
+        id: playwright-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
       - name: Install pinned browser test runtime
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright-core install chromium
       - name: Run tests
         run: |

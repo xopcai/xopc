@@ -9,6 +9,10 @@ const metadata = {
     /^(    "versionName": ")\d+\.\d+\.\d+(?=",$)/m,
     /^(    "versionCode": )[1-9]\d*(?=,$)/m,
   ],
+  'apps/mobile-android/app/build.gradle.kts': [
+    /^( +versionName = ")\d+\.\d+\.\d+(?="$)/m,
+    /^( +versionCode = )[1-9]\d*$/m,
+  ],
   'apps/mobile-ios/project.yml': [/^( +MARKETING_VERSION: )(\d+\.\d+\.\d+)$/gm],
   'apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj': [/^(\t+MARKETING_VERSION = )(\d+\.\d+\.\d+)(?=;$)/gm],
 };
@@ -21,6 +25,7 @@ const sharedInputs = [
 ];
 
 const nativeInputs = {
+  android: ['apps/mobile-android', 'scripts/apps/mobile-native', '.github/workflows/mobile-android-ci.yml'],
   ios: ['apps/mobile-ios', '.github/workflows/mobile-ios-ci.yml', '.github/actions/ios-simulator-tests'],
   harmony: [
     'apps/mobile-harmony', 'packages/gateway-contract', 'scripts/encrypted-release-file.mjs',
@@ -80,10 +85,25 @@ export function canReuseIosTests(base, head) {
     throw error;
   }
   // Ignore assets and implementations outside the iOS build. Unknown paths
-  // require a new test, including changes to workflow or test tooling.
+  // require a new test, including changes to iOS workflow or test tooling.
   const unrelated = [
-    'docs', 'src', 'apps/mobile-android', 'apps/mobile-harmony', 'extensions/telegram',
-    'packages/browser-ext', 'packages/extension-ui-sdk',
+    'docs', 'src', 'web/src', 'web/public', 'electron', 'evals', 'skills', 'test', 'reports',
+    'apps/mobile-android', 'apps/mobile-harmony', 'extensions',
+    'packages/browser-ext', 'packages/extension-ui-sdk', 'packages/browser-control-contract',
+    'packages/composer-core', 'packages/design-tokens', 'packages/endpoint-tools-client',
+    'packages/endpoint-tools-protocol', 'packages/gateway-contract', 'packages/image-providers',
+    'packages/realtime-client', 'packages/realtime-protocol',
+    'README.md', 'README.zh-CN.md', 'AGENTS.md', 'DESIGN.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md',
+    'Dockerfile', 'Dockerfile.cloud-cell', 'docker-compose.yml', 'docker-compose.dev.yml',
+    'electron.vite.config.ts', 'vitest.config.ts', 'tsdown.config.ts', 'eslint.config.mjs', '.dependency-cruiser.cjs',
+    '.github/workflows/ci.yml', '.github/workflows/dependency-audit.yml', '.github/workflows/docs.yml',
+    '.github/workflows/electron-build.yml', '.github/workflows/mobile-android-ci.yml',
+    '.github/workflows/mobile-android-release.yml', '.github/workflows/mobile-harmony-ci.yml',
+    '.github/workflows/mobile-harmony-agc-check.yml', '.github/workflows/npm-publish.yml',
+    '.github/workflows/npm-publish-extension-ui-sdk.yml', '.github/workflows/release-candidate.yml',
+    '.github/workflows/skills-test.yml', '.github/workflows/test-suite.yml',
+    '.github/workflows/cloud-cell-image.yml', '.github/workflows/coder-evals.yml',
+    '.github/workflows/coder-evals-live.yml', '.github/workflows/windows-signpath-readiness.yml',
   ];
   const other = git('diff', '--no-renames', '--name-only', '-z', base, head, '--', '.',
     ...Object.keys(metadata).map((path) => `:(exclude)${path}`),

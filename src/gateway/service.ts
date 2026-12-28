@@ -77,7 +77,7 @@ import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
 import { applyXopcCloudCapabilitySetup } from './xopc-cloud-capability-setup.js';
-import { ensureCloudCellCatalogWarm, registerCloudCellCapabilitySetupRunner } from './cloud-cell-model-auth.js';
+import { ensureCloudCellCatalogWarm, registerCloudCellCapabilitySetupRunner } from './cloud-cell-catalog-warm.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';

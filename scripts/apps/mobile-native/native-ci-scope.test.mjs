@@ -110,3 +110,29 @@ test('fetches the comparison base in a shallow checkout and checks the entire pu
   assert.equal(scope('ios', base, head, shallow), 'true');
   assert.equal(scope('harmony', base, head, shallow), 'true');
 });
+
+test('another platform workflow can change without invalidating iOS test evidence', (t) => {
+  const { commit, reuseIos } = fixture(t);
+  const base = commit({ 'README.md': 'Source\n' });
+  const harmony = commit({ '.github/workflows/mobile-harmony-ci.yml': 'HarmonyOS builder changed\n' });
+  assert.equal(reuseIos(base, harmony), 'true');
+  const webAndElectron = commit({
+    'web/src/app.tsx': 'export const app = 1;\n',
+    'electron/main.ts': 'export const main = 1;\n',
+    '.github/workflows/release-candidate.yml': 'updated\n',
+  });
+  assert.equal(reuseIos(base, webAndElectron), 'true');
+  const ios = commit({ '.github/workflows/mobile-ios-testflight.yml': 'TestFlight builder changed\n' });
+  assert.equal(reuseIos(base, ios), 'false');
+});
+
+test('an Android version-only commit does not build debug packages again', (t) => {
+  const { commit, scope } = fixture(t);
+  const manifest = 'apps/mobile-android/app/build.gradle.kts';
+  const gradle = (code, version, sdk) => `    compileSdk = ${sdk}\n        versionCode = ${code}\n        versionName = "${version}"\n`;
+  const base = commit({ [manifest]: gradle(10, '1.0.0', 36) });
+  const release = commit({ [manifest]: gradle(11, '1.0.1', 36) });
+  assert.equal(scope('android', base, release), 'false');
+  const sdk = commit({ [manifest]: gradle(11, '1.0.1', 37) });
+  assert.equal(scope('android', release, sdk), 'true');
+});
