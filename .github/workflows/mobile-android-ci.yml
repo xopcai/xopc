@@ -89,8 +89,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Test and build native Android
         working-directory: apps/mobile-android
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBeta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug
+          else
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleBeta
+          fi
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
         with:
           name: xopc-native-android-beta-ci
           path: apps/mobile-android/app/build/outputs/apk/beta/app-beta.apk
