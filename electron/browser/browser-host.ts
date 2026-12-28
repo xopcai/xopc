@@ -1324,7 +1324,10 @@ export class EmbeddedBrowserHost {
             const value = this.vaultReceiver.open(launchSecret, request.sessionId, request.sealed);
             if (new URL(tab.contents.getURL()).origin === value.origin) {
               const otp = 'code' in value;
-              const script = otp ? totpFillScript(value.origin, value.code) : credentialFillScript(value.origin, value);
+              const fillOpts = value.focusForSubmit ? { focusForSubmit: true } : undefined;
+              const script = otp
+                ? totpFillScript(value.origin, value.code, fillOpts)
+                : credentialFillScript(value.origin, value, fillOpts);
               const result = await tab.contents.executeJavaScriptInIsolatedWorld(1001, [{ code: script }]);
               const vault = otp ? { filled: result?.filled === true } : {
                 filledUsername: result?.filledUsername === true, filledPassword: result?.filledPassword === true,

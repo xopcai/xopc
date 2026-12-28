@@ -96,6 +96,7 @@ export function createBrowserTool(
                 reason: outcome.takeover.reason,
                 url: outcome.takeover.url,
                 title: outcome.takeover.title,
+                ...(outcome.takeover.formHints ? { formHints: outcome.takeover.formHints } : {}),
               });
               waitId = wait.id;
             } catch {

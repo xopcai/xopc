@@ -13,7 +13,7 @@ import {
   redactSensitiveNetworkPayload,
 } from '../protected-state.js';
 import { browserDelegateContext } from '../subagent-registry.js';
-import type { BrowserAssistanceCategory } from '../takeover-detection.js';
+import type { BrowserAssistanceCategory, BrowserLoginFormHints } from '../takeover-detection.js';
 import {
   assertBrowserUrlAllowed,
   checkPostRedirectUrl,
@@ -40,7 +40,7 @@ import {
   type ObservedElement,
 } from './page-observer.js';
 import type { PlaywrightLiveHandle } from './playwright-live-handle.js';
-import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedRegExp } from './sandbox-prelude.js';
+import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedDate, SerializedRegExp } from './sandbox-prelude.js';
 import { PageInflightTracker, waitForPageSettled } from './smart-settle.js';
 
 const MAX_NETWORK_LOG = 100;
@@ -73,6 +73,7 @@ export interface BrowserTakeoverRequest {
   reason: string;
   url: string;
   title: string;
+  formHints?: BrowserLoginFormHints;
 }
 
 export interface GuardedPageOptions {
@@ -126,9 +127,21 @@ function isSerializedRegExp(value: unknown): value is SerializedRegExp {
   );
 }
 
+function isSerializedDate(value: unknown): value is SerializedDate {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && Object.keys(value as Record<string, unknown>).length === 1
+    && typeof (value as SerializedDate).__date === 'number',
+  );
+}
+
 function deserializeArgs(value: unknown): unknown {
   if (isSerializedRegExp(value)) {
     return new RegExp(value.__re, value.flags);
+  }
+  if (isSerializedDate(value)) {
+    return new Date(value.__date);
   }
   if (Array.isArray(value)) return value.map(deserializeArgs);
   if (value && typeof value === 'object') {
@@ -197,6 +210,7 @@ export class GuardedPageController {
   private readonly networkLog: InternalNetworkEntry[] = [];
   private networkSeq = 0;
   private readonly capturedDialogs: CapturedBrowserDialog[] = [];
+  private dialogSeq = 0;
   private readonly inflightTracker = new PageInflightTracker();
   private lastObservedElements: ObservedElement[] = [];
   private bufferedResponseRefs = 0;
@@ -207,7 +221,7 @@ export class GuardedPageController {
   private closed = false;
   private activeOrigin: string | undefined;
   private approvedNavigationOrigins = new Set<string>();
-  private readonly protectedState = new BrowserProtectedState();
+  private readonly protectedStates = new WeakMap<Page, BrowserProtectedState>();
   private readonly writeGuard = new BrowserWriteGuard();
 
   // Per-script execution state (set for the duration of one `executeScript` call).
@@ -217,14 +231,16 @@ export class GuardedPageController {
   private requestedClose = false;
   private scriptBaseline?: ActionDeltaBaseline;
 
+  private readonly onContextPage = (page: Page) => {
+    this.registerPage(page);
+  };
+
   constructor(private readonly options: GuardedPageOptions) {
     this.activePage = options.initialPage;
     this.registerPage(options.initialPage);
     this.activeOrigin = safeOrigin(this.safePageUrl());
 
-    options.context.on('page', (page) => {
-      this.registerPage(page);
-    });
+    options.context.on('page', this.onContextPage);
   }
 
   get page(): Page {
@@ -235,13 +251,22 @@ export class GuardedPageController {
     return this.closed;
   }
 
+  private getProtectedState(page: Page = this.activePage): BrowserProtectedState {
+    let state = this.protectedStates.get(page);
+    if (!state) {
+      state = new BrowserProtectedState();
+      this.protectedStates.set(page, state);
+    }
+    return state;
+  }
+
   /** Engage Protected State on the active document after external/assistance secret injection. */
   markProtectedValues(values: readonly string[]): void {
-    this.protectedState.enter(this.safePageUrl(), values);
+    this.getProtectedState().enter(this.safePageUrl(), values);
   }
 
   isProtected(): boolean {
-    return this.protectedState.isActive(this.safePageUrl());
+    return this.getProtectedState().isActive(this.safePageUrl());
   }
 
   getActiveTabId(): string | undefined {
@@ -281,6 +306,13 @@ export class GuardedPageController {
         return;
       } catch {
         this.usingDocumentCdpGuard = false;
+        for (const page of this.pages.values()) {
+          const cdp = this.documentGuardSessions.get(page);
+          if (cdp) {
+            this.documentGuardSessions.delete(page);
+            void cdp.detach().catch(() => {});
+          }
+        }
         // Fall back to Playwright context.route if the context cannot open a CDP session.
       }
     }
@@ -431,7 +463,7 @@ export class GuardedPageController {
       url: this.safePageUrl(),
       tabCount: this.getTabsSummary().length,
       networkLogLen: this.networkSeq,
-      dialogCount: this.capturedDialogs.length,
+      dialogCount: this.dialogSeq,
     };
     this.options.liveHandle.emitOverlay({ phase: 'thinking', targetRect: null });
   }
@@ -450,7 +482,10 @@ export class GuardedPageController {
       const recentNetworkEntries = addedNetworkCount > 0
         ? this.networkLog.slice(-Math.min(addedNetworkCount, this.networkLog.length))
         : [];
-      const recentDialogs = this.capturedDialogs.slice(baseline.dialogCount);
+      const addedDialogCount = Math.max(0, this.dialogSeq - baseline.dialogCount);
+      const recentDialogs = addedDialogCount > 0
+        ? this.capturedDialogs.slice(-Math.min(addedDialogCount, this.capturedDialogs.length))
+        : [];
       delta = computeBrowserActionDelta({
         baseline,
         finalUrl: this.safePageUrl(),
@@ -493,6 +528,7 @@ export class GuardedPageController {
     this.activePage = target;
     await target.bringToFront().catch(() => {});
     this.activeOrigin = safeOrigin(this.safePageUrl());
+    void this.options.liveHandle.syncActivePage?.();
   }
 
   async closeTabById(tabId: string): Promise<void> {
@@ -505,23 +541,44 @@ export class GuardedPageController {
       if (next) {
         this.activePage = next;
         this.activeOrigin = safeOrigin(this.safePageUrl());
+        void this.options.liveHandle.syncActivePage?.();
       }
     }
+  }
+
+  async navigateForRecovery(url: string): Promise<void> {
+    await this.activePage.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+    this.activeOrigin = safeOrigin(this.safePageUrl());
   }
 
   async createNewTab(url?: string): Promise<string> {
     if (this.options.attachedTabConstraint) {
       throw new Error('Cannot open new tabs while attached to a single user tab.');
     }
+    const previousPage = this.activePage;
+    const previousOrigin = this.activeOrigin;
     const page = await this.options.context.newPage();
     const tabId = this.registerPage(page);
     if (this.usingDocumentCdpGuard) {
       await this.attachDocumentCdpGuard(page).catch(() => {});
     }
     this.activePage = page;
+    // Preserve `this.activeOrigin` across tab creation so `crossDomainNavigation`
+    // and upload-staging cleanup remain enforced on the subsequent `guardedGoto`.
     if (url) {
-      await this.guardedGoto(url);
+      try {
+        await this.guardedGoto(url);
+      } catch (error) {
+        await page.close().catch(() => {});
+        this.pages.delete(tabId);
+        if (!previousPage.isClosed()) {
+          this.activePage = previousPage;
+          this.activeOrigin = previousOrigin;
+        }
+        throw error;
+      }
     }
+    void this.options.liveHandle.syncActivePage?.();
     return tabId;
   }
 
@@ -529,9 +586,10 @@ export class GuardedPageController {
     this.assertActiveAndEpoch();
     const args = (req.args ? deserializeArgs(req.args) : {}) as Record<string, unknown>;
     const op = req.op;
-    const timeoutMs = typeof args.timeout === 'number'
-      ? Math.min(args.timeout, this.options.config.limits.actionTimeoutMs)
-      : this.options.config.limits.actionTimeoutMs;
+    const maxTimeout = this.options.config.limits.actionTimeoutMs;
+    const timeoutMs = typeof args.timeout === 'number' && Number.isFinite(args.timeout) && args.timeout > 0
+      ? Math.min(args.timeout, maxTimeout)
+      : maxTimeout;
 
     switch (op) {
       case 'page.title':
@@ -553,6 +611,7 @@ export class GuardedPageController {
       case 'page.reload':
         this.assertWritable('reload');
         await this.activePage.reload({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
+        await this.verifyPostActionUrl();
         {
           const finalUrl = redactBrowserUrl(this.safePageUrl());
           const title = await this.safePageTitle();
@@ -563,6 +622,7 @@ export class GuardedPageController {
       case 'page.goBack':
         this.assertWritable('goBack');
         await this.activePage.goBack({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
+        await this.verifyPostActionUrl();
         {
           const finalUrl = redactBrowserUrl(this.safePageUrl());
           const title = await this.safePageTitle();
@@ -573,6 +633,7 @@ export class GuardedPageController {
       case 'page.goForward':
         this.assertWritable('goForward');
         await this.activePage.goForward({ timeout: timeoutMs, waitUntil: 'domcontentloaded' });
+        await this.verifyPostActionUrl();
         {
           const finalUrl = redactBrowserUrl(this.safePageUrl());
           const title = await this.safePageTitle();
@@ -609,7 +670,9 @@ export class GuardedPageController {
       }
 
       case 'page.waitForSelector': {
-        await this.activePage.waitForSelector(String(args.selector ?? ''), {
+        const selector = String(args.selector ?? '');
+        this.getProtectedState().assertCommandAllowed('page.waitForSelector', this.safePageUrl(), [selector]);
+        await this.activePage.waitForSelector(selector, {
           state: args.state as 'attached' | 'detached' | 'visible' | 'hidden' | undefined,
           timeout: timeoutMs,
         });
@@ -634,16 +697,20 @@ export class GuardedPageController {
           || (args.som === 'auto' && this.shouldAutoCaptureSom());
         let image: { data: string; mimeType: string } | undefined;
         if (wantSom) {
-          this.protectedState.assertCommandAllowed('page.screenshot', this.safePageUrl());
-          const quality = this.options.driverKind === 'extension' ? 60 : 75;
-          const buf = await captureSomScreenshot(this.activePage, obs.elements, {
-            quality,
-            fullPage: Boolean(args.fullPage),
-            timeout: timeoutMs,
-          });
-          image = { data: buf.toString('base64'), mimeType: 'image/jpeg' };
+          if (args.som === true) {
+            this.getProtectedState().assertCommandAllowed('page.screenshot', this.safePageUrl());
+          }
+          if (!this.getProtectedState().isActive(this.safePageUrl())) {
+            const quality = this.options.driverKind === 'extension' ? 60 : 75;
+            const buf = await captureSomScreenshot(this.activePage, obs.elements, {
+              quality,
+              fullPage: Boolean(args.fullPage),
+              timeout: timeoutMs,
+            });
+            image = { data: buf.toString('base64'), mimeType: 'image/jpeg' };
+          }
         }
-        const safeObs = this.protectedState.redactOutput(obs, this.safePageUrl());
+        const safeObs = this.getProtectedState().redactOutput(obs, this.safePageUrl());
         return {
           value: safeObs,
           url: currentUrl,
@@ -657,7 +724,7 @@ export class GuardedPageController {
       }
 
       case 'page.screenshot': {
-        this.protectedState.assertCommandAllowed('page.screenshot', this.safePageUrl());
+        this.getProtectedState().assertCommandAllowed('page.screenshot', this.safePageUrl());
         const fullPage = Boolean(args.fullPage);
         // Extension relay shares a 256 KiB Realtime WS frame ceiling; use lower JPEG quality there.
         const quality = this.options.driverKind === 'extension' ? 60 : 75;
@@ -665,7 +732,7 @@ export class GuardedPageController {
         if (args.som === true) {
           const obs = await observePage(this.activePage, {
             maxNodes: this.options.config.observation?.maxNodes ?? 180,
-            includeOffscreen: false,
+            includeOffscreen: fullPage,
             maxSummaryChars: this.maxSnapshotChars(),
           });
           this.lastObservedElements = obs.elements;
@@ -685,20 +752,16 @@ export class GuardedPageController {
 
       case 'page.evaluate': {
         this.assertWritable('page.evaluate');
-        this.protectedState.assertCommandAllowed('page.evaluate', this.safePageUrl());
+        this.getProtectedState().assertCommandAllowed('page.evaluate', this.safePageUrl());
         const expression = String(args.expression ?? '');
         const isFunction = Boolean(args.isFunction);
         const evalArg = args.arg;
-        const result = await this.activePage.evaluate(
-          ({ expr, isFn, arg }) => {
-            if (isFn) {
-              const fn = new Function(`return (${expr});`)();
-              return typeof fn === 'function' ? fn(arg) : fn;
-            }
-            return new Function(`return (${expr});`)();
-          },
-          { expr: expression, isFn: isFunction, arg: evalArg },
-        );
+        // Evaluate via Playwright's string-expression path (CDP Runtime.evaluate) instead of
+        // page-world `new Function(...)` so strict CSP (`script-src` without `unsafe-eval`) works.
+        const scriptToEval = isFunction
+          ? `((__fn, __arg) => (typeof __fn === 'function' ? __fn(__arg) : __fn))((${expression}\n), ${serializeEvalArg(evalArg)})`
+          : expression;
+        const result = await this.activePage.evaluate(scriptToEval);
         await this.verifyPostActionUrl();
         const sanitized = redactEvalResult(result);
         const json = JSON.stringify(sanitized);
@@ -716,7 +779,7 @@ export class GuardedPageController {
           ? this.networkLog.filter((item) => item.url.includes(urlIncludes))
           : this.networkLog;
         const sliced = filtered.slice(-limit);
-        if (includeBody && !this.protectedState.isActive(this.safePageUrl())) {
+        if (includeBody && !this.getProtectedState().isActive(this.safePageUrl())) {
           await Promise.all(sliced.map(async (item) => {
             if (item.bodyHydrated || !item.rawResponse) return;
             const res = item.rawResponse;
@@ -727,7 +790,7 @@ export class GuardedPageController {
             this.bufferedResponseRefs = Math.max(0, this.bufferedResponseRefs - 1);
             try {
               const body = await res.text();
-              if (body && body.length <= MAX_NETWORK_BODY_BYTES && !this.protectedState.isActive(this.safePageUrl())) {
+              if (body && body.length <= MAX_NETWORK_BODY_BYTES && !this.getProtectedState().isActive(this.safePageUrl())) {
                 item.bodyPreview = redactSensitiveNetworkPayload(body, rawCt);
               }
             } catch {
@@ -858,11 +921,15 @@ export class GuardedPageController {
       case 'user.takeover': {
         const category = (args.category as BrowserAssistanceCategory | undefined) ?? 'other';
         const reason = String(args.reason ?? 'User action is required in the browser.');
+        const formHints = (category === 'login' || category === 'mfa')
+          ? await this.probeLoginFormHints()
+          : undefined;
         const takeover: BrowserTakeoverRequest = {
           category,
           reason,
           url: redactBrowserUrl(this.safePageUrl()),
           title: await this.safePageTitle(),
+          ...(formHints ? { formHints } : {}),
         };
         this.options.hostFacts?.recordTakeover(this.options.taskKey, {
           browserSessionId: this.options.sessionId,
@@ -977,7 +1044,7 @@ export class GuardedPageController {
   ): Promise<BrowserRpcResponse> {
     const refId = String(args.ref ?? '').trim();
     if (!refId) throw new Error(`Ref operation "${op}" requires a ref ID (e.g. "e1").`);
-    this.protectedState.assertCommandAllowed(op, this.safePageUrl(), [refId]);
+    this.getProtectedState().assertCommandAllowed(op, this.safePageUrl(), [refId]);
 
     const el = await resolveElementRefHandle(this.activePage, refId);
     try {
@@ -1087,14 +1154,14 @@ export class GuardedPageController {
       .filter((step): step is Extract<LocatorStep, { kind: 'locator' | 'frameLocator' }> =>
         step.kind === 'locator' || step.kind === 'frameLocator')
       .map((step) => step.selector);
-    this.protectedState.assertCommandAllowed(op, this.safePageUrl(), rawSelectors);
+    this.getProtectedState().assertCommandAllowed(op, this.safePageUrl(), rawSelectors);
     const locator = this.resolveLocator(chain);
 
     switch (op) {
       case 'locator.click':
       case 'locator.dblclick': {
         this.assertWritable(op);
-        await this.guardLocatorInteraction(locator, op === 'locator.dblclick' ? 'Double click' : 'Click', true);
+        await this.guardLocatorInteraction(locator, op === 'locator.dblclick' ? 'Double click' : 'Click', true, timeoutMs);
         if (op === 'locator.dblclick') {
           await locator.dblclick({ timeout: timeoutMs, force: Boolean(args.force) });
         } else {
@@ -1111,13 +1178,13 @@ export class GuardedPageController {
 
       case 'locator.hover':
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Hover', false);
+        await this.emitOverlayForLocator(locator, 'Hover', false, timeoutMs);
         await locator.hover({ timeout: timeoutMs });
         return this.ok(true);
 
       case 'locator.fill': {
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Fill', false);
+        await this.emitOverlayForLocator(locator, 'Fill', false, timeoutMs);
         await locator.fill(String(args.value ?? ''), { timeout: timeoutMs });
         this.recordSuccess('fill', 'draft', redactBrowserUrl(this.safePageUrl()));
         return this.ok(true);
@@ -1125,7 +1192,7 @@ export class GuardedPageController {
 
       case 'locator.pressSequentially': {
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Type', false);
+        await this.emitOverlayForLocator(locator, 'Type', false, timeoutMs);
         await locator.pressSequentially(String(args.text ?? ''), {
           timeout: timeoutMs,
           delay: typeof args.delay === 'number' ? args.delay : undefined,
@@ -1137,9 +1204,9 @@ export class GuardedPageController {
         this.assertWritable(op);
         const key = String(args.key ?? '');
         if (key === 'Enter') {
-          await this.guardLocatorInteraction(locator, 'Submit (Enter)', false);
+          await this.guardLocatorInteraction(locator, 'Submit (Enter)', false, timeoutMs);
         } else {
-          await this.emitOverlayForLocator(locator, `Press ${key}`, false);
+          await this.emitOverlayForLocator(locator, `Press ${key}`, false, timeoutMs);
         }
         await locator.press(key, { timeout: timeoutMs });
         await this.verifyPostActionUrl();
@@ -1148,18 +1215,18 @@ export class GuardedPageController {
 
       case 'locator.selectOption':
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Select', false);
+        await this.emitOverlayForLocator(locator, 'Select', false, timeoutMs);
         return this.ok(await locator.selectOption(args.values as string | string[], { timeout: timeoutMs }));
 
       case 'locator.check':
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Check', true);
+        await this.emitOverlayForLocator(locator, 'Check', true, timeoutMs);
         await locator.check({ timeout: timeoutMs });
         return this.ok(true);
 
       case 'locator.uncheck':
         this.assertWritable(op);
-        await this.emitOverlayForLocator(locator, 'Uncheck', true);
+        await this.emitOverlayForLocator(locator, 'Uncheck', true, timeoutMs);
         await locator.uncheck({ timeout: timeoutMs });
         return this.ok(true);
 
@@ -1170,7 +1237,7 @@ export class GuardedPageController {
       case 'locator.setInputFiles': {
         this.assertWritable(op);
         const rawFiles = Array.isArray(args.files) ? args.files.map(String) : [];
-        const stagedPaths = await this.guardUploadFiles(locator, rawFiles);
+        const stagedPaths = await this.guardUploadFiles(locator, rawFiles, timeoutMs);
         await locator.setInputFiles(stagedPaths, { timeout: timeoutMs });
         return this.ok({ uploaded: stagedPaths.length });
       }
@@ -1195,7 +1262,7 @@ export class GuardedPageController {
         const isPassword = await locator.evaluate((el: unknown) => {
           const input = el as { tagName?: string; type?: string } | null;
           return input?.tagName?.toUpperCase() === 'INPUT' && (input.type || '').toLowerCase() === 'password';
-        }).catch(() => false);
+        }, undefined, { timeout: timeoutMs });
         if (isPassword) return this.ok('[REDACTED]');
         return this.ok(await locator.inputValue({ timeout: timeoutMs }));
       }
@@ -1360,7 +1427,7 @@ export class GuardedPageController {
     }
     this.writeGuard.onNavigate(finalUrl);
     // Re-evaluate Protected State; automatically releases if document URL/path changed.
-    this.protectedState.isActive(finalUrl);
+    this.getProtectedState().isActive(finalUrl);
 
     if (this.options.config.security.domainPolicy.protectedPaymentPatterns !== false && isProtectedPaymentUrl(finalUrl)) {
       const reason = `Payment or checkout page (${new URL(finalUrl).hostname}) requires manual user completion.`;
@@ -1375,7 +1442,13 @@ export class GuardedPageController {
     }
   }
 
-  private async guardLocatorInteraction(locator: Locator, label: string, ripple: boolean): Promise<void> {
+  private async guardLocatorInteraction(
+    locator: Locator,
+    label: string,
+    ripple: boolean,
+    timeoutMs?: number,
+  ): Promise<void> {
+    const evalTimeout = timeoutMs ? Math.min(timeoutMs, 5_000) : 5_000;
     // Combine element metadata + viewport bounding box into a single browser evaluation
     // instead of sequential `boundingBox()` + `evaluate()` CDP roundtrips.
     const meta = await locator.evaluate((el: unknown) => {
@@ -1394,7 +1467,7 @@ export class GuardedPageController {
         ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
         : null;
       return { text, tag, type, role, box };
-    }).catch(() => ({ text: '', tag: '', type: '', role: '', box: null as { x: number; y: number; width: number; height: number } | null }));
+    }, undefined, { timeout: evalTimeout }).catch(() => ({ text: '', tag: '', type: '', role: '', box: null as { x: number; y: number; width: number; height: number } | null }));
 
     await this.evaluateInteractionPolicy(meta, label, ripple);
   }
@@ -1471,40 +1544,84 @@ export class GuardedPageController {
       || CONSEQUENTIAL_TEXT_RE.test(meta.text);
 
     if (!isConsequential) return;
-    const dupCheck = this.writeGuard.checkAndRecordSubmit(this.safePageUrl(), meta.tag, meta.text || label);
+    const currentUrl = this.safePageUrl();
+    const dupCheck = this.writeGuard.isDuplicateSubmit(currentUrl, meta.tag, meta.text || label);
     if (dupCheck.duplicate) {
       throw new Error(dupCheck.reason);
     }
     const policy = this.options.config.security.consequentialActions;
-    if (policy === 'allow') return;
     if (policy === 'deny') {
       throw new Error(`Consequential browser action ("${meta.text || label}") is denied by security policy.`);
     }
-    if (!this.options.requestApproval) return;
-
-    const approved = await this.options.requestApproval({
-      operation: 'Submit form',
-      destination: redactBrowserUrl(this.safePageUrl()),
-      fingerprint: hashFingerprint(`click:${meta.tag}:${meta.text}:${this.safePageUrl()}`),
-      summary: meta.text ? `${label}: "${meta.text}"` : label,
-      targetRect: normalizeRect(box, vp),
-    });
-    if (!approved) {
-      throw new Error(`User declined browser action: "${meta.text || label}".`);
+    if (policy === 'ask' && this.options.requestApproval) {
+      const approved = await this.options.requestApproval({
+        operation: 'Submit form',
+        destination: redactBrowserUrl(currentUrl),
+        fingerprint: hashFingerprint(`click:${meta.tag}:${meta.text}:${currentUrl}`),
+        summary: meta.text ? `${label}: "${meta.text}"` : label,
+        targetRect: normalizeRect(box, vp),
+      });
+      if (!approved) {
+        throw new Error(`User declined browser action: "${meta.text || label}".`);
+      }
     }
+    this.writeGuard.recordSubmit(currentUrl, meta.tag, meta.text || label);
   }
 
   private async guardCoordinateClick(x: number, y: number): Promise<void> {
-    const label = await this.activePage.evaluate(({ px, py }) => {
-      const doc = (globalThis as { document?: { elementFromPoint?: (a: number, b: number) => unknown } }).document;
-      const el = doc?.elementFromPoint?.(px, py) as {
+    const info = await this.activePage.evaluate(({ px, py }) => {
+      type PointEl = {
         innerText?: string;
+        tagName?: string;
+        type?: string;
         getAttribute?: (name: string) => string | null;
-      } | null | undefined;
-      if (!el) return '';
-      return (el.innerText || el.getAttribute?.('aria-label') || el.getAttribute?.('value') || '').trim().slice(0, 120);
-    }, { px: x, py: y }).catch(() => '');
+        getBoundingClientRect?: () => { left: number; top: number };
+        closest?: (selector: string) => PointEl | null;
+        shadowRoot?: { elementFromPoint?: (a: number, b: number) => PointEl | null } | null;
+        contentDocument?: { elementFromPoint?: (a: number, b: number) => PointEl | null } | null;
+      };
+      const doc = (globalThis as { document?: { elementFromPoint?: (a: number, b: number) => PointEl | null } }).document;
+      let curX = px;
+      let curY = py;
+      let el = doc?.elementFromPoint?.(curX, curY) ?? null;
+      let depth = 0;
+      while (el && depth < 6) {
+        if (el.shadowRoot?.elementFromPoint) {
+          const inner = el.shadowRoot.elementFromPoint(curX, curY);
+          if (!inner || inner === el) break;
+          el = inner;
+          depth += 1;
+          continue;
+        }
+        if ((el.tagName || '').toLowerCase() === 'iframe') {
+          try {
+            const frameDoc = el.contentDocument;
+            const rect = el.getBoundingClientRect?.();
+            if (frameDoc?.elementFromPoint && rect) {
+              curX -= rect.left;
+              curY -= rect.top;
+              const inner = frameDoc.elementFromPoint(curX, curY);
+              if (inner) {
+                el = inner;
+                depth += 1;
+                continue;
+              }
+            }
+          } catch {
+            // Cross-origin iframe; cannot inspect inside.
+          }
+        }
+        break;
+      }
+      if (!el) return { label: '', tag: '', type: '' };
+      const target = el.closest?.('button, a, [role="button"], input[type="submit"], input[type="button"]') ?? el;
+      const label = (target.innerText || target.getAttribute?.('aria-label') || target.getAttribute?.('value') || '').trim().slice(0, 120);
+      const tag = (target.tagName || '').toLowerCase();
+      const type = (target.type || target.getAttribute?.('type') || '').toLowerCase();
+      return { label, tag, type };
+    }, { px: x, py: y }).catch(() => ({ label: '', tag: '', type: '' }));
 
+    const label = info.label;
     if (PAYMENT_TEXT_RE.test(label)) {
       const reason = `Payment button ("${label}") requires manual user action.`;
       this.triggerFatalInterrupt(new GuardedBrowserInterrupt('POLICY_REQUIRES_USER', reason, {
@@ -1515,24 +1632,29 @@ export class GuardedPageController {
       }));
       throw this.pendingInterrupt!;
     }
-    if (!CONSEQUENTIAL_TEXT_RE.test(label)) return;
+    if (info.type !== 'submit' && !CONSEQUENTIAL_TEXT_RE.test(label)) return;
+    const currentUrl = this.safePageUrl();
+    const dupCheck = this.writeGuard.isDuplicateSubmit(currentUrl, info.tag || 'button', label || 'submit');
+    if (dupCheck.duplicate) {
+      throw new Error(dupCheck.reason);
+    }
     const policy = this.options.config.security.consequentialActions;
-    if (policy === 'allow') return;
-    if (policy === 'deny') throw new Error(`Consequential click ("${label}") is denied by policy.`);
-    if (!this.options.requestApproval) return;
-
-    const vp = this.options.liveHandle.getViewport();
-    const approved = await this.options.requestApproval({
-      operation: 'Submit form',
-      destination: redactBrowserUrl(this.safePageUrl()),
-      fingerprint: hashFingerprint(`point:${Math.round(x)},${Math.round(y)}:${label}:${this.safePageUrl()}`),
-      summary: `Click "${label}"`,
-      targetRect: normalizeRect({ x: Math.max(0, x - 24), y: Math.max(0, y - 16), width: 48, height: 32 }, vp),
-    });
-    if (!approved) throw new Error(`User declined click on "${label}".`);
+    if (policy === 'deny') throw new Error(`Consequential click ("${label || 'submit'}") is denied by policy.`);
+    if (policy === 'ask' && this.options.requestApproval) {
+      const vp = this.options.liveHandle.getViewport();
+      const approved = await this.options.requestApproval({
+        operation: 'Submit form',
+        destination: redactBrowserUrl(currentUrl),
+        fingerprint: hashFingerprint(`point:${Math.round(x)},${Math.round(y)}:${label}:${currentUrl}`),
+        summary: `Click "${label || 'submit'}"`,
+        targetRect: normalizeRect({ x: Math.max(0, x - 24), y: Math.max(0, y - 16), width: 48, height: 32 }, vp),
+      });
+      if (!approved) throw new Error(`User declined click on "${label || 'submit'}".`);
+    }
+    this.writeGuard.recordSubmit(currentUrl, info.tag || 'button', label || 'submit');
   }
 
-  private async guardUploadFiles(locator: Locator, filePaths: string[]): Promise<string[]> {
+  private async guardUploadFiles(locator: Locator, filePaths: string[], timeoutMs?: number): Promise<string[]> {
     if (!filePaths.length) throw new Error('setInputFiles requires at least one file path.');
     const uploadPolicy = this.options.config.security.uploads;
     if (uploadPolicy === 'deny') {
@@ -1556,7 +1678,7 @@ export class GuardedPageController {
     }
 
     if (uploadPolicy === 'ask' && this.options.requestApproval) {
-      const box = await locator.boundingBox().catch(() => null);
+      const box = await locator.boundingBox({ timeout: timeoutMs ? Math.min(timeoutMs, 3_000) : 3_000 }).catch(() => null);
       const vp = this.options.liveHandle.getViewport();
       const summary = `Upload ${staged.length} file(s): ${filePaths.map((p) => p.split(/[\\/]/).pop()).join(', ')}`;
       const approved = await this.options.requestApproval({
@@ -1625,9 +1747,13 @@ export class GuardedPageController {
 
     if (isTotp) {
       const generated = this.options.vault.generateTotpForOrigin(credentialId, currentUrl);
-      const fillResult = await this.options.liveHandle.fillTotpCode(currentOrigin, generated.code);
+      const fillResult = await this.options.liveHandle.fillTotpCode(
+        currentOrigin,
+        generated.code,
+        submit ? { focusForSubmit: true } : undefined,
+      );
       if (fillResult.filled) {
-        this.protectedState.enter(currentUrl, [generated.code]);
+        this.getProtectedState().enter(currentUrl, [generated.code]);
       }
       this.options.vault.recordAudit({
         action: 'fill_totp',
@@ -1640,21 +1766,26 @@ export class GuardedPageController {
       });
       if (submit && fillResult.filled) {
         await this.activePage.keyboard.press('Enter').catch(() => {});
+        await this.verifyPostActionUrl();
       }
       return this.ok({ filled: fillResult.filled, expiresInSeconds: generated.remainingSeconds });
     }
 
     const resolved = this.options.vault.resolveSecretForOrigin(credentialId, currentUrl);
-    const fillResult = await this.options.liveHandle.fillCredentials(currentOrigin, {
-      username: resolved.secret.username,
-      password: resolved.secret.password,
-    });
+    const fillResult = await this.options.liveHandle.fillCredentials(
+      currentOrigin,
+      {
+        username: resolved.secret.username,
+        password: resolved.secret.password,
+      },
+      submit ? { focusForSubmit: true } : undefined,
+    );
     if (fillResult.filledUsername || fillResult.filledPassword) {
       const protectedVals = [
         ...(fillResult.filledPassword ? [resolved.secret.password] : []),
         ...(fillResult.filledUsername ? [resolved.secret.username] : []),
       ];
-      this.protectedState.enter(currentUrl, protectedVals);
+      this.getProtectedState().enter(currentUrl, protectedVals);
     }
     this.options.vault.recordAudit({
       action: 'fill_password',
@@ -1675,7 +1806,7 @@ export class GuardedPageController {
     });
   }
 
-  private async emitOverlayForLocator(locator: Locator, label: string, ripple: boolean): Promise<void> {
+  private async emitOverlayForLocator(locator: Locator, label: string, ripple: boolean, timeoutMs?: number): Promise<void> {
     if (!this.options.liveHandle.hasActiveOverlayConsumer()) {
       this.options.liveHandle.emitOverlay({
         phase: 'acting',
@@ -1685,7 +1816,7 @@ export class GuardedPageController {
       });
       return;
     }
-    const box = await locator.boundingBox().catch(() => null);
+    const box = await locator.boundingBox({ timeout: timeoutMs ? Math.min(timeoutMs, 2_000) : 2_000 }).catch(() => null);
     if (!box) return;
     this.options.liveHandle.emitOverlay({
       phase: 'acting',
@@ -1749,9 +1880,12 @@ export class GuardedPageController {
       const method = req.method();
       const headers = res.headers();
       const contentType = headers['content-type'] ?? '';
-      this.writeGuard.onHttpRequest(method, rawUrl);
+      const pageUrl = this.safePageUrl(page);
+      if (page === this.activePage && isSameSiteUrl(rawUrl, pageUrl)) {
+        this.writeGuard.onHttpRequest(method, rawUrl, res.status());
+      }
       const contentLength = Number(headers['content-length'] ?? '0');
-      const canLazyBuffer = !this.protectedState.isActive(this.safePageUrl())
+      const canLazyBuffer = !this.getProtectedState(page).isActive(this.safePageUrl(page))
         && isBufferableNetworkResponse(rawUrl, contentType)
         && (!Number.isFinite(contentLength) || contentLength <= MAX_NETWORK_BODY_BYTES);
       const entry: InternalNetworkEntry = {
@@ -1782,6 +1916,7 @@ export class GuardedPageController {
     page.on('dialog', (dialog) => {
       const message = dialog.message().slice(0, 200);
       const type = dialog.type();
+      this.dialogSeq += 1;
       this.capturedDialogs.push({
         type,
         message,
@@ -1795,6 +1930,14 @@ export class GuardedPageController {
     });
     page.on('close', () => {
       this.pages.delete(id);
+      if (this.activePage === page) {
+        const next = [...this.pages.values()].find((p) => !p.isClosed());
+        if (next) {
+          this.activePage = next;
+          this.activeOrigin = safeOrigin(this.safePageUrl(next));
+          void this.options.liveHandle.syncActivePage?.();
+        }
+      }
     });
     if (this.usingDocumentCdpGuard) {
       void this.attachDocumentCdpGuard(page).catch(() => {});
@@ -1873,7 +2016,7 @@ export class GuardedPageController {
 
   private ok(value: unknown): BrowserRpcResponse {
     const currentUrl = this.safePageUrl();
-    const safeValue = this.protectedState.redactOutput(value, currentUrl);
+    const safeValue = this.getProtectedState().redactOutput(value, currentUrl);
     return {
       value: safeValue,
       url: redactBrowserUrl(currentUrl),
@@ -1898,12 +2041,102 @@ export class GuardedPageController {
 
   markClosed(): void {
     this.closed = true;
+    this.options.context.off?.('page', this.onContextPage);
     for (const page of this.pages.values()) {
       const cdp = this.documentGuardSessions.get(page);
       if (cdp) {
         this.documentGuardSessions.delete(page);
         void cdp.detach().catch(() => {});
       }
+    }
+  }
+
+  private async probeLoginFormHints(): Promise<BrowserLoginFormHints | undefined> {
+    if (this.activePage.isClosed()) return undefined;
+    try {
+      return await this.activePage.evaluate(() => {
+        type AnyNode = {
+          nodeType?: number;
+          tagName?: string;
+          disabled?: boolean;
+          readOnly?: boolean;
+          hidden?: boolean;
+          type?: string;
+          name?: string;
+          id?: string;
+          placeholder?: string;
+          parentElement?: AnyNode | null;
+          shadowRoot?: { querySelectorAll?: (s: string) => Iterable<AnyNode> } | null;
+          contentDocument?: {
+            body?: { innerText?: string };
+            querySelectorAll?: (s: string) => Iterable<AnyNode>;
+            defaultView?: { getComputedStyle?: (el: unknown) => { display?: string; visibility?: string; opacity?: string } };
+          } | null;
+          ownerDocument?: {
+            defaultView?: { getComputedStyle?: (el: unknown) => { display?: string; visibility?: string; opacity?: string } };
+          };
+          getAttribute?: (n: string) => string | null;
+          getBoundingClientRect?: () => { width: number; height: number };
+        };
+        const g = globalThis as unknown as {
+          document?: {
+            body?: { innerText?: string };
+            querySelectorAll?: (s: string) => Iterable<AnyNode>;
+          };
+          getComputedStyle?: (el: unknown) => { display?: string; visibility?: string; opacity?: string };
+        };
+        const doc = g.document;
+        if (!doc?.querySelectorAll) return undefined;
+        const isVisible = (el: AnyNode): boolean => {
+          if (el.disabled || el.readOnly) return false;
+          const ownWin = el.ownerDocument?.defaultView || g;
+          const ownStyle = ownWin.getComputedStyle?.(el);
+          if (ownStyle && (ownStyle.visibility === 'hidden' || ownStyle.display === 'none' || Number(ownStyle.opacity) === 0)) return false;
+          let cur: AnyNode | null | undefined = el;
+          while (cur && cur.nodeType === 1) {
+            if (cur.hidden) return false;
+            const win: { getComputedStyle?: (node: unknown) => { display?: string; visibility?: string; opacity?: string } } = cur.ownerDocument?.defaultView || g;
+            const st = win.getComputedStyle?.(cur);
+            if (st && (st.display === 'none' || Number(st.opacity) === 0)) return false;
+            cur = cur.parentElement;
+          }
+          const rect = el.getBoundingClientRect?.();
+          return Boolean(rect && rect.width >= 4 && rect.height >= 4);
+        };
+        let hasPasswordInput = false;
+        let hasOtpInput = false;
+        const otpRe = /one-time-code|otp|totp|2fa|mfa|verify|verification|验证码|动态码|动态口令/i;
+        const scanRoot = (root: { querySelectorAll?: (s: string) => Iterable<AnyNode> }, depth: number) => {
+          if (!root?.querySelectorAll || depth > 5) return;
+          for (const el of root.querySelectorAll('*')) {
+            const tag = (el.tagName || '').toUpperCase();
+            if (tag === 'INPUT' && isVisible(el)) {
+              const type = (el.getAttribute?.('type') || el.type || 'text').toLowerCase();
+              const ac = (el.getAttribute?.('autocomplete') || '').toLowerCase();
+              const meta = [el.name, el.id, el.placeholder, el.getAttribute?.('aria-label'), ac].filter(Boolean).join(' ');
+              if (ac.includes('one-time-code') || otpRe.test(meta)) {
+                hasOtpInput = true;
+              } else if (type === 'password') {
+                hasPasswordInput = true;
+              }
+            }
+            if (el.shadowRoot) scanRoot(el.shadowRoot, depth + 1);
+            if (tag === 'IFRAME' && isVisible(el)) {
+              try {
+                if (el.contentDocument) scanRoot(el.contentDocument, depth + 1);
+              } catch {
+                // Ignore cross-origin iframes.
+              }
+            }
+          }
+        };
+        scanRoot(doc, 0);
+        const text = (doc.body?.innerText || '').slice(0, 2000);
+        const hasQrLoginCue = /扫码登录|二维码登录|扫描二维码|scan.*qr|qr.*login|微信扫码|app扫码/i.test(text);
+        return { hasPasswordInput, hasOtpInput, hasQrLoginCue };
+      });
+    } catch {
+      return undefined;
     }
   }
 
@@ -1918,6 +2151,49 @@ export class GuardedPageController {
 
 function hashFingerprint(raw: string): string {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+function isSameSiteUrl(a: string, b: string): boolean {
+  try {
+    const ha = new URL(a).hostname.toLowerCase();
+    const hb = new URL(b).hostname.toLowerCase();
+    if (ha === hb) return true;
+    const base = (host: string) => {
+      const parts = host.split('.');
+      return parts.length >= 2 ? parts.slice(-2).join('.') : host;
+    };
+    return base(ha) === base(hb);
+  } catch {
+    return false;
+  }
+}
+
+function serializeEvalArg(value: unknown, depth = 0): string {
+  if (depth > 10 || value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  if (typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return 'NaN';
+    if (!Number.isFinite(value)) return value > 0 ? 'Infinity' : '-Infinity';
+    if (Object.is(value, -0)) return '-0';
+    return String(value);
+  }
+  if (value instanceof RegExp) {
+    return `new RegExp(${JSON.stringify(value.source)}, ${JSON.stringify(value.flags)})`;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? `new Date(${ms})` : 'new Date(NaN)';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => serializeEvalArg(item, depth + 1)).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([k, v]) => `${JSON.stringify(k)}:${serializeEvalArg(v, depth + 1)}`);
+    return `{${entries.join(',')}}`;
+  }
+  return 'undefined';
 }
 
 function truncateText(text: string, maxChars: number): string {

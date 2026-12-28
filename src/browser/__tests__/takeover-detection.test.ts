@@ -164,5 +164,10 @@ describe('browser takeover detection and Muse copy', () => {
     });
 
     expect(detectBrowserTakeoverBarrier(signupObs)?.category).toBe('login');
+    expect(inferTakeoverCategory({ url: 'https://dash.cloudflare.com/login', reason: 'Sign in to Cloudflare' })).toBe('login');
+    expect(inferTakeoverCategory({ url: 'https://www.paypal.com/signin', reason: 'Sign in to check order' })).toBe('login');
+    expect(inferTakeoverCategory({ url: 'https://shop.example.com/login?next=/orders', reason: 'Please sign in' })).toBe('login');
+    expect(inferTakeoverCategory({ url: 'https://shop.example.com/login?next=/checkout&verify=1', reason: 'Sign in' })).toBe('login');
+    expect(inferTakeoverCategory({ url: 'https://dash.cloudflare.com/login?verify=1', reason: 'Sign in' })).toBe('login');
   });
 });

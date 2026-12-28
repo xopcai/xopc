@@ -85,11 +85,13 @@ export interface ManagedBrowserLiveHandle {
   fillCredentials?(
     origin: string,
     credentials: { username: string; password: string },
+    options?: { focusForSubmit?: boolean },
   ): Promise<{ filledUsername: boolean; filledPassword: boolean }>;
   /** Inject a fresh TOTP 2FA code directly into the active page's OTP input(s) (strictly origin-bound). */
   fillTotpCode?(
     origin: string,
     code: string,
+    options?: { focusForSubmit?: boolean },
   ): Promise<{ filled: boolean }>;
   setViewportPreset?(preset: ManagedViewportPreset): Promise<ManagedBrowserViewport>;
   startFocusProbe?(onFocus: (focus: RemoteFocusInfo) => void): Promise<() => Promise<void>>;

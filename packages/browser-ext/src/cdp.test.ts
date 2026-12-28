@@ -95,3 +95,23 @@ it('enables focus emulation once per attached tab and avoids redundant ping eval
   await cdp.ensureFocusEmulation(11);
   expect(sendMock).toHaveBeenCalledWith({ tabId: 11 }, 'Emulation.setFocusEmulationEnabled', { enabled: true });
 });
+it('deduplicates concurrent ensureAttached calls and refreshes pre-enabled Runtime once', async () => {
+  const cdp = await import('./cdp');
+  const sendMock = chrome.debugger.sendCommand as ReturnType<typeof vi.fn>;
+  let releaseAttach!: () => void;
+  attach.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseAttach = resolve; }));
+
+  const p1 = cdp.ensureAttached(21);
+  const p2 = cdp.ensureAttached(21);
+  const p3 = cdp.ensureAttached(21);
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+  releaseAttach();
+  await Promise.all([p1, p2, p3]);
+  expect(attach).toHaveBeenCalledTimes(1);
+
+  sendMock.mockClear();
+  expect(await cdp.refreshPreEnabledRuntime(21)).toBe(true);
+  expect(sendMock.mock.calls.map((c) => c[1])).toEqual(['Runtime.disable', 'Runtime.enable', 'Runtime.addBinding']);
+  // Subsequent Runtime.enable calls should not re-cycle.
+  expect(await cdp.refreshPreEnabledRuntime(21)).toBe(false);
+});

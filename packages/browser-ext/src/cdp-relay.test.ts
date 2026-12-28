@@ -4,15 +4,17 @@ const cdpMocks = vi.hoisted(() => ({
   ensureAttached: vi.fn(async () => {}),
   detach: vi.fn(async () => {}),
   assertTabControl: vi.fn(async () => {}),
-  sendCommand: vi.fn(async () => ({ frameTree: { frame: { id: 'F1' } } })),
+  sendCommand: vi.fn(async (): Promise<unknown> => ({ frameTree: { frame: { id: 'F1' } } })),
   sendCommandIfAttached: vi.fn(async () => undefined),
   onTabCdpEvent: vi.fn((_tabId: number, _handler: (m: string, p: unknown) => void) => () => {}),
+  clearPreEnabledRuntime: vi.fn(),
+  refreshPreEnabledRuntime: vi.fn(async () => false),
   isDebuggableUrl: vi.fn((url?: string) => !url || url.startsWith('http')),
 }));
 
 vi.mock('./cdp', () => cdpMocks);
 
-import { detachAllRelayTabs, executeExtensionRelayInput } from './cdp-relay';
+import { detachAllRelayTabs, executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
 
 describe('Chrome Extension CDP Relay', () => {
   beforeEach(async () => {
@@ -123,5 +125,122 @@ describe('Chrome Extension CDP Relay', () => {
         { tabId: '10', method: 'xopc.tabClosed', params: { reason: 'tab_removed' } },
       ]);
     }
+  });
+
+  it('targets explicit tabId for live_vault_fill and exposes receipt.live in wrapped result', async () => {
+    (globalThis as unknown as { chrome: { tabs: Record<string, unknown> } }).chrome.tabs.get = vi.fn(
+      async (id: number) => ({ id, url: 'https://kyfw.12306.cn/otn/resources/login.html', windowId: 1 }),
+    );
+    cdpMocks.sendCommand
+      .mockResolvedValueOnce({ frameTree: { frame: { id: 'F42' } } })
+      .mockResolvedValueOnce({ executionContextId: 77 })
+      .mockResolvedValueOnce({ result: { value: { filledUsername: true, filledPassword: true } } });
+
+    const outcome = await executeExtensionRelayInput({
+      action: 'live_vault_fill',
+      tabId: 42,
+      origin: 'https://kyfw.12306.cn',
+      kind: 'credentials',
+      script: '(() => ({ filledUsername: true, filledPassword: true }))()',
+    });
+    expect(outcome.ok).toBe(true);
+    expect(cdpMocks.ensureAttached).toHaveBeenCalledWith(42);
+    expect(cdpMocks.sendCommand).toHaveBeenCalledWith(42, 'Page.getFrameTree', {});
+    expect(cdpMocks.sendCommand).toHaveBeenCalledWith(
+      42,
+      'Runtime.evaluate',
+      expect.objectContaining({ contextId: 77 }),
+    );
+
+    const wrapped = wrapRelayResult('live_vault_fill', outcome) as unknown as {
+      ok: boolean;
+      receipt?: {
+        live?: { filledUsername?: boolean; filledPassword?: boolean };
+        data?: { vault?: { filledUsername?: boolean; filledPassword?: boolean } };
+      };
+    };
+    expect(wrapped.ok).toBe(true);
+    expect(wrapped.receipt?.live).toEqual({ filledUsername: true, filledPassword: true });
+    expect(wrapped.receipt?.data?.vault).toEqual({ filledUsername: true, filledPassword: true });
+  });
+
+  it('rejects live_vault_fill with BLOCKED_URL on origin drift and SESSION_NOT_FOUND when tab closed', async () => {
+    (globalThis as unknown as { chrome: { tabs: Record<string, unknown> } }).chrome.tabs.get = vi.fn(
+      async (id: number) => {
+        if (id === 99) throw new Error('No tab with id: 99');
+        return { id, url: 'https://phishing.example/login', windowId: 1 };
+      },
+    );
+
+    const mismatch = await executeExtensionRelayInput({
+      action: 'live_vault_fill',
+      tabId: 42,
+      origin: 'https://kyfw.12306.cn',
+      kind: 'credentials',
+      script: '(() => ({ filledUsername: true, filledPassword: true }))()',
+    });
+    expect(mismatch).toMatchObject({ ok: false, code: 'BLOCKED_URL' });
+    expect(cdpMocks.ensureAttached).not.toHaveBeenCalled();
+
+    const closed = await executeExtensionRelayInput({
+      action: 'live_vault_fill',
+      tabId: 99,
+      origin: 'https://kyfw.12306.cn',
+      kind: 'credentials',
+      script: '(() => ({ filledUsername: true, filledPassword: true }))()',
+    });
+    expect(closed).toMatchObject({ ok: false, code: 'SESSION_NOT_FOUND' });
+  });
+
+  it('bounds drained events under the WS frame budget without losing overflow or screencast frames', async () => {
+    let emitCdpEvent: ((method: string, params: unknown) => void) | undefined;
+    cdpMocks.onTabCdpEvent.mockImplementation((_tabId: number, handler: (m: string, p: unknown) => void) => {
+      emitCdpEvent = handler;
+      return () => {};
+    });
+
+    await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'send_command',
+      tabId: '10',
+      method: 'Page.enable',
+      params: {},
+    });
+
+    // High-volume noisy events are dropped early.
+    emitCdpEvent?.('Network.dataReceived', { dataLength: 9999 });
+    // Large events exceeding one frame budget are split cleanly across polls.
+    const bigChunk = 'x'.repeat(90_000);
+    emitCdpEvent?.('Runtime.consoleAPICalled', { text: bigChunk, seq: 1 });
+    emitCdpEvent?.('Runtime.consoleAPICalled', { text: bigChunk, seq: 2 });
+    emitCdpEvent?.('Page.screencastFrame', { sessionId: 5, data: 'a'.repeat(50_000) });
+
+    const firstPoll = await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'poll_events',
+      waitMs: 10,
+    });
+    expect(firstPoll.ok).toBe(true);
+    const secondPoll = await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'poll_events',
+      waitMs: 10,
+    });
+    expect(secondPoll.ok).toBe(true);
+    const thirdPoll = await executeExtensionRelayInput({
+      action: 'cdp_relay',
+      op: 'poll_events',
+      waitMs: 10,
+    });
+    expect(thirdPoll.ok).toBe(true);
+
+    const allMethods = [
+      ...(firstPoll.ok ? (firstPoll.data.events as Array<{ method: string }>) : []),
+      ...(secondPoll.ok ? (secondPoll.data.events as Array<{ method: string }>) : []),
+      ...(thirdPoll.ok ? (thirdPoll.data.events as Array<{ method: string }>) : []),
+    ].map((e) => e.method);
+    expect(allMethods).not.toContain('Network.dataReceived');
+    expect(allMethods.filter((m) => m === 'Runtime.consoleAPICalled')).toHaveLength(2);
+    expect(allMethods).toContain('Page.screencastFrame');
   });
 });

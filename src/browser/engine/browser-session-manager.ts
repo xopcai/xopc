@@ -90,6 +90,7 @@ interface ActiveManagedSession {
  */
 export class BrowserSessionManager {
   private readonly sessions = new Map<string, ActiveManagedSession>();
+  private readonly pendingLaunches = new Map<string, Promise<ActiveManagedSession>>();
   readonly hostFacts = new BrowserHostFactsLedger();
   readonly supportsUserTakeover = true;
   private readonly uploadStaging: BrowserUploadStaging;
@@ -146,18 +147,27 @@ export class BrowserSessionManager {
 
   pinSession(conversationId: string): void {
     const active = this.sessions.get(conversationId);
-    if (active) active.pinned = true;
+    if (active) {
+      active.pinned = true;
+      active.lastUsedAt = Date.now();
+    }
   }
 
   unpinSession(conversationId: string): void {
     const active = this.sessions.get(conversationId);
-    if (active) active.pinned = false;
+    if (active) {
+      active.pinned = false;
+      // Refresh idle timestamp on handback/unpin so the idle reaper never kills
+      // a freshly logged-in browser before the resumed agent turn invokes it.
+      active.lastUsedAt = Date.now();
+    }
   }
 
   setHumanControlled(conversationId: string, activeFlag: boolean): void {
     const active = this.sessions.get(conversationId);
     if (!active) return;
     active.humanControlled = activeFlag;
+    active.lastUsedAt = Date.now();
     active.controlEpoch += 1;
     if (activeFlag) {
       active.activeAbort?.abort(new Error('Human took control of browser session.'));
@@ -231,9 +241,10 @@ export class BrowserSessionManager {
     }
     assertBrowserUrlAllowed(url, { privateHostAllowed });
     const active = await this.ensureSession(conversationId, preferredTarget ?? 'builtin');
+    active.lastUsedAt = Date.now();
+    await active.controller.navigateForRecovery(url);
     active.pinned = true;
     active.lastUsedAt = Date.now();
-    await active.controller.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
     const currentUrl = active.controller.safePageUrl() || url;
     const currentTitle = await active.controller.safePageTitle();
     this.options.liveSink?.setSource(conversationId, {
@@ -256,7 +267,34 @@ export class BrowserSessionManager {
       signal?: AbortSignal;
     },
   ): Promise<BrowserScriptOutcome & { sessionId: string; backendKind: UnifiedBrowserBackendKind }> {
-    const active = await this.ensureSession(conversationId, params.browserTarget);
+    let active = await this.ensureSession(conversationId, params.browserTarget);
+    // Serialize concurrent scripts on the same conversation so per-script controller state never collides.
+    while (active.inflight) {
+      if (params.signal?.aborted) {
+        throw new Error('Browser script aborted while waiting for prior action.');
+      }
+      const prior = active.inflight.catch(() => {});
+      if (params.signal) {
+        let onAbort: (() => void) | undefined;
+        try {
+          await Promise.race([
+            prior,
+            new Promise<never>((_resolve, reject) => {
+              onAbort = () => reject(new Error('Browser script aborted while waiting for prior action.'));
+              params.signal!.addEventListener('abort', onAbort, { once: true });
+            }),
+          ]);
+        } finally {
+          if (onAbort) params.signal.removeEventListener('abort', onAbort);
+        }
+      } else {
+        await prior;
+      }
+      if (params.signal?.aborted) {
+        throw new Error('Browser script aborted while waiting for prior action.');
+      }
+      active = await this.ensureSession(conversationId, params.browserTarget);
+    }
     if (active.humanControlled) {
       throw new Error('Browser session is currently controlled by the user. Wait until control is returned.');
     }
@@ -296,20 +334,22 @@ export class BrowserSessionManager {
       };
     }
 
-    const url = outcome.url ?? active.controller.safePageUrl();
-    const title = outcome.title ?? await active.controller.safePageTitle();
-    this.options.liveSink?.setSource(conversationId, {
-      browserSessionId: active.sessionId,
-      handle: active.liveHandle,
-      url,
-      title,
-      driver: toActivityDriver(active.unified.backendKind),
-    });
+    if (!active.controller.isClosed && this.sessions.get(conversationId) === active) {
+      const url = outcome.url ?? active.controller.safePageUrl();
+      const title = outcome.title ?? await active.controller.safePageTitle();
+      this.options.liveSink?.setSource(conversationId, {
+        browserSessionId: active.sessionId,
+        handle: active.liveHandle,
+        url,
+        title,
+        driver: toActivityDriver(active.unified.backendKind),
+      });
 
-    if (outcome.takeover) {
-      this.options.liveSink?.notifyNeedsUser?.(conversationId);
-      if (active.unified.hasNativeWindow) {
-        void active.unified.focusNativeWindow?.().catch(() => {});
+      if (outcome.takeover) {
+        this.options.liveSink?.notifyNeedsUser?.(conversationId);
+        if (active.unified.hasNativeWindow) {
+          void active.unified.focusNativeWindow?.().catch(() => {});
+        }
       }
     }
 
@@ -370,6 +410,9 @@ export class BrowserSessionManager {
 
   async shutdown(): Promise<void> {
     this.stopIdleReaper();
+    if (this.pendingLaunches.size > 0) {
+      await Promise.allSettled([...this.pendingLaunches.values()]);
+    }
     await Promise.all([...this.sessions.keys()].map((id) => this.closeTaskSession(id)));
     await shutdownAllManagedChrome().catch(() => {});
   }
@@ -397,23 +440,54 @@ export class BrowserSessionManager {
     conversationId: string,
     requestedTarget?: BrowserPreferredTarget,
   ): Promise<ActiveManagedSession> {
-    const existing = this.sessions.get(conversationId);
     const desired = requestedTarget && requestedTarget !== 'auto' ? requestedTarget : undefined;
-    if (existing && !existing.controller.isClosed) {
-      if (desired) {
-        if (existing.targetGroup === 'cdp') {
-          throw new Error('Close the current CDP browser session before changing browser targets.');
-        }
-        if (desired === 'builtin' && existing.targetGroup === 'chrome') {
-          throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
-        }
-        if (desired === 'chrome' && existing.targetGroup === 'builtin') {
-          throw new Error('Close the built-in session before switching to Chrome.');
-        }
+    while (true) {
+      const pending = this.pendingLaunches.get(conversationId);
+      if (pending) {
+        await pending.catch(() => {});
+        continue;
       }
-      return existing;
-    }
 
+      const existing = this.sessions.get(conversationId);
+      if (existing) {
+        const browserConnected = typeof existing.unified.browser.isConnected === 'function'
+          ? existing.unified.browser.isConnected()
+          : true;
+        const alive = !existing.controller.isClosed
+          && browserConnected
+          && !existing.controller.page.isClosed();
+        if (!alive) {
+          await this.closeTaskSession(conversationId).catch(() => {});
+          continue;
+        }
+        if (desired) {
+          if (existing.targetGroup === 'cdp') {
+            throw new Error('Close the current CDP browser session before changing browser targets.');
+          }
+          if (desired === 'builtin' && existing.targetGroup === 'chrome') {
+            throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
+          }
+          if (desired === 'chrome' && existing.targetGroup === 'builtin') {
+            throw new Error('Close the built-in session before switching to Chrome.');
+          }
+        }
+        return existing;
+      }
+
+      const launchTask = this.launchNewSession(conversationId, desired).finally(() => {
+        if (this.pendingLaunches.get(conversationId) === launchTask) {
+          this.pendingLaunches.delete(conversationId);
+        }
+      });
+      this.pendingLaunches.set(conversationId, launchTask);
+      return launchTask;
+    }
+  }
+
+  private async launchNewSession(
+    conversationId: string,
+    desired?: Exclude<BrowserPreferredTarget, 'auto'>,
+  ): Promise<ActiveManagedSession> {
     const binding = this.readTabBinding(conversationId);
     if (binding && desired === 'builtin') {
       throw new Error('Release the active Chrome binding or session before switching to the built-in browser.');
@@ -462,33 +536,40 @@ export class BrowserSessionManager {
       focusNativeWindow: unified.focusNativeWindow,
     });
 
-    controller = new GuardedPageController({
-      taskKey: conversationId,
-      sessionId,
-      driverKind: unified.driverKind,
-      nativeSubresourceGuard: unified.nativeSubresourceGuard,
-      context: unified.context,
-      initialPage: unified.initialPage,
-      config,
-      liveHandle,
-      hostFacts: this.hostFacts,
-      vault: this.options.getVault?.(),
-      uploadStaging: this.uploadStaging,
-      allowedUploadRoots: this.options.allowedUploadRoots?.(),
-      navigationOrigin: this.options.navigationOrigin,
-      getControlEpoch: () => this.sessions.get(conversationId)?.controlEpoch ?? this.options.liveSink?.getControlEpoch?.(conversationId) ?? 0,
-      requestApproval: this.options.requestApproval
-        ? (approval) => this.options.requestApproval!(conversationId, approval)
-        : undefined,
-      requestCrossDomainApproval: this.options.requestCrossDomainApproval
-        ? (fromOrigin, toUrl) => this.options.requestCrossDomainApproval!(conversationId, fromOrigin, toUrl)
-        : undefined,
-      attachedTabConstraint: binding
-        ? { readOnly: binding.mode !== 'act', allowedOrigin: binding.urlOrigin }
-        : undefined,
-      playbooks: this.options.playbooks ?? getSharedSitePlaybookStore(),
-    });
-    await controller.installRouteGuard();
+    try {
+      controller = new GuardedPageController({
+        taskKey: conversationId,
+        sessionId,
+        driverKind: unified.driverKind,
+        nativeSubresourceGuard: unified.nativeSubresourceGuard,
+        context: unified.context,
+        initialPage: unified.initialPage,
+        config,
+        liveHandle,
+        hostFacts: this.hostFacts,
+        vault: this.options.getVault?.(),
+        uploadStaging: this.uploadStaging,
+        allowedUploadRoots: this.options.allowedUploadRoots?.(),
+        navigationOrigin: this.options.navigationOrigin,
+        getControlEpoch: () => this.sessions.get(conversationId)?.controlEpoch ?? this.options.liveSink?.getControlEpoch?.(conversationId) ?? 0,
+        requestApproval: this.options.requestApproval
+          ? (approval) => this.options.requestApproval!(conversationId, approval)
+          : undefined,
+        requestCrossDomainApproval: this.options.requestCrossDomainApproval
+          ? (fromOrigin, toUrl) => this.options.requestCrossDomainApproval!(conversationId, fromOrigin, toUrl)
+          : undefined,
+        attachedTabConstraint: binding
+          ? { readOnly: binding.mode !== 'act', allowedOrigin: binding.urlOrigin }
+          : undefined,
+        playbooks: this.options.playbooks ?? getSharedSitePlaybookStore(),
+      });
+      await controller.installRouteGuard();
+    } catch (error) {
+      controller?.markClosed();
+      await liveHandle.dispose().catch(() => {});
+      await unified.close().catch(() => {});
+      throw error;
+    }
 
     const entry: ActiveManagedSession = {
       sessionId,

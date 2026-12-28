@@ -571,7 +571,7 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
 
   const resumeLabel = resumingWait
     ? (zh ? '正在继续…' : 'Resuming…')
-    : target?.assistanceCategory === 'login' && !isChrome
+    : target?.assistanceCategory === 'login' && !isChrome && target?.assistanceFormHints?.hasQrLoginCue
       ? (zh ? '已扫码，继续' : 'Scanned, resume')
       : (zh ? '已完成，继续' : 'Done, resume');
 

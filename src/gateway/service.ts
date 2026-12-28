@@ -31,6 +31,7 @@ import {
 import { ManagedBrowserLiveError, ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import { shutdownAllManagedChrome } from '../browser/managed-chrome/index.js';
 import { BrowserVaultService } from '../browser/vault/browser-vault.js';
+import { stagedVaultSaves } from '../browser/vault/staged-save.js';
 import { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
 import { ChannelManager } from '../channels/manager.js';
@@ -953,49 +954,25 @@ export class GatewayService {
     if (!/^https?:\/\//i.test(wait.checkpoint.url)) {
       throw new ManagedBrowserLiveError('BROWSER_RECOVERY_UNSUPPORTED', 'Saved browser URL is not recoverable.', 409);
     }
-    let manager = this.managedBrowserRuntimes.get(conversationId);
-    let createdLocally = false;
+    const manager = this.managedBrowserRuntimes.get(conversationId) ?? this.agentService?.getBrowserRuntime();
     if (!manager) {
-      const created: BrowserSessionManager = new BrowserSessionManager({
-        getConfig: () => this.currentConfig.browser,
-        endpointTools: this.endpointTools,
-        getVault: () => this.browserVault,
-        liveSink: {
-          setSource: (cid, source) => {
-            this.managedBrowserRuntimes.set(cid, created);
-            this.managedBrowserLive.setSource(cid, source);
-          },
-          clearSource: (cid) => {
-            this.managedBrowserRuntimes.delete(cid);
-            this.managedBrowserLive.clearSource(cid);
-          },
-          notifyNeedsUser: (cid) => {
-            this.managedBrowserLive.notifyNeedsUser(cid);
-          },
-        },
-      });
-      manager = created;
-      createdLocally = true;
-      this.managedBrowserRuntimes.set(conversationId, manager);
+      throw new ManagedBrowserLiveError('BROWSER_RECOVERY_UNSUPPORTED', 'Browser runtime is unavailable for recovery.', 409);
     }
-    try {
-      const recovered = await manager.recoverAssistanceSession(
-        conversationId,
-        wait.checkpoint.url,
-        wait.checkpoint.browserTarget,
-      );
-      rebindBrowserAssistanceSession(conversationId, wait.id, recovered.sessionId, {
-        url: recovered.url,
-        title: recovered.title,
-      });
-      this.managedBrowserLive.notifyNeedsUser(conversationId);
-      return this.managedBrowserLive.status(conversationId, actorKey, deviceId);
-    } catch (error) {
-      if (createdLocally && this.managedBrowserRuntimes.get(conversationId) === manager && !manager.hasSessions()) {
-        this.managedBrowserRuntimes.delete(conversationId);
-      }
-      throw error;
+    const recovered = await manager.recoverAssistanceSession(
+      conversationId,
+      wait.checkpoint.url,
+      wait.checkpoint.browserTarget,
+    );
+    const rebound = rebindBrowserAssistanceSession(conversationId, wait.id, recovered.sessionId, {
+      url: recovered.url,
+      title: recovered.title,
+    });
+    if (!rebound) {
+      await manager.closeTaskSession(conversationId).catch(() => {});
+      throw new ManagedBrowserLiveError('BROWSER_ASSISTANCE_SETTLED', 'This browser assistance request is already completed or cancelled.', 409);
     }
+    this.managedBrowserLive.notifyNeedsUser(conversationId);
+    return this.managedBrowserLive.status(conversationId, actorKey, deviceId);
   }
   withSessionInputSubmission<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
     return this.agentRunner.inputs.withSubmission(conversationId, operation);
@@ -1846,6 +1823,26 @@ export class GatewayService {
       const event = payload as { conversationId?: string; runId?: string; status?: string; target?: unknown };
       if (event.conversationId && event.runId && event.status) {
         this.managedBrowserLive.finishRun(event.conversationId, event.runId, event.status);
+        if (stagedVaultSaves.has(event.conversationId)) {
+          const activeWait = browserAssistance(event.conversationId);
+          // Do not settle a newly staged save when the originating pre-resume run finishes.
+          const isOriginatingRun = activeWait?.originRunId === event.runId && activeWait.status !== 'completed';
+          if (!isOriginatingRun) {
+            if (event.status === 'success') {
+              try {
+                stagedVaultSaves.settle(event.conversationId, 'accepted', this.browserVault);
+              } catch (err) {
+                log.warn({ err, conversationId: event.conversationId }, 'Failed to commit staged browser vault credential');
+              }
+            } else if (event.status === 'error' || event.status === 'aborted' || event.status === 'cancelled') {
+              stagedVaultSaves.settle(event.conversationId, 'abandoned', this.browserVault);
+            } else if (event.status === 'suspended') {
+              if (activeWait?.status === 'open' && activeWait.checkpoint.category === 'login') {
+                stagedVaultSaves.settle(event.conversationId, 'rejected', this.browserVault);
+              }
+            }
+          }
+        }
       }
       void this.mobileAppBuilds.handleAgentRunEnded(event).catch((error) => {
         log.warn({ err: error, conversationId: event.conversationId, runId: event.runId }, 'Mobile app build completion hook failed');

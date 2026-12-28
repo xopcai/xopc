@@ -676,6 +676,7 @@ it('supports in-chat assistance vault login and OTP across managed and Chrome ex
         input: expect.objectContaining({
           action: 'live_vault_fill',
           sessionId: 'ext-sess-1',
+          tabId: 42,
           origin: 'https://kyfw.12306.cn',
           kind: 'credentials',
         }),
@@ -687,14 +688,21 @@ it('supports in-chat assistance vault login and OTP across managed and Chrome ex
       expect.objectContaining({ resumeNote: expect.stringContaining('Vault') }),
     );
 
-    // Chrome Extension OTP injection works as well.
+    // Chrome Extension OTP injection also supports legacy `receipt.data.vault` envelopes.
     resumeBrowserAssistance.mockClear();
+    invokeExtension.mockResolvedValueOnce({
+      content: [{ type: 'json', value: { ok: true, receipt: { data: { vault: { filled: true } } } } }],
+    });
     const chromeOtpRes = await request(`/api/browser/assistance/${chromeConv.key}/vault-otp`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ mode: 'code', assistanceId: chromeWait.id, code: '654321' }),
     });
     expect(chromeOtpRes.status).toBe(200);
+    await expect(chromeOtpRes.json()).resolves.toMatchObject({
+      ok: true,
+      payload: { filled: true, resumed: true },
+    });
     expect(resumeBrowserAssistance).toHaveBeenCalledTimes(1);
 
     // Chrome Extension BLOCKED_URL translates to 409 VAULT_ORIGIN_MISMATCH and records denied audit.

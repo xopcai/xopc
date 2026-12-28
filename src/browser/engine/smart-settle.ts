@@ -140,12 +140,13 @@ export async function waitForPageSettled(
       ({ quiet, maxWait }: { quiet: number; maxWait: number }) =>
         new Promise<boolean>((resolve) => {
           type GlobalDom = {
-            document?: { documentElement?: unknown };
+            document?: { documentElement?: unknown; hidden?: boolean };
             MutationObserver?: new (cb: () => void) => {
               observe: (target: unknown, opts: Record<string, unknown>) => void;
               disconnect: () => void;
             };
-            requestAnimationFrame?: (cb: () => void) => void;
+            requestAnimationFrame?: (cb: () => void) => number;
+            cancelAnimationFrame?: (id: number) => void;
           };
           const g = globalThis as unknown as GlobalDom;
           const root = g.document?.documentElement;
@@ -157,8 +158,16 @@ export async function waitForPageSettled(
 
           let finished = false;
           let quietTimer: ReturnType<typeof setTimeout> | undefined;
+          let rafId: number | undefined;
+          const cancelPendingRaf = () => {
+            if (rafId !== undefined) {
+              g.cancelAnimationFrame?.(rafId);
+              rafId = undefined;
+            }
+          };
           const observer = new ObserverCtor(() => {
             if (finished) return;
+            cancelPendingRaf();
             if (quietTimer) clearTimeout(quietTimer);
             quietTimer = setTimeout(onQuiet, quiet);
           });
@@ -166,6 +175,7 @@ export async function waitForPageSettled(
           const finish = (ok: boolean) => {
             if (finished) return;
             finished = true;
+            cancelPendingRaf();
             if (quietTimer) clearTimeout(quietTimer);
             clearTimeout(hardTimer);
             observer.disconnect();
@@ -173,8 +183,13 @@ export async function waitForPageSettled(
           };
 
           const onQuiet = () => {
-            if (typeof g.requestAnimationFrame === 'function') {
-              g.requestAnimationFrame(() => finish(true));
+            // Chromium pauses `requestAnimationFrame` in minimized/background windows (`document.hidden`),
+            // so skip rAF when hidden to avoid stalling until `hardTimer`.
+            if (!g.document?.hidden && typeof g.requestAnimationFrame === 'function') {
+              rafId = g.requestAnimationFrame(() => {
+                rafId = undefined;
+                finish(true);
+              });
             } else {
               finish(true);
             }
@@ -199,6 +214,14 @@ export async function waitForPageSettled(
       await page.waitForLoadState('domcontentloaded', { timeout: left }).catch(() => {});
     }
     domSettled = tracker.inflightCount(page) === 0;
+  }
+
+  // Re-check for debounced/effect-triggered network requests started while DOM was settling.
+  if (domSettled && tracker.inflightCount(page) > 0) {
+    const extraNetworkBudget = Math.max(0, deadline - Date.now());
+    if (extraNetworkBudget > 50) {
+      await tracker.waitForNetworkQuiescence(page, extraNetworkBudget);
+    }
   }
 
   const finalInflight = tracker.inflightCount(page);

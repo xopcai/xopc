@@ -94,13 +94,20 @@ function normalizedCoords(
   clientX: number,
   clientY: number,
   fallbackViewport?: { width: number; height: number } | null,
+  clampToBounds = false,
 ): { x: number; y: number } | null {
   const box = contentBox(el, fallbackViewport);
   if (!box) return null;
   const relX = (clientX - box.left) / box.drawW;
   const relY = (clientY - box.top) / box.drawH;
-  if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
+  if (!clampToBounds && (relX < 0 || relX > 1 || relY < 0 || relY > 1)) return null;
   return { x: Math.min(1, Math.max(0, relX)), y: Math.min(1, Math.max(0, relY)) };
+}
+
+function normalizeWheelDelta(delta: number, deltaMode: number): number {
+  const scale = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1;
+  const scaled = Number.isFinite(delta) ? delta * scale : 0;
+  return Math.max(-2000, Math.min(2000, Math.round(scaled)));
 }
 
 function resolveRemoteAddressUrl(raw: string): string | null {
@@ -150,8 +157,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   const lastHoverSentAtRef = useRef(0);
   const lastEpoch = useRef(0);
   const httpQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const pendingHttpMoveRef = useRef<Record<string, unknown> | null>(null);
-  const pendingHttpTextRef = useRef('');
+  const pendingHttpMoveRef = useRef<{ event: Record<string, unknown> } | null>(null);
+  const pendingHttpWheelRef = useRef<{ x: number; y: number; deltaX: number; deltaY: number } | null>(null);
+  const pendingHttpTextRef = useRef<{ text: string } | null>(null);
+  const lastClickTrackerRef = useRef<{ at: number; clientX: number; clientY: number; button: number; count: 1 | 2 | 3 } | null>(null);
   const [frameUrl, setFrameUrl] = useState('');
   const [frameOverlay, setFrameOverlay] = useState<ManagedBrowserOverlayTelemetry | null>(null);
   const [frameInPageOverlay, setFrameInPageOverlay] = useState<boolean | null>(null);
@@ -182,7 +191,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       lastEpoch.current = epoch;
       seqRef.current = 0;
       pendingHttpMoveRef.current = null;
-      pendingHttpTextRef.current = '';
+      pendingHttpWheelRef.current = null;
+      pendingHttpTextRef.current = null;
     }
 
     // Fast path: ordered WebRTC DataChannel.
@@ -193,13 +203,18 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
     // Fallback path: serialize HTTP POSTs strictly so sequence numbers never arrive out-of-order (409).
     if (event.kind === 'pointer' && event.phase === 'move') {
-      const hadPending = pendingHttpMoveRef.current !== null;
-      pendingHttpMoveRef.current = event;
-      if (hadPending) return;
+      pendingHttpWheelRef.current = null;
+      pendingHttpTextRef.current = null;
+      if (pendingHttpMoveRef.current) {
+        pendingHttpMoveRef.current.event = event;
+        return;
+      }
+      const slot = { event };
+      pendingHttpMoveRef.current = slot;
       httpQueueRef.current = httpQueueRef.current.then(async () => {
-        const nextMove = pendingHttpMoveRef.current;
-        pendingHttpMoveRef.current = null;
-        if (!nextMove) return;
+        if (pendingHttpMoveRef.current === slot) {
+          pendingHttpMoveRef.current = null;
+        }
         const active = statusRef.current;
         if (!active?.ownControl || active.controlEpoch !== epoch) return;
         const sequence = ++seqRef.current;
@@ -207,7 +222,48 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ clientId, epoch, seq: sequence, event: nextMove }),
+            body: JSON.stringify({ clientId, epoch, seq: sequence, event: slot.event }),
+          });
+          if (res.status === 409) await refresh();
+        } catch {
+          /* Next status poll reconciles control state. */
+        }
+      });
+      return;
+    }
+
+    // Coalesce high-frequency trackpad wheel events so scrolling stays responsive and avoids 429 backpressure.
+    if (event.kind === 'wheel' && typeof event.x === 'number' && typeof event.y === 'number') {
+      pendingHttpMoveRef.current = null;
+      pendingHttpTextRef.current = null;
+      const dx = typeof event.deltaX === 'number' ? event.deltaX : 0;
+      const dy = typeof event.deltaY === 'number' ? event.deltaY : 0;
+      if (pendingHttpWheelRef.current) {
+        pendingHttpWheelRef.current.x = event.x;
+        pendingHttpWheelRef.current.y = event.y;
+        pendingHttpWheelRef.current.deltaX = Math.max(-2000, Math.min(2000, pendingHttpWheelRef.current.deltaX + dx));
+        pendingHttpWheelRef.current.deltaY = Math.max(-2000, Math.min(2000, pendingHttpWheelRef.current.deltaY + dy));
+        return;
+      }
+      const slot = { x: event.x, y: event.y, deltaX: dx, deltaY: dy };
+      pendingHttpWheelRef.current = slot;
+      httpQueueRef.current = httpQueueRef.current.then(async () => {
+        if (pendingHttpWheelRef.current === slot) {
+          pendingHttpWheelRef.current = null;
+        }
+        const active = statusRef.current;
+        if (!active?.ownControl || active.controlEpoch !== epoch) return;
+        const sequence = ++seqRef.current;
+        try {
+          const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clientId,
+              epoch,
+              seq: sequence,
+              event: { kind: 'wheel', x: slot.x, y: slot.y, deltaX: slot.deltaX, deltaY: slot.deltaY },
+            }),
           });
           if (res.status === 409) await refresh();
         } catch {
@@ -219,13 +275,19 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
     // Coalesce consecutive text characters queued behind an in-flight HTTP input POST so typing stays snappy.
     if (event.kind === 'text' && typeof event.text === 'string') {
-      const hadPending = pendingHttpTextRef.current.length > 0;
-      pendingHttpTextRef.current = (pendingHttpTextRef.current + event.text).slice(0, 1024);
-      if (hadPending) return;
+      pendingHttpMoveRef.current = null;
+      pendingHttpWheelRef.current = null;
+      if (pendingHttpTextRef.current) {
+        pendingHttpTextRef.current.text = (pendingHttpTextRef.current.text + event.text).slice(0, 1024);
+        return;
+      }
+      const slot = { text: event.text.slice(0, 1024) };
+      pendingHttpTextRef.current = slot;
       const work = httpQueueRef.current.then(async () => {
-        const text = pendingHttpTextRef.current;
-        pendingHttpTextRef.current = '';
-        if (!text) return;
+        if (pendingHttpTextRef.current === slot) {
+          pendingHttpTextRef.current = null;
+        }
+        if (!slot.text) return;
         const active = statusRef.current;
         if (!active?.ownControl || active.controlEpoch !== epoch) return;
         const sequence = ++seqRef.current;
@@ -233,7 +295,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           const res = await apiFetch(apiUrl(`/api/browser/managed/${encodeURIComponent(conversationId)}/input`), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ clientId, epoch, seq: sequence, event: { kind: 'text', text } }),
+            body: JSON.stringify({ clientId, epoch, seq: sequence, event: { kind: 'text', text: slot.text } }),
           });
           if (res.status === 409) await refresh();
         } catch {
@@ -245,6 +307,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       return;
     }
 
+    // Seal all coalescing slots so subsequent move/wheel/text events never reorder ahead of discrete clicks/keys.
+    pendingHttpMoveRef.current = null;
+    pendingHttpWheelRef.current = null;
+    pendingHttpTextRef.current = null;
     const work = httpQueueRef.current.then(async () => {
       const active = statusRef.current;
       if (!active?.ownControl || active.controlEpoch !== epoch) return;
@@ -263,6 +329,12 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     httpQueueRef.current = work;
     await work;
   }, [clientId, conversationId, media.sendInput, refresh, statusRef]);
+
+  // Reset per-session frame flags whenever switching conversations or starting a new live session.
+  useEffect(() => {
+    setEnded(false);
+    setPrivacyPaused(false);
+  }, [conversationId, liveSessionId]);
 
   // Immediate-wakeup frame long-poll (fallback when WebRTC video is not active)
   useEffect(() => {
@@ -566,10 +638,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   }, [ownControl, status?.controlEpoch, status?.browserSessionId, vaultOrigin]);
 
   useEffect(() => {
-    if (!editingAddress && status?.url) {
-      setAddressDraft(status.url);
+    if (!editingAddress) {
+      setAddressDraft(status?.url ?? '');
     }
-  }, [editingAddress, status?.url]);
+  }, [editingAddress, status?.url, conversationId]);
 
   const focusStageInput = useCallback(() => {
     if (!statusRef.current?.ownControl) return;
@@ -695,7 +767,19 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     draggingRef.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
     const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
-    const clickCount = event.detail >= 3 ? 3 : event.detail === 2 ? 2 : 1;
+    // PointerEvent.detail is always 0 per spec, so synthesize double/triple click count from timing + proximity.
+    const now = performance.now();
+    const prevClick = lastClickTrackerRef.current;
+    let clickCount: 1 | 2 | 3 = 1;
+    if (
+      prevClick
+      && prevClick.button === event.button
+      && now - prevClick.at <= 450
+      && Math.hypot(event.clientX - prevClick.clientX, event.clientY - prevClick.clientY) <= 8
+    ) {
+      clickCount = prevClick.count >= 3 ? 3 : ((prevClick.count + 1) as 2 | 3);
+    }
+    lastClickTrackerRef.current = { at: now, clientX: event.clientX, clientY: event.clientY, button: event.button, count: clickCount };
     const mods = extractModifiers(event);
     void sendInput({
       kind: 'pointer',
@@ -716,7 +800,13 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
       if (now - lastHoverSentAtRef.current < 40) return;
       lastHoverSentAtRef.current = now;
     }
-    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null);
+    const coords = normalizedCoords(
+      el,
+      event.clientX,
+      event.clientY,
+      lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null,
+      draggingRef.current,
+    );
     if (!coords) return;
     void sendInput({ kind: 'pointer', phase: 'move', ...coords });
   };
@@ -739,9 +829,15 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     if (!draggingRef.current) return;
     draggingRef.current = false;
     focusStageInput();
-    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null) ?? { x: 0.5, y: 0.5 };
+    const coords = normalizedCoords(
+      el,
+      event.clientX,
+      event.clientY,
+      lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null,
+      true,
+    ) ?? { x: 0.5, y: 0.5 };
     const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left';
-    const clickCount = event.detail >= 3 ? 3 : event.detail === 2 ? 2 : 1;
+    const clickCount = lastClickTrackerRef.current?.count ?? 1;
     const mods = extractModifiers(event);
     void sendInput({
       kind: 'pointer',
@@ -753,13 +849,31 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     });
   };
 
-  const handleSurfaceWheel = (el: HTMLImageElement | HTMLVideoElement | null, event: React.WheelEvent<HTMLElement>) => {
-    if (!ownControl || !el) return;
-    const coords = normalizedCoords(el, event.clientX, event.clientY, lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null);
-    if (!coords) return;
-    event.preventDefault();
-    void sendInput({ kind: 'wheel', ...coords, deltaX: event.deltaX, deltaY: event.deltaY });
-  };
+  // Attach a non-passive wheel listener so preventDefault() stops outer page scroll cleanly in React 19.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !ownControl) return;
+    const onWheel = (event: WheelEvent) => {
+      const surfaceEl = showVideo ? media.videoRef.current : imgRef.current;
+      if (!surfaceEl) return;
+      const coords = normalizedCoords(
+        surfaceEl,
+        event.clientX,
+        event.clientY,
+        lastNaturalSizeRef.current ?? statusRef.current?.viewport ?? null,
+      );
+      if (!coords) return;
+      event.preventDefault();
+      void sendInput({
+        kind: 'wheel',
+        ...coords,
+        deltaX: normalizeWheelDelta(event.deltaX, event.deltaMode),
+        deltaY: normalizeWheelDelta(event.deltaY, event.deltaMode),
+      });
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [ownControl, showVideo, media.videoRef, sendInput, statusRef]);
 
   const transportBadge = useMemo(() => {
     if (ended || privacyPaused || (!showVideo && !frameUrl)) return null;
@@ -1061,7 +1175,10 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             spellCheck={false}
             style={imeInputStyle}
             className="pointer-events-none absolute z-10 border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none"
-            onBlur={() => { imeComposingRef.current = false; }}
+            onBlur={(event) => {
+              imeComposingRef.current = false;
+              event.currentTarget.value = '';
+            }}
             onCompositionStart={() => { imeComposingRef.current = true; }}
             onCompositionEnd={(event) => {
               imeComposingRef.current = false;
@@ -1115,9 +1232,6 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             draggingRef.current = false;
             void sendInput({ kind: 'pointer', phase: 'cancel', x: 0.5, y: 0.5 });
           }}
-          onWheel={(event) => {
-            if (showVideo) handleSurfaceWheel(media.videoRef.current, event);
-          }}
           className={showVideo && !privacyPaused
             ? `min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : canDirectTakeover ? 'cursor-pointer' : ''}`
             : privacyPaused ? 'hidden' : 'pointer-events-none absolute inset-0 h-full w-full opacity-0'}
@@ -1157,7 +1271,6 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
               draggingRef.current = false;
               void sendInput({ kind: 'pointer', phase: 'cancel', x: 0.5, y: 0.5 });
             }}
-            onWheel={(event) => handleSurfaceWheel(imgRef.current, event)}
             className={`min-h-0 h-full w-full flex-1 select-none object-contain ${ownControl ? 'cursor-default' : canDirectTakeover ? 'cursor-pointer' : ''}`}
           />
         ) : (

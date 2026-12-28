@@ -9,17 +9,28 @@ import type {
 
 import {
   assertTabControl,
+  clearPreEnabledRuntime,
   detach,
   ensureAttached,
   isDebuggableUrl,
   onTabCdpEvent,
+  refreshPreEnabledRuntime,
   sendCommand,
   sendCommandIfAttached,
 } from './cdp';
 
 const MAX_BUFFERED_EVENTS = 500;
+// Stay comfortably under REALTIME_MAX_CLIENT_FRAME_BYTES (256 KiB) after envelope overhead.
+const MAX_DRAIN_EVENT_BYTES = 160_000;
 const VAULT_ISOLATED_WORLD_NAME = 'xopc-vault-fill';
 const TAB_CLOSED_SYNTHETIC_METHOD = 'xopc.tabClosed';
+// Only drop events with zero Playwright core listeners (never drop Network.loadingFinished or *ExtraInfo).
+const DROPPED_NOISY_CDP_METHODS = new Set([
+  'Network.dataReceived',
+  'Debugger.scriptParsed',
+  'Debugger.scriptFailedToParse',
+]);
+const utf8Encoder = new TextEncoder();
 
 export interface ExtensionCdpEvent {
   tabId: string;
@@ -100,6 +111,9 @@ function ensureTabEventSubscription(tabId: number): void {
       notifyWaiters();
       return;
     }
+    if (DROPPED_NOISY_CDP_METHODS.has(method)) {
+      return;
+    }
     eventQueue.push({
       tabId: String(tabId),
       method,
@@ -113,14 +127,49 @@ function ensureTabEventSubscription(tabId: number): void {
   subscribedTabs.set(tabId, unsub);
 }
 
-function drainEvents(): ExtensionCdpEvent[] {
-  if (!eventQueue.length && pendingScreencastFrames.size === 0) return [];
-  const drained = eventQueue.length ? eventQueue.splice(0, eventQueue.length) : [];
-  if (pendingScreencastFrames.size > 0) {
-    for (const frameEvent of pendingScreencastFrames.values()) {
-      drained.push(frameEvent);
+function estimateUtf8Bytes(value: unknown): number {
+  try {
+    return utf8Encoder.encode(JSON.stringify(value)).byteLength;
+  } catch {
+    return 1024;
+  }
+}
+
+function drainEvents(options?: {
+  includeScreencast?: boolean;
+  maxBytes?: number;
+  allowFirstOversize?: boolean;
+}): ExtensionCdpEvent[] {
+  const includeScreencast = options?.includeScreencast !== false;
+  const maxBytes = options?.maxBytes ?? MAX_DRAIN_EVENT_BYTES;
+  const allowFirstOversize = options?.allowFirstOversize !== false;
+  if (!eventQueue.length && (!includeScreencast || pendingScreencastFrames.size === 0)) return [];
+
+  const drained: ExtensionCdpEvent[] = [];
+  let usedBytes = 0;
+
+  while (eventQueue.length > 0) {
+    const next = eventQueue[0]!;
+    const bytes = estimateUtf8Bytes(next);
+    if (usedBytes + bytes > maxBytes && (drained.length > 0 || !allowFirstOversize)) {
+      break;
     }
-    pendingScreencastFrames.clear();
+    eventQueue.shift();
+    drained.push(next);
+    usedBytes += bytes;
+  }
+
+  if (includeScreencast && pendingScreencastFrames.size > 0) {
+    for (const [tabId, frameEvent] of pendingScreencastFrames.entries()) {
+      const bytes = estimateUtf8Bytes(frameEvent);
+      if (usedBytes + bytes > maxBytes && (drained.length > 0 || !allowFirstOversize)) {
+        // Leave remaining screencast frames queued so they are never lost without ACK.
+        break;
+      }
+      pendingScreencastFrames.delete(tabId);
+      drained.push(frameEvent);
+      usedBytes += bytes;
+    }
   }
   return drained;
 }
@@ -214,7 +263,13 @@ export async function executeExtensionRelayInput(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const code = /BROWSER_CONTROL_REVOKED/i.test(message) ? 'POLICY_REQUIRES_USER' : 'DRIVER_UNAVAILABLE';
+    const code = /BROWSER_CONTROL_REVOKED/i.test(message)
+      ? 'POLICY_REQUIRES_USER'
+      : /BLOCKED_URL/i.test(message)
+        ? 'BLOCKED_URL'
+        : /SESSION_NOT_FOUND/i.test(message)
+          ? 'SESSION_NOT_FOUND'
+          : 'DRIVER_UNAVAILABLE';
     return { ok: false, code, message };
   }
 }
@@ -242,8 +297,8 @@ async function handleCdpRelay(
       if (typeof tab.id !== 'number') throw new Error('Chrome failed to create tab.');
       managedRelayTabIds.add(tab.id);
       await placeTabInXopcGroup(tab.id);
-      await ensureAttached(tab.id);
       ensureTabEventSubscription(tab.id);
+      await ensureAttached(tab.id);
       return {
         tab: {
           tabId: String(tab.id),
@@ -285,10 +340,24 @@ async function handleCdpRelay(
       if (!Number.isInteger(tabId)) throw new Error('Invalid tabId.');
       if (!input.method) throw new Error('CDP method is required.');
       ensureTabEventSubscription(tabId);
-      const result = await sendCommand(tabId, input.method, input.params ?? {});
+      let rawResult: unknown;
+      if (input.method === 'Runtime.enable' && await refreshPreEnabledRuntime(tabId)) {
+        rawResult = {};
+      } else {
+        rawResult = await sendCommand(tabId, input.method, input.params ?? {});
+        if (input.method === 'Runtime.enable') {
+          clearPreEnabledRuntime(tabId);
+        }
+      }
+      const result = (rawResult && typeof rawResult === 'object' ? rawResult : {}) as Record<string, unknown>;
+      const resultBytes = estimateUtf8Bytes(result);
+      const remainingBudget = Math.max(0, MAX_DRAIN_EVENT_BYTES - resultBytes);
       return {
-        result: (result && typeof result === 'object' ? result : {}) as Record<string, unknown>,
-        events: drainEvents(),
+        result,
+        // Never piggyback large screencast frames onto command replies (poll_events drains them).
+        events: remainingBudget > 4_096
+          ? drainEvents({ includeScreencast: false, maxBytes: remainingBudget, allowFirstOversize: false })
+          : [],
       };
     }
 
@@ -319,9 +388,34 @@ async function handleFocusTab(input: BrowserLiveFocusTabInput): Promise<Record<s
 }
 
 async function handleLiveVaultFill(input: BrowserLiveVaultFillInput): Promise<Record<string, unknown>> {
-  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const tabId = active?.id;
-  if (typeof tabId !== 'number') throw new Error('No active Chrome tab for Vault fill.');
+  let tabId = input.tabId;
+  let tabUrl: string | undefined;
+  if (typeof tabId === 'number') {
+    if (typeof chrome.tabs.get === 'function') {
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        tabUrl = tab?.url;
+      } catch {
+        throw new Error(`SESSION_NOT_FOUND: Chrome tab ${tabId} is no longer open.`);
+      }
+    }
+  } else {
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    tabId = active?.id;
+    tabUrl = active?.url;
+  }
+  if (typeof tabId !== 'number') throw new Error('SESSION_NOT_FOUND: No Chrome tab available for Vault fill.');
+  if (tabUrl && input.origin) {
+    let actualOrigin: string | undefined;
+    try {
+      actualOrigin = new URL(tabUrl).origin;
+    } catch {
+      actualOrigin = undefined;
+    }
+    if (actualOrigin !== input.origin) {
+      throw new Error('BLOCKED_URL: Chrome tab origin no longer matches the login site.');
+    }
+  }
   await ensureAttached(tabId);
   const tree = await sendCommand(tabId, 'Page.getFrameTree', {}) as {
     frameTree: { frame: { id: string } };
@@ -336,7 +430,10 @@ async function handleLiveVaultFill(input: BrowserLiveVaultFillInput): Promise<Re
     expression: input.script,
     returnByValue: true,
     awaitPromise: false,
-  }) as { result?: { value?: Record<string, unknown> } };
+  }) as { result?: { value?: Record<string, unknown> }; exceptionDetails?: unknown };
+  if (evalRes.exceptionDetails) {
+    return { vault: {} };
+  }
   return { vault: evalRes.result?.value ?? {} };
 }
 
@@ -387,6 +484,9 @@ export function wrapRelayResult(
       },
     };
   }
+  const live = action === 'live_vault_fill' && outcome.data.vault && typeof outcome.data.vault === 'object'
+    ? outcome.data.vault
+    : undefined;
   return {
     ok: true,
     receipt: {
@@ -395,6 +495,7 @@ export function wrapRelayResult(
       durationMs: 0,
       verified: true,
       data: outcome.data,
+      ...(live ? { live } : {}),
     } as never,
   };
 }

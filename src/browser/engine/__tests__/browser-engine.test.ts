@@ -44,6 +44,14 @@ beforeAll(async () => {
       </body></html>`);
       return;
     }
+    if (url === '/csp') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': "default-src 'self'; script-src 'none'",
+      });
+      res.end('<!doctype html><html><head><title>Strict CSP Page</title></head><body><button id="hit" style="position:fixed;left:600px;top:360px;width:80px;height:80px">Hit</button></body></html>');
+      return;
+    }
     if (url === '/api/probe') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ fareCode: 'G101', accessToken: 'secret_tok_999' }));
@@ -392,6 +400,16 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       });
       // Main-frame route guard aborts cross-domain navigation initiated via JS.
       expect(String(r.ok ? r.value : r.factsHeader)).not.toContain(`http://localhost:${port}`);
+
+      // Opening a new tab must NOT bypass crossDomainNavigation: 'deny'.
+      const newTabRes = await crossDomainSess.engine.run(crossDomainSess.controller, {
+        code: `
+          await page.newTab(${JSON.stringify(`http://localhost:${port}/`)});
+          return page.url();
+        `,
+      });
+      expect(newTabRes.ok).toBe(false);
+      expect(newTabRes.text).toMatch(/cross-domain/i);
     } finally {
       await crossDomainSess.cleanup();
     }
@@ -474,6 +492,85 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       expect(entries.length).toBeGreaterThan(0);
       expect(entries[0]?.bodyPreview).toContain('G101');
       expect(entries[0]?.bodyPreview).not.toContain('secret_tok_999');
+    } finally {
+      controller.markClosed();
+      await context.close();
+    }
+  }, 20_000);
+
+  it('evaluates under strict CSP (no unsafe-eval), keeps Protected State per tab, and scales normalized live pointer coords', async () => {
+    const vault = new BrowserVaultService({ credentialsDir: join(tempDir, 'vault-p0') });
+    const entry = vault.create({
+      origin: baseUrl,
+      label: 'P0 Test',
+      username: 'alice@example.com',
+      password: 'UltraSecretP0Password!',
+      policy: 'auto',
+    });
+    const { context, controller, engine, liveHandle } = await createTestSession({ vault });
+    try {
+      // 1. Strict CSP page (`script-src 'none'`) still allows page.evaluate() with trailing comment + non-JSON args (RegExp/Date).
+      const cspRes = await engine.run(controller, {
+        code: `
+          await page.goto(${JSON.stringify(`${baseUrl}/csp`)});
+          const title = await page.evaluate((suffix) => document.title + suffix // trailing comment
+          , '!');
+          const rich = await page.evaluate(([re, dt]) => ({
+            matched: re instanceof RegExp && re.test(document.title),
+            iso: dt instanceof Date ? dt.toISOString() : null,
+          }), [/Strict CSP/i, new Date('2026-01-02T03:04:05.000Z')]);
+          return { title, rich };
+        `,
+      });
+      if (!cspRes.ok) throw new Error(cspRes.text);
+      expect(cspRes.value).toEqual({
+        title: 'Strict CSP Page!',
+        rich: { matched: true, iso: '2026-01-02T03:04:05.000Z' },
+      });
+
+      // 2. PlaywrightLiveHandle scales normalized [0, 1] pointer coordinates to viewport CSS pixels (1280x800).
+      await controller.page.evaluate(() => {
+        const w = window as unknown as { __clicks?: Array<{ x: number; y: number; shift: boolean }> };
+        w.__clicks = [];
+        document.addEventListener('click', (e) => {
+          w.__clicks!.push({ x: Math.round(e.clientX), y: Math.round(e.clientY), shift: e.shiftKey });
+        });
+      });
+      await liveHandle.dispatchInput({
+        kind: 'pointer',
+        phase: 'click',
+        x: 0.5,
+        y: 0.5,
+        button: 'left',
+        modifiers: ['Shift'],
+      });
+      const clicks = await controller.page.evaluate(() => (window as unknown as { __clicks: Array<{ x: number; y: number; shift: boolean }> }).__clicks);
+      expect(clicks).toEqual([{ x: 640, y: 400, shift: true }]);
+
+      // 3. Per-tab Protected State cannot be wiped by opening & switching tabs, and blocks page.waitForSelector attribute probes.
+      const protRes = await engine.run(controller, {
+        code: `
+          await page.goto(${JSON.stringify(`${baseUrl}/login`)});
+          await vault.fill(${JSON.stringify(entry.id)});
+          await page.newTab();
+          await page.switchTab(0);
+          let waitBlocked = false;
+          try {
+            await page.waitForSelector('input[value^="U"]', { timeout: 50 });
+          } catch (e) {
+            waitBlocked = String(e).includes('FORM_PROTECTED');
+          }
+          let evalBlocked = false;
+          try {
+            await page.evaluate(() => document.getElementById('pass')?.value);
+          } catch (e) {
+            evalBlocked = String(e).includes('FORM_PROTECTED');
+          }
+          return { waitBlocked, evalBlocked };
+        `,
+      });
+      if (!protRes.ok) throw new Error(protRes.text);
+      expect(protRes.value).toEqual({ waitBlocked: true, evalBlocked: true });
     } finally {
       controller.markClosed();
       await context.close();
