@@ -224,6 +224,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   sessionTitleOverride: String? = null,
   isTaskChatRoute: Boolean = false,
   isAutomationSetupRoute: Boolean = false,
+  isActive: Boolean = true,
   taskChrome: @Composable (() -> Unit, () -> Unit, @Composable () -> Unit) -> Unit = { _, _, _ -> }) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -249,8 +250,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   DisposableEffect(reader, speechChat) {
     onDispose { speechChat?.let(reader::leaveConversation) }
   }
-  LaunchedEffect(connection.selectedConversationId, connection.historyLoading) {
-    if (connection.selectedConversationId != null && !connection.historyLoading && !connection.chatError &&
+  LaunchedEffect(isActive, connection.selectedConversationId, connection.historyLoading) {
+    if (isActive && connection.selectedConversationId != null && !connection.historyLoading && !connection.chatError &&
       connection.messages.isEmpty() && connection.context == null && !connection.contextError) onReloadContext()
   }
   val selected = connection.conversationSummary(connection.selectedConversationId)
@@ -407,8 +408,8 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   val readAloudPlaybackAllowed = !voiceBusy && !musicPlaying && generatedMedia.presentedVideo == null
   val canToggleContinuousRead = !connection.historyLoading && speechChat != null &&
     (reader.state.continuousEnabled || selected?.isLocalDraft == true || !connection.historyTranscriptId.isNullOrBlank())
-  LaunchedEffect(reader, speechChat, connection.historyLoading, speechReplies, speechRowIds, speechLanguage, readAloudPlaybackAllowed) {
-    if (speechChat != null && !connection.historyLoading) {
+  LaunchedEffect(isActive, reader, speechChat, connection.historyLoading, speechReplies, speechRowIds, speechLanguage, readAloudPlaybackAllowed) {
+    if (isActive && speechChat != null && !connection.historyLoading) {
       reader.showConversation(speechChat, speechReplies, speechLanguage, readAloudPlaybackAllowed, speechRowIds)
     } else if (speechChat != null) {
       reader.leaveConversation(speechChat)

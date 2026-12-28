@@ -72,6 +72,7 @@ const WORKBENCH_CANVAS_PATHS = new Set([
   '/local-apps',
   '/automations',
   '/calendar',
+  '/user-model',
 ]);
 
 function resolvePageTransitionKey(routeKey: string): string {

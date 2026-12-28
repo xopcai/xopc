@@ -63,6 +63,7 @@ struct FloatingTabBar: View {
                 tabButton(for: tab)
             }
         }
+        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
         .padding(.horizontal, 3)
         .padding(.vertical, Self.pillPadding)
         .frame(maxWidth: .infinity)
@@ -75,7 +76,6 @@ struct FloatingTabBar: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: assistantUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.impact(weight: .medium), trigger: longPressRevision)

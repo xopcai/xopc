@@ -404,6 +404,7 @@ data class ConnectionUiState(
   val shares: ShareCenterUiState = ShareCenterUiState(),
   val me: MeUiState = MeUiState(),
   val assistantChatSnapshot: ChatSessionSnapshot? = null,
+  val ordinaryChatSnapshot: ChatSessionSnapshot? = null,
   val unavailableConversationId: String? = null,
   val unavailableConversationRevision: Int = 0,
 ) {
@@ -547,6 +548,63 @@ data class ConnectionUiState(
         chatError = false,
       )
     }
+  }
+
+  /**
+   * Returns a view bound to an ordinary session conversation synchronously from the
+   * in-memory snapshot when available, avoiding a 1-frame loading flicker while
+   * switching between Ada and Conversations tabs.
+   */
+  internal fun forSessionChat(conversationId: String?): ConnectionUiState? {
+    if (conversationId.isNullOrBlank()) return null
+    if (selectedConversationId == conversationId) return this
+    val snap = ordinaryChatSnapshot?.takeIf { it.conversationId == conversationId } ?: return null
+    return copy(
+      selectedConversationId = conversationId,
+      taskConversationTaskId = null,
+      automationConfigurationChat = false,
+      projectChatOriginId = null,
+      messages = snap.messages,
+      liveMessages = snap.liveMessages,
+      activeRunId = snap.activeRunId,
+      runProgress = snap.runProgress,
+      historyLoading = false,
+      historyTranscriptId = snap.historyTranscriptId,
+      historyLastSeq = snap.historyLastSeq,
+      historyBefore = snap.historyBefore,
+      draftText = snap.draftText,
+      draftRefs = snap.draftRefs,
+      draftAttachments = snap.draftAttachments,
+      draftReplyTo = snap.draftReplyTo,
+      pendingInput = snap.pendingInput,
+      sending = snap.sending,
+      optimisticText = snap.optimisticText,
+      chatSendMessageId = snap.chatSendMessageId,
+      optimisticPreviousUserId = snap.optimisticPreviousUserId,
+      models = snap.models,
+      selectedModelId = snap.selectedModelId,
+      thinkingLevel = snap.thinkingLevel,
+      serviceTier = snap.serviceTier,
+      modelConfigVersion = snap.modelConfigVersion,
+      agents = snap.agents,
+      agentAvatars = snap.agentAvatars,
+      selectedAgentId = snap.selectedAgentId,
+      context = snap.context,
+      clarification = snap.clarification,
+      secretRequests = snap.secretRequests,
+      secretRequestBusy = false,
+      secretRequestError = null,
+      chatScheduleState = snap.chatScheduleState,
+      chatScheduleBusy = false,
+      handoffFrom = snap.handoffFrom,
+      handoffs = snap.handoffs,
+      connectionWait = snap.connectionWait,
+      taskWelcome = snap.taskWelcome,
+      projectWelcome = snap.projectWelcome,
+      desktopChatTarget = snap.desktopChatTarget,
+      draftModelReady = snap.draftModelReady,
+      chatError = false,
+    )
   }
 }
 

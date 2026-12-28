@@ -81,7 +81,10 @@ export function MobileRouteTransition({
 
   const direction = directionRef.current;
   const shouldSlide = isMobile && !instantTraversal && direction !== 0;
-  const resolvedClassName = shouldSlide && className
+  // On mobile, strip CSS `page-enter` (opacity 0 -> 1 fade) completely:
+  // - Depth 0 -> 0 tab switches stay instant with zero blank-frame flash.
+  // - Depth changes (push/pop) run spring horizontal slide without double animation.
+  const resolvedClassName = isMobile && className
     ? className.replace(/\bpage-enter\b/g, '').trim()
     : className;
 
@@ -120,7 +123,7 @@ export function MobileRouteTransition({
 
   return (
     <div
-      key={transitionKey}
+      key={isMobile ? 'mobile-route-outlet' : transitionKey}
       ref={containerRef}
       data-mobile-route-depth={depth}
       data-mobile-route-direction={shouldSlide ? direction : 0}

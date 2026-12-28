@@ -1607,13 +1607,20 @@ internal fun NotesListContent(state: NotesUiState, search: String, onSearchChang
   statusOptions: List<SegmentOption<String>> = emptyList(),
   bottomContentPadding: Dp = 20.dp) {
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
+  var userPullRefreshing by remember { mutableStateOf(false) }
+  LaunchedEffect(state.loading) {
+    if (!state.loading) userPullRefreshing = false
+  }
   Column(modifier = modifier.padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (statusOptions.isNotEmpty()) {
       SegmentedTabs(statusOptions, state.status, onStatus, minimumSegmentWidth = 56.dp, swipeToSelect = true)
     }
     XopcPullToRefreshBox(
-      isRefreshing = state.loading && state.items.isNotEmpty(),
-      onRefresh = onSubmit,
+      isRefreshing = userPullRefreshing && state.loading && state.items.isNotEmpty(),
+      onRefresh = {
+        userPullRefreshing = true
+        onSubmit()
+      },
       modifier = Modifier.weight(1f).fillMaxWidth()
         .then(if (statusOptions.isNotEmpty()) Modifier.swipePageSelection(statusOptions.map { it.value }, state.status, onSelect = onStatus) else Modifier),
     ) {

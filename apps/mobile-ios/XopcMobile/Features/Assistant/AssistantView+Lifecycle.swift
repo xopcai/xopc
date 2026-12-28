@@ -59,14 +59,23 @@ extension AssistantView {
     }
 
     func observeDesktopTarget() async {
-        desktopChatTarget = nil
-        guard isActive, scenePhase == .active, let conversation, !conversation.isDraft else { return }
+        guard let conversation, !conversation.isDraft else {
+            desktopChatTarget = nil
+            return
+        }
+        // Keep the last known desktop target cached across tab switches so returning
+        // to the chat tab does not flash the execution-target collar off and back on.
+        guard isActive, scenePhase == .active else { return }
         let client = GatewayClient(configuration: configuration)
         while !Task.isCancelled {
             do {
                 let response: GatewayEnvelope<DesktopChatTarget> = try await client
                     .request(path: "/api/endpoint-tools/targets/\(conversation.id)")
-                guard !Task.isCancelled, let target = response.payload, target.deviceName != nil else { return }
+                guard !Task.isCancelled else { return }
+                guard let target = response.payload, target.deviceName != nil else {
+                    desktopChatTarget = nil
+                    return
+                }
                 desktopChatTarget = target
                 try await Task.sleep(for: .seconds(5))
             } catch { return }

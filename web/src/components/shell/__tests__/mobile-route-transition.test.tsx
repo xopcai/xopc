@@ -59,13 +59,17 @@ describe('MobileRouteTransition', () => {
 
     const node = () => container.querySelector<HTMLElement>('[data-mobile-route-depth]')!;
 
-    // Initial top-level tab
+    // Initial top-level tab — mobile strips CSS page-enter to prevent opacity-0 tab flashes
     render('/tasks', 'work');
-    expect(node().getAttribute('data-mobile-route-direction')).toBe('0');
+    const initialWrapper = node();
+    expect(initialWrapper.getAttribute('data-mobile-route-direction')).toBe('0');
+    expect(initialWrapper.classList.contains('page-enter')).toBe(false);
 
-    // Sibling top-level tab switch -> instant (direction 0)
+    // Sibling top-level tab switch -> instant (direction 0), reuses same wrapper DOM node without remount flash
     render('/notes', 'library');
+    expect(node()).toBe(initialWrapper);
     expect(node().getAttribute('data-mobile-route-direction')).toBe('0');
+    expect(node().classList.contains('page-enter')).toBe(false);
 
     // Push into detail -> direction 1, strips CSS page-enter to avoid double animation
     render('/chat/abc', 'chat');
@@ -84,6 +88,28 @@ describe('MobileRouteTransition', () => {
     markHistoryTraversal(Date.now());
     render('/projects', 'work');
     expect(node().getAttribute('data-mobile-route-direction')).toBe('0');
+  });
+
+  it('keeps CSS page-enter and transitionKey remounting intact on desktop viewports', () => {
+    mediaState.mobile = false;
+    const render = (pathname: string, transitionKey: string) => {
+      act(() => {
+        root.render(
+          <MobileRouteTransition pathname={pathname} transitionKey={transitionKey} className="page-enter">
+            <div>{pathname}</div>
+          </MobileRouteTransition>,
+        );
+      });
+    };
+
+    const node = () => container.querySelector<HTMLElement>('[data-mobile-route-depth]')!;
+    render('/tasks', 'work');
+    const workNode = node();
+    expect(workNode.classList.contains('page-enter')).toBe(true);
+
+    render('/notes', 'library');
+    expect(node()).not.toBe(workNode);
+    expect(node().classList.contains('page-enter')).toBe(true);
   });
 
   it('preserves mounted children across intra-domain depth and sibling detail changes', () => {

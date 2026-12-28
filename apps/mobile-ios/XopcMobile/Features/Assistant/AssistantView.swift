@@ -181,6 +181,7 @@ struct AssistantView<Dock: View>: View {
                 timestampReferenceDate = Date()
             }
             .task(id: desktopTargetObservationKey) { await observeDesktopTarget() }
+            .onChange(of: conversation?.id) { _, _ in desktopChatTarget = nil }
             .task(id: browserLiveObservationKey) {
                 if isActive, scenePhase == .active, let conversation, !conversation.isDraft {
                     browserLive?.observeConversation(conversation.id, activeRun: state.isRunActive)
