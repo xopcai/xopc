@@ -56,12 +56,13 @@ export class StagedVaultSaveStore {
       return { saved: 0, discarded: 1 };
     }
 
+    const trimmedTotp = staged.totpSecret?.trim();
     const existing = vault.list(staged.origin).find((item) => item.username === staged.username);
     const stored = existing
       ? vault.update(existing.id, {
           password: staged.password,
           ...(staged.label !== undefined ? { label: staged.label } : {}),
-          ...(staged.totpSecret !== undefined ? { totpSecret: staged.totpSecret } : {}),
+          ...(trimmedTotp ? { totpSecret: trimmedTotp } : {}),
           ...(staged.policy !== undefined ? { policy: staged.policy } : {}),
         })
       : vault.create({
@@ -69,7 +70,7 @@ export class StagedVaultSaveStore {
           label: staged.label,
           username: staged.username,
           password: staged.password,
-          totpSecret: staged.totpSecret,
+          ...(trimmedTotp ? { totpSecret: trimmedTotp } : {}),
           policy: staged.policy,
         });
 

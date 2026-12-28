@@ -4,10 +4,7 @@ import type { RealtimeAudience } from '../../realtime/broker.js';
 import { getBrowserResumeInput, isBrowserAssistanceSuspended, requireBrowserAssistance } from '../../browser/assistance.js';
 import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
 import {
-  detectAssistantBarrierBlocker,
   detectAssistantTakeoverIntent,
-  detectBrowserLoginFormHints,
-  detectBrowserTakeoverBarrier,
   inferTakeoverCategory,
 } from '../../browser/takeover-detection.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';

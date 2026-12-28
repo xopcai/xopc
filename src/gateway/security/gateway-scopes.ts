@@ -81,6 +81,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return methodScope(method, 'sessions.read', 'sessions.write');
   }
   if (/^\/api\/browser\/preview\/[^/]+\/snapshot$/.test(path)) return methodScope(method, 'sessions.read', 'device.self');
+  if (method === 'GET' && /^\/api\/browser\/preview\/[^/]+\/outcome-thumbnail$/.test(path)) return 'sessions.read';
   if (method === 'GET' && /^\/api\/browser\/preview\/[^/]+$/.test(path)) return 'sessions.read';
   if (method === 'GET' && /^\/api\/browser\/extension\/[^/]+\/assistance$/.test(path)) return 'sessions.read';
   if (method === 'POST' && /^\/api\/browser\/extension\/[^/]+\/handback$/.test(path)) return 'agents.run';

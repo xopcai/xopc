@@ -77,9 +77,14 @@ export interface UnifiedPlaywrightSession {
   readonly fillCredentials?: (
     origin: string,
     credentials: { username: string; password: string },
+    options?: { focusForSubmit?: boolean },
   ) => Promise<{ filledUsername: boolean; filledPassword: boolean }>;
   /** Optional Electron HKDF sealed TOTP fill delegate. */
-  readonly fillTotpCode?: (origin: string, code: string) => Promise<{ filled: boolean }>;
+  readonly fillTotpCode?: (
+    origin: string,
+    code: string,
+    options?: { focusForSubmit?: boolean },
+  ) => Promise<{ filled: boolean }>;
   /** Optional hook to temporarily allow an ephemeral Gateway-owned loopback port through ManagedChromeNetworkGuardProxy. */
   readonly registerInternalLoopbackPort?: (port: number) => () => void;
   close(): Promise<void>;
@@ -235,24 +240,27 @@ export async function launchUnifiedPlaywrightSession(
       );
       const relay = new VirtualCdpServer(backend, constraint);
       const wsUrl = await relay.start();
+      let browser: Browser | undefined;
       try {
-        const browser = await chromium.connectOverCDP(wsUrl, { timeout: 15_000 });
+        browser = await chromium.connectOverCDP(wsUrl, { timeout: 15_000 });
         const context = browser.contexts()[0] ?? await browser.newContext();
         const initialPage = context.pages()[0] ?? await context.newPage();
+        const activeBrowser = browser;
         return {
           sessionId,
           backendKind: options.attachedTab ? 'chrome_attached_tab' : 'chrome_extension',
           driverKind: 'extension',
-          browser,
+          browser: activeBrowser,
           context,
           initialPage,
           close: async () => {
-            await browser.close().catch(() => {});
+            await activeBrowser.close().catch(() => {});
             await relay.close().catch(() => {});
             await backend.dispose().catch(() => {});
           },
         };
       } catch (err) {
+        await browser?.close().catch(() => {});
         await relay.close().catch(() => {});
         await backend.dispose().catch(() => {});
         throw err;
@@ -319,19 +327,24 @@ export async function launchUnifiedPlaywrightSession(
   // 2. External CDP endpoint
   if (config.driver.kind === 'cdp' && options.browserTarget !== 'builtin') {
     const browser = await chromium.connectOverCDP(config.driver.endpoint);
-    const context = browser.contexts()[0] ?? await browser.newContext();
-    const initialPage = context.pages()[0] ?? await context.newPage();
-    return {
-      sessionId,
-      backendKind: 'cdp',
-      driverKind: 'playwright',
-      browser,
-      context,
-      initialPage,
-      close: async () => {
-        await browser.close().catch(() => {});
-      },
-    };
+    try {
+      const context = browser.contexts()[0] ?? await browser.newContext();
+      const initialPage = context.pages()[0] ?? await context.newPage();
+      return {
+        sessionId,
+        backendKind: 'cdp',
+        driverKind: 'playwright',
+        browser,
+        context,
+        initialPage,
+        close: async () => {
+          await browser.close().catch(() => {});
+        },
+      };
+    } catch (err) {
+      await browser.close().catch(() => {});
+      throw err;
+    }
   }
 
   // 3. Managed Real Chrome (Default built-in engine when Chrome/Edge/Brave/Chromium is available).
@@ -399,11 +412,16 @@ export async function launchUnifiedPlaywrightSession(
       const initialPage = context.pages()[0] ?? await context.newPage();
 
       const fillCredentials = options.desktopFillSecret
-        ? async (origin: string, credentials: { username: string; password: string }) => {
+        ? async (
+            origin: string,
+            credentials: { username: string; password: string },
+            fillOptions?: { focusForSubmit?: boolean },
+          ) => {
             const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
               origin,
               username: credentials.username,
               password: credentials.password,
+              ...(fillOptions?.focusForSubmit ? { focusForSubmit: true } : {}),
             });
             const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
               version: EMBEDDED_BROWSER_PROTOCOL_VERSION,
@@ -419,10 +437,11 @@ export async function launchUnifiedPlaywrightSession(
         : undefined;
 
       const fillTotpCode = options.desktopFillSecret
-        ? async (origin: string, code: string) => {
+        ? async (origin: string, code: string, fillOptions?: { focusForSubmit?: boolean }) => {
             const sealed = sealDesktopFill(options.desktopFillSecret!, sessionId, {
               origin,
               code,
+              ...(fillOptions?.focusForSubmit ? { focusForSubmit: true } : {}),
             });
             const res = await invokeDesktopManaged(endpointTools, desktopEndpointId, conversationId, {
               version: EMBEDDED_BROWSER_PROTOCOL_VERSION,

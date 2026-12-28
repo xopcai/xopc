@@ -9,6 +9,7 @@ import { TaskRunRepository } from '../tasks/task-run-repository.js';
 
 import { browserSubagentRegistry } from './subagent-registry.js';
 import type { BrowserAssistanceCategory, BrowserLoginFormHints } from './takeover-detection.js';
+import { stagedVaultSaves } from './vault/staged-save.js';
 
 export interface BrowserAssistanceCheckpoint {
   resumeId?: string;
@@ -183,6 +184,7 @@ export function requireBrowserAssistance(
 }
 
 export function cancelBrowserAssistance(conversationId: string): void {
+  stagedVaultSaves.clear(conversationId);
   if (!isXopcDatabaseOpen()) return;
   runSqliteWriteTransaction(() => {
     const wait = isXopcDatabaseOpen() ? waits.get(conversationId) : undefined;
@@ -298,18 +300,46 @@ export function consumeBrowserAssistance(input: SessionInput): boolean {
   });
 }
 
-export function finishBrowserAssistance(input: SessionInput, succeeded: boolean): void {
+export type BrowserAssistanceFinishOutcome =
+  | boolean
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'suspended'
+  | 'interrupted';
+
+export function finishBrowserAssistance(input: SessionInput, outcome: BrowserAssistanceFinishOutcome): void {
   if (!isXopcDatabaseOpen()) return;
+  const resolvedOutcome = outcome === true ? 'completed' : outcome === false ? 'failed' : outcome;
   runSqliteWriteTransaction(() => {
     const wait = browserAssistance(input.conversationId);
     if (!wait || wait.queuedInputId !== input.id || !['queued', 'resuming'].includes(wait.status)) return;
+    if (resolvedOutcome === 'completed' || resolvedOutcome === 'suspended') {
+      waits.set(input.conversationId, {
+        ...wait,
+        status: 'completed',
+        version: wait.version + 1,
+      });
+      return;
+    }
+    if (resolvedOutcome === 'cancelled') {
+      waits.set(input.conversationId, {
+        ...wait,
+        status: 'cancelled',
+        version: wait.version + 1,
+      });
+      return;
+    }
+    const now = Date.now();
     const next: BrowserAssistance = {
       ...wait,
-      status: succeeded ? 'completed' : 'open',
-      ...(succeeded ? {} : { id: randomUUID(), queuedInputId: undefined }),
+      status: 'open',
+      id: randomUUID(),
+      queuedInputId: undefined,
+      pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
       version: wait.version + 1,
     };
-    if (!succeeded) markTaskWaiting(next);
+    markTaskWaiting(next);
     waits.set(input.conversationId, next);
   });
 }
@@ -317,16 +347,34 @@ export function finishBrowserAssistance(input: SessionInput, succeeded: boolean)
 export function reconcileBrowserAssistance(): string[] {
   if (!isXopcDatabaseOpen()) return [];
   const conversations: string[] = [];
-  for (const wait of waits.values()) {
-    if (browserAssistance(wait.conversationId)?.id !== wait.id) continue;
-    const input = wait.queuedInputId ? getSessionInputById(wait.conversationId, wait.queuedInputId) : undefined;
-    if (wait.status === 'resuming' || (wait.status === 'queued' && input?.status !== 'queued')) {
-      const next: BrowserAssistance = { ...wait, status: 'open', queuedInputId: undefined, id: randomUUID(), version: wait.version + 1 };
-      markTaskWaiting(next);
-      waits.set(wait.conversationId, next);
-    } else if (wait.status === 'queued') {
-      conversations.push(wait.conversationId);
+  runSqliteWriteTransaction(() => {
+    const now = Date.now();
+    for (const wait of [...waits.values()]) {
+      if (browserAssistance(wait.conversationId)?.id !== wait.id) continue;
+      const input = wait.queuedInputId ? getSessionInputById(wait.conversationId, wait.queuedInputId) : undefined;
+      if (wait.status === 'resuming' || (wait.status === 'queued' && input?.status !== 'queued')) {
+        if (input?.status === 'completed' || input?.status === 'suspended') {
+          waits.set(wait.conversationId, { ...wait, status: 'completed', version: wait.version + 1 });
+          continue;
+        }
+        if (input?.status === 'cancelled') {
+          waits.set(wait.conversationId, { ...wait, status: 'cancelled', version: wait.version + 1 });
+          continue;
+        }
+        const next: BrowserAssistance = {
+          ...wait,
+          status: 'open',
+          queuedInputId: undefined,
+          id: randomUUID(),
+          pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
+          version: wait.version + 1,
+        };
+        markTaskWaiting(next);
+        waits.set(wait.conversationId, next);
+      } else if (wait.status === 'queued') {
+        conversations.push(wait.conversationId);
+      }
     }
-  }
+  });
   return conversations;
 }

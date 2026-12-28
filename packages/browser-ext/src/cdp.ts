@@ -14,6 +14,8 @@ import { createLogger } from './logger';
 
 const log = createLogger('CDP');
 const attached = new Set<number>();
+const pendingAttaches = new Map<number, Promise<void>>();
+const preEnabledRuntimeTabs = new Set<number>();
 const focusEmulatedTabs = new Set<number>();
 const eventListeners = new Map<number, Set<(method: string, params: unknown, sessionId?: string) => void>>();
 const idleDetachTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -85,8 +87,20 @@ export function isDebuggableUrl(url?: string): boolean {
   );
 }
 
-/** Ensure chrome.debugger is attached to the given tab. */
+/** Ensure chrome.debugger is attached to the given tab (deduplicated across concurrent callers). */
 export async function ensureAttached(tabId: number): Promise<void> {
+  const inflight = pendingAttaches.get(tabId);
+  if (inflight) return inflight;
+  const task = ensureAttachedInner(tabId).finally(() => {
+    if (pendingAttaches.get(tabId) === task) {
+      pendingAttaches.delete(tabId);
+    }
+  });
+  pendingAttaches.set(tabId, task);
+  return task;
+}
+
+async function ensureAttachedInner(tabId: number): Promise<void> {
   await assertTabControl(tabId);
   try {
     const tab = await chrome.tabs.get(tabId);
@@ -117,10 +131,12 @@ export async function ensureAttached(tabId: number): Promise<void> {
   let lastError = '';
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    let attachedOnThisAttempt = false;
     try {
       await assertTabControl(tabId);
       await chrome.debugger.attach({ tabId }, '1.3');
       attached.add(tabId);
+      attachedOnThisAttempt = true;
       try {
         await assertTabControl(tabId);
       } catch (error) {
@@ -129,12 +145,16 @@ export async function ensureAttached(tabId: number): Promise<void> {
       }
 
       await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {});
+      preEnabledRuntimeTabs.add(tabId);
       await chrome.debugger.sendCommand({ tabId }, 'Page.enable', {});
       await chrome.debugger.sendCommand({ tabId }, 'Runtime.addBinding', { name: AGENT_OVERLAY_STOP_BINDING }).catch(() => {});
 
       log.debug('Attached to tab', { tabId, attempt });
       return;
     } catch (e) {
+      if (attachedOnThisAttempt) {
+        await detach(tabId).catch(() => {});
+      }
       await assertTabControl(tabId);
       lastError = e instanceof Error ? e.message : String(e);
       if (attempt < MAX_RETRIES) {
@@ -144,6 +164,23 @@ export async function ensureAttached(tabId: number): Promise<void> {
   }
 
   throw new Error(`Failed to attach debugger to tab ${tabId}: ${lastError}`);
+}
+
+/**
+ * When Playwright sends `Runtime.enable` to a tab where `ensureAttached` already
+ * enabled Runtime (for Stop overlay bindings), Chromium skips re-emitting
+ * `Runtime.executionContextCreated`. Cycle Runtime once and restore the binding.
+ */
+export async function refreshPreEnabledRuntime(tabId: number): Promise<boolean> {
+  if (!preEnabledRuntimeTabs.delete(tabId)) return false;
+  await sendCommand(tabId, 'Runtime.disable', {}).catch(() => {});
+  await sendCommand(tabId, 'Runtime.enable', {});
+  await sendCommand(tabId, 'Runtime.addBinding', { name: AGENT_OVERLAY_STOP_BINDING }).catch(() => {});
+  return true;
+}
+
+export function clearPreEnabledRuntime(tabId: number): void {
+  preEnabledRuntimeTabs.delete(tabId);
 }
 
 /** Cancel any pending idle auto-detach timer for a tab. */
@@ -173,6 +210,7 @@ export function scheduleIdleDetach(tabId: number, delayMs = DEFAULT_IDLE_DETACH_
 export async function detach(tabId: number): Promise<void> {
   cancelIdleDetach(tabId);
   focusEmulatedTabs.delete(tabId);
+  preEnabledRuntimeTabs.delete(tabId);
   if (!attached.has(tabId)) return;
   try {
     await chrome.debugger.detach({ tabId });
@@ -357,6 +395,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   cancelIdleDetach(source.tabId);
   attached.delete(source.tabId);
   focusEmulatedTabs.delete(source.tabId);
+  preEnabledRuntimeTabs.delete(source.tabId);
   if (reason === 'canceled_by_user') void pauseTabControl(source.tabId)
     .catch(error => { log.warn('Could not persist Chrome tab pause', { error: String(error) }); });
 });
@@ -365,6 +404,7 @@ chrome.tabs?.onRemoved?.addListener(tabId => {
   cancelIdleDetach(tabId);
   attached.delete(tabId);
   focusEmulatedTabs.delete(tabId);
+  preEnabledRuntimeTabs.delete(tabId);
   eventListeners.delete(tabId);
   void resumeTabControl(tabId).catch(() => {});
 });

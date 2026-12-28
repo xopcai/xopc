@@ -268,6 +268,7 @@ describe('gateway scopes', () => {
   });
 
   it('allows paired mobile clients to use in-chat browser assistance vault login and OTP endpoints', () => {
+    expect(requiredGatewayScope('GET', '/api/browser/preview/conv-1/outcome-thumbnail')).toBe('sessions.read');
     expect(requiredGatewayScope('GET', '/api/browser/assistance/conv-1/vault')).toBe('sessions.read');
     expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-login')).toBe('agents.run');
     expect(requiredGatewayScope('POST', '/api/browser/assistance/conv-1/vault-otp')).toBe('agents.run');

@@ -280,6 +280,7 @@ export interface BrowserLiveVaultFillInput extends BrowserInputBase {
   origin: string;
   script: string;
   kind: 'credentials' | 'totp';
+  tabId?: number;
 }
 
 export interface BrowserLiveViewportInput extends BrowserInputBase {

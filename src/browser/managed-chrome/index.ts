@@ -146,7 +146,8 @@ export async function launchManagedChromeSession(
       });
     });
 
-    if (windowMode === 'headed' && startMinimized) {
+    const actualWindowMode = instance.windowMode;
+    if (actualWindowMode === 'headed' && startMinimized) {
       await minimizeChromeWindowForPage(context, initialPage);
     }
 
@@ -159,11 +160,11 @@ export async function launchManagedChromeSession(
       browser: activeBrowser,
       context,
       initialPage: activePage,
-      windowMode,
+      windowMode: actualWindowMode,
       binary,
       instance,
       focusNativeWindow: async (anchorBounds?: WindowAnchorBounds) => {
-        if (windowMode !== 'headed') return;
+        if (actualWindowMode !== 'headed') return;
         const target = !activeTargetPage.isClosed()
           ? activeTargetPage
           : [...sessionPages].find((p) => !p.isClosed()) ?? context.pages()[0];
@@ -172,7 +173,7 @@ export async function launchManagedChromeSession(
         await focusChromeWindowForPage(context, target, instance.pid, anchorBounds);
       },
       minimizeNativeWindow: async () => {
-        if (windowMode !== 'headed') return;
+        if (actualWindowMode !== 'headed') return;
         const target = !activeTargetPage.isClosed()
           ? activeTargetPage
           : [...sessionPages].find((p) => !p.isClosed()) ?? context.pages()[0];

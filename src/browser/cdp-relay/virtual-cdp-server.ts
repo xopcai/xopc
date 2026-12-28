@@ -202,29 +202,27 @@ export class VirtualCdpServer {
   /** Notify connected Playwright clients when a tab closes out-of-band. */
   notifyTabClosed(tabId: string): void {
     const sessionIds = this.tabToSessions.get(tabId);
-    if (!sessionIds || sessionIds.size === 0) return;
-    const targetId = this.tabToTarget.get(tabId) ?? `page-${tabId}`;
-    const primarySessionId = this.primarySessionByTab.get(tabId);
+    const targetId = this.tabToTarget.get(tabId);
     this.tabToSessions.delete(tabId);
     this.primarySessionByTab.delete(tabId);
     this.screencastSessionsByTab.delete(tabId);
     this.fetchSessionsByTab.delete(tabId);
     this.tabToTarget.delete(tabId);
-    this.targetToTab.delete(targetId);
+    if (targetId) this.targetToTab.delete(targetId);
     this.tabInfoCache.delete(tabId);
+    if (!sessionIds || sessionIds.size === 0) return;
+    const resolvedTargetId = targetId ?? `page-${tabId}`;
     for (const sessionId of sessionIds) {
       this.sessionToTab.delete(sessionId);
       this.secondaryDomainsBySession.delete(sessionId);
-    }
-    if (primarySessionId) {
       this.broadcast({
         method: 'Target.detachedFromTarget',
-        params: { sessionId: primarySessionId, targetId },
+        params: { sessionId, targetId: resolvedTargetId },
       });
     }
     this.broadcast({
       method: 'Target.targetDestroyed',
-      params: { targetId },
+      params: { targetId: resolvedTargetId },
     });
   }
 
@@ -595,6 +593,9 @@ export class VirtualCdpServer {
 
   private async ensureSessionAndAttach(ws: WebSocket, tab: CdpRelayTabInfo): Promise<string> {
     this.tabInfoCache.set(tab.tabId, tab);
+    // Resolve target info (which may trigger debugger attach/CDP events) BEFORE registering
+    // the sessionId in tabToSessions so no session-scoped events broadcast prior to Target.attachedToTarget.
+    const targetInfo = await this.buildTargetInfo(tab);
     let sessions = this.tabToSessions.get(tab.tabId);
     if (!sessions) {
       sessions = new Set<string>();
@@ -607,7 +608,6 @@ export class VirtualCdpServer {
       sessions.add(sessionId);
       this.sessionToTab.set(sessionId, tab.tabId);
     }
-    const targetInfo = await this.buildTargetInfo(tab);
     this.send(ws, {
       method: 'Target.attachedToTarget',
       params: {

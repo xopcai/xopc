@@ -422,12 +422,22 @@ export class ManagedBrowserLiveRuntime {
     const entry = this.entries.get(conversationId);
     if (entry?.runId !== runId || status === 'suspended') return;
     if (status !== 'success' && status !== 'error' && status !== 'aborted' && status !== 'cancelled') return;
+    const wait = browserAssistance(conversationId);
+    // Note: when a `browser_resume` run ends normally (`success`/`cancelled`/`aborted`),
+    // `wait.status` is still `'resuming'` until `SessionInputCoordinator` calls `finishBrowserAssistance`
+    // right after `agent.run.ended`. Only preserve a `'resuming'` wait on `'error'` (which reopens it).
+    const hasActiveAssistance = Boolean(
+      wait
+      && wait.checkpoint.browserSessionId === entry.browserSessionId
+      && (wait.status === 'open' || wait.status === 'queued' || (wait.status === 'resuming' && status === 'error')),
+    );
+    // Preserve the live session while human takeover, Vault injection, or an active assistance wait is in progress.
+    if (entry.controlOwner || entry.vaultOwner || entry.takeoverPending || hasActiveAssistance) {
+      this.emitStatusChanged(conversationId);
+      return;
+    }
     const outcome = status === 'success' ? 'completed' : 'incomplete';
-    const eligibleForThumbnail = outcome === 'completed'
-      && !entry.controlOwner
-      && !entry.vaultOwner
-      && !entry.takeoverPending
-      && !entry.stopped;
+    const eligibleForThumbnail = outcome === 'completed' && !entry.stopped;
     const staleOrMissingFrame = !entry.lastCleanFrame
       || !entry.lastCleanFrameAt
       || (Date.now() - entry.lastCleanFrameAt > 1_000);
@@ -594,7 +604,11 @@ export class ManagedBrowserLiveRuntime {
   available(conversationId: string): boolean {
     const entry = this.entries.get(conversationId);
     if (!entry || entry.closed || entry.stopped) return false;
-    return this.deps.isRunActive(conversationId) || this.isSessionPinned(conversationId);
+    if (this.deps.isRunActive(conversationId) || this.isSessionPinned(conversationId)) return true;
+    // Keep a still-alive managed browser accessible for an open assistance wait even after
+    // the soft Cloud Cell `pinDeadlineAt` expires, so users are not locked out of live takeover/Vault.
+    const wait = browserAssistance(conversationId);
+    return Boolean(wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId);
   }
 
   status(conversationId: string, actorKey?: string, deviceId?: string): ManagedBrowserLiveSnapshot | undefined {
@@ -997,6 +1011,9 @@ export class ManagedBrowserLiveRuntime {
     if (entry.pendingInputs > 0) {
       throw new ManagedBrowserLiveError('BROWSER_CONTROL_BUSY', 'Input is still being applied. Try returning control again.', 409);
     }
+    if (wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId) {
+      this.deps.resumeBrowserAssistance(conversationId, wait.id);
+    }
     entry.controlOwner = undefined;
     entry.vaultOwner = undefined;
     entry.lastResolvedHintUrl = undefined;
@@ -1004,9 +1021,6 @@ export class ManagedBrowserLiveRuntime {
     this.deps.setHumanControlled?.(conversationId, false);
     this.refreshViewerPrivacy(entry);
     entry.handle.invalidateRefs();
-    if (wait?.status === 'open' && wait.checkpoint.browserSessionId === entry.browserSessionId) {
-      this.deps.resumeBrowserAssistance(conversationId, wait.id);
-    }
     this.deps.unpinSession(conversationId);
     const snapshot = this.status(conversationId, actorKey) ?? {
       available: false,
@@ -1224,7 +1238,10 @@ export class ManagedBrowserLiveRuntime {
       throw new ManagedBrowserLiveError('VIEWPORT_UNSUPPORTED', 'Dynamic viewport switching is not supported by this browser driver.', 409);
     }
     await entry.handle.setViewportPreset(preset);
-    const snapshot = this.status(conversationId, actorKey)!;
+    const snapshot = this.status(conversationId, actorKey);
+    if (!snapshot) {
+      throw new ManagedBrowserLiveError('BROWSER_SESSION_CLOSED', 'Browser session closed.', 404);
+    }
     this.emitStatusChanged(conversationId);
     return snapshot;
   }
@@ -1282,21 +1299,28 @@ export class ManagedBrowserLiveRuntime {
     owner.lastSeq = seq;
     owner.leaseExpiresAt = Date.now() + MANAGED_BROWSER_CONTROL_LEASE_MS;
 
-    // Coalesce high-frequency pointer moves when inputs are already queued (crucial for smooth slider CAPTCHAs).
+    // Coalesce high-frequency pointer moves when inputs are already queued (crucial for smooth slider CAPTCHAs),
+    // while sealing the slot on any non-move event so moves never reorder ahead of pointer down/up/click.
     if (event.kind === 'pointer' && event.phase === 'move' && entry.pendingInputs > 0) {
-      const hadPendingMove = Boolean(entry.pendingMoveEvent);
-      entry.pendingMoveEvent = { actorKey, epoch, event };
-      if (hadPendingMove) return;
+      if (entry.pendingMoveEvent) {
+        entry.pendingMoveEvent.actorKey = actorKey;
+        entry.pendingMoveEvent.epoch = epoch;
+        entry.pendingMoveEvent.event = event;
+        return;
+      }
+      const slot = { actorKey, epoch, event };
+      entry.pendingMoveEvent = slot;
       entry.pendingInputs += 1;
       const moveWork = entry.inputQueue.catch(() => {}).then(async () => {
-        const latest = entry.pendingMoveEvent;
-        entry.pendingMoveEvent = undefined;
-        if (!latest || entry.closed) return;
+        if (entry.pendingMoveEvent === slot) {
+          entry.pendingMoveEvent = undefined;
+        }
+        if (entry.closed) return;
         this.expireControlLeaseIfNeeded(entry);
-        if (!entry.controlOwner || entry.controlOwner.actorKey !== latest.actorKey || entry.controlOwner.epoch !== latest.epoch) {
+        if (!entry.controlOwner || entry.controlOwner.actorKey !== slot.actorKey || entry.controlOwner.epoch !== slot.epoch) {
           return;
         }
-        await entry.handle.dispatchInput(latest.event);
+        await entry.handle.dispatchInput(slot.event);
       }).finally(() => {
         entry.pendingInputs = Math.max(0, entry.pendingInputs - 1);
       });
@@ -1305,6 +1329,8 @@ export class ManagedBrowserLiveRuntime {
       return;
     }
 
+    // Seal any pending move slot so subsequent moves queue AFTER this non-move event.
+    entry.pendingMoveEvent = undefined;
     return this.queueInput(entry, actorKey, epoch, async () => {
       await entry.handle.dispatchInput(event);
       if (event.kind === 'navigate' || event.kind === 'tab') {

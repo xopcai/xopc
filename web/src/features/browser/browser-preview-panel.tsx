@@ -1,7 +1,8 @@
 import { CheckCircle2, ExternalLink, Globe, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   focusChromeExtensionTab,
   isChromePreviewPaused,
@@ -13,18 +14,30 @@ import { ManagedBrowserView } from '@/features/browser/managed-browser-view';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export function BrowserPreviewPanel({ conversationId, mode = 'extension' }: { conversationId: string; mode?: 'extension' | 'managed' }) {
-  const { data, mutate } = useBrowserPreviewStatus(conversationId);
+  const { data, isLoading, error, mutate } = useBrowserPreviewStatus(conversationId);
   if ((data?.mode ?? mode) === 'managed') return <ManagedBrowserView conversationId={conversationId} />;
-  return <ExtensionBrowserActivityPanel conversationId={conversationId} data={data} onRefresh={() => { void mutate(); }} />;
+  return (
+    <ExtensionBrowserActivityPanel
+      conversationId={conversationId}
+      data={data}
+      loading={Boolean(isLoading) && data === undefined}
+      hasError={Boolean(error) && data === undefined}
+      onRefresh={() => { void mutate(); }}
+    />
+  );
 }
 
 function ExtensionBrowserActivityPanel({
   conversationId,
   data,
+  loading,
+  hasError,
   onRefresh,
 }: {
   conversationId: string;
   data?: BrowserPreviewStatus;
+  loading: boolean;
+  hasError: boolean;
   onRefresh: () => void;
 }) {
   const zh = useLocaleStore(state => state.language === 'zh');
@@ -32,15 +45,22 @@ function ExtensionBrowserActivityPanel({
   const [resuming, setResuming] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
+  useEffect(() => {
+    setActionMessage(null);
+  }, [conversationId, data?.status]);
+
   const handleFocusChrome = async () => {
     if (focusing) return;
     setFocusing(true);
     setActionMessage(null);
+    const waitingUser = data?.mode === 'extension' && data.status === 'needs_user';
     try {
       await focusChromeExtensionTab(conversationId);
       setActionMessage({
         tone: 'info',
-        text: zh ? '已切换到 Chrome 对应网页，完成后点下方「已完成，继续」。' : 'Switched to the Chrome tab. Choose "Done, resume" when finished.',
+        text: waitingUser
+          ? (zh ? '已切换到 Chrome 对应网页，完成后点下方「已完成，继续」。' : 'Switched to the Chrome tab. Choose "Done, resume" when finished.')
+          : (zh ? '已切换到 Chrome 对应网页。' : 'Switched to the Chrome tab.'),
       });
     } catch (error) {
       setActionMessage({
@@ -132,7 +152,16 @@ function ExtensionBrowserActivityPanel({
     );
   }
 
-  if (data?.available === false) {
+  if (loading) {
+    return (
+      <section role="status" className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-3 p-5">
+        <Skeleton className="h-5 w-44" />
+        <Skeleton className="h-9 w-36 rounded-lg" />
+      </section>
+    );
+  }
+
+  if (hasError || !data || data.available === false) {
     return (
       <section role="status" className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-sm text-fg-muted">
         {zh ? '当前没有可预览的 Chrome 任务页面。' : 'There is currently no Chrome task page to preview.'}

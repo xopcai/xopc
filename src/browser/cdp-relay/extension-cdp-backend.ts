@@ -102,7 +102,7 @@ export class ExtensionCdpBackend implements CdpTabBackend {
   }
 
   private async invokeCommand(input: BrowserCdpRelayInput, signal?: AbortSignal): Promise<RelayPayload> {
-    if (this.inFlightCommands >= ExtensionCdpBackend.MAX_CONCURRENT_COMMANDS) {
+    while (this.inFlightCommands >= ExtensionCdpBackend.MAX_CONCURRENT_COMMANDS) {
       await new Promise<void>((resolve) => {
         this.commandQueue.push(resolve);
       });

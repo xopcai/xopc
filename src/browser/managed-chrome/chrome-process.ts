@@ -78,6 +78,9 @@ async function waitForDevToolsEndpoint(
       clearTimeout(timer);
       clearInterval(poll);
       child.stderr?.off('data', onStderr);
+      // Keep draining stderr after startup so Chromium's GPU/Mojo diagnostics
+      // never fill the OS pipe buffer and deadlock a long-lived pooled browser.
+      child.stderr?.resume();
       child.off('exit', onExit);
       child.off('error', onError);
       fn();
@@ -277,39 +280,61 @@ export interface AcquireManagedChromeOptions {
 class ManagedChromePool {
   private readonly entries = new Map<string, PoolEntry>();
   private readonly launching = new Map<string, Promise<PoolEntry>>();
+  private readonly shuttingDown = new Map<string, Promise<void>>();
 
   async acquire(options: AcquireManagedChromeOptions): Promise<ManagedChromeInstance> {
-    const key = `${options.profile.userDataDir}::${options.windowMode}`;
-    let entry = this.entries.get(key);
+    // Key strictly by `userDataDir` because Chromium forbids two processes sharing one profile dir.
+    const key = options.profile.userDataDir;
 
-    if (entry && entry.exited) {
-      this.entries.delete(key);
-      entry = undefined;
-    }
-
-    if (!entry) {
-      let launchPromise = this.launching.get(key);
-      if (!launchPromise) {
-        launchPromise = this.spawnNewEntry(key, options);
-        this.launching.set(key, launchPromise);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const pendingShutdown = this.shuttingDown.get(key);
+      if (pendingShutdown) {
+        await pendingShutdown.catch(() => {});
       }
-      try {
-        entry = await launchPromise;
-      } finally {
-        if (this.launching.get(key) === launchPromise) {
-          this.launching.delete(key);
+
+      let entry = this.entries.get(key);
+      if (entry && (entry.exited || entry.closing)) {
+        if (entry.closing) await entry.closing.catch(() => {});
+        if (this.entries.get(key) === entry) this.entries.delete(key);
+        entry = undefined;
+      }
+
+      // If an idle entry exists with a different windowMode, shut it down cleanly before switching modes.
+      if (entry && entry.windowMode !== options.windowMode && entry.activeSessions.size === 0) {
+        await this.shutdownEntry(entry);
+        entry = undefined;
+      }
+
+      if (!entry) {
+        let launchPromise = this.launching.get(key);
+        if (!launchPromise) {
+          launchPromise = this.spawnNewEntry(key, options);
+          this.launching.set(key, launchPromise);
+        }
+        try {
+          entry = await launchPromise;
+        } finally {
+          if (this.launching.get(key) === launchPromise) {
+            this.launching.delete(key);
+          }
         }
       }
+
+      if (entry.exited || entry.closing) {
+        continue;
+      }
+
+      if (entry.idleTimer) {
+        clearTimeout(entry.idleTimer);
+        entry.idleTimer = null;
+      }
+      entry.activeSessions.add(options.sessionId);
+      entry.guardProxy.setSessionPolicy(options.sessionId, options.policy);
+
+      return this.wrapEntry(entry);
     }
 
-    if (entry.idleTimer) {
-      clearTimeout(entry.idleTimer);
-      entry.idleTimer = null;
-    }
-    entry.activeSessions.add(options.sessionId);
-    entry.guardProxy.setSessionPolicy(options.sessionId, options.policy);
-
-    return this.wrapEntry(entry);
+    throw new Error(`Managed Chrome pool entry for "${options.profile.slug}" closed during acquire.`);
   }
 
   private async spawnNewEntry(key: string, options: AcquireManagedChromeOptions): Promise<PoolEntry> {
@@ -368,7 +393,9 @@ class ManagedChromePool {
       profile: options.profile,
       guardProxy,
       binary: options.binary,
-      activeSessions: new Set(),
+      // Register the launching caller's session before publishing into `this.entries`
+      // so a concurrent `acquire()` requesting another windowMode never treats it as idle.
+      activeSessions: new Set([options.sessionId]),
       idleTimer: null,
       exited: false,
       closing: null,
@@ -381,10 +408,14 @@ class ManagedChromePool {
         clearTimeout(entry.idleTimer);
         entry.idleTimer = null;
       }
-      if (this.entries.get(key) === entry) {
+      const isOwner = this.entries.get(key) === entry;
+      if (isOwner) {
         this.entries.delete(key);
       }
-      clearManagedChromeLock(entry.profile.userDataDir);
+      // Only clear the lock file if no newer live entry has replaced this process on the same profile dir.
+      if (isOwner || !this.entries.has(key)) {
+        clearManagedChromeLock(entry.profile.userDataDir);
+      }
       void entry.guardProxy.close().catch(() => {});
       cleanupEphemeralProfileDir(entry.profile);
     });
@@ -441,7 +472,7 @@ class ManagedChromePool {
 
   private async shutdownEntry(entry: PoolEntry): Promise<void> {
     if (entry.closing) return entry.closing;
-    entry.closing = (async () => {
+    const task = (async () => {
       if (entry.idleTimer) {
         clearTimeout(entry.idleTimer);
         entry.idleTimer = null;
@@ -451,16 +482,37 @@ class ManagedChromePool {
       }
       entry.exited = true;
       await terminateChildGracefully(entry.child, entry.wsEndpoint).catch(() => {});
-      clearManagedChromeLock(entry.profile.userDataDir);
+      if (!this.entries.has(entry.key)) {
+        clearManagedChromeLock(entry.profile.userDataDir);
+      }
       await entry.guardProxy.close().catch(() => {});
       cleanupEphemeralProfileDir(entry.profile);
-    })();
-    return entry.closing;
+    })().finally(() => {
+      if (this.shuttingDown.get(entry.key) === task) {
+        this.shuttingDown.delete(entry.key);
+      }
+    });
+    entry.closing = task;
+    this.shuttingDown.set(entry.key, task);
+    return task;
   }
 
   async shutdownAll(): Promise<void> {
+    // Also wait for any in-flight launches so they are cleanly shut down instead of orphaned.
+    const pendingLaunches = [...this.launching.values()];
+    if (pendingLaunches.length > 0) {
+      const launched = await Promise.allSettled(pendingLaunches);
+      for (const res of launched) {
+        if (res.status === 'fulfilled') {
+          await this.shutdownEntry(res.value);
+        }
+      }
+    }
     const all = [...this.entries.values()];
-    await Promise.all(all.map((entry) => this.shutdownEntry(entry)));
+    await Promise.all([
+      ...all.map((entry) => this.shutdownEntry(entry)),
+      ...[...this.shuttingDown.values()],
+    ]);
   }
 }
 

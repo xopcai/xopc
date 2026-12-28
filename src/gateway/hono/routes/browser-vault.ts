@@ -111,6 +111,7 @@ type AssistanceVaultTarget =
       wait: BrowserAssistance;
       origin: string;
       endpointId: string;
+      tabId: number;
       sessionId: string;
     };
 
@@ -167,6 +168,7 @@ function resolveAssistanceVaultTarget(
       wait,
       origin,
       endpointId: ext.endpointId,
+      tabId: ext.tabId,
       sessionId: wait.checkpoint.browserSessionId,
     };
   }
@@ -192,6 +194,7 @@ async function invokeExtensionLiveVaultFill(
         input: {
           action: 'live_vault_fill',
           sessionId: target.sessionId,
+          tabId: target.tabId,
           origin: target.origin,
           script: payload.script,
           kind: payload.kind,
@@ -212,7 +215,10 @@ async function invokeExtensionLiveVaultFill(
   const result = jsonItem && 'value' in jsonItem
     ? (jsonItem.value as {
         ok?: boolean;
-        receipt?: { live?: { filledUsername?: boolean; filledPassword?: boolean; filled?: boolean } };
+        receipt?: {
+          live?: { filledUsername?: boolean; filledPassword?: boolean; filled?: boolean };
+          data?: { vault?: { filledUsername?: boolean; filledPassword?: boolean; filled?: boolean } };
+        };
         error?: { code?: string; message?: string };
       })
     : undefined;
@@ -224,10 +230,11 @@ async function invokeExtensionLiveVaultFill(
         : 'VAULT_FILL_UNSUPPORTED';
     throw new ManagedBrowserLiveError(code, result?.error?.message || 'Could not fill credentials in Chrome.', 409);
   }
+  const live = result.receipt?.live ?? result.receipt?.data?.vault;
   return {
-    filledUsername: Boolean(result.receipt?.live?.filledUsername),
-    filledPassword: Boolean(result.receipt?.live?.filledPassword),
-    filled: Boolean(result.receipt?.live?.filled),
+    filledUsername: Boolean(live?.filledUsername),
+    filledPassword: Boolean(live?.filledPassword),
+    filled: Boolean(live?.filled),
   };
 }
 
@@ -766,11 +773,12 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         } else {
           try {
             const existing = service.browserVault.list(target.origin).find((entry) => entry.username === data.username);
+            const trimmedTotp = data.totpSecret?.trim();
             const stored = existing
               ? service.browserVault.update(existing.id, {
                   password: data.password,
                   ...(data.label !== undefined ? { label: data.label } : {}),
-                  ...(data.totpSecret !== undefined ? { totpSecret: data.totpSecret } : {}),
+                  ...(trimmedTotp ? { totpSecret: trimmedTotp } : {}),
                   ...(data.policy !== undefined ? { policy: data.policy } : {}),
                 })
               : service.browserVault.create({
@@ -778,7 +786,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
                   label: data.label,
                   username: data.username,
                   password: data.password,
-                  totpSecret: data.totpSecret,
+                  ...(trimmedTotp ? { totpSecret: trimmedTotp } : {}),
                   policy: data.policy,
                 });
             credentialId = stored.id;
@@ -827,16 +835,24 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
 
       let resumed = false;
       if (filledAny && data.autoResume !== false) {
+        try {
+          service.resumeBrowserAssistance(conversationId, target.wait.id, {
+            resumeNote: buildVaultLoginResumeNote({ filledUsername, filledPassword }),
+          });
+        } catch (resumeError) {
+          if (stagedSave) stagedVaultSaves.clear(conversationId);
+          throw resumeError;
+        }
         if (target.kind === 'extension') {
           service.managedBrowserLive?.clearControlForExternalHandback(conversationId);
         }
-        service.resumeBrowserAssistance(conversationId, target.wait.id, {
-          resumeNote: buildVaultLoginResumeNote({ filledUsername, filledPassword }),
-        });
         if (target.kind === 'managed') {
           service.managedBrowserLive?.notifyAssistanceResumed(conversationId);
         }
         resumed = true;
+      } else if (stagedSave) {
+        stagedVaultSaves.clear(conversationId);
+        stagedSave = false;
       }
 
       return c.json({
@@ -933,12 +949,12 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
 
       let resumed = false;
       if (filled && data.autoResume !== false) {
-        if (target.kind === 'extension') {
-          service.managedBrowserLive?.clearControlForExternalHandback(conversationId);
-        }
         service.resumeBrowserAssistance(conversationId, target.wait.id, {
           resumeNote: buildVaultOtpResumeNote(),
         });
+        if (target.kind === 'extension') {
+          service.managedBrowserLive?.clearControlForExternalHandback(conversationId);
+        }
         if (target.kind === 'managed') {
           service.managedBrowserLive?.notifyAssistanceResumed(conversationId);
         }

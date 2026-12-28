@@ -302,8 +302,9 @@ export class BrowserWriteGuard {
     }
   }
 
-  onHttpRequest(method: string, url: string): void {
+  onHttpRequest(method: string, url: string, status?: number): void {
     if (!MUTATING_HTTP_METHODS.has(method.toUpperCase())) return;
+    if (status !== undefined && status >= 400) return;
     if (!this.documentKey) this.documentKey = normalizeDocumentKey(url);
     this.mutatingRequests += 1;
   }
@@ -313,7 +314,7 @@ export class BrowserWriteGuard {
     return createHash('sha256').update(key).digest('hex').slice(0, 16);
   }
 
-  checkAndRecordSubmit(url: string, tag: string, label: string, nowMs = Date.now()): {
+  isDuplicateSubmit(url: string, tag: string, label: string): {
     duplicate: boolean;
     reason?: string;
   } {
@@ -328,11 +329,26 @@ export class BrowserWriteGuard {
           + 'Check the page or order status instead of submitting again.',
       };
     }
+    return { duplicate: false };
+  }
+
+  recordSubmit(url: string, tag: string, label: string, nowMs = Date.now()): void {
+    this.onNavigate(url);
+    const hash = this.controlHash(url, tag, label);
     this.submittedControls.set(hash, {
       label,
       atMs: nowMs,
       mutatingCountAtSubmit: this.mutatingRequests,
     });
+  }
+
+  checkAndRecordSubmit(url: string, tag: string, label: string, nowMs = Date.now()): {
+    duplicate: boolean;
+    reason?: string;
+  } {
+    const check = this.isDuplicateSubmit(url, tag, label);
+    if (check.duplicate) return check;
+    this.recordSubmit(url, tag, label, nowMs);
     return { duplicate: false };
   }
 

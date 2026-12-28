@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
-export type DesktopFill = { origin: string } & ({ username: string; password: string } | { code: string });
+export type DesktopFill = { origin: string; focusForSubmit?: boolean }
+  & ({ username: string; password: string } | { code: string });
 
 function key(secret: string, sessionId: string) {
   return hkdfSync('sha256', secret, sessionId, 'xopc/desktop-vault-fill/v1', 32);

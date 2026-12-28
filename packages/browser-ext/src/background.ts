@@ -13,7 +13,7 @@ import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client'
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { isControlPaused, isTabControlPaused, pauseControl, pauseTabControl, resumeControl, resumeTabControl } from './cdp';
-import { executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
+import { detachAllRelayTabs, executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
 import {
   clearCloudCompanionProfile,
   CLOUD_COMPANION_STORAGE_KEY,
@@ -211,6 +211,7 @@ async function connect(generation: number): Promise<void> {
       endpointClaim = undefined;
       publishEndpointStatus();
       endpointHost.disconnect();
+      void detachAllRelayTabs().catch(() => {});
       scheduleReconnectAlarm();
     },
   });
@@ -239,6 +240,7 @@ function disconnect(): void {
   endpointClaim = undefined;
   publishEndpointStatus();
   endpointHost.disconnect();
+  void detachAllRelayTabs().catch(() => {});
 }
 
 function connectWithLogging(): void {

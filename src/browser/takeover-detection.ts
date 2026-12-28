@@ -193,7 +193,27 @@ export function inferTakeoverCategory(params: {
   observation?: BrowserObservation;
 }): BrowserAssistanceCategory {
   if (params.category) return params.category;
-  const text = `${params.reason ?? ''} ${params.url ?? ''}`;
+  const reason = params.reason ?? '';
+  const url = params.url ?? '';
+  // Strong URL-level login signals on origin+pathname (ignoring query params like `?next=/checkout`
+  // or `?verify=1`) take precedence over substring matches like "cloudflare" or "order".
+  let urlBase = url;
+  try {
+    const parsed = new URL(url);
+    urlBase = `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    urlBase = url.split(/[?#]/)[0] ?? url;
+  }
+  if (LOGIN_URL_RE.test(urlBase) && !CAPTCHA_URL_RE.test(urlBase) && !PAYMENT_URL_RE.test(urlBase)) {
+    if (/(?:mfa|2fa|two-factor|otp|sms|verification code|passkey|二次验证|双重验证|短信验证|动态口令|手机验证码)/i.test(reason)) {
+      return 'mfa';
+    }
+    if (/(?:captcha|recaptcha|hcaptcha|turnstile|anti-bot|滑块|拼图|人机验证|图形验证)/i.test(reason)) {
+      return 'captcha';
+    }
+    return 'login';
+  }
+  const text = `${reason} ${url}`;
   if (/(?:pay|payment|checkout|billing|purchase|order|支付|付款|结算|下单|收银台)/i.test(text)) return 'payment';
   if (/(?:captcha|recaptcha|hcaptcha|turnstile|cloudflare|anti-bot|滑块|拼图|人机验证|图形验证)/i.test(text)) return 'captcha';
   if (/(?:mfa|2fa|two-factor|otp|sms|verification code|passkey|二次验证|双重验证|短信验证|动态口令|手机验证码)/i.test(text)) return 'mfa';

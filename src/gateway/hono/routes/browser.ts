@@ -268,6 +268,9 @@ function managedErrorResponse(c: Context, error: unknown) {
   if (error instanceof ManagedBrowserLiveError) {
     return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status as 404 | 409 | 429);
   }
+  if (error instanceof BrowserAssistanceError) {
+    return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status as 409 | 503);
+  }
   return c.json({ ok: false, error: { code: 'BROWSER_LIVE_ERROR', message: error instanceof Error ? error.message : String(error) } }, 500);
 }
 
@@ -376,12 +379,18 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
     const input = z.strictObject({ waitId: z.uuid(), tabId: z.number().int().positive(), origin: z.string().max(600) })
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ error: { message: 'Invalid Chrome handback.' } }, 400);
-    if (input.data.waitId !== current.wait.id || input.data.tabId !== current.target.tabId || input.data.origin !== current.target.origin) {
+    if (
+      current.wait.status === 'cancelled'
+      || current.wait.status === 'completed'
+      || input.data.waitId !== current.wait.id
+      || input.data.tabId !== current.target.tabId
+      || input.data.origin !== current.target.origin
+    ) {
       return c.json({ error: { message: 'Return to the original site in the same Chrome tab.' } }, 409);
     }
     try {
-      service.managedBrowserLive?.clearControlForExternalHandback(current.wait.conversationId);
       service.resumeBrowserAssistance(current.wait.conversationId, current.wait.id);
+      service.managedBrowserLive?.clearControlForExternalHandback(current.wait.conversationId);
       return c.json({ ok: true });
     } catch (error) {
       if (!(error instanceof BrowserAssistanceError)) throw error;

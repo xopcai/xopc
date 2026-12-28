@@ -7,6 +7,7 @@
  */
 
 export type SerializedRegExp = { __re: string; flags: string };
+export type SerializedDate = { __date: number };
 
 export type LocatorStep =
   | { kind: 'locator'; selector: string }
@@ -36,6 +37,7 @@ export interface BrowserRpcResponse {
 export const BROWSER_SANDBOX_PRELUDE = `
 const __serializeArg = (value) => {
   if (value instanceof RegExp) return { __re: value.source, flags: value.flags };
+  if (value instanceof Date) return { __date: value.getTime() };
   if (Array.isArray(value)) return value.map(__serializeArg);
   if (value && typeof value === 'object') {
     const out = {};

@@ -131,7 +131,7 @@ export function MuseBrowserPanelHeader({
             onClick={onHandback}
           >
             <CheckCircle2 className="size-3.5" aria-hidden />
-            {status?.assistanceCategory === 'login'
+            {status?.assistanceCategory === 'login' && status?.assistanceFormHints?.hasQrLoginCue
               ? (zh ? '已扫码，继续' : 'Scanned, resume')
               : (zh ? '已完成，继续' : 'Done, resume')}
           </Button>

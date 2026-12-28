@@ -157,14 +157,24 @@ export async function observePage(
         return rawText.replace(/\s+/g, ' ').trim().slice(0, maxLen);
       };
 
-      const isVisible = (el: AnyEl): boolean => {
-        if (!el || el.hidden) return false;
-        if (el.getAttribute?.('aria-hidden') === 'true') return false;
+      // Prune only genuinely non-overridable subtree hiding (`display: none`, `opacity: 0`,
+      // `hidden`, `inert`, `aria-hidden="true"`). Do NOT prune on `visibility: hidden` because
+      // descendants can legally override with `visibility: visible`.
+      const isSubtreeHidden = (el: AnyEl): boolean => {
+        if (!el || el.hidden) return true;
+        if (el.hasAttribute?.('inert') || el.getAttribute?.('aria-hidden') === 'true') return true;
         const style = g.getComputedStyle?.(el);
         if (style) {
-          if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
-          if (style.opacity === '0') return false;
+          if (style.display === 'none') return true;
+          if (Number(style.opacity) === 0) return true;
         }
+        return false;
+      };
+
+      const isVisible = (el: AnyEl): boolean => {
+        if (isSubtreeHidden(el)) return false;
+        const style = g.getComputedStyle?.(el);
+        if (style && (style.visibility === 'hidden' || style.visibility === 'collapse')) return false;
         const rect = el.getBoundingClientRect?.();
         if (!rect || rect.width < 2 || rect.height < 2) return false;
         return true;
@@ -236,8 +246,9 @@ export async function observePage(
       const inViewCandidates: Array<{ el: AnyEl; item: Omit<ObservedElement, 'ref'> }> = [];
       const offscreenCandidates: Array<{ el: AnyEl; item: Omit<ObservedElement, 'ref'> }> = [];
 
+      const MAX_DFS_DEPTH = 64;
       const visit = (root: AnyEl | null | undefined, depth: number) => {
-        if (!root || depth > 30) return;
+        if (!root || depth > MAX_DFS_DEPTH) return;
         const stack: Array<{ node: AnyEl; d: number }> = [{ node: root, d: depth }];
         while (stack.length > 0) {
           const current = stack.pop()!;
@@ -248,6 +259,9 @@ export async function observePage(
           const tag = (el.tagName ?? '').toUpperCase();
           if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') continue;
           if (el.id === '__xopc_som_overlay__') continue;
+          // Prune hidden/occluded subtrees (e.g. `#root[aria-hidden="true"]` behind an open modal
+          // or inactive `opacity: 0` panels) so modal controls are never crowded out.
+          if (tag !== 'BODY' && isSubtreeHidden(el)) continue;
 
           const roleAttr = (el.getAttribute?.('role') ?? '').toLowerCase();
           if (
@@ -307,10 +321,14 @@ export async function observePage(
                 }
                 const placeholder = cleanText(el.getAttribute?.('placeholder'), 60) || undefined;
                 const disabled = Boolean(el.disabled || el.getAttribute?.('aria-disabled') === 'true') || undefined;
+                const ariaCheckedAttr = el.getAttribute?.('aria-checked');
                 const checked = (tag === 'INPUT' && ((el.type ?? '').toLowerCase() === 'checkbox' || (el.type ?? '').toLowerCase() === 'radio'))
-                  || el.getAttribute?.('aria-checked') === 'true'
-                  ? Boolean(el.checked || el.getAttribute?.('aria-checked') === 'true')
-                  : undefined;
+                  ? Boolean(el.checked)
+                  : ariaCheckedAttr === 'true'
+                    ? true
+                    : ariaCheckedAttr === 'false'
+                      ? false
+                      : undefined;
                 const expandedAttr = el.getAttribute?.('aria-expanded');
                 const expanded = expandedAttr === 'true' ? true : expandedAttr === 'false' ? false : undefined;
                 const required = Boolean(el.required || el.getAttribute?.('aria-required') === 'true') || undefined;
@@ -341,7 +359,7 @@ export async function observePage(
             }
           }
 
-          if (current.d < 30) {
+          if (current.d < MAX_DFS_DEPTH) {
             if (el.shadowRoot?.children) {
               for (let i = el.shadowRoot.children.length - 1; i >= 0; i -= 1) {
                 stack.push({ node: el.shadowRoot.children[i]!, d: current.d + 1 });
@@ -476,8 +494,9 @@ export async function captureSomScreenshot(
   elements: readonly ObservedElement[],
   options: { quality?: number; fullPage?: boolean; timeout?: number } = {},
 ): Promise<Buffer> {
+  const fullPage = Boolean(options.fullPage);
   const marks = elements
-    .filter((el) => el.inViewport && el.box.width >= 4 && el.box.height >= 4)
+    .filter((el) => (fullPage || el.inViewport) && el.box.width >= 4 && el.box.height >= 4)
     .slice(0, 120)
     .map((el) => ({
       label: el.ref.replace(/^e/, ''),
@@ -485,7 +504,15 @@ export async function captureSomScreenshot(
     }));
 
   await page.evaluate(
-    ({ overlayId, items }: { overlayId: string; items: Array<{ label: string; box: ObservedElementBox }> }) => {
+    ({
+      overlayId,
+      items,
+      useFullPage,
+    }: {
+      overlayId: string;
+      items: Array<{ label: string; box: ObservedElementBox }>;
+      useFullPage: boolean;
+    }) => {
       type DocLike = {
         getElementById?: (id: string) => { remove?: () => void } | null;
         createElement?: (tag: string) => {
@@ -494,25 +521,43 @@ export async function captureSomScreenshot(
           style: Record<string, string>;
           appendChild: (child: unknown) => void;
         };
-        documentElement?: { appendChild: (child: unknown) => void } | null;
+        documentElement?: {
+          appendChild: (child: unknown) => void;
+          scrollWidth?: number;
+          scrollHeight?: number;
+        } | null;
       };
-      const doc = (globalThis as unknown as { document?: DocLike }).document;
+      const g = globalThis as unknown as { document?: DocLike; scrollX?: number; scrollY?: number };
+      const doc = g.document;
       if (!doc?.createElement || !doc.documentElement) return;
       doc.getElementById?.(overlayId)?.remove?.();
 
+      const offsetX = useFullPage ? (g.scrollX ?? 0) : 0;
+      const offsetY = useFullPage ? (g.scrollY ?? 0) : 0;
+      const pos = useFullPage ? 'absolute' : 'fixed';
+
       const container = doc.createElement('div');
       container.id = overlayId;
-      container.style.position = 'fixed';
-      container.style.inset = '0';
+      container.style.position = pos;
+      container.style.left = '0';
+      container.style.top = '0';
+      if (useFullPage) {
+        container.style.width = `${doc.documentElement.scrollWidth ?? 0}px`;
+        container.style.height = `${doc.documentElement.scrollHeight ?? 0}px`;
+      } else {
+        container.style.inset = '0';
+      }
       container.style.pointerEvents = 'none';
       container.style.zIndex = '2147483647';
       container.style.overflow = 'hidden';
 
       for (const item of items) {
+        const left = item.box.x + offsetX;
+        const top = item.box.y + offsetY;
         const box = doc.createElement('div');
-        box.style.position = 'fixed';
-        box.style.left = `${item.box.x}px`;
-        box.style.top = `${item.box.y}px`;
+        box.style.position = pos;
+        box.style.left = `${left}px`;
+        box.style.top = `${top}px`;
         box.style.width = `${item.box.width}px`;
         box.style.height = `${item.box.height}px`;
         box.style.border = '1.5px solid rgba(37, 99, 235, 0.88)';
@@ -521,9 +566,9 @@ export async function captureSomScreenshot(
 
         const badge = doc.createElement('div');
         badge.textContent = item.label;
-        badge.style.position = 'fixed';
-        badge.style.left = `${Math.max(0, item.box.x - 1)}px`;
-        badge.style.top = `${Math.max(0, item.box.y - 14)}px`;
+        badge.style.position = pos;
+        badge.style.left = `${Math.max(0, left - 1)}px`;
+        badge.style.top = `${Math.max(0, top - 14)}px`;
         badge.style.background = '#2563eb';
         badge.style.color = '#ffffff';
         badge.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -540,7 +585,7 @@ export async function captureSomScreenshot(
 
       doc.documentElement.appendChild(container);
     },
-    { overlayId: SOM_OVERLAY_ID, items: marks },
+    { overlayId: SOM_OVERLAY_ID, items: marks, useFullPage: fullPage },
   );
 
   try {

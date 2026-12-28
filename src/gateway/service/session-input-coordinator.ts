@@ -965,7 +965,7 @@ export class SessionInputCoordinator {
             terminalError,
           );
           this.deps.onInputSettled?.(input, terminal, terminalError);
-          finishBrowserAssistance(input, terminal === 'completed');
+          finishBrowserAssistance(input, terminal);
           if (terminal === 'suspended') {
             this.deps.emit('session.input-suspended', { conversationId, runId });
           }
