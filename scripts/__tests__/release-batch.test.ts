@@ -167,19 +167,19 @@ describe('candidate test reuse', () => {
   };
   const jobs = [
     { name: 'Test', conclusion: 'success', steps: [{ name: 'Verify all test shards', conclusion: 'success' }] },
-    ...[1, 2, 3, 4].map((shard) => ({
-      name: `test_shards / Test shard (${shard}/4)`,
+    ...[1, 2, 3, 4, 5, 6].map((shard) => ({
+      name: `test_shards / Test shard (${shard}/6)`,
       conclusion: 'success',
       steps: [{ name: 'Run tests', conclusion: 'success' }],
     })),
   ];
 
-  it('requires four successful test steps and the aggregate job', () => {
+  it('requires all six successful test steps and the aggregate job', () => {
     expect(hasReleaseTestEvidence(jobs)).toBe(true);
     expect(hasReleaseTestEvidence(jobs.slice(1))).toBe(false);
-    expect(hasReleaseTestEvidence(jobs.slice(0, 4))).toBe(false);
+    expect(hasReleaseTestEvidence(jobs.slice(0, 6))).toBe(false);
     expect(hasReleaseTestEvidence([
-      ...jobs.slice(0, 4), { ...jobs[4], steps: [{ name: 'Run tests', conclusion: 'skipped' }] },
+      ...jobs.slice(0, 6), { ...jobs[6], steps: [{ name: 'Run tests', conclusion: 'skipped' }] },
     ])).toBe(false);
   });
 
@@ -193,10 +193,10 @@ describe('candidate test reuse', () => {
   it('classifies in-progress, failed, and passed test shards independently of other CI jobs', () => {
     expect(classifyReleaseTestJobs(jobs)).toBe('passed');
     expect(classifyReleaseTestJobs([
-      ...jobs.slice(0, 4), { ...jobs[4], status: 'in_progress', conclusion: null },
+      ...jobs.slice(0, 6), { ...jobs[6], status: 'in_progress', conclusion: null },
     ])).toBe('pending');
     expect(classifyReleaseTestJobs([
-      ...jobs.slice(0, 4), { ...jobs[4], status: 'completed', conclusion: 'failure' },
+      ...jobs.slice(0, 6), { ...jobs[6], status: 'completed', conclusion: 'failure' },
     ])).toBe('failed');
   });
 

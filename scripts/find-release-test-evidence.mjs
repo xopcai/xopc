@@ -3,7 +3,8 @@ import { appendFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-const requiredJobs = ['Test', ...[1, 2, 3, 4].map((shard) => `test_shards / Test shard (${shard}/4)`)];
+const SHARD_COUNT = 6;
+const requiredJobs = ['Test', ...Array.from({ length: SHARD_COUNT }, (_, i) => `test_shards / Test shard (${i + 1}/${SHARD_COUNT})`)];
 
 export function isReleaseTestRun(run, repository, sha) {
   return run.path === '.github/workflows/ci.yml' && run.head_repository?.full_name === repository &&
@@ -47,7 +48,7 @@ async function findEvidence() {
       const state = classifyReleaseTestJobs(jobs);
       if (state === 'passed') {
         appendFileSync(output, `run_id=${run.id}\n`);
-        console.log(`Reusing four test shards from main CI run ${run.id} at ${sha}.`);
+        console.log(`Reusing ${SHARD_COUNT} test shards from main CI run ${run.id} at ${sha}.`);
         return;
       }
       if (state === 'pending' && run.status !== 'completed') {
