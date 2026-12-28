@@ -168,6 +168,25 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Resolve Electron cache key
+        id: electron-cache-key
+        shell: bash
+        run: |
+          electron_ver="$(node -p "require('./node_modules/electron/package.json').version")"
+          builder_ver="$(node -p "require('./node_modules/electron-builder/package.json').version")"
+          echo "key=${electron_ver}-${builder_ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Electron and electron-builder binaries
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/electron-cache
+            ${{ runner.temp }}/electron-builder-cache
+          key: electron-bins-${{ runner.os }}-${{ runner.arch }}-${{ matrix.artifact_name }}-${{ steps.electron-cache-key.outputs.key }}
+          restore-keys: |
+            electron-bins-${{ runner.os }}-${{ runner.arch }}-${{ matrix.artifact_name }}-
+
       - name: Download shared Gateway and web assets
         uses: actions/download-artifact@v8
         with:
@@ -191,6 +210,8 @@ jobs:
           # Hosted runners can download and verify upstream release assets directly.
           ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
           ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
           # Avoid hard-link issues on some Windows runners when packaging.
           USE_HARD_LINKS: false
           # Build exact Rust P2P daemon slice(s) for this matrix job.

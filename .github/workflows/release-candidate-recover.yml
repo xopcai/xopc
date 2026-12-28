@@ -1,0 +1,40 @@
+name: Recover Release Candidate
+
+on:
+  workflow_run:
+    workflows: ['xopc Release Candidate']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: release-candidate-recover-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    name: Retry unassigned macOS candidate jobs
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.run_attempt <= 2 &&
+      vars.RELEASE_AUTO_RETRY_PAUSED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - name: Evaluate and retry unassigned macOS jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_RUN_ID: ${{ github.event.workflow_run.id }}
+          MAX_RETRIES: '2'
+        run: node scripts/recover-release-candidate.mjs

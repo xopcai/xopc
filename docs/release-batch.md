@@ -107,7 +107,9 @@ Use `pnpm run release:preflight -- --quick` to skip full TypeScript typechecking
 
 ### Watch and recover candidate runs
 
-Pass the candidate run IDs from the same batch to the watcher. It reports each lane as it progresses and exits when all supplied runs finish. Use `--retry` for up to two recovery attempts (`--max-retries 2`, configurable `0-3`) on a run whose `conclusion` is `failure` or `cancelled` and whose only unsuccessful jobs were macOS jobs with no runner, no executed steps, a GitHub runner-acquisition failure annotation, and no human cancellation annotation.
+`Recover Release Candidate` (`.github/workflows/release-candidate-recover.yml`) runs automatically on GitHub Actions whenever `xopc Release Candidate` completes on `main` with `failure` or `cancelled`. It uses `scripts/recover-release-candidate.mjs` to issue up to two `--failed` retries when every unsuccessful job was an unassigned macOS job with zero executed steps, a GitHub runner-acquisition failure annotation, and no human cancellation annotation. Set repository variable `RELEASE_AUTO_RETRY_PAUSED=true` to pause cloud auto-recovery at any time.
+
+For live local terminal monitoring (or manual recovery when cloud auto-retry is paused), pass the candidate run IDs from the same batch to the watcher:
 
 ```sh
 node scripts/watch-release-candidate.mjs --retry IOS_RUN ELECTRON_RUN HARMONY_RUN

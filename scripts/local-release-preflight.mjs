@@ -107,7 +107,10 @@ async function runPool(checks, concurrency) {
 }
 
 async function main() {
+  const rawArgs = process.argv.slice(2);
+  const args = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
   const { values } = parseArgs({
+    args,
     options: {
       quick: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },

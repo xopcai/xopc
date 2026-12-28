@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { classifyReleaseTestJobs, hasReleaseTestEvidence, isReleaseTestRun } from '../find-release-test-evidence.mjs';
 import { checkReleaseManifests } from '../local-release-preflight.mjs';
+import { evaluateCandidateRecovery } from '../recover-release-candidate.mjs';
 import { describeDispatch } from '../release-batch-report.mjs';
 import { candidateArtifacts, verifyCandidateArtifacts, verifyCandidateMain } from '../release-candidate.mjs';
 import { canRetryUnassignedCandidate } from '../watch-release-candidate.mjs';
@@ -119,6 +120,42 @@ describe('candidate infrastructure recovery', () => {
   it('preserves compilation and test failures for investigation', async () => {
     const compileFailure = { ...job, runner_id: 42, conclusion: 'failure' };
     expect(await canRetryUnassignedCandidate(run, [job, compileFailure], noRunner)).toBe(false);
+  });
+
+  it('evaluates cloud auto-recovery for unassigned macOS candidate runs', async () => {
+    const repository = 'xopcai/xopc';
+    const candidateRun = {
+      id: 99,
+      path: '.github/workflows/release-candidate.yml',
+      event: 'workflow_dispatch',
+      head_branch: 'main',
+      display_title: 'xopc Release Candidate lane: ios',
+      head_repository: { full_name: repository },
+      head_sha: candidate,
+      status: 'completed',
+      conclusion: 'cancelled',
+      run_attempt: 1,
+    };
+    const rerun = vi.fn();
+    const wait = vi.fn(async () => {});
+    const api = (path: string) => {
+      if (path === 'actions/runs/99') return candidateRun;
+      if (path === 'actions/runs/99/attempts/1/jobs?per_page=100') return { total_count: 1, jobs: [job] };
+      if (path === 'check-runs/10/annotations?per_page=100') {
+        return [{ message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }];
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    };
+    const res = await evaluateCandidateRecovery({ repository, runId: '99', maxRetries: 2 }, { api, rerun, wait });
+    expect(res.action).toBe('retried');
+    expect(rerun).toHaveBeenCalledWith('99');
+    expect(wait).not.toHaveBeenCalled();
+
+    const skipRes = await evaluateCandidateRecovery(
+      { repository, runId: '99', maxRetries: 2 },
+      { api: (p) => (p === 'actions/runs/99' ? { ...candidateRun, run_attempt: 3 } : api(p)), rerun: vi.fn(), wait },
+    );
+    expect(skipRes.action).toBe('skip');
   });
 });
 

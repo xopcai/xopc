@@ -29,9 +29,28 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build Node runtime for subprocess tests
         run: pnpm run build:node
-      - name: Rebuild and verify native terminal runtime
+      - name: Resolve native terminal cache metadata
+        id: node-pty-meta
         run: |
-          npm_config_build_from_source=true pnpm rebuild node-pty
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const pkgPath = require.resolve('node-pty/package.json');
+            const dir = path.join(fs.realpathSync(path.dirname(pkgPath)), 'build', 'Release');
+            const ver = require(pkgPath).version;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'dir=' + dir + '\nversion=' + ver + '\n');
+          "
+      - name: Cache native terminal runtime
+        id: node-pty-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ steps.node-pty-meta.outputs.dir }}
+          key: node-pty-${{ runner.os }}-${{ runner.arch }}-node26.12.1-${{ steps.node-pty-meta.outputs.version }}
+      - name: Rebuild native terminal runtime
+        if: steps.node-pty-cache.outputs.cache-hit != 'true'
+        run: npm_config_build_from_source=true pnpm rebuild node-pty
+      - name: Verify native terminal runtime
+        run: |
           node <<'NODE'
           const assert = require('node:assert/strict');
           const { spawn } = require('node-pty');
