@@ -78,13 +78,29 @@ export function newTask(title: string, body: string, idempotencyKey: string, pro
       approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'manual', outputDestinations: [] },
     activation: { mode: 'capture', phase: 'backlog' } };
 }
+function clonePlainValue(value: Object | null | undefined): Object | null | undefined {
+  if (value === null || value === undefined || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const items = value as (Object | null | undefined)[];
+    const copy: (Object | null | undefined)[] = [];
+    for (let i = 0; i < items.length; i++) copy.push(clonePlainValue(items[i]));
+    return copy;
+  }
+  const src = value as Record<string, Object | null | undefined>;
+  const out: Record<string, Object | null | undefined> = {};
+  const keys = Object.keys(src);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    out[key] = clonePlainValue(src[key]);
+  }
+  return out;
+}
+
 export function scheduledAutomationPatch(title: string, body: string, cron: string, existing: XopcAutomation,
   timeZone?: string): XopcAutomationWrite {
   // Preserve server-owned fields on trigger/action without mutating the loaded record.
-  const triggerJson = JSON.stringify(existing.trigger);
-  const actionJson = JSON.stringify(existing.action);
-  const trigger = JSON.parse(triggerJson) as XopcTrigger;
-  const action = JSON.parse(actionJson) as XopcAutomationAction;
+  const trigger = clonePlainValue(existing.trigger) as XopcTrigger;
+  const action = clonePlainValue(existing.action) as XopcAutomationAction;
   const schedule = trigger.schedule;
   if (trigger.kind !== 'schedule' || schedule?.kind !== 'cron' || action.kind !== 'agent') {
     throw new Error('AUTOMATION_NOT_MOBILE_EDITABLE');
