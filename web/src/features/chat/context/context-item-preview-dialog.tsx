@@ -7,11 +7,12 @@ import { Button } from '@/components/ui/button';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 
 import {
+  contextItemIconBadgeClassName,
   copyValueForContextItem,
-  iconForContextItem,
   originBadgeLabel,
   pinContextItemToProject,
   removeContextItem,
+  resolveContextItemVisual,
 } from './context-item-actions';
 import { sessionContextCopy } from './session-context-copy';
 
@@ -38,13 +39,14 @@ export function ContextItemPreviewDialog({
 
   if (!item) return null;
 
-  const Icon = iconForContextItem(item.category);
-  const badge = originBadgeLabel(item, copy);
+  const visual = resolveContextItemVisual(item);
+  const Icon = visual.icon;
+  const typeLabel = copy[visual.badgeKey];
+  const originLabel = originBadgeLabel(item, copy);
   const canPin = Boolean(projectId && (item.scope !== 'project' || !item.pinned));
   const canRemove = Boolean(
     (item.scope === 'project' && projectId) || (item.scope === 'session' && conversationId),
   );
-  const isHighlight = item.category === 'pr' || item.category === 'pr_review' || item.origin === 'agent';
   const showTargetMeta = Boolean(
     item.subtitle || (item.target && item.target !== item.title && item.kind !== 'fact'),
   );
@@ -87,17 +89,18 @@ export function ContextItemPreviewDialog({
         <Dialog.Overlay className="fixed inset-0 z-[95] bg-black/45" />
         <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[100] flex h-[min(24rem,calc(100dvh-2rem))] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay focus:outline-none">
           <header className="flex shrink-0 items-center gap-2.5 border-b border-edge bg-surface-panel px-5 py-3.5">
-            <Icon
-              className={`size-4 shrink-0 ${isHighlight ? 'text-accent-fg' : 'text-fg-muted'}`}
-              strokeWidth={1.75}
-              aria-hidden
-            />
+            <span className={contextItemIconBadgeClassName(visual.tone)} aria-hidden>
+              <Icon className="size-3.5" strokeWidth={1.75} aria-hidden />
+            </span>
             <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">
               {item.title}
             </Dialog.Title>
             <Dialog.Description className="sr-only">{copy.contextItemPreviewDescription}</Dialog.Description>
             <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
-              {badge}
+              {typeLabel}
+            </span>
+            <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
+              {originLabel}
             </span>
             <Dialog.Close
               aria-label={copy.close}

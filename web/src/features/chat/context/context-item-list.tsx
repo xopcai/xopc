@@ -20,13 +20,13 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
 import {
+  contextItemIconBadgeClassName,
   copyValueForContextItem,
-  iconForContextItem,
   openContextFileInRightWorkspace,
-  originBadgeLabel,
   pinContextItemToProject,
   removeContextItem,
   resolveContextItemAction,
+  resolveContextItemVisual,
 } from './context-item-actions';
 import { ContextItemPreviewDialog } from './context-item-preview-dialog';
 import { sessionContextCopy } from './session-context-copy';
@@ -252,14 +252,15 @@ export function ContextItemsSection({
       {visibleItems.length > 0 ? (
         <div className="space-y-0.5">
           {visibleItems.map((item) => {
-            const Icon = iconForContextItem(item.category);
-            const badge = originBadgeLabel(item, copy);
+            const visual = resolveContextItemVisual(item);
+            const Icon = visual.icon;
+            const typeLabel = copy[visual.badgeKey];
+            const isPinnedToProject = item.scope === 'project' && Boolean(item.pinned);
             const action = resolveContextItemAction(item, returnTo);
             const canPin = Boolean(projectId && (item.scope !== 'project' || !item.pinned));
             const canRemove = Boolean(
               (item.scope === 'project' && projectId) || (item.scope === 'session' && conversationId),
             );
-            const isHighlight = item.category === 'pr' || item.category === 'pr_review' || item.origin === 'agent';
             const tooltipText = action.kind === 'external'
               ? action.url
               : action.kind === 'file'
@@ -270,16 +271,15 @@ export function ContextItemsSection({
 
             const innerContent = (
               <>
-                <Icon
-                  className={`size-4 shrink-0 ${isHighlight ? 'text-accent-fg' : 'text-fg-muted'}`}
-                  strokeWidth={1.75}
-                  aria-hidden
-                />
+                <span className={contextItemIconBadgeClassName(visual.tone)} aria-hidden>
+                  <Icon className="size-3.5" strokeWidth={1.75} aria-hidden />
+                </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
                   {item.title}
                 </span>
-                <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted group-hover:hidden group-focus-within:hidden">
-                  {badge}
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted group-hover:hidden group-focus-within:hidden">
+                  {isPinnedToProject ? <Pin className="size-2.5 shrink-0" aria-hidden /> : null}
+                  {typeLabel}
                 </span>
               </>
             );

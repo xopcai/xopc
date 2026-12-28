@@ -103,6 +103,13 @@ describe('SessionContextCuratorService', () => {
           category: 'decision' as const,
         },
         {
+          kind: 'fact' as const,
+          target: 'blocker:dev-api-unavailable',
+          title: 'dev 真实接口暂不可联调',
+          summary: '测试环境鉴权服务未恢复，需先用本地 mock',
+          category: 'alert' as const,
+        },
+        {
           // Previously dismissed -> must be skipped
           kind: 'fact' as const,
           target: 'decision:dismissed-one',
@@ -152,6 +159,12 @@ describe('SessionContextCuratorService', () => {
       category: 'decision',
       origin: 'agent',
       title: '改用后台 AI 整理上下文',
+    });
+    expect(items.find((i) => i.target === 'blocker:dev-api-unavailable')).toMatchObject({
+      kind: 'fact',
+      category: 'alert',
+      origin: 'agent',
+      title: 'dev 真实接口暂不可联调',
     });
 
     // Automatic trigger without new messages should be skipped (no extra LLM call).
