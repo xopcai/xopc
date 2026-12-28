@@ -125,7 +125,7 @@ jobs:
         if: github.event_name != 'pull_request' && inputs.batch_candidate == ''
         env:
           NATIVE_RUNNER: ${{ inputs.native_runner || 'auto' }}
-          DEFAULT_RUNNER: ${{ vars.HARMONY_NATIVE_RUNNER || 'macos' }}
+          DEFAULT_RUNNER: ${{ vars.HARMONY_NATIVE_RUNNER || 'linux' }}
           RELEASE_CHANNEL: ${{ inputs.release_channel }}
           LINUX_SDK_SHA: ${{ vars.HARMONY_LINUX_TOOLS_SHA256 }}
         run: |

@@ -27,6 +27,7 @@ import {
   resolveBundledExtensionsDir,
 } from '../config/paths.js';
 import { PACKAGE_VERSION } from '../package-version.js';
+import { prepareSafeToolEnv } from '../agent/sandbox/sanitize-env-vars.js';
 import { createLogger } from '../utils/logger.js';
 import { checkEngineCompatibility } from './engine-check.js';
 import { containedPath } from './agent-plugins/contained-path.js';
@@ -132,6 +133,7 @@ function truncateOutput(text: string, max = 4500): string {
  */
 async function installExtensionProdDependencies(
   extensionDir: string,
+  options?: { timeoutMs?: number },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (NPM_INSTALL_ENV === 'skip' || NPM_INSTALL_ENV === '0' || NPM_INSTALL_ENV === 'false') {
     log.warn(
@@ -143,10 +145,13 @@ async function installExtensionProdDependencies(
 
   const execOpts = {
     cwd: extensionDir,
-    timeout: 300_000,
+    timeout: options?.timeoutMs ?? 300_000,
     encoding: 'utf-8' as const,
     maxBuffer: 20 * 1024 * 1024,
-    env: process.env,
+    // Strip Cloud Cell / Litestream / Restic / API secrets before invoking package managers.
+    env: prepareSafeToolEnv(process.env, {
+      allowedVars: ['npm_config_cache', 'npm_config_registry', 'PNPM_HOME', 'XDG_CACHE_HOME'],
+    }),
     ...(process.platform === 'win32'
       ? { shell: (process.env.ComSpec && process.env.ComSpec.trim()) || 'cmd.exe' }
       : {}),
@@ -201,6 +206,63 @@ async function installExtensionProdDependencies(
     npmExecutable,
     ['install', '--omit=dev', '--no-audit', '--no-fund', ...scriptArgs],
   );
+}
+
+export type EnsureExtensionDepsResult =
+  | { ok: true; installed: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Self-heal missing production `node_modules` for a restored user extension
+ * (for example after Cloud Cell cold-volume restore or cross-machine Local backup restore).
+ *
+ * No-op when the extension has no `dependencies` or `node_modules` is already present.
+ */
+export async function ensureExtensionProdDependencies(
+  extensionDir: string,
+  options?: {
+    timeoutMs?: number;
+    installer?: (dir: string, opts?: { timeoutMs?: number }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  },
+): Promise<EnsureExtensionDepsResult> {
+  const pkgPath = join(extensionDir, 'package.json');
+  if (!existsSync(pkgPath)) {
+    return { ok: true, installed: false };
+  }
+
+  let pkg: { dependencies?: Record<string, unknown> } | null = null;
+  try {
+    const raw = JSON.parse(readFileSync(pkgPath, 'utf-8')) as unknown;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      pkg = raw as { dependencies?: Record<string, unknown> };
+    }
+  } catch (err) {
+    const em = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Failed to parse extension package.json: ${em}` };
+  }
+
+  const depNames = pkg?.dependencies && typeof pkg.dependencies === 'object'
+    ? Object.keys(pkg.dependencies)
+    : [];
+  if (depNames.length === 0) {
+    return { ok: true, installed: false };
+  }
+
+  const nodeModulesDir = join(extensionDir, 'node_modules');
+  if (existsSync(nodeModulesDir)) {
+    return { ok: true, installed: false };
+  }
+
+  log.info(
+    { extensionDir, dependencyCount: depNames.length },
+    'Extension node_modules missing after restore; reinstalling production dependencies',
+  );
+  const runInstall = options?.installer ?? installExtensionProdDependencies;
+  const result = await runInstall(extensionDir, { timeoutMs: options?.timeoutMs ?? 120_000 });
+  if (!result.ok) {
+    return { ok: false, error: result.error };
+  }
+  return { ok: true, installed: true };
 }
 
 export interface InstallOptions {

@@ -60,9 +60,11 @@ RUN cp -LR node_modules/playwright-core /tmp/xopc-playwright-core && \
     find dist -type f \( -name '*.map' -o -name '*.tsbuildinfo' \) -delete
 
 FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
+ARG XOPC_PNPM_VERSION
 ARG XOPC_APT_MIRROR=""
 ARG TARGETARCH=""
 ARG LITESTREAM_VERSION="0.3.13"
+ARG RESTIC_VERSION="0.20.0"
 
 LABEL org.opencontainers.image.source="https://github.com/xopcai/xopc" \
       org.opencontainers.image.url="https://github.com/xopcai/xopc" \
@@ -87,6 +89,8 @@ ENV NODE_ENV=production \
     NODE_COMPILE_CACHE=/home/node/.xopc/.cache/node-compile-cache \
     NODE_OPTIONS=--max-old-space-size=1024 \
     PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \
+    npm_config_cache=/tmp/.npm \
+    RESTIC_CACHE_DIR=/tmp/restic-cache \
     PORT=18790 \
     TERM=xterm-256color
 
@@ -99,13 +103,20 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     fi && \
     apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git gosu hostname libnss3-tools lsof nftables openssl procps python3 tini && \
+      bzip2 ca-certificates curl git gosu hostname libnss3-tools lsof nftables openssl procps python3 tini && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     curl -fsSL "https://github.com/benbjohnson/litestream/releases/download/v${LITESTREAM_VERSION}/litestream-v${LITESTREAM_VERSION}-linux-${ARCH}.tar.gz" \
       | tar -xz -C /usr/local/bin litestream && \
-    chmod 755 /usr/local/bin/litestream
+    chmod 755 /usr/local/bin/litestream && \
+    RESTIC_ASSET="restic_${RESTIC_VERSION}_linux_${ARCH}.bz2" && \
+    curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/${RESTIC_ASSET}" -o "/tmp/${RESTIC_ASSET}" && \
+    curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" -o /tmp/restic.SHA256SUMS && \
+    (cd /tmp && grep "  ${RESTIC_ASSET}$" /tmp/restic.SHA256SUMS | sha256sum -c -) && \
+    bzip2 -dc "/tmp/${RESTIC_ASSET}" > /usr/local/bin/restic && \
+    chmod 755 /usr/local/bin/restic && \
+    rm -f "/tmp/${RESTIC_ASSET}" /tmp/restic.SHA256SUMS
 
 COPY --from=runtime-assets --chown=node:node /app/dist ./dist
 COPY --from=runtime-assets --chown=node:node /app/.pnpm ./.pnpm
@@ -116,7 +127,8 @@ COPY --from=runtime-assets --chown=node:node /app/skills ./skills
 COPY --from=runtime-assets --chown=node:node /app/extensions ./extensions
 COPY --from=runtime-assets --chown=node:node /app/packages ./packages
 
-RUN ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
+RUN npm install --global "pnpm@${XOPC_PNPM_VERSION}" && \
+    ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
     chmod 755 /app/dist/src/cli/bin.js && \
     install -d -m 0700 -o node -g node \
       /home/node/.xopc \
@@ -178,11 +190,8 @@ if [ "$(id -u)" = "0" ]; then
     PROXY_PORT="${PROXY_PORT:-8080}"
     S3_PORT="$(printf '%s' "${LITESTREAM_S3_ENDPOINT:-}" | sed -nE 's|^https?://[^/:]+:([0-9]+).*|\1|p')"
     S3_PORT="${S3_PORT:-8081}"
-    if [ "$PROXY_PORT" = "$S3_PORT" ]; then
-      NFT_PROXY_PORTS="$PROXY_PORT"
-    else
-      NFT_PROXY_PORTS="${PROXY_PORT}, ${S3_PORT}"
-    fi
+    SYNC_S3_PORT="$(printf '%s' "${XOPC_STATE_SYNC_S3_ENDPOINT:-}" | sed -nE 's|^https?://[^/:]+:([0-9]+).*|\1|p')"
+    NFT_PROXY_PORTS="$(printf '%s\n%s\n%s\n' "$PROXY_PORT" "$S3_PORT" "$SYNC_S3_PORT" | awk 'NF && !seen[$0]++ { out = (out ? out ", " : "") $0 } END { print out }')"
     NFT_CONF="/tmp/xopc-egress.nft"
     {
       printf 'table inet xopc_egress {\n'
@@ -226,6 +235,92 @@ if [ -f /etc/ssl/certs/xopc-egress-ca.pem ]; then
   export REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
   export PIP_CERT="/etc/ssl/certs/ca-certificates.crt"
   export NODE_USE_ENV_PROXY="1"
+fi
+
+# Record whether this volume already contains persisted state BEFORE Litestream restores xopc.db,
+# so fresh empty volumes still execute restic restore even after xopc.db is materialized.
+HAS_PREEXISTING_STATE=0
+if [ -f "${STATE_DIR}/xopc.db" ] || [ -f "${STATE_DIR}/xopc.json" ]; then
+  HAS_PREEXISTING_STATE=1
+fi
+
+SYNC_BUCKET="${XOPC_STATE_SYNC_S3_BUCKET:-${LITESTREAM_S3_BUCKET:-}}"
+SYNC_ENDPOINT="${XOPC_STATE_SYNC_S3_ENDPOINT:-${LITESTREAM_S3_ENDPOINT:-}}"
+SYNC_REGION="${XOPC_STATE_SYNC_S3_REGION:-${LITESTREAM_S3_REGION:-auto}}"
+SYNC_PREFIX="${XOPC_STATE_SYNC_S3_PREFIX:-cells-state}"
+SYNC_TENANT_ID="${XOPC_CLOUD_TENANT_ID:-${XOPC_WORKSPACE_ID:-default}}"
+SYNC_AK="${XOPC_STATE_SYNC_ACCESS_KEY_ID:-${LITESTREAM_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}}"
+SYNC_SK="${XOPC_STATE_SYNC_SECRET_ACCESS_KEY:-${LITESTREAM_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}}"
+SYNC_ENABLED_RAW="$(printf '%s' "${XOPC_STATE_SYNC_ENABLED:-}" | tr '[:upper:]' '[:lower:]')"
+
+if [ "$SYNC_ENABLED_RAW" != "false" ] && [ "$SYNC_ENABLED_RAW" != "0" ] \
+  && [ -n "${XOPC_STATE_SYNC_PASSWORD:-}" ] && [ -n "$SYNC_BUCKET" ]; then
+  MARKER_FILE="${STATE_DIR}/.xopc-cell-initialized"
+  if [ ! -f "$MARKER_FILE" ]; then
+    CLEAN_ENDPOINT="${SYNC_ENDPOINT%/}"
+    if [ -n "$CLEAN_ENDPOINT" ]; then
+      RESTIC_REPO="s3:${CLEAN_ENDPOINT}/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
+    else
+      RESTIC_REPO="s3:s3.amazonaws.com/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
+    fi
+    run_restic() {
+      env \
+        RESTIC_REPOSITORY="$RESTIC_REPO" \
+        RESTIC_PASSWORD="$XOPC_STATE_SYNC_PASSWORD" \
+        RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/tmp/restic-cache}" \
+        AWS_ACCESS_KEY_ID="$SYNC_AK" \
+        AWS_SECRET_ACCESS_KEY="$SYNC_SK" \
+        AWS_DEFAULT_REGION="$SYNC_REGION" \
+        GOMEMLIMIT="128MiB" \
+        GOGC="20" \
+        restic "$@"
+    }
+    PROBE_ERR="/tmp/restic-probe.err"
+    rm -f "$PROBE_ERR"
+    if run_restic cat config >/dev/null 2>"$PROBE_ERR"; then
+      if [ "$HAS_PREEXISTING_STATE" = "1" ]; then
+        echo "[cloud-cell] state sync repo exists and volume already has local state; preserving local files" >&2
+      else
+        if ! SNAP_META="$(run_restic snapshots --no-lock --latest 1 --json 2>"$PROBE_ERR")"; then
+          echo "[cloud-cell] FATAL: failed to list restic snapshots; refusing to boot with empty volume" >&2
+          cat "$PROBE_ERR" >&2 || true
+          exit 1
+        fi
+        SNAP_SPEC="$(printf '%s' "$SNAP_META" | node -e '
+          const raw = require("node:fs").readFileSync(0, "utf8").trim();
+          if (!raw) process.exit(0);
+          const list = JSON.parse(raw);
+          if (!Array.isArray(list) || list.length === 0) process.exit(0);
+          const snap = list[list.length - 1];
+          const id = snap.short_id || snap.id;
+          const p = Array.isArray(snap.paths) && snap.paths[0] ? snap.paths[0] : "";
+          if (id && p) process.stdout.write(`${id}:${p}`);
+        ')"
+        if [ -n "$SNAP_SPEC" ]; then
+          echo "[cloud-cell] restoring state files from restic snapshot ${SNAP_SPEC%%:*}" >&2
+          if ! run_restic restore --no-lock "$SNAP_SPEC" --target "$STATE_DIR"; then
+            echo "[cloud-cell] FATAL: restic restore failed; refusing to boot with partial/empty state" >&2
+            exit 1
+          fi
+        else
+          echo "[cloud-cell] restic repo initialized with no snapshots yet; starting fresh" >&2
+        fi
+      fi
+      date -u +%s > "$MARKER_FILE"
+    elif grep -qiE "Is there a repository at the following location|config file does not exist|NoSuchKey|404" "$PROBE_ERR"; then
+      echo "[cloud-cell] initializing new restic state repository for tenant ${SYNC_TENANT_ID}" >&2
+      if ! run_restic init; then
+        echo "[cloud-cell] FATAL: restic init failed; refusing to boot" >&2
+        exit 1
+      fi
+      date -u +%s > "$MARKER_FILE"
+    else
+      echo "[cloud-cell] FATAL: restic repository probe failed; refusing to start with empty volume" >&2
+      cat "$PROBE_ERR" >&2 || true
+      exit 1
+    fi
+    rm -f "$PROBE_ERR"
+  fi
 fi
 
 if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then

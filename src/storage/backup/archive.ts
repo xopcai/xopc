@@ -9,12 +9,17 @@ import { pipeline } from 'node:stream/promises';
 import { requireNodeSqlite } from '../../infra/node-sqlite.js';
 import { assertDatabaseOffline } from '../sqlite/offline-access.js';
 import { expandWorkspacePathString } from '../../config/workspace-path.js';
+import {
+  STATE_OMIT_ONLINE_TOP_LEVEL_DIR_SET,
+  STATE_OMIT_TOP_LEVEL_DIR_SET,
+  STATE_OMIT_TOP_LEVEL_FILE_SET,
+} from '../state-sync-exclusions.js';
 
 const FORMAT = 'xopc-state-backup';
 const VERSION = 1;
-const OMIT_TOP_LEVEL = new Set(['logs', 'cache', 'tools']);
-const OMIT_ONLINE_TOP_LEVEL = new Set(['chrome-profiles', 'browser-downloads', 'browser-staging', '.cache', '.config', 'tmp']);
-const OMIT_FILES = new Set(['pid', 'status.json', 'agent.sock', 'update.lock']);
+const OMIT_TOP_LEVEL = STATE_OMIT_TOP_LEVEL_DIR_SET;
+const OMIT_ONLINE_TOP_LEVEL = STATE_OMIT_ONLINE_TOP_LEVEL_DIR_SET;
+const OMIT_FILES = STATE_OMIT_TOP_LEVEL_FILE_SET;
 const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
 
 type Entry = {

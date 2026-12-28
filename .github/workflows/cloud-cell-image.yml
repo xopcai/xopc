@@ -14,6 +14,8 @@ on:
       - "scripts/build-gateway-bundle.mjs"
       - "src/agent/**"
       - "src/automations/**"
+      - "src/extensions/**"
+      - "src/local-apps/**"
       - "src/gateway/**"
       - "src/browser/**"
       - "src/realtime/**"

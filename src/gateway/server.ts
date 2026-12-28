@@ -238,6 +238,7 @@ export class GatewayServer {
           getActiveConnectionsCount: () => this.serverSockets.get(this.server!)?.size ?? 0,
           getPinnedBrowserSessionsCount: () => this.service.getPinnedBrowserSessionsCount(),
           onBeforeQuiesce: () => this.service.shutdownManagedBrowsersForQuiesce(),
+          ...this.service.getCloudCellStateSyncHooks(),
         },
       });
       this.cloudCellControl = control;

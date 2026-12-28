@@ -396,4 +396,96 @@ describe('Cloud Cell internal control plane & two-phase quiesce', () => {
       resetXopcDatabaseSingletonForTest();
     }
   });
+
+  it('runs state file sync after WAL checkpoint during /internal/quiesce and serves /internal/sync', async () => {
+    const order: string[] = [];
+    let syncedCount = 0;
+    let lastSnapshotId: string | null = null;
+    const syncStateFiles = vi.fn(async (opts: { reason: string; timeoutMs?: number; force?: boolean }) => {
+      order.push(`sync:${opts.reason}`);
+      syncedCount += 1;
+      lastSnapshotId = `snap_${syncedCount}`;
+      return { ok: true, snapshotId: lastSnapshotId, durationMs: 120 };
+    });
+    const pruneStateSnapshots = vi.fn(async () => ({ ok: true, durationMs: 80 }));
+
+    const control = createCloudCellControlApp({
+      state: new CloudCellState(),
+      env: {
+        XOPC_CLOUD_CELL: 'true',
+        XOPC_CLOUD_TENANT_ID: 'ws_sync',
+        XOPC_CLOUD_CONTROL_TOKEN: 'ctrl-sync-tok',
+      },
+      hooks: {
+        getActiveRunsCount: () => 0,
+        getPinnedBrowserSessionsCount: () => 0,
+        onBeforeQuiesce: async () => {
+          order.push('close_browsers');
+        },
+        checkpointStorage: () => {
+          order.push('wal_checkpoint');
+          return true;
+        },
+        syncStateFiles,
+        pruneStateSnapshots,
+        getStateSyncStatus: () => ({
+          enabled: true,
+          inProgress: false,
+          dirty: false,
+          dirtyReason: null,
+          lastAttemptAtMs: Date.now(),
+          lastSuccessAtMs: Date.now(),
+          lastDurationMs: 120,
+          lastSnapshotId,
+          lastPruneAtMs: null,
+          consecutiveFailures: 0,
+          lastError: null,
+        }),
+      },
+    });
+    const authHeaders = { authorization: 'Bearer ctrl-sync-tok', 'content-type': 'application/json' };
+
+    const manualSync = await control.request('/internal/sync', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ reason: 'operator' }),
+    });
+    expect(manualSync.status).toBe(200);
+    await expect(manualSync.json()).resolves.toMatchObject({
+      ok: true,
+      action: 'backup',
+      snapshotId: 'snap_1',
+    });
+
+    const pruneRes = await control.request('/internal/sync', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ action: 'prune' }),
+    });
+    expect(pruneRes.status).toBe(200);
+    expect(pruneStateSnapshots).toHaveBeenCalledTimes(1);
+
+    const quiesceRes = await control.request('/internal/quiesce', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ drainTimeoutMs: 50, syncTimeoutMs: 5_000, reason: 'hibernate' }),
+    });
+    expect(quiesceRes.status).toBe(200);
+    await expect(quiesceRes.json()).resolves.toMatchObject({
+      ok: true,
+      quiesced: true,
+      walCheckpointed: true,
+      stateSyncEnabled: true,
+      filesSynced: true,
+      lastSnapshotId: 'snap_2',
+    });
+    expect(order).toEqual(['sync:operator', 'close_browsers', 'wal_checkpoint', 'sync:quiesce']);
+
+    const diagRes = await control.request('/internal/diagnostics', { headers: authHeaders });
+    expect(diagRes.status).toBe(200);
+    await expect(diagRes.json()).resolves.toMatchObject({
+      ok: true,
+      stateSync: { enabled: true, lastSnapshotId: 'snap_2' },
+    });
+  });
 });

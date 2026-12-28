@@ -21,7 +21,7 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') &&
-      github.event.workflow_run.run_attempt <= 2 &&
+      github.event.workflow_run.run_attempt <= 3 &&
       vars.RELEASE_AUTO_RETRY_PAUSED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,5 +36,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_RUN_ID: ${{ github.event.workflow_run.id }}
-          MAX_RETRIES: '2'
+          MAX_RETRIES: '3'
         run: node scripts/recover-release-candidate.mjs

@@ -213,6 +213,7 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
   app.post('/api/local-apps/:id/install', async (c, next) => {
     if (c.req.param('id') === 'store') return next();
     const appDetail = await deps.service.localApps.install(c.req.param('id'));
+    deps.service.markCloudStateDirty?.('local_app_install');
     return c.json({ app: appDetail });
   });
 
@@ -221,21 +222,25 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       c.req.param('id'),
       c.req.param('releaseId'),
     );
+    deps.service.markCloudStateDirty?.('local_app_rollback');
     return c.json({ app: appDetail });
   });
 
   app.post('/api/local-apps/:id/enable', async (c) => {
     const appDetail = await deps.service.localApps.setEnabled(c.req.param('id'), true);
+    deps.service.markCloudStateDirty?.('local_app_enable');
     return c.json({ app: appDetail });
   });
 
   app.post('/api/local-apps/:id/disable', async (c) => {
     const appDetail = await deps.service.localApps.setEnabled(c.req.param('id'), false);
+    deps.service.markCloudStateDirty?.('local_app_disable');
     return c.json({ app: appDetail });
   });
 
   app.delete('/api/local-apps/:id/install', async (c) => {
     const appDetail = await deps.service.localApps.uninstall(c.req.param('id'));
+    deps.service.markCloudStateDirty?.('local_app_uninstall');
     return c.json({ app: appDetail });
   });
 }

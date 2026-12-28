@@ -141,7 +141,10 @@ jobs:
       matrix:
         include:
           # macOS arm64 host → produce Intel + Apple Silicon artifacts (dmg/zip per arch).
-          - os: ${{ vars.ELECTRON_RELEASE_MACOS_RUNNER == 'macos-26-xlarge' && 'macos-26-xlarge' || 'macos-latest' }}
+          # Default to macos-26 (same newer Apple Silicon pool as iOS) rather than the congested macos-latest (macos-15) pool.
+          - os: >-
+              ${{ contains(fromJSON('["macos-26-xlarge", "macos-26", "macos-latest", "macos-15"]'), vars.ELECTRON_RELEASE_MACOS_RUNNER)
+                  && vars.ELECTRON_RELEASE_MACOS_RUNNER || 'macos-26' }}
             artifact_name: macos-x64-arm64
             electron_builder_args: '--mac --x64 --arm64'
             rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'

@@ -52,7 +52,7 @@ export async function evaluateCandidateRecovery(
   }
 
   if (run.run_attempt > 1) {
-    await wait(30_000);
+    await wait(run.run_attempt === 2 ? 60_000 : 120_000);
   }
   const current = api(`actions/runs/${runId}`);
   if (current.status !== 'completed' || current.run_attempt !== run.run_attempt) {

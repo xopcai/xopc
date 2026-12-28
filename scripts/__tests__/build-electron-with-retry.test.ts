@@ -79,6 +79,8 @@ echo 'Packaging complete'
     'socket hang up',
     '503 Slow Down',
     'code: serviceUnavailable',
+    'Error: HTTPClientError.deadlineExceeded',
+    'Error: connectTimeout',
   ])('retries a transient failure: %s', (error) => {
     const result = runBuild(1, error);
     expect(result.status).toBe(0);
