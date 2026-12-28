@@ -110,16 +110,15 @@ extension AppState {
     func warmCloudSession(configuration: GatewayConfiguration) async {
         guard configuration.isCloud, configuration.isUsableForNetwork else { return }
         let client = CloudAuthClient(baseURL: configuration.baseURL)
-        let shouldPrewarm = !CloudRuntimeStatus.shared.inviteRequired
-        async let bootstrapTask: CloudBootstrapPayload? = try? await client.bootstrap(accessToken: configuration.token)
-        if shouldPrewarm {
-            Task.detached(priority: .userInitiated) {
-                try? await client.prewarm(accessToken: configuration.token, wait: false)
-            }
-        }
-        if let bootstrap = await bootstrapTask {
+        if let bootstrap = try? await client.bootstrap(accessToken: configuration.token) {
             CloudRuntimeStatus.shared.updateBootstrap(bootstrap)
-            if bootstrap.access?.allowed == true, !shouldPrewarm {
+            if bootstrap.access?.allowed != false {
+                Task.detached(priority: .userInitiated) {
+                    try? await client.prewarm(accessToken: configuration.token, wait: false)
+                }
+            }
+        } else if !CloudRuntimeStatus.shared.inviteRequired {
+            Task.detached(priority: .userInitiated) {
                 try? await client.prewarm(accessToken: configuration.token, wait: false)
             }
         }

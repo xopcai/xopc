@@ -166,7 +166,7 @@ export class XopcConnectionViewModel {
       this.gatewayName = profile.name; this.connected = true;
       if (this.gatewayPage === 'add') this.gatewayPage = 'manage';
       this.syncProfiles();
-      realtimeClient.start();
+      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
       if (this.gatewayPage === 'manage') void this.probeAll();
     } catch (error) {
       this.errorMessage = (error as Error).message;
@@ -196,7 +196,7 @@ export class XopcConnectionViewModel {
     if (this.busy) throw new Error('BUSY');
     this.busy = true; this.errorMessage = '';
     try {
-      return await gatewaySession.cloudAuth.startSocialSignInUrl(provider);
+      return await gatewaySession.startCloudSocialSignIn(provider);
     } catch (error) {
       this.errorMessage = (error as Error).message;
       throw error as Error;
@@ -209,13 +209,13 @@ export class XopcConnectionViewModel {
     if (this.busy) return;
     this.busy = true; this.errorMessage = '';
     try {
-      const tokens = await gatewaySession.cloudAuth.completeSocialSignIn(provider, callbackUri, 'HarmonyOS');
+      const tokens = await gatewaySession.completeCloudSocialSignIn(provider, callbackUri, 'HarmonyOS');
       realtimeClient.reset(); pushNotifications.reset();
       const profile = await gatewaySession.activateCloudSession(tokens, tokens.email ?? '');
       this.gatewayName = profile.name; this.connected = true;
       if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
       this.syncProfiles();
-      realtimeClient.start();
+      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
       this.errorMessage = (error as Error).message;
       throw error as Error;
@@ -247,7 +247,7 @@ export class XopcConnectionViewModel {
       this.gatewayName = profile.name; this.connected = true;
       if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
       this.syncProfiles();
-      realtimeClient.start();
+      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
       this.errorMessage = (error as Error).message;
       throw error as Error;

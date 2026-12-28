@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
   private fun captureCloudOAuthCallback(intent: Intent?): Boolean {
     if (intent?.action != Intent.ACTION_VIEW) return false
     val uri = intent.data ?: return false
-    if (uri.scheme == "xopc" && uri.host == "auth") {
+    if ((uri.scheme == BuildConfig.AUTH_CALLBACK_SCHEME || uri.scheme == "xopc") && uri.host == "auth") {
       ai.xopc.mobile.gateway.CloudSocialAuthInbox.deliver(uri.toString())
       return true
     }

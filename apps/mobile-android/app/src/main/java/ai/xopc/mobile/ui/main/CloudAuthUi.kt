@@ -60,7 +60,7 @@ internal data class CloudAuthActions(
   val enabled: Boolean = false,
   val fetchAuthProviders: suspend () -> CloudAuthProviders? = { null },
   val startSocialSignIn: suspend (String) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
-  val completeSocialSignIn: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
+  val completeSocialSignIn: suspend (String?, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val sendOtp: suspend (String) -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
   val signInWithOtp: suspend (String, String) -> Result<Unit> = { _, _ -> Result.failure(UnsupportedOperationException()) },
   val refreshBootstrap: suspend () -> CloudBootstrap? = { null },
@@ -180,6 +180,63 @@ internal fun CloudRuntimeBanner(
         }
       }
     }
+  }
+}
+
+@Composable
+internal fun CloudInviteGateScreen(
+  profile: GatewayProfile,
+  insets: androidx.compose.foundation.layout.PaddingValues,
+  modifier: Modifier = Modifier,
+) {
+  val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+  val actions = LocalCloudAuthActions.current
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh"
+  val email = runtime.bootstrap?.email?.takeIf(String::isNotBlank) ?: profile.cloudEmail.orEmpty()
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .background(MaterialTheme.colorScheme.background)
+      .padding(insets)
+      .testTag("cloud-invite-gate"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(52.dp)
+        .padding(start = 20.dp, end = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "XOPC Cloud",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Spacer(modifier = Modifier.weight(1f))
+      TextButton(
+        onClick = { actions.signOutCloud(profile.gatewayId) },
+        modifier = Modifier.testTag("cloud-invite-sign-out"),
+      ) {
+        Text(if (isZh) "切换账号" else "Sign out")
+      }
+    }
+    if (email.isNotBlank()) {
+      Text(
+        text = email,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+      )
+    }
+    CloudInviteGateBanner(
+      revoked = runtime.accessRevoked,
+      waitlistPending = runtime.waitlistStatus == "pending",
+      reason = runtime.accessReason,
+      actions = actions,
+      modifier = Modifier.padding(top = 8.dp),
+    )
   }
 }
 

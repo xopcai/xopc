@@ -5,6 +5,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.ConnectException
 import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLException
@@ -22,6 +25,15 @@ const val CLOUD_CLIENT_KIND = "android"
 const val CLOUD_CONSOLE_BILLING_URL = "https://console.xopc.ai/billing"
 const val CLOUD_MOBILE_OAUTH_REDIRECT_URI = "xopc://auth/callback"
 internal const val CLOUD_MICRO_PER_CREDIT = 10_000L
+
+data class CloudSocialAuthRequest(
+  val provider: String,
+  val authorizeUrl: String,
+  val state: String,
+  val codeVerifier: String,
+  val codeChallenge: String,
+  val redirectUri: String,
+)
 
 data class CloudAuthProviders(
   val emailOtp: Boolean = true,
@@ -302,42 +314,48 @@ class CloudAuthClient(
     }.getOrNull()
   }
 
-  fun startSocialSignInUrl(
+  /**
+   * Builds a browser-initiated OAuth start URL on `xopc-cloud-edge` with PKCE (S256) and CSRF state.
+   * The browser/Custom Tab must open this URL directly so Better Auth's `__Secure-xopc.state`
+   * cookie is stored in the browser cookie jar instead of being discarded by OkHttp.
+   */
+  fun createSocialSignInRequest(
     origin: String = DEFAULT_CLOUD_ORIGIN,
     provider: String,
     redirectUri: String = CLOUD_MOBILE_OAUTH_REDIRECT_URI,
-  ): String {
-    val cleanOrigin = PairingProtocol.secureOrigin(origin)
-    val encodedRedirect = java.net.URLEncoder.encode(redirectUri, "UTF-8")
-    val callbackUrl = "${cleanOrigin.trimEnd('/')}/api/cloud/mobile/auth/social-callback?clientKind=$CLOUD_CLIENT_KIND&redirectUri=$encodedRedirect"
-    val payload = JSONObject()
-      .put("provider", provider.lowercase())
-      .put("callbackURL", callbackUrl)
-      .toString()
-    val res = execute(
-      cleanOrigin,
-      "/api/auth/sign-in/social",
-      "POST",
-      payload,
-      mapOf("Origin" to cleanOrigin),
+    state: String? = null,
+    codeVerifier: String? = null,
+  ): CloudSocialAuthRequest {
+    val cleanOrigin = PairingProtocol.secureOrigin(origin).trimEnd('/')
+    val cleanProvider = provider.trim().lowercase()
+    val resolvedState = state?.takeIf(String::isNotBlank) ?: randomBase64Url(24)
+    val resolvedVerifier = codeVerifier?.takeIf(String::isNotBlank) ?: randomBase64Url(32)
+    val challenge = pkceChallenge(resolvedVerifier)
+    val enc = { value: String -> java.net.URLEncoder.encode(value, "UTF-8") }
+    val authorizeUrl = "$cleanOrigin/api/cloud/mobile/auth/social/start" +
+      "?provider=${enc(cleanProvider)}" +
+      "&clientKind=${enc(CLOUD_CLIENT_KIND)}" +
+      "&redirectUri=${enc(redirectUri)}" +
+      "&state=${enc(resolvedState)}" +
+      "&codeChallenge=${enc(challenge)}" +
+      "&codeChallengeMethod=S256"
+    return CloudSocialAuthRequest(
+      provider = cleanProvider,
+      authorizeUrl = authorizeUrl,
+      state = resolvedState,
+      codeVerifier = resolvedVerifier,
+      codeChallenge = challenge,
+      redirectUri = redirectUri,
     )
-    if (res.status !in 200..299) {
-      if (res.status == 400 || res.status == 404) {
-        throw CloudAuthException(res.status, "SOCIAL_UNAVAILABLE", "SOCIAL_UNAVAILABLE")
-      }
-      throw parseCloudError(res)
-    }
-    val url = runCatching { JSONObject(res.body).optString("url") }.getOrNull()?.trim()
-    if (url.isNullOrBlank()) {
-      throw CloudAuthException(502, "SOCIAL_UNAVAILABLE", "SOCIAL_UNAVAILABLE")
-    }
-    return url
   }
 
   fun completeSocialSignIn(
     origin: String = DEFAULT_CLOUD_ORIGIN,
     provider: String,
     callbackUri: String,
+    expectedState: String? = null,
+    codeVerifier: String? = null,
+    redirectUri: String? = null,
     deviceName: String? = null,
   ): CloudTokens {
     val cleanOrigin = PairingProtocol.secureOrigin(origin)
@@ -346,20 +364,32 @@ class CloudAuthClient(
     if (!err.isNullOrBlank()) {
       throw CloudAuthException(400, "OAUTH_ERROR", err)
     }
-    val access = query["accessToken"] ?: query["access_token"]
-    val refresh = query["refreshToken"] ?: query["refresh_token"]
-    if (!access.isNullOrBlank() && !refresh.isNullOrBlank()) {
-      val now = clockMs()
-      val expiresIn = (query["expiresIn"] ?: query["expires_in"])?.toLongOrNull() ?: 3600L
-      val refreshExp = (query["refreshExpiresAt"] ?: query["refresh_expires_at"])?.toLongOrNull()
-        ?.let(::normalizeEpochMs) ?: (now + 30L * 24L * 3_600_000L)
-      return CloudTokens(
-        accessToken = access,
-        refreshToken = refresh,
-        accessTokenExpiresAt = now + expiresIn * 1_000L,
-        refreshTokenExpiresAt = refreshExp,
-        email = query["email"]?.takeIf(String::isNotBlank),
+    if (!expectedState.isNullOrBlank()) {
+      val returnedState = query["state"]
+      if (returnedState != expectedState) {
+        throw CloudAuthException(400, "STATE_MISMATCH", "OAuth state mismatch")
+      }
+    }
+    val code = query["code"]
+    if (!code.isNullOrBlank()) {
+      val body = JSONObject()
+        .put("provider", provider.lowercase())
+        .put("code", code)
+        .put("clientKind", CLOUD_CLIENT_KIND)
+        .apply {
+          codeVerifier?.trim()?.takeIf(String::isNotEmpty)?.let { put("codeVerifier", it) }
+          redirectUri?.trim()?.takeIf(String::isNotEmpty)?.let { put("redirectUri", it) }
+          deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
+        }
+        .toString()
+      val res = execute(
+        cleanOrigin,
+        "/api/cloud/mobile/auth/oauth-exchange",
+        "POST",
+        body,
       )
+      if (res.status !in 200..299) throw parseCloudError(res)
+      return parseTokens(JSONObject(res.body))
     }
     val sessionToken = query["sessionToken"] ?: query["session_token"] ?: query["cookie"]
     if (!sessionToken.isNullOrBlank()) {
@@ -377,26 +407,22 @@ class CloudAuthClient(
       if (res.status !in 200..299) throw parseCloudError(res)
       return parseTokens(JSONObject(res.body))
     }
-    val code = query["code"]
-    if (!code.isNullOrBlank()) {
-      val body = JSONObject()
-        .put("provider", provider.lowercase())
-        .put("code", code)
-        .put("clientKind", CLOUD_CLIENT_KIND)
-        .apply {
-          deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
-        }
-        .toString()
-      val res = execute(
-        cleanOrigin,
-        "/api/cloud/mobile/auth/oauth-exchange",
-        "POST",
-        body,
-      )
-      if (res.status !in 200..299) throw parseCloudError(res)
-      return parseTokens(JSONObject(res.body))
-    }
     throw CloudAuthException(400, "INVALID_CALLBACK", "Invalid OAuth callback")
+  }
+
+  companion object {
+    private val secureRandom = SecureRandom()
+
+    fun pkceChallenge(codeVerifier: String): String {
+      val digest = MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+      return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+    }
+
+    private fun randomBase64Url(byteCount: Int): String {
+      val bytes = ByteArray(byteCount)
+      secureRandom.nextBytes(bytes)
+      return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
   }
 
   private fun parseUriQuery(uri: String): Map<String, String> {

@@ -86,9 +86,11 @@ final class CloudRuntimeStatus {
             accessRevoked = false
             accessReason = nil
         }
-        if let payload, !payload.credits.isDepleted {
-            insufficientCredits = false
-            insufficientCreditsMessage = nil
+        if let payload {
+            insufficientCredits = payload.credits.isDepleted
+            if !payload.credits.isDepleted {
+                insufficientCreditsMessage = nil
+            }
         }
     }
 

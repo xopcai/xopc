@@ -58,7 +58,7 @@
 			<string>ai.xopc.mobile</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>xopc</string>
+				<string>$(XOPC_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

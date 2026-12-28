@@ -90,6 +90,13 @@ enum ChatMessageLink: Equatable, Identifiable {
             if id.isEmpty {
                 return .route(page: "settings", itemID: "")
             }
+            if id == "capabilities" || id.hasPrefix("capabilities/") {
+                let sub = String(id.dropFirst("capabilities".count))
+                let section = sub.split(separator: ":").first.map(String.init) ?? sub
+                if let resolved = capabilitiesRoute(section) {
+                    return resolved
+                }
+            }
             guard let section = MobileSettingsSection(rawValue: id) else { return nil }
             return .route(page: "settings", itemID: section.rawValue)
         }

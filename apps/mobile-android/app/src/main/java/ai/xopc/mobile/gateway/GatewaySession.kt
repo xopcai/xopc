@@ -688,6 +688,70 @@ class GatewaySession internal constructor(
   }
 
   @Synchronized
+  fun startCloudSocialSignIn(
+    provider: String,
+    origin: String = DEFAULT_CLOUD_ORIGIN,
+    redirectUri: String = "${ai.xopc.mobile.BuildConfig.AUTH_CALLBACK_SCHEME}://auth/callback",
+  ): CloudSocialAuthRequest {
+    val req = cloudAuth.createSocialSignInRequest(
+      origin = origin,
+      provider = provider,
+      redirectUri = redirectUri,
+    )
+    val pending = JSONObject()
+      .put("provider", req.provider)
+      .put("state", req.state)
+      .put("codeVerifier", req.codeVerifier)
+      .put("redirectUri", req.redirectUri)
+      .put("origin", PairingProtocol.secureOrigin(origin))
+      .put("createdAtMs", System.currentTimeMillis())
+      .toString()
+    store.write("cloud.pending_social_oauth", pending)
+    return req
+  }
+
+  @Synchronized
+  fun hasPendingCloudSocialSignIn(): Boolean {
+    val raw = store.read("cloud.pending_social_oauth") ?: return false
+    val json = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+    val createdAt = json.optLong("createdAtMs", 0L)
+    if (createdAt <= 0L || System.currentTimeMillis() - createdAt > 10 * 60_000L) {
+      store.remove("cloud.pending_social_oauth")
+      return false
+    }
+    return json.optString("provider").isNotBlank() && json.optString("state").isNotBlank()
+  }
+
+  fun completeCloudSocialSignIn(
+    providerHint: String?,
+    callbackUri: String,
+    deviceName: String? = null,
+  ): CloudTokens {
+    val raw = synchronized(this) {
+      val current = store.read("cloud.pending_social_oauth")
+      store.remove("cloud.pending_social_oauth")
+      current
+    }
+    val pending = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val provider = pending?.optString("provider")?.takeIf(String::isNotBlank)
+      ?: providerHint?.trim()?.takeIf(String::isNotEmpty)
+      ?: throw CloudAuthException(400, "INVALID_CALLBACK", "Missing OAuth provider")
+    val expectedState = pending?.optString("state")?.takeIf(String::isNotBlank)
+    val codeVerifier = pending?.optString("codeVerifier")?.takeIf(String::isNotBlank)
+    val redirectUri = pending?.optString("redirectUri")?.takeIf(String::isNotBlank)
+    val origin = pending?.optString("origin")?.takeIf(String::isNotBlank) ?: DEFAULT_CLOUD_ORIGIN
+    return cloudAuth.completeSocialSignIn(
+      origin = origin,
+      provider = provider,
+      callbackUri = callbackUri,
+      expectedState = expectedState,
+      codeVerifier = codeVerifier,
+      redirectUri = redirectUri,
+      deviceName = deviceName,
+    )
+  }
+
+  @Synchronized
   fun activateCloudSession(
     tokens: CloudTokens,
     email: String,
@@ -725,7 +789,13 @@ class GatewaySession internal constructor(
       accessExpiresAt = tokens.accessTokenExpiresAt
     }
     CloudRuntimeStatus.reset()
-    cloudAuth.prewarm(secureOrigin, tokens.accessToken)
+    val bootstrap = runCatching { cloudAuth.bootstrap(secureOrigin, tokens.accessToken) }.getOrNull()
+    if (bootstrap != null) {
+      CloudRuntimeStatus.updateBootstrap(bootstrap)
+    }
+    if (bootstrap?.accessAllowed != false) {
+      cloudAuth.prewarm(secureOrigin, tokens.accessToken)
+    }
     return result
   }
 

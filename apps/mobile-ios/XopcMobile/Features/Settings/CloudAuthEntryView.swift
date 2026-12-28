@@ -223,3 +223,211 @@ private extension CloudAuthEntryView {
         .accessibilityIdentifier("cloud-auth-self-hosted-button")
     }
 }
+
+struct CloudInviteGateView: View {
+    let status: CloudRuntimeStatus
+    var onRedeemInvite: ((String) async throws -> Void)?
+    var onJoinWaitlist: (() async throws -> Void)?
+    var onRefreshAccess: (() async -> Void)?
+    var onSignOut: (() -> Void)?
+
+    @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var mobileTheme
+    @State private var inviteCode = ""
+    @State private var busy = false
+    @State private var inviteError: String?
+
+    private var isZh: Bool {
+        locale.identifier.lowercased().hasPrefix("zh")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            gateHeader
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    gateHero
+                    if let email = status.bootstrap?.user.email, !email.isEmpty {
+                        emailBadge(email)
+                    }
+                    if !status.accessRevoked {
+                        inviteFormCard
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 32)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(mobileTheme.canvas.ignoresSafeArea())
+        .accessibilityIdentifier("cloud-invite-gate")
+    }
+
+    private var gateHeader: some View {
+        HStack(spacing: 10) {
+            Image("LaunchLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            Text("XOPC Cloud")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(mobileTheme.foreground)
+            Spacer(minLength: 0)
+            if let onSignOut {
+                Button {
+                    onSignOut()
+                } label: {
+                    Text(isZh ? "切换账号" : "Sign out")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(mobileTheme.panel, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityIdentifier("cloud-invite-sign-out")
+            }
+        }
+        .frame(height: 52)
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+    }
+
+    private var gateHero: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(status.accessRevoked
+                ? (isZh ? "云端访问已暂停" : "Cloud access suspended")
+                : (isZh ? "XOPC Cloud 邀请制内测" : "XOPC Cloud Early Access"))
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(mobileTheme.foreground)
+            Text(status.accessRevoked
+                ? (status.accessReason ?? (isZh ? "当前账号的云端访问已被暂停。" : "Cloud access has been suspended for this account."))
+                : (isZh ? "请输入内测邀请码立即激活云端工作空间，或申请加入候补队列。" : "Enter an invite code to unlock your cloud workspace immediately, or join the waitlist."))
+                .font(.body)
+                .lineSpacing(5)
+                .foregroundStyle(mobileTheme.secondary)
+        }
+        .padding(.top, 20)
+    }
+
+    private func emailBadge(_ email: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.fill")
+                .foregroundStyle(mobileTheme.action)
+            Text(verbatim: email)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12), style: .continuous))
+    }
+
+    private var inviteFormCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TextField("XOPC-XXXX-XXXX", text: $inviteCode)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .font(.body.monospaced())
+                .padding(.horizontal, 14)
+                .frame(minHeight: MobileDesignTokens.buttonHeightLg)
+                .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: mobileTheme.corner(13), style: .continuous))
+                .foregroundStyle(mobileTheme.foreground)
+                .accessibilityIdentifier("cloud-invite-code-field")
+                .onChange(of: inviteCode) { _, _ in inviteError = nil }
+
+            Button {
+                Task { await submitInvite() }
+            } label: {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().tint(mobileTheme.onAction) }
+                    Text(isZh ? "激活并进入工作空间" : "Redeem & unlock workspace")
+                        .font(.body.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: MobileDesignTokens.buttonHeightLg)
+                .background(
+                    !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !busy
+                        ? mobileTheme.action
+                        : mobileTheme.action.opacity(0.42),
+                    in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous)
+                )
+                .foregroundStyle(mobileTheme.onAction)
+            }
+            .buttonStyle(.plain)
+            .disabled(busy || inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityIdentifier("cloud-invite-redeem-button")
+
+            Divider().overlay(mobileTheme.border.opacity(0.4))
+
+            if status.waitlistStatus == "pending" {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(isZh ? "已加入内测候补，等待审核通过" : "You are on the early-access waitlist")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                    Button {
+                        Task { await refreshAccess() }
+                    } label: {
+                        Text(isZh ? "检查是否已通过审核" : "Check approval status")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                    }
+                    .disabled(busy)
+                }
+            } else {
+                Button {
+                    Task { await submitWaitlist() }
+                } label: {
+                    Text(isZh ? "没有邀请码？申请加入内测候补" : "Need an invite? Join waitlist")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(mobileTheme.action)
+                }
+                .disabled(busy)
+            }
+
+            if let inviteError {
+                Text(inviteError)
+                    .font(.footnote)
+                    .foregroundStyle(mobileTheme.danger)
+            }
+        }
+        .padding(18)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusLg), style: .continuous))
+    }
+
+    private func submitInvite() async {
+        guard let onRedeemInvite else { return }
+        busy = true
+        inviteError = nil
+        defer { busy = false }
+        do {
+            try await onRedeemInvite(inviteCode)
+            inviteCode = ""
+        } catch {
+            inviteError = error.localizedDescription
+        }
+    }
+
+    private func submitWaitlist() async {
+        guard let onJoinWaitlist else { return }
+        busy = true
+        inviteError = nil
+        defer { busy = false }
+        do {
+            try await onJoinWaitlist()
+        } catch {
+            inviteError = error.localizedDescription
+        }
+    }
+
+    private func refreshAccess() async {
+        guard let onRefreshAccess else { return }
+        busy = true
+        defer { busy = false }
+        await onRefreshAccess()
+    }
+}

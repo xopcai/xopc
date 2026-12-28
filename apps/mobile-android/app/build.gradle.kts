@@ -53,6 +53,7 @@ android {
         applicationId = "ai.xopc.xopc"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         manifestPlaceholders["mcpCallbackScheme"] = "xopc"
+        buildConfigField("String", "AUTH_CALLBACK_SCHEME", "\"xopc\"")
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -84,6 +85,7 @@ android {
             versionNameSuffix = "-dev"
             manifestPlaceholders["appLabel"] = "@string/app_name_dev"
             manifestPlaceholders["mcpCallbackScheme"] = "xopc-dev"
+            buildConfigField("String", "AUTH_CALLBACK_SCHEME", "\"xopc-dev\"")
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
             buildConfigField("String", "UPDATE_CHANNEL", "\"dev\"")
         }
@@ -106,6 +108,7 @@ android {
             versionNameSuffix = "-beta"
             manifestPlaceholders["appLabel"] = "@string/app_name_beta"
             manifestPlaceholders["mcpCallbackScheme"] = "xopc-beta"
+            buildConfigField("String", "AUTH_CALLBACK_SCHEME", "\"xopc-beta\"")
             signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
             buildConfigField("String", "UPDATE_CHANNEL", "\"beta\"")
