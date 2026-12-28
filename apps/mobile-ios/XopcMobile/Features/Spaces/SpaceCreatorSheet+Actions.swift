@@ -212,7 +212,7 @@ extension SpaceCreatorSheet {
         holdingVoice = true
         cancellingVoice = false
         errorMessage = nil
-        MobileHaptics.medium()
+        MobileHaptics.light()
         voiceTask?.cancel()
         voiceTask = Task {
             await voiceRecorder.start()

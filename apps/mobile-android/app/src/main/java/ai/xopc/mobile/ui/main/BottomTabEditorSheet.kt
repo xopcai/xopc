@@ -242,9 +242,6 @@ internal fun BottomTabEditorSheet(
       }
     }
 
-    if (nextIdx != hoverPillIndex && nextIdx >= 0) {
-      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
     hoverPillIndex = nextIdx
     hoverRemoveZone = nextRemove
   }
@@ -574,7 +571,7 @@ internal fun BottomTabEditorSheet(
                                 if (latestSaving) return@detectDragGestures
                                 val liveIdx = latestResolved.visibleBottomTabs.indexOf(tab)
                                 if (liveIdx < 1) return@detectDragGestures
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                 statusBanner = null
                                 selectedTab = null
                                 val src = EditorDragSource.BarTab(tab = tab, fromIndex = liveIdx, label = tabLabel(tab))
@@ -848,7 +845,7 @@ internal fun BottomTabEditorSheet(
                           detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                               if (latestSaving) return@detectDragGesturesAfterLongPress
-                              haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                              haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                               statusBanner = null
                               selectedTab = null
                               val src = EditorDragSource.RelocatedNative(nativeTab, nativeLabel(nativeTab))
@@ -884,7 +881,7 @@ internal fun BottomTabEditorSheet(
                             detectDragGestures(
                               onDragStart = { startOffset ->
                                 if (latestSaving) return@detectDragGestures
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                 statusBanner = null
                                 selectedTab = null
                                 val src = EditorDragSource.RelocatedNative(nativeTab, nativeLabel(nativeTab))
@@ -1014,7 +1011,7 @@ internal fun BottomTabEditorSheet(
                           detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                               if (latestSaving) return@detectDragGesturesAfterLongPress
-                              haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                              haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                               statusBanner = null
                               selectedTab = null
                               val src = EditorDragSource.SpaceItem(space, space.name.ifBlank { space.extensionId })
@@ -1050,7 +1047,7 @@ internal fun BottomTabEditorSheet(
                             detectDragGestures(
                               onDragStart = { startOffset ->
                                 if (latestSaving) return@detectDragGestures
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                 statusBanner = null
                                 selectedTab = null
                                 val src = EditorDragSource.SpaceItem(space, space.name.ifBlank { space.extensionId })

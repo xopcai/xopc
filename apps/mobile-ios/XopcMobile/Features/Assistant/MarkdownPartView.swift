@@ -305,7 +305,6 @@ private extension MarkdownPartView {
             Spacer()
             Button {
                 UIPasteboard.general.string = text
-                MobileHaptics.success()
                 copiedCode = true
                 copyResetTask?.cancel()
                 copyResetTask = Task {
@@ -386,7 +385,6 @@ private extension MarkdownPartView {
             Spacer()
             Button {
                 MarkdownTableExport.copyRichTable(rows: rows, alignments: alignments)
-                MobileHaptics.success()
                 copiedTable = true
                 copyResetTask?.cancel()
                 copyResetTask = Task {
@@ -738,7 +736,6 @@ private struct MarkdownTableDetailView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 MarkdownTableExport.copyRichTable(rows: rows, alignments: alignments)
-                MobileHaptics.success()
                 copied = true
                 copyResetTask?.cancel()
                 copyResetTask = Task {

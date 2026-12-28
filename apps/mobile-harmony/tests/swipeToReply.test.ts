@@ -252,8 +252,8 @@ describe('reply target, protocol, draft, and bubble width contracts', () => {
     expect(SWIPE_REPLY_PAN_TAG).toBe('chat-message-swipe-quote');
     expect(chat).toContain('target.getId().startsWith(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX)');
     expect(chat).toContain('!target.isEnd()');
-    expect(chat).toContain("effectId: 'haptic.effect.hard'");
-    expect(chat).toContain("type: 'time', duration: 24");
+    expect(chat).toContain("effectId: 'haptic.effect.sharp'");
+    expect(chat).toContain("type: 'time', duration: 12");
     expect(chat).toContain('curve: xopcSnapSpring()');
     expect(chat).toContain('.animation(undefined)');
     expect(chat).toContain(".id('chat-reply-bar')");

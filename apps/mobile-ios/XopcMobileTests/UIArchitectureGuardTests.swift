@@ -277,7 +277,7 @@ struct UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/MessageBubble.swift"),
             encoding: .utf8
         )
-        #expect(bubble.contains(".sensoryFeedback(.success"), "MessageBubble must trigger success haptic feedback on copy")
+        #expect(!bubble.contains(".sensoryFeedback("), "MessageBubble must stay haptic-free on routine tap actions like copy")
     }
 }
 

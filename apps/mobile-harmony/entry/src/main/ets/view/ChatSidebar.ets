@@ -324,7 +324,7 @@ export struct XopcChatSidebar {
     this.menuConversation = item;
     this.onMenuVisibilityChange(true);
     if (haptic) {
-      vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch((): void => {});
+      vibrator.startVibration({ type: 'time', duration: 10 }, { id: 0, usage: 'touch' }).catch((): void => {});
     }
   }
 

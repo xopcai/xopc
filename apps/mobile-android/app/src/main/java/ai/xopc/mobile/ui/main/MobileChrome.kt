@@ -77,13 +77,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -413,13 +411,6 @@ internal fun XopcPullToRefreshBox(
   content: @Composable BoxScope.() -> Unit,
 ) {
   val pullState = rememberPullToRefreshState()
-  val haptics = LocalHapticFeedback.current
-  val crossedThreshold = pullState.distanceFraction >= 1f
-  LaunchedEffect(crossedThreshold, isRefreshing) {
-    if (crossedThreshold && !isRefreshing) {
-      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
-  }
   PullToRefreshBox(
     isRefreshing = isRefreshing,
     onRefresh = onRefresh,
@@ -552,7 +543,6 @@ internal fun XopcConfirmDialog(
   confirmTag: String? = null,
   cancelTag: String? = null,
 ) {
-  val haptics = LocalHapticFeedback.current
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = MaterialTheme.colorScheme.surface,
@@ -562,10 +552,7 @@ internal fun XopcConfirmDialog(
     confirmButton = {
       val buttonModifier = if (confirmTag != null) Modifier.testTag(confirmTag) else Modifier
       TextButton(
-        onClick = {
-          if (destructive) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          onConfirm()
-        },
+        onClick = onConfirm,
         enabled = confirmEnabled,
         modifier = buttonModifier,
       ) {

@@ -584,7 +584,7 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
           if (!currentVoiceStart()) return@awaitEachGesture
-          XopcHaptics.heavy(view)
+          XopcHaptics.selection(view)
           var destination = "send"
           var released = false
           do {
@@ -596,16 +596,13 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
             val next = voiceRecordingDestination(dx, dy, destination)
             if (next != destination) {
               destination = next
-              XopcHaptics.selection(view)
             }
             currentVoiceMove(dx, dy)
             released = !change.pressed
           } while (!released)
           if (released) {
-            if (destination == "cancel") XopcHaptics.reject(view)
             currentVoiceFinish(destination)
           } else {
-            XopcHaptics.reject(view)
             currentVoiceCancel()
           }
         }
@@ -880,7 +877,7 @@ internal fun AssistantComposerButtons(connection: ConnectionUiState,
       "stop" -> {
         val stopLabel = stringResource(if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
         val circleColor = if (connection.stoppingRun) LocalChatColors.current.action.copy(alpha = 0.42f) else LocalChatColors.current.action
-        IconButton(onClick = { XopcHaptics.heavy(view); onStopRun() },
+        IconButton(onClick = onStopRun,
           modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
             .semantics { contentDescription = stopLabel }.testTag("assistant-composer-stop"),
           enabled = !connection.stoppingRun) {

@@ -1645,15 +1645,15 @@ export struct XopcChatView {
   private triggerSwipeReplyHaptic(): void {
     const fallback = (): void => {
       try {
-        vibrator.startVibration({ type: 'time', duration: 24 }, { id: 0, usage: 'touch' }).catch((): void => {});
+        vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch((): void => {});
       } catch (_) {
         // Ignore on devices or emulators without vibrator support.
       }
     };
     try {
-      if (vibrator.isSupportEffectSync('haptic.effect.hard')) {
+      if (vibrator.isSupportEffectSync('haptic.effect.sharp')) {
         vibrator.startVibration(
-          { type: 'preset', effectId: 'haptic.effect.hard', count: 1, intensity: 100 },
+          { type: 'preset', effectId: 'haptic.effect.sharp', count: 1, intensity: 70 },
           { id: 0, usage: 'touch' },
         ).catch((): void => { fallback(); });
         return;
@@ -2509,7 +2509,7 @@ export struct XopcChatView {
     const context = this.getUIContext().getHostContext();
     if (!context) return;
     this.voiceHeld = true; this.voiceDestination = 'send';
-    xopcHaptic('medium');
+    xopcHaptic('light');
     this.voicePointerId = point.id;
     const generation = ++this.voiceHoldGeneration;
     this.voiceStartX = point.windowX; this.voiceStartY = point.windowY;
@@ -2525,7 +2525,6 @@ export struct XopcChatView {
       point.windowY - this.voiceStartY, this.voiceDestination);
     if (next !== this.voiceDestination) {
       this.voiceDestination = next;
-      xopcHaptic('selection');
     }
   }
 
@@ -2538,7 +2537,6 @@ export struct XopcChatView {
     this.voiceFinishing = true;
     try {
       if (destination === 'cancel' || this.voice.state === 'preparing') {
-        xopcHaptic('warning');
         await this.voice.cancel(); return;
       }
       if (this.voice.state === 'recording') await this.voice.stop();
@@ -2695,7 +2693,7 @@ export struct XopcChatView {
           .transition(xopcPopTransition(this.layout.reduceMotion))
           .enabled(!this.chat.stopping)
           .accessibilityText($r('app.string.stop'))
-          .onClick((): void => { xopcHaptic('medium'); void this.chat.abort(); })
+          .onClick((): void => { void this.chat.abort(); })
       }
     }
   }

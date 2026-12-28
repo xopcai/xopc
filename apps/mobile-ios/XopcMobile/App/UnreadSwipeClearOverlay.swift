@@ -43,8 +43,7 @@ struct UnreadSwipeClearOverlay: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .sensoryFeedback(.impact(weight: .medium), trigger: controller.thresholdRevision)
-        .sensoryFeedback(.success, trigger: controller.burstRevision)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: controller.thresholdRevision)
     }
 
     private var thresholdSnappedAt: Date? {

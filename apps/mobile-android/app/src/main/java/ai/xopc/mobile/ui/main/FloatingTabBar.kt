@@ -249,7 +249,7 @@ internal fun FloatingTabBar(
             onClick = { onSelectTab(MobileTab.Ada) },
             onLongClick = onLongPressTab?.let { handler ->
               {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 handler(MobileTab.Ada)
               }
             },
@@ -283,7 +283,7 @@ internal fun FloatingTabBar(
             onClick = { onSelectTab(MobileTab.Conversations) },
             onLongClick = onLongPressTab?.let { handler ->
               {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 handler(MobileTab.Conversations)
               }
             },
@@ -317,7 +317,7 @@ internal fun FloatingTabBar(
             onClick = { onSelectTab(MobileTab.Notes) },
             onLongClick = onLongPressTab?.let { handler ->
               {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 handler(MobileTab.Notes)
               }
             },
@@ -347,7 +347,7 @@ internal fun FloatingTabBar(
             onClick = { onSelectTab(MobileTab.Library) },
             onLongClick = onLongPressTab?.let { handler ->
               {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 handler(MobileTab.Library)
               }
             },
@@ -408,7 +408,7 @@ internal fun FloatingTabBar(
               onClick = { onSelectTab(tab) },
               onLongClick = onLongPressTab?.let { handler ->
                 {
-                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                   handler(tab)
                 }
               },
@@ -435,14 +435,6 @@ private fun triggerThresholdHaptic(view: View, haptics: HapticFeedback) {
     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
   } else {
     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-  }
-}
-
-private fun triggerCommitHaptic(view: View, haptics: HapticFeedback) {
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-    view.performHapticFeedback(HapticFeedbackConstants.GESTURE_END)
-  } else {
-    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
   }
 }
 
@@ -615,7 +607,6 @@ private fun FloatingTabSlot(
               motionAllowed = currentMotionAllowed,
             )
             if (committed) {
-              triggerCommitHaptic(view, haptics)
               currentOnClearUnread?.invoke()
             }
           }

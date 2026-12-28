@@ -9,25 +9,24 @@ function presetEffectId(kind: XopcHapticKind): string {
       return 'haptic.effect.soft';
     case 'medium':
     case 'success':
-      return 'haptic.effect.sharp';
     case 'heavy':
     case 'warning':
-      return 'haptic.effect.hard';
+      return 'haptic.effect.sharp';
   }
 }
 
 function fallbackDurationMs(kind: XopcHapticKind): number {
   switch (kind) {
     case 'selection':
-      return 10;
+      return 8;
     case 'light':
-      return 14;
+      return 10;
     case 'medium':
     case 'success':
-      return 20;
+      return 12;
     case 'heavy':
     case 'warning':
-      return 28;
+      return 14;
   }
 }
 

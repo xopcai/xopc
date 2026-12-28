@@ -53,7 +53,6 @@ struct BottomTabEditorSheet: View {
     @State var pillFrame: CGRect = .zero
 
     @State var dragStartFeedback = 0
-    @State var dropSuccessFeedback = 0
 
     var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -130,9 +129,7 @@ struct BottomTabEditorSheet: View {
             }
             .coordinateSpace(name: "bottom-tab-editor-root")
             .onPreferenceChange(EditorPillFrameKey.self) { pillFrame = $0 }
-            .sensoryFeedback(.impact(weight: .medium), trigger: dragStartFeedback)
-            .sensoryFeedback(.selection, trigger: hoverPillIndex)
-            .sensoryFeedback(.success, trigger: dropSuccessFeedback)
+            .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: dragStartFeedback)
             .navigationTitle(isZh ? "编辑底部导航" : "Edit Bottom Bar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

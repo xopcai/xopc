@@ -1288,7 +1288,7 @@ private fun SidebarConversationRow(
           role = Role.Button,
           onClick = { onOpen(conversation.id) },
           onLongClickLabel = stringResource(R.string.conversations_more_actions),
-          onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu() },
+          onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate); openMenu() },
           hapticFeedbackEnabled = false,
         )
         .semantics {

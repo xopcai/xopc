@@ -252,9 +252,9 @@ private fun triggerReplyThresholdHaptic(view: View, haptics: HapticFeedback) {
     }
     if (vibrator != null && vibrator.hasVibrator()) {
       val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
       } else {
-        VibrationEffect.createOneShot(20L, VibrationEffect.DEFAULT_AMPLITUDE)
+        VibrationEffect.createOneShot(12L, VibrationEffect.DEFAULT_AMPLITUDE)
       }
       vibrator.vibrate(effect)
       true
@@ -265,10 +265,10 @@ private fun triggerReplyThresholdHaptic(view: View, haptics: HapticFeedback) {
   if (vibrated) return
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
     if (!view.performHapticFeedback(HapticFeedbackConstants.CONFIRM, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) {
-      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+      haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
     }
   } else {
-    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
   }
 }
 
