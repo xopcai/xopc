@@ -75,9 +75,10 @@ test('version bumps and backend changes skip both native builds', (t) => {
 });
 
 test('candidate test reuse requires a trusted comparison of all other build inputs', (t) => {
-  const { commit, git, root, reuseIos } = fixture(t);
+  const { commit, git, root, reuseIos, scope } = fixture(t);
   const base = commit({ 'README.md': 'Source\n' });
   const changedTests = commit({ '.github/actions/ios-simulator-tests/action.yml': 'Tests changed\n' });
+  assert.equal(scope('ios', base, changedTests), 'true');
   assert.equal(reuseIos(base, changedTests), 'false');
   git(root, 'checkout', '--detach', base);
   const sibling = commit({ 'docs/note.md': 'Different branch\n' });

@@ -10,6 +10,24 @@ const exec = promisify(execFile);
 const seconds = (start, end) => Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, Math.round((end - start) / 1000)) : null;
 const time = (value) => value ? Date.parse(value) : NaN;
 const minutes = (value) => value === null ? '—' : `${(value / 60).toFixed(1)} min`;
+const dispatchTargetSeconds = 25 * 60;
+
+export function describeDispatch(platforms, now = Date.now()) {
+  const starts = platforms.map((lane) => time(lane.createdAt)).filter(Number.isFinite);
+  const start = Math.min(...starts);
+  const ends = platforms.map((lane) => time(lane.completedAt));
+  const finished = ends.length > 0 && ends.every(Number.isFinite);
+  const successful = finished && platforms.every((lane) => lane.state === 'success');
+  const end = finished ? Math.max(...ends) : now;
+  const elapsedSeconds = seconds(start, end);
+  return {
+    targetSeconds: dispatchTargetSeconds,
+    elapsedSeconds,
+    dispatchSeconds: successful ? elapsedSeconds : null,
+    withinTarget: successful && elapsedSeconds !== null ? end - start <= dispatchTargetSeconds * 1000 : null,
+    state: finished ? (successful ? 'success' : 'failed') : Number.isFinite(start) ? 'running' : 'not triggered',
+  };
+}
 
 async function gh(args) {
   const { stdout } = await exec('gh', args, { maxBuffer: 16 * 1024 * 1024, timeout: 40_000 });
@@ -133,14 +151,13 @@ export async function collectReleaseReport({ repo, candidate, sha, candidateRun,
   } catch (error) {
     stageReceiptError = error.message;
   }
-  const starts = platforms.map((lane) => time(lane.createdAt)).filter(Number.isFinite);
-  const end = platforms.every((lane) => lane.state === 'success')
-    ? Math.max(...platforms.map((lane) => time(lane.completedAt))) : NaN;
+  const { dispatchSeconds, ...dispatchTarget } = describeDispatch(platforms);
   return {
     candidate: String(candidate), sha, preparation,
     npmStage: stage?.sha === sha ? { stageId: stage.stageId, version: stage.version, tag: stage.tag } : null,
     stageReceiptError,
-    dispatchSeconds: seconds(Math.min(...starts), end),
+    dispatchSeconds,
+    dispatchTarget,
     platforms,
   };
 }
@@ -168,5 +185,8 @@ export function printReleaseReport(report, json) {
     console.log(`${lane.name} | ${lane.state} | ${minutes(lane.queueSeconds)} | ${minutes(lane.executionSeconds)} | ${details || '—'}`);
     if (lane.url) console.log(`  ${lane.url}`);
   }
-  console.log(`First workflow trigger to five successful submissions: ${minutes(report.dispatchSeconds)}`);
+  const { elapsedSeconds, targetSeconds, withinTarget, state } = report.dispatchTarget;
+  const outcome = withinTarget === true ? 'met' : withinTarget === false ? 'missed' :
+    state === 'running' && elapsedSeconds > targetSeconds ? 'over budget' : state;
+  console.log(`Release dispatch: ${minutes(elapsedSeconds)} / ${minutes(targetSeconds)} (${outcome})`);
 }

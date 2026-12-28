@@ -120,7 +120,7 @@ jobs:
       matrix:
         include:
           # macOS arm64 host → produce Intel + Apple Silicon artifacts (dmg/zip per arch).
-          - os: macos-latest
+          - os: ${{ vars.ELECTRON_RELEASE_MACOS_RUNNER == 'macos-26-xlarge' && 'macos-26-xlarge' || 'macos-latest' }}
             artifact_name: macos-x64-arm64
             electron_builder_args: '--mac --x64 --arm64'
             rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'
@@ -245,7 +245,7 @@ jobs:
           fi
           # electron-builder.mjs hides pnpm workspace markers + verifies asar node_modules size on success.
           # macOS: build architectures sequentially to avoid DMG temp file conflicts
-          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
             mac_manifest_dir="$(mktemp -d)"
             trap 'rm -rf "$mac_manifest_dir"' EXIT
             echo "Building macOS x64..."
@@ -263,7 +263,7 @@ jobs:
           fi
 
       - name: Notarize and verify both macOS disk images
-        if: matrix.os == 'macos-latest'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           REQUIRE_NOTARIZATION: ${{ inputs.prepare_only || startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
@@ -281,6 +281,21 @@ jobs:
             exit 0
           fi
 
+          staple_dmg() {
+            local dmg="$1" output retry_delay
+            for retry_delay in 5 15 0; do
+              if output="$(xcrun stapler staple "$dmg" 2>&1)"; then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              printf '%s\n' "$output" >&2
+              if [[ "$retry_delay" == 0 ]] || ! grep -Eiq 'CloudKit query .* failed' <<< "$output"; then
+                return 1
+              fi
+              sleep "$retry_delay"
+            done
+          }
+
           version="$(node -p 'require("./package.json").version')"
           notary_jobs=()
           for arch in x64 arm64; do
@@ -289,7 +304,7 @@ jobs:
             (
               codesign --verify --strict "$dmg"
               node scripts/notarize-electron-artifact.mjs submit "$dmg" "$RUNNER_TEMP/xopc-notary-$arch.json" --wait
-              xcrun stapler staple "$dmg"
+              staple_dmg "$dmg"
             ) &
             notary_jobs+=("$!")
           done
@@ -320,7 +335,7 @@ jobs:
           done
 
       - name: Upload macOS notarization evidence
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         uses: actions/upload-artifact@v7
         with:
           name: macos-notarization-evidence

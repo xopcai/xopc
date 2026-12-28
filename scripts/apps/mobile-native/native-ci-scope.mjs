@@ -21,7 +21,7 @@ const sharedInputs = [
 ];
 
 const nativeInputs = {
-  ios: ['apps/mobile-ios', '.github/workflows/mobile-ios-ci.yml'],
+  ios: ['apps/mobile-ios', '.github/workflows/mobile-ios-ci.yml', '.github/actions/ios-simulator-tests'],
   harmony: [
     'apps/mobile-harmony', 'packages/gateway-contract', 'scripts/encrypted-release-file.mjs',
     '.github/workflows/mobile-harmony-ci.yml',
