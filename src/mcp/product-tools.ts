@@ -17,6 +17,7 @@ import {
 } from '../local-apps/capabilities/projections.js';
 
 import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
+import { isAdminCapability } from './capability-registry.js';
 import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
@@ -538,6 +539,20 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.media.tts', 'xopc.media.music_generation', 'xopc.media.video_draft',
     ],
   },
+  {
+    id: 'admin',
+    label: 'Gateway Admin & Diagnostics',
+    description: 'Manage Agent catalog definitions, validate Local App releases, and inspect automation/task runtime diagnostics.',
+    includesWrite: true,
+    capabilityIds: [
+      'xopc.agents.list', 'xopc.agents.get', 'xopc.agents.create', 'xopc.agents.update',
+      'xopc.agents.patch_profile', 'xopc.agents.set_default', 'xopc.agents.disable', 'xopc.agents.delete',
+      'xopc.local_apps.get', 'xopc.local_apps.validate', 'xopc.local_apps.record_acceptance',
+      'xopc.automations.metrics', 'xopc.automations.events', 'xopc.automations.deliveries',
+      'xopc.automations.product_events', 'xopc.automations.repair_draft',
+      'xopc.tasks.metrics',
+    ],
+  },
 ];
 
 export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?: boolean): string[] | undefined {
@@ -588,9 +603,13 @@ export function isMcpProductTool(id: string): boolean {
   return Object.hasOwn(productTools, id);
 }
 
-export function listMcpProductTools(includeWrites: boolean): string[] {
+export function listMcpProductTools(
+  includeWrites: boolean,
+  options?: { includeAdmin?: boolean },
+): string[] {
+  const includeAdmin = options?.includeAdmin ?? true;
   return Object.entries(productTools)
-    .filter(([, tool]) => includeWrites || tool.scope.endsWith('.read'))
+    .filter(([id, tool]) => (includeWrites || tool.scope.endsWith('.read')) && (includeAdmin || !isAdminCapability(id)))
     .map(([id]) => id);
 }
 

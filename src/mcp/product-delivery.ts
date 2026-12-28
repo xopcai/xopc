@@ -9,31 +9,7 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { deliveryForXopcResult, deliveryText } from '../agent/tools/xopc-use-delivery.js';
-
-const MCP_DOMAINS = [
-  'chat_schedule',
-  'chat_preview',
-  'user_context',
-  'ui_surface',
-  'local_apps',
-  'agent_runs',
-  'task_runs',
-  'automations',
-  'workspace',
-  'knowledge',
-  'projects',
-  'sessions',
-  'calendar',
-  'mcp_apps',
-  'artifacts',
-  'browser',
-  'agents',
-  'media',
-  'share',
-  'notes',
-  'tasks',
-  'files',
-] as const;
+import { normalizeCapabilityId, resolveCanonicalXopcCapability } from './capability-registry.js';
 
 const MAX_INLINE_TABLE_LINKS = 10;
 
@@ -66,23 +42,10 @@ function encodeWorkspaceFileLink(relativePath: string): string | undefined {
  * into canonical `xopc.<domain>.<action>` capability IDs.
  */
 export function normalizeXopcCapabilityId(toolName: string | undefined): string | null {
-  const raw = toolName?.trim();
-  if (!raw) return null;
-  if (raw.startsWith('xopc.')) {
-    const parts = raw.split('.');
-    return parts.length >= 3 && parts[1] && parts[2] ? raw : null;
-  }
-  const markerIdx = raw.lastIndexOf('xopc_');
-  if (markerIdx === -1) return null;
-  const suffix = raw.slice(markerIdx + 'xopc_'.length);
-  for (const domain of MCP_DOMAINS) {
-    const prefix = `${domain}_`;
-    if (suffix.startsWith(prefix) && suffix.length > prefix.length) {
-      return `xopc.${domain}.${suffix.slice(prefix.length)}`;
-    }
-  }
-  return null;
+  return normalizeCapabilityId(toolName);
 }
+
+export { resolveCanonicalXopcCapability };
 
 function calendarEventRef(raw: Record<string, unknown>): ProductReference | undefined {
   const id = deliveryText(raw.eventId) ?? deliveryText(raw.id);
@@ -593,6 +556,7 @@ function tryParseJsonPayload(text: string): Record<string, unknown> | undefined 
  */
 export function extractExternalToolProductDelivery(input: {
   toolName?: string;
+  args?: Record<string, unknown>;
   content: ReadonlyArray<{ type: string; text?: string }>;
   details?: Record<string, unknown>;
 }): ProductDeliveryEnvelope | null {
@@ -615,7 +579,7 @@ export function extractExternalToolProductDelivery(input: {
   }
 
   const capabilityId =
-    normalizeXopcCapabilityId(input.toolName)
+    resolveCanonicalXopcCapability(input.toolName, input.args, details)
     ?? (typeof details.tool === 'string' ? normalizeXopcCapabilityId(details.tool) : null);
   if (capabilityId && firstJsonPayload) {
     const synthesized = deliveryForMcpCapabilityResult(capabilityId, firstJsonPayload);

@@ -8,7 +8,8 @@ import {
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
-import { extractExternalToolProductDelivery, normalizeXopcCapabilityId } from '../../mcp/product-delivery.js';
+import { isXopcMetaToolName, resolveCanonicalXopcCapability } from '../../mcp/capability-registry.js';
+import { extractExternalToolProductDelivery } from '../../mcp/product-delivery.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-replace-repository.js';
 import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
@@ -433,15 +434,19 @@ export async function* runExternalProjectTurn(
     const isError = result ? result.isError : true;
     const baseDetails = result ? { ...result.details } : {};
     const content = result ? result.content : [];
+    const capabilityId = resolveCanonicalXopcCapability(tracked.tool.toolName, tracked.tool.args, baseDetails);
+    if (capabilityId && isXopcMetaToolName(tracked.tool.toolName) === 'call') {
+      baseDetails.resolvedCapability = capabilityId;
+    }
     if (!isError && !baseDetails.delivery) {
       const embedded = extractExternalToolProductDelivery({
         toolName: tracked.tool.toolName,
+        args: tracked.tool.args,
         content,
         details: baseDetails,
       });
       if (embedded) baseDetails.delivery = embedded;
     }
-    const capabilityId = normalizeXopcCapabilityId(tracked.tool.toolName);
     if (!isError) {
       const surface = pendingMcpSurfaces.take(capabilityId, tracked.tool.args, baseDetails);
       if (surface) baseDetails.delivery ??= surface;
@@ -775,7 +780,7 @@ export async function* runExternalProjectTurn(
       let activeAttachments = preparedAttachments.attachments;
       let activeClientMessageId = input.clientMessageId;
 
-      const { servers: mcpServers, builtInMounted } = resolveExternalTurnMcpContext({
+      const { servers: mcpServers, builtInMounted, grantedCapabilityIds } = resolveExternalTurnMcpContext({
         workspaceDir: cwd,
         agentId,
         conversationId,
@@ -784,9 +789,11 @@ export async function* runExternalProjectTurn(
       });
       const warmBrief = buildExternalWarmContextBrief({
         conversationId,
+        agentId,
         projectId: project?.id,
         contextAccess: resolveExternalContextAccess(conversationId, execution.contextAccess),
         builtInMcpMounted: builtInMounted,
+        grantedCapabilityIds,
       });
       const effectiveInstructions = [input.instructions?.trim(), warmBrief].filter(Boolean).join('\n\n') || undefined;
       const beforeCheckpoint = await captureTurnCheckpoint({

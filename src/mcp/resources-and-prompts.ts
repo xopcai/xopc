@@ -1,5 +1,9 @@
 import { CapabilityError, type CapabilityContext, type CapabilityDispatcher } from '../capabilities/runtime/dispatcher.js';
-import { isConversationScopedCapability } from './tool-contract.js';
+import {
+  isConversationScopedCapability,
+  MCP_PROGRESSIVE_TOOL_THRESHOLD,
+  type McpGuideTopic,
+} from './capability-registry.js';
 
 export interface McpResourceDescriptor {
   uri: string;
@@ -118,10 +122,37 @@ export function listMcpResources(
   }
   if (visible.has('xopc.ui_surface.emit')) {
     resources.push({
-      uri: 'xopc://ui/a2ui-guide',
-      name: 'a2ui-guide',
-      title: 'xopc A2UI v1.0 & Rich UI Guide',
-      description: 'Component reference, data-binding syntax, actionBindings rules, and examples for xopc_ui_surface_emit / xopc_ui_surface_update.',
+      uri: 'xopc://guides/a2ui',
+      name: 'guide-a2ui',
+      title: 'xopc Rich UI (A2UI v1.0, Previews & MCP Apps) Guide',
+      description: 'Component reference, data-binding syntax, actionBindings rules, and escalation policy for A2UI surfaces, chat previews, and MCP Apps.',
+      mimeType: 'text/markdown',
+    });
+  }
+  if (visible.has('xopc.chat_schedule.create') || visible.has('xopc.chat_schedule.propose')) {
+    resources.push({
+      uri: 'xopc://guides/chat-schedule',
+      name: 'guide-chat-schedule',
+      title: 'xopc Chat Watcher & Reminder Guide',
+      description: 'When to use chat_schedule create vs propose, initialWatcherState baselines, and lifecycle rules.',
+      mimeType: 'text/markdown',
+    });
+  }
+  if (visible.has('xopc.automations.create') || visible.has('xopc.automations.list')) {
+    resources.push({
+      uri: 'xopc://guides/automations',
+      name: 'guide-automations',
+      title: 'xopc Scheduled & Event Automations Guide',
+      description: 'Creating, simulating, updating, and running cron/interval/event-driven xopc automations.',
+      mimeType: 'text/markdown',
+    });
+  }
+  if (visible.has('xopc.media.generate_image') || visible.has('xopc.media.send') || visible.has('xopc.artifacts.publish')) {
+    resources.push({
+      uri: 'xopc://guides/media-delivery',
+      name: 'guide-media-delivery',
+      title: 'xopc Media Generation & Deliverables Guide',
+      description: 'Best practices for image generation, inline workspace media delivery, artifact publishing, share links, TTS, music, and video drafts.',
       mimeType: 'text/markdown',
     });
   }
@@ -132,6 +163,21 @@ export function listMcpResourceTemplates(dispatcher: CapabilityDispatcher, conte
   context.assertCurrent?.();
   const visible = visibleIds(dispatcher, context);
   const templates: McpResourceTemplateDescriptor[] = [];
+
+  if (
+    visible.has('xopc.ui_surface.emit')
+    || visible.has('xopc.chat_schedule.create')
+    || visible.has('xopc.automations.create')
+    || visible.has('xopc.media.generate_image')
+  ) {
+    templates.push({
+      uriTemplate: 'xopc://guides/{topic}',
+      name: 'capability-guide',
+      title: 'xopc Capability Guide',
+      description: 'Read on-demand usage guide for a granted capability domain (a2ui, chat-schedule, automations, media-delivery).',
+      mimeType: 'text/markdown',
+    });
+  }
 
   if (visible.has('xopc.projects.get')) {
     templates.push({
@@ -204,6 +250,7 @@ export async function readMcpResource(
         text: JSON.stringify({
           principalId: context.principalId,
           mode: context.conversationId ? 'hosted' : 'standalone',
+          progressiveMode: grantedTools.length > MCP_PROGRESSIVE_TOOL_THRESHOLD,
           projectScoped: Boolean(context.mcpProjectIds?.length),
           projectIds: context.mcpProjectIds ?? null,
           grantedToolCount: grantedTools.length,
@@ -249,41 +296,103 @@ export async function readMcpResource(
     return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
 
-  if (uri === 'xopc://ui/a2ui-guide') {
-    if (!visible.has('xopc.ui_surface.emit')) throw new CapabilityError('FORBIDDEN', 'Rich UI guide is not granted');
-    return {
-      contents: [{
-        uri,
-        mimeType: 'text/markdown',
-        text: [
-          '# xopc Rich Interactive UI (A2UI v1.0) Guide',
-          '',
-          '## Escalation Policy',
-          '- **L0 (Default):** Plain Markdown, tables, Mermaid, or fenced ```chart JSON blocks for standalone charts.',
-          '- **L1 (`xopc_ui_surface_emit` / `xopc_ui_surface_update`):** Multi-field forms, side-by-side option comparisons with action buttons, live progress boards, or KPI + `XopcChart` dashboards.',
-          '- **L2 (`xopc_chat_preview_create` / `xopc_chat_preview_revise`):** Custom HTML/CSS/JS interactive prototypes, calculators, or visual mockups.',
-          '- **L2 (`xopc_mcp_apps_list_tools` + `xopc_mcp_apps_call`):** Third-party MCP tools that declare `_meta.ui.resourceUri` MCP Apps.',
-          '',
-          '## Turn Discipline',
-          '- Emit at most **1 primary surface** per turn.',
-          '- Keep surrounding chat prose to **1–2 short sentences**; never repeat card fields, options, or metrics in prose.',
-          '- Always provide concise `fallbackMarkdown` for TUI/IM/share links.',
-          '- Reuse an existing surface with `xopc_ui_surface_update` (`dataPatches`, `components`, `status`) instead of emitting duplicates.',
-          '',
-          '## Supported A2UI v1.0 Components',
-          '- **Layout:** `Column`, `Row`, `Card` (`title`, `subtitle`, `children`), `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)',
-          '- **Display:** `Text` (`variant: "body" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS/relative only), `Icon`',
-          '- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, `options: [{ value, label }]`), `Slider` (`min`, `max`, `step`, `unit`), `DateTimeInput` (`enableDate`, `enableTime`)',
-          '- **Actions:** `Button` (`variant: "primary" | "default" | "borderless"`, `child` or `label`, `action: { event: { name, context } }`)',
-          '- **xopc Extensions** (`catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"`): `XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`',
-          '',
-          '## Action Bindings',
-          'Declare every `Button` action name in `actionBindings`:',
-          '- `{ "kind": "agent_turn", "intent": "...", "lockOnSubmit": true, "summaryTemplate": "User selected {{option}}" }`',
-          '- `{ "kind": "host_effect", "effect": { "kind": "open_product" | "fill_composer" | "set_display_mode" | "toast", ... } }`',
-        ].join('\n'),
-      }],
-    };
+  const guideMatch = /^xopc:\/\/guides\/([a-z0-9-]+)$/.exec(uri);
+  if (guideMatch) {
+    const topic = guideMatch[1] as McpGuideTopic;
+    if (topic === 'a2ui') {
+      if (!visible.has('xopc.ui_surface.emit')) throw new CapabilityError('FORBIDDEN', 'Rich UI guide is not granted');
+      return {
+        contents: [{
+          uri,
+          mimeType: 'text/markdown',
+          text: [
+            '# xopc Rich Interactive UI (A2UI v1.0) Guide',
+            '',
+            '## Escalation Policy',
+            '- **L0 (Default):** Plain Markdown, tables, Mermaid, or fenced ```chart JSON blocks for standalone charts.',
+            '- **L1 (`xopc_ui_surface_emit` / `xopc_call("xopc.ui_surface.update")`):** Multi-field forms, side-by-side option comparisons with action buttons, live progress boards, or KPI + `XopcChart` dashboards.',
+            '- **L2 (`xopc_chat_preview_create` / `xopc_call("xopc.chat_preview.revise")`):** Custom HTML/CSS/JS interactive prototypes, calculators, or visual mockups.',
+            '- **L2 (`xopc_call("xopc.mcp_apps.list_tools")` + `xopc_call("xopc.mcp_apps.call")`):** Third-party MCP tools that declare `_meta.ui.resourceUri` MCP Apps.',
+            '',
+            '## Turn Discipline',
+            '- Emit at most **1 primary surface** per turn.',
+            '- Keep surrounding chat prose to **1–2 short sentences**; never repeat card fields, options, or metrics in prose.',
+            '- Always provide concise `fallbackMarkdown` for TUI/IM/share links.',
+            '- Reuse an existing surface via `xopc.ui_surface.update` (`dataPatches`, `components`, `status`) instead of emitting duplicates.',
+            '',
+            '## Supported A2UI v1.0 Components',
+            '- **Layout:** `Column`, `Row`, `Card` (`title`, `subtitle`, `children`), `Tabs` (`tabItems: [{ title, child }]`), `List`, `Divider` (`axis: "horizontal" | "vertical"`)',
+            '- **Display:** `Text` (`variant: "body" | "caption" | "code" | "h1".."h5"`), `Image` (HTTPS/relative only), `Icon`',
+            '- **Inputs (two-way `{ "@path": "/..." }` bindings):** `TextField` (`variant: "shortText" | "longText" | "number"`), `CheckBox`, `ChoicePicker` (`variant: "mutuallyExclusive" | "multipleSelection"`, `options: [{ value, label }]`), `Slider` (`min`, `max`, `step`, `unit`), `DateTimeInput` (`enableDate`, `enableTime`)',
+            '- **Actions:** `Button` (`variant: "primary" | "default" | "borderless"`, `child` or `label`, `action: { event: { name, context } }`)',
+            '- **xopc Extensions** (`catalogId: "https://xopc.ai/a2ui/catalogs/xopc-v1.json"`): `XopcBadge`, `XopcMetric`, `XopcProgress`, `XopcResourceChip`, `XopcChart`',
+            '',
+            '## Action Bindings',
+            'Declare every `Button` action name in `actionBindings`:',
+            '- `{ "kind": "agent_turn", "intent": "...", "lockOnSubmit": true, "summaryTemplate": "User selected {{option}}" }`',
+            '- `{ "kind": "host_effect", "effect": { "kind": "open_product" | "fill_composer" | "set_display_mode" | "toast", ... } }`',
+          ].join('\n'),
+        }],
+      };
+    }
+    if (topic === 'chat-schedule') {
+      if (!visible.has('xopc.chat_schedule.create') && !visible.has('xopc.chat_schedule.propose')) {
+        throw new CapabilityError('FORBIDDEN', 'Chat schedule guide is not granted');
+      }
+      return {
+        contents: [{
+          uri,
+          mimeType: 'text/markdown',
+          text: [
+            '# xopc Chat Watcher & Reminder Guide',
+            '',
+            '- Use `xopc_discover({ domain: "chat_schedule" })` to load exact input schemas.',
+            '- Probe read-only state first before scheduling a monitor (e.g. inspect current PR/CI/page status).',
+            '- Call `xopc.chat_schedule.create` directly for concrete, low-risk reminders or watchers with clear stop conditions.',
+            '- Call `xopc.chat_schedule.propose` (including an `initialWatcherState` JSON baseline) when cadence, stop condition, or side effects are ambiguous or high-risk.',
+            '- Call `xopc.chat_schedule.stop` as soon as the watched condition is verified complete.',
+          ].join('\n'),
+        }],
+      };
+    }
+    if (topic === 'automations') {
+      if (!visible.has('xopc.automations.create') && !visible.has('xopc.automations.list')) {
+        throw new CapabilityError('FORBIDDEN', 'Automations guide is not granted');
+      }
+      return {
+        contents: [{
+          uri,
+          mimeType: 'text/markdown',
+          text: [
+            '# xopc Scheduled & Event Automations Guide',
+            '',
+            '- Always prefer xopc automations over OS crontab, launchd, or runtime-private schedulers.',
+            '- Use `xopc_discover({ domain: "automations" })` for schemas (`create`, `draft`, `simulate`, `update`, `set_enabled`, `run`, `delete`).',
+            '- Use `xopc.automations.simulate` or `xopc.automations.draft` when previewing complex cron/event rules before installing.',
+            '- Include a unique `idempotencyKey` on every write and pass exact `updatedAtMs` revision on `update`/`set_enabled`/`delete`.',
+          ].join('\n'),
+        }],
+      };
+    }
+    if (topic === 'media-delivery') {
+      if (!visible.has('xopc.media.generate_image') && !visible.has('xopc.media.send') && !visible.has('xopc.artifacts.publish')) {
+        throw new CapabilityError('FORBIDDEN', 'Media delivery guide is not granted');
+      }
+      return {
+        contents: [{
+          uri,
+          mimeType: 'text/markdown',
+          text: [
+            '# xopc Media Generation & Deliverables Guide',
+            '',
+            '- **Image generation/editing:** Call `xopc_media_generate_image` directly to use xopc’s configured image model with inline preview and messaging-channel delivery.',
+            '- **Workspace media produced by scripts/commands:** Call `xopc_media_send` for images/audio/video/documents so xopc renders inline previews/lightbox and sends native attachments on Telegram/Weixin.',
+            '- **Final deliverables & batches:** Call `xopc_artifacts_publish` for PDFs, HTML reports, Office docs, archives, or multi-file deliverable bundles.',
+            '- **Voice, music, video & share links:** Discover via `xopc_discover({ domain: "media" })` and execute via `xopc_call` (`xopc.media.tts`, `xopc.media.music_generation`, `xopc.media.video_draft`, `xopc.share.create`).',
+          ].join('\n'),
+        }],
+      };
+    }
   }
 
   const projectMatch = /^xopc:\/\/projects\/([^/]+)$/.exec(uri);

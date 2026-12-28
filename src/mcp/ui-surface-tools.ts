@@ -201,7 +201,7 @@ export const mcpUiSurfaceTools = {
     output: EmitA2uiSurfaceOutputSchema,
     description:
       'Emit a persistent, interactive A2UI v1.0 surface card in the CURRENT xopc conversation (structured forms, comparison cards, progress boards, KPI + XopcChart dashboards). ' +
-      'Prefer plain Markdown or a standalone ```chart block for simple responses; emit at most 1 primary card per turn, provide concise fallbackMarkdown, bind interactive buttons in actionBindings, and keep prose to 1-2 short sentences without repeating card contents. Read resource xopc://ui/a2ui-guide for exact component schemas and examples.',
+      'Prefer plain Markdown or a standalone ```chart block for simple responses; emit at most 1 primary card per turn, provide concise fallbackMarkdown, bind interactive buttons in actionBindings, and keep prose to 1-2 short sentences without repeating card contents. Read resource xopc://guides/a2ui for exact component schemas and examples.',
   },
   'xopc.ui_surface.update': {
     scope: 'sessions.write' as const,

@@ -9,6 +9,7 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
+import { getSidecarCaptureKind } from '../../mcp/capability-registry.js';
 import type { AgentSourceContext } from '../source-context/types.js';
 import type { ExternalRuntimeToolCall } from './types.js';
 
@@ -40,7 +41,7 @@ export class PendingMcpSurfaces {
   private readonly pending: PendingMcpSurface[] = [];
 
   record(capabilityId: string, idempotencyKey: string | undefined, result: unknown): void {
-    if (capabilityId !== 'xopc.ui_surface.emit' && capabilityId !== 'xopc.mcp_apps.call') return;
+    if (getSidecarCaptureKind(capabilityId) !== 'surface') return;
     const delivery = readRichUiDelivery(result);
     const surfaceId = surfaceIdOf(delivery);
     if (delivery && surfaceId) this.pending.push({ capabilityId, idempotencyKey, surfaceId, delivery });
@@ -48,7 +49,8 @@ export class PendingMcpSurfaces {
 
   take(capabilityId: string | null, args: ExternalRuntimeToolCall['args'], details: Record<string, unknown>) {
     if (!capabilityId || !this.pending.length) return;
-    const surfaceId = args.surfaceId ?? surfaceIdOf(readRichUiDelivery(details));
+    const nestedInput = asObj(args.input);
+    const surfaceId = args.surfaceId ?? nestedInput?.surfaceId ?? surfaceIdOf(readRichUiDelivery(details));
     const index = this.pending.findIndex(item => item.capabilityId === capabilityId
       && (!args.idempotencyKey || item.idempotencyKey === args.idempotencyKey)
       && (!surfaceId || item.surfaceId === surfaceId));
@@ -67,10 +69,7 @@ export class PendingMcpBrowserActivities {
   private readonly pending: PendingMcpBrowserActivity[] = [];
 
   record(capabilityId: string, idempotencyKey: string | undefined, result: unknown): void {
-    if (
-      capabilityId !== 'xopc.browser.read'
-      && capabilityId !== 'xopc.browser.act'
-    ) return;
+    if (getSidecarCaptureKind(capabilityId) !== 'browser') return;
     const details = projectBrowserActivityDetails(result);
     if (details) this.pending.push({ capabilityId, idempotencyKey, details });
   }
@@ -84,16 +83,6 @@ export class PendingMcpBrowserActivities {
   }
 }
 
-const MCP_DELIVERABLE_CAPABILITIES = new Set([
-  'xopc.media.generate_image',
-  'xopc.media.send',
-  'xopc.artifacts.publish',
-  'xopc.share.create',
-  'xopc.media.tts',
-  'xopc.media.music_generation',
-  'xopc.media.video_draft',
-]);
-
 function asObj(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -104,7 +93,7 @@ export function extractMcpMediaDeliverableDetails(
   capabilityId: string | null | undefined,
   raw: unknown,
 ): Record<string, unknown> | undefined {
-  if (!capabilityId || !MCP_DELIVERABLE_CAPABILITIES.has(capabilityId)) return undefined;
+  if (getSidecarCaptureKind(capabilityId) !== 'deliverable') return undefined;
   const obj = asObj(raw);
   if (!obj || obj.ok === false) return undefined;
 
@@ -154,7 +143,7 @@ export function extractMcpMediaDeliverableDetailsFromToolResult(
   content: ReadonlyArray<{ type: string; text?: string }>,
   details?: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  if (!capabilityId || !MCP_DELIVERABLE_CAPABILITIES.has(capabilityId)) return undefined;
+  if (getSidecarCaptureKind(capabilityId) !== 'deliverable') return undefined;
   const fromDetails = extractMcpMediaDeliverableDetails(capabilityId, details);
   if (fromDetails) return fromDetails;
   for (const block of content) {

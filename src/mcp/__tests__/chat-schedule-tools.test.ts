@@ -197,10 +197,9 @@ describe('MCP xopc.chat_schedule tools & external agent bridge', () => {
       builtInMcpMounted: true,
       cfg,
     });
-    expect(brief).toContain('xopc_chat_schedule_create');
-    expect(brief).toContain('xopc_chat_schedule_propose');
-    expect(brief).toContain('xopc_chat_schedule_stop');
-    expect(brief).toContain('xopc_workspace_search');
+    expect(brief).toContain('chat_schedule');
+    expect(brief).toContain('xopc_discover');
+    expect(brief).toContain('xopc_call');
   });
 
   it('directly creates and activates a schedule via xopc.chat_schedule.create with expiresAt', async () => {

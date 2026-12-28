@@ -92,7 +92,7 @@ function normalizedToolId(name: string): string {
 type PublicTool = { name: string; input?: unknown; result?: unknown; details?: unknown; activity?: ToolActivity };
 
 export function isPreparationTool(name: string): boolean {
-  return ['tool_search', 'tool_manual', 'skill_view'].includes(normalizedToolId(name));
+  return ['tool_search', 'tool_manual', 'skill_view', 'xopc_discover'].includes(normalizedToolId(name));
 }
 
 function operationDetails(block: PublicTool): Record<string, unknown> | null {
@@ -115,6 +115,7 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   clarify: 'clarification',
   codemode: 'codeExecution',
   tool_search: 'toolSearch',
+  xopc_discover: 'toolSearch',
   create_share: 'share',
   xopc_share_create: 'share',
   delegate_task: 'delegation',
@@ -164,7 +165,7 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
 
 export function hasSpecificToolExecutionTitle(name: string): boolean {
   const id = normalizedToolId(name);
-  return id === 'xopc_use' || id in BUILTIN_SEMANTICS;
+  return id === 'xopc_use' || id === 'xopc_call' || id in BUILTIN_SEMANTICS;
 }
 
 /** Public titles use known operation names and bounded result metadata. */
@@ -200,7 +201,12 @@ export function getPublicToolExecutionTitle(
     }
   }
   if (hasSpecificToolExecutionTitle(block.name)) {
-    return getToolExecutionTitle(block.name, id === 'xopc_use' ? block.input : undefined,
+    const unwrappedInput = id === 'xopc_use'
+      ? block.input
+      : id === 'xopc_call'
+        ? (block.input ?? (typeof pending?.resolvedCapability === 'string' ? { capability: pending.resolvedCapability } : undefined))
+        : undefined;
+    return getToolExecutionTitle(block.name, unwrappedInput,
       state, labels, friendlyLabels, block.activity);
   }
   const kind = classifyToolDisplay(block.name, block.activity);
@@ -218,9 +224,13 @@ export function getPublicToolExecutionTitle(
 
 const XOPC_INSPECT_COMMANDS = new Set([
   'list', 'get', 'get_card', 'history', 'list_milestones', 'list_updates', 'mail_sources',
-  'preview_edit', 'resolve_workspace',
+  'preview_edit', 'resolve_workspace', 'search', 'agenda', 'read', 'snapshot',
+  'check_conflicts', 'find_free_slots', 'simulate', 'list_context', 'overview',
 ]);
-const XOPC_CREATE_COMMANDS = new Set(['create', 'create_milestone', 'create_update', 'follow_up', 'start']);
+const XOPC_CREATE_COMMANDS = new Set([
+  'create', 'create_milestone', 'create_update', 'follow_up', 'start',
+  'capture', 'propose', 'draft', 'upsert', 'records_upsert',
+]);
 const XOPC_UPDATE_COMMANDS = new Set([
   'add_context', 'append', 'command', 'remove_context', 'update', 'update_dependencies',
   'update_follow_up', 'update_milestone',
@@ -310,6 +320,39 @@ export function getToolExecutionTitle(
     const action = xopcAction(command);
     const object = xopcObject(mode, command);
     return fill(labels.actions[action][state], { object: labels.objects[object] });
+  }
+  if (id === 'xopc_call') {
+    const record = asRecord(input);
+    const rawCap = typeof record?.capability === 'string' ? record.capability.trim().toLowerCase() : '';
+    if (rawCap) {
+      const flat = rawCap.replaceAll('.', '_');
+      const mappedBuiltin = BUILTIN_SEMANTICS[flat];
+      if (mappedBuiltin) return labels.builtins[mappedBuiltin][state];
+      const parts = rawCap.startsWith('xopc.') ? rawCap.split('.') : [];
+      if (parts.length >= 3) {
+        const domainRaw = parts[1] ?? '';
+        const command = parts.slice(2).join('_');
+        if (domainRaw === 'agent_runs') return labels.builtins.delegation[state];
+        if (domainRaw === 'knowledge') {
+          return labels.builtins[command === 'write' ? 'memoryUpdate' : 'memoryRead'][state];
+        }
+        if (domainRaw === 'sessions' && (command === 'search' || command === 'list' || command === 'read')) {
+          return labels.builtins[command === 'search' ? 'sessionSearch' : 'sessionRecall'][state];
+        }
+        const mode = domainRaw === 'chat_schedule'
+          ? 'automation'
+          : domainRaw.endsWith('s') && domainRaw !== 'local_apps' && domainRaw !== 'task_runs'
+            ? domainRaw.slice(0, -1)
+            : domainRaw === 'local_apps'
+              ? 'local_app'
+              : domainRaw === 'task_runs'
+                ? 'task_run'
+                : domainRaw;
+        const action = xopcAction(command);
+        const object = xopcObject(mode, command);
+        return fill(labels.actions[action][state], { object: labels.objects[object] });
+      }
+    }
   }
 
   const builtin = BUILTIN_SEMANTICS[id];

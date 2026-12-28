@@ -334,7 +334,14 @@ function extractToolResultCandidates(
   }
 
   const baseToolName = toolName.split('__').at(-1) ?? toolName;
-  if ((ARTIFACT_TOOL_NAMES.has(toolName) || ARTIFACT_TOOL_NAMES.has(baseToolName)) && details && Array.isArray(details.artifacts)) {
+  const resolvedCapability = typeof details?.resolvedCapability === 'string' ? details.resolvedCapability : undefined;
+  if (
+    (ARTIFACT_TOOL_NAMES.has(toolName)
+      || ARTIFACT_TOOL_NAMES.has(baseToolName)
+      || (resolvedCapability !== undefined && ARTIFACT_TOOL_NAMES.has(resolvedCapability)))
+    && details
+    && Array.isArray(details.artifacts)
+  ) {
     for (const item of details.artifacts) {
       const artifact = asRecord(item);
       if (!artifact || artifact.availability !== 'available') continue;

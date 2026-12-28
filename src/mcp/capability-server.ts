@@ -15,12 +15,11 @@ import {
 import type { CapabilityDescriptor } from '@xopcai/gateway-contract';
 
 import { PACKAGE_VERSION } from '../package-version.js';
+import { getCapabilityTier } from './capability-registry.js';
 import { MCP_BRIDGE_PATH } from './connection-grants.js';
 import { GatewayHttpError, type GatewayHttpClient } from './gateway-http-client.js';
-import {
-  describeTool, MCP_SERVER_INSTRUCTIONS, MCP_STANDALONE_INSTRUCTIONS, parseToolArguments, toolFailure, toolName, toolResult,
-} from './tool-contract.js';
-import { formatDidYouMean } from '../utils/did-you-mean.js';
+import { buildProgressiveToolList, executeProgressiveToolCall, shouldUseProgressiveSurface } from './progressive-surface.js';
+import { MCP_SERVER_INSTRUCTIONS, MCP_STANDALONE_INSTRUCTIONS } from './tool-contract.js';
 
 export function createCapabilityMcpServer(
   client: Pick<GatewayHttpClient, 'getJson' | 'postJson'>,
@@ -43,47 +42,40 @@ export function createCapabilityMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, async (_request, { signal }) => {
     const items = await catalog(signal);
-    discovered = new Map(items.map(item => [item.id, item.descriptorDigest]));
-    return { tools: items.map(describeTool) };
+    const progressive = shouldUseProgressiveSurface(items);
+    const listedItems = progressive ? items.filter(item => getCapabilityTier(item.id) === 'eager') : items;
+    discovered = new Map(listedItems.map(item => [item.id, item.descriptorDigest]));
+    return { tools: buildProgressiveToolList(items) };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
-    let writeDispatched = false;
-    try {
-      const items = await catalog(signal);
-      const item = items.find(tool => toolName(tool.id) === params.name);
-      if (!item) {
-        const suggestion = items.length > 0
-          ? formatDidYouMean(params.name, items.map(tool => toolName(tool.id)))
-          : undefined;
-        return toolFailure('FORBIDDEN', undefined, suggestion ? `${suggestion} Call tools/list to inspect granted tools.` : undefined);
-      }
-      const previous = discovered.get(item.id);
-      if (previous && previous !== item.descriptorDigest) {
-        return toolFailure('CONTRACT_CHANGED', undefined, 'Tool schema changed; call tools/list to refresh.');
-      }
-      const args = parseToolArguments(item, params.arguments);
-      if (!args) {
-        return toolFailure('INVALID_INPUT', undefined, item.effect === 'read'
-          ? 'Read tools do not accept idempotencyKey.'
-          : 'Write tools require a non-empty string idempotencyKey.');
-      }
-      writeDispatched = item.effect !== 'read';
-      const { data } = await client.postJson<{ data: Record<string, unknown> }>(MCP_BRIDGE_PATH, {
-        capability: item.id, majorVersion: item.majorVersion, descriptorDigest: item.descriptorDigest,
-        ...args,
-      }, signal);
-      return toolResult(data, item.id);
-    } catch (error) {
-      if (error instanceof GatewayHttpError) {
-        const code = error.code ?? ((error.status === 401 || error.status === 403) ? 'FORBIDDEN'
-          : (error.status === 400 || error.status === 413) ? 'INVALID_INPUT'
-          : error.status === 429 ? 'RATE_LIMITED'
-          : writeDispatched ? 'OUTCOME_UNKNOWN' : 'UNAVAILABLE');
-        return toolFailure(code, error.operationId, error.hint);
-      }
-      return toolFailure(writeDispatched ? 'OUTCOME_UNKNOWN' : signal.aborted ? 'CANCELLED' : 'UNAVAILABLE');
-    }
+    const items = await catalog(signal);
+    return executeProgressiveToolCall({
+      name: params.name,
+      rawArgs: params.arguments,
+      items,
+      discoveredDigests: discovered,
+      dispatch: async ({ item, input, idempotencyKey }) => {
+        const { data } = await client.postJson<{ data: Record<string, unknown> }>(MCP_BRIDGE_PATH, {
+          capability: item.id,
+          majorVersion: item.majorVersion,
+          descriptorDigest: item.descriptorDigest,
+          input,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        }, signal);
+        return data;
+      },
+      classifyError: (error, writeDispatched) => {
+        if (error instanceof GatewayHttpError) {
+          const code = error.code ?? ((error.status === 401 || error.status === 403) ? 'FORBIDDEN'
+            : (error.status === 400 || error.status === 413) ? 'INVALID_INPUT'
+            : error.status === 429 ? 'RATE_LIMITED'
+            : writeDispatched ? 'OUTCOME_UNKNOWN' : 'UNAVAILABLE');
+          return { code, operationId: error.operationId, hint: error.hint };
+        }
+        return { code: writeDispatched ? 'OUTCOME_UNKNOWN' : signal.aborted ? 'CANCELLED' : 'UNAVAILABLE' };
+      },
+    });
   });
 
   const bridgeAction = async <T>(payload: Record<string, unknown>, signal: AbortSignal): Promise<T> => {
