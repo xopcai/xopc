@@ -98,7 +98,9 @@ struct SideChatSettingsSheet: View {
         }
         .mobileSheetPreset(.medium)
     }
+}
 
+private extension SideChatSettingsSheet {
     private var settingsContent: some View {
         VStack(spacing: 14) {
             if let item, store.endedByID[sideChatID] == nil {
@@ -210,8 +212,8 @@ struct SideChatSettingsSheet: View {
                     let statusHint: String? = isPromoting
                         ? (isZh ? "正在保存…" : "Saving…")
                         : isPromoteBusy
-                            ? (isZh ? "回答完成后可保存" : "Save after the response finishes")
-                            : (!hasMessages ? (isZh ? "发送消息后可保存" : "Send a message first") : nil)
+                        ? (isZh ? "回答完成后可保存" : "Save after the response finishes")
+                        : (!hasMessages ? (isZh ? "发送消息后可保存" : "Send a message first") : nil)
                     Button {
                         if store.hasDraft(for: sideChatID) {
                             showingPromoteDraftConfirm = true
@@ -289,9 +291,7 @@ struct SideChatSettingsSheet: View {
         }
         .padding(16)
     }
-}
 
-private extension SideChatSettingsSheet {
     private var confirmDeleteTitle: String {
         let running = pendingDeleteID.flatMap { store.item(for: $0)?.isRunning } == true
         if isZh {
