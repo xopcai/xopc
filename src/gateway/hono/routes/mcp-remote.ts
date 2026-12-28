@@ -8,6 +8,7 @@ import {
   cancelMcpProtocolTask, getMcpProtocolTask, getMcpProtocolTaskResult, listMcpProtocolTasks,
 } from '../../../mcp/mcp-tasks.js';
 import { listMcpProductTools, mcpProductScopes } from '../../../mcp/product-tools.js';
+import { buildProgressiveToolList, executeProgressiveToolCall } from '../../../mcp/progressive-surface.js';
 import { createRemoteMcpVerifier, remoteMcpChallenge } from '../../../mcp/remote-auth.js';
 import {
   MCP_READ_SCOPE, MCP_RESOURCE_METADATA_PATH, MCP_ROOT_RESOURCE_METADATA_PATH, MCP_WRITE_SCOPE,
@@ -20,11 +21,10 @@ import {
 } from '../../../mcp/resources-and-prompts.js';
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
 import {
-  describeTool, isConversationScopedCapability, MCP_STANDALONE_INSTRUCTIONS, parseToolArguments, safeCapabilityHint,
-  scopedMcpIdempotencyKey, toolFailure, toolName, toolResult,
+  isConversationScopedCapability, MCP_STANDALONE_INSTRUCTIONS, safeCapabilityHint,
+  scopedMcpIdempotencyKey,
 } from '../../../mcp/tool-contract.js';
 import { PACKAGE_VERSION } from '../../../package-version.js';
-import { formatDidYouMean } from '../../../utils/did-you-mean.js';
 import { createLogger } from '../../../utils/logger.js';
 import { isLoopbackIpAddress, isTrustedProxyAddress } from '../../client-ip.js';
 import { isP2pIngress } from '../../security/tunnel-ingress.js';
@@ -221,7 +221,7 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
         },
       );
       server.setRequestHandler('tools/list', () => {
-        const result = specTypeSchemas.ListToolsResult['~standard'].validate({ tools: catalog().map(describeTool) });
+        const result = specTypeSchemas.ListToolsResult['~standard'].validate({ tools: buildProgressiveToolList(catalog()) });
         if (!('value' in result)) throw new Error('Invalid Gateway MCP tool catalog');
         return result.value;
       });
@@ -232,39 +232,39 @@ export function registerRemoteMcpRoutes(app: Hono, service: GatewayService): voi
         let operationId: string | undefined;
         try {
           const visibleTools = catalog();
-          const item = visibleTools.find(tool => toolName(tool.id) === params.name);
-          if (!item) {
-            const suggestion = visibleTools.length > 0
-              ? formatDidYouMean(params.name, visibleTools.map(tool => toolName(tool.id)))
-              : undefined;
-            return toolFailure(
-              status,
-              undefined,
-              suggestion ? `${suggestion} Call tools/list to inspect granted tools.` : undefined,
-            );
-          }
-          capabilityId = item.id;
           const signal = AbortSignal.any([c.req.raw.signal, ctx.mcpReq.signal, AbortSignal.timeout(30_000)]);
-          const args = parseToolArguments(item, params.arguments);
-          if (!args) {
-            status = 'INVALID_INPUT';
-            return toolFailure(status, undefined, item.effect === 'read'
-              ? 'Read tools do not accept idempotencyKey.'
-              : 'Write tools require a non-empty string idempotencyKey.');
-          }
-          const rawResult = await product.call(item.id, args.input, { ...context, signal }, {
-            majorVersion: item.majorVersion, descriptorDigest: item.descriptorDigest,
-            idempotencyKey: scopedMcpIdempotencyKey(principalId, item.id, args.idempotencyKey),
+          const outcome = await executeProgressiveToolCall({
+            name: params.name,
+            rawArgs: params.arguments,
+            items: visibleTools,
+            onCapabilityResolved: (id) => { capabilityId = id; },
+            dispatch: async ({ item, input, idempotencyKey }) => {
+              const rawResult = await product.call(item.id, input, { ...context, signal }, {
+                majorVersion: item.majorVersion,
+                descriptorDigest: item.descriptorDigest,
+                idempotencyKey: scopedMcpIdempotencyKey(principalId, item.id, idempotencyKey),
+              });
+              assertCurrent();
+              return filterMcpOutputForProjects(item.id, rawResult, grant.projectIds) as Record<string, unknown>;
+            },
+            classifyError: (error) => {
+              status = error instanceof CapabilityError ? error.code : 'INTERNAL';
+              operationId = error instanceof CapabilityError ? error.operationId : undefined;
+              if (status === 'INTERNAL') log.error({ err: error, principalId, capabilityId }, 'MCP tool call failed');
+              return { code: status, operationId, hint: safeCapabilityHint(error) };
+            },
           });
-          assertCurrent();
-          const filtered = filterMcpOutputForProjects(item.id, rawResult, grant.projectIds);
-          status = 'succeeded';
-          return toolResult(filtered as Record<string, unknown>, item.id);
-        } catch (error) {
-          status = error instanceof CapabilityError ? error.code : 'INTERNAL';
-          operationId = error instanceof CapabilityError ? error.operationId : undefined;
-          if (status === 'INTERNAL') log.error({ err: error, principalId, capabilityId }, 'MCP tool call failed');
-          return toolFailure(status, operationId, safeCapabilityHint(error));
+          if (!outcome.isError) {
+            status = 'succeeded';
+          } else if (status === 'FORBIDDEN') {
+            try {
+              const parsed = JSON.parse(outcome.content[0]?.type === 'text' ? outcome.content[0].text : '{}') as { code?: string };
+              if (parsed.code) status = parsed.code;
+            } catch {
+              // Keep default status.
+            }
+          }
+          return outcome;
         } finally {
           const durationMs = Date.now() - startedAt;
           if (capabilityId) {

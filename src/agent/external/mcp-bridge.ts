@@ -6,6 +6,10 @@ import type { ExternalContextAccess } from '../../agent-config/schema.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
+import {
+  getBuiltinAllowlistKey,
+  isAvailableInReadOnlyHosted,
+} from '../../mcp/capability-registry.js';
 import { createMcpConnection, revokeMcpConnection } from '../../mcp/connection-grants.js';
 import { listMcpProductTools } from '../../mcp/product-tools.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
@@ -19,23 +23,6 @@ const log = createLogger('ExternalMcpBridge');
 
 const GRANT_TTL_MS = 2 * 60 * 60_000;
 const GRANT_REFRESH_MARGIN_MS = 15 * 60_000;
-
-const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
-  'xopc.chat_schedule.get',
-  'xopc.chat_schedule.create',
-  'xopc.chat_schedule.propose',
-  'xopc.chat_schedule.pause',
-  'xopc.chat_schedule.resume',
-  'xopc.chat_schedule.stop',
-] as const;
-
-const BUILTIN_UI_CAPABILITIES = [
-  'xopc.ui_surface.emit',
-  'xopc.ui_surface.update',
-  'xopc.chat_preview.create',
-  'xopc.chat_preview.revise',
-  'xopc.chat_preview.get',
-] as const;
 
 export type ExternalMcpServerSpec =
   | {
@@ -177,17 +164,7 @@ function isExternalAgentBrowserAllowed(agentId: string | undefined, cfg: Config 
   }
 }
 
-const EXTERNAL_MEDIA_TOOL_ALLOWLIST_MAP: ReadonlyArray<readonly [string, string]> = [
-  ['xopc.media.generate_image', 'image_generation'],
-  ['xopc.media.send', 'send_media'],
-  ['xopc.artifacts.publish', 'publish_artifacts'],
-  ['xopc.share.create', 'create_share'],
-  ['xopc.media.tts', 'text_to_speech'],
-  ['xopc.media.music_generation', 'music_generation'],
-  ['xopc.media.video_draft', 'video_draft'],
-];
-
-function filterAgentDisallowedMediaCapabilities(
+function filterAgentDisallowedCapabilities(
   ids: Set<string>,
   agentId: string | undefined,
   cfg: Config | undefined,
@@ -199,14 +176,20 @@ function filterAgentDisallowedMediaCapabilities(
   if (shareExplicitlyDisabled) {
     ids.delete('xopc.share.create');
   }
+  if (!isExternalAgentBrowserAllowed(agentId, cfg)) {
+    for (const id of [...ids]) {
+      if (getBuiltinAllowlistKey(id) === 'browser') ids.delete(id);
+    }
+  }
   if (!agentId) return;
   try {
     const effective = resolveEffectiveAgentConfigForAgent(agentId);
     const allowlist = effective.config.toolAllowlist;
     if (!allowlist) return;
-    for (const [capabilityId, builtinTool] of EXTERNAL_MEDIA_TOOL_ALLOWLIST_MAP) {
-      if (!allowlist.includes(builtinTool)) {
-        ids.delete(capabilityId);
+    for (const id of [...ids]) {
+      const builtinTool = getBuiltinAllowlistKey(id);
+      if (builtinTool && !allowlist.includes(builtinTool)) {
+        ids.delete(id);
       }
     }
   } catch {
@@ -214,23 +197,23 @@ function filterAgentDisallowedMediaCapabilities(
   }
 }
 
-function resolveBuiltInCapabilityIds(params: {
+export function resolveBuiltInCapabilityIds(params: {
   contextAccess: 'read_only' | 'read_write';
   agentId?: string;
   conversationId?: string;
   cfg?: Config;
 }): string[] {
-  const ids = new Set<string>(listMcpProductTools(params.contextAccess === 'read_write'));
+  const includeWrites = params.contextAccess === 'read_write';
+  // Hosted external sessions exclude gateway.admin & low-level runtime diagnostic capabilities by default.
+  const ids = new Set<string>(listMcpProductTools(includeWrites, { includeAdmin: false }));
   // Conversation-scoped watch draft/lifecycle and interactive UI tools remain available even in read_only mode.
-  for (const id of BUILTIN_CHAT_SCHEDULE_CAPABILITIES) ids.add(id);
-  for (const id of BUILTIN_UI_CAPABILITIES) ids.add(id);
-
-  if (!isExternalAgentBrowserAllowed(params.agentId, params.cfg)) {
-    for (const id of [...ids]) {
-      if (id.startsWith('xopc.browser.')) ids.delete(id);
+  if (!includeWrites) {
+    for (const id of listMcpProductTools(true, { includeAdmin: false })) {
+      if (isAvailableInReadOnlyHosted(id)) ids.add(id);
     }
   }
-  filterAgentDisallowedMediaCapabilities(ids, params.agentId, params.cfg);
+
+  filterAgentDisallowedCapabilities(ids, params.agentId, params.cfg);
 
   const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
   if (!access.userModel) {
@@ -291,12 +274,13 @@ function getOrCreateBuiltInXopcMcpServer(params: {
   agentId?: string;
   contextAccess: 'read_only' | 'read_write';
   gatewayPort: number;
+  capabilityIds?: string[];
   cfg?: Config;
 }): ExternalMcpServerSpec | null {
   const cli = resolveXopcCliServeCommand(params.gatewayPort);
   if (!cli) return null;
 
-  const capabilityIds = resolveBuiltInCapabilityIds({
+  const capabilityIds = params.capabilityIds ?? resolveBuiltInCapabilityIds({
     contextAccess: params.contextAccess,
     agentId: params.agentId,
     conversationId: params.conversationId,
@@ -425,7 +409,7 @@ export function resolveExternalTurnMcpContext(params: {
   contextAccess?: ExternalContextAccess;
   gatewayPort?: number;
   cfg?: Config;
-}): { servers: ExternalMcpServerSpec[]; builtInMounted: boolean } {
+}): { servers: ExternalMcpServerSpec[]; builtInMounted: boolean; grantedCapabilityIds: string[] } {
   const servers = resolveExternalMcpServers({
     workspaceDir: params.workspaceDir,
     agentId: params.agentId,
@@ -436,25 +420,32 @@ export function resolveExternalTurnMcpContext(params: {
   if ((accessTier !== 'read_only' && accessTier !== 'read_write')
     || servers.some((spec) => spec.name === 'xopc')) {
     revokeExternalSessionMcpGrant(params.conversationId);
-    return { servers, builtInMounted: false };
+    return { servers, builtInMounted: false, grantedCapabilityIds: [] };
   }
 
   const port = params.gatewayPort ?? activeExternalMcpGatewayPort;
   if (!port) {
-    return { servers, builtInMounted: false };
+    return { servers, builtInMounted: false, grantedCapabilityIds: [] };
   }
 
   try {
     const cfg = params.cfg ?? loadConfig();
+    const grantedCapabilityIds = resolveBuiltInCapabilityIds({
+      contextAccess: accessTier,
+      agentId: params.agentId,
+      conversationId: params.conversationId,
+      cfg,
+    });
     const builtIn = getOrCreateBuiltInXopcMcpServer({
       conversationId: params.conversationId,
       agentId: params.agentId,
       contextAccess: accessTier,
       gatewayPort: port,
+      capabilityIds: grantedCapabilityIds,
       cfg,
     });
     if (builtIn) {
-      return { servers: [...servers, builtIn], builtInMounted: true };
+      return { servers: [...servers, builtIn], builtInMounted: true, grantedCapabilityIds };
     }
   } catch (error) {
     log.debug(
@@ -462,7 +453,7 @@ export function resolveExternalTurnMcpContext(params: {
       'Skipped built-in xopc MCP server attachment',
     );
   }
-  return { servers, builtInMounted: false };
+  return { servers, builtInMounted: false, grantedCapabilityIds: [] };
 }
 
 /** Project normalized MCP specs to Codex `thread/start` `config.mcp_servers`. */

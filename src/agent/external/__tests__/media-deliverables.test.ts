@@ -342,10 +342,8 @@ describe('external agent media & deliverable parity', () => {
     expect(brief).toContain('xopc_media_generate_image');
     expect(brief).toContain('xopc_media_send');
     expect(brief).toContain('xopc_artifacts_publish');
-    expect(brief).toContain('xopc_share_create');
-    expect(brief).toContain('xopc_media_tts');
-    expect(brief).toContain('xopc_media_music_generation');
-    expect(brief).toContain('xopc_media_video_draft');
-    expect(brief).toContain('![caption](xopc://workspace/file?path=<url-encoded-relative-path>)');
+    expect(brief).toContain('xopc_discover');
+    expect(brief).toContain('media(tts/music/video/share)');
+    expect(brief).toContain('![caption](xopc://workspace/file?path=<encoded>)');
   });
 });

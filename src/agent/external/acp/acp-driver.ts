@@ -31,6 +31,7 @@ import {
   toWorkspaceRelativePath,
   unwrapShellCommand,
 } from '../presentation.js';
+import { isXopcMetaToolName, normalizeCapabilityId } from '../../../mcp/capability-registry.js';
 import { projectMcpServersForAcp } from '../mcp-bridge.js';
 import { isExternalLeadingSlashCommand } from '../slash-command-parser.js';
 import {
@@ -227,13 +228,19 @@ function normalizeToolCall(
 
   // Some ACP clients label MCP calls as executions even though no shell command ran.
   const mcpName = [title, rawName, rawInput?.CommandLine, rawInput?.command]
-    .map(value => /^(?:MCP Tool\s+)?(xopc_ui_surface_emit|xopc_mcp_apps_call)$/.exec(str(value).trim())?.[1])
-    .find(Boolean);
+    .map(value => /^(?:MCP Tool\s+)?((?:[a-z0-9_-]+__)?xopc_[a-z0-9_]+)$/.exec(str(value).trim())?.[1])
+    .find(candidate => Boolean(candidate && (isXopcMetaToolName(candidate) || normalizeCapabilityId(candidate))));
   if (mcpName) {
     const args: ToolCall['arguments'] = {};
-    for (const key of ['surfaceId', 'idempotencyKey']) {
+    for (const key of ['capability', 'surfaceId', 'idempotencyKey', 'query', 'domain']) {
       const value = rawInput?.[key];
       if (typeof value === 'string') args[key] = value.slice(0, 500);
+    }
+    const nestedInput = asRecord(rawInput?.input);
+    if (nestedInput) {
+      const trimmedInput: Record<string, string> = {};
+      if (typeof nestedInput.surfaceId === 'string') trimmedInput.surfaceId = nestedInput.surfaceId.slice(0, 500);
+      if (Object.keys(trimmedInput).length > 0) args.input = trimmedInput;
     }
     return { kind: 'mcp', tool: { id, toolName: mcpName, args } };
   }

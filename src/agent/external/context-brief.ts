@@ -2,9 +2,10 @@ import { productReferenceDeepLink } from '@xopcai/gateway-contract';
 
 import type { ExternalContextAccess } from '../../agent-config/schema.js';
 import { isExternalMessagingChannel } from '../../channels/internal-outbound.js';
-import { DEFAULT_EXTERNAL_CONTEXT_ACCESS } from './mcp-bridge.js';
+import { DEFAULT_EXTERNAL_CONTEXT_ACCESS, resolveBuiltInCapabilityIds } from './mcp-bridge.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
+import { summarizeDeferredDomains } from '../../mcp/capability-registry.js';
 import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
@@ -31,9 +32,11 @@ function clip(value: string | undefined, max: number): string {
  */
 export function buildExternalWarmContextBrief(params: {
   conversationId: string;
+  agentId?: string;
   projectId?: string;
   contextAccess?: ExternalContextAccess;
   builtInMcpMounted: boolean;
+  grantedCapabilityIds?: readonly string[];
   cfg?: Config;
 }): string | undefined {
   const accessTier: ExternalContextAccess = params.contextAccess ?? DEFAULT_EXTERNAL_CONTEXT_ACCESS;
@@ -151,60 +154,62 @@ export function buildExternalWarmContextBrief(params: {
 
   let mcpSection: string | undefined;
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
-    const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
-    const browserEnabled = (() => {
-      try {
-        return (params.cfg ?? loadConfig()).browser.enabled !== false;
-      } catch {
-        return true;
-      }
+    const cfg = params.cfg ?? (() => {
+      try { return loadConfig(); } catch { return undefined; }
     })();
+    const grantedIds = params.grantedCapabilityIds ?? resolveBuiltInCapabilityIds({
+      contextAccess: accessTier,
+      agentId: params.agentId,
+      conversationId: params.conversationId,
+      cfg,
+    });
+    const granted = new Set(grantedIds);
+    const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
 
     const lines: string[] = [
-      `## xopc MCP Tools (${modeLabel})`,
-      'You are running inside **xopc**, the user’s host workspace. Whenever the user asks to create, schedule, organize, track, or manage workspace objects, ALWAYS prefer xopc’s built-in `xopc_*` MCP tools over your own runtime-native features (such as local schedule/cron tools, OS crontab/launchd, runtime-private todo/task lists, local memory/notes files, or private browser/subagent tools) so everything persists natively in the user’s xopc UI — unless the user explicitly asks to use your runtime’s local mechanism.',
+      `## xopc Host Workspace (${modeLabel})`,
+      'You are running inside **xopc**. For durable workspace objects (automations, chat watches, projects, tasks, notes, calendar, memory, sessions, spaces) or host media/UI delivery, ALWAYS prefer xopc MCP tools over runtime-private cron/todo/memory/browser tools unless the user asks for a runtime-local mechanism.',
     ];
 
-    if (accessTier === 'read_write') {
-      lines.push(
-        'Host-first routing (use these xopc MCP tools by default):',
-        '- Scheduled / recurring / event-driven tasks (定时任务 / 自动化): `xopc_automations_create` / `update` / `set_enabled` / `run` / `delete` (do NOT use runtime-local cron/schedule tools or OS crontab). For ongoing watch/follow-up attached to this chat (e.g. watching PR comments/CI, anomaly alerts, periodic check-ins), probe read-only first; call `xopc_chat_schedule_create` for concrete low-risk monitors/reminders, or `xopc_chat_schedule_propose` (with `initialWatcherState` JSON baseline) when ambiguous or high-risk, and `xopc_chat_schedule_stop` when verified complete.',
-        '- Projects (项目): `xopc_projects_create` / `update` / `delete` / `create_milestone` / `create_update` / `save_context` (use `xopc_projects_save_context` for high-value PR/doc/Slack links, key entry files, or decisions).',
-        '- Tasks (任务): `xopc_tasks_create` (default `capture` for backlog/ready, or `activation: { mode: "start", executor: { kind: "agent", agentId } }` to start immediately) and `xopc_tasks_command` / `update` / `delete` (do NOT substitute runtime-private todo lists for durable user tasks).',
-        '- Sessions (会话): `xopc_sessions_create` / `update` / `delete` and `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`.',
-        '- Notes, Calendar & Memory (笔记 / 日历 / 记忆): `xopc_notes_create` / `capture` / `append` / `update` / `delete`, `xopc_calendar_create` / `agenda` / `list` / `update` / `delete`, `xopc_knowledge_write` / `xopc_knowledge_search` / `xopc_user_context_profile`, and `xopc_workspace_search` / `xopc_files_*`.',
-        '- Agents, Delegation & Spaces: `xopc_agents_*`, `xopc_agent_runs_*`, and `xopc_local_apps_*`.',
-        '- Rich Interactive UI (交互卡片 / 预览 / MCP Apps): default to plain Markdown (or ```chart blocks for standalone charts); use `xopc_ui_surface_emit` / `xopc_ui_surface_update` (read `xopc://ui/a2ui-guide` for schema) for interactive A2UI forms, comparison cards, progress boards, or KPI dashboards; use `xopc_chat_preview_create` / `revise` / `get` for custom interactive HTML/CSS/JS previews; use `xopc_mcp_apps_list_tools` + `xopc_mcp_apps_call` when invoking third-party MCP tools that expose `_meta.ui` MCP Apps so xopc renders them inline.',
-        '- Media, Image Generation & Deliverables (生图 / 媒体与文件交付): prefer `xopc_media_generate_image` when asked to draw or generate/edit images (uses xopc’s configured image model and attaches results directly inline). Whenever you create images, charts, audio, video, or final user-facing files via scripts/commands (e.g. PNG/SVG/MP4/MP3/PDF/HTML/PPTX/DOCX), call `xopc_media_send` or `xopc_artifacts_publish` so xopc renders them inline with preview/lightbox and delivers them on messaging channels. Use `xopc_share_create` for share links, `xopc_media_tts` for voice replies, `xopc_media_music_generation` for songs/instrumentals, and `xopc_media_video_draft` for video drafts.',
-      );
-      if (browserEnabled) {
-        lines.push(
-          '- Web Browsing (浏览器): use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code, idempotencyKey})` for Playwright scripts (pass a fresh unique `idempotencyKey` per distinct action). For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
-        );
-      }
-      lines.push(
-        isExternalChannel
-          ? `- External Messaging Channel (\`${sourceChannel}\`): do NOT output \`xopc://\` or \`file://\` links.`
-          : '- Clickable Links & Inline Images (可点击内部链接与内联图片): when citing or delivering xopc objects (notes, projects, tasks, automations, sessions, calendar events, agents, apps), reuse the Markdown `Open in xopc:` link returned by `xopc_*` tools (format `[Title](xopc://open?kind=<note|project|task|automation|session|calendar_event|agent|local_app>&id=<id>)`). Link delivered or modified workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), and embed workspace images inline with `![caption](xopc://workspace/file?path=<url-encoded-relative-path>)`; never invent HTTP or `file://` URLs.',
-      );
-    } else {
-      lines.push(
-        'Read-only workspace tools available: `xopc_workspace_search`, `xopc_projects_*`, `xopc_notes_*`, `xopc_tasks_*`, `xopc_files_*`, `xopc_sessions_list` / `xopc_sessions_search` / `xopc_sessions_read`, `xopc_automations_list` / `get` / `history`, `xopc_calendar_agenda` / `list`, `xopc_user_context_profile` / `xopc_knowledge_search`, `xopc_agents_list` / `xopc_agent_runs_agents`, and `xopc_local_apps_list`.',
-        'If the user asks to create/modify xopc objects (automations, projects, tasks, sessions, notes, calendar events) while this agent is in read-only/plan mode, do NOT work around it with OS crontab or runtime-private substitutes — inform the user that switching context access to read/write (or exiting plan mode) enables direct creation in xopc.',
-        'For ongoing chat-attached watching (e.g. PR comments/CI, anomaly alerts, periodic check-ins), probe read-only first; call `xopc_chat_schedule_create` for concrete low-risk monitors/reminders, or `xopc_chat_schedule_propose` (with `initialWatcherState`) when ambiguous or high-risk, and `xopc_chat_schedule_stop` when verified complete.',
-        'For rich interactive UI in this chat, you can also call `xopc_ui_surface_emit` / `xopc_ui_surface_update` (A2UI v1.0 cards; see `xopc://ui/a2ui-guide`) and `xopc_chat_preview_create` / `revise` / `get` (sandboxed HTML/CSS/JS previews); keep surrounding prose to 1-2 short sentences.',
-      );
-      if (browserEnabled) {
-        lines.push(
-          'For read-only web inspection, use `xopc_browser_read({})` to inspect an existing browser session. Navigation requires write access.',
-        );
-      }
-      lines.push(
-        isExternalChannel
-          ? `You are replying in an external messaging channel (\`${sourceChannel}\`). Do not output \`xopc://\` or \`file://\` links.`
-          : 'When referencing xopc objects returned by `xopc_*` tools, reuse their Markdown `Open in xopc:` link (`[Title](xopc://open?kind=...&id=...)`). Link workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), and embed workspace images inline with `![caption](xopc://workspace/file?path=<url-encoded-relative-path>)`; never invent HTTP or `file://` URLs.',
+    const directOutlets: string[] = [];
+    if (granted.has('xopc.media.generate_image') || granted.has('xopc.media.send') || granted.has('xopc.artifacts.publish')) {
+      const mediaTools = [
+        granted.has('xopc.media.generate_image') ? '`xopc_media_generate_image`' : '',
+        granted.has('xopc.media.send') ? '`xopc_media_send`' : '',
+        granted.has('xopc.artifacts.publish') ? '`xopc_artifacts_publish`' : '',
+      ].filter(Boolean).join(' / ');
+      directOutlets.push(`Media & deliverables: use ${mediaTools} so images/audio/video/files render inline with lightbox and send natively on messaging channels.`);
+    }
+    if (granted.has('xopc.ui_surface.emit') || granted.has('xopc.chat_preview.create')) {
+      directOutlets.push('Rich UI: default to Markdown/```chart; escalate to `xopc_ui_surface_emit` (read `xopc://guides/a2ui`) or `xopc_chat_preview_create` for interactive cards/previews.');
+    }
+    if (granted.has('xopc.browser.read')) {
+      directOutlets.push(
+        granted.has('xopc.browser.act')
+          ? 'Browser: `xopc_browser_read` + `xopc_browser_act` (use `await user.takeover({category, reason})` for login/CAPTCHA/MFA/payment; never bypass).'
+          : 'Browser (read-only): `xopc_browser_read` to inspect the active tab.',
       );
     }
+    for (const outlet of directOutlets) lines.push(`- ${outlet}`);
+
+    const deferredDomains = summarizeDeferredDomains(grantedIds);
+    if (deferredDomains.length > 0) {
+      lines.push(
+        `- Progressive domains (call \`xopc_discover({ query | domain })\` → \`xopc_call({ capability, input, idempotencyKey? })\`): ${deferredDomains.join(', ')}.`,
+      );
+    }
+
+    if (accessTier === 'read_only') {
+      lines.push(
+        '- Read-only/plan mode: do NOT work around write restrictions with OS crontab or runtime-private substitutes; tell the user read/write mode enables direct creation in xopc.',
+      );
+    }
+
+    lines.push(
+      isExternalChannel
+        ? `- External channel (\`${sourceChannel}\`): do NOT output \`xopc://\` or \`file://\` links.`
+        : '- Links & inline images: reuse `Open in xopc:` links (`[Title](xopc://open?kind=...&id=...)`), link workspace files as `[file](xopc://workspace/file?path=<encoded>)`, and embed workspace images as `![caption](xopc://workspace/file?path=<encoded>)`; never invent `http://` or `file://` URLs.',
+    );
 
     mcpSection = lines.join('\n');
   }

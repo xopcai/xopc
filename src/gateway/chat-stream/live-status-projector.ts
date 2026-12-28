@@ -78,6 +78,7 @@ const INTERNAL_DISCOVERY_TOOLS = new Set([
   'toolsearch',
   'tool_manual',
   'skill_view',
+  'xopc_discover',
 ]);
 
 const SENSITIVE_NAME_RE =
@@ -1228,9 +1229,15 @@ export class LiveStatusProjector {
         : { phase: 'waiting', text: 'Waiting for your confirmation', ambientText: 'Waiting for your input' };
     }
 
-    // 2. xopc workspace / notes / tasks / projects
+    // 2. xopc workspace / notes / tasks / projects / progressive xopc_call
     if (id === 'xopc_use') {
       return this.projectXopcUseTool(tool.args);
+    }
+    if (id === 'xopc_call' || id.endsWith('__xopc_call')) {
+      const cap = asRecord(tool.args)?.capability;
+      if (typeof cap === 'string' && cap.trim()) {
+        return this.projectXopcMcpTool(cap.trim().replaceAll('.', '_'));
+      }
     }
 
     // 3. Memory & user context

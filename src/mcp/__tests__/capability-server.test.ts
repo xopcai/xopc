@@ -33,15 +33,15 @@ async function setup() {
 }
 
 describe('stdio Gateway MCP tools', () => {
-  it('exposes domain parameters and an output schema for granted MCP capabilities', async () => {
+  it('exposes domain parameters without bloated outputSchema for granted MCP capabilities', async () => {
     const { client, gateway } = await setup();
     gateway.getJson.mockResolvedValue({ capabilities: [descriptor, { ...descriptor, id: 'xopc.notes.delete', surfaces: ['http'] }] });
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({
       name: 'xopc_notes_create', inputSchema: { required: ['idempotencyKey'] },
-      outputSchema: { properties: { id: { type: 'string' } } },
     });
+    expect(tools[0]?.outputSchema).toBeUndefined();
     expect(Object.keys(tools[0]!.inputSchema.properties!)).toEqual(['title', 'idempotencyKey']);
   });
 

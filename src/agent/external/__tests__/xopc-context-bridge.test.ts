@@ -261,7 +261,7 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(authenticateMcpConnection(token!)).toBeNull();
   const writeAuth = authenticateMcpConnection(writeToken!);
   expect(writeAuth?.projectIds).toBeUndefined();
-  expect(new Set(writeAuth?.capabilityIds)).toEqual(new Set(listMcpProductTools(true)));
+  expect(new Set(writeAuth?.capabilityIds)).toEqual(new Set(listMcpProductTools(true, { includeAdmin: false })));
   expect(writeAuth?.capabilityIds).toContain('xopc.sessions.create');
   expect(writeAuth?.capabilityIds).toContain('xopc.projects.create');
   expect(writeAuth?.capabilityIds).toContain('xopc.projects.delete');
@@ -272,7 +272,9 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.set_enabled');
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.run');
   expect(writeAuth?.capabilityIds).toContain('xopc.calendar.create');
-  expect(writeAuth?.capabilityIds).toContain('xopc.agents.create');
+  // gateway.admin capabilities are excluded by default from hosted external sessions
+  expect(writeAuth?.capabilityIds).not.toContain('xopc.agents.create');
+  expect(writeAuth?.capabilityIds).not.toContain('xopc.local_apps.record_acceptance');
   expect(writeAuth?.capabilityIds).toContain('xopc.knowledge.write');
   expect(writeAuth?.capabilityIds).toContain('xopc.agent_runs.start');
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.draft');
@@ -402,7 +404,7 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   expect(briefOnly).toContain('Preferred name: Alex');
   expect(briefOnly).toContain('Keep summaries concise');
   expect(briefOnly).toContain('Apollo Engine');
-  expect(briefOnly).not.toContain('xopc MCP Tools');
+  expect(briefOnly).not.toContain('xopc Host Workspace');
 
   // omitted contextAccess + mounted -> defaults to read/write
   const defaultBrief = buildExternalWarmContextBrief({
@@ -411,9 +413,9 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     builtInMcpMounted: true,
     cfg,
   });
-  expect(defaultBrief).toContain('xopc MCP Tools (read/write)');
+  expect(defaultBrief).toContain('xopc Host Workspace (read/write)');
 
-  // read_only + mounted -> includes MCP hint & host-first preference
+  // read_only + mounted -> includes progressive discovery hint & host-first preference
   const fullBrief = buildExternalWarmContextBrief({
     conversationId: conv.key,
     projectId: project.id,
@@ -421,11 +423,11 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     builtInMcpMounted: true,
     cfg,
   });
-  expect(fullBrief).toContain('xopc MCP Tools (read-only)');
-  expect(fullBrief).toContain('xopc_sessions_search');
-  expect(fullBrief).toContain('ALWAYS prefer xopc’s built-in `xopc_*` MCP tools');
+  expect(fullBrief).toContain('xopc Host Workspace (read-only)');
+  expect(fullBrief).toContain('sessions');
+  expect(fullBrief).toContain('ALWAYS prefer xopc MCP tools');
 
-  // read_write + mounted -> includes explicit host-first routing for automations, projects, tasks, sessions, calendar, notes
+  // read_write + mounted -> includes compact progressive domain routing & eager outlets
   const rwBrief = buildExternalWarmContextBrief({
     conversationId: conv.key,
     projectId: project.id,
@@ -433,16 +435,17 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     builtInMcpMounted: true,
     cfg,
   });
-  expect(rwBrief).toContain('xopc MCP Tools (read/write)');
+  expect(rwBrief).toContain('xopc Host Workspace (read/write)');
   expect(rwBrief).toContain(`xopc://open?kind=project&id=${project.id}`);
-  expect(rwBrief).toContain('xopc://workspace/file?path=<url-encoded-relative-path>');
-  expect(rwBrief).toContain('xopc_automations_create');
-  expect(rwBrief).toContain('xopc_projects_create');
-  expect(rwBrief).toContain('xopc_tasks_create');
-  expect(rwBrief).toContain('xopc_sessions_create');
-  expect(rwBrief).toContain('xopc_calendar_create');
-  expect(rwBrief).toContain('xopc_knowledge_write');
-  expect(rwBrief).toContain('do NOT use runtime-local cron/schedule tools or OS crontab');
+  expect(rwBrief).toContain('xopc://workspace/file?path=<encoded>');
+  expect(rwBrief).toContain('xopc_discover');
+  expect(rwBrief).toContain('xopc_call');
+  expect(rwBrief).toContain('automations');
+  expect(rwBrief).toContain('projects');
+  expect(rwBrief).toContain('tasks');
+  expect(rwBrief).toContain('calendar');
+  expect(rwBrief).toContain('knowledge');
+  expect(rwBrief).toContain('over runtime-private cron/todo/memory/browser tools');
 
   // External messaging channels suppress xopc:// link prompts
   const telegramConv = createConversation({ agentId: 'claude-ctx', projectId: project.id, sourceChannel: 'telegram' }, root);
@@ -453,7 +456,7 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     builtInMcpMounted: true,
     cfg,
   });
-  expect(telegramBrief).toContain('External Messaging Channel (`telegram`)');
+  expect(telegramBrief).toContain('External channel (`telegram`)');
   expect(telegramBrief).not.toContain('xopc://workspace/file?path=');
   expect(telegramBrief).not.toContain(`xopc://open?kind=project&id=${project.id}`);
 
@@ -474,8 +477,8 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
     builtInMcpMounted: true,
     cfg,
   });
-  expect(longBrief).toContain('xopc MCP Tools (read/write)');
-  expect(longBrief).toContain('xopc_automations_create');
+  expect(longBrief).toContain('xopc Host Workspace (read/write)');
+  expect(longBrief).toContain('xopc_discover');
   expect(longBrief).toContain('xopc_browser_act');
 
   // userContextMode = 'off' suppresses user profile while keeping project brief
@@ -558,7 +561,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   expect(appendedPrompt).toContain('Custom agent rule.');
   expect(appendedPrompt).toContain('<xopc_context>');
   expect(appendedPrompt).toContain('Apollo Engine');
-  expect(appendedPrompt).toContain('xopc MCP Tools (read-only)');
+  expect(appendedPrompt).toContain('xopc Host Workspace (read-only)');
 
   const mcpSet = logs.find((e) => e.event === 'in' && e.msg?.request?.subtype === 'mcp_set_servers');
   expect(mcpSet?.msg?.request?.servers?.xopc).toEqual(expect.objectContaining({

@@ -30,7 +30,25 @@ function generationId(block: ToolUseContent): string | undefined {
 
 export type MediaGenerationToolName = 'music_generation' | 'video_draft';
 
-function matchesMediaGenerationTool(name: string, expected: MediaGenerationToolName): boolean {
+function resolvedToolNameForBlock(block: ToolUseContent): string {
+  const details = block.details && typeof block.details === 'object' && !Array.isArray(block.details)
+    ? (block.details as Record<string, unknown>)
+    : undefined;
+  if (typeof details?.resolvedCapability === 'string' && details.resolvedCapability) {
+    return details.resolvedCapability;
+  }
+  const input = block.input && typeof block.input === 'object' && !Array.isArray(block.input)
+    ? (block.input as Record<string, unknown>)
+    : undefined;
+  const tail = block.name.trim().toLowerCase().split('__').at(-1) ?? '';
+  if (tail === 'xopc_call' && typeof input?.capability === 'string' && input.capability.trim()) {
+    return input.capability.trim();
+  }
+  return block.name;
+}
+
+function matchesMediaGenerationTool(block: ToolUseContent, expected: MediaGenerationToolName): boolean {
+  const name = resolvedToolNameForBlock(block);
   if (name === expected) return true;
   const normalized = name.trim().toLowerCase().replace(/-/g, '_');
   const tail = normalized.split('__').at(-1) ?? normalized;
@@ -45,7 +63,7 @@ export function findMediaGenerationReplyIndexes(messages: readonly Message[], to
   messages.forEach((message, index) => {
     if (message.role !== 'assistant') return;
     for (const block of message.content) {
-      if (block.type !== 'tool_use' || !matchesMediaGenerationTool(block.name, toolName) || block.status === 'error') continue;
+      if (block.type !== 'tool_use' || !matchesMediaGenerationTool(block, toolName) || block.status === 'error') continue;
       const id = generationId(block);
       // Video draft updates reuse the ID and move the card to the reply that updated it.
       if (id && (toolName === 'video_draft' || !indexes.has(id))) indexes.set(id, index);

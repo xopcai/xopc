@@ -328,7 +328,7 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
 
-  it('auto-mounts rich UI capabilities for external agents, serves xopc://ui/a2ui-guide, and guides in context brief', async () => {
+  it('auto-mounts rich UI capabilities for external agents, serves xopc://guides/a2ui, and guides in context brief', async () => {
     const cfg = ConfigSchema.parse({});
     const conv = createConversation({ agentId: 'codex-1', sourceChannel: 'webchat' }, tempDir);
     seedTestAgentCatalog({
@@ -373,9 +373,9 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
     expect(rwGrant?.capabilityIds).toContain('xopc.mcp_apps.call');
 
     const resources = listMcpResources(dispatcher, mcpCtx(conversationId));
-    expect(resources.some(r => r.uri === 'xopc://ui/a2ui-guide')).toBe(true);
-    const guide = await readMcpResource('xopc://ui/a2ui-guide', dispatcher, mcpCtx(conversationId));
-    expect(guide.contents[0]).toMatchObject({ uri: 'xopc://ui/a2ui-guide', mimeType: 'text/markdown' });
+    expect(resources.some(r => r.uri === 'xopc://guides/a2ui')).toBe(true);
+    const guide = await readMcpResource('xopc://guides/a2ui', dispatcher, mcpCtx(conversationId));
+    expect(guide.contents[0]).toMatchObject({ uri: 'xopc://guides/a2ui', mimeType: 'text/markdown' });
 
     const briefRw = buildExternalWarmContextBrief({
       conversationId: conv.key,
@@ -385,7 +385,8 @@ describe('MCP xopc.ui_surface / chat_preview / mcp_apps tools & external agent b
     });
     expect(briefRw).toContain('xopc_ui_surface_emit');
     expect(briefRw).toContain('xopc_chat_preview_create');
-    expect(briefRw).toContain('xopc_mcp_apps_call');
+    expect(briefRw).toContain('xopc://guides/a2ui');
+    expect(briefRw).toContain('rich_ui(update/revise/mcp_apps)');
 
     const briefRo = buildExternalWarmContextBrief({
       conversationId: conv.key,

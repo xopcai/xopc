@@ -329,7 +329,7 @@ describe('Phase 2 & 3 Agent Ergonomics Contracts', () => {
     ) as { hits: Array<{ kind: string; id: string }> };
     expect(guarded.hits).toEqual([{ kind: 'project', id: 'p1', title: 'Allowed' }]);
 
-    // Standalone mode hides conversation-scoped tools & xopc://ui/a2ui-guide
+    // Standalone mode hides conversation-scoped tools & xopc://guides/a2ui
     dispatcher.register(defineReadCapability({
       ...readPolicy,
       id: 'xopc.ui_surface.emit',
@@ -340,7 +340,7 @@ describe('Phase 2 & 3 Agent Ergonomics Contracts', () => {
     }));
     dispatcher.exposeToMcp('xopc.ui_surface.emit', { scope: 'workspace.read', output: z.record(z.string(), z.unknown()) });
     const standaloneResources = listMcpResources(dispatcher, ctx);
-    expect(standaloneResources.some((r) => r.uri === 'xopc://ui/a2ui-guide')).toBe(false);
+    expect(standaloneResources.some((r) => r.uri === 'xopc://guides/a2ui')).toBe(false);
     const standaloneInfo = JSON.parse((await readMcpResource('xopc://connection/info', dispatcher, ctx)).contents[0]!.text) as {
       grantedTools: string[];
     };
