@@ -2528,7 +2528,7 @@ private class MainContentScope(
     FloatingTabBar(
       selectedTab = activeTab,
       onSelectTab = { tab ->
-        if (imeVisible || assistantActionsOpen) closeKeyboard()
+        if (imeVisible || assistantActionsOpen || assistantComposerFocused) closeKeyboard()
         navState.selectTab(tab)
         syncChatForActiveDestination()
         onRememberChatTab(tab)
@@ -2861,7 +2861,7 @@ private class MainContentScope(
             modifier = Modifier
               .fillMaxWidth()
               .onSizeChanged { size ->
-                if (size.height > 0) rootTabDockHeightPx = size.height
+                if (showBottomChrome && size.height > 0) rootTabDockHeightPx = size.height
               },
           ) {
             if (showBottomChrome) {
@@ -2960,8 +2960,10 @@ private class MainContentScope(
       // Keep visited top-level tabs alive in Composition (bounded to visible bottom tabs + active tab)
       // so switching tabs is a 0ms visibility swap without unmounting lists, chat streams, or WebViews.
       var visitedTabs by remember(gatewayId) { mutableStateOf(listOf(activeTab)) }
-      if (activeTab !in visitedTabs) {
-        visitedTabs = visitedTabs + activeTab
+      LaunchedEffect(gatewayId, activeTab) {
+        if (activeTab !in visitedTabs) {
+          visitedTabs = visitedTabs + activeTab
+        }
       }
       val visibleTabSet = remember(resolvedSpaceLayout.visibleBottomTabs) {
         resolvedSpaceLayout.visibleBottomTabs.toSet()
@@ -3292,7 +3294,7 @@ private class MainContentScope(
                 noteRecordings = noteRecordings,
                 onExit = if (route == MobileRoute.NotesBrowse) ::popCurrentRoute else null,
                 onOpenSidebar = if (route == MobileRoute.NotesBrowse) null else openSidebar,
-                onSearchOpenChange = dockSearch::updateExternalOpen,
+                onSearchOpenChange = { open -> if (isTabActive) dockSearch.updateExternalOpen(open) },
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
@@ -3301,8 +3303,8 @@ private class MainContentScope(
               MobileTab.More -> MobileMoreScreen(
                 tabRootInsets, tabBottomChromeInset, openSidebar,
                 sidebarGesture = sidebarGesture,
-                dockSearchQuery = dockSearch.query,
-                onReorderingChange = dockSearch::updateMoreEditing,
+                dockSearchQuery = if (isTabActive) dockSearch.query else "",
+                onReorderingChange = { editing -> if (isTabActive) dockSearch.updateMoreEditing(editing) },
                 onEditTabs = { tabEditorRequest = BottomTabEditorRequest() },
                 visibleTabs = resolvedSpaceLayout.visibleBottomTabs,
                 onReplaceShortcut = ::replaceMoreShortcut,
@@ -3312,7 +3314,7 @@ private class MainContentScope(
                 profile = connection.profile,
                 spaceLibraryAccess = spaceLibraryAccess,
                 insets = tabRootInsets,
-                dockSearchQuery = dockSearch.query,
+                dockSearchQuery = if (isTabActive) dockSearch.query else "",
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(target.tab),
                 sidebarGesture = sidebarGesture,
@@ -3330,7 +3332,7 @@ private class MainContentScope(
                 spaces = spaces,
                 profile = connection.profile,
                 spacesAccess = spacesAccess,
-                dockSearchQuery = dockSearch.query,
+                dockSearchQuery = if (isTabActive) dockSearch.query else "",
                 bottomChromeInset = tabBottomChromeInset,
                 sidebarGesture = sidebarGesture,
                 onOpenSidebar = openSidebar,

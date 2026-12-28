@@ -403,7 +403,6 @@ struct AppRootView: View {
 
     private var homeShellTabs: AnyView {
         let baseTabBarHeight = FloatingTabBar.pillHeight + MobileDockLayout.tabTopPadding + tabBarBottomPadding
-        let overlayBottomOffset = showBottomTabBar ? baseTabBarHeight : 0
         return AnyView(
             ZStack {
                 tabStack(for: .ada) { adaRootContainer }
@@ -461,10 +460,12 @@ struct AppRootView: View {
                     }
                     .background {
                         if showDockSearch {
-                            Color.clear.mobileDockBackdrop(mobileTheme.canvas)
+                            Color.clear.mobileDockBackdrop(
+                                mobileTheme.canvas,
+                                extendsToBottomSafeArea: !showBottomTabBar
+                            )
                         }
                     }
-                    .padding(.bottom, overlayBottomOffset)
                     .animation(nil, value: appState.selectedTab)
                 }
             }
@@ -775,6 +776,7 @@ struct AppRootView: View {
                     sidebarRequest = nil
                     sidebarLoadingMore = false
                     sidebarHistoryError = false
+                    mountedTabs.removeAll()
                     assistantWorking = false
                     assistantReadTarget = nil
                     sessionReadTarget = nil
@@ -1453,12 +1455,16 @@ struct AppRootView: View {
 
     private var notesRoot: some View {
         let notesHasTabBar = appState.path(for: .notes).isEmpty && !notesSearchOpen && !notesDetailOpen
+        let notesTabBarClearance = max(
+            0,
+            FloatingTabBar.pillHeight + tabBarBottomPadding + MobileDockLayout.tabSpacing - bottomSafeAreaInset - MobileDockLayout.searchTabPadding
+        )
         return NotesView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
-            tabBarClearance: notesHasTabBar ? max(0, rootComposerBottomSpacing - MobileDockLayout.searchTabPadding) : 0,
+            tabBarClearance: notesHasTabBar ? notesTabBarClearance : 0,
             onSearchOpenChange: { notesSearchOpen = $0 },
             onDetailPresentedChange: { notesDetailOpen = $0 }
         )

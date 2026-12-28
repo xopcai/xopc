@@ -360,7 +360,9 @@ export struct XopcHomeView {
   }
 
   @Computed get dockHeight(): number {
-    return (this.showDockSearch ? XOPC_DOCK_FADE_HEIGHT_VP + XOPC_DOCK_SEARCH_HEIGHT_VP : 0)
+    const searchExpandedInset = this.showDockSearch && this.dockSearchOpen && !this.layout.keyboardVisible
+      ? this.getUIContext().px2vp(this.layout.systemBottomInsetPx) : 0;
+    return (this.showDockSearch ? XOPC_DOCK_FADE_HEIGHT_VP + XOPC_DOCK_SEARCH_HEIGHT_VP + searchExpandedInset : 0)
       + (this.showGlobalMusicMiniPlayer ? 64 : 0)
       + (this.showBottomTabBar ? bottomChromeInsetFor(true) : 0);
   }
@@ -371,8 +373,15 @@ export struct XopcHomeView {
     return bottomChromeInsetFor(tabBarVisible);
   }
 
+  @Computed get pinnedSpaceBottomInset(): number {
+    const baseTabBar = bottomChromeInsetFor(!this.dockSearchOpen && !this.layout.keyboardVisible && !this.fullScreenOverlayActive);
+    const searchAllowance = !this.fullScreenOverlayActive && (this.dockSearchOpen || !this.layout.keyboardVisible)
+      ? XOPC_DOCK_SEARCH_HEIGHT_VP + XOPC_DOCK_FADE_HEIGHT_VP : 0;
+    return baseTabBar + searchAllowance;
+  }
+
   @Computed get tabContentBottomInset(): number {
-    // Keep search-dock tabs (Library, More, PinnedSpace) on a tab-local bottom inset so
+    // Keep search-dock tabs (Library, More) on a tab-local bottom inset so
     // switching away to Chat/Notes does not trigger cross-tab padding jumps on hidden tabs.
     const baseTabBar = bottomChromeInsetFor(!this.dockSearchOpen && !this.layout.keyboardVisible && !this.fullScreenOverlayActive);
     const searchAllowance = !this.moreEditing && !this.fullScreenOverlayActive && (this.dockSearchOpen || !this.layout.keyboardVisible)
@@ -2473,7 +2482,7 @@ export struct XopcHomeView {
           XopcSpaceContainerView({
             space: pinnedSpace,
             isPinnedTabRoot: true,
-            bottomChromeInset: this.tabContentBottomInset,
+            bottomChromeInset: this.pinnedSpaceBottomInset,
             findInPage: this.selectedTab === pinnedSpaceTabId(pinnedSpace.extensionId) ? this.dockSearchQuery : '',
             isPinnedToBottomBar: true,
             canPinToBottomBar: true,

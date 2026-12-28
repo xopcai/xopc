@@ -22,9 +22,12 @@ export function MobilePrimaryNav() {
   const copy = messages(language).productNavigation;
   const activeSection = productSectionAtLocation(pathname, search);
 
-  // Warm the primary mobile tab chunks during idle time so first-time tab switches
-  // never fall back to a loading skeleton flash.
+  // Warm the primary mobile tab chunks during idle time on mobile viewports so
+  // first-time tab switches never fall back to a loading skeleton flash.
   useEffect(() => {
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(max-width: 767px)').matches) {
+      return;
+    }
     const warm = () => {
       for (const sectionId of MOBILE_PRIMARY_SECTIONS) {
         const section = productSectionDefinition(sectionId);
