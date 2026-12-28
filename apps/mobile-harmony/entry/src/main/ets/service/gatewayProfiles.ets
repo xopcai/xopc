@@ -88,9 +88,12 @@ export class XopcGatewayProfiles {
     const trimmed = name.trim().slice(0, 80);
     if (!trimmed) throw new Error('INVALID_GATEWAY_NAME');
     const profiles = this.catalog.profiles.map((item: XopcProfile): XopcProfile => {
-      const copy = JSON.parse(JSON.stringify(item)) as XopcProfile;
-      if (copy.gatewayId === gatewayId) copy.name = trimmed;
-      return copy;
+      if (item.gatewayId !== gatewayId) return item;
+      return {
+        gatewayId: item.gatewayId, name: trimmed, gatewayPublicKey: item.gatewayPublicKey,
+        deviceId: item.deviceId, routes: item.routes, activeRouteId: item.activeRouteId,
+        pinnedRoute: item.pinnedRoute, kind: item.kind, cloudEmail: item.cloudEmail
+      };
     });
     await this.commit({ profiles, activeGatewayId: this.catalog.activeGatewayId });
   }

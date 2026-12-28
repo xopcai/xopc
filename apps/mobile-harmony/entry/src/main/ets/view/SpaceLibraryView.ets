@@ -337,8 +337,11 @@ export struct XopcSpaceLibraryView {
     return this.t('查看来源对话', 'View source chat');
   }
 
+  private readonly reusableDate: Date = new Date(0);
+
   private date(time: number): string {
-    return new Date(time).toLocaleDateString(appSettings.effectiveLanguage(), { month: 'short', day: 'numeric' });
+    this.reusableDate.setTime(time);
+    return this.reusableDate.toLocaleDateString(appSettings.effectiveLanguage(), { month: 'short', day: 'numeric' });
   }
 
   private metadata(item: XopcLibraryItem): string {
