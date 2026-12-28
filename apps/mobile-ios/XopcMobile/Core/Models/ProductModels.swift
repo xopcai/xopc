@@ -877,13 +877,12 @@ struct MobileShare: Decodable, Identifiable, Sendable {
     }
 
     init(hosted: HostedPublicationRecord) {
-        let mappedKind: String
-        switch hosted.kind {
-        case "note_document": mappedKind = "note"
-        case "session_document": mappedKind = "session"
-        case "static_site": mappedKind = "site"
-        case "living_space": mappedKind = "living_space"
-        default: mappedKind = "file_artifact"
+        let mappedKind = switch hosted.kind {
+        case "note_document": "note"
+        case "session_document": "session"
+        case "static_site": "site"
+        case "living_space": "living_space"
+        default: "file_artifact"
         }
         let expiryDate = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(hosted.expiresAt))
             ?? (try? Date.ISO8601FormatStyle().parse(hosted.expiresAt))

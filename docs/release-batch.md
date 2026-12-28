@@ -117,7 +117,7 @@ node scripts/watch-release-candidate.mjs --retry IOS_RUN ELECTRON_RUN HARMONY_RU
 
 The watcher retries failed jobs on their original run, so it can keep the same candidate SHA and reuse completed work. Run one watcher per batch. Stop it with Ctrl-C when pausing recovery. Any submitted retry continues on GitHub. For an ambiguous retry response, check the run and attempt on GitHub before issuing another request.
 
-The npm candidate can use all four test shards from a push or manual main CI run at the exact same SHA as soon as the `Test` job and all four test shards succeed (without waiting for unrelated CI jobs). If those test jobs are still running, the candidate waits up to ten minutes while npm packaging proceeds, and falls back immediately if any test shard fails or evidence is unavailable. npm public verification keeps retrying temporary registry errors and stops immediately on a package identity or checksum mismatch. The clean-package installation and startup checks always run when building a fresh npm candidate.
+The npm candidate can use all six test shards from a push or manual main CI run at the exact same SHA as soon as the `Test` job and all six test shards succeed (without waiting for unrelated CI jobs). If those test jobs are still running, the candidate waits up to ten minutes while npm packaging proceeds, and falls back immediately if any test shard fails or evidence is unavailable. npm public verification keeps retrying temporary registry errors and stops immediately on a package identity or checksum mismatch. The clean-package installation and startup checks always run when building a fresh npm candidate.
 
 ### Migrating HarmonyOS native builds to Linux
 

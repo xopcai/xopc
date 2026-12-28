@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   shards:
-    name: Test shard (${{ matrix.shard }}/4)
+    name: Test shard (${{ matrix.shard }}/6)
     # Pin a distro supported by the lockfile Playwright browser artifacts.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -105,7 +105,7 @@ jobs:
           mkdir -p test-results
           node -e 'console.log({node: process.version, cpu: require("node:os").availableParallelism(), workers: process.env.VITEST_MAX_WORKERS, memory: require("node:os").totalmem()})'
           /usr/bin/time -v -o test-results/resources.txt \
-            pnpm run test:all --shard=${{ matrix.shard }}/4 \
+            pnpm run test:all --shard=${{ matrix.shard }}/6 \
               --reporter=default --reporter=json --reporter=junit \
               --outputFile.json=test-results/results.json \
               --outputFile.junit=test-results/junit.xml
