@@ -114,6 +114,7 @@ jobs:
       native: ${{ steps.native-scope.outputs.native }}
       runner: ${{ steps.runner.outputs.label }}
       sdk_sha: ${{ steps.runner.outputs.sdk_sha }}
+      sdk_version: ${{ steps.runner.outputs.sdk_version }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -142,9 +143,11 @@ jobs:
             fi
             echo "label=ubuntu-latest" >> "$GITHUB_OUTPUT"
             echo "sdk_sha=$(printf '%s' "$LINUX_SDK_SHA" | tr 'A-F' 'a-f')" >> "$GITHUB_OUTPUT"
+            echo "sdk_version=26.0.0.865" >> "$GITHUB_OUTPUT"
           elif [[ "$NATIVE_RUNNER" == macos ]]; then
             echo "label=macos-15" >> "$GITHUB_OUTPUT"
             echo "sdk_sha=d53802c52d3d0a6a0836333c9e8f2bb73d9f6753d1658185539e2659c46df1ad" >> "$GITHUB_OUTPUT"
+            echo "sdk_version=26.0.0.821" >> "$GITHUB_OUTPUT"
           else
             echo '::error::HARMONY_NATIVE_RUNNER must be linux or macos.'
             exit 1
@@ -240,6 +243,7 @@ jobs:
     timeout-minutes: 45
     env:
       HARMONY_TOOLS_SHA256: ${{ needs.host-checks.outputs.sdk_sha }}
+      HARMONY_TOOLS_VERSION: ${{ needs.host-checks.outputs.sdk_version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -270,7 +274,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/harmony-tools.zip.enc
           key: harmony-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.HARMONY_TOOLS_SHA256 }}-${{ steps.sdk-cache.outputs.fingerprint }}
-      - name: Restore and verify Huawei command-line tools 26.0.0.821
+      - name: Restore and verify Huawei command-line tools
         env:
           HARMONY_TOOLS_URL: ${{ secrets.HARMONY_TOOLS_URL }}
           HARMONY_LINUX_TOOLS_URL: ${{ secrets.HARMONY_LINUX_TOOLS_URL }}
