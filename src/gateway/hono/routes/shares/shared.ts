@@ -1,9 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import { resolveGatewayEffectiveHost } from '../../../../config/gateway-bind.js';
 import { FileServiceError } from '../../../../files/file-service.js';
-import { SessionShareService } from '../../../../share/session-share-service.js';
 import type { getShareStore } from '../../../../share/share-store.js';
 import { SHARE_CONFIG_DEFAULTS, type ShareConfig, type ShareRecord } from '../../../../share/share-types.js';
 import { resolveShareUrl } from '../../../../share/share-url.js';
@@ -14,7 +13,6 @@ import type { GatewayService } from '../../../service.js';
 
 export type ShareStoreInstance = ReturnType<typeof getShareStore>;
 
-export const legacyPlaybackSecret = randomBytes(32).toString('base64url');
 export const SHARE_PLAYBACK_TTL_MS = 2 * 60 * 60_000;
 const spaceVersionSource = z.object({ itemId: z.uuid(), versionId: z.uuid() });
 
@@ -108,13 +106,6 @@ export function createSessionShareSource(service: GatewayService) {
   };
 }
 
-export function createSessionShareService(
-  service: GatewayService,
-  store: ShareStoreInstance,
-): SessionShareService {
-  return new SessionShareService(store, createSessionShareSource(service));
-}
-
 export function buildLandingOg(service: GatewayService, record: ShareRecord) {
   const resolved = resolveShareUrl(record.token, getShareUrlContext(service));
   if (resolved.reachability !== 'public') return undefined;
@@ -122,8 +113,7 @@ export function buildLandingOg(service: GatewayService, record: ShareRecord) {
     absoluteShareUrl: resolved.shareUrl,
     absoluteThumbnailUrl: `${resolved.shareUrl}/thumbnail`,
     title: record.fileName,
-    description: record.description
-      ?? (record.kind === 'session' ? `${record.messageCount} messages shared via xopc` : undefined),
+    description: record.description,
   };
 }
 

@@ -194,7 +194,10 @@ async function handleDirectoryFile(
     const mime = resolveMimeType(baseName);
     const useInline = inline && cfgPreview.inlinePreviewMimes.includes(mime);
 
-    store.incrementDownloadCount(record.id);
+    const access = store.consumeAccess(record.id);
+    if (!access.valid) {
+      return c.html(renderShareExpiredPage(access.reason as ShareExpiredReason), 410);
+    }
     logShareAudit(
       'share.access',
       { shareId: record.id, tokenPrefix: record.token.slice(0, 8), clientIp, relPath, mode: useInline ? 'inline' : 'attachment' },
@@ -256,7 +259,10 @@ async function handleDirectoryZip(
       maxDepth: record.directory?.maxDepth ?? cfg.directory.maxDepth,
     });
 
-    store.incrementDownloadCount(record.id);
+    const access = store.consumeAccess(record.id);
+    if (!access.valid) {
+      return c.html(renderShareExpiredPage(access.reason as ShareExpiredReason), 410);
+    }
     logShareAudit(
       'share.access',
       { shareId: record.id, tokenPrefix: record.token.slice(0, 8), clientIp, mode: 'zip', subPath, fileCount: files.length },

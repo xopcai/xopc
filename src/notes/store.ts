@@ -6,7 +6,6 @@ import { basename, join } from 'node:path';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { resolveStateDir } from '../config/paths-state.js';
-import { canRemoveRevokedNoteShareArtifact } from '../share/note-share-revocation.js';
 import {
   deleteNoteAgentContextRecord,
   deleteNoteRecord,
@@ -175,10 +174,13 @@ export class NotesStore {
       const key = `${row.kind}:${row.object_id}`;
       try {
         if (!/^[a-zA-Z0-9_-]+$/.test(row.object_id) || !['media', 'share'].includes(row.kind)) throw new Error('Invalid note deletion cleanup identity');
-        const removable = row.kind === 'media' ? !this.getNote(row.object_id) : canRemoveRevokedNoteShareArtifact(row.object_id);
-        if (removable) {
-          const path = row.kind === 'media' ? resolveNoteMediaDir(row.object_id) : join(resolveStateDir(), 'share-artifacts', row.object_id);
-          rmSync(path, { recursive: true, force: true });
+        if (row.kind === 'media') {
+          if (!this.getNote(row.object_id)) {
+            rmSync(resolveNoteMediaDir(row.object_id), { recursive: true, force: true });
+          }
+        } else {
+          // Clean up any leftover legacy local note share artifact directory.
+          rmSync(join(resolveStateDir(), 'share-artifacts', row.object_id), { recursive: true, force: true });
         }
         db.prepare('DELETE FROM note_deletion_cleanup WHERE kind = ? AND object_id = ?').run(row.kind, row.object_id);
         this.failedCleanupPaths.delete(key);

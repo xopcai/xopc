@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Check,
   ChevronDown,
   Cloud,
@@ -34,6 +35,7 @@ import {
 } from '@/features/settings/settings-page-layout';
 import {
   cleanExpiredShares,
+  createAutoShare,
   createHostedStaticSite,
   createShare,
   extendShare,
@@ -41,11 +43,13 @@ import {
   fetchHostedPublicationRevisions,
   fetchShares,
   refreshHostedStaticSite,
+  renewHostedPublication,
   revokeHostedPublication,
   rollbackHostedPublication,
   revokeShare,
   type CreateShareParams,
   type HostedPublicationItem,
+  type ShareDeliveryMode,
   type ShareItem,
 } from '@/features/shares/shares-api';
 import {
@@ -191,12 +195,13 @@ function SharesManageTab({
   t: ReturnType<typeof messages>['sharesSettings'];
   language: 'en' | 'zh';
 }) {
+  const cloudMode = isCloudModeEnabled();
   const {
     data,
     error,
     isLoading,
     mutate,
-  } = useSWR('shares-list', fetchShares, { refreshInterval: 30_000 });
+  } = useSWR(cloudMode ? null : 'shares-list', fetchShares, { refreshInterval: 30_000 });
   const hosted = useSWR('hosted-publications-list', fetchHostedPublications, { refreshInterval: 30_000 });
 
   const shares = data?.payload?.shares ?? [];
@@ -212,86 +217,20 @@ function SharesManageTab({
 
   return (
     <div className="flex flex-col gap-6">
-      <CreateShareSection t={t} onCreated={() => void mutate()} />
+      <CreateShareSection
+        t={t}
+        cloudMode={cloudMode}
+        onCreated={() => {
+          void hosted.mutate();
+          if (!cloudMode) void mutate();
+        }}
+      />
       <HostedStaticSiteSection
         language={language}
         connected={hosted.data?.connected === true}
         publishingAllowed={hosted.data?.publishingAllowed === true}
         onCreated={() => void hosted.mutate()}
       />
-
-      <SettingsFormSection>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-fg">
-            {showExpired ? t.allSharesTitle : t.listTitle}
-            {activeCount > 0 && (
-              <span className="ml-2 text-xs font-normal text-fg-muted">({activeCount})</span>
-            )}
-          </h2>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              className="px-2 py-1"
-              onClick={() => void mutate()}
-              disabled={isLoading}
-            >
-              <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
-            </Button>
-            {expiredCount > 0 && (
-              <button
-                type="button"
-                className="text-xs text-accent hover:underline"
-                onClick={() => setShowExpired((v) => !v)}
-              >
-                {showExpired ? t.hideExpired : t.showExpired}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {isLoading && !data ? (
-          <div className="grid gap-2" aria-busy="true">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="rounded-lg bg-surface-base/55 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <Skeleton className="h-4 w-2/3" />
-                    <Skeleton className="mt-2 h-3 w-1/2" />
-                  </div>
-                  <Skeleton className="h-7 w-20 rounded-md" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
-            <span>{t.error}</span>
-            <Button type="button" variant="ghost" className="px-2 py-1 text-xs" onClick={() => void mutate()}>
-              {t.retry}
-            </Button>
-          </div>
-        ) : filteredShares.length === 0 ? (
-          <p className="text-sm text-fg-muted">{t.emptyState}</p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {filteredShares.map((share) => (
-              <ShareRow
-                key={share.id}
-                share={share}
-                t={t}
-                language={language}
-                onRevoked={() => void mutate()}
-                onExtended={() => void mutate()}
-              />
-            ))}
-          </div>
-        )}
-
-        {expiredCount > 0 && showExpired && (
-          <CleanExpiredButton t={t} onCleaned={() => void mutate()} />
-        )}
-      </SettingsFormSection>
 
       <HostedPublicationsSection
         data={hosted.data}
@@ -301,6 +240,81 @@ function SharesManageTab({
         t={t}
         onChanged={() => void hosted.mutate()}
       />
+
+      {!cloudMode ? (
+        <SettingsFormSection>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-fg">
+              {showExpired ? t.allSharesTitle : t.listTitle}
+              {activeCount > 0 && (
+                <span className="ml-2 text-xs font-normal text-fg-muted">({activeCount})</span>
+              )}
+            </h2>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                className="px-2 py-1"
+                onClick={() => void mutate()}
+                disabled={isLoading}
+              >
+                <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
+              </Button>
+              {expiredCount > 0 && (
+                <button
+                  type="button"
+                  className="text-xs text-accent hover:underline"
+                  onClick={() => setShowExpired((v) => !v)}
+                >
+                  {showExpired ? t.hideExpired : t.showExpired}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isLoading && !data ? (
+            <div className="grid gap-2" aria-busy="true">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="rounded-lg bg-surface-base/55 p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <Skeleton className="h-4 w-2/3" />
+                      <Skeleton className="mt-2 h-3 w-1/2" />
+                    </div>
+                    <Skeleton className="h-7 w-20 rounded-md" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : error ? (
+            <div className="flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
+              <span>{t.error}</span>
+              <Button type="button" variant="ghost" className="px-2 py-1 text-xs" onClick={() => void mutate()}>
+                {t.retry}
+              </Button>
+            </div>
+          ) : filteredShares.length === 0 ? (
+            <p className="text-sm text-fg-muted">{t.emptyState}</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {filteredShares.map((share) => (
+                <ShareRow
+                  key={share.id}
+                  share={share}
+                  t={t}
+                  language={language}
+                  onRevoked={() => void mutate()}
+                  onExtended={() => void mutate()}
+                />
+              ))}
+            </div>
+          )}
+
+          {expiredCount > 0 && showExpired && (
+            <CleanExpiredButton t={t} onCleaned={() => void mutate()} />
+          )}
+        </SettingsFormSection>
+      ) : null}
     </div>
   );
 }
@@ -519,20 +533,31 @@ function HostedPublicationRow({
   const [copied, setCopied] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [renewing, setRenewing] = useState(false);
   const expired = Date.now() >= new Date(publication.expiresAt).getTime();
+  const suspended = publication.status === 'suspended';
   const active = publication.status === 'active' && !expired;
   const status = publication.status === 'revoked'
     ? t.statusRevoked
-    : expired ? t.statusExpired : publication.status === 'staging'
-      ? (language === 'zh' ? '准备中' : 'Staging')
-      : t.statusActive;
+    : suspended
+      ? t.statusSuspended
+      : expired ? t.statusExpired : publication.status === 'staging'
+        ? (language === 'zh' ? '准备中' : 'Staging')
+        : t.statusActive;
   const PublicationIcon = publication.kind === 'note_document' ? StickyNote
-    : publication.kind === 'static_site' ? Cloud : MessageSquare;
+    : publication.kind === 'static_site' ? Cloud
+      : publication.kind === 'file_artifact' ? FileText
+        : publication.kind === 'living_space' ? AppWindow
+          : MessageSquare;
   const kindLabel = publication.kind === 'note_document'
     ? (language === 'zh' ? '笔记文档' : 'Note document')
     : publication.kind === 'static_site'
       ? (language === 'zh' ? '静态网站' : 'Static website')
-      : (language === 'zh' ? '会话快照' : 'Conversation snapshot');
+      : publication.kind === 'file_artifact'
+        ? (language === 'zh' ? '文件' : 'File')
+        : publication.kind === 'living_space'
+          ? (language === 'zh' ? '活跃空间' : 'Living space')
+          : (language === 'zh' ? '会话快照' : 'Conversation snapshot');
 
   const copyLink = useCallback(async () => {
     if (!publication.shareUrl) return;
@@ -583,6 +608,18 @@ function HostedPublicationRow({
     }
   }, [publication.id, onChanged]);
 
+  const renew = useCallback(async () => {
+    setRenewing(true);
+    try {
+      await renewHostedPublication(publication.id, 86_400_000);
+      onChanged();
+    } catch {
+      // Keep current expiry when renew fails.
+    } finally {
+      setRenewing(false);
+    }
+  }, [publication.id, onChanged]);
+
   return (
     <>
       <div className="rounded-lg bg-surface-base/55 px-3 py-2.5">
@@ -591,7 +628,7 @@ function HostedPublicationRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="truncate text-sm font-medium text-fg">{publication.title}</span>
-              <span className={cn('text-xs font-medium', active ? 'text-success-fg' : 'text-fg-subtle')}>{status}</span>
+              <span className={cn('text-xs font-medium', active ? 'text-success-fg' : suspended ? 'text-danger-fg' : 'text-fg-subtle')}>{status}</span>
             </div>
             <p className="mt-0.5 text-xs text-fg-subtle">
               {kindLabel} · {t.hostedRevision} {publication.revision ?? '—'} · {publication.managedFromThisDevice ? t.hostedThisDevice : t.hostedOtherDevice}
@@ -619,6 +656,16 @@ function HostedPublicationRow({
                   <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
                 </Button>
               ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                className="px-2 py-1"
+                disabled={renewing || !publishingAllowed}
+                onClick={() => void renew()}
+                title={t.renew}
+              >
+                {renewing ? <Loader2 className="size-3.5 animate-spin" /> : <Clock className="size-3.5" />}
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
@@ -653,6 +700,7 @@ type CreateShareUi = {
   path: string;
   isDirectory: boolean;
   agentId: string;
+  delivery: ShareDeliveryMode;
   ttlMs: number;
   maxViews: number | null;
   description: string;
@@ -669,6 +717,7 @@ const initialCreateShareUi: CreateShareUi = {
   path: '',
   isDirectory: false,
   agentId: '',
+  delivery: 'hosted',
   ttlMs: 86_400_000,
   maxViews: null,
   description: '',
@@ -682,9 +731,11 @@ const initialCreateShareUi: CreateShareUi = {
 
 function CreateShareSection({
   t,
+  cloudMode,
   onCreated,
 }: {
   t: ReturnType<typeof messages>['sharesSettings'];
+  cloudMode: boolean;
   onCreated: () => void;
 }) {
   const [ui, dispatch] = useReducer(uiPatchReducer<CreateShareUi>, initialCreateShareUi);
@@ -693,6 +744,7 @@ function CreateShareSection({
     path,
     isDirectory,
     agentId,
+    delivery,
     ttlMs,
     maxViews,
     description,
@@ -708,16 +760,49 @@ function CreateShareSection({
     if (!path.trim()) return;
     dispatch({ type: 'patch', patch: { creating: true, errorMsg: null, result: null } });
     try {
-      const params: CreateShareParams = {
-        path: path.trim(),
-        ttlMs,
-        maxViews,
-        description: description.trim() || undefined,
-        ...(agentId ? { agentId } : {}),
-        ...(isDirectory ? { kind: 'directory', directoryMode } : {}),
-      };
-      const res = await createShare(params);
-      dispatch({ type: 'patch', patch: { result: res.payload, resultDialogOpen: true } });
+      const effectiveDelivery: ShareDeliveryMode = cloudMode
+        ? 'hosted'
+        : isDirectory
+          ? 'private_local'
+          : delivery;
+      if (effectiveDelivery === 'hosted') {
+        const autoRes = await createAutoShare({
+          path: path.trim(),
+          ttlMs,
+          maxViews,
+          description: description.trim() || undefined,
+          ...(agentId ? { agentId } : {}),
+          delivery: 'hosted',
+        });
+        const share = autoRes.payload.share;
+        const normalized: ShareLinkResult = {
+          id: share.id,
+          token: '',
+          kind: share.kind,
+          delivery: share.delivery,
+          shareUrl: share.shareUrl,
+          lanUrl: share.lanUrl,
+          reachability: share.reachability,
+          reachabilityHint: share.reachabilityHint,
+          expiresAt: share.expiresAt,
+          maxViews: share.maxViews,
+          fileName: share.title,
+          fileSize: 0,
+          directory: null,
+        };
+        dispatch({ type: 'patch', patch: { result: normalized, resultDialogOpen: true } });
+      } else {
+        const params: CreateShareParams = {
+          path: path.trim(),
+          ttlMs,
+          maxViews,
+          description: description.trim() || undefined,
+          ...(agentId ? { agentId } : {}),
+          ...(isDirectory ? { kind: 'directory', directoryMode } : {}),
+        };
+        const res = await createShare(params);
+        dispatch({ type: 'patch', patch: { result: res.payload, resultDialogOpen: true } });
+      }
       onCreated();
     } catch (err) {
       dispatch({
@@ -727,7 +812,7 @@ function CreateShareSection({
     } finally {
       dispatch({ type: 'patch', patch: { creating: false } });
     }
-  }, [path, isDirectory, agentId, ttlMs, maxViews, description, directoryMode, onCreated]);
+  }, [path, isDirectory, agentId, cloudMode, delivery, ttlMs, maxViews, description, directoryMode, onCreated]);
 
   const resetForm = useCallback(() => {
     dispatch({
@@ -792,7 +877,26 @@ function CreateShareSection({
           </div>
         </div>
 
-        {isDirectory ? (
+        {!cloudMode && !isDirectory ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-fg">{t.deliveryLabel}</span>
+            <Select
+              className="rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-accent"
+              value={delivery}
+              onChange={(e) =>
+                dispatch({
+                  type: 'patch',
+                  patch: { delivery: e.target.value === 'private_local' ? 'private_local' : 'hosted' },
+                })
+              }
+            >
+              <SelectOption value="hosted">{t.deliveryHosted}</SelectOption>
+              <SelectOption value="private_local">{t.deliveryPrivateLocal}</SelectOption>
+            </Select>
+          </label>
+        ) : null}
+
+        {!cloudMode && isDirectory ? (
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-fg">{t.directoryModeLabel}</span>
             <Select
@@ -887,7 +991,7 @@ function CreateShareSection({
         open={pickerOpen}
         onOpenChange={(open) => dispatch({ type: 'patch', patch: { pickerOpen: open } })}
         initialPath={path || undefined}
-        selectKind="any"
+        selectKind={cloudMode ? 'file' : 'any'}
         onConfirm={(picked) =>
           dispatch({
             type: 'patch',
@@ -1007,25 +1111,15 @@ function ShareRow({
               )}
               aria-hidden
             />
-            {share.kind === 'note'
-              ? <StickyNote className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
-              : share.kind === 'session'
-                ? <MessageSquare className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
-                : <FileText className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />}
+            {share.kind === 'directory'
+              ? <FolderOpen className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
+              : <FileText className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium text-fg">{share.fileName}</span>
                 <span className={cn('text-xs font-medium', statusColor)}>{statusLabel}</span>
               </div>
-              <p className="truncate text-xs text-fg-subtle">
-                {share.kind === 'note'
-                  ? (language === 'zh' ? `笔记快照 · 版本 ${share.snapshotRevision ?? 1}` : `Note snapshot · revision ${share.snapshotRevision ?? 1}`)
-                  : share.kind === 'session'
-                    ? (language === 'zh'
-                        ? `会话快照 · ${share.messageCount ?? 0} 条消息 · 版本 ${share.snapshotRevision ?? 1}`
-                        : `Conversation snapshot · ${share.messageCount ?? 0} messages · revision ${share.snapshotRevision ?? 1}`)
-                    : share.workspaceRelativePath}
-              </p>
+              <p className="truncate text-xs text-fg-subtle">{share.workspaceRelativePath}</p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
                 <span>{formatFileSize(share.fileSize)}</span>
                 <span className="flex items-center gap-1">

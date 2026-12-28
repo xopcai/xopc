@@ -693,7 +693,7 @@ class GatewaySessionTest {
       assertEquals(fake.shareExpiresAt, extended.expiresAt)
       repository.revoke(item.id)
       assertEquals(false, repository.list().single().active)
-      assertEquals(listOf("PATCH /api/shares/share-1", "DELETE /api/shares/share-1"), fake.shareMutations)
+      assertEquals(listOf("POST /api/hosted-publications/share-1/renew", "DELETE /api/hosted-publications/share-1"), fake.shareMutations)
       assertEquals(2, fake.shareReadCount)
       assertThrows(IllegalArgumentException::class.java) { repository.revoke("../bad") }
       assertThrows(IllegalArgumentException::class.java) { repository.extend(item, 9) }
@@ -1095,7 +1095,7 @@ class GatewaySessionTest {
         assertEquals(listOf("/api/notes/note-1/history",
           "/api/notes/note-1/history/1234"), fake.noteHistoryPaths)
         assertEquals("https://share.example/s/test", notes.share(noteForMetadata).url)
-        assertEquals(listOf("/api/notes/note-1/shares"), fake.noteSharePaths)
+        assertEquals(listOf("/api/notes/note-1/hosted-publications"), fake.noteSharePaths)
         notes.delete(noteForMetadata, "55555555-6666-7777-8888-999999999999")
         assertEquals(listOf("/api/notes/note-1"), fake.noteDeletePaths)
         val activeRun = AutomationRunSummary("run-active", "auto-1", "Morning brief", "running",
@@ -1612,32 +1612,31 @@ class GatewaySessionTest {
           assertEquals(3L, input.getLong("expectedRevision"))
           """{"deleted":true,"revokedShares":0}"""
         }
-        path == "/api/notes/note-1/shares" && method == "POST" -> {
+        path == "/api/notes/note-1/hosted-publications" && method == "POST" -> {
           noteSharePaths += path
           assertEquals(2000L, input.getLong("expectedNoteVersion"))
           assertEquals(86_400_000L, input.getLong("ttlMs"))
-          """{"ok":true,"payload":{"id":"share-1","kind":"note",
-            "shareUrl":"https://share.example/s/test","reachability":"public",
+          """{"ok":true,"payload":{"id":"share-1","kind":"note_document",
+            "title":"Test note","shareUrl":"https://share.example/s/test",
             "expiresAt":"2026-10-05T00:00:00Z"}}"""
         }
-        path == "/api/shares" && method == "GET" -> {
+        path == "/api/hosted-publications" && method == "GET" -> {
           shareReadCount++
-          JSONObject().put("ok", true).put("payload", JSONObject().put("shares",
-            org.json.JSONArray().put(JSONObject().put("id", "share-1").put("kind", "note")
-              .put("fileName", "Test note").put("shareUrl", "https://share.example/s/test")
-              .put("lanUrl", JSONObject.NULL).put("reachability", "public")
-              .put("expiresAt", shareExpiresAt).put("revoked", shareRevoked)
-              .put("expired", false)))).toString()
+          JSONObject().put("ok", true).put("payload", JSONObject().put("publications",
+            org.json.JSONArray().put(JSONObject().put("id", "share-1").put("kind", "note_document")
+              .put("title", "Test note").put("shareUrl", "https://share.example/s/test")
+              .put("status", if (shareRevoked) "revoked" else "active")
+              .put("expiresAt", shareExpiresAt)))).toString()
         }
-        path == "/api/shares/share-1" && method == "PATCH" -> {
+        path == "/api/hosted-publications/share-1/renew" && method == "POST" -> {
           shareMutations += "$method $path"
-          assertEquals(86_400_000L, input.getLong("extendTtlMs"))
+          assertEquals(86_400_000L, input.getLong("ttlMs"))
           shareExpiresAt = java.time.Instant.now().plusSeconds(86_400).toString()
           JSONObject().put("ok", true).put("payload", JSONObject().put("id", "share-1")
-            .put("expiresAt", shareExpiresAt).put("shareUrl", "https://share.example/s/test"))
+            .put("expiresAt", shareExpiresAt))
             .toString()
         }
-        path == "/api/shares/share-1" && method == "DELETE" -> {
+        path == "/api/hosted-publications/share-1" && method == "DELETE" -> {
           shareMutations += "$method $path"
           shareRevoked = true
           """{"ok":true}"""
@@ -1787,7 +1786,7 @@ class GatewaySessionTest {
             "metadataUpdatedAt":"2026-10-05T00:00:00Z","title":"A chat","messageCount":2,
             "attachmentCandidates":[{"id":"attachment-1","fileName":"report.md"}]}}"""
         }
-        path == "/api/sessions/11111111-2222-3333-4444-555555555555/shares" && method == "POST" -> {
+        path == "/api/sessions/11111111-2222-3333-4444-555555555555/hosted-shares" && method == "POST" -> {
           sessionShareWrites++
           assertEquals("transcript-share", input.getString("expectedTranscriptId"))
           assertEquals(9L, input.getLong("expectedCutoffSeq"))

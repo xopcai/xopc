@@ -1,6 +1,6 @@
 import { renderStandaloneBaseCssVars } from '../generated/standalone-html-tokens.js';
 import type { DirectoryListing, DirectoryListingEntry } from './share-store.js';
-import type { NoteShareRecord, SessionShareRecord, ShareRecord } from './share-types.js';
+import type { ShareRecord } from './share-types.js';
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -77,7 +77,7 @@ function renderAigcMetaTag(aigcMetaJson?: string | null): string {
 
 /** Lightweight public shell for state-owned snapshots. Crawlers get metadata; browsers continue to the SPA preview. */
 export function renderSnapshotShareLandingPage(
-  record: NoteShareRecord | SessionShareRecord,
+  record: Pick<ShareRecord, 'fileName' | 'expiresAt' | 'description'>,
   previewUrl: string,
   options: {
     label: 'Note' | 'conversation';

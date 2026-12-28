@@ -26,7 +26,7 @@ const SiteShareProxyPatchSchema = z.object({
 
 const SiteSharePatchSchema = z.object({
   enabled: z.boolean().optional(),
-  publicHostSuffix: z.string().min(1).optional(),
+  publicHostSuffix: z.string().optional(),
   defaultTtlMs: z.number().int().min(60_000).max(604_800_000).optional(),
   maxTtlMs: z.number().int().min(60_000).max(2_592_000_000).optional(),
   maxActiveSites: z.number().int().min(1).max(1_000).optional(),

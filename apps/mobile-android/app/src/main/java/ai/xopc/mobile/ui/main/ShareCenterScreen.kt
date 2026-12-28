@@ -241,54 +241,62 @@ private fun SharePreviewSheet(item: ShareItem, onClose: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
       when (mode) {
         "qr" -> Box(Modifier.fillMaxSize().testTag("share-qr-view"), contentAlignment = Alignment.Center) {
-          Column(horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            val bitmap = remember(item.url) { shareQrBitmap(item.url) }
-            Image(bitmap.asImageBitmap(), contentDescription = stringResource(R.string.share_qr),
-              modifier = Modifier.size(260.dp).background(androidx.compose.ui.graphics.Color.White))
-            Text(item.url, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+          if (item.url.isNotBlank()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(16.dp)) {
+              val bitmap = remember(item.url) { shareQrBitmap(item.url) }
+              Image(bitmap.asImageBitmap(), contentDescription = stringResource(R.string.share_qr),
+                modifier = Modifier.size(260.dp).background(androidx.compose.ui.graphics.Color.White))
+              Text(item.url, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            }
           }
         }
         else -> {
+          val hasUrl = item.url.isNotBlank()
           Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow,
             themedCorners(16)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(item.url, color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.testTag("share-preview-url"))
+            Text(
+              if (hasUrl) item.url else stringResource(R.string.share_empty),
+              color = if (hasUrl) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("share-preview-url"),
+            )
             Text(stringResource(when (item.reachability) {
               "public" -> R.string.notes_share_public
-              "lan" -> R.string.notes_share_lan
+              "lan", "tailnet" -> R.string.notes_share_lan
               else -> R.string.notes_share_local
             }))
             if (item.hint.isNotBlank()) Text(item.hint)
             Text(stringResource(R.string.notes_share_expires, shareExpiry(item.expiresAt)))
           }
-          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = {
-              (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText(item.title, item.url))
-              copied = true
-            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-copy")) {
-              Text(stringResource(if (copied) R.string.share_copied else R.string.notes_share_copy))
-            }
-            TextButton(onClick = { mode = "qr" },
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-qr")) {
-              Text(stringResource(R.string.share_qr))
-            }
-          }
-          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { mode = "web" },
-              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-web-preview")) {
-              Text(stringResource(R.string.share_preview))
-            }
-            TextButton(onClick = {
-              val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
+          if (hasUrl) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              TextButton(onClick = {
+                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                  .setPrimaryClip(ClipData.newPlainText(item.title, item.url))
+                copied = true
+              }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-copy")) {
+                Text(stringResource(if (copied) R.string.share_copied else R.string.notes_share_copy))
               }
-              runCatching { context.startActivity(Intent.createChooser(send, null)) }
-            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-system")) {
-              Text(stringResource(R.string.notes_share_system))
+              TextButton(onClick = { mode = "qr" },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-qr")) {
+                Text(stringResource(R.string.share_qr))
+              }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              TextButton(onClick = { mode = "web" },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-web-preview")) {
+                Text(stringResource(R.string.share_preview))
+              }
+              TextButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                  type = "text/plain"
+                  putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.url}")
+                }
+                runCatching { context.startActivity(Intent.createChooser(send, null)) }
+              }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("share-system")) {
+                Text(stringResource(R.string.notes_share_system))
+              }
             }
           }
         }

@@ -1,9 +1,11 @@
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
-export type ShareReachability = 'public' | 'lan' | 'local-only';
+export type ShareReachability = 'public' | 'tailnet' | 'lan' | 'local-only';
 
-export type ShareKind = 'file' | 'directory' | 'note' | 'session';
+export type ShareKind = 'file' | 'directory';
+
+export type ShareDeliveryMode = 'auto' | 'hosted' | 'private_local';
 
 export type ShareDirectoryMeta = {
   mode: 'browse' | 'zip-only';
@@ -30,13 +32,6 @@ export type ShareItem = {
   fileSize: number;
   mimeType: string;
   directory: ShareDirectoryMeta | null;
-  sourceNoteId?: string;
-  sourceVersion?: number;
-  snapshotRevision?: number;
-  attachmentCount?: number;
-  sourceTranscriptId?: string;
-  cutoffSeq?: number;
-  messageCount?: number;
 };
 
 export type ShareListResponse = {
@@ -57,7 +52,8 @@ export type CreateShareParams = (
   description?: string;
   conversationId?: string;
   agentId?: string;
-  kind?: Exclude<ShareKind, 'note' | 'session'>;
+  kind?: ShareKind;
+  delivery?: ShareDeliveryMode;
   directoryMode?: 'browse' | 'zip-only';
   followSymlinks?: boolean;
   maxFileCount?: number;
@@ -70,7 +66,8 @@ export type CreateShareResponse = {
   payload: {
     id: string;
     token: string;
-    kind: ShareKind;
+    kind: ShareKind | 'site' | 'file_artifact';
+    delivery?: 'hosted' | 'private_local';
     shareUrl: string;
     lanUrl: string | null;
     reachability: ShareReachability;
@@ -83,6 +80,26 @@ export type CreateShareResponse = {
   };
 };
 
+export type AutoShareResponse = {
+  ok: true;
+  payload: {
+    share: {
+      id: string;
+      kind: 'file' | 'directory' | 'site';
+      delivery: 'hosted' | 'private_local';
+      title: string;
+      description: string | null;
+      shareUrl: string;
+      lanUrl: string | null;
+      reachability: ShareReachability;
+      reachabilityHint: string | null;
+      expiresAt: string;
+      maxViews: number | null;
+    };
+    routing: { reason: string; hint: string };
+  };
+};
+
 export type RevokeResponse = { ok: boolean };
 export type BatchRevokeResponse = { ok: boolean; payload: { revokedCount: number } };
 export type UpdateShareResponse = {
@@ -92,11 +109,11 @@ export type UpdateShareResponse = {
 
 export type HostedPublicationItem = {
   id: string;
-  kind: 'session_document' | 'note_document' | 'static_site';
+  kind: 'session_document' | 'note_document' | 'static_site' | 'file_artifact' | 'living_space';
   delivery: 'hosted_snapshot';
   title: string;
   description: string | null;
-  status: 'staging' | 'active' | 'revoked';
+  status: 'staging' | 'active' | 'revoked' | 'suspended';
   revision: number | null;
   expiresAt: string;
   maxViews: number | null;
@@ -114,6 +131,8 @@ export type HostedPublicationCapabilities = {
   protocolVersion: string;
   kinds: string[];
   publishing: { allowed: boolean; managedBy: 'platform_admin' };
+  deploymentMode?: 'cloud' | 'self_hosted';
+  lifecycle?: { renew?: boolean; patchMetadata?: boolean };
 };
 
 export async function fetchShares(): Promise<ShareListResponse> {
@@ -147,6 +166,80 @@ export async function fetchHostedPublications(): Promise<{
 
 export async function revokeHostedPublication(id: string): Promise<void> {
   await fetchJson(apiUrl(`/api/hosted-publications/${encodeURIComponent(id)}`), { method: 'DELETE' });
+}
+
+export async function patchHostedPublication(
+  id: string,
+  input: {
+    description?: string | null;
+    maxViews?: number | null;
+  },
+): Promise<{
+  id: string;
+  title: string;
+  description: string | null;
+  expiresAt: string;
+  maxViews: number | null;
+}> {
+  return (await fetchJson<{
+    ok: true;
+    payload: {
+      id: string;
+      title: string;
+      description: string | null;
+      expiresAt: string;
+      maxViews: number | null;
+    };
+  }>(apiUrl(`/api/hosted-publications/${encodeURIComponent(id)}`), {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })).payload;
+}
+
+export async function renewHostedPublication(
+  id: string,
+  ttlMs?: number,
+): Promise<{ id: string; expiresAt: string }> {
+  return (await fetchJson<{ ok: true; payload: { id: string; expiresAt: string } }>(
+    apiUrl(`/api/hosted-publications/${encodeURIComponent(id)}/renew`),
+    { method: 'POST', body: JSON.stringify(ttlMs ? { ttlMs } : {}) },
+  )).payload;
+}
+
+export async function createHostedFilePublication(input: {
+  path: string;
+  title?: string;
+  description?: string;
+  ttlMs?: number;
+  maxViews?: number | null;
+  conversationId?: string;
+  agentId?: string;
+}): Promise<Omit<HostedPublicationItem, 'shareUrl'> & { shareUrl: string; fileName: string; fileSize: number; mimeType: string }> {
+  return (await fetchJson<{
+    ok: true;
+    payload: Omit<HostedPublicationItem, 'shareUrl'> & { shareUrl: string; fileName: string; fileSize: number; mimeType: string };
+  }>(apiUrl('/api/hosted-publications/files'), {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })).payload;
+}
+
+export async function createAutoShare(params: {
+  path?: string;
+  fileId?: string;
+  spaceVersion?: { itemId: string; versionId: string };
+  title?: string;
+  description?: string;
+  ttlMs?: number;
+  maxViews?: number | null;
+  conversationId?: string;
+  agentId?: string;
+  delivery?: ShareDeliveryMode;
+}): Promise<AutoShareResponse> {
+  return fetchJson<AutoShareResponse>(apiUrl('/api/shares/auto'), {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
 }
 
 export async function createHostedStaticSite(input: {
@@ -253,7 +346,7 @@ export type SessionSharePreview = {
 export type SessionShareResult = {
   id: string;
   kind: 'session';
-  delivery: 'local' | 'hosted';
+  delivery: 'hosted';
   shareUrl: string;
   lanUrl: string | null;
   reachability: ShareReachability;
@@ -276,18 +369,30 @@ export type SessionShareListItem = SessionShareResult & {
   cutoffSeq: number;
 };
 
+export type CreateHostedSessionShareInput = {
+  expectedTranscriptId: string;
+  expectedCutoffSeq: number;
+  expectedMetadataUpdatedAt: string;
+  ttlMs: number;
+  maxViews: number | null;
+  description?: string;
+  includeToolActivities?: boolean;
+  attachmentIds?: string[];
+};
+
+export type RefreshHostedSessionShareInput = {
+  expectedTranscriptId: string;
+  expectedCutoffSeq: number;
+  expectedMetadataUpdatedAt: string;
+  includeToolActivities?: boolean;
+  attachmentIds?: string[];
+};
+
 export async function fetchSessionSharePreview(conversationId: string): Promise<SessionSharePreview> {
   const response = await fetchJson<{ ok: true; payload: SessionSharePreview }>(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/share-preview`),
   );
   return response.payload;
-}
-
-export async function fetchSessionShares(conversationId: string): Promise<SessionShareListItem[]> {
-  const response = await fetchJson<{ ok: true; payload: { shares: SessionShareListItem[] } }>(
-    apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/shares`),
-  );
-  return response.payload.shares;
 }
 
 export async function fetchHostedSessionShares(conversationId: string): Promise<SessionShareListItem[]> {
@@ -301,32 +406,19 @@ export async function fetchHostedShareAuthStatus(): Promise<boolean> {
   const response = await fetchJson<{ ok: true; payload: { authStatus: string } }>(
     apiUrl('/api/auth/oauth/xopc-share'),
   );
-  return response.payload.authStatus === 'connected';
-}
-
-export async function createSessionShare(
-  conversationId: string,
-  input: {
-    expectedTranscriptId: string;
-    expectedCutoffSeq: number;
-    expectedMetadataUpdatedAt: string;
-    ttlMs: number;
-    maxViews: number | null;
-    description?: string;
-    includeToolActivities?: boolean;
-    attachmentIds?: string[];
-  },
-): Promise<SessionShareResult> {
-  const response = await fetchJson<{ ok: true; payload: SessionShareResult }>(
-    apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/shares`),
-    { method: 'POST', body: JSON.stringify(input) },
-  );
-  return response.payload;
+  if (response.payload.authStatus === 'connected') return true;
+  // Self-hosted xopc-share with static bearer_token does not use XOPC Cloud OAuth.
+  try {
+    await fetchHostedPublicationCapabilities();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function createHostedSessionShare(
   conversationId: string,
-  input: Parameters<typeof createSessionShare>[1],
+  input: CreateHostedSessionShareInput,
 ): Promise<SessionShareResult> {
   const response = await fetchJson<{ ok: true; payload: SessionShareResult }>(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/hosted-shares`),
@@ -335,28 +427,10 @@ export async function createHostedSessionShare(
   return response.payload;
 }
 
-export async function refreshSessionShare(
-  conversationId: string,
-  shareId: string,
-  input: {
-    expectedTranscriptId: string;
-    expectedCutoffSeq: number;
-    expectedMetadataUpdatedAt: string;
-    includeToolActivities?: boolean;
-    attachmentIds?: string[];
-  },
-): Promise<SessionShareResult> {
-  const response = await fetchJson<{ ok: true; payload: SessionShareResult }>(
-    apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/shares/${encodeURIComponent(shareId)}/refresh`),
-    { method: 'POST', body: JSON.stringify(input) },
-  );
-  return response.payload;
-}
-
 export async function refreshHostedSessionShare(
   conversationId: string,
   shareId: string,
-  input: Parameters<typeof refreshSessionShare>[2],
+  input: RefreshHostedSessionShareInput,
 ): Promise<SessionShareResult> {
   const response = await fetchJson<{ ok: true; payload: SessionShareResult }>(
     apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/hosted-shares/${encodeURIComponent(shareId)}/refresh`),

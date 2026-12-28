@@ -107,7 +107,7 @@ export interface SiteShareConfig {
 
 export const SITE_SHARE_CONFIG_DEFAULTS: SiteShareConfig = {
   enabled: true,
-  publicHostSuffix: 'share.xopc.ai',
+  publicHostSuffix: '',
   defaultTtlMs: 86_400_000,
   maxTtlMs: 2_592_000_000,
   maxActiveSites: 50,

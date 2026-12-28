@@ -261,18 +261,19 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     if (!isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), loadTunnelState()?.publicUrl)) {
       return c.notFound();
     }
-    if (isTunnelIngress(c) && c.req.path.startsWith('/site/')
-      && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin())) return c.notFound();
-    if (isP2pIngress(c) && c.req.path.startsWith('/site/')) return c.notFound();
+    // Public anonymous sharing is exclusively served by xopc-share; remote tunnel/P2P
+    // ingress must never expose local `/s/*` or `/site/*` routes.
+    if (isRemoteIngress(c) && (c.req.path === '/s' || c.req.path.startsWith('/s/') || c.req.path === '/site' || c.req.path.startsWith('/site/'))) {
+      return c.notFound();
+    }
     return next();
   });
 
   // Site-share middleware runs BEFORE CORS/CSP — it owns the request when the
-  // Host header matches `*.<publicHostSuffix>` (default `*.share.xopc.ai`) or
-  // the path starts with `/site/:token/`. Otherwise it falls through.
+  // Host header matches `*.<publicHostSuffix>` (if explicitly configured) or
+  // the path starts with `/site/:token/`. Never runs on tunnel/P2P ingress.
   const siteShares = createSiteShareMiddleware(service);
-  app.use((c, next) => isP2pIngress(c) || (isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin()))
-    ? next() : siteShares(c, next));
+  app.use((c, next) => (isRemoteIngress(c) ? next() : siteShares(c, next)));
   const isRemoteMcpSurfacePath = (path: string): boolean =>
     path === REMOTE_MCP_PATH
     || path === MCP_RESOURCE_METADATA_PATH
@@ -341,15 +342,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
       c.header('Content-Security-Policy', gatewayConsoleCsp);
     }
     if (isRemoteIngress(c)) {
-      if (c.req.path.startsWith('/s/')) {
-        if (!hasOpaqueSandboxCsp(c.res.headers.get('Content-Security-Policy'))) {
-          c.header(
-            'Content-Security-Policy',
-            'sandbox allow-downloads allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation',
-            { append: true },
-          );
-        }
-      } else if (['/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
+      if (['/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
         c.header(
           'Content-Security-Policy',
           'sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation',

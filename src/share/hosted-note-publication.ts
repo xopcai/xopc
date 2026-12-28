@@ -5,7 +5,15 @@ import { stat } from 'node:fs/promises';
 import { collectReferencedAttachmentIds } from '../notes/note-attachment-sync.js';
 import type { Note } from '../notes/types.js';
 import type { HostedPublicationSnapshot } from './hosted-session-share.js';
-import { projectPublicNoteMarkdown, type NoteShareSource } from './note-share-service.js';
+
+export interface NoteShareSource {
+  getNote(id: string): Promise<Note | null>;
+  getAttachmentPath(noteId: string, attachmentId: string): Promise<{
+    filePath: string;
+    mimeType: string;
+    fileName: string;
+  } | null>;
+}
 
 const MAX_ATTACHMENTS = 20;
 const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
@@ -116,6 +124,36 @@ function rewritePublicationAssets(markdown: string, note: Note, selected: Set<st
       }
     },
   );
+}
+
+export function projectPublicNoteMarkdown(note: Note, selected: Set<string>): string {
+  const canonicalTarget = 'xopc-attachment://notes/([^/\\s)]+)/([^\\s)]+)';
+  const assertOwned = new RegExp(canonicalTarget, 'gi');
+  note.markdown.replace(assertOwned, (_match, rawNoteId: string) => {
+    let noteId: string;
+    try { noteId = decodeURIComponent(rawNoteId); } catch { throw new Error('Invalid Note attachment reference'); }
+    if (noteId !== note.id) throw new Error('Cross-Note attachment references cannot be shared');
+    return _match;
+  });
+
+  const projectTarget = (rawNoteId: string, rawAttachmentId: string): boolean => {
+    try {
+      return decodeURIComponent(rawNoteId) === note.id && selected.has(decodeURIComponent(rawAttachmentId));
+    } catch {
+      return false;
+    }
+  };
+  let markdown = note.markdown.replace(
+    new RegExp(`!\\[([^\\]]*)\\]\\(${canonicalTarget}\\)`, 'gi'),
+    (_match, alt: string, rawNoteId: string, rawAttachmentId: string) =>
+      projectTarget(rawNoteId, rawAttachmentId) ? _match : `_[Attachment not shared${alt ? `: ${alt}` : ''}]_`,
+  );
+  markdown = markdown.replace(
+    new RegExp(`\\[([^\\]]+)\\]\\(${canonicalTarget}\\)`, 'gi'),
+    (_match, label: string, rawNoteId: string, rawAttachmentId: string) =>
+      projectTarget(rawNoteId, rawAttachmentId) ? _match : label,
+  );
+  return markdown;
 }
 
 async function sha256File(filePath: string): Promise<string> {

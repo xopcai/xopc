@@ -274,7 +274,8 @@ export function classifyToolAction(params: {
     };
   }
   if (toolName === 'create_share') {
-    const target = typeof record.path === 'string' && record.path.trim() ? record.path.trim() : undefined;
+    const rawTarget = typeof record.filePath === 'string' ? record.filePath : record.path;
+    const target = typeof rawTarget === 'string' && rawTarget.trim() ? rawTarget.trim() : undefined;
     return {
       tier: 'tier2_external',
       reason: 'external_write',

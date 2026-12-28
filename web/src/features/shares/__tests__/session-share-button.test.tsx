@@ -14,16 +14,13 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 const apiMocks = vi.hoisted(() => ({
   createHostedSessionShare: vi.fn(),
-  createSessionShare: vi.fn(),
   fetchHostedPublicationCapabilities: vi.fn(),
   fetchHostedSessionShares: vi.fn(),
   fetchHostedShareAuthStatus: vi.fn(),
   fetchSessionSharePreview: vi.fn(),
-  fetchSessionShares: vi.fn(),
   refreshHostedSessionShare: vi.fn(),
-  refreshSessionShare: vi.fn(),
+  renewHostedPublication: vi.fn(),
   revokeHostedSessionShare: vi.fn(),
-  revokeShare: vi.fn(),
 }));
 
 vi.mock('@/features/shares/shares-api', () => apiMocks);
@@ -110,16 +107,13 @@ describe('SessionShareButton', () => {
     vi.clearAllMocks();
     useLocaleStore.setState({ language: 'zh' });
     apiMocks.fetchSessionSharePreview.mockResolvedValue(SAMPLE_PREVIEW);
-    apiMocks.fetchSessionShares.mockResolvedValue([]);
     apiMocks.fetchHostedShareAuthStatus.mockResolvedValue(true);
     apiMocks.fetchHostedPublicationCapabilities.mockResolvedValue(ALLOWED_CAPABILITIES);
     apiMocks.fetchHostedSessionShares.mockResolvedValue([]);
     apiMocks.createHostedSessionShare.mockResolvedValue(CREATED_HOSTED_SHARE);
-    apiMocks.createSessionShare.mockResolvedValue({
-      ...CREATED_HOSTED_SHARE,
-      id: 'local-share-1',
-      delivery: 'local',
-      shareUrl: 'http://127.0.0.1:3000/s/local-share-1',
+    apiMocks.renewHostedPublication.mockResolvedValue({
+      id: CREATED_HOSTED_SHARE.id,
+      expiresAt: '2026-12-15T04:00:00Z',
     });
 
     container = document.createElement('div');

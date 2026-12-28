@@ -855,6 +855,83 @@ struct MobileShare: Decodable, Identifiable, Sendable {
     var isActive: Bool {
         !revoked && !expired
     }
+
+    init(
+        id: String,
+        fileName: String,
+        shareUrl: String?,
+        kind: String?,
+        createdAt: String?,
+        expiresAt: String,
+        revoked: Bool,
+        expired: Bool
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.shareUrl = shareUrl
+        self.kind = kind
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.revoked = revoked
+        self.expired = expired
+    }
+
+    init(hosted: HostedPublicationRecord) {
+        let mappedKind: String
+        switch hosted.kind {
+        case "note_document": mappedKind = "note"
+        case "session_document": mappedKind = "session"
+        case "static_site": mappedKind = "site"
+        case "living_space": mappedKind = "living_space"
+        default: mappedKind = "file_artifact"
+        }
+        let expiryDate = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(hosted.expiresAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(hosted.expiresAt))
+        let isExpired = expiryDate.map { $0 <= Date() } ?? false
+        self.init(
+            id: hosted.id,
+            fileName: hosted.title.isEmpty ? hosted.id : hosted.title,
+            shareUrl: hosted.shareUrl,
+            kind: mappedKind,
+            createdAt: hosted.createdAt,
+            expiresAt: hosted.expiresAt,
+            revoked: hosted.status == "revoked" || hosted.status == "suspended",
+            expired: isExpired
+        )
+    }
+}
+
+struct HostedPublicationRecord: Decodable, Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    let status: String
+    let expiresAt: String
+    let createdAt: String?
+    let shareUrl: String?
+}
+
+struct HostedPublicationListEnvelope: Decodable, Sendable {
+    let ok: Bool
+    let payload: HostedPublicationList
+}
+
+struct HostedPublicationList: Decodable, Sendable {
+    let publications: [HostedPublicationRecord]
+}
+
+struct HostedNotePublicationRecord: Decodable, Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let title: String
+    let shareUrl: String
+    let expiresAt: String
+    let revision: Int?
+}
+
+struct HostedNotePublicationEnvelope: Decodable, Sendable {
+    let ok: Bool
+    let payload: HostedNotePublicationRecord
 }
 
 struct MobileShareListEnvelope: Decodable, Sendable {

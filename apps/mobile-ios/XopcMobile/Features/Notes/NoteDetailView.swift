@@ -74,6 +74,8 @@ struct NoteDetailView: View {
     @State var readingTarget: UUID?
     @State var aiEditOpen = false
     @State var tagsSheetOpen = false
+    @State var sharedPublication: HostedNotePublicationRecord?
+    @State var isSharingNote = false
     @State var previewURL: URL?
     @State var previewFileURL: URL?
 
@@ -282,6 +284,9 @@ struct NoteDetailView: View {
                 }
             }
             .mobileSheetPreset(.compact)
+        }
+        .sheet(item: $sharedPublication) { publication in
+            NoteHostedShareResultSheet(publication: publication)
         }
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { _, newValue in

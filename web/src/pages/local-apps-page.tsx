@@ -376,11 +376,17 @@ export function LocalAppsPage() {
     try {
       const rawText = await file.text();
       const parsed = JSON.parse(rawText) as unknown;
-      if (!parsed || typeof parsed !== 'object' || (parsed as { schemaVersion?: unknown }).schemaVersion !== 'xopc.space.blueprint.v1') {
+      const candidate = parsed as { schemaVersion?: unknown; format?: unknown } | null;
+      if (
+        !candidate
+        || typeof candidate !== 'object'
+        || candidate.schemaVersion !== 1
+        || candidate.format !== 'xopc-space-blueprint'
+      ) {
         throw new Error(
           zh
-            ? '无效的应用蓝图文件（需要 schemaVersion = xopc.space.blueprint.v1）'
-            : 'Invalid app blueprint file (expected schemaVersion = xopc.space.blueprint.v1)',
+            ? '无效的应用蓝图文件（需要 format = xopc-space-blueprint 且 schemaVersion = 1）'
+            : 'Invalid app blueprint file (expected format = xopc-space-blueprint and schemaVersion = 1)',
         );
       }
       const imported = await importSpaceBlueprint({

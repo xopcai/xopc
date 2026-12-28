@@ -278,6 +278,31 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'agents.run')).toBe(true);
   });
 
+  it('allows paired mobile clients to manage hosted publications and Space sharing without admin access', () => {
+    for (const [method, path, expected] of [
+      ['GET', '/api/hosted-publications', 'workspace.read'],
+      ['GET', '/api/hosted-publications/capabilities', 'workspace.read'],
+      ['GET', '/api/hosted-publications/pub-1/revisions', 'workspace.read'],
+      ['POST', '/api/hosted-publications/files', 'workspace.write'],
+      ['POST', '/api/hosted-publications/static-sites', 'workspace.write'],
+      ['PATCH', '/api/hosted-publications/pub-1', 'workspace.write'],
+      ['POST', '/api/hosted-publications/pub-1/renew', 'workspace.write'],
+      ['DELETE', '/api/hosted-publications/pub-1', 'workspace.write'],
+      ['GET', '/api/local-apps/app-1/share', 'workspace.read'],
+      ['POST', '/api/local-apps/app-1/share/publish', 'workspace.write'],
+      ['PATCH', '/api/local-apps/app-1/share/policy', 'workspace.write'],
+      ['DELETE', '/api/local-apps/app-1/share', 'workspace.write'],
+      ['POST', '/api/local-apps/app-1/share/collab/sync', 'workspace.write'],
+      ['POST', '/api/local-apps/app-1/share/collaborators', 'workspace.write'],
+      ['GET', '/api/local-apps/blueprint/fetch-remote', 'workspace.read'],
+      ['POST', '/api/local-apps/blueprint/import', 'workspace.write'],
+    ] as const) {
+      expect(requiredGatewayScope(method, path)).toBe(expected);
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, expected)).toBe(true);
+      expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, expected)).toBe(false);
+    }
+  });
+
   it('drops retired phone scopes when reading stored devices while still rejecting unknown scopes', () => {
     expect(parseGatewayScopes(JSON.stringify(['gateway.status', 'phone.view', 'phone.control', 'sessions.read']))).toEqual([
       'gateway.status',

@@ -400,7 +400,7 @@ private extension ChatAttachmentPreview {
             )
             guard response.ok, let payload = response.payload,
                   !payload.share.id.isEmpty,
-                  ["public", "lan", "local-only"].contains(payload.share.reachability),
+                  ["public", "tailnet", "lan", "local-only"].contains(payload.share.reachability),
                   let url = URL(string: payload.share.shareUrl),
                   url.scheme == "https" || url.scheme == "http"
             else { throw ChatAttachmentPreviewError.unavailable }

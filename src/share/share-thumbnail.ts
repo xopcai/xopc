@@ -124,14 +124,17 @@ async function runThumbnail(
   try {
     let bytes: Buffer;
     if (task.scope === 'file') {
-      if (!('kind' in target) || target.kind === 'note') return;
+      if (!('kind' in target)) return;
       bytes = await renderForFile(target as WorkspaceShareRecord, ctx);
     } else {
       bytes = await renderForSite(target as SiteShareRecord, ctx);
     }
     if (bytes.length > ctx.config.maxBytes) {
-      // Re-encode lossily by re-running through a smaller viewport if possible
-      bytes = bytes.subarray(0, ctx.config.maxBytes);
+      const label =
+        task.scope === 'file' && 'fileName' in target
+          ? target.fileName
+          : 'Site preview';
+      bytes = placeholderPng(label, task.scope === 'file' ? 'file' : 'html');
     }
     await writeFile(getThumbnailPath(task.token), bytes);
     if (task.scope === 'file') getShareStore().setThumbnailStatus(task.recordId, 'ready');
@@ -204,13 +207,20 @@ async function renderUrlScreenshot(url: string, ctx: ThumbnailRenderContext): Pr
     } catch {
       /* networkidle may never settle for animation pages — ignore */
     }
-    const bytes = await page.screenshot({
-      type: 'jpeg',
-      quality: 80,
-      fullPage: false,
-      clip: { x: 0, y: 0, width: ctx.config.viewportWidth, height: ctx.config.viewportHeight },
-    });
-    return Buffer.from(bytes);
+    let bytes: Buffer | null = null;
+    for (const quality of [80, 55, 35]) {
+      const candidate = Buffer.from(
+        await page.screenshot({
+          type: 'jpeg',
+          quality,
+          fullPage: false,
+          clip: { x: 0, y: 0, width: ctx.config.viewportWidth, height: ctx.config.viewportHeight },
+        }),
+      );
+      bytes = candidate;
+      if (candidate.length <= ctx.config.maxBytes) break;
+    }
+    return bytes!;
   } finally {
     await context.close().catch(() => {});
   }

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { NumberInput } from '@/components/ui/number-input';
 import { Button } from '@/components/ui/button';
+import { Select, SelectOption } from '@/components/ui/popover-select';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import {
   getRecommendedSharePolicy,
@@ -11,6 +12,7 @@ import {
 } from '@/features/shares/share-policy-api';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
 import { SettingsPanelSkeleton } from '@/features/settings/settings-loading-skeleton';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { settingsInputFocusClass } from '@/lib/form-field-width';
 import { cn } from '@/lib/cn';
 import { messages, type SharesSettingsMessages } from '@/i18n/messages';
@@ -151,9 +153,64 @@ function SharePolicyFields({
   form: SharePolicyState;
   onChange: (patch: Partial<SharePolicyState>) => void;
 }) {
+  const cloudMode = isCloudModeEnabled();
   return (
     <div className="space-y-4">
       <div className="rounded-xl bg-surface-base/45 p-4">
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-fg">{t.policyHostedSection}</h3>
+          <p className="mt-0.5 text-xs text-fg-muted">{t.policyHostedSectionHint}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-sm font-medium text-fg" htmlFor="share-hosted-base-url">
+              {t.policyHostedBaseUrl}
+            </label>
+            <input
+              id="share-hosted-base-url"
+              type="url"
+              className={cn(inputClassName(), 'font-mono text-xs')}
+              value={form.hostedBaseUrl}
+              placeholder={t.policyHostedBaseUrlPlaceholder}
+              onChange={(e) => onChange({ hostedBaseUrl: e.target.value })}
+            />
+            <p className="mt-1 text-xs text-fg-subtle">{t.policyHostedBaseUrlHint}</p>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-fg" htmlFor="share-hosted-auth-mode">
+              {t.policyHostedAuthMode}
+            </label>
+            <Select
+              id="share-hosted-auth-mode"
+              value={form.hostedAuthMode}
+              onChange={(e) =>
+                onChange({ hostedAuthMode: e.target.value === 'bearer_token' ? 'bearer_token' : 'oauth' })
+              }
+            >
+              <SelectOption value="oauth">{t.policyHostedAuthModeOAuth}</SelectOption>
+              <SelectOption value="bearer_token">{t.policyHostedAuthModeBearer}</SelectOption>
+            </Select>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-fg" htmlFor="share-hosted-bearer-token">
+              {t.policyHostedBearerToken}
+            </label>
+            <input
+              id="share-hosted-bearer-token"
+              type="password"
+              autoComplete="off"
+              disabled={form.hostedAuthMode !== 'bearer_token'}
+              className={cn(inputClassName(), 'font-mono text-xs disabled:opacity-60')}
+              value={form.hostedBearerToken}
+              onChange={(e) => onChange({ hostedBearerToken: e.target.value })}
+            />
+            <p className="mt-1 text-xs text-fg-subtle">{t.policyHostedBearerTokenHint}</p>
+          </div>
+        </div>
+      </div>
+
+      {!cloudMode ? (
+        <div className="rounded-xl bg-surface-base/45 p-4">
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-fg">{t.policyFileSection}</h3>
           <p className="mt-0.5 text-xs text-fg-muted">{t.policyFileSectionHint}</p>
@@ -237,47 +294,11 @@ function SharePolicyFields({
           disabled={!form.enabled}
           onChange={(inlinePreviewMimes) => onChange({ inlinePreviewMimes })}
         />
-      </div>
-
-      <div className="rounded-xl bg-surface-base/45 p-4">
-        <div className="mb-4">
-          <h3 className="text-sm font-semibold text-fg">{t.policyNoteSection}</h3>
-          <p className="mt-0.5 text-xs text-fg-muted">{t.policyNoteSectionHint}</p>
         </div>
-        <label className="mb-4 flex cursor-pointer items-center gap-2 text-sm text-fg">
-          <input
-            type="checkbox"
-            className="ui-checkbox"
-            checked={form.noteEnabled}
-            onChange={(e) => onChange({ noteEnabled: e.target.checked })}
-          />
-          {t.policyNoteEnabled}
-        </label>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <NumberField
-            id="share-note-max-size-mb"
-            label={t.policyNoteMaxTotalSizeMb}
-            hint={t.policyNoteMaxTotalSizeHint}
-            value={form.noteMaxTotalSizeMb}
-            min={1}
-            max={2_048}
-            disabled={!form.enabled || !form.noteEnabled}
-            onChange={(noteMaxTotalSizeMb) => onChange({ noteMaxTotalSizeMb })}
-          />
-          <NumberField
-            id="share-note-max-attachments"
-            label={t.policyNoteMaxAttachmentCount}
-            hint={t.policyNoteMaxAttachmentCountHint}
-            value={form.noteMaxAttachmentCount}
-            min={0}
-            max={500}
-            disabled={!form.enabled || !form.noteEnabled}
-            onChange={(noteMaxAttachmentCount) => onChange({ noteMaxAttachmentCount })}
-          />
-        </div>
-      </div>
+      ) : null}
 
-      <div className="rounded-xl bg-surface-base/45 p-4">
+      {!cloudMode ? (
+        <div className="rounded-xl bg-surface-base/45 p-4">
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-fg">{t.policySiteSection}</h3>
           <p className="mt-0.5 text-xs text-fg-muted">{t.policySiteSectionHint}</p>
@@ -344,7 +365,8 @@ function SharePolicyFields({
             onChange={(siteMaxFileCount) => onChange({ siteMaxFileCount })}
           />
         </div>
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -1152,25 +1152,39 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'shares',
+    id: 'shares-hosted',
     samplePaths: [
-      '/api/shares',
+      '/api/shares/auto',
       '/api/hosted-publications',
+      '/api/hosted-publications/files',
       '/api/notes/note-1/hosted-publications',
-      '/api/sessions/session-1/shares',
+      '/api/sessions/session-1/share-preview',
+      '/api/sessions/session-1/hosted-shares',
     ],
     match: anyOfMatchers(
-      prefixPaths('/api/shares', '/api/hosted-publications'),
+      exactPaths('/api/shares/auto'),
+      prefixPaths('/api/hosted-publications'),
       resourcePrefixSubpaths('/api/notes', ['hosted-publications']),
-      resourcePrefixSubpaths('/api/sessions', ['share-preview', 'shares', 'hosted-shares']),
+      resourcePrefixSubpaths('/api/sessions', ['share-preview', 'hosted-shares']),
     ),
     load: async () => {
-      const { registerShareRoutes } = await import('./shares.js');
-      return { register: registerShareRoutes };
+      const { registerHostedShareRoutes } = await import('./shares.js');
+      return { register: registerHostedShareRoutes };
+    },
+  },
+  {
+    id: 'shares-local',
+    blockedInCloudCell: 'Local direct sharing',
+    samplePaths: ['/api/shares', '/api/shares/share-1'],
+    match: prefixPaths('/api/shares'),
+    load: async () => {
+      const { registerLocalShareRoutes } = await import('./shares.js');
+      return { register: registerLocalShareRoutes };
     },
   },
   {
     id: 'site-shares',
+    blockedInCloudCell: 'Local direct sharing',
     samplePaths: ['/api/site-shares', '/api/site-shares/share-1'],
     match: prefixPaths('/api/site-shares'),
     load: async () => {
@@ -1451,6 +1465,7 @@ export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
   },
   {
     id: 'shares-public',
+    blockedInCloudCell: 'Local direct sharing',
     prefixes: ['/s', '/site'],
     samplePaths: ['/s/sample-token', '/site/sample-token/thumbnail'],
     match: anyOfMatchers(prefixPaths('/s'), routeTemplates('/site/:token/thumbnail')),

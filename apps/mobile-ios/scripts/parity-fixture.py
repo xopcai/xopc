@@ -736,6 +736,13 @@ class Handler(BaseHTTPRequestHandler):
     'summary':'移动端项目决定：验收须覆盖首屏布局。','diffUnified':'@@ -1 +1 @@\n+验收经验：先使用独立数据。'}]}
   elif path in ('/api/memory/settings', '/api/user-model'):
    data={'settings':{'memoryEnabled':True,'showMemoryReferences':True,'sensitiveWritePolicy':'confirm'}}
+  elif path=='/api/hosted-publications':
+   data={'ok':True,'payload':{'publications':[
+    {'id':s['id'],'kind':'note_document' if s.get('kind')=='note' else 'session_document' if s.get('kind')=='session' else 'file_artifact',
+     'title':s['fileName'],'status':'revoked' if s.get('revoked') else 'active',
+     'expiresAt':s['expiresAt'],'createdAt':s.get('createdAt'),'shareUrl':s.get('shareUrl')}
+    for s in shares
+   ]}}
   elif path=='/api/shares': data={'ok':True,'payload':{'shares':shares}}
   elif 'media' in path or path.endswith('voice.wav'):
    self.send_response(200);self.send_header('Content-Type','audio/wav');self.send_header('Content-Length',str(len(w.getvalue())));self.end_headers();self.wfile.write(w.getvalue());return

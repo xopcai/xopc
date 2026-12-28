@@ -1,7 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ExternalLink, Globe, Loader2, Wifi, WifiOff, X } from 'lucide-react';
+import { Globe, Loader2, Shield, Wifi, WifiOff, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { CopyTextRowList } from '@/components/ui/copy-text-row';
@@ -9,6 +8,7 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
 import type {
   CreateShareParams,
   CreateShareResponse,
+  ShareDeliveryMode,
   ShareReachability,
 } from '@/features/shares/shares-api';
 import { cn } from '@/lib/cn';
@@ -44,6 +44,23 @@ function buildUrlRows(
       {
         key: 'public',
         label: t.publicUrlLabel,
+        url: shareUrl,
+      },
+    ];
+    if (lanUrl) {
+      rows.push({
+        key: 'lan',
+        label: t.lanUrlLabel,
+        url: lanUrl,
+      });
+    }
+    return rows;
+  }
+  if (reachability === 'tailnet') {
+    const rows: UrlRow[] = [
+      {
+        key: 'tailnet',
+        label: t.tailnetUrlLabel,
         url: shareUrl,
       },
     ];
@@ -127,6 +144,15 @@ export function ReachabilityHint({
       </span>
     );
   }
+  if (reachability === 'tailnet') {
+    return (
+      <span className="flex items-center gap-1 text-xs text-sky-600 dark:text-sky-400">
+        <Shield className="size-3" />
+        {t.reachTailnet}
+        {reachabilityHint ? <span className="text-fg-muted"> — {reachabilityHint}</span> : null}
+      </span>
+    );
+  }
   if (reachability === 'lan') {
     return (
       <span className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
@@ -142,17 +168,8 @@ export function ReachabilityHint({
         <WifiOff className="size-3" />
         {t.reachLocal}
       </span>
-      <span className="flex items-center gap-1 text-xs text-fg-muted">
+      <span className="text-xs text-fg-muted">
         {reachabilityHint ?? t.reachLocalHint}
-        {!isCloudModeEnabled() ? (
-          <>
-            {' '}
-            <Link to="/settings/remote-access?tab=public" className="inline-flex items-center gap-0.5 text-accent hover:underline">
-              {t.openTunnel}
-              <ExternalLink className="size-3" />
-            </Link>
-          </>
-        ) : null}
       </span>
     </div>
   );
@@ -193,11 +210,16 @@ function ShareLinkConfirmation({
   params: CreateShareParams;
   loading: boolean;
   error?: string | null;
-  onConfirm: (options: Pick<CreateShareParams, 'ttlMs' | 'maxViews' | 'description'>) => void;
+  onConfirm: (options: Pick<CreateShareParams, 'ttlMs' | 'maxViews' | 'description' | 'delivery'>) => void;
   onCancel: () => void;
 }) {
   const language = useLocaleStore((s) => s.language);
   const t = messages(language).sharesSettings;
+  const cloudMode = isCloudModeEnabled();
+  const canChooseDelivery = !cloudMode && !params.uri && params.kind !== 'directory';
+  const [delivery, setDelivery] = useState<ShareDeliveryMode>(
+    cloudMode ? 'hosted' : (params.delivery ?? (canChooseDelivery ? 'hosted' : 'private_local')),
+  );
   const [ttlMs, setTtlMs] = useState(params.ttlMs ?? 86_400_000);
   const [maxViews, setMaxViews] = useState<number | null>(params.maxViews ?? null);
   const [description, setDescription] = useState(params.description ?? '');
@@ -207,7 +229,12 @@ function ShareLinkConfirmation({
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-        onConfirm({ ttlMs, maxViews, description: description.trim() || undefined });
+        onConfirm({
+          ttlMs,
+          maxViews,
+          description: description.trim() || undefined,
+          delivery: cloudMode ? 'hosted' : delivery,
+        });
       }}
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
@@ -215,6 +242,20 @@ function ShareLinkConfirmation({
           <p className="truncate text-sm font-medium text-fg" title={params.fileName ?? params.path ?? params.fileId ?? params.uri}>{params.fileName ?? params.path ?? params.fileId ?? params.uri}</p>
           <p className="mt-1 text-xs leading-5 text-fg-muted">{t.shareConfirmHint}</p>
         </div>
+
+        {canChooseDelivery ? (
+          <label className="mt-4 flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-fg">{t.deliveryLabel}</span>
+            <Select
+              value={delivery}
+              disabled={loading}
+              onChange={(event) => setDelivery(event.target.value as ShareDeliveryMode)}
+            >
+              <SelectOption value="hosted">{t.deliveryHosted}</SelectOption>
+              <SelectOption value="private_local">{t.deliveryPrivateLocal}</SelectOption>
+            </Select>
+          </label>
+        ) : null}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="flex min-w-0 flex-col gap-1.5">
@@ -288,7 +329,7 @@ export function ShareLinkDialog({
   error?: string | null;
   result?: ShareLinkResult | null;
   pendingParams?: CreateShareParams | null;
-  onConfirm?: (options: Pick<CreateShareParams, 'ttlMs' | 'maxViews' | 'description'>) => void;
+  onConfirm?: (options: Pick<CreateShareParams, 'ttlMs' | 'maxViews' | 'description' | 'delivery'>) => void;
 }) {
   const language = useLocaleStore((s) => s.language);
   const t = messages(language).sharesSettings;

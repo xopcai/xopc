@@ -4,6 +4,7 @@ import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.
 import { closeXopcDatabase } from '../../../storage/sqlite/index.js';
 import {
   buildCommandRememberScope,
+  buildToolRememberScope,
   clearSessionApprovalGrants,
   isDangerousCommand,
   isSessionApprovalRemembered,
@@ -352,5 +353,22 @@ describe('risk classifier and authorization decision matrix', () => {
     expect(listSessionApprovalGrants('auto-full-1')).toHaveLength(1);
     applyAutomationInteractionPolicy('auto-full-1', 'suggest_only');
     expect(listSessionApprovalGrants('auto-full-1')).toHaveLength(0);
+  });
+
+  it('extracts filePath on create_share for risk classification and approval memory', () => {
+    const classified = classifyToolAction({
+      toolName: 'create_share',
+      args: { filePath: 'reports/q4.pdf' },
+      workspaceRoot: workspace,
+    });
+    expect(classified.tier).toBe('tier2_external');
+    expect(classified.target).toBe('reports/q4.pdf');
+    expect(classified.summary).toContain('reports/q4.pdf');
+
+    const scope = buildToolRememberScope('create_share', { filePath: 'reports/q4.pdf' }, workspace);
+    expect(scope).toEqual({
+      signature: 'share:reports/q4.pdf',
+      label: 'Allow sharing `reports/q4.pdf` this session',
+    });
   });
 });

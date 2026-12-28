@@ -674,7 +674,7 @@ private extension SpaceLibraryDetail {
                 path: "/api/shares/auto", method: "POST", body: JSONEncoder().encode(request)
             )
             guard response.ok, let share = response.payload?.share,
-                  ["public", "lan", "local-only"].contains(share.reachability),
+                  ["public", "tailnet", "lan", "local-only"].contains(share.reachability),
                   let url = URL(string: share.shareUrl), let scheme = url.scheme,
                   ["https", "http"].contains(scheme), url.host != nil, url.user == nil
             else { throw GatewayClientError.invalidResponse }

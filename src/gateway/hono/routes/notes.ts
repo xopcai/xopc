@@ -39,12 +39,7 @@ import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/
 import type { CaptureChannel, CaptureSource, Note, NoteKind } from '../../../notes/types.js';
 import { agentExists, getDefaultAgentId } from '../../../routing/resolve-route.js';
 import { resolveConversationId } from '../../../routing/session-key.js';
-import { NoteShareService, NoteShareVersionConflictError } from '../../../share/note-share-service.js';
-import { getShareStore } from '../../../share/share-store.js';
-import type { ShareConfig } from '../../../share/share-types.js';
-import { resolveShareUrl } from '../../../share/share-url.js';
 import { listNoteBacklinks, listNoteTagSummaries } from '../../../storage/sqlite/index.js';
-import { resolveReverseProxyPublicUrl } from '../../public-url.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 import { defineGatewayRoute } from './define-route.js';
@@ -186,22 +181,6 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
     return NoteGetOutputSchema.parse(await capabilities.call(operation, input, context,
       { ...capabilities.describe(operation, context), idempotencyKey: key ?? randomUUID() }));
   };
-  const shareConfig = (): Partial<ShareConfig> => {
-    const gateway = service.currentConfig?.gateway as Record<string, unknown> | undefined;
-    const raw = gateway?.share;
-    return raw && typeof raw === 'object' ? raw as Partial<ShareConfig> : {};
-  };
-  const shareStore = () => {
-    const store = getShareStore(shareConfig());
-    store.updateConfig(shareConfig());
-    return store;
-  };
-  const noteShares = () => new NoteShareService(shareStore(), service.notesServiceInstance);
-  const shareUrlContext = () => ({
-    gatewayHost: resolveGatewayEffectiveHost(service.currentConfig),
-    gatewayPort: service.currentConfig?.gateway?.port ?? 18790,
-    reverseProxyPublicUrl: resolveReverseProxyPublicUrl(service.currentConfig),
-  });
 
   // POST /api/notes/quick-capture — minimal text capture
   defineGatewayRoute(authenticated, {
@@ -628,125 +607,6 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
         return c.json(await capabilities.call('xopc.notes.get', { id: c.req.param('id') }, capabilityHttpContext(c)));
       } catch (error) {
         return capabilityHttpError(c, error);
-      }
-    },
-  });
-
-  defineGatewayRoute(authenticated, {
-    method: 'get',
-    path: '/api/notes/:id/shares',
-    bundleId: BUNDLE_ID,
-    handler: async ({ c }) => {
-      const note = await service.notesServiceInstance.getNote(c.req.param('id'));
-      if (!note) return c.json(noteNotFound(), 404);
-      const shares = noteShares();
-      const now = Date.now();
-      const items = shares.list(note.id).map((record) => {
-        const resolved = resolveShareUrl(record.token, shareUrlContext());
-        return {
-          id: record.id,
-          kind: 'note' as const,
-          fileName: record.fileName,
-          shareUrl: resolved.shareUrl,
-          lanUrl: resolved.lanUrl,
-          reachability: resolved.reachability,
-          reachabilityHint: resolved.reachabilityHint,
-          createdAt: record.createdAt,
-          expiresAt: record.expiresAt,
-          viewCount: record.downloadCount,
-          maxViews: record.maxViews,
-          revoked: record.revoked,
-          expired: now >= new Date(record.expiresAt).getTime(),
-          description: record.description ?? null,
-          sourceVersion: record.sourceVersion,
-          snapshotRevision: record.snapshotRevision,
-          attachmentCount: record.attachmentCount,
-          stale: note.updatedAt > record.sourceVersion,
-        };
-      });
-      return c.json({ items, total: items.length, noteVersion: note.updatedAt });
-    },
-  });
-
-  defineGatewayRoute(authenticated, {
-    method: 'post',
-    path: '/api/notes/:id/shares',
-    bundleId: BUNDLE_ID,
-    bodySchema: noteShareCreateBodySchema,
-    bodyParseMode: 'lenient-json',
-    errorFormat: 'legacy-error-object',
-    handler: async ({ c, body }) => {
-      const principalId = getGatewayPrincipal(c).principalId;
-      const shares = noteShares();
-      try {
-        const record = await shares.create(c.req.param('id'), {
-          expectedNoteVersion: body.expectedNoteVersion,
-          attachmentIds: body.attachmentIds,
-          ttlMs: body.ttlMs,
-          maxViews: body.maxViews,
-          description: body.description,
-          gatewayTokenHash: createHash('sha256').update(principalId, 'utf8').digest('hex').slice(0, 12),
-        });
-        const resolved = resolveShareUrl(record.token, shareUrlContext());
-        return c.json({
-          ok: true,
-          payload: {
-            id: record.id,
-            kind: record.kind,
-            shareUrl: resolved.shareUrl,
-            lanUrl: resolved.lanUrl,
-            reachability: resolved.reachability,
-            reachabilityHint: resolved.reachabilityHint,
-            expiresAt: record.expiresAt,
-            maxViews: record.maxViews,
-            sourceNoteId: record.sourceNoteId,
-            sourceVersion: record.sourceVersion,
-            snapshotRevision: record.snapshotRevision,
-            attachmentCount: record.attachmentCount,
-            fileName: record.fileName,
-          },
-        }, 201);
-      } catch (err) {
-        if (err instanceof NoteShareVersionConflictError) {
-          return c.json({ ok: false, error: { code: 'note_version_conflict', message: err.message, currentVersion: err.currentVersion } }, 409);
-        }
-        const message = err instanceof Error ? err.message : String(err);
-        return c.json({ ok: false, error: { message } }, message === 'Note not found' ? 404 : 400);
-      }
-    },
-  });
-
-  defineGatewayRoute(authenticated, {
-    method: 'post',
-    path: '/api/notes/:id/shares/:shareId/refresh',
-    bundleId: BUNDLE_ID,
-    bodySchema: noteShareRefreshBodySchema,
-    bodyParseMode: 'lenient-json',
-    errorFormat: 'legacy-error-object',
-    handler: async ({ c, body }) => {
-      const shares = noteShares();
-      try {
-        const record = await shares.refresh(c.req.param('id'), c.req.param('shareId'), {
-          expectedNoteVersion: body.expectedNoteVersion,
-          attachmentIds: body.attachmentIds,
-        });
-        const resolved = resolveShareUrl(record.token, shareUrlContext());
-        return c.json({
-          ok: true,
-          payload: {
-            id: record.id,
-            shareUrl: resolved.shareUrl,
-            sourceVersion: record.sourceVersion,
-            snapshotRevision: record.snapshotRevision,
-            attachmentCount: record.attachmentCount,
-          },
-        });
-      } catch (err) {
-        if (err instanceof NoteShareVersionConflictError) {
-          return c.json({ ok: false, error: { code: 'note_version_conflict', message: err.message, currentVersion: err.currentVersion } }, 409);
-        }
-        const message = err instanceof Error ? err.message : String(err);
-        return c.json({ ok: false, error: { message } }, message === 'Note share not found' || message === 'Note not found' ? 404 : 400);
       }
     },
   });

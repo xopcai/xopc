@@ -94,7 +94,11 @@ extension GatewayClient {
 }
 
 private struct UserMutationResult: Decodable {}
-private struct ShareExtension: Encodable { let extendTtlMs: Int64 }
+private struct ShareRenewRequest: Encodable { let ttlMs: Int64 }
+private struct HostedNoteShareRequest: Encodable {
+    let expectedNoteVersion: Int64
+    let ttlMs: Int64
+}
 
 extension GatewayClient {
     func fetchNotes(search: String = "", status: String = "", projectID: String? = nil,
@@ -685,17 +689,30 @@ extension GatewayClient {
     }
 
     func fetchShares() async throws -> [MobileShare] {
-        let result: MobileShareListEnvelope = try await request(path: "/api/shares")
-        return result.payload.shares
+        let result: HostedPublicationListEnvelope = try await request(path: "/api/hosted-publications")
+        return result.payload.publications.map(MobileShare.init(hosted:))
     }
 
     func revokeShare(id: String) async throws {
-        let _: UserMutationResult = try await request(path: "/api/shares/\(id)", method: "DELETE")
+        let segment = try pathSegment(id)
+        let _: UserMutationResult = try await request(path: "/api/hosted-publications/\(segment)", method: "DELETE")
     }
 
     func extendShare(id: String, days: Int) async throws {
-        let body = try encoder.encode(ShareExtension(extendTtlMs: Int64(days) * 86_400_000))
-        let _: UserMutationResult = try await request(path: "/api/shares/\(id)", method: "PATCH", body: body)
+        let segment = try pathSegment(id)
+        let body = try encoder.encode(ShareRenewRequest(ttlMs: Int64(days) * 86_400_000))
+        let _: UserMutationResult = try await request(path: "/api/hosted-publications/\(segment)/renew", method: "POST", body: body)
+    }
+
+    func shareNote(noteID: String, expectedNoteVersion: Int64, ttlMs: Int64 = 86_400_000) async throws -> HostedNotePublicationRecord {
+        let noteSegment = try pathSegment(noteID)
+        let body = try encoder.encode(HostedNoteShareRequest(expectedNoteVersion: expectedNoteVersion, ttlMs: ttlMs))
+        let response: HostedNotePublicationEnvelope = try await request(
+            path: "/api/notes/\(noteSegment)/hosted-publications",
+            method: "POST",
+            body: body
+        )
+        return response.payload
     }
 
     // MARK: - Multi-Clip Note Recordings (/api/notes/:noteId/recordings)

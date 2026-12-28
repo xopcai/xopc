@@ -12,10 +12,10 @@ vi.mock('@/features/preview-runtime/preview-runtime', async (importOriginal) => 
 
 vi.mock('@/features/preview-runtime/media-fetch', () => ({ fetchMediaUriBuffer: vi.fn() }));
 
-vi.mock('@/features/shares/shares-api', () => ({ createShare: vi.fn() }));
+vi.mock('@/features/shares/shares-api', () => ({ createAutoShare: vi.fn(), createShare: vi.fn() }));
 
 import { PreviewRuntimeView } from '@/features/preview-runtime/preview-runtime';
-import { createShare } from '@/features/shares/shares-api';
+import { createAutoShare, createShare } from '@/features/shares/shares-api';
 import { AttachmentPreviewDialog as AttachmentPreviewDialogUnderTest } from '../attachment-preview-dialog';
 import { messages } from '@/i18n/messages';
 import { fetchMediaUriBuffer } from '@/features/preview-runtime/media-fetch';
@@ -154,11 +154,13 @@ describe('AttachmentPreviewDialog shared header', () => {
   });
 
   it.each([
-    { uri: 'media://outbound/index.html', expected: { uri: 'media://outbound/index.html', conversationId: 'session-a' } },
-    { uri: 'xopc-file:project-file', expected: { fileId: 'project-file' } },
-  ])('shares a delivered HTML file after confirmation ($uri)', async ({ uri, expected }) => {
+    { uri: 'media://outbound/index.html', viaAuto: false, expected: { uri: 'media://outbound/index.html', conversationId: 'session-a', fileName: 'index.html' } },
+    { uri: 'xopc-file:project-file', viaAuto: true, expected: { fileId: 'project-file', title: 'index.html', delivery: 'hosted' } },
+  ])('shares a delivered HTML file after confirmation ($uri)', async ({ uri, viaAuto, expected }) => {
     vi.mocked(fetchMediaUriBuffer).mockResolvedValue({ ok: true, buffer: new TextEncoder().encode('<h1>Report</h1>').buffer });
+    vi.mocked(createAutoShare).mockReset();
     vi.mocked(createShare).mockReset();
+    vi.mocked(createAutoShare).mockRejectedValue(new Error('Test response'));
     vi.mocked(createShare).mockRejectedValue(new Error('Test response'));
     await act(async () => root.render(<AttachmentPreviewDialog open authToken="token" conversationId="session-a"
       attachment={{ name: 'index.html', uri, mimeType: 'text/html' }} onClose={vi.fn()} />));
@@ -168,10 +170,15 @@ describe('AttachmentPreviewDialog shared header', () => {
     expect(button?.disabled).toBe(false);
     await act(async () => button!.click());
     expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(createAutoShare).not.toHaveBeenCalled();
     expect(createShare).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain(messages('en').sharesSettings.shareConfirmTitle);
     await act(async () => document.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
-    expect(createShare).toHaveBeenCalledWith(expect.objectContaining({ ...expected, fileName: 'index.html' }));
+    if (viaAuto) {
+      expect(createAutoShare).toHaveBeenCalledWith(expect.objectContaining(expected));
+    } else {
+      expect(createShare).toHaveBeenCalledWith(expect.objectContaining(expected));
+    }
   });
 
   it('switches extracted text through the common header controls', async () => {

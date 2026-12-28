@@ -11,9 +11,37 @@ import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { resolveMediaReference } from '../media/media-reference.js';
 import type { SessionMetadata } from '../session/types.js';
 import type { CompactionSourceSnapshot } from '../storage/sqlite/index.js';
-import { projectSessionShare, type SessionShareMessage, type SessionShareToolActivity } from './session-share-projector.js';
-import { SessionShareSnapshotConflictError, type SessionShareSource } from './session-share-service.js';
+import { listUiSurfacesForTranscript } from '../storage/sqlite/ui-surface-repository.js';
+import {
+  projectSessionShare,
+  type SessionShareAttachmentCandidate,
+  type SessionShareMessage,
+  type SessionShareToolActivity,
+  type SharedUiSurfaceOverlay,
+} from './session-share-projector.js';
 import { resolveConnectedPlatformEndpoint } from '../platform/resolution.js';
+
+export interface SessionShareSource {
+  getMetadata(conversationId: string): Promise<SessionMetadata | null>;
+  getSnapshot(conversationId: string): Promise<CompactionSourceSnapshot | null>;
+}
+
+export interface SessionSharePreview {
+  transcriptId: string;
+  cutoffSeq: number;
+  metadataUpdatedAt: string;
+  title: string;
+  messages: SessionShareMessage[];
+  toolActivities: SessionShareToolActivity[];
+  attachmentCandidates: SessionShareAttachmentCandidate[];
+}
+
+export class SessionShareSnapshotConflictError extends Error {
+  constructor() {
+    super('Conversation changed since the share preview was loaded. Refresh the preview and try again.');
+    this.name = 'SessionShareSnapshotConflictError';
+  }
+}
 
 const DEFAULT_SHARE_URL = 'https://share.xopc.ai';
 const MAX_MESSAGES = 10_000;
@@ -24,7 +52,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp',
   'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/webm',
   'video/mp4', 'video/webm', 'video/quicktime',
-  'application/pdf', 'text/plain', 'text/markdown', 'text/html',
+  'application/pdf', 'text/plain', 'text/markdown',
 ]);
 
 export interface HostedSessionShareManifest {
@@ -62,11 +90,65 @@ export interface BuildHostedSessionShareInput {
 }
 
 export class HostedSessionShareBuilder {
-  constructor(private readonly source: SessionShareSource) {}
+  constructor(
+    private readonly source: SessionShareSource,
+    private readonly resolveUiSurface?: (
+      conversationId: string,
+      transcriptId: string,
+    ) => (surfaceId: string) => SharedUiSurfaceOverlay | undefined,
+  ) {}
+
+  private getUiSurfaceResolver(
+    conversationId: string,
+    transcriptId: string,
+  ): (surfaceId: string) => SharedUiSurfaceOverlay | undefined {
+    if (this.resolveUiSurface) return this.resolveUiSurface(conversationId, transcriptId);
+    try {
+      const surfaces = listUiSurfacesForTranscript(conversationId, transcriptId);
+      if (surfaces.length === 0) return () => undefined;
+      const byId = new Map<string, SharedUiSurfaceOverlay>();
+      for (const surface of surfaces) {
+        byId.set(surface.surfaceId, {
+          title: surface.title,
+          status: surface.status,
+          closeReason: surface.closeReason,
+          fallbackMarkdown: surface.fallbackMarkdown,
+          lastSubmission: surface.lastSubmission,
+        });
+      }
+      return (surfaceId) => byId.get(surfaceId);
+    } catch {
+      return () => undefined;
+    }
+  }
+
+  async preview(conversationId: string): Promise<SessionSharePreview> {
+    const [metadata, snapshot] = await Promise.all([
+      this.source.getMetadata(conversationId),
+      this.source.getSnapshot(conversationId),
+    ]);
+    if (!metadata || !snapshot || !metadata.transcriptId || metadata.transcriptId !== snapshot.transcriptId) {
+      throw new Error('Session not found');
+    }
+    const projection = projectSessionShare(snapshot.entries, {
+      resolveUiSurface: this.getUiSurfaceResolver(conversationId, snapshot.transcriptId),
+    });
+    return {
+      transcriptId: snapshot.transcriptId,
+      cutoffSeq: snapshot.lastSeq,
+      metadataUpdatedAt: metadata.updatedAt,
+      title: (metadata.name?.trim() || 'Shared conversation').slice(0, 200),
+      messages: projection.messages,
+      toolActivities: projection.toolActivities,
+      attachmentCandidates: projection.attachmentCandidates,
+    };
+  }
 
   async build(conversationId: string, input: BuildHostedSessionShareInput): Promise<HostedSessionShareSnapshot> {
     const source = await this.loadExpectedSource(conversationId, input);
-    const projection = projectSessionShare(source.snapshot.entries);
+    const projection = projectSessionShare(source.snapshot.entries, {
+      resolveUiSurface: this.getUiSurfaceResolver(conversationId, source.snapshot.transcriptId),
+    });
     if (projection.messages.length === 0) throw new Error('Session has no shareable messages');
     if (projection.messages.length > MAX_MESSAGES) throw new Error(`Session has more than ${MAX_MESSAGES} shareable messages`);
 
@@ -151,7 +233,7 @@ export interface HostedShareResult {
   snapshotRevision: number;
 }
 
-export type HostedPublicationKind = 'session_document' | 'note_document' | 'static_site' | 'living_space';
+export type HostedPublicationKind = 'session_document' | 'note_document' | 'static_site' | 'living_space' | 'file_artifact';
 
 export type HostedPublicationAssetSource =
   | { id: string; path: string; size: number }
@@ -193,7 +275,7 @@ export type HostedPublicationSummary = {
   id: string;
   title: string;
   description: string | null;
-  status: 'staging' | 'active' | 'revoked';
+  status: 'staging' | 'active' | 'revoked' | 'suspended';
   revision: number | null;
   expiresAt: string;
   maxViews: number | null;
@@ -211,26 +293,65 @@ type OwnerShare = HostedPublicationSummary;
 
 export interface HostedPublicationCapabilities {
   protocolVersion: string;
+  deploymentMode?: 'xopc_cloud' | 'self_hosted';
   kinds: string[];
   deliveryModes: string[];
   accessModes: string[];
   upload: { direct: boolean; multipart: boolean; resumable: boolean; streaming: boolean };
   security?: { contentScanning: boolean; quarantineBeforeActivation: boolean };
-  lifecycle: { revisions: boolean; revoke: boolean; asynchronousDeletion: boolean };
+  lifecycle: { revisions: boolean; revoke: boolean; renew?: boolean; patchMetadata?: boolean; asynchronousDeletion: boolean };
+  compliance?: { aigcPolicy: string; aigcEnforced: boolean; abuseReporting: boolean };
+  limitsByKind?: Record<string, {
+    maxFiles: number;
+    maxAssetBytes: number;
+    maxMediaBytes?: number;
+    maxTotalBytes: number;
+    maxTtlMs: number;
+    allowedMimes?: string[];
+  }>;
   publishing: { allowed: boolean; managedBy: 'platform_admin' };
+}
+
+export interface HostedSharePublisherConfig {
+  baseUrl?: string;
+  authMode?: 'oauth' | 'bearer_token';
+  bearerToken?: string;
 }
 
 type NodeRequestInit = RequestInit & { duplex?: 'half' };
 
 export class HostedPublicationPublisher {
-  private readonly baseUrl: string;
+  private readonly configProvider: () => HostedSharePublisherConfig;
 
   constructor(
-    baseUrl = getCloudCellShareUrl() ?? process.env.XOPC_SHARE_URL ?? resolveConnectedPlatformEndpoint('shareApi') ?? DEFAULT_SHARE_URL,
+    baseUrlOrConfig?: string | HostedSharePublisherConfig | (() => HostedSharePublisherConfig | undefined),
     private readonly credentials = new CredentialResolver(),
     private readonly fetchImpl: typeof fetch = fetch,
   ) {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    if (typeof baseUrlOrConfig === 'function') {
+      this.configProvider = () => baseUrlOrConfig() ?? {};
+    } else if (typeof baseUrlOrConfig === 'string') {
+      this.configProvider = () => ({ baseUrl: baseUrlOrConfig });
+    } else {
+      const staticConfig = baseUrlOrConfig ?? {};
+      this.configProvider = () => staticConfig;
+    }
+  }
+
+  private resolveTarget(): { baseUrl: string; authMode: 'oauth' | 'bearer_token'; bearerToken?: string } {
+    const config = this.configProvider();
+    const cloudShareUrl = getCloudCellShareUrl();
+    const resolvedBase =
+      cloudShareUrl
+      ?? config.baseUrl
+      ?? process.env.XOPC_SHARE_URL
+      ?? resolveConnectedPlatformEndpoint('shareApi')
+      ?? DEFAULT_SHARE_URL;
+    return {
+      baseUrl: resolvedBase.replace(/\/+$/, ''),
+      authMode: cloudShareUrl ? 'oauth' : (config.authMode ?? 'oauth'),
+      bearerToken: config.bearerToken?.trim() || undefined,
+    };
   }
 
   async create(snapshot: HostedSessionShareSnapshot, lifecycle: { ttlMs: number; maxViews: number | null }): Promise<HostedShareResult> {
@@ -301,6 +422,16 @@ export class HostedPublicationPublisher {
     return (await this.request<{ item: HostedPublicationSummary }>(
       `/api/v1/publications/${encodeURIComponent(shareId)}/renew`,
       { method: 'POST', body: JSON.stringify(ttlMs !== undefined ? { ttlMs } : {}) },
+    )).item;
+  }
+
+  async patchPublication(
+    shareId: string,
+    patch: { maxViews?: number | null; description?: string | null },
+  ): Promise<HostedPublicationSummary> {
+    return (await this.request<{ item: HostedPublicationSummary }>(
+      `/api/v1/publications/${encodeURIComponent(shareId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
     )).item;
   }
 
@@ -397,17 +528,20 @@ export class HostedPublicationPublisher {
   }
 
   private async request<T = { ok: true }>(path: string, init: NodeRequestInit = {}): Promise<T> {
-    const token = await this.credentials.loadOAuthToken('xopc-share');
-    if (!token) throw new HostedShareAuthorizationError();
-    const url = new URL(path, `${this.baseUrl}/`);
-    if (url.origin !== new URL(this.baseUrl).origin) throw new Error('Hosted Share returned an invalid upload URL');
+    const target = this.resolveTarget();
+    const accessToken = target.authMode === 'bearer_token'
+      ? target.bearerToken
+      : (await this.credentials.loadOAuthToken('xopc-share'))?.access;
+    if (!accessToken) throw new HostedShareAuthorizationError();
+    const url = new URL(path, `${target.baseUrl}/`);
+    if (url.origin !== new URL(target.baseUrl).origin) throw new Error('Hosted Share returned an invalid upload URL');
     const response = await this.fetchImpl(url, {
       ...init,
       headers: {
         Accept: 'application/json',
         ...(init.body && !(init.headers as Record<string, string> | undefined)?.['Content-Type'] ? { 'Content-Type': 'application/json' } : {}),
         ...init.headers,
-        Authorization: `Bearer ${token.access}`,
+        Authorization: `Bearer ${accessToken}`,
       },
       signal: init.signal ?? AbortSignal.timeout(120_000),
     });
@@ -442,7 +576,7 @@ export class HostedShareRemoteError extends Error {
   }
 }
 
-export type HostedPublicationSource = { kind: 'session' | 'note' | 'static_site' | 'living_space'; id: string; version: string };
+export type HostedPublicationSource = { kind: 'session' | 'note' | 'static_site' | 'living_space' | 'file'; id: string; version: string };
 
 export interface HostedLivingSpaceMeta {
   subdomainSlug?: string;
@@ -507,7 +641,8 @@ export class HostedShareBindingStore {
         if (item) this.state.set(binding.id, {
           ...binding, expiresAt: item.expiresAt, maxViews: item.maxViews, viewCount: item.viewCount,
           snapshotRevision: item.revision ?? binding.snapshotRevision, title: item.title,
-          description: item.description, updatedAt: item.updatedAt, revoked: item.status === 'revoked',
+          description: item.description, updatedAt: item.updatedAt,
+          revoked: item.status === 'revoked' || item.status === 'suspended',
         });
       }
     });

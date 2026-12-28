@@ -758,7 +758,9 @@ struct ConversationShareView: View {
             } else {
                 LabeledContent("到期时间", value: result.expiresAt)
             }
-            if result.reachability == "lan" {
+            if result.reachability == "tailnet" {
+                Text("仅 Tailscale 私有网络可访问").foregroundStyle(.secondary)
+            } else if result.reachability == "lan" {
                 Text("同一局域网内可访问").foregroundStyle(.secondary)
             } else if result.reachability == "local-only" {
                 Text("仅网关所在电脑可访问").foregroundStyle(.secondary)
@@ -780,7 +782,7 @@ struct ConversationShareView: View {
         failed = false
         defer { busy = false }
         do {
-            let existing: SessionShareEnvelope<SessionShareList> = try await client.request(path: endpoint + "/shares")
+            let existing: SessionShareEnvelope<SessionShareList> = try await client.request(path: endpoint + "/hosted-shares")
             result = existing.payload.shares.first { $0.expired == false && $0.revoked == false && $0.usable }
             if result == nil {
                 let response: SessionShareEnvelope<SessionSharePreview> = try await client.request(path: endpoint + "/share-preview")
@@ -800,7 +802,7 @@ struct ConversationShareView: View {
                                               expectedMetadataUpdatedAt: preview.metadataUpdatedAt, ttlMs: ttl,
                                               attachmentIds: attachments.map(\.id))
             let response: SessionShareEnvelope<SessionShareResult> = try await client.request(
-                path: endpoint + "/shares", method: "POST", body: client.encoder.encode(request)
+                path: endpoint + "/hosted-shares", method: "POST", body: client.encoder.encode(request)
             )
             guard response.payload.usable else { throw GatewayClientError.invalidURL }
             result = response.payload

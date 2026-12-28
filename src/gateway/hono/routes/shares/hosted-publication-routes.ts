@@ -1,5 +1,10 @@
+import { dirname, basename, resolve } from 'node:path';
+
 import {
+  hostedFilePublicationCreateBodySchema,
   hostedNotePublicationCreateBodySchema,
+  hostedPublicationPatchBodySchema,
+  hostedPublicationRenewBodySchema,
   hostedPublicationRollbackBodySchema,
   hostedStaticSiteCreateBodySchema,
   noteShareRefreshBodySchema,
@@ -10,6 +15,12 @@ import {
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
+import { FileServiceError } from '../../../../files/file-service.js';
+import {
+  HostedFileArtifactBuilder,
+  HostedFileArtifactError,
+  publishHostedFileArtifact,
+} from '../../../../share/hosted-file-publication.js';
 import {
   HostedNoteVersionConflictError,
   type HostedNotePublicationBuilder,
@@ -17,6 +28,7 @@ import {
 import {
   HostedShareAuthorizationError,
   HostedShareRemoteError,
+  SessionShareSnapshotConflictError,
   type HostedPublicationPublisher,
   type HostedSessionShareBuilder,
   type HostedShareBinding,
@@ -24,17 +36,19 @@ import {
 } from '../../../../share/hosted-session-share.js';
 import { publishHostedStaticSite } from '../../../../share/hosted-static-site-publish.js';
 import type { HostedStaticSitePublicationBuilder } from '../../../../share/hosted-static-site-publication.js';
-import { SessionShareSnapshotConflictError } from '../../../../share/session-share-service.js';
+import { getGatewayFileSpaceService } from '../../../file-space-service.js';
+import { resolveScopedMediaReference } from '../../../media-access.js';
 import type { GatewayService } from '../../../service.js';
 import { defineGatewayRoute } from '../define-route.js';
-import { resolveWorkspaceRootForShare } from './shared.js';
+import { getSpaceShareTarget, resolveWorkspaceRootForShare } from './shared.js';
 
-const BUNDLE_ID = 'shares';
+const BUNDLE_ID = 'shares-hosted';
 
 export interface HostedPublicationRouteDeps {
   hostedBuilder: HostedSessionShareBuilder;
   hostedNoteBuilder: HostedNotePublicationBuilder;
   hostedSiteBuilder: HostedStaticSitePublicationBuilder;
+  hostedFileBuilder: HostedFileArtifactBuilder;
   hostedPublisher: HostedPublicationPublisher;
   hostedBindings: HostedShareBindingStore;
 }
@@ -44,7 +58,21 @@ export function registerHostedPublicationRoutes(
   service: GatewayService,
   deps: HostedPublicationRouteDeps,
 ): void {
-  const { hostedBuilder, hostedNoteBuilder, hostedSiteBuilder, hostedPublisher, hostedBindings } = deps;
+  const { hostedBuilder, hostedNoteBuilder, hostedSiteBuilder, hostedFileBuilder, hostedPublisher, hostedBindings } = deps;
+
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/sessions/:key/share-preview',
+    bundleId: BUNDLE_ID,
+    handler: async ({ c }) => {
+      try {
+        const preview = await hostedBuilder.preview(c.req.param('key'));
+        return c.json({ ok: true, payload: preview });
+      } catch (err) {
+        return hostedShareErrorResponse(c, err);
+      }
+    },
+  });
 
   defineGatewayRoute(authenticated, {
     method: 'get',
@@ -472,6 +500,144 @@ export function registerHostedPublicationRoutes(
   });
 
   defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/hosted-publications/files',
+    bundleId: BUNDLE_ID,
+    bodySchema: hostedFilePublicationCreateBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: async ({ c, body }) => {
+      try {
+        let absolutePath: string;
+        let workspaceRoot: string | undefined;
+        let fileName = body.fileName;
+        let mimeType: string | undefined;
+        let sourceHint: 'workspace' | 'space_library' | 'chat_attachment' = 'workspace';
+        let sourceId: string | undefined;
+
+        if (body.spaceVersion) {
+          const target = await getSpaceShareTarget(body.spaceVersion);
+          absolutePath = target.path;
+          workspaceRoot = dirname(target.path);
+          fileName = fileName ?? target.version.fileName ?? basename(target.path);
+          mimeType = target.version.mimeType;
+          sourceHint = 'space_library';
+          sourceId = `space:${target.version.id}`;
+        } else if (body.fileId) {
+          const target = await getGatewayFileSpaceService(service).resource(body.fileId);
+          workspaceRoot = target.space.root;
+          absolutePath = target.absolutePath;
+          fileName = fileName ?? basename(target.absolutePath);
+          sourceId = `file:${body.fileId}`;
+        } else if (body.uri) {
+          const media = await resolveScopedMediaReference(service, body.uri, {
+            conversationId: body.conversationId,
+            taskId: body.taskId,
+          });
+          absolutePath = media.path;
+          fileName = fileName ?? basename(media.path);
+          sourceHint = 'chat_attachment';
+          sourceId = `uri:${body.uri}`;
+        } else {
+          const root = await resolveWorkspaceRootForShare(service, body.conversationId, body.agentId);
+          if (!root) return c.json({ ok: false, error: { message: 'Workspace not configured' } }, 400);
+          workspaceRoot = root;
+          absolutePath = resolve(root, body.path);
+          sourceId = body.path;
+        }
+
+        const { binding, snapshot } = await publishHostedFileArtifact(
+          {
+            workspaceRoot,
+            absolutePath,
+            fileName,
+            mimeType,
+            title: body.title,
+            description: body.description,
+            sourceHint,
+            sourceId,
+            ttlMs: body.ttlMs ?? 7 * 86_400_000,
+            maxViews: body.maxViews !== undefined ? body.maxViews : null,
+            conversationId: body.conversationId,
+            agentId: body.agentId,
+          },
+          { builder: hostedFileBuilder, publisher: hostedPublisher, bindings: hostedBindings },
+        );
+        return c.json(
+          {
+            ok: true,
+            payload: {
+              ...hostedPublicationBindingResponse(binding),
+              fileName: snapshot.manifest.file.fileName,
+              mimeType: snapshot.manifest.file.mimeType,
+              fileSize: snapshot.manifest.file.size,
+            },
+          },
+          201,
+        );
+      } catch (err) {
+        if (err instanceof FileServiceError) {
+          return c.json({ ok: false, error: { message: err.message } }, err.status);
+        }
+        return hostedShareErrorResponse(c, err);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'patch',
+    path: '/api/hosted-publications/:publicationId',
+    bundleId: BUNDLE_ID,
+    bodySchema: hostedPublicationPatchBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: async ({ c, body }) => {
+      try {
+        const id = c.req.param('publicationId');
+        const item = await hostedPublisher.patchPublication(id, {
+          maxViews: body.maxViews,
+          description: body.description,
+        });
+        const existing = (await hostedBindings.listAll()).find((b) => b.id === id);
+        if (existing) {
+          await hostedBindings.upsert({
+            ...existing,
+            maxViews: item.maxViews,
+            description: item.description,
+            updatedAt: item.updatedAt,
+          });
+        }
+        return c.json({ ok: true, payload: item });
+      } catch (err) {
+        return hostedShareErrorResponse(c, err);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/hosted-publications/:publicationId/renew',
+    bundleId: BUNDLE_ID,
+    bodySchema: hostedPublicationRenewBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: async ({ c, body }) => {
+      try {
+        const id = c.req.param('publicationId');
+        const item = await hostedPublisher.renewPublication(id, body.ttlMs);
+        const existing = (await hostedBindings.listAll()).find((b) => b.id === id);
+        if (existing) {
+          await hostedBindings.upsert({
+            ...existing,
+            expiresAt: item.expiresAt,
+            updatedAt: item.updatedAt,
+          });
+        }
+        return c.json({ ok: true, payload: item });
+      } catch (err) {
+        return hostedShareErrorResponse(c, err);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
     method: 'delete',
     path: '/api/hosted-publications/:publicationId',
     bundleId: BUNDLE_ID,
@@ -562,6 +728,8 @@ function hostedShareErrorResponse(c: Context, err: unknown): Response {
       message,
       code: err instanceof HostedShareAuthorizationError
         ? 'hosted_share_auth_required'
+        : err instanceof HostedFileArtifactError
+          ? err.code
         : err instanceof HostedShareRemoteError && err.status === 403
           ? err.code ?? 'hosted_share_forbidden'
         : status === 409 ? 'session_snapshot_conflict' : undefined,

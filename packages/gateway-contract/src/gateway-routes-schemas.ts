@@ -471,6 +471,7 @@ export const autoShareCreateBodySchema = z
       conversationId: optionalTrimmedStringSchema,
       agentId: optionalTrimmedStringSchema,
       mode: z.enum(['auto', 'force-file', 'force-site', 'force-zip']).catch('auto'),
+      delivery: z.enum(['auto', 'hosted', 'private_local']).optional().catch(undefined),
       audience: z.enum(['friend', 'colleague', 'public']).optional().catch(undefined),
       title: z.string().optional().catch(undefined),
       description: z.string().optional().catch(undefined),
@@ -522,6 +523,46 @@ export const hostedStaticSiteCreateBodySchema = z.object(
   },
   { message: 'Static site path is required' },
 );
+
+export const hostedFilePublicationCreateBodySchema = z
+  .object(
+    {
+      path: z.string().transform((s) => s.trim()).catch(''),
+      fileId: z.string().transform((s) => s.trim()).catch(''),
+      uri: z.string().transform((s) => s.trim()).catch(''),
+      spaceVersion: z.unknown().optional(),
+      conversationId: optionalTrimmedStringSchema,
+      agentId: optionalTrimmedStringSchema,
+      taskId: optionalTrimmedStringSchema,
+      fileName: z.string().optional().catch(undefined),
+      title: z.string().optional().catch(undefined),
+      description: z.string().optional().catch(undefined),
+      ttlMs: z.number().optional().catch(undefined),
+      maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
+    },
+    { message: 'Provide exactly one of path, fileId, uri or spaceVersion' },
+  )
+  .superRefine((data, ctx) => {
+    const count = [data.path, data.fileId, data.uri, data.spaceVersion].filter(Boolean).length;
+    if (count !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide exactly one of path, fileId, uri or spaceVersion',
+      });
+    }
+  });
+
+export const hostedPublicationPatchBodySchema = z.object(
+  {
+    maxViews: z.union([z.number(), z.null()]).optional().catch(undefined),
+    description: z.union([z.string(), z.null()]).optional().catch(undefined),
+  },
+  { message: 'Invalid JSON' },
+);
+
+export const hostedPublicationRenewBodySchema = z.object({
+  ttlMs: z.number().optional().catch(undefined),
+});
 
 export const hostedPublicationRollbackBodySchema = z.object(
   {
