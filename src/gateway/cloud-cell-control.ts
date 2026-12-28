@@ -17,6 +17,7 @@ import {
   ingestCloudCellModelToken,
   type CloudCellModelTokenStatus,
 } from './cloud-cell-model-auth.js';
+import type { CloudStateSyncResult, CloudStateSyncStatus } from './cloud-cell-state-sync.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { safeEqualSecret } from './security/secret-equal.js';
 
@@ -62,6 +63,7 @@ export interface CloudCellDiagnosticsSnapshot {
     activeSchedulesCount: number;
     nextWakeAtMs: number | null;
   };
+  stateSync: CloudStateSyncStatus;
   modelAuth: CloudCellModelTokenStatus;
 }
 
@@ -72,6 +74,9 @@ export interface CloudCellRuntimeHooks {
   getNextWakeAtMs?: () => number | null;
   onBeforeQuiesce?: () => Promise<void> | void;
   checkpointStorage?: () => boolean;
+  syncStateFiles?: (opts: { reason: string; timeoutMs?: number; force?: boolean }) => Promise<CloudStateSyncResult>;
+  pruneStateSnapshots?: (timeoutMs?: number) => Promise<{ ok: boolean; durationMs: number; error?: string }>;
+  getStateSyncStatus?: () => CloudStateSyncStatus;
   queryLogs?: (query: LogQuery) => Promise<LogEntry[]>;
   clearStaleRuns?: (minAgeSec: number) => number;
 }
@@ -466,6 +471,21 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
   const getNextWakeAtMs = hooks.getNextWakeAtMs ?? defaultNextWakeAtMs;
   const onBeforeQuiesce = hooks.onBeforeQuiesce;
   const checkpointStorage = hooks.checkpointStorage ?? defaultCheckpointStorage;
+  const syncStateFiles = hooks.syncStateFiles;
+  const pruneStateSnapshots = hooks.pruneStateSnapshots;
+  const getStateSyncStatus = hooks.getStateSyncStatus ?? ((): CloudStateSyncStatus => ({
+    enabled: false,
+    inProgress: false,
+    dirty: false,
+    dirtyReason: null,
+    lastAttemptAtMs: null,
+    lastSuccessAtMs: null,
+    lastDurationMs: null,
+    lastSnapshotId: null,
+    lastPruneAtMs: null,
+    consecutiveFailures: 0,
+    lastError: null,
+  }));
   const queryLogsFn = hooks.queryLogs ?? queryLogs;
   const clearStaleRunsFn = hooks.clearStaleRuns ?? defaultClearStaleRuns;
 
@@ -574,9 +594,44 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       },
       storage: collectStorageDiagnostics(env),
       runtime: collectRuntimeDiagnostics(collectedAtMs, status.nextWakeAtMs),
+      stateSync: getStateSyncStatus(),
       modelAuth: getCloudCellModelTokenStatus(collectedAtMs),
     };
     return c.json(diagnostics);
+  });
+
+  app.post('/internal/sync', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      action?: unknown;
+      reason?: unknown;
+      timeoutMs?: unknown;
+    };
+    const action = typeof body.action === 'string' && body.action.trim() ? body.action.trim() : 'backup';
+    if (action === 'prune') {
+      if (!pruneStateSnapshots) {
+        return c.json({ ok: true, action: 'prune', skipped: true, stateSync: getStateSyncStatus() });
+      }
+      const timeoutMs = Math.max(5_000, Math.min(180_000, Number(body.timeoutMs ?? 120_000) || 120_000));
+      const result = await pruneStateSnapshots(timeoutMs);
+      return c.json({ ...result, action: 'prune', stateSync: getStateSyncStatus() }, result.ok ? 200 : 500);
+    }
+    if (action !== 'backup') {
+      return c.json({ ok: false, error: 'Invalid sync action (expected backup or prune)' }, 400);
+    }
+    if (!syncStateFiles) {
+      return c.json({ ok: true, action: 'backup', skipped: true, snapshotId: null, stateSync: getStateSyncStatus() });
+    }
+    const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'manual';
+    const timeoutMs = Math.max(5_000, Math.min(120_000, Number(body.timeoutMs ?? 60_000) || 60_000));
+    const result = await syncStateFiles({ reason, timeoutMs, force: true });
+    return c.json(
+      {
+        ...result,
+        action: 'backup',
+        stateSync: getStateSyncStatus(),
+      },
+      result.ok ? 200 : 500,
+    );
   });
 
   app.get('/internal/logs', async (c) => {
@@ -687,10 +742,12 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
   app.post('/internal/quiesce', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
       drainTimeoutMs?: number;
+      syncTimeoutMs?: number;
       force?: boolean;
       reason?: string;
     };
     const drainTimeoutMs = Math.min(30_000, Math.max(0, Number(body.drainTimeoutMs ?? 5_000)));
+    const syncTimeoutMs = Math.min(60_000, Math.max(2_000, Number(body.syncTimeoutMs ?? 15_000)));
     const force = body.force === true;
 
     const initialRuns = getActiveRuns();
@@ -741,6 +798,32 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     const drained = state.inflight === 0 && activeRuns === 0;
     const walCheckpointed = checkpointStorage();
 
+    const syncStatusBefore = getStateSyncStatus();
+    const stateSyncEnabled = syncStatusBefore.enabled;
+    let filesSynced = !stateSyncEnabled;
+    let lastSnapshotId: string | null = syncStatusBefore.lastSnapshotId;
+    let filesSyncError: string | undefined;
+
+    if (syncStateFiles && stateSyncEnabled) {
+      try {
+        const syncRes = await syncStateFiles({
+          reason: 'quiesce',
+          timeoutMs: syncTimeoutMs,
+          force: true,
+        });
+        filesSynced = syncRes.ok;
+        lastSnapshotId = syncRes.snapshotId;
+        if (!syncRes.ok) {
+          filesSyncError = syncRes.error;
+        }
+      } catch (err) {
+        const em = err instanceof Error ? err.message : String(err);
+        filesSynced = false;
+        filesSyncError = em;
+        log.error({ err, errorMessage: em }, `Cloud Cell state file sync threw during quiesce: ${em}`);
+      }
+    }
+
     log.info(
       {
         tenantId,
@@ -751,6 +834,9 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
         inflightRequests: state.inflight,
         activeRuns,
         walCheckpointed,
+        stateSyncEnabled,
+        filesSynced,
+        lastSnapshotId,
       },
       'Cloud Cell quiesced for hibernation',
     );
@@ -762,6 +848,10 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       inflightRequests: state.inflight,
       activeRuns,
       walCheckpointed,
+      stateSyncEnabled,
+      filesSynced,
+      lastSnapshotId,
+      ...(filesSyncError ? { filesSyncError } : {}),
       nextWakeAtMs: getNextWakeAtMs(),
     });
   });

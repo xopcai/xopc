@@ -181,6 +181,13 @@ mac:
   hardenedRuntime: true
   entitlements: '__XOPC_ELECTRON_ENTITLEMENTS__'
   entitlementsInherit: '__XOPC_ELECTRON_ENTITLEMENTS__'
+  # @electron/osx-sign treats any non-UTF8 file as "binary" via isbinaryfile and runs
+  # codesign --timestamp (an Apple TSA network call) on every .bcmap/.pfb/.png/.woff2/etc.
+  # Skip known non-Mach-O data files under Resources; all Mach-O binaries (.node, .dylib, .so,
+  # spawn-helper, Contents/Resources/bin/*, Frameworks/*) and xopc.app are still signed and
+  # every resource file remains sealed in Contents/_CodeSignature/CodeResources.
+  signIgnore:
+    - '/Contents/Resources/(app\.asar\.unpacked|browser-ext|resources|playwright-core|compliance)/.*\.(bcmap|pfb|png|jpe?g|webp|gif|ico|icns|woff2?|ttf|otf|eot|svg|pdf|wasm|gz|br|zip|map|js|mjs|cjs|json|css|html?|txt|md|sql|yml|yaml|xml)$'
   extendInfo:
     NSMicrophoneUsageDescription: 'xopc needs microphone access to record voice messages in chat.'
     NSScreenCaptureUsageDescription: 'xopc needs screen recording access for screen capture and vision features.'

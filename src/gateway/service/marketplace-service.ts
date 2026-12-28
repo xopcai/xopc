@@ -73,6 +73,7 @@ export interface GatewayMarketplaceServiceOptions {
   getWorkspacePath: () => string;
   saveConfig: (config: Config) => Promise<{ saved: boolean; error?: string }>;
   emit: (type: string, payload: unknown) => void;
+  onStateMutated?: (reason: string) => void;
 }
 
 export interface SkillInstallAvailability {
@@ -203,6 +204,7 @@ export class GatewayMarketplaceService {
       removeSkillsLockEntry(skillId, workspaceTarget.lockPath);
       deleteManagedSkillDir(skillId, workspaceTarget.rootDir);
       this.opts.getAgentService().refreshSkillsAfterDiskChange();
+      this.opts.onStateMutated?.('skill_delete');
       return;
     } catch (err) {
       if (requestedTarget || !(err instanceof Error) || !err.message.includes('Skill not found')) {
@@ -213,6 +215,7 @@ export class GatewayMarketplaceService {
     removeSkillsLockEntry(skillId);
     deleteManagedSkillDir(skillId);
     this.opts.getAgentService().refreshSkillsAfterDiskChange();
+    this.opts.onStateMutated?.('skill_delete');
   }
 
   installSkillZip(
@@ -227,6 +230,7 @@ export class GatewayMarketplaceService {
     });
     removeSkillsLockEntry(result.skillId, target.lockPath);
     this.opts.getAgentService().refreshSkillsAfterDiskChange();
+    this.opts.onStateMutated?.('skill_install');
     return {
       ...result,
       target: target.target,
@@ -241,6 +245,7 @@ export class GatewayMarketplaceService {
   patchSkillEnabled(skillName: string, enabled: boolean): void {
     createSkillConfigManager(resolveStateDir()).setSkillEnabled(skillName, enabled);
     this.opts.getAgentService().refreshSkillsAfterSkillConfigChange();
+    this.opts.onStateMutated?.('skill_config');
   }
 
   // ── Skills marketplace catalog ────────────────────────────────────────
@@ -303,6 +308,7 @@ export class GatewayMarketplaceService {
       force: opts.force ?? false,
       strictScan: opts.strictScan ?? false,
     });
+    this.opts.onStateMutated?.('skill_source_install');
     return {
       skillId: result.skillId,
       path: result.path,
@@ -588,6 +594,7 @@ export class GatewayMarketplaceService {
     const { evictAllEmbeddedSessionRunners } = await import('../../agent/embedded/session-runner.js');
     evictAllEmbeddedSessionRunners('extensions_changed');
     this.opts.emit('config.reload', { section: 'extensions', source: 'marketplace-install' });
+    this.opts.onStateMutated?.('extension_install');
     return { extensionId: transaction.extensionId, version, requiresGatewayRestart };
   }
 
@@ -636,6 +643,7 @@ export class GatewayMarketplaceService {
       log.warn({ err, errorMessage: em }, `Extension loader refresh after uninstall failed: ${em}`);
     }
     this.opts.emit('config.reload', { section: 'extensions', source: 'marketplace-uninstall' });
+    this.opts.onStateMutated?.('extension_uninstall');
     return { requiresGatewayRestart: declaresChannels };
   }
 

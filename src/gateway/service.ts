@@ -78,6 +78,8 @@ import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
 import { applyXopcCloudCapabilitySetup } from './xopc-cloud-capability-setup.js';
 import { ensureCloudCellCatalogWarm, registerCloudCellCapabilitySetupRunner } from './cloud-cell-catalog-warm.js';
+import { CloudStateSyncService } from './cloud-cell-state-sync.js';
+import type { CloudCellRuntimeHooks } from './cloud-cell-control.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';
@@ -210,6 +212,7 @@ export class GatewayService {
   private readonly setupCoordinator: GatewaySetupServicesCoordinator;
   private readonly channelExtensionCoordinator: GatewayChannelExtensionCoordinator;
   private readonly proactiveAutomationCoordinator: GatewayProactiveAutomationCoordinator;
+  private readonly cloudStateSync = new CloudStateSyncService();
   private readonly modelCatalogSync = new ModelCatalogSyncService({
     onUpdated: (modelCount) => this.emit('model-catalog.updated', { modelCount }),
     getConfig: () => this.config,
@@ -768,6 +771,7 @@ export class GatewayService {
       getWorkspacePath: () => this.currentWorkspacePath,
       saveConfig: (cfg) => this.saveConfig(cfg),
       emit: (type, payload) => this.emit(type, payload),
+      onStateMutated: (reason) => this.markCloudStateDirty(reason),
     });
 
     this.proactiveAutomationCoordinator = new GatewayProactiveAutomationCoordinator({
@@ -1218,6 +1222,7 @@ export class GatewayService {
     const catalogCoordinator = getXopcCloudCatalogCoordinator();
     const catalog = await trace.measure('model-catalog.hydrate', () => catalogCoordinator.hydrate());
     if (isCloudCellMode()) {
+      this.cloudStateSync.start();
       registerCloudCellCapabilitySetupRunner(async () => {
         const result = await applyXopcCloudCapabilitySetup(this);
         if (result.configured) {
@@ -1479,6 +1484,23 @@ export class GatewayService {
     await shutdownAllManagedChrome().catch(() => {});
   }
 
+  /** Mark persistent state files dirty for debounced Cloud Cell sync (no-op in Local mode). */
+  markCloudStateDirty(reason: string): void {
+    this.cloudStateSync.markDirty(reason);
+  }
+
+  /** Runtime hooks shared by both Cloud Cell internal control mounts. */
+  getCloudCellStateSyncHooks(): Pick<
+    CloudCellRuntimeHooks,
+    'syncStateFiles' | 'pruneStateSnapshots' | 'getStateSyncStatus'
+  > {
+    return {
+      syncStateFiles: (opts) => this.cloudStateSync.syncNow(opts),
+      pruneStateSnapshots: (timeoutMs) => this.cloudStateSync.pruneNow(timeoutMs),
+      getStateSyncStatus: () => this.cloudStateSync.getStatus(),
+    };
+  }
+
   private async drainEmbeddedRunsBeforeRestart(maxWaitMs = 2_500): Promise<void> {
     const deadline = Date.now() + maxWaitMs;
     while (activeEmbeddedRunCount() > 0 && Date.now() < deadline) {
@@ -1506,6 +1528,15 @@ export class GatewayService {
       }
     }
     this.setupCoordinator.disposeMcpSetup();
+    if (this.cloudStateSync.enabled && this.cloudStateSync.getStatus().dirty) {
+      await this.cloudStateSync
+        .syncNow({ reason: 'shutdown', timeoutMs: 8_000, force: false })
+        .catch((err) => {
+          const em = err instanceof Error ? err.message : String(err);
+          log.warn({ err, errorMessage: em }, `Cloud Cell shutdown state sync failed: ${em}`);
+        });
+    }
+    this.cloudStateSync.stop();
     this._mcpDrafts?.close();
     this._mcpDrafts = null;
     this.desktopPower.dispose();
@@ -1624,30 +1655,49 @@ export class GatewayService {
   reloadConfig(): Promise<{ reloaded: boolean; error?: string }> {
     return this.configCoordinator.reloadConfig();
   }
-  afterWeixinCredentialsPersisted(): Promise<void> {
-    return this.configCoordinator.afterWeixinCredentialsPersisted();
+  async afterWeixinCredentialsPersisted(): Promise<void> {
+    await this.configCoordinator.afterWeixinCredentialsPersisted();
+    this.markCloudStateDirty('weixin_credentials');
   }
-  afterFeishuCredentialsPersisted(): Promise<void> {
-    return this.configCoordinator.afterFeishuCredentialsPersisted();
+  async afterFeishuCredentialsPersisted(): Promise<void> {
+    await this.configCoordinator.afterFeishuCredentialsPersisted();
+    this.markCloudStateDirty('feishu_credentials');
   }
-  saveConfig(
+  async saveConfig(
     config: Config,
     expectedConfig?: Config,
     beforeCommit?: () => void,
   ): Promise<{ saved: boolean; error?: string; persisted?: boolean; conflict?: boolean }> {
-    return this.configCoordinator.saveConfig(config, expectedConfig, beforeCommit);
+    const result = await this.configCoordinator.saveConfig(config, expectedConfig, beforeCommit);
+    if (result.saved || result.persisted) {
+      this.markCloudStateDirty('config');
+    }
+    return result;
   }
-  syncVoiceLanguage(language: ProductLanguage) {
-    return syncGatewayVoiceLanguage(this.config, (next) => this.configCoordinator.saveConfig(next), language);
+  async syncVoiceLanguage(language: ProductLanguage) {
+    const result = await syncGatewayVoiceLanguage(
+      this.config,
+      (next) => this.saveConfig(next),
+      language,
+    );
+    return result;
   }
-  setExtensionActivationTarget(
+  async setExtensionActivationTarget(
     extensionId: string,
     wanted: boolean,
   ): Promise<{ ok: boolean; error?: string; requiresGatewayRestart: boolean }> {
-    return this.configCoordinator.setExtensionActivationTarget(extensionId, wanted);
+    const result = await this.configCoordinator.setExtensionActivationTarget(extensionId, wanted);
+    if (result.ok) {
+      this.markCloudStateDirty('extension_activation');
+    }
+    return result;
   }
-  updateConfig(updates: Partial<Config>): Promise<{ updated: boolean; error?: string }> {
-    return this.configCoordinator.updateConfig(updates);
+  async updateConfig(updates: Partial<Config>): Promise<{ updated: boolean; error?: string }> {
+    const result = await this.configCoordinator.updateConfig(updates);
+    if (result.updated) {
+      this.markCloudStateDirty('config_update');
+    }
+    return result;
   }
 
   sendMessage(channel: string, chatId: string, content: string): Promise<{ sent: boolean; messageId?: string }> {

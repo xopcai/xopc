@@ -41,6 +41,7 @@ export function registerLocalAppStoreRoutes(app: Hono, deps: AuthenticatedRouteD
         remix: parsed.data.remix,
         verifiedOnly: !isAdmin,
       });
+      deps.service.markCloudStateDirty?.('local_app_store_install');
       if (isAdmin) {
         return c.json(result, result.alreadyInstalled ? 200 : 201);
       }
@@ -74,6 +75,7 @@ export function registerLocalAppStoreRoutes(app: Hono, deps: AuthenticatedRouteD
         version: parsed.data.version,
         verifiedOnly: !isAdmin,
       });
+      deps.service.markCloudStateDirty?.('local_app_store_upgrade');
       if (isAdmin) {
         return c.json({ app: updated });
       }
@@ -88,6 +90,7 @@ export function registerLocalAppStoreRoutes(app: Hono, deps: AuthenticatedRouteD
     try {
       const deleteRecords = c.req.query('deleteRecords') === '1' || c.req.query('deleteRecords') === 'true';
       const result = await deps.service.localApps.removeStoreApp(c.req.param('id'), { deleteRecords });
+      deps.service.markCloudStateDirty?.('local_app_store_remove');
       return c.json(result);
     } catch (error) {
       return capabilityHttpError(c, error);

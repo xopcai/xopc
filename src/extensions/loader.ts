@@ -43,6 +43,7 @@ import type { ExtensionMetadataSnapshot } from './extension-metadata-snapshot.js
 import { ManifestRegistry } from './manifest-registry.js';
 import { normalizeExtensionManifest } from './normalize-manifest.js';
 import { checkEngineCompatibility } from './engine-check.js';
+import { ensureExtensionProdDependencies } from './install.js';
 import { containedPath } from './agent-plugins/contained-path.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { ExtensionApiImpl, createExtensionLogger, createPathResolver } from './api.js';
@@ -610,6 +611,20 @@ export class ExtensionLoader {
           return null;
         }
         log.debug({ extensionId: config.id }, 'Extension config validated');
+      }
+
+      // Self-heal missing production node_modules for restored non-bundled extensions
+      // (e.g. Cloud Cell empty-volume restore or cross-machine backup restore).
+      if (source !== 'bundled') {
+        const depsResult = await ensureExtensionProdDependencies(extensionPath);
+        if (!depsResult.ok) {
+          log.error(
+            { extensionId: config.id, extensionPath, errorMessage: depsResult.error },
+            `Failed to restore extension dependencies: ${depsResult.error}`,
+          );
+          this.diagnostics.error(config.id, `Failed to restore extension dependencies: ${depsResult.error}`);
+          return null;
+        }
       }
 
       // Create extension API

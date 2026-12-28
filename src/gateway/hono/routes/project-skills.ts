@@ -9,7 +9,10 @@ function projectSkills(deps: AuthenticatedRouteDeps): ProjectSkillService {
     getConfig: () => deps.service.currentConfig,
     getWorkspaceTrust: (workspaceRoot) => deps.service.agentService.getWorkspaceTrust(workspaceRoot),
     setWorkspaceTrust: (workspaceRoot, trusted) => deps.service.agentService.setWorkspaceTrust(workspaceRoot, trusted),
-    refreshSkills: () => deps.service.agentService.refreshSkillsAfterDiskChange(),
+    refreshSkills: () => {
+      deps.service.agentService.refreshSkillsAfterDiskChange();
+      deps.service.markCloudStateDirty?.('project_skills');
+    },
   });
 }
 

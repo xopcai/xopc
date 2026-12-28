@@ -35,8 +35,8 @@ jobs:
     timeout-minutes: 25
     strategy:
       matrix:
-        # Keep macOS coverage on the weekly schedule and manual runs.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        # Cover POSIX (Linux) and Windows without consuming scarce GitHub macOS runners.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6

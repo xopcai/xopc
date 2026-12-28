@@ -129,11 +129,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Install native iOS tools
-        run: brew install xcodegen swiftformat swiftlint
+        env:
+          HAS_TEST_EVIDENCE: ${{ needs.prepare.outputs.test_evidence != '' }}
+        run: |
+          if [[ "$HAS_TEST_EVIDENCE" == true ]]; then
+            brew install xcodegen
+          else
+            brew install xcodegen swiftformat swiftlint
+          fi
       - name: Check formatting
+        if: needs.prepare.outputs.test_evidence == ''
         working-directory: apps/mobile-ios
         run: swiftformat XopcMobile XopcMobileTests XopcMobileUITests --lint
       - name: Check Swift code
+        if: needs.prepare.outputs.test_evidence == ''
         working-directory: apps/mobile-ios
         run: swiftlint lint --strict --config .swiftlint.yml
       - uses: pnpm/action-setup@v5

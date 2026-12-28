@@ -24,6 +24,7 @@ export function registerAgentPluginRoutes(app: Hono, deps: AuthenticatedRouteDep
   const refresh = async () => {
     evictAllEmbeddedSessionRunners('agent_plugins_changed');
     deps.service.marketplace.reloadSkills();
+    deps.service.markCloudStateDirty?.('agent_plugins');
   };
   app.post('/api/extensions/inspect', deps.strictRateLimitMiddleware, async c => {
     try { const body = sourceBody.parse(await c.req.json()); return c.json({ ok: true, payload: await withAgentPluginSource(body.source, deps.service.currentConfig, (source, _provenance, resolvedCommit, importManifest) => ({ ...store.inspect(source, body.source, importManifest), resolvedCommit })) }); }
