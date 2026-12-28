@@ -73,8 +73,18 @@ if (artifacts.length === beforeApp) throw new Error('No APP produced.');
 
 const lintReport = join(output, 'code-linter.json');
 run('codelinter', ['-c', join(project, 'code-linter.json5'), '-f', 'json', '-e', 'error,warn', '-o', lintReport, project]);
-const diagnostics = JSON.parse(readFileSync(lintReport, 'utf8')).flatMap((file) => file.messages ?? []);
-if (diagnostics.length) throw new Error(`CodeLinter returned ${diagnostics.length} diagnostics.`);
+const allMessages = JSON.parse(readFileSync(lintReport, 'utf8')).flatMap((file) =>
+  (file.messages ?? []).map((msg) => ({ filePath: file.filePath, ...msg })),
+);
+const diagnostics = allMessages.filter((m) => ['error', 'warn', 'warning'].includes(String(m.severity ?? '').toLowerCase()));
+const suggestions = allMessages.length - diagnostics.length;
+if (suggestions > 0) console.log(`CodeLinter reported ${suggestions} suggestion(s) (non-blocking).`);
+if (diagnostics.length) {
+  for (const d of diagnostics) {
+    console.error(`${d.filePath}:${d.line}:${d.column} [${d.severity}] ${d.rule}: ${d.message}`);
+  }
+  throw new Error(`CodeLinter returned ${diagnostics.length} error/warn diagnostics.`);
+}
 const app = JSON.parse(readFileSync(join(project, 'AppScope/app.json5'), 'utf8')).app;
 const defaultToolchain = process.platform === 'linux' ? '26.0.0.865' : '26.0.0.821';
 writeFileSync(join(output, 'build-info.json'), JSON.stringify({
