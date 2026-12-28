@@ -84,6 +84,17 @@ jobs:
         timeout-minutes: 5
         run: pnpm vitest run src/agent/skills/__tests__/test-framework.test.ts
 
+      - name: Validate SKILL.md format, dependencies, and deep security audit
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          while IFS= read -r skill_md; do
+            pnpm run dev -- skills test validate "$skill_md"
+          done < <(find skills -maxdepth 3 -name "SKILL.md" | sort)
+          pnpm run dev -- skills test check-deps
+          pnpm run dev -- skills test security --deep
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7

@@ -292,7 +292,7 @@ describe('gateway scopes', () => {
       ['POST', '/api/local-apps/app-1/share/publish', 'workspace.write'],
       ['PATCH', '/api/local-apps/app-1/share/policy', 'workspace.write'],
       ['DELETE', '/api/local-apps/app-1/share', 'workspace.write'],
-      ['POST', '/api/local-apps/app-1/share/collab/sync', 'workspace.write'],
+      ['POST', '/api/local-apps/app-1/share/sync', 'workspace.write'],
       ['POST', '/api/local-apps/app-1/share/collaborators', 'workspace.write'],
       ['GET', '/api/local-apps/blueprint/fetch-remote', 'workspace.read'],
       ['POST', '/api/local-apps/blueprint/import', 'workspace.write'],
