@@ -26,7 +26,26 @@ vi.mock('../entry/src/main/ets/service/deviceDataTools.ets', () => ({ invokeDevi
 vi.mock('@kit.BasicServicesKit', () => ({ batteryInfo: { batterySOC: 0, isBatteryPresent: true, chargingStatus: 0, BatteryChargeState: { NONE: 0, ENABLE: 1, FULL: 2 } } }));
 vi.mock('@kit.LocalizationKit', () => ({ i18n: { getTimeZone: () => ({ getID: () => 'UTC' }), System: { getSystemLocale: () => 'en' } } }));
 vi.mock('@kit.PerformanceAnalysisKit', () => ({ hilog: { warn: vi.fn(), info: vi.fn() } }));
-vi.mock('../entry/src/main/ets/common/appInfo.ets', () => ({ xopcAppVersion: () => '0.1.0-test' }));
+vi.mock('../entry/src/main/ets/common/appInfo.ets', () => ({
+  XOPC_CLIENT_KIND: 'harmony',
+  XOPC_CLIENT_PLATFORM: 'harmonyos',
+  xopcAppVersion: () => '0.1.0-test',
+  xopcAppBuild: () => '1',
+  xopcClientUserAgent: () => 'xopc-harmony/0.1.0-test (harmonyos; build/1)',
+  xopcClientMetadataHeaders: () => ({
+    'X-Xopc-Client-Kind': 'harmony',
+    'X-Xopc-Client-Version': '0.1.0-test',
+    'X-Xopc-Client-Build': '1',
+    'X-Xopc-Client-Platform': 'harmonyos',
+  }),
+  mergeClientMetadataHeaders: (extra?: Record<string, string>) => ({
+    'X-Xopc-Client-Kind': 'harmony',
+    'X-Xopc-Client-Version': '0.1.0-test',
+    'X-Xopc-Client-Build': '1',
+    'X-Xopc-Client-Platform': 'harmonyos',
+    ...(extra ?? {}),
+  }),
+}));
 vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCrypto: class {
   uuid() { return randomUUID(); } async publicKeyDer() { return 'public-key'; } async sign() { return 'signature'; }
 } }));
@@ -136,9 +155,9 @@ describe('Harmony realtime lifecycle', () => {
     client.subscribe('run:r1'); const socket = await connect(); const events = vi.fn(); client.onEvent = events;
     expect(socket.connect).toHaveBeenCalledWith('wss://gateway.example/api/realtime/v1/ws', { header: { 'X-Xopc-Proof': 'test-proof' } });
     expect(JSON.parse(mocks.request.mock.calls.find(([path]) => path.endsWith('/tickets'))![2])).toEqual({
-      clientId: 'harmonyos:device-1', clientKind: 'mobile', protocolVersion: 2,
+      clientId: 'harmonyos:device-1', protocolVersion: 2,
     });
-    expect(socket.frames()[0]).toMatchObject({ protocolVersion: 2, kind: 'realtime.hello', payload: { clientKind: 'mobile', ticket: 'ticket', subscriptions: [{ topic: 'run:r1', afterSeq: 0 }] } });
+    expect(socket.frames()[0]).toMatchObject({ protocolVersion: 2, kind: 'realtime.hello', payload: { clientKind: 'harmony', ticket: 'ticket', subscriptions: [{ topic: 'run:r1', afterSeq: 0 }] } });
     expect(socket.frames()[0].payload.endpoint.appVersion).toBe('0.1.0-test');
     const event = { topic: 'run:r1', seq: 1, event: 'assistant_delta', data: { text: 'a' } };
     socket.frame('realtime.event', event); socket.frame('realtime.event', event); expect(events).toHaveBeenCalledOnce();

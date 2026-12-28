@@ -25,7 +25,7 @@ afterEach(() => { service?.close(); service = undefined; vi.useRealTimers(); clo
 it.each([REMOTE_BROWSER_DESCRIPTOR])('rejects $name from a legacy owner endpoint without independent device execution authority', async descriptor => {
   const registry = new EndpointRegistry(), send = vi.fn();
   registry.register({ principalId: 'owner', endpointId: 'owner-desktop', connectionInstanceId: randomUUID(), displayName: 'Legacy owner', kind: 'desktop', platform: 'desktop',
-    appVersion: 'fixture', availability: 'foreground', nonce: 'fixture', signedAt: Date.now(), signature: 'fixture', tools: [descriptor as never] }, randomUUID(), { readyState: 1, send, close: vi.fn() });
+    appVersion: '1.0.0', availability: 'foreground', nonce: 'fixture', signedAt: Date.now(), signature: 'fixture', tools: [descriptor as never] }, randomUUID(), { readyState: 1, send, close: vi.fn() });
   service = new EndpointInvocationService(registry);
   await expect(service.invoke({ endpointId: 'owner-desktop', toolName: descriptor.name, toolCallId: 'fixture', descriptorRevision: endpointToolRevision(descriptor as never),
     operationId: randomUUID(), arguments: { op: 'observe', owner: 'conversation', sessionId: 'session' } })).rejects.toMatchObject({ code: 'PERMISSION_DENIED', confirmedNoEffect: true });
@@ -41,7 +41,7 @@ function fixture() {
   const revision = endpointToolRevision(descriptor), expiresAt = Date.now() + 60000;
   const grant = setDesktopExecutionGrant(device.id, 0, { version: 1, grantId: randomUUID(), localApprovalId: randomUUID(), expiresAt, toolRevisions: { 'desktop.clipboard.write': revision } });
   const hello: EndpointHelloPayload = { principalId: device.id, endpointId: randomUUID(), connectionInstanceId: randomUUID(), kind: 'desktop', platform: 'desktop',
-    displayName: 'Fixture', appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture-signature', tools: [descriptor],
+    displayName: 'Fixture', appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture-signature', tools: [descriptor],
     deviceFrames: { version: 1, authorizationRevision: grant.revision }, execution: { version: 1, grantId: grant.grant!.grantId, authorizationRevision: grant.revision, expiresAt } };
   const clientId = randomUUID(), gatewayId = getOrCreateGatewayIdentity().id, key = desktopDeviceEndpointKey(device), capabilities = ['desktop.device-frames.v1', 'desktop.durable-execution.v1'];
   const authority = assertDesktopExecutionHello(getDevice(device.id)!, hello, key, gatewayId, clientId, capabilities);

@@ -51,7 +51,7 @@ it('receives strict first inputs through a listening authenticated Gateway, repl
   const contexts = new EndpointContextStore(registry);
   createEndpointPrincipal({ id: 'phone', kind: 'mobile', platform: 'ios', displayName: 'Phone', publicKey: 'fixture' });
   const hello = { principalId: 'phone', endpointId: 'ios:phone', connectionInstanceId: randomUUID(), displayName: 'Phone',
-    kind: 'mobile' as const, platform: 'ios', appVersion: '1', availability: 'foreground' as const, nonce: 'nonce',
+    kind: 'mobile' as const, platform: 'ios', appVersion: '1.0.0', availability: 'foreground' as const, nonce: 'nonce',
     signedAt: Date.now(), signature: 'fixture-signature', tools: [] };
   let registration = registry.register(hello, 'connection-1', { readyState: 1, send: () => {}, close: () => {} });
   contexts.applyEnvironment(hello.endpointId, 'connection-1',

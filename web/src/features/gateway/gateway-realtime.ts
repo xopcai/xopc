@@ -14,6 +14,7 @@ import type { ClientEndpointMessage } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage, type RealtimeEventPayload } from '@xopcai/realtime-protocol';
 
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
+import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore, verifyDevGatewayIdentityChallenge } from '@/stores/gateway-store';
@@ -71,7 +72,7 @@ function blockedReasonForTicketStatus(status: number, message?: string): Transpo
 
 export function startGatewayRealtime(): () => void {
   const id = resolveClientId();
-  const kind = window.electronAPI ? 'desktop' as const : 'web' as const;
+  const kind = window.electronAPI ? 'electron' as const : 'web' as const;
   const initialNetworkStatus: NetworkStatus = typeof navigator !== 'undefined' && navigator.onLine === false
     ? 'offline'
     : 'unknown';
@@ -91,6 +92,7 @@ export function startGatewayRealtime(): () => void {
           method: 'GET',
           credentials: 'same-origin',
           cache: 'no-store',
+          headers: getWebClientMetadataHeaders(),
           signal,
         });
         if (cloudMode && response.status === 503) {
@@ -130,8 +132,9 @@ export function startGatewayRealtime(): () => void {
         credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          ...getWebClientMetadataHeaders(),
         },
-        body: JSON.stringify({ clientId: id, clientKind: kind, protocolVersion: REALTIME_PROTOCOL_VERSION }),
+        body: JSON.stringify({ clientId: id, protocolVersion: REALTIME_PROTOCOL_VERSION }),
         signal,
       });
       const body = await response.json().catch(() => null) as {

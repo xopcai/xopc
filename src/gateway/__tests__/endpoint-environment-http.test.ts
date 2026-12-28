@@ -22,7 +22,7 @@ it('serves authenticated environment reads and location sharing without HTTP pre
   const contexts = new EndpointContextStore(registry);
   const locations = new LocationSharingService(registry, contexts);
   const hello = { principalId: 'device', endpointId: 'phone', connectionInstanceId: 'instance', displayName: 'Phone',
-    kind: 'mobile' as const, platform: 'android', appVersion: '1', availability: 'foreground' as const,
+    kind: 'mobile' as const, platform: 'android', appVersion: '1.0.0', availability: 'foreground' as const,
     nonce: 'nonce', signedAt: Date.now(), signature: 'signature', tools: [] };
   const registration = registry.register(hello, 'epoch', { readyState: 1, send() {}, close() {} });
   const token = 'context-http-owner-token';

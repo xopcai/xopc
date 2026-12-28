@@ -186,13 +186,18 @@ describe('All Artifact-Capable Endpoint Kinds E2E (Headless Bridge <-> Cloud San
       let mobileReady = false;
       mobileClient = new RealtimeClient({
         clientId,
-        clientKind: 'mobile',
+        clientKind: 'ios',
         createMessageId: crypto.randomUUID,
         issueTicket: async () => {
           const res = await fetch(`${baseUrl}/api/realtime/tickets`, {
             method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({ clientId, clientKind: 'mobile', protocolVersion: REALTIME_PROTOCOL_VERSION }),
+            headers: {
+              ...authHeaders,
+              'X-Xopc-Client-Kind': 'ios',
+              'X-Xopc-Client-Version': '1.0.0',
+              'X-Xopc-Client-Platform': 'ios',
+            },
+            body: JSON.stringify({ clientId, protocolVersion: REALTIME_PROTOCOL_VERSION }),
           });
           return ((await res.json()) as { payload: any }).payload;
         },

@@ -4,6 +4,8 @@ import os from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PACKAGE_VERSION } from '../package-version.js';
+
 import {
   EndpointToolHostController,
   EndpointToolRegistry,
@@ -531,7 +533,7 @@ export async function attachLocalInProcessSandbox(
     displayName,
     kind: 'sandbox',
     platform: process.platform,
-    appVersion: options.appVersion ?? '0.0.0-inproc',
+    appVersion: options.appVersion ?? PACKAGE_VERSION,
     availability: 'background',
     nonce: randomUUID(),
     signedAt: Date.now(),

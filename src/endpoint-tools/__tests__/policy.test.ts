@@ -36,7 +36,7 @@ describe('EndpointToolPolicy', () => {
     const hello = endpointHelloPayloadSchema.parse({
       principalId: 'electron-device', endpointId: 'electron-desktop',
       connectionInstanceId: '11111111-1111-4111-8111-111111111111',
-      displayName: 'xopc Desktop', kind: 'desktop', platform: 'darwin', appVersion: 'test',
+      displayName: 'xopc Desktop', kind: 'desktop', platform: 'darwin', appVersion: '1.0.0',
       availability: 'foreground', nonce: 'test-nonce', signedAt: Date.now(), signature: 'test-signature-placeholder',
       tools: [EMBEDDED_BROWSER_DESCRIPTOR, DESKTOP_MANAGED_BROWSER_DESCRIPTOR],
     });
@@ -76,7 +76,7 @@ describe('EndpointToolPolicy', () => {
     const hello = endpointHelloPayloadSchema.parse({
       principalId: 'chrome-device', endpointId: 'chrome-extension',
       connectionInstanceId: '11111111-1111-4111-8111-111111111111',
-      displayName: 'Chrome', kind: 'browser', platform: 'chrome', appVersion: 'test',
+      displayName: 'Chrome', kind: 'browser', platform: 'chrome', appVersion: '1.0.0',
       availability: 'foreground', nonce: 'test-nonce', signedAt: Date.now(), signature: 'test-signature-placeholder',
       tools: [BROWSER_CONTROL_ENDPOINT_DESCRIPTOR],
     });

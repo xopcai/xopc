@@ -67,7 +67,9 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     const client = new XopcCloudAuthClient(
       async (_origin, path, _method, body, headers): Promise<XopcCloudHttpResponse> => {
         seenPaths.push(path);
-        expect(headers['x-xopc-client-kind']).toBe('harmony');
+        expect(headers['X-Xopc-Client-Kind']).toBe('harmony');
+        expect(headers['X-Xopc-Client-Version']).toBe('0.1.0-test');
+        expect(headers['X-Xopc-Client-Platform']).toBe('harmonyos');
         if (path === '/api/auth/email-otp/send-verification-otp') {
           return { status: 200, body: '{"ok":true}' };
         }
@@ -155,7 +157,9 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     let authAttempts = 0;
     const fakeTransport = {
       request: async (_origin: string, path: string, _method: string, _body: string, token: string, _idem: string, extraHeaders?: Record<string, string>) => {
-        expect(extraHeaders?.['x-xopc-client-kind']).toBe('harmony');
+        expect(extraHeaders?.['X-Xopc-Client-Kind']).toBe('harmony');
+        expect(extraHeaders?.['X-Xopc-Client-Version']).toBe('0.1.0-test');
+        expect(extraHeaders?.['X-Xopc-Client-Platform']).toBe('harmonyos');
         if (path === '/api/wake-test') {
           wakeAttempts += 1;
           if (wakeAttempts < 3) {
@@ -219,7 +223,9 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     // Cloud WebSocket connectionProof supplies Bearer + x-xopc-client-kind
     const wsHeaders = await connectionProof(DEFAULT_CLOUD_ORIGIN.replace('https:', 'wss:') + '/api/realtime/v1/ws', 'ticket-1');
     expect(wsHeaders['Authorization']).toBe('Bearer acc-refreshed');
-    expect(wsHeaders['x-xopc-client-kind']).toBe('harmony');
+    expect(wsHeaders['X-Xopc-Client-Kind']).toBe('harmony');
+    expect(wsHeaders['X-Xopc-Client-Version']).toBe('0.1.0-test');
+    expect(wsHeaders['X-Xopc-Client-Platform']).toBe('harmonyos');
     expect(wsHeaders['X-Xopc-Proof']).toBeUndefined();
 
     // Delete account calls /api/cloud/account/delete and clears profile

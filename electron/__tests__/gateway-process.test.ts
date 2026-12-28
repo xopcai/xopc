@@ -133,7 +133,10 @@ it('reports authenticated readiness promptly without skipping compatibility chec
   let readyResponse = false;
   let ready: number | undefined;
   const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-    expect(options?.headers).toEqual({ Authorization: 'Bearer readiness-test' });
+    expect(options?.headers).toMatchObject({
+      Authorization: 'Bearer readiness-test',
+      'X-Xopc-Client-Kind': 'electron',
+    });
     if (url.endsWith('/api/config')) return Response.json({});
     if (url.endsWith('/api/health')) return Response.json({ ready: readyResponse });
     expect(url).toContain('/api/endpoint-tools/compatibility');

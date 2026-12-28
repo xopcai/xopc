@@ -18,7 +18,7 @@ function fixture() {
     entries: () => [...rows.entries()], setMany: (records: Array<[string, ProviderRecord]>) => { for (const [key, value] of records) rows.set(key, structuredClone(value)); } };
   const connect = (endpointId = 'desktop', connectionId = 'connection') => registry.register({
     principalId: 'principal', endpointId, connectionInstanceId: randomUUID(), displayName: 'Mac', kind: 'desktop', platform: 'mac',
-    appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture-signature',
+    appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture-signature',
     tools: [deviceStateDescriptor('desktop', 'state')],
   }, connectionId, { readyState: 1, send() {}, close() {} });
   connect();

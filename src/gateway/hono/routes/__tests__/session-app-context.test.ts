@@ -15,7 +15,7 @@ function fixture() {
     endpointTools: { registry: { verifyTurnClaim: () => true, get: () => ({
       endpointId: 'tab', principalId: 'authenticated-owner', displayName: 'Browser tab',
       platform: 'chrome', kind: 'browser', connectionId: 'connection',
-      appVersion: '1', availability: 'foreground', lastHeartbeatAt: Date.now(), tools: [],
+      appVersion: '1.0.0', availability: 'foreground', lastHeartbeatAt: Date.now(), tools: [],
     } satisfies EndpointConnectionSnapshot) } },
     prepareSessionAppContext: vi.fn(async () => source),
     submitSessionInput: vi.fn(async () => ({ ok: true, state: {} })),

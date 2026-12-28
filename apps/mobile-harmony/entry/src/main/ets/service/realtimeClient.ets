@@ -11,7 +11,7 @@ import { XopcDeviceCrypto } from './deviceCrypto';
 import { gatewaySession } from './gatewaySession';
 import { xopcLinkTransport } from './xopcLinkNative';
 import { gatewayWebSocketOrigin, XopcHttpError } from './transport';
-import { xopcAppVersion } from '../common/appInfo';
+import { XOPC_CLIENT_KIND, xopcAppVersion } from '../common/appInfo';
 import {
   BACKOFF_RESET_AFTER_MS, BlockedReason, classifyRouteKind, computeRetryDelayMs, ConnectingStage,
   endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, probeTimeoutMs,
@@ -727,7 +727,6 @@ export class XopcRealtimeClient {
       const clientId = 'harmonyos:' + profile.deviceId;
       const ticketRequest: XopcTicketRequest = {
         clientId,
-        clientKind: 'mobile',
         protocolVersion: XOPC_REALTIME_PROTOCOL_VERSION
       };
       phase = 'ticket';
@@ -774,7 +773,7 @@ export class XopcRealtimeClient {
         const synced = this.cursors.markAllSynchronizing();
         synced.forEach((subState: XopcSubscriptionState): void => { this.onSubscriptionState(subState); });
         const hello: XopcHello = {
-          ticket: response.payload.ticket, clientId, clientKind: 'mobile',
+          ticket: response.payload.ticket, clientId, clientKind: XOPC_CLIENT_KIND,
           subscriptions: this.cursors.snapshot(), endpoint,
           capabilities: [
             'endpoint.tools.v3',

@@ -145,8 +145,17 @@ describe('Gateway FRP listener', () => {
 
   function issueTicket(origin: string, headers: Record<string, string>) {
     const send = origin === tunnel ? requestWithHost : fetch;
-    return send(`${origin}/api/realtime/tickets`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientId, clientKind: 'web', protocolVersion: REALTIME_PROTOCOL_VERSION }) });
+    return send(`${origin}/api/realtime/tickets`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        'X-Xopc-Client-Kind': 'web',
+        'X-Xopc-Client-Version': '1.0.0',
+        'X-Xopc-Client-Platform': 'web',
+      },
+      body: JSON.stringify({ clientId, protocolVersion: REALTIME_PROTOCOL_VERSION }),
+    });
   }
 
   async function connect(ticket: string, headers: Record<string, string>, endpoint?: EndpointHelloPayload,
@@ -261,7 +270,7 @@ describe('Gateway FRP listener', () => {
 
     const endpoint: EndpointHelloPayload = {
       ...principal, endpointId: `web:${principal.principalId}`, connectionInstanceId: randomUUID(),
-      appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [],
+      appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [],
     };
     endpoint.signature = sign('sha256', Buffer.from(endpointHelloSigningPayload(endpoint)), {
       key: keys.privateKey, dsaEncoding: 'ieee-p1363',

@@ -672,6 +672,9 @@ importers:
 
   packages/endpoint-tools-protocol:
     dependencies:
+      '@xopcai/gateway-contract':
+        specifier: workspace:*
+        version: link:../gateway-contract
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -788,6 +791,9 @@ importers:
       '@xopcai/endpoint-tools-protocol':
         specifier: workspace:*
         version: link:../endpoint-tools-protocol
+      '@xopcai/gateway-contract':
+        specifier: workspace:*
+        version: link:../gateway-contract
       zod:
         specifier: 4.6.6
         version: 4.6.6

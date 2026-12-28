@@ -221,7 +221,7 @@ async function openMeasuredRealtimeClient(input: {
   readonly wsUrl: string;
   readonly ticket: string;
   readonly clientId: string;
-  readonly clientKind?: 'web' | 'mobile';
+  readonly clientKind?: 'web' | 'ios';
   readonly subscriptions: RealtimeSubscription[];
 }) {
   const socket = new WebSocket(input.wsUrl, { perMessageDeflate: true }) as WsWithTransport;
@@ -512,7 +512,7 @@ describe('CI session transfer byte/line budget gate (F3)', () => {
         principalId: 'owner',
         scopes: ['agents.run', 'sessions.read'],
       }).ticket;
-      const compactTicket = realtime.tickets.issue('mobile-compact', 'mobile', {
+      const compactTicket = realtime.tickets.issue('mobile-compact', 'ios', {
         principalId: 'owner',
         scopes: ['agents.run', 'sessions.read'],
       }).ticket;
@@ -527,7 +527,7 @@ describe('CI session transfer byte/line budget gate (F3)', () => {
         wsUrl,
         ticket: compactTicket,
         clientId: 'mobile-compact',
-        clientKind: 'mobile',
+        clientKind: 'ios',
         subscriptions: [{ topic: runTopic, afterSeq: 0, ...COMPACT_SUBSCRIPTION_OPT_INS }],
       });
 

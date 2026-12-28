@@ -26,7 +26,7 @@ function signedHello(now: number): { payload: EndpointHelloPayload; principal: E
     displayName: principal.displayName,
     kind: principal.kind,
     platform: principal.platform,
-    appVersion: '1',
+    appVersion: '1.0.0',
     availability: 'foreground',
     nonce: 'nonce-1',
     signedAt: now,

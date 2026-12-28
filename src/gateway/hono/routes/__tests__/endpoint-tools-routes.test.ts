@@ -110,7 +110,7 @@ describe('endpoint tool principal routes', () => {
       displayName: 'Phone tools',
       kind: 'mobile' as const,
       platform: 'android',
-      appVersion: '1',
+      appVersion: '1.0.0',
       availability: 'foreground' as const,
       lastHeartbeatAt: Date.now(),
       tools: [],

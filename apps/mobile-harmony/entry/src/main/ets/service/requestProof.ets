@@ -1,4 +1,5 @@
 import { http } from '@kit.NetworkKit';
+import { mergeClientMetadataHeaders } from '../common/appInfo';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { xopcLinkTransport } from './xopcLinkNative';
 
@@ -47,17 +48,16 @@ export async function connectionProof(url: string, ticket: string): Promise<Reco
   const origin = url.replace(/^ws(s?):/, 'http$1:').split('/').slice(0, 3).join('/');
   const cloudToken = cloudOriginTokens.get(origin);
   if (cloudToken) {
-    return {
+    return mergeClientMetadataHeaders({
       'Authorization': 'Bearer ' + cloudToken,
-      'x-xopc-client-kind': 'harmony',
-    };
+    });
   }
   const binding = originBindings.get(origin);
   if (!binding) throw new Error('DEVICE_PROOF_CONTEXT_MISSING');
   const path = '/' + url.split('/').slice(3).join('/');
-  const headers: Record<string, string> = {
+  const headers: Record<string, string> = mergeClientMetadataHeaders({
     'X-Xopc-Proof': await makeProof(binding, ticket, 'CONNECT', path, new Uint8Array(0), ['', '', '', '', ''])
-  };
+  });
   return xopcLinkTransport.applyLocalGuardHeaders(url, headers);
 }
 
@@ -83,7 +83,9 @@ function multipart(parts: http.MultiFormData[], boundary: string, crypto: XopcDe
 /** Signs finalized bytes so the native multipart encoder cannot change the digest. */
 export async function signedHttpRequest(connection: http.HttpRequest, url: string, options: http.HttpRequestOptions): Promise<http.HttpResponse> {
   const inputHeaders = options.header as Record<string, string> | undefined;
-  const headers = xopcLinkTransport.applyLocalGuardHeaders(url, inputHeaders ?? {});
+  const hasAuth = Boolean(inputHeaders?.['Authorization'] ?? inputHeaders?.['authorization']);
+  const baseHeaders = hasAuth ? mergeClientMetadataHeaders(inputHeaders) : (inputHeaders ?? {});
+  const headers = xopcLinkTransport.applyLocalGuardHeaders(url, baseHeaders);
   if (inputHeaders !== undefined || Object.keys(headers).length > 0) {
     options.header = headers;
   }

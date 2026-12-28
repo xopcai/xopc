@@ -15,7 +15,7 @@ function fixture(name: typeof DEVICE_DATA_TOOL_NAMES[number]) {
   const sent: string[] = [];
   const registry = new EndpointRegistry();
   registry.register({ principalId: 'phone-owner', endpointId: 'phone', connectionInstanceId: randomUUID(),
-    displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground', nonce: randomUUID(),
+    displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(),
     signedAt: Date.now(), signature: 'fixture-signature', tools: [deviceDataDescriptor(name)] }, 'connection',
   { readyState: 1, send: value => sent.push(value), close: () => {} });
   const service = new EndpointInvocationService(registry);

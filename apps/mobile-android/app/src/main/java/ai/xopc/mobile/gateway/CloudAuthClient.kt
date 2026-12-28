@@ -266,14 +266,22 @@ class CloudAuthClient(
   private val transport: CloudHttpTransport = DefaultCloudHttpTransport,
   private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
+  private fun execute(
+    origin: String,
+    path: String,
+    method: String,
+    body: String?,
+    extraHeaders: Map<String, String> = emptyMap(),
+  ): CloudHttpResponse =
+    transport.execute(origin, path, method, body, XopcClientMetadata.headers() + extraHeaders)
+
   fun fetchAuthProviders(origin: String = DEFAULT_CLOUD_ORIGIN): CloudAuthProviders? {
     return runCatching {
-      val res = transport.execute(
+      val res = execute(
         PairingProtocol.secureOrigin(origin),
         "/api/cloud/auth/providers",
         "GET",
         null,
-        mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
       )
       if (res.status !in 200..299) return@runCatching null
       val json = JSONObject(res.body)
@@ -306,15 +314,12 @@ class CloudAuthClient(
       .put("provider", provider.lowercase())
       .put("callbackURL", callbackUrl)
       .toString()
-    val res = transport.execute(
+    val res = execute(
       cleanOrigin,
       "/api/auth/sign-in/social",
       "POST",
       payload,
-      mapOf(
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-        "Origin" to cleanOrigin,
-      ),
+      mapOf("Origin" to cleanOrigin),
     )
     if (res.status !in 200..299) {
       if (res.status == 400 || res.status == 404) {
@@ -362,15 +367,12 @@ class CloudAuthClient(
       val body = JSONObject().put("clientKind", CLOUD_CLIENT_KIND).apply {
         deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
       }.toString()
-      val res = transport.execute(
+      val res = execute(
         cleanOrigin,
         "/api/cloud/mobile/auth/session-token",
         "POST",
         body,
-        mapOf(
-          "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-          "Cookie" to cookieHeader,
-        ),
+        mapOf("Cookie" to cookieHeader),
       )
       if (res.status !in 200..299) throw parseCloudError(res)
       return parseTokens(JSONObject(res.body))
@@ -385,12 +387,11 @@ class CloudAuthClient(
           deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { put("deviceName", it.take(80)) }
         }
         .toString()
-      val res = transport.execute(
+      val res = execute(
         cleanOrigin,
         "/api/cloud/mobile/auth/oauth-exchange",
         "POST",
         body,
-        mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
       )
       if (res.status !in 200..299) throw parseCloudError(res)
       return parseTokens(JSONObject(res.body))
@@ -421,12 +422,11 @@ class CloudAuthClient(
       .put("email", cleanEmail)
       .put("type", "sign-in")
       .toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/auth/email-otp/send-verification-otp",
       "POST",
       payload,
-      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
   }
@@ -445,12 +445,11 @@ class CloudAuthClient(
       .put("otp", cleanOtp)
       .put("clientKind", CLOUD_CLIENT_KIND)
     deviceName?.trim()?.takeIf(String::isNotEmpty)?.let { body.put("deviceName", it.take(80)) }
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/mobile/auth/email-otp",
       "POST",
       body.toString(),
-      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
     return parseTokens(JSONObject(res.body), fallbackEmail = cleanEmail)
@@ -459,12 +458,11 @@ class CloudAuthClient(
   fun refresh(origin: String = DEFAULT_CLOUD_ORIGIN, refreshToken: String): CloudTokens {
     require(refreshToken.isNotBlank()) { "MISSING_REFRESH_TOKEN" }
     val body = JSONObject().put("refreshToken", refreshToken).toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/mobile/auth/refresh",
       "POST",
       body,
-      mapOf("x-xopc-client-kind" to CLOUD_CLIENT_KIND),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
     return parseTokens(JSONObject(res.body), fallbackRefreshToken = refreshToken)
@@ -472,14 +470,13 @@ class CloudAuthClient(
 
   fun logout(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String?, refreshToken: String?) {
     val headers = buildMap {
-      put("x-xopc-client-kind", CLOUD_CLIENT_KIND)
       if (!accessToken.isNullOrBlank()) put("Authorization", "Bearer $accessToken")
     }
     val body = JSONObject().apply {
       if (!refreshToken.isNullOrBlank()) put("refreshToken", refreshToken)
     }.toString()
     runCatching {
-      transport.execute(
+      execute(
         PairingProtocol.secureOrigin(origin),
         "/api/cloud/mobile/auth/logout",
         "POST",
@@ -490,15 +487,12 @@ class CloudAuthClient(
   }
 
   fun bootstrap(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String): CloudBootstrap {
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/bootstrap",
       "GET",
       null,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
     val json = JSONObject(res.body)
@@ -550,15 +544,12 @@ class CloudAuthClient(
     val cleaned = code.trim()
     require(cleaned.isNotEmpty()) { "INVALID_INVITE_CODE" }
     val body = JSONObject().put("code", cleaned).toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/access/redeem",
       "POST",
       body,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
   }
@@ -567,59 +558,47 @@ class CloudAuthClient(
     val body = JSONObject().apply {
       note?.trim()?.takeIf(String::isNotEmpty)?.let { put("note", it.take(500)) }
     }.toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/access/waitlist",
       "POST",
       body,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
   }
 
   fun prewarm(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String) {
     runCatching {
-      transport.execute(
+      execute(
         PairingProtocol.secureOrigin(origin),
         "/api/cloud/prewarm?wait=false",
         "POST",
         "{}",
-        mapOf(
-          "Authorization" to "Bearer $accessToken",
-          "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-        ),
+        mapOf("Authorization" to "Bearer $accessToken"),
       )
     }
   }
 
   fun deleteAccount(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String) {
     val body = JSONObject().put("confirm", "DELETE").toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/account/delete",
       "POST",
       body,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
   }
 
   fun fetchCompanionDevices(origin: String = DEFAULT_CLOUD_ORIGIN, accessToken: String): List<CloudCompanionDevice> {
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/companion/devices",
       "GET",
       null,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
     val online = JSONObject(res.body).optJSONArray("online") ?: return emptyList()
@@ -681,15 +660,12 @@ class CloudAuthClient(
   ) {
     val encodedId = java.net.URLEncoder.encode(deviceId, "UTF-8").replace("+", "%20")
     val body = JSONObject().put("paused", paused).toString()
-    val res = transport.execute(
+    val res = execute(
       PairingProtocol.secureOrigin(origin),
       "/api/cloud/companion/devices/$encodedId/pause",
       "POST",
       body,
-      mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      ),
+      mapOf("Authorization" to "Bearer $accessToken"),
     )
     if (res.status !in 200..299) throw parseCloudError(res)
   }

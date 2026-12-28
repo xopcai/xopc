@@ -1,4 +1,5 @@
 export * from './agent-stream.js';
+export * from './client-metadata.js';
 export * from './async-handle-trigger.js';
 export * from './agent-stream-reducer.js';
 export * from './http-envelope.js';

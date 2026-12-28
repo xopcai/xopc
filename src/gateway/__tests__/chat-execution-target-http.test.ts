@@ -36,7 +36,7 @@ it('reads optional targets and signals binding changes without broadcasting devi
     expect(await empty.json()).toEqual({ ok: true, payload: null });
     service.endpointTools.registry.register({
       principalId: 'principal', endpointId: 'test-web', connectionInstanceId: 'instance', displayName: 'Tab',
-      kind: 'web', platform: 'web', appVersion: '1', availability: 'foreground', signedAt: Date.now(),
+      kind: 'web', platform: 'web', appVersion: '1.0.0', availability: 'foreground', signedAt: Date.now(),
       signature: 'signature', nonce: 'nonce', tools: [],
     }, 'connection', { readyState: 1, send() {}, close() {} });
     const put = await fetch(path, { headers, method: 'PUT', body: JSON.stringify({ endpointId: 'test-web' }) });

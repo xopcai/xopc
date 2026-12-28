@@ -1271,7 +1271,7 @@ describe('Tier 4: Realistic End-to-End Multi-Feature Application Scenarios', () 
 
     const client = createRealtimeClientAdapter(proxy.baseUrl, harness.token, {
       clientId: `ios-device-${crypto.randomUUID()}`,
-      clientKind: 'mobile',
+      clientKind: 'ios',
       onEvent: (event) => {
         if (event.topic === outputTopic) {
           observedToolSeqs.push(event.seq);

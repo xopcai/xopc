@@ -127,10 +127,12 @@ extension GatewayClient {
     }
 
     func performRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var request = original
+        XopcClientMetadata.apply(to: &request)
         if !configuration.isCloud {
-            return try await performSelfHostedRequest(original)
+            return try await performSelfHostedRequest(request)
         }
-        return try await performCloudRequest(original)
+        return try await performCloudRequest(request)
     }
 
     private func performSelfHostedRequest(_ original: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -175,7 +177,6 @@ extension GatewayClient {
     ) async throws -> (Data, HTTPURLResponse) {
         var request = original
         request.httpShouldHandleCookies = false
-        request.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
         if !state.token.isEmpty {
             request.setValue("Bearer \(state.token)", forHTTPHeaderField: "Authorization")
         }

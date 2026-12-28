@@ -1,4 +1,5 @@
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
+import type { ClientKind } from '@xopcai/gateway-contract';
 import { isTrustedProxyAddress } from '../client-ip.js';
 
 export const EDGE_ASSERTION_HEADER = 'x-xopc-edge-assertion';
@@ -15,7 +16,7 @@ export interface EdgeAssertionClaims {
   gen: number;
   sid: string;
   dev?: string;
-  kind: 'web' | 'ios' | 'android' | 'harmony' | 'electron' | 'cli';
+  kind: ClientKind;
   scp: string[];
 }
 

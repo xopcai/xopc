@@ -185,13 +185,18 @@ describe('DesktopFolderStore <-> ArtifactBroker <-> Remote Sandbox Host E2E', ()
       let desktopReady = false;
       desktopClient = new RealtimeClient({
         clientId,
-        clientKind: 'desktop',
+        clientKind: 'electron',
         createMessageId: crypto.randomUUID,
         issueTicket: async () => {
           const res = await fetch(`${baseUrl}/api/realtime/tickets`, {
             method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({ clientId, clientKind: 'desktop', protocolVersion: REALTIME_PROTOCOL_VERSION }),
+            headers: {
+              ...authHeaders,
+              'X-Xopc-Client-Kind': 'electron',
+              'X-Xopc-Client-Version': '0.1.0',
+              'X-Xopc-Client-Platform': 'darwin',
+            },
+            body: JSON.stringify({ clientId, protocolVersion: REALTIME_PROTOCOL_VERSION }),
           });
           return ((await res.json()) as { payload: any }).payload;
         },

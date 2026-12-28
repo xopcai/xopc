@@ -1,9 +1,10 @@
+import { mergeClientMetadataHeaders, XOPC_CLIENT_KIND } from '../common/appInfo';
 import { secureOrigin } from '../common/protocol';
 import { XopcProfile } from '../model/gateway';
 import { rawHttpRequest } from './transport';
 
 export const DEFAULT_CLOUD_ORIGIN: string = 'https://app.xopc.ai';
-export const CLOUD_CLIENT_KIND: string = 'harmony';
+export const CLOUD_CLIENT_KIND: string = XOPC_CLIENT_KIND;
 export const CLOUD_CONSOLE_BILLING_URL: string = 'https://console.xopc.ai/billing';
 export const CLOUD_MOBILE_OAUTH_REDIRECT_URI: string = 'xopc://auth/callback';
 export const CLOUD_MICRO_PER_CREDIT: number = 10_000;
@@ -327,15 +328,7 @@ async function defaultCloudHttp(
   body: string | undefined,
   headers: Record<string, string>,
 ): Promise<XopcCloudHttpResponse> {
-  const requestHeaders: Record<string, string> = {
-    'x-xopc-client-kind': CLOUD_CLIENT_KIND,
-  };
-  const keys = Object.keys(headers);
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    if (headers[k] !== undefined && headers[k] !== '') requestHeaders[k] = headers[k];
-  }
-  return rawHttpRequest(origin, path, method, body, requestHeaders);
+  return rawHttpRequest(origin, path, method, body, mergeClientMetadataHeaders(headers));
 }
 
 export class XopcCloudAuthClient {
@@ -355,9 +348,9 @@ export class XopcCloudAuthClient {
     path: string,
     method: string,
     body: string | undefined,
-    headers: Record<string, string>,
+    headers: Record<string, string> = {},
   ): Promise<XopcCloudHttpResponse> {
-    return this.transport(origin, path, method, body, headers);
+    return this.transport(origin, path, method, body, mergeClientMetadataHeaders(headers));
   }
 
   async fetchAuthProviders(origin: string = DEFAULT_CLOUD_ORIGIN): Promise<XopcCloudAuthProviders | undefined> {
@@ -367,7 +360,6 @@ export class XopcCloudAuthClient {
         '/api/cloud/auth/providers',
         'GET',
         undefined,
-        { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
       );
       if (res.status < 200 || res.status >= 300) return undefined;
       const data = JSON.parse(res.body) as Record<string, Object>;
@@ -403,7 +395,6 @@ export class XopcCloudAuthClient {
       'POST',
       JSON.stringify({ provider: provider.toLowerCase(), callbackURL: callbackUrl }),
       {
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
         'Origin': cleanOrigin,
       },
     );
@@ -460,7 +451,6 @@ export class XopcCloudAuthClient {
           deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
         }),
         {
-          'x-xopc-client-kind': CLOUD_CLIENT_KIND,
           'Cookie': cookieHeader,
         },
       );
@@ -480,7 +470,6 @@ export class XopcCloudAuthClient {
           clientKind: CLOUD_CLIENT_KIND,
           deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
         }),
-        { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
       );
       if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
       return this.parseTokens(res.body);
@@ -497,7 +486,6 @@ export class XopcCloudAuthClient {
       '/api/auth/email-otp/send-verification-otp',
       'POST',
       JSON.stringify({ email: cleanEmail, type: 'sign-in' }),
-      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
   }
@@ -521,7 +509,6 @@ export class XopcCloudAuthClient {
         clientKind: CLOUD_CLIENT_KIND,
         deviceName: deviceName.trim().slice(0, 80) || 'HarmonyOS',
       }),
-      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
     return this.parseTokens(res.body, cleanEmail);
@@ -534,14 +521,13 @@ export class XopcCloudAuthClient {
       '/api/cloud/mobile/auth/refresh',
       'POST',
       JSON.stringify({ refreshToken }),
-      { 'x-xopc-client-kind': CLOUD_CLIENT_KIND },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
     return this.parseTokens(res.body, undefined, refreshToken);
   }
 
   async logout(accessToken: string | undefined, refreshToken: string | undefined, origin: string = DEFAULT_CLOUD_ORIGIN): Promise<void> {
-    const headers: Record<string, string> = { 'x-xopc-client-kind': CLOUD_CLIENT_KIND };
+    const headers: Record<string, string> = {};
     if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
     const payload = refreshToken ? JSON.stringify({ refreshToken }) : '{}';
     try {
@@ -559,7 +545,6 @@ export class XopcCloudAuthClient {
       undefined,
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
@@ -602,7 +587,6 @@ export class XopcCloudAuthClient {
       JSON.stringify({ code: cleaned }),
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
@@ -618,7 +602,6 @@ export class XopcCloudAuthClient {
       body,
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
@@ -633,7 +616,6 @@ export class XopcCloudAuthClient {
         '{}',
         {
           'Authorization': 'Bearer ' + accessToken,
-          'x-xopc-client-kind': CLOUD_CLIENT_KIND,
         },
       );
     } catch (_) {
@@ -649,7 +631,6 @@ export class XopcCloudAuthClient {
       JSON.stringify({ confirm: 'DELETE' }),
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
@@ -666,7 +647,6 @@ export class XopcCloudAuthClient {
       undefined,
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);
@@ -730,7 +710,6 @@ export class XopcCloudAuthClient {
       JSON.stringify({ paused }),
       {
         'Authorization': 'Bearer ' + accessToken,
-        'x-xopc-client-kind': CLOUD_CLIENT_KIND,
       },
     );
     if (res.status < 200 || res.status >= 300) throw parseCloudError(res);

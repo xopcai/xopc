@@ -475,7 +475,7 @@ export class BrowserChatClient {
         const response = await gatewayFetch('/api/realtime/tickets', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId: id, clientKind: 'browser_extension', protocolVersion: REALTIME_PROTOCOL_VERSION }),
+          body: JSON.stringify({ clientId: id, protocolVersion: REALTIME_PROTOCOL_VERSION }),
           signal,
         });
         const body = await json<{ payload: { ticket: string; realtime: { minVersion: number; maxVersion: number; capabilities: string[] } } }>(response);

@@ -1,3 +1,5 @@
+import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
+
 export type CloudCellLifecycle = 'online' | 'wakeable' | 'waking' | 'hibernating';
 
 export type CloudSocialProvider = 'google' | 'github' | 'apple' | 'oidc';
@@ -161,6 +163,7 @@ export async function fetchCloudBootstrap(signal?: AbortSignal): Promise<Respons
     method: 'GET',
     credentials: 'same-origin',
     redirect: 'error',
+    headers: getWebClientMetadataHeaders(),
     signal: signal ?? AbortSignal.timeout(8_000),
   });
 }
@@ -171,6 +174,7 @@ export async function fetchCloudAuthProviders(signal?: AbortSignal): Promise<Clo
       method: 'GET',
       credentials: 'same-origin',
       redirect: 'error',
+      headers: getWebClientMetadataHeaders(),
       signal: signal ?? AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
@@ -189,7 +193,7 @@ export async function redeemCloudInviteCode(code: string): Promise<{
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ code: code.trim() }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -214,7 +218,7 @@ export async function submitCloudWaitlist(note?: string): Promise<{
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...(note?.trim() ? { note: note.trim() } : {}) }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -241,6 +245,7 @@ export function triggerCloudPrewarm(wait = false): Promise<void> {
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
+    headers: getWebClientMetadataHeaders(),
     signal: AbortSignal.timeout(wait ? 20_000 : 8_000),
   })
     .then(() => undefined)
@@ -259,6 +264,7 @@ export async function fetchCloudCompanionDevices(
       method: 'GET',
       credentials: 'same-origin',
       redirect: 'error',
+      headers: getWebClientMetadataHeaders(),
       signal: signal ?? AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
@@ -278,7 +284,7 @@ export async function issueCloudChromePairingToken(label?: string): Promise<{
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...(label?.trim() ? { label: label.trim() } : {}) }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -296,6 +302,7 @@ export async function revokePairedCloudChromeDevice(deviceId: string): Promise<b
     method: 'DELETE',
     credentials: 'same-origin',
     redirect: 'error',
+    headers: getWebClientMetadataHeaders(),
     signal: AbortSignal.timeout(10_000),
   });
   return res.ok;
@@ -306,7 +313,7 @@ export async function setCloudCompanionPaused(deviceId: string, paused: boolean)
     method: 'POST',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ paused }),
     signal: AbortSignal.timeout(10_000),
   });

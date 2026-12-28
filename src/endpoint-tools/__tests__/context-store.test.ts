@@ -9,7 +9,7 @@ function setup() {
   const registry = new EndpointRegistry();
   const store = new EndpointContextStore(registry, () => now);
   const hello = { principalId: 'owner-device', endpointId: 'phone', connectionInstanceId: 'instance', displayName: 'Phone',
-    kind: 'mobile' as const, platform: 'android', appVersion: '1', availability: 'foreground' as const,
+    kind: 'mobile' as const, platform: 'android', appVersion: '1.0.0', availability: 'foreground' as const,
     nonce: 'nonce', signedAt: now, signature: 'test', tools: [] };
   registry.register(hello, 'epoch', { readyState: 1, send() {}, close() {} }, now);
   const report = { version: 1, reportId: 'r1', connectionEpoch: 'epoch', sequence: 1, baseRevision: null,

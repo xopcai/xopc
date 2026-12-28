@@ -27,7 +27,7 @@ const hello = {
     displayName: 'Chrome tab',
     kind: 'web' as const,
     platform: 'web',
-    appVersion: '1',
+    appVersion: '1.0.0',
     availability: 'foreground' as const,
     nonce: 'nonce-1',
     signedAt: 1,
@@ -59,6 +59,12 @@ describe('endpoint tool protocol', () => {
 
   it('rejects unknown wire fields', () => {
     expect(() => endpointHelloPayloadSchema.parse({ ...hello, unexpectedField: true })).toThrow();
+  });
+
+  it('rejects non-SemVer placeholder appVersion values', () => {
+    expect(() => endpointHelloPayloadSchema.parse({ ...hello, appVersion: '1' })).toThrow();
+    expect(() => endpointHelloPayloadSchema.parse({ ...hello, appVersion: '1.0' })).toThrow();
+    expect(() => endpointHelloPayloadSchema.parse({ ...hello, appVersion: 'cloud-companion' })).toThrow();
   });
 
   it.each([1, 2])('rejects protocol v%i messages instead of entering a compatibility path', version => {

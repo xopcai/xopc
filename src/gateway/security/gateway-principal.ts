@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { ClientKind } from '@xopcai/gateway-contract';
 import type { Context } from 'hono';
 
 import { hasGatewayScope, type GatewayScope } from './gateway-scopes.js';
@@ -11,7 +12,7 @@ export type GatewayPrincipal = {
   deviceId?: string;
   accessSessionId?: string;
   browserSessionId?: string;
-  clientKind?: string;
+  clientKind?: ClientKind;
   scopes: readonly GatewayScope[];
 };
 
@@ -23,9 +24,9 @@ export type CloudMobilePushIdentity = {
 export function resolveCloudMobilePushIdentity(principal: GatewayPrincipal): CloudMobilePushIdentity | null {
   if (!isCloudCellMode()) return null;
   if (principal.kind !== 'owner' || !principal.accessSessionId?.trim()) return null;
-  const rawKind = principal.clientKind?.trim().toLowerCase();
+  const rawKind = principal.clientKind;
   const platform: CloudMobilePushIdentity['platform'] | null =
-    rawKind === 'ios' ? 'ios' : rawKind === 'android' ? 'android' : rawKind === 'harmony' || rawKind === 'harmonyos' ? 'harmonyos' : null;
+    rawKind === 'ios' ? 'ios' : rawKind === 'android' ? 'android' : rawKind === 'harmony' ? 'harmonyos' : null;
   if (!platform) return null;
   const digest = crypto
     .createHash('sha256')

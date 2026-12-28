@@ -32,15 +32,25 @@ export async function issueRealtimeTicket(
   input: IssueTicketInput = {},
   signal?: AbortSignal,
 ): Promise<RealtimeTicket> {
+  const kind = input.clientKind ?? 'web';
+  const platform = kind === 'ios' || kind === 'android' || kind === 'web'
+    ? kind
+    : kind === 'harmony'
+      ? 'harmonyos'
+      : kind === 'browser_extension'
+        ? 'chrome'
+        : 'darwin';
   const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/realtime/tickets`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
+      'X-Xopc-Client-Kind': kind,
+      'X-Xopc-Client-Version': '1.0.0',
+      'X-Xopc-Client-Platform': platform,
     },
     body: JSON.stringify({
       clientId: input.clientId ?? `e2e-client-${crypto.randomUUID()}`,
-      clientKind: input.clientKind ?? 'web',
       protocolVersion: input.protocolVersion ?? REALTIME_PROTOCOL_VERSION,
     }),
     signal,

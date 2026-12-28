@@ -1,3 +1,4 @@
+import { mergeClientMetadataHeaders } from '../common/appInfo';
 import { signedHttpRequest } from './requestProof';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
@@ -47,7 +48,7 @@ export async function rawHttpRequest(
   headers: Record<string, string>,
 ): Promise<XopcRawHttpResponse> {
   const connection = http.createHttp();
-  const requestHeaders: Record<string, string> = { 'Accept': 'application/json' };
+  const requestHeaders: Record<string, string> = mergeClientMetadataHeaders({ 'Accept': 'application/json' });
   const keys = Object.keys(headers);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
@@ -84,10 +85,10 @@ export class XopcTransport {
     if (!path.startsWith('/api/') || path.includes('#')) throw new Error('INVALID_API_PATH');
     const connection = http.createHttp();
     const resolvedOrigin = resolveTransportOrigin(origin);
-    const headers: Record<string, string> = {
+    const headers: Record<string, string> = mergeClientMetadataHeaders({
       'Content-Type': 'application/json',
       'Authorization': token ? 'Bearer ' + token : ''
-    };
+    });
     if (idempotencyKey) {
       headers['Idempotency-Key'] = idempotencyKey;
     }

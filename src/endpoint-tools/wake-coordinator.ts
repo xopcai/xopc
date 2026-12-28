@@ -6,6 +6,7 @@ import type {
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { createLogger } from '../utils/logger.js';
+import { PACKAGE_VERSION } from '../package-version.js';
 import type { EndpointRegistry } from './registry.js';
 import type {
   EndpointWakeProvider,
@@ -178,7 +179,7 @@ export class ManagedSandboxWakeCoordinator implements EndpointWakeProvider {
       endpointId: input.endpointId,
       displayName: input.displayName,
       platform: input.platform ?? current?.platform ?? 'linux',
-      appVersion: input.appVersion ?? current?.appVersion ?? '1.0.0',
+      appVersion: input.appVersion ?? current?.appVersion ?? PACKAGE_VERSION,
       lifecycle: live ? 'online' : (current?.lifecycle ?? 'wakeable'),
       tools: live ? live.tools.map((t) => t.descriptor) : (input.tools ?? current?.tools ?? []),
       workspaceSummary: live?.workspaceSummary ?? input.workspaceSummary ?? current?.workspaceSummary,

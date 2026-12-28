@@ -22,7 +22,12 @@ describe('verifyGatewayCredential', () => {
     await expect(verifyGatewayCredential('invalid-token')).resolves.toEqual({ status: 'rejected' });
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/browser-session$/),
-      expect.objectContaining({ headers: { Authorization: 'Bearer invalid-token' } }),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer invalid-token',
+          'X-Xopc-Client-Kind': 'web',
+        }),
+      }),
     );
   });
 

@@ -42,6 +42,7 @@ import {
 import { isChromeExtensionOrigin } from '../../security/origin-check.js';
 import { authenticateMediaPlaybackTicket } from '../../security/media-playback-ticket.js';
 import { setGatewayPrincipal } from '../../security/gateway-principal.js';
+import { overrideRequestClientKind } from './client-metadata.js';
 import { isP2pIngress, isTunnelIngress, resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
 import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from '../../security/tunnel-browser.js';
 import { createLogger, logAuthEvent } from '../../../utils/logger.js';
@@ -227,6 +228,7 @@ export function auth(config?: AuthConfig) {
             void ensureCloudCellCatalogWarm();
           }
         }
+        overrideRequestClientKind(c, result.claims.kind);
         setGatewayPrincipal(c, {
           kind: 'owner',
           principalId: result.claims.sub,

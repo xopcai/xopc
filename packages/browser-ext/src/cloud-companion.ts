@@ -15,6 +15,7 @@ import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client'
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { executeExtensionRelayInput, wrapRelayResult } from './cdp-relay';
+import { getBrowserExtensionClientHeaders, getBrowserExtensionVersion } from './client-metadata';
 import { fitBrowserControlResultToFrame } from './result-budget';
 
 export const CLOUD_COMPANION_STORAGE_KEY = 'xopc.browser.cloud-companion';
@@ -309,9 +310,9 @@ export class CloudExtensionStandbyBridge {
     const clientId = crypto.randomUUID();
     const endpointId = `${deviceId}:browser`;
     const authHeaders = {
+      ...getBrowserExtensionClientHeaders(),
       Authorization: `Bearer ${companionToken}`,
       'Content-Type': 'application/json',
-      'x-xopc-client-kind': 'browser_extension',
     };
 
     const client = new RealtimeClient({
@@ -325,7 +326,6 @@ export class CloudExtensionStandbyBridge {
           headers: authHeaders,
           body: JSON.stringify({
             clientId,
-            clientKind: 'browser_extension',
             protocolVersion: REALTIME_PROTOCOL_VERSION,
           }),
           signal,
@@ -368,7 +368,7 @@ export class CloudExtensionStandbyBridge {
           kind: 'browser',
           platform: 'chrome',
           displayName,
-          appVersion: 'cloud-companion',
+          appVersion: getBrowserExtensionVersion(),
           availability: 'background',
           nonce: crypto.randomUUID(),
           signedAt: Date.now(),

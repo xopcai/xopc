@@ -1,3 +1,9 @@
+import {
+  CLIENT_BUILD_HEADER,
+  CLIENT_KIND_HEADER,
+  CLIENT_PLATFORM_HEADER,
+  CLIENT_VERSION_HEADER,
+} from '@xopcai/gateway-contract';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,8 +30,19 @@ function createApp() {
   return { app, issue };
 }
 
+function ticketHeaders(overrides: Record<string, string> = {}) {
+  return {
+    'Content-Type': 'application/json',
+    [CLIENT_KIND_HEADER]: 'ios',
+    [CLIENT_VERSION_HEADER]: '0.0.241',
+    [CLIENT_BUILD_HEADER]: '241',
+    [CLIENT_PLATFORM_HEADER]: 'ios',
+    ...overrides,
+  };
+}
+
 function ticketBody(protocolVersion: number) {
-  return JSON.stringify({ clientId: 'mobile:phone', clientKind: 'mobile', protocolVersion });
+  return JSON.stringify({ clientId: 'ios:phone', protocolVersion });
 }
 
 describe('realtime ticket compatibility', () => {
@@ -33,11 +50,26 @@ describe('realtime ticket compatibility', () => {
     const { app, issue } = createApp();
     const response = await app.request('/api/realtime/tickets', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientId: 'mobile:phone', clientKind: 'mobile' }),
+      headers: ticketHeaders(),
+      body: JSON.stringify({ clientId: 'ios:phone' }),
     });
 
     expect(response.status).toBe(400);
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it('requires valid canonical X-Xopc-Client-* headers', async () => {
+    const { app, issue } = createApp();
+    const response = await app.request('/api/realtime/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: ticketBody(REALTIME_PROTOCOL_VERSION),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: 'INVALID_CLIENT_METADATA' },
+    });
     expect(issue).not.toHaveBeenCalled();
   });
 
@@ -48,7 +80,7 @@ describe('realtime ticket compatibility', () => {
     const { app, issue } = createApp();
     const response = await app.request('/api/realtime/tickets', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: ticketHeaders(),
       body: ticketBody(protocolVersion),
     });
 
@@ -64,11 +96,11 @@ describe('realtime ticket compatibility', () => {
     expect(issue).not.toHaveBeenCalled();
   });
 
-  it('issues a ticket when protocol versions match', async () => {
+  it('issues a ticket with client metadata when headers and protocol version match', async () => {
     const { app, issue } = createApp();
     const response = await app.request('/api/realtime/tickets', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: ticketHeaders(),
       body: ticketBody(REALTIME_PROTOCOL_VERSION),
     });
 
@@ -82,6 +114,14 @@ describe('realtime ticket compatibility', () => {
         },
       },
     });
-    expect(issue).toHaveBeenCalledOnce();
+    expect(issue).toHaveBeenCalledWith(
+      'ios:phone',
+      'ios',
+      expect.objectContaining({
+        clientVersion: '0.0.241',
+        clientBuild: '241',
+        clientPlatform: 'ios',
+      }),
+    );
   });
 });

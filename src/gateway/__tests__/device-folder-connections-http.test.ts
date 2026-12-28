@@ -67,8 +67,17 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
       return crypto.sign('sha256', Buffer.from(message), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
     }
     function owner(target: string, body?: unknown) {
-      return fetch(base + target, { method: body ? 'POST' : 'GET',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return fetch(base + target, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-Xopc-Client-Kind': 'electron',
+          'X-Xopc-Client-Version': '1.0.0',
+          'X-Xopc-Client-Platform': 'darwin',
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
     }
     function phone(displayName: string) {
       const keys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -89,7 +98,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
         { descriptor: calendar, execute }, { descriptor: deviceDataDescriptor('mobile.contacts.pick'), execute: async () => ({ content: [] }) },
       ]), getAvailability: () => 'foreground', createMessageId: crypto.randomUUID, authorize, confirm });
       const hello: EndpointHelloPayload = { endpointId: origin.endpointId, principalId: source.id, connectionInstanceId: crypto.randomUUID(),
-        displayName, kind: 'mobile', platform: 'ios', appVersion: '1', availability: 'foreground',
+        displayName, kind: 'mobile', platform: 'ios', appVersion: '1.0.0', availability: 'foreground',
         nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [calendar, deviceDataDescriptor('mobile.contacts.pick')] };
       hello.signature = sign(endpointHelloSigningPayload(hello), keys.privateKey);
       const connectionId = crypto.randomUUID();
@@ -194,8 +203,8 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
       hasCapabilityGrant: request => request.gatewayCapabilityAuthorized === true && desktopCapabilityStore.allows(request.descriptor.name),
       uploadFile: (grant, file, context) => uploadDesktopFrame({ base, token, endpointId, grant, file, ...context }) });
     const clientId = crypto.randomUUID();
-    client = new RealtimeClient({ clientId, clientKind: 'desktop', createMessageId: crypto.randomUUID,
-      issueTicket: async () => (await (await owner('/api/realtime/tickets', { clientId, clientKind: 'desktop', protocolVersion: REALTIME_PROTOCOL_VERSION })).json()).payload,
+    client = new RealtimeClient({ clientId, clientKind: 'electron', createMessageId: crypto.randomUUID,
+      issueTicket: async () => (await (await owner('/api/realtime/tickets', { clientId, protocolVersion: REALTIME_PROTOCOL_VERSION })).json()).payload,
       getWebSocketUrl: () => base.replace('http:', 'ws:') + '/api/realtime/v1/ws',
       createWebSocket: url => new WebSocket(url) as unknown as RealtimeWebSocket });
     let origin: EndpointTurnClaim | undefined;
@@ -206,7 +215,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
       getEnvironment: () => ({ timezone: 'Asia/Shanghai', locale }),
       createHello: async () => {
         const hello: EndpointHelloPayload = { principalId: desktopId, endpointId, displayName: registration.displayName,
-          kind: 'desktop', platform: 'darwin', appVersion: '1', availability: 'background', connectionInstanceId: crypto.randomUUID(),
+          kind: 'desktop', platform: 'darwin', appVersion: '1.0.0', availability: 'background', connectionInstanceId: crypto.randomUUID(),
           nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending', tools: registry.descriptors() };
         hello.signature = sign(endpointHelloSigningPayload(hello), keys.privateKey);
         return hello;

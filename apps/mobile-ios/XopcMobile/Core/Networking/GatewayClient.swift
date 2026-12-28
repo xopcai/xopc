@@ -403,7 +403,6 @@ struct GatewayClient: GatewayServing, Sendable {
     private func issueRealtimeTicket(clientID: String) async throws -> RealtimeTicket {
         let body = try encoder.encode(RealtimeTicketCommand(
             clientId: clientID,
-            clientKind: "mobile",
             protocolVersion: 2
         ))
         let envelope: GatewayEnvelope<RealtimeTicket> = try await request(

@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 
 import { createLogger } from '../../src/utils/logger.js';
+import { getElectronClientHeaders } from '../client-metadata.js';
 import type { DesktopGatewayTarget } from '../gateway/desktop-transport.js';
 
 const log = createLogger('CloudStandbyClient');
@@ -157,8 +158,8 @@ export class CloudStandbyClient {
       const wsUrl = `${target.origin.replace(/^http/i, 'ws')}/api/cloud/companion/ws`;
       const ws = new WebSocket(wsUrl, {
         headers: {
+          ...getElectronClientHeaders(),
           Authorization: `Bearer ${resolvedToken}`,
-          'x-xopc-client-kind': 'electron',
         },
         handshakeTimeout: 12_000,
       });
