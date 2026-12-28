@@ -80,8 +80,11 @@ export function newTask(title: string, body: string, idempotencyKey: string, pro
 }
 export function scheduledAutomationPatch(title: string, body: string, cron: string, existing: XopcAutomation,
   timeZone?: string): XopcAutomationWrite {
-  const trigger = JSON.parse(JSON.stringify(existing.trigger)) as XopcTrigger;
-  const action = JSON.parse(JSON.stringify(existing.action)) as XopcAutomationAction;
+  // Preserve server-owned fields on trigger/action without mutating the loaded record.
+  const triggerJson = JSON.stringify(existing.trigger);
+  const actionJson = JSON.stringify(existing.action);
+  const trigger = JSON.parse(triggerJson) as XopcTrigger;
+  const action = JSON.parse(actionJson) as XopcAutomationAction;
   const schedule = trigger.schedule;
   if (trigger.kind !== 'schedule' || schedule?.kind !== 'cron' || action.kind !== 'agent') {
     throw new Error('AUTOMATION_NOT_MOBILE_EDITABLE');

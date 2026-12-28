@@ -333,7 +333,7 @@ export interface XopcStreamEvent { type: string; status?: string; runId: string;
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }
 export interface XopcLiveActivityTool {
   id: string;
-  kind: string; // 'milestone' | 'tool'
+  kind: string;
   status: string;
   label?: string;
   ambientLabel?: string;
@@ -344,7 +344,7 @@ export interface XopcLiveActivityTool {
 }
 export interface XopcLiveStepRow {
   id: string;
-  kind: string; // 'milestone' | 'tool'
+  kind: string;
   title: string;
   target?: string;
   count: number;

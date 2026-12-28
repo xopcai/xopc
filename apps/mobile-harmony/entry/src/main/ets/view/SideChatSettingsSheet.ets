@@ -28,7 +28,7 @@ export struct XopcSideChatSettingsSheet {
   @Event onClose: () => void = (): void => {};
   @Event onOpenSideChat: (id: string) => void = (_id: string): void => {};
   @Event onPromoted: (conversationId: string) => void = (_conversationId: string): void => {};
-  @Local subPage: string = 'main'; // 'main' | 'agent' | 'model' | 'thinking' | 'all'
+  @Local subPage: string = 'main';
   @Local busy: boolean = false;
   @Local nowMs: number = Date.now();
 
