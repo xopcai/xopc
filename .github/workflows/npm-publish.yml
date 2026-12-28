@@ -58,9 +58,31 @@ jobs:
           echo "::error::Bump the npm version before preparing a release candidate."
           exit 1
 
-  tests:
+  test-evidence:
     needs: preflight
     if: needs.preflight.outputs.exists != 'true' && needs.preflight.outputs.candidate == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    outputs:
+      run_id: ${{ steps.evidence.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26.12.1
+      - name: Look up the successful main CI test suite
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/find-release-test-evidence.mjs
+
+  tests:
+    needs: [preflight, test-evidence]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' &&
+          needs.preflight.outputs.exists != 'true' && needs.preflight.outputs.candidate == '' &&
+          needs.test-evidence.outputs.run_id == '' }}
     uses: ./.github/workflows/test-suite.yml
 
   build:
@@ -104,11 +126,11 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [preflight, tests, build]
+    needs: [preflight, test-evidence, tests, build]
     if: >-
       ${{ !cancelled() && !inputs.prepare_only && needs.preflight.result == 'success' &&
           (needs.preflight.outputs.candidate != '' || needs.preflight.outputs.exists == 'true' ||
-           (needs.tests.result == 'success' && needs.build.result == 'success')) }}
+           ((needs.tests.result == 'success' || needs.test-evidence.outputs.run_id != '') && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

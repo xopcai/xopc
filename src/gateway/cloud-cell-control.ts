@@ -11,8 +11,8 @@ import { createLogger } from '../utils/logger.js';
 import { queryLogs } from '../utils/logger/log-store.js';
 import type { LogEntry, LogLevel, LogQuery } from '../utils/logger/types.js';
 import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from './cloud-cell-companion-hint.js';
+import { ensureCloudCellCatalogWarm } from './cloud-cell-catalog-warm.js';
 import {
-  ensureCloudCellCatalogWarm,
   getCloudCellModelTokenStatus,
   ingestCloudCellModelToken,
   type CloudCellModelTokenStatus,

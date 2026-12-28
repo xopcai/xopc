@@ -9,7 +9,11 @@ export async function checkNpmPublication({ name, version, tag, expectedSha256 }
   const endpoint = `https://registry.npmjs.org/${encodeURIComponent(name)}`;
   const get = async (url, timeoutMs = 30_000) => {
     const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'Cache-Control': 'no-cache' } });
-    assert(response.ok, `Public registry returned HTTP ${response.status}`);
+    if (!response.ok) {
+      const message = `Public registry returned HTTP ${response.status}`;
+      if ([404, 408, 429].includes(response.status) || response.status >= 500) throw new Error(message);
+      assert.fail(message);
+    }
     return response;
   };
   const metadata = await (await get(`${endpoint}/${encodeURIComponent(version)}`)).json();
@@ -17,7 +21,7 @@ export async function checkNpmPublication({ name, version, tag, expectedSha256 }
   assert.equal(metadata.version, version, 'Published version differs');
   if (tag) {
     const tagged = await (await get(`${endpoint}/${encodeURIComponent(tag)}`)).json();
-    assert.equal(tagged.version, version, `npm tag ${tag} points to a different version`);
+    if (tagged.version !== version) throw new Error(`npm tag ${tag} points to a different version`);
   }
   const url = new URL(metadata.dist.tarball);
   assert(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org', 'Unexpected npm tarball origin');
@@ -32,7 +36,11 @@ export async function checkNpmPublication({ name, version, tag, expectedSha256 }
 export async function waitForNpmPublication(options, { check = checkNpmPublication, wait = delay, now = Date.now, log = console.log } = {}) {
   const deadline = now() + (options.timeoutMs ?? 25 * 60_000);
   for (;;) {
-    try { return await check(options); } catch (error) {
+    try {
+      return await check(options);
+    } catch (error) {
+      // Integrity, identity and disallowed HTTP responses require intervention.
+      if (error?.code === 'ERR_ASSERTION') throw error;
       const remaining = deadline - now();
       if (remaining <= 0) throw error;
       log(`Waiting for public npm availability: ${error.message}`);

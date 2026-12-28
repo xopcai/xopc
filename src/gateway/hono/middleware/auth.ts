@@ -21,12 +21,12 @@ import {
 } from '../../rate-limit/index.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
 import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../../security/cloud-edge-assertion.js';
+import { ensureCloudCellCatalogWarm } from '../../cloud-cell-catalog-warm.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
   CLOUD_CELL_MODEL_TOKEN_HEADER,
   CLOUD_CELL_SHARE_TOKEN_HEADER,
   CLOUD_CELL_SHARE_URL_HEADER,
-  ensureCloudCellCatalogWarm,
   ingestCloudCellModelToken,
   ingestCloudCellShareToken,
 } from '../../cloud-cell-model-auth.js';

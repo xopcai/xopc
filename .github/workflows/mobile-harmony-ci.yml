@@ -47,7 +47,13 @@ on:
       - "apps/mobile-harmony/**"
       - "native/xopc-link/**"
       - "packages/gateway-contract/**"
-      - "src/**"
+      - "packages/realtime-protocol/**"
+      - "packages/endpoint-tools-protocol/**"
+      - "scripts/generate-brand-assets.mjs"
+      - "src/gateway/**"
+      - "src/realtime/**"
+      - "src/storage/**"
+      - "src/notifications/**"
       - "package.json"
       - "web/package.json"
       - "patches/**"
@@ -66,7 +72,13 @@ on:
       - "apps/mobile-harmony/**"
       - "native/xopc-link/**"
       - "packages/gateway-contract/**"
-      - "src/**"
+      - "packages/realtime-protocol/**"
+      - "packages/endpoint-tools-protocol/**"
+      - "scripts/generate-brand-assets.mjs"
+      - "src/gateway/**"
+      - "src/realtime/**"
+      - "src/storage/**"
+      - "src/notifications/**"
       - "package.json"
       - "web/package.json"
       - "patches/**"
@@ -85,8 +97,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ inputs.prepare_only && 'mobile-harmony-candidate' || (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') || format('mobile-harmony-ci-{0}', github.run_id) }}
-  cancel-in-progress: false
+  group: >-
+    ${{ inputs.prepare_only && 'mobile-harmony-candidate' ||
+        (github.event_name == 'workflow_dispatch' && inputs.release_channel != 'none' && 'mobile-harmony-release') ||
+        ((github.event_name == 'push' || github.event_name == 'pull_request') && format('mobile-harmony-ci-{0}-{1}', github.event_name, github.event.pull_request.number || github.ref)) ||
+        format('mobile-harmony-ci-{0}', github.run_id) }}
+  cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && !inputs.prepare_only }}
 
 jobs:
   host-checks:
@@ -200,8 +216,14 @@ jobs:
         env:
           HUAWEI_AGC_ACCESS_TOKEN: mock-token
         run: node --test apps/mobile-harmony/tests/releaseAgcTest.test.mjs
-      - run: pnpm run harmony:verify --host-only
+      - name: Verify HarmonyOS host checks
         if: inputs.batch_candidate == ''
+        env:
+          ROUTINE_CI: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+        run: |
+          args=(--host-only)
+          if [[ "$ROUTINE_CI" == true ]]; then args+=(--skip-root-typecheck); fi
+          pnpm run harmony:verify "${args[@]}"
 
   native-build:
     name: API 23+ HAP and APP (SDK 26)

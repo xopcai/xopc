@@ -25,7 +25,7 @@ run('pnpm', ['exec', 'vitest', 'run',
   'src/notifications/__tests__/harmony-push.test.ts',
   'src/notifications/__tests__/service.test.ts',
   'src/notifications/__tests__/store.test.ts']);
-run('pnpm', ['run', 'typecheck']);
+if (!process.argv.includes('--skip-root-typecheck')) run('pnpm', ['run', 'typecheck']);
 if (process.argv.includes('--host-only')) process.exit(0);
 if (!existsSync(join(project, 'oh_modules'))) throw new Error('Run ohpm install in apps/mobile-harmony first.');
 for (const mode of ['debug', 'release']) {

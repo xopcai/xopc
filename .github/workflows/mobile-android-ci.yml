@@ -9,6 +9,11 @@ on:
       - "scripts/apps/mobile-native/**"
       - "native/xopc-link/**"
       - "package.json"
+      - "web/package.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
@@ -20,6 +25,11 @@ on:
       - "scripts/apps/mobile-native/**"
       - "native/xopc-link/**"
       - "package.json"
+      - "web/package.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".pnpmfile.cjs"
+      - "patches/**"
       - "packages/markdown-math/**"
       - "packages/chart-spec/**"
       - "pnpm-lock.yaml"
@@ -33,7 +43,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Check Android build inputs
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compare Android build inputs
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          native="$(node scripts/apps/mobile-native/native-ci-scope.mjs android "$BASE_SHA" "$GITHUB_SHA")"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.native != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

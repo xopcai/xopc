@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { classifyReleaseTestJobs, hasReleaseTestEvidence, isReleaseTestRun } from '../find-release-test-evidence.mjs';
+import { checkReleaseManifests } from '../local-release-preflight.mjs';
 import { describeDispatch } from '../release-batch-report.mjs';
 import { candidateArtifacts, verifyCandidateArtifacts, verifyCandidateMain } from '../release-candidate.mjs';
+import { canRetryUnassignedCandidate } from '../watch-release-candidate.mjs';
 
 const candidate = '1'.repeat(40);
 const newer = '2'.repeat(40);
@@ -91,5 +94,76 @@ describe('release dispatch target', () => {
     const failed = { state: 'failure', createdAt, completedAt };
     expect(describeDispatch([...submissions(completedAt).slice(1), failed], Date.parse('2026-12-27T16:00:00Z')))
       .toMatchObject({ elapsedSeconds: 1140, dispatchSeconds: null, withinTarget: null, state: 'failed' });
+  });
+});
+
+describe('candidate infrastructure recovery', () => {
+  const run = { status: 'completed', conclusion: 'failure', run_attempt: 1 };
+  const job = {
+    id: 10, conclusion: 'cancelled', labels: ['macos-latest'], runner_id: null, runner_name: '', steps: [],
+  };
+  const noRunner = async () => [{ message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }];
+
+  it('retries up to maxRetries when macOS jobs failed to acquire a runner', async () => {
+    expect(await canRetryUnassignedCandidate(run, [job], noRunner)).toBe(true);
+    expect(await canRetryUnassignedCandidate({ ...run, conclusion: 'cancelled' }, [job], noRunner)).toBe(true);
+    expect(await canRetryUnassignedCandidate({ ...run, run_attempt: 2 }, [job], noRunner)).toBe(true);
+    expect(await canRetryUnassignedCandidate({ ...run, run_attempt: 3 }, [job], noRunner)).toBe(false);
+    expect(await canRetryUnassignedCandidate({ ...run, run_attempt: 2 }, [job], noRunner, { maxRetries: 1 })).toBe(false);
+    expect(await canRetryUnassignedCandidate(run, [job], async () => [])).toBe(false);
+    expect(await canRetryUnassignedCandidate(run, [job], async () => [
+      ...await noRunner(), { message: 'The run was canceled by @maintainer.' },
+    ])).toBe(false);
+  });
+
+  it('preserves compilation and test failures for investigation', async () => {
+    const compileFailure = { ...job, runner_id: 42, conclusion: 'failure' };
+    expect(await canRetryUnassignedCandidate(run, [job, compileFailure], noRunner)).toBe(false);
+  });
+});
+
+describe('candidate test reuse', () => {
+  const repository = 'xopcai/xopc';
+  const trustedRun = {
+    path: '.github/workflows/ci.yml', head_repository: { full_name: repository },
+    head_branch: 'main', event: 'push', head_sha: candidate,
+  };
+  const jobs = [
+    { name: 'Test', conclusion: 'success', steps: [{ name: 'Verify all test shards', conclusion: 'success' }] },
+    ...[1, 2, 3, 4].map((shard) => ({
+      name: `test_shards / Test shard (${shard}/4)`,
+      conclusion: 'success',
+      steps: [{ name: 'Run tests', conclusion: 'success' }],
+    })),
+  ];
+
+  it('requires four successful test steps and the aggregate job', () => {
+    expect(hasReleaseTestEvidence(jobs)).toBe(true);
+    expect(hasReleaseTestEvidence(jobs.slice(1))).toBe(false);
+    expect(hasReleaseTestEvidence(jobs.slice(0, 4))).toBe(false);
+    expect(hasReleaseTestEvidence([
+      ...jobs.slice(0, 4), { ...jobs[4], steps: [{ name: 'Run tests', conclusion: 'skipped' }] },
+    ])).toBe(false);
+  });
+
+  it('requires the same source in this repository and the trusted CI workflow', () => {
+    expect(isReleaseTestRun(trustedRun, repository, candidate)).toBe(true);
+    expect(isReleaseTestRun(trustedRun, repository, newer)).toBe(false);
+    expect(isReleaseTestRun({ ...trustedRun, event: 'pull_request' }, repository, candidate)).toBe(false);
+    expect(isReleaseTestRun({ ...trustedRun, head_repository: { full_name: 'fork/xopc' } }, repository, candidate)).toBe(false);
+  });
+
+  it('classifies in-progress, failed, and passed test shards independently of other CI jobs', () => {
+    expect(classifyReleaseTestJobs(jobs)).toBe('passed');
+    expect(classifyReleaseTestJobs([
+      ...jobs.slice(0, 4), { ...jobs[4], status: 'in_progress', conclusion: null },
+    ])).toBe('pending');
+    expect(classifyReleaseTestJobs([
+      ...jobs.slice(0, 4), { ...jobs[4], status: 'completed', conclusion: 'failure' },
+    ])).toBe('failed');
+  });
+
+  it('verifies local release manifests are consistent', () => {
+    expect(checkReleaseManifests().ok).toBe(true);
   });
 });

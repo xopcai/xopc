@@ -29,6 +29,13 @@ describe('public npm publication verification', () => {
     fetch.mockImplementationOnce(async () => Response.json({ version: '0.0.438' }));
     await expect(checkNpmPublication(options, fetch)).rejects.toThrow('tag latest');
   });
+  it('stops immediately on a digest mismatch', async () => {
+    const wait = vi.fn();
+    const check = () => checkNpmPublication({ ...options, expectedSha256: 'wrong' }, registry());
+    await expect(waitForNpmPublication(options, { check, wait })).rejects.toThrow('tested build');
+    expect(wait).not.toHaveBeenCalled();
+  });
+
   it('waits through scanning and enforces a bounded deadline', async () => {
     let now = 0;
     const wait = vi.fn(async (ms: number) => { now += ms; });

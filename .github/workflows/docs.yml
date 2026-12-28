@@ -11,6 +11,10 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - '!docs/design/**'
+      - '!docs/adr/**'
+      - '!docs/mobile-reference/**'
+      - '!docs/articles/**'
       - '.github/workflows/docs.yml'
 
 permissions:

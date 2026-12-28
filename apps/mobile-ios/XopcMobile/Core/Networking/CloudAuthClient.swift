@@ -27,8 +27,8 @@ enum XopcClientMetadata {
     }()
 
     static let userAgent: String = {
-        let os = ProcessInfo.processInfo.operatingSystemVersion
-        let osVer = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersion
+        let osVer = "\(osVersion.majorVersion).\(osVersion.minorVersion).\(osVersion.patchVersion)"
         var parts = [platform, osVer]
         if let build {
             parts.append("build/\(build)")

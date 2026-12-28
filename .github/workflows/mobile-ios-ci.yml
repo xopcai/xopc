@@ -73,6 +73,8 @@ jobs:
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v6
       - name: Install native iOS tools
@@ -102,11 +104,21 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
-      - name: Cache Swift package repositories
+      - name: Cache Swift packages
         uses: actions/cache@v5
         continue-on-error: true
         with:
-          path: ${{ runner.temp }}/xopc-swift-packages/repositories
-          key: swiftpm-repositories-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}
+          path: ${{ runner.temp }}/xopc-swift-packages
+          key: swiftpm-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}
+          restore-keys: |
+            swiftpm-v2-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Xcode simulator DerivedData
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/xopc-derived-data-sim
+          key: ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-${{ hashFiles('apps/mobile-ios/**/*.swift') }}
+          restore-keys: |
+            ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-
       - name: Run simulator tests for release reuse
         uses: ./.github/actions/ios-simulator-tests

@@ -100,8 +100,8 @@ jobs:
       packages: write
 
   ios:
-    needs: [source, checks]
-    if: ${{ !cancelled() && needs.source.outputs.ios == 'true' && (inputs.lane == 'ios' || needs.checks.result == 'success') }}
+    needs: source
+    if: needs.source.outputs.ios == 'true'
     uses: ./.github/workflows/mobile-ios-testflight.yml
     with:
       prepare_only: true
@@ -111,8 +111,8 @@ jobs:
     secrets: inherit
 
   harmony:
-    needs: [source, checks]
-    if: ${{ !cancelled() && needs.source.outputs.harmony == 'true' && (inputs.lane == 'harmony' || needs.checks.result == 'success') }}
+    needs: source
+    if: needs.source.outputs.harmony == 'true'
     uses: ./.github/workflows/mobile-harmony-ci.yml
     with:
       prepare_only: true
@@ -122,8 +122,8 @@ jobs:
     secrets: inherit
 
   electron:
-    needs: [source, checks]
-    if: ${{ !cancelled() && needs.source.outputs.electron == 'true' && (inputs.lane == 'electron' || needs.checks.result == 'success') }}
+    needs: source
+    if: needs.source.outputs.electron == 'true'
     uses: ./.github/workflows/electron-build.yml
     with:
       prepare_only: true
@@ -147,11 +147,7 @@ jobs:
     needs: source
     if: inputs.lane == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        command: ['pnpm run lint', 'pnpm -C web run react-doctor', 'pnpm run mobile:test:stream']
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5
@@ -160,4 +156,11 @@ jobs:
           node-version: 26.12.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ${{ matrix.command }}
+      - name: Lint
+        run: pnpm run lint
+      - name: Architecture check
+        run: pnpm run depcheck
+      - name: React Doctor
+        run: pnpm -C web run react-doctor
+      - name: Mobile streaming contracts
+        run: pnpm run mobile:test:stream

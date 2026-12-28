@@ -27,10 +27,10 @@ import {
 } from '../../../channels/slack-runtime-bridge.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
+import { ensureCloudCellCatalogWarm } from '../../cloud-cell-catalog-warm.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
   CLOUD_CELL_MODEL_TOKEN_HEADER,
-  ensureCloudCellCatalogWarm,
   ingestCloudCellModelToken,
 } from '../../cloud-cell-model-auth.js';
 import {
