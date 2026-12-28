@@ -125,10 +125,9 @@ export struct XopcFloatingTabBar {
     return tab === 'notes' && this.recordingAvailable;
   }
 
-  private triggerHaptic(stage: 'threshold' | 'commit'): void {
-    const duration = stage === 'threshold' ? 24 : 16;
+  private triggerThresholdHaptic(): void {
     try {
-      vibrator.startVibration({ type: 'time', duration }, { id: 0, usage: 'touch' }).catch((): void => {});
+      vibrator.startVibration({ type: 'time', duration: 12 }, { id: 0, usage: 'touch' }).catch((): void => {});
     } catch (_) {
       // Ignore on devices or emulators without vibrator support.
     }
@@ -220,7 +219,7 @@ export struct XopcFloatingTabBar {
         this.clearArmTimer();
         this.activeTouchTab = '';
       } else if (signal === 'threshold_entered') {
-        this.triggerHaptic('threshold');
+        this.triggerThresholdHaptic();
       }
       return;
     }
@@ -237,7 +236,6 @@ export struct XopcFloatingTabBar {
       if (result.action === 'commit') {
         this.suppressNextClickTab = tab;
         this.scheduleSuppressClickReset(tab);
-        this.triggerHaptic('commit');
         this.triggerCommitEcho(tab);
         this.onClearUnread(tab);
       } else if (result.action === 'rebound') {

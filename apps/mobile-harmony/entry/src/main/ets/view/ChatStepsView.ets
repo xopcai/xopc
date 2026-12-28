@@ -1,4 +1,3 @@
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcComposerSpring, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatRow, XopcLiveStepRow } from '../model/chat';
@@ -346,7 +345,7 @@ export struct XopcChatStepsView {
           .clickEffect(xopcClickEffect())
           .enabled(!this.stopping)
           .accessibilityText($r('app.string.stop'))
-          .onClick((): void => { xopcHaptic('medium'); this.onStop(); })
+          .onClick((): void => { this.onStop(); })
         }
       }
       .width('100%')

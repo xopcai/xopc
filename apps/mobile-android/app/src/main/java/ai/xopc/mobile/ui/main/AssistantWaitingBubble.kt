@@ -64,7 +64,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -122,7 +121,6 @@ internal fun LiveExecutionStatusBar(
     progress.executionDrawerRows(isAssistant = isAssistantChat)
   }
   val canExpandDetails = drawerRows.isNotEmpty()
-  val view = LocalView.current
 
   LaunchedEffect(progress.runId, canExpandDetails) {
     if (!canExpandDetails) {
@@ -322,7 +320,7 @@ internal fun LiveExecutionStatusBar(
         val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
           Surface(
-            onClick = { XopcHaptics.heavy(view); onStopRun() },
+            onClick = onStopRun,
             enabled = !stoppingRun,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

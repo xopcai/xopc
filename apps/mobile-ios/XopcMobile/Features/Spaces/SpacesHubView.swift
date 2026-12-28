@@ -37,7 +37,6 @@ struct SpacesHubView: View {
     @State private var hoveredTab: MobileTab?
     @State private var hoveringUnpinZone = false
     @State private var dragStartFeedback = 0
-    @State private var dropSuccessFeedback = 0
     @State private var undoToastMessage: String?
     @State private var undoPreviousLayout: SpacesLayout?
     @State private var undoDismissTask: Task<Void, Never>?
@@ -157,9 +156,7 @@ struct SpacesHubView: View {
         .coordinateSpace(name: "spaces-hub-root")
         .onPreferenceChange(SpaceDragSlotFrameKey.self) { slotFrames = $0 }
         .onPreferenceChange(SpaceUnpinZoneFrameKey.self) { unpinZoneFrame = $0 }
-        .sensoryFeedback(.impact(weight: .medium), trigger: dragStartFeedback)
-        .sensoryFeedback(.success, trigger: dropSuccessFeedback)
-        .sensoryFeedback(.selection, trigger: hoveredTab)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: dragStartFeedback)
         .navigationTitle("我的应用")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1024,7 +1021,6 @@ private extension SpacesHubView {
 
         if shouldUnpin {
             let next = BottomTabLayoutEditor.unpinSpace(layout: layout, extensionID: space.extensionId)
-            dropSuccessFeedback += 1
             Task { await applyLayoutWithFeedback(next, toast: "已取消「\(space.name)」的底栏固定") }
             return
         }
@@ -1036,7 +1032,6 @@ private extension SpacesHubView {
         ) else {
             return
         }
-        dropSuccessFeedback += 1
         let outcome = BottomTabLayoutEditor.evaluateDrop(
             layout: layout,
             draggedExtensionID: space.extensionId,

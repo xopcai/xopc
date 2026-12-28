@@ -257,7 +257,6 @@ private extension RealtimeVoiceCallView {
                 }
             }
             control("结束", image: "phone.down.fill", active: true, destructive: true) {
-                MobileHaptics.medium()
                 Task { await call.end() }
             }
             .accessibilityIdentifier("voice-call-end")

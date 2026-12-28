@@ -3,14 +3,14 @@ import UIKit
 
 @MainActor
 private final class SwipeToReplyHaptics {
-    private let generator = UIImpactFeedbackGenerator(style: .medium)
+    private let generator = UIImpactFeedbackGenerator(style: .light)
 
     func prepare() {
         generator.prepare()
     }
 
     func triggerArmed() {
-        generator.impactOccurred(intensity: 1.0)
+        generator.impactOccurred(intensity: 0.7)
         generator.prepare()
     }
 }

@@ -11,7 +11,6 @@ import {
 } from '../model/voice';
 import { attachmentMime } from '../common/attachments';
 import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { xopcHaptic } from '../common/haptics';
 import { xopcClickEffect, xopcFadeTransition, xopcMotionDuration } from '../common/motionTokens';
 import { appThemeColors, xopcRoundedClip, XopcThemeColors } from '../common/themePalette';
 import { optimizeImageForUpload } from '../service/imageUploadOptimizer';
@@ -371,7 +370,6 @@ export struct XopcVoiceCallView {
           .backgroundColor(approval.riskLevel === 'high' ? this.colors.danger : this.colors.accent)
           .fontColor(approval.riskLevel === 'high' ? Color.White : this.colors.onAccent)
           .onClick((): void => {
-            xopcHaptic('medium');
             this.call.submitApprovalDecision(approval.requestId, 'approve', 'tap');
           })
         Button($r('app.string.voice_call_deny'))
@@ -381,7 +379,6 @@ export struct XopcVoiceCallView {
           .backgroundColor(this.colors.input)
           .fontColor(this.colors.foreground)
           .onClick((): void => {
-            xopcHaptic('selection');
             this.call.submitApprovalDecision(approval.requestId, 'reject', 'tap');
           })
       }.width('100%')
@@ -599,7 +596,7 @@ export struct XopcVoiceCallView {
       SymbolGlyph($r('sys.symbol.phone')).fontSize(17).fontColor([Color.White]).rotate({ angle: 135 })
     }.id('voice-call-mini-end').width(32).height(32).padding(0).backgroundColor(this.colors.danger)
       .margin({ right: 6 }).responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-      .accessibilityText($r('app.string.voice_call_end')).onClick((): void => { xopcHaptic('medium'); this.call.end(); })
+      .accessibilityText($r('app.string.voice_call_end')).onClick((): void => { this.call.end(); })
   }
 
   build() {
@@ -792,7 +789,7 @@ export struct XopcVoiceCallView {
                 .id('voice-call-end')
                 .width(52).height(52).padding(0).backgroundColor(this.colors.danger)
                 .clickEffect(xopcClickEffect())
-                .onClick((): void => { xopcHaptic('medium'); this.call.end(); })
+                .onClick((): void => { this.call.end(); })
               Text($r('app.string.voice_call_end')).fontSize(11).fontColor(this.colors.secondary)
             }.width(64)
           }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 26 })

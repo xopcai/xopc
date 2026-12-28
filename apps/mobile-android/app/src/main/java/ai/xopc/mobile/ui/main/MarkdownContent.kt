@@ -65,7 +65,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.window.Dialog
@@ -963,7 +962,6 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
   var copied by remember { mutableStateOf(false) }
   var copyJob by remember { mutableStateOf<Job?>(null) }
   val scope = rememberCoroutineScope()
-  val view = LocalView.current
   val streaming = LocalStreamingMarkdown.current
   val commentColor = MaterialTheme.colorScheme.onSurfaceVariant
   val semanticColors = LocalNoteSemanticColors.current
@@ -1001,7 +999,6 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
           if (onCopyCode != null) {
             TextButton(
               onClick = {
-                XopcHaptics.confirm(view)
                 onCopyCode(raw)
                 copied = true
                 copyJob?.cancel()
@@ -1229,7 +1226,6 @@ private fun MarkdownTable(
     var tableCopyJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val view = LocalView.current
     val isZh = context.resources.configuration.locales[0].language == "zh"
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       if (!streaming && allRows.isNotEmpty()) {
@@ -1240,7 +1236,6 @@ private fun MarkdownTable(
         ) {
           TextButton(
             onClick = {
-              XopcHaptics.confirm(view)
               copyMarkdownTableToClipboard(context, allRows)
               tableCopied = true
               tableCopyJob?.cancel()
@@ -1591,7 +1586,6 @@ private fun MarkdownTableFullScreenDialog(
   var copied by remember { mutableStateOf(false) }
   var copyJob by remember { mutableStateOf<Job?>(null) }
   val scope = rememberCoroutineScope()
-  val view = LocalView.current
   val hScroll = rememberScrollState()
   val vScroll = rememberScrollState()
   val totalWidth = widths.fold(0.dp) { acc, w -> acc + w }
@@ -1617,7 +1611,6 @@ private fun MarkdownTableFullScreenDialog(
         }
         Spacer(Modifier.weight(1f))
         TextButton(onClick = {
-          XopcHaptics.confirm(view)
           onCopy()
           copied = true
           copyJob?.cancel()

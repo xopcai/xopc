@@ -145,7 +145,6 @@ struct RealtimeVoiceApprovalCardView: View {
 
             HStack(spacing: 10) {
                 Button(AppLocalization.string("允许继续", locale: locale)) {
-                    MobileHaptics.medium()
                     onDecision(true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -154,7 +153,6 @@ struct RealtimeVoiceApprovalCardView: View {
                 .accessibilityIdentifier("voice-approval-approve")
 
                 Button(AppLocalization.string("拒绝", locale: locale)) {
-                    MobileHaptics.selection()
                     onDecision(false)
                 }
                 .buttonStyle(.bordered)
@@ -267,7 +265,6 @@ struct RealtimeVoiceArtifactCardView: View {
                 if !artifact.content.isEmpty {
                     Button {
                         UIPasteboard.general.string = artifact.content
-                        MobileHaptics.success()
                         copied = true
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))

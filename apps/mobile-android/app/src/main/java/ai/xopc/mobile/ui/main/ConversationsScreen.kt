@@ -833,7 +833,7 @@ internal fun ConversationCard(conversation: ConversationSummary, showTime: Boole
         onMenu(); true
       })
     }.combinedClickable(onClick = onClick,
-    onLongClick = onMenu?.let { action -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); action() } },
+    onLongClick = onMenu?.let { action -> { haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate); action() } },
     onLongClickLabel = if (onMenu != null) stringResource(R.string.conversations_more_actions) else null),
     shape = shape,
     color = if (selected) MaterialTheme.colorScheme.primaryContainer

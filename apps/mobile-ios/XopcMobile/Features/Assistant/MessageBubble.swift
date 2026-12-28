@@ -52,7 +52,6 @@ struct MessageBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 184
     @ScaledMetric(relativeTo: .body) private var userPreviewHeight: CGFloat = 104
-    @State private var copyHapticCount = 0
     @ScaledMetric(relativeTo: .body) private var previewFadeHeight: CGFloat = 48
     @ScaledMetric(relativeTo: .body) private var assistantTextSize = MobileTextStyle.body.size
     @State private var isActionsPresented = false
@@ -152,7 +151,6 @@ struct MessageBubble: View {
         // Keep accessibility bounds on the bubble before expanding its alignment frame.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
-        .sensoryFeedback(.success, trigger: copyHapticCount)
         .frame(maxWidth: .infinity, alignment: message.role == "user" ? .trailing : .leading)
         .swipeToReply(
             enabled: canSwipeToReply && onReply != nil && message.canQuote && !isSelectingText && !isDetailPresented && !isActionsPresented
@@ -208,7 +206,6 @@ struct MessageBubble: View {
                 sourceText: selectionSnapshotText,
                 markdownParts: selectionSnapshotParts,
                 onAskInSideChat: message.role == "assistant" ? onAskInSideChat : nil,
-                onCopied: { copyHapticCount += 1 },
                 onDismiss: { isSelectingText = false }
             )
         }
@@ -329,7 +326,6 @@ struct MessageBubble: View {
                 if !message.text.isEmpty {
                     Button("复制", systemImage: "doc.on.doc") {
                         UIPasteboard.general.string = displayedAssistantText ?? message.text
-                        copyHapticCount += 1
                     }
                     .accessibilityIdentifier("chat-copy-\(message.id)")
                     Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
@@ -355,7 +351,6 @@ struct MessageBubble: View {
             if !message.text.isEmpty {
                 Button("复制", systemImage: "doc.plaintext") {
                     UIPasteboard.general.string = message.text
-                    copyHapticCount += 1
                 }
                 .accessibilityIdentifier("chat-user-copy-\(message.id)")
                 Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
@@ -522,7 +517,6 @@ struct MessageBubble: View {
         if !message.text.isEmpty {
             Button("复制", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = message.text
-                copyHapticCount += 1
             }
             .accessibilityIdentifier("chat-copy-\(message.id)")
             Button("选择文本", systemImage: "text.cursor") { presentTextSelection() }
@@ -575,7 +569,6 @@ struct MessageBubble: View {
         if !codeBlocks.isEmpty {
             Button("复制代码", systemImage: "chevron.left.forwardslash.chevron.right") {
                 UIPasteboard.general.string = codeBlocks
-                copyHapticCount += 1
             }
         }
     }

@@ -122,7 +122,6 @@ struct LiveExecutionStatusBar: View {
 
                 if isActivelyRunning, let onStop {
                     Button {
-                        MobileHaptics.medium()
                         onStop()
                     } label: {
                         if isStopping {

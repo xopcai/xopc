@@ -1,6 +1,5 @@
 import { authenticateBrowserVaultBiometric } from '../common/biometricGate';
 import { xopcMoreIcon } from '../common/designTokens';
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcPopTransition, xopcSnapSpring, xopcWithMotion } from '../common/motionTokens';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { BrowserVaultButton } from './BrowserVaultButton';
@@ -594,7 +593,6 @@ export struct XopcBrowserTakeoverWorkbench {
           const id = this.live.conversationId;
           const target = this.live.status;
           if (target?.browserSessionId) {
-            xopcHaptic('medium');
             void this.live.stopTask(id, target);
           }
         })
@@ -619,7 +617,6 @@ export struct XopcBrowserTakeoverWorkbench {
         .clickEffect(xopcClickEffect())
         .enabled(this.live.busyAction === '')
         .onClick((): void => {
-          xopcHaptic('medium');
           void this.live.completeHandback();
         })
 

@@ -27,7 +27,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -468,7 +467,6 @@ internal fun VoiceCallOverlay(
       ),
     ) {
       val scheme = MaterialTheme.colorScheme
-      val orbView = LocalView.current
       val transcriptScroll = rememberScrollState()
       LaunchedEffect(
         voiceCall.userText,
@@ -693,11 +691,9 @@ internal fun VoiceCallOverlay(
                 approval = pendingApproval,
                 busy = pendingApproval.requestId in voiceCall.resolvingApprovalIds,
                 onApprove = {
-                  XopcHaptics.selection(orbView)
                   voiceCall.submitApprovalDecision(pendingApproval.requestId, allow = true, source = "tap")
                 },
                 onDeny = {
-                  XopcHaptics.selection(orbView)
                   voiceCall.submitApprovalDecision(pendingApproval.requestId, allow = false, source = "tap")
                 },
               )
@@ -788,14 +784,10 @@ internal fun VoiceCallOverlay(
               enabled = stopEnabled,
               tag = "voice-stop-reply",
             ) {
-              XopcHaptics.heavy(orbView)
               voiceCall.stopReply()
             }
             TextButton(
-              onClick = {
-                XopcHaptics.heavy(orbView)
-                voiceScope.launch { voiceCall.stop() }
-              },
+              onClick = { voiceScope.launch { voiceCall.stop() } },
               contentPadding = PaddingValues(4.dp),
               modifier = Modifier.testTag("voice-end"),
             ) {
@@ -839,7 +831,6 @@ internal fun VoiceCallOverlay(
     properties = PopupProperties(focusable = false),
   ) {
     val scheme = MaterialTheme.colorScheme
-    val miniView = LocalView.current
     Surface(
       onClick = { onExpandedChange(true) },
       shape = CircleShape,
@@ -918,10 +909,7 @@ internal fun VoiceCallOverlay(
           }
         }
         IconButton(
-          onClick = {
-            XopcHaptics.heavy(miniView)
-            voiceScope.launch { voiceCall.stop() }
-          },
+          onClick = { voiceScope.launch { voiceCall.stop() } },
           modifier = Modifier
             .size(44.dp)
             .testTag("voice-mini-end"),
@@ -1540,7 +1528,6 @@ private fun VoiceWorkspaceDrawerSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val view = LocalView.current
   XopcBottomSheet(
     drawerHeightFraction = 0.78f,
     onDismissRequest = onDismiss,
@@ -1571,11 +1558,9 @@ private fun VoiceWorkspaceDrawerSheet(
             approval = pending,
             busy = pending.requestId in voiceCall.resolvingApprovalIds,
             onApprove = {
-              XopcHaptics.selection(view)
               voiceCall.submitApprovalDecision(pending.requestId, allow = true, source = "tap")
             },
             onDeny = {
-              XopcHaptics.selection(view)
               voiceCall.submitApprovalDecision(pending.requestId, allow = false, source = "tap")
             },
           )

@@ -383,7 +383,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             if isTakeover {
                 let resolvedReady = store.looksResolved || status?.looksResolved == true
                 Button {
-                    MobileHaptics.medium()
                     Task { await store.handback() }
                 } label: {
                     HStack(spacing: 5) {
@@ -407,7 +406,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 .accessibilityIdentifier("browser-takeover-handback")
             } else if status?.isInteractive == true {
                 Button {
-                    MobileHaptics.medium()
                     Task { await store.takeover() }
                 } label: {
                     HStack(spacing: 5) {

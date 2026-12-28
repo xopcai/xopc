@@ -711,9 +711,6 @@ internal fun SpacesHubScreen(
       val expanded = Rect(rect.left - 8f, rect.top - 72f, rect.right + 8f, rect.bottom + 72f)
       expanded.contains(windowPos)
     }?.key
-    if (matched != hoveredTab && matched != null) {
-      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
     hoveredTab = matched
   }
 
@@ -726,13 +723,11 @@ internal fun SpacesHubScreen(
     hoveringUnpinZone = false
 
     if (shouldUnpin) {
-      haptics.performHapticFeedback(HapticFeedbackType.LongPress)
       applyWithToast(BottomTabLayoutEditor.unpinSpace(layout, space.extensionId), "已取消「${space.name}」的底栏固定")
       return
     }
     if (targetTab == null) return
     val next = BottomTabLayoutEditor.applyDrop(layout, space.extensionId, targetTab, installedIds) ?: return
-    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     val toast = when (val outcome = BottomTabLayoutEditor.evaluateDrop(layout, space.extensionId, targetTab, installedIds)) {
       BottomTabDropOutcome.SwapPinned -> "已互换底栏应用位置"
       is BottomTabDropOutcome.ReplacePinned -> "已用「${space.name}」替换「${spaceLabels[outcome.existingExtensionId] ?: outcome.existingExtensionId}」"
@@ -907,7 +902,7 @@ internal fun SpacesHubScreen(
                         var currentWindowPos = Offset.Zero
                         detectDragGesturesAfterLongPress(
                           onDragStart = { startOffset ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                             currentWindowPos = cardWindowOrigin + startOffset
                             dragWindowOffset = currentWindowPos
                             draggedSpace = space

@@ -25,7 +25,6 @@ struct ChatTextSelectionSheet: View {
     @State private var plainDocumentText = ""
     @State private var command: ChatSelectionCommand?
     @State private var commandSeq = 0
-    @State private var copyHapticCount = 0
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -96,7 +95,6 @@ struct ChatTextSelectionSheet: View {
             bottomActionBar
         }
         .background(mobileTheme.panel)
-        .sensoryFeedback(.success, trigger: copyHapticCount)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-text-selection-sheet")
         .mobileSheetPreset(.large)
@@ -182,7 +180,6 @@ struct ChatTextSelectionSheet: View {
     private func performCopy(_ text: String) {
         guard !text.isEmpty else { return }
         UIPasteboard.general.string = text
-        copyHapticCount += 1
         onCopied?()
         onDismiss()
     }

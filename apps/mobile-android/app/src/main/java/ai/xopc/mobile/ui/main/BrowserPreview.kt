@@ -2736,7 +2736,7 @@ private fun AndroidManagedBrowserPreview(
           if (ownControl) {
             val resolvedReady = looksResolved || status?.looksResolved == true
             Button(
-              onClick = { XopcHaptics.heavy(view); completeHandback() },
+              onClick = { completeHandback() },
               enabled = !busy,
               colors = if (resolvedReady) {
                 ButtonDefaults.buttonColors(containerColor = statusColors.successSoft, contentColor = statusColors.success)
@@ -2760,7 +2760,7 @@ private fun AndroidManagedBrowserPreview(
             }
           } else if (!ended && !privacyPaused) {
             Button(
-              onClick = { XopcHaptics.heavy(view); startTakeover() },
+              onClick = { startTakeover() },
               enabled = canTakeover,
               modifier = Modifier.height(36.dp).testTag("managed-browser-takeover"),
               contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),

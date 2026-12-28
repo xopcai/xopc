@@ -477,7 +477,6 @@ struct AssistantComposer: View {
 
     private var stopAction: some View {
         Button {
-            MobileHaptics.medium()
             onStop?()
         } label: {
             ZStack {

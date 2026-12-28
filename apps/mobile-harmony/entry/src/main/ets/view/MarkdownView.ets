@@ -2,7 +2,6 @@ import { XopcChartMarkdownView } from './ChartMarkdownView';
 import { XopcMathMarkdownView } from './MathMarkdownView';
 import { mayContainMath, mathCandidateCount } from '../common/mathMarkdown';
 import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_EXIT_MS, xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { common } from '@kit.AbilityKit';
@@ -371,7 +370,6 @@ export struct XopcMarkdownView {
   private async copyTable(rows: XopcMarkdownTableRow[], blockId: string): Promise<void> {
     try {
       await copyChatMessage(markdownTableToTsv(rows));
-      xopcHaptic('success');
       if (this.mounted) {
         this.copiedTableBlockId = blockId;
         if (this.copiedTableTimer !== -1) clearTimeout(this.copiedTableTimer);
@@ -447,7 +445,6 @@ export struct XopcMarkdownView {
   private async copyCode(text: string, blockId: string = ''): Promise<void> {
     try {
       await copyChatMessage(text);
-      xopcHaptic('success');
       if (blockId && this.mounted) {
         this.copiedCodeBlockId = blockId;
         if (this.copiedCodeTimer !== -1) {

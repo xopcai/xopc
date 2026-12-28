@@ -3,7 +3,6 @@ import {
   extractDisplayDomain,
   snapPipCorner,
 } from '../common/browserLiveCoordinate';
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcFadeTransition, xopcSnapSpring, xopcWithMotion } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcBrowserLiveController } from '../service/browserLiveAccess';
@@ -227,7 +226,6 @@ export struct XopcBrowserLiveHost {
       .clickEffect(xopcClickEffect())
       .onClick((): void => {
         if (this.live.conversationId) {
-          xopcHaptic('medium');
           void this.live.startTakeover(this.live.conversationId);
         }
       })

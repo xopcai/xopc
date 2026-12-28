@@ -4,7 +4,6 @@ import {
   BrowserLiveStatus,
   extractDisplayDomain,
 } from '../common/browserLiveCoordinate';
-import { xopcHaptic } from '../common/haptics';
 import { xopcClickEffect, xopcRevealTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
@@ -642,7 +641,7 @@ export struct XopcFloatingBrowserBar {
         .backgroundColor(this.colors.accent)
         .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { xopcHaptic('medium'); this.onHandback(); })
+        .onClick((): void => { this.onHandback(); })
       } else if (this.needsSourceDevice()) {
         Button({ type: ButtonType.Normal }) {
           Text($r('app.string.browser_takeover_continue'))
@@ -672,7 +671,6 @@ export struct XopcFloatingBrowserBar {
         .enabled(!this.busy)
         .onClick((): void => {
           if (this.isWaiting()) {
-            xopcHaptic('medium');
             this.onTakeover();
           } else {
             this.onOpen();
@@ -696,7 +694,7 @@ export struct XopcFloatingBrowserBar {
         .backgroundColor(this.colors.dangerSoft)
         .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { xopcHaptic('medium'); this.onStopTask(); })
+        .onClick((): void => { this.onStopTask(); })
       }
     }
     .id('chat-floating-browser-bar')

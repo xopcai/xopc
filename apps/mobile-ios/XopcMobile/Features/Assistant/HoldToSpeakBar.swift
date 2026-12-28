@@ -107,7 +107,6 @@ struct HoldToSpeakBar: View {
                 let resolved = VoiceReleaseAction.resolve(drag.translation, current: destination)
                 if resolved != destination {
                     destination = resolved
-                    MobileHaptics.selection()
                 }
             }
             .onEnded { drag in finish(VoiceReleaseAction.resolve(drag.translation, current: destination)) })
@@ -146,7 +145,7 @@ struct HoldToSpeakBar: View {
     private func begin() {
         guard !held, !converting else { return }
         held = true
-        MobileHaptics.medium()
+        MobileHaptics.light()
         onStart()
         pending?.cancel()
         pending = Task {
@@ -163,14 +162,12 @@ struct HoldToSpeakBar: View {
         destination = .send
         pending?.cancel()
         guard action != .cancel, recorder.isRecording else {
-            MobileHaptics.warning()
             recorder.cancel()
             return
         }
         let audio = recorder.finishRecording()
         recorder.cancel()
         guard let audio, audio.duration >= 0.35 else {
-            MobileHaptics.warning()
             return
         }
         if action == .text {

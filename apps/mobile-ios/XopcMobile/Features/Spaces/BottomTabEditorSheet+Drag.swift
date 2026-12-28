@@ -139,7 +139,6 @@ extension BottomTabEditorSheet {
                 draggedTab: tab,
                 installedExtensionIDs: installedIDs
             ) {
-                dropSuccessFeedback += 1
                 let remaining = destination.tabs.count - 1
                 commit(next, summary: isZh ? "已将「\(label)」移出底栏（\(remaining)/\(BottomTabLayoutEditor.maxBottomTabs)）" : "Removed \(label) (\(remaining)/\(BottomTabLayoutEditor.maxBottomTabs))")
             } else {
@@ -154,7 +153,6 @@ extension BottomTabEditorSheet {
                 targetIndex: destination.index,
                 installedExtensionIDs: installedIDs
             )
-            dropSuccessFeedback += 1
             commit(next, summary: isZh ? "已调整「\(label)」的位置" : "Reordered \(label)")
         }
     }
@@ -167,7 +165,6 @@ extension BottomTabEditorSheet {
                 draggedTab: .pinnedSpace(extID),
                 installedExtensionIDs: installedIDs
             ) {
-                dropSuccessFeedback += 1
                 commit(next, summary: isZh ? "已将「\(label)」移出底栏（\(destination.tabs.count - 1)/\(BottomTabLayoutEditor.maxBottomTabs)）" : "Unpinned \(label)")
             } else {
                 statusBanner = isZh ? "底部导航至少保留 \(BottomTabLayoutEditor.minBottomTabs) 项" : "Keep at least \(BottomTabLayoutEditor.minBottomTabs) bottom tabs"
@@ -182,7 +179,6 @@ extension BottomTabEditorSheet {
                 installedExtensionIDs: installedIDs
             ) {
                 pendingPinSpaceID = nil
-                dropSuccessFeedback += 1
                 commit(next, summary: isZh ? "已将「\(label)」加入底栏第 \(destination.index + 1) 位" : "Added \(label) to slot \(destination.index + 1)")
             }
         } else if destination.index >= 1, destination.index < destination.tabs.count {
@@ -194,7 +190,6 @@ extension BottomTabEditorSheet {
                 installedExtensionIDs: installedIDs
             ) {
                 pendingPinSpaceID = nil
-                dropSuccessFeedback += 1
                 let summary = isSpacePinned(extID)
                     ? (isZh ? "已调整「\(label)」的位置" : "Reordered \(label)")
                     : (isZh ? "已用「\(label)」替换「\(tabTitle(for: targetTab))」" : "Replaced \(tabTitle(for: targetTab)) with \(label)")
@@ -216,7 +211,6 @@ extension BottomTabEditorSheet {
                 insertIndex: destination.index,
                 installedExtensionIDs: installedIDs
             ) {
-                dropSuccessFeedback += 1
                 commit(next, summary: isZh ? "已将「\(label)」加入底栏第 \(destination.index + 1) 位" : "Added \(label) to slot \(destination.index + 1)")
             }
         } else if destination.index >= 1, destination.index < destination.tabs.count {
@@ -227,7 +221,6 @@ extension BottomTabEditorSheet {
                 targetTab: targetTab,
                 installedExtensionIDs: installedIDs
             ) {
-                dropSuccessFeedback += 1
                 commit(next, summary: isZh ? "已用「\(label)」替换「\(tabTitle(for: targetTab))」" : "Replaced \(tabTitle(for: targetTab)) with \(label)")
             }
         }

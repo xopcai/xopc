@@ -218,7 +218,6 @@ struct BrowserLiveHost: View {
 
                 if canTakeover {
                     Button {
-                        MobileHaptics.medium()
                         Task { await store.takeover() }
                     } label: {
                         Text("我来操作")

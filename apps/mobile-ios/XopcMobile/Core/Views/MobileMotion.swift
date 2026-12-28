@@ -69,8 +69,8 @@ enum MobileHaptics {
     private static let selectionGenerator = UISelectionFeedbackGenerator()
     private static let notificationGenerator = UINotificationFeedbackGenerator()
 
-    static func light() {
-        lightGenerator.impactOccurred()
+    static func light(intensity: CGFloat = 0.7) {
+        lightGenerator.impactOccurred(intensity: intensity)
     }
 
     static func medium() {

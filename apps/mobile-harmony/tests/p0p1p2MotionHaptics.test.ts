@@ -23,6 +23,9 @@ describe('mobile P0-P2 motion, haptics, composer, and browser polish contracts',
     expect(haptics).not.toMatch(/catch\s*\{\s*\}/);
     expect(floatingTabBar).not.toContain('xopcHaptic(');
     expect(chatView).not.toContain("onSend: (): void => { xopcHaptic(");
+    expect(chatSteps).not.toContain('xopcHaptic(');
+    expect(browserWorkbench).not.toContain('xopcHaptic(');
+    expect(browserBanner).not.toContain('xopcHaptic(');
   });
 
   it('exposes composer spring and pop transition motion primitives', () => {
