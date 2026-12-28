@@ -25,7 +25,7 @@ import {
 } from '../../../tasks/index.js';
 import { listActiveChatSchedulesByConversation } from '../../../chat-schedules/repository.js';
 import { getSessionMetadata, isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../../../storage/sqlite/index.js';
-import { listKnowledgeItems, writeKnowledgeItem } from '../../../knowledge/index.js';
+import { buildNewDocMarkdown, formatMemoryEntryLine, getMemoryFileStore, listIndexedMemoryEntries } from '../../../memory-store/index.js';
 import { parseActivityIncludeRelated, parseActivityQuery } from './activity.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { ProjectDeletionBlockedError, ProjectWorkspaceInUseError } from '../../../projects/project-service.js';
@@ -262,31 +262,57 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
     const loop = buildProjectLoopOverview({
       project,
       tasks: projectTasks,
-      knowledgeItems: listKnowledgeItems({ statuses: ['active'], limit: 500 })
-        .filter((item) => item.scope.type === 'project' && item.scope.id === project.id)
-        .slice(0, 5),
+      knowledgeItems: listIndexedMemoryEntries({ projectId: project.id, onlyMatchingProject: true, limit: 5 })
+        .map((entry) => ({
+          id: entry.entryKey,
+          kind: entry.sectionTitle || entry.docKind,
+          content: entry.cleanText,
+          updatedAt: entry.updatedAt,
+          status: 'active',
+        })),
     });
-    const record = writeKnowledgeItem({
-      kind: 'note',
-      scope: { type: 'project', id: project.id },
-      sourceAgentId: resolveProjectAgentId({
-        config: service.currentConfig,
-        projects: service.projects,
+    const content = buildProjectDigestKnowledgeContent({ ...loop, projectName: project.name });
+    const docId = `project-digest:${project.id}`;
+    const relPath = `projects/${project.id}-digest.md`;
+    const raw = [
+      buildNewDocMarkdown({
+        id: docId,
+        title: `${project.name} Digest`,
+        kind: 'project',
+        scope: `project:${project.id}`,
+        scopeType: 'project',
+        scopeId: project.id,
         projectId: project.id,
-      }),
-      content: buildProjectDigestKnowledgeContent({ ...loop, projectName: project.name }),
-      canonicalKey: `project-digest:${project.id}`,
-      source: {
-        provider: 'project-digest',
-      },
-      confidence: 0.75,
-      importance: 0.7,
-      status: 'active',
-      originClass: 'system',
-      replaceExisting: true,
+        summary: `Project digest for ${project.name}`,
+      }).trimEnd(),
+      '',
+      '## Project Digest',
+      ...content
+        .split('\n')
+        .map((line) => line.replace(/^[-*]\s+/, '').trim())
+        .filter(Boolean)
+        .map((line) => formatMemoryEntryLine({
+          content: line,
+          origin: 'learned',
+          sourceRef: `xopc://project/${project.id}/digest`,
+        })),
+      '',
+    ].join('\n');
+    const saved = await getMemoryFileStore().upsertRawDocByPath(relPath, raw, {
+      actor: 'background_learn',
+      reason: `Update project digest for ${project.name}`,
     });
-    if (!record.item) return c.json({ ok: false, error: 'This memory was deleted and automatic recreation is disabled.' }, 409);
-    return c.json({ ok: true, knowledge: record.item }, 201);
+    return c.json({
+      ok: true,
+      knowledge: {
+        id: saved.doc.docId,
+        canonicalKey: docId,
+        kind: 'note',
+        scope: { type: 'project', id: project.id },
+        content,
+        updatedAt: Date.now(),
+      },
+    }, 201);
   });
 
   authenticated.post('/api/projects/:id/blockers', async (c) => {
@@ -550,25 +576,48 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
       conversationId,
       typeof body.summary === 'string' ? body.summary : undefined,
     );
-    const record = writeKnowledgeItem({
-      kind: 'episode',
-      scope: { type: 'project', id: projectId },
-      sourceAgentId: session.routing?.agentId ?? 'main',
-      sourceConversationId: conversationId,
-      content,
-      canonicalKey: `project-session-summary:${projectId}:${conversationId}`,
-      source: {
-        provider: 'project-summary',
-        sessionEntryId: conversationId,
-      },
-      confidence: typeof body.confidence === 'number' ? body.confidence : 0.7,
-      importance: 0.6,
-      status: 'active',
-      originClass: 'agent',
-      replaceExisting: true,
+    const docId = `project-session-summary:${projectId}:${conversationId}`;
+    const relPath = `projects/${projectId}-session-${conversationId.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 36)}.md`;
+    const raw = [
+      buildNewDocMarkdown({
+        id: docId,
+        title: `${project.name} Session Summary`,
+        kind: 'project',
+        scope: `project:${projectId}`,
+        scopeType: 'project',
+        scopeId: projectId,
+        projectId,
+        summary: `Session summary for ${conversationId}`,
+      }).trimEnd(),
+      '',
+      '## Session Summary',
+      ...content
+        .split('\n')
+        .map((line) => line.replace(/^[-*]\s+/, '').trim())
+        .filter(Boolean)
+        .map((line) => formatMemoryEntryLine({
+          content: line,
+          origin: 'learned',
+          sourceRef: `xopc://chat/${conversationId}`,
+        })),
+      '',
+    ].join('\n');
+    const saved = await getMemoryFileStore().upsertRawDocByPath(relPath, raw, {
+      actor: 'agent_tool',
+      conversationId,
+      reason: `Save session summary for project ${project.name}`,
     });
-    if (!record.item) return c.json({ ok: false, error: 'This memory was deleted and automatic recreation is disabled.' }, 409);
-    return c.json({ ok: true, knowledge: record.item }, 201);
+    return c.json({
+      ok: true,
+      knowledge: {
+        id: saved.doc.docId,
+        canonicalKey: docId,
+        kind: 'episode',
+        scope: { type: 'project', id: projectId },
+        content,
+        updatedAt: Date.now(),
+      },
+    }, 201);
   });
 
   authenticated.get('/api/projects/:projectId/operating-view', (c) => {

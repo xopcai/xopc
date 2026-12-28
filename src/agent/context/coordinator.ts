@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
-import type { KnowledgeReadPolicy } from '../../knowledge/index.js';
+import type { KnowledgeReadPolicy } from '../../user-context/domain.js';
 import {
   DEFAULT_SIDECAR_FIRST_REQUEST_WAIT_MS,
   getMemoryFileStore,
@@ -140,10 +140,9 @@ export class ExecutionContextCoordinator {
       workspaceId,
       projectId,
       conversationId,
-      maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
       maxKnowledge,
-      includeUserModel: access.userModel && !stableSystemContext,
-      includeKnowledge: access.knowledge && !markdownSucceeded,
+      includeUserModel: access.userModel,
+      includeKnowledge: access.knowledge,
       knowledgePolicy: access.knowledgePolicy,
     });
     if (!disableDeepRecall && this.options.getSessionStore && this.options.planRecallQueries) {
@@ -151,14 +150,9 @@ export class ExecutionContextCoordinator {
       const firstRequestWaitMs = this.options.sidecarFirstRequestWaitMs ?? DEFAULT_SIDECAR_FIRST_REQUEST_WAIT_MS;
       const recallRequest = {
         query, agentId, workspaceId, projectId, conversationId,
-        maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
         maxKnowledge, knowledgePolicy: access.knowledgePolicy,
       };
-      const baseSnapshot: ExecutionContext = {
-        ...context,
-        assertions: [...context.assertions],
-        knowledge: [...context.knowledge],
-      };
+      const baseSnapshot: ExecutionContext = { ...context };
       const raced = await this.sidecar.raceOrBackground({
         conversationId,
         query,
@@ -197,20 +191,18 @@ export class ExecutionContextCoordinator {
     }
     this.currentBySession.set(conversationId, context);
 
-    // Retain tool_gate rules and deep recall evidence from legacy execution context when present
-    const legacyFiltered: ExecutionContext = {
+    // Retain tool_gate rules, structured goals/priorities fallback, and deep recall evidence
+    const structuredFiltered: ExecutionContext = {
       ...context,
-      assertions: stableSystemContext ? [] : context.assertions,
       goals: stableSystemContext ? [] : context.goals,
       priorities: stableSystemContext ? [] : context.priorities,
-      knowledge: markdownRecallItems.length > 0 || (markdownSucceeded && access.knowledge) ? [] : context.knowledge,
       rules: markdownSucceeded ? context.rules.filter((r) => r.enforcementLevel === 'tool_gate') : context.rules,
     };
-    const fitted = fitExecutionContextToChars(legacyFiltered, maxChars);
+    const fitted = fitExecutionContextToChars(structuredFiltered, maxChars);
     const rendered = [markdownDynamic, fitted.rendered].filter(Boolean).join('\n\n');
     const contextItemCount = markdownRecallItems.length
-      + fitted.context.rules.length + fitted.context.assertions.length
-      + fitted.context.goals.length + fitted.context.priorities.length + fitted.context.knowledge.length
+      + fitted.context.rules.length
+      + fitted.context.goals.length + fitted.context.priorities.length
       + (fitted.context.recall?.evidence.length ?? 0);
     recordExecutionContext(context, {
       turnId,

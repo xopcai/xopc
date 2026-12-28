@@ -2,15 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { consentFilteredText } from '../user-context/sources/consent-fields.js';
 import { replaceKnowledgeChunks } from './chunks.js';
-import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { clearMemoryAudit } from '../user-context/memory-suppression.js';
 import { getActiveUnderstandingConsent } from '../user-context/sources/consent-repository.js';
-import {
-  listKnowledgeItems,
-  transitionKnowledgeStatus,
-  writeKnowledgeItem,
-} from './repository.js';
 import {
   claimKnowledgeSourceItems,
   completeKnowledgeSourceItemSynthesis,
@@ -39,22 +32,6 @@ export type KnowledgeSynthesisBatchResult = {
 
 export type ConnectedKnowledgePruneResult = { rawDeleted: number; derivedDeleted: number };
 
-function providerId(item: KnowledgeSourceItem): string {
-  const connectorId = item.metadata.connectorId;
-  return typeof connectorId === 'string' && connectorId.trim()
-    ? connectorId.trim() : item.sourceInstanceId.split(':')[0] || 'connected-source';
-}
-
-function ownerAgentId(item: KnowledgeSourceItem, fallback: string): string {
-  const value = item.metadata.agentId;
-  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
-}
-
-function ownerWorkspaceId(item: KnowledgeSourceItem, fallback: string): string {
-  const value = item.metadata.workspaceId;
-  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
-}
-
 function boundedText(item: KnowledgeSourceItem): string {
   const value = item.normalizedText?.trim() ?? '';
   return value.length > MAX_ITEM_CHARS ? `${value.slice(0, MAX_ITEM_CHARS)}\n…` : value;
@@ -81,71 +58,41 @@ export class ConnectedKnowledgePipeline {
     };
     for (const item of claimed) {
       try {
-        let content = boundedText(item);
-        const existing = listKnowledgeItems({ recordClass: 'source_index', limit: 2_000 })
-          .find((entry) => entry.canonicalKey === `source-item:${item.sourceInstanceId}:${item.externalId}`);
+        const db = getSqliteDatabase();
+        const content = boundedText(item);
         if (item.deletedAt) {
-          if (existing) transitionKnowledgeStatus({
-            id: existing.id,
-            status: 'archived',
-            actor: 'runtime',
-            reason: 'Connected source item was deleted.',
-          });
+          replaceKnowledgeChunks(db, item);
           completeKnowledgeSourceItemSynthesis({ itemId: item.id, workerId: this.workerId, status: 'ignored' });
           result.ignored += 1;
           continue;
         }
         if (!content || item.sensitivity === 'secret' || item.sensitivity === 'regulated') {
+          replaceKnowledgeChunks(db, { ...item, normalizedText: undefined });
           completeKnowledgeSourceItemSynthesis({ itemId: item.id, workerId: this.workerId, status: 'ignored' });
           result.ignored += 1;
           continue;
         }
-        const grant = getSqliteDatabase().prepare(`SELECT grant_id FROM understanding_source_grants
+        const grant = db.prepare(`SELECT grant_id FROM understanding_source_grants
           WHERE status = 'active' AND json_extract(config_json, '$.sourceInstanceId') = ? LIMIT 1`)
           .get(item.sourceInstanceId) as { grant_id: string } | undefined;
         const consent = grant ? getActiveUnderstandingConsent(grant.grant_id) : undefined;
         const filtered = consent ? item.itemType === 'local_file'
           ? consent.allowedFields.includes('content') ? item.normalizedText : undefined
-          : consentFilteredText(item.normalizedText, new Set(consent.allowedFields)) : undefined;
-        if (consent) content = (filtered ?? '').slice(0, MAX_ITEM_CHARS);
-        replaceKnowledgeChunks(getSqliteDatabase(), { ...item, normalizedText: filtered, consentReceiptId: consent?.id });
-        if (!content.trim()) {
+          : consentFilteredText(item.normalizedText, new Set(consent.allowedFields)) : content;
+        const effectiveText = (filtered ?? '').slice(0, MAX_ITEM_CHARS).trim();
+        replaceKnowledgeChunks(db, {
+          ...item,
+          normalizedText: effectiveText || undefined,
+          consentReceiptId: consent?.id,
+        });
+        if (!effectiveText) {
           completeKnowledgeSourceItemSynthesis({ itemId: item.id, workerId: this.workerId, status: 'ignored' });
           result.ignored += 1;
           continue;
         }
-        const evidence = createContextEvidence({
-          sourceType: 'connector',
-          sourceInstanceId: item.sourceInstanceId, sourceItemId: item.id,
-          sourceRef: `knowledge-source://${item.id}`, contentHash: item.contentHash,
-          trustLevel: 'untrusted', observedAt: Date.parse(item.sourceUpdatedAt ?? item.updatedAt),
-        });
-        const written = writeKnowledgeItem({
-          verification: 'supported', claimMode: 'reported', sensitivity: item.sensitivity,
-          evidence: [{ id: evidence.id, contentHash: item.contentHash, consentReceiptId: consent?.id }],
-          kind: 'workspace_fact',
-          scope: { type: 'workspace', id: ownerWorkspaceId(item, this.options.workspaceId) },
-          content,
-          canonicalKey: `source-item:${item.sourceInstanceId}:${item.externalId}`,
-          recordClass: 'source_index',
-          status: 'active',
-          confidence: 0.78,
-          importance: 0.5,
-          validFrom: Date.parse(item.occurredAt ?? item.sourceUpdatedAt ?? item.updatedAt),
-          originClass: 'untrusted',
-          sourceAgentId: ownerAgentId(item, this.options.agentId),
-          source: {
-            provider: providerId(item),
-            sourceInstanceId: item.sourceInstanceId,
-            sourceItemId: item.id,
-            payloadRef: item.payloadRef,
-            consentReceiptId: consent?.id,
-          },
-          replaceExisting: true,
-        });
         completeKnowledgeSourceItemSynthesis({ itemId: item.id, workerId: this.workerId, status: 'completed' });
         result.completed += 1;
-        if (written.item) result.recordIds.push(written.item.id);
+        result.recordIds.push(item.id);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         completeKnowledgeSourceItemSynthesis({
@@ -189,18 +136,13 @@ export class ConnectedKnowledgePipeline {
       const expiredSourceQuery = `SELECT item_id FROM knowledge_source_items
         WHERE source_instance_id = ? AND retention_class = 'bounded'
           AND COALESCE(source_updated_at, occurred_at, updated_at) < ?`;
-      const indexes = db.prepare(`SELECT knowledge_id FROM knowledge_items
-        WHERE record_class = 'source_index'
-          AND json_extract(source_json, '$.sourceItemId') IN (${expiredSourceQuery})`)
-        .all(sourceInstanceId, olderThanMs) as Array<{ knowledge_id: string }>;
-      for (const item of indexes) {
-        clearMemoryAudit(db, 'knowledge', item.knowledge_id);
-        db.prepare('DELETE FROM knowledge_items WHERE knowledge_id = ?').run(item.knowledge_id);
-      }
+      const chunkCountRow = db.prepare(`SELECT COUNT(*) AS count FROM knowledge_source_chunks
+        WHERE source_item_id IN (${expiredSourceQuery})`)
+        .get(sourceInstanceId, olderThanMs) as { count?: number } | undefined;
       db.prepare(`UPDATE context_evidence SET redacted_excerpt = NULL
         WHERE source_item_id IN (${expiredSourceQuery})`).run(sourceInstanceId, olderThanMs);
       const rawDeleted = pruneBoundedKnowledgeSourceItems(sourceInstanceId, olderThanMs);
-      return { rawDeleted, derivedDeleted: indexes.length };
+      return { rawDeleted, derivedDeleted: Number(chunkCountRow?.count ?? 0) };
     });
   }
 }

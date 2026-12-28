@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, parse } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse } from 'node:path';
 import { setImmediate as yieldIO } from 'node:timers/promises';
-import { resolveSkillsDir } from '../config/paths.js';
+import { resolveMemoryDir, resolveSkillsDir } from '../config/paths.js';
 import { resolveWorkspaceSkillsDir } from '../agent/skills/workspace-skills-dir.js';
 import { ProjectService } from '../projects/project-service.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
-import { listKnowledgeItems } from '../knowledge/index.js';
 import { digest } from './files.js';
 import { canonicalTarget } from './planner.js';
 import { detectImportSources } from './sources.js';
@@ -16,9 +15,23 @@ import { ImportError, type ImportSource, type ImportInventory, type StoredInvent
 export function contextKey(candidate: ImportCandidate) {
   return `product-import:${candidate.source}:${digest(candidate.location)}`;
 }
-export function existingContext(candidate: ImportCandidate, projectId?: string) {
-  return listKnowledgeItems({ canonicalKey: contextKey(candidate), scope: projectId ? { type: 'project', id: projectId } : { type: 'global' },
-    statuses: ['active', 'candidate', 'needs_review', 'stale', 'archived', 'rejected'] })[0];
+export function contextRelPath(candidate: ImportCandidate, projectId?: string): string {
+  const hash = digest(candidate.location).slice(0, 20);
+  return projectId
+    ? `projects/${projectId}-import-${candidate.source}-${hash}.md`
+    : `topics/import-${candidate.source}-${hash}.md`;
+}
+export function existingContext(candidate: ImportCandidate, projectId?: string): { id: string; relPath: string; hash?: string } | undefined {
+  const relPath = contextRelPath(candidate, projectId);
+  const fullPath = join(resolveMemoryDir(), relPath);
+  if (!existsSync(fullPath)) return undefined;
+  const raw = readFileSync(fullPath, 'utf8');
+  const hashMatch = raw.match(/<!--\s*import-hash:\s*([a-f0-9]+)\s*-->/i);
+  return {
+    id: contextKey(candidate),
+    relPath,
+    hash: hashMatch?.[1],
+  };
 }
 export function publicInventory(inventory: StoredInventory): ImportInventory {
   return {
@@ -95,7 +108,7 @@ export async function scanProduct(service: ImportService, source: ImportSource, 
       } else if (item.status === 'ready') {
         const existing = !parent || parent.projectId ? existingContext(candidate, parent?.projectId) : undefined;
         if (existing) {
-          item.status = existing.source.hash === candidate.hash ? 'existing' : 'blocked';
+          item.status = existing.hash === candidate.hash ? 'existing' : 'blocked';
           item.reason = item.status === 'blocked' ? 'Previously imported context has changed; existing content will be kept.' : undefined;
         }
       }

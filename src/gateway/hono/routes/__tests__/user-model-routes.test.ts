@@ -8,13 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema, type Config } from '../../../../config/schema.js';
 import {
   closeXopcDatabase,
-  createContextEvidence,
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../../../storage/sqlite/index.js';
 import { upsertUnderstandingSourceGrant } from '../../../../user-context/sources/repository.js';
-import { linkAssertionEvidence, reconcileAssertion } from '../../../../user-model/index.js';
-import { writeKnowledgeItem } from '../../../../knowledge/index.js';
 import { registerUserModelRoutes } from '../user-model.js';
 
 describe('user model routes', () => {
@@ -88,36 +85,7 @@ describe('user model routes', () => {
     expect(config.userContext.knowledgeMemory.enabled).toBe(false);
   });
 
-  it('creates typed assertions, goals, and bounded priorities', async () => {
-    const assertionResponse = await app.request('/api/user-model/assertions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        predicate: 'preference.response_style',
-        value: 'concise',
-        statement: 'Prefer concise answers.',
-        kind: 'preference',
-        scope: { type: 'global' },
-        declaredImportance: 0.9,
-      }),
-    });
-    expect(assertionResponse.status).toBe(201);
-    const assertionResult = await assertionResponse.json() as { assertion: { id: string } };
-    expect(assertionResult).toMatchObject({
-      action: 'created', assertion: { authority: 'user_explicit', status: 'active' },
-    });
-
-    const currentView = await (await app.request(`/api/user-model/assertions/${assertionResult.assertion.id}`)).json();
-    const scopeResponse = await app.request(`/api/user-model/assertions/${assertionResult.assertion.id}/scope`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ scope: { type: 'agent', id: 'main' }, version: currentView.assertion.version }),
-    });
-    expect(scopeResponse.status).toBe(200);
-    await expect(scopeResponse.json()).resolves.toMatchObject({
-      assertion: { id: assertionResult.assertion.id, scope: { type: 'agent', id: 'main' } },
-    });
-
+  it('creates typed goals and bounded priorities', async () => {
     const goalResponse = await app.request('/api/user-model/goals', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -163,23 +131,10 @@ describe('user model routes', () => {
       priority: { id: priority.priority.id, validTo: revisedValidTo, status: 'active' },
     });
 
-    writeKnowledgeItem({
-      kind: 'workspace_fact', scope: { type: 'workspace', id: '/workspace' },
-      canonicalKey: 'source-item:gmail:message-1', content: '{"subject":"Build failed"}',
-      recordClass: 'source_index', confidence: 0.8, importance: 0.5,
-      originClass: 'untrusted', status: 'active',
-    });
-
     const summary = await app.request('/api/user-model');
     await expect(summary.json()).resolves.toMatchObject({
-      assertions: [{
-        predicate: 'preference.response_style',
-        scope: { type: 'agent', id: 'main' },
-        statement: 'Prefer concise answers.',
-      }],
-      counts: { activeAssertions: 1, activeGoals: 1, activePriorities: 1 },
+      counts: { activeGoals: 1, activePriorities: 1 },
       goals: [{ title: 'Ship a better user model' }],
-      knowledge: [],
     });
   });
 
@@ -218,7 +173,7 @@ describe('user model routes', () => {
     });
   });
 
-  it('returns global understanding with the channel that formed it', async () => {
+  it('returns active understanding source grants in the snapshot', async () => {
     const grant = upsertUnderstandingSourceGrant({
       sourceKey: 'local:apple-notes',
       adapterId: 'apple-notes',
@@ -232,34 +187,6 @@ describe('user model routes', () => {
       lastCollectedAt: 2_000,
       nowMs: 2_000,
     });
-    const evidence = createContextEvidence({
-      sourceType: 'runtime',
-      sourceRef: `understanding-source-grant:${grant.id}:candidate-1`,
-      trustLevel: 'trusted',
-      observedAt: 1_500,
-    });
-    const assertion = reconcileAssertion({
-      subject: { type: 'user', id: 'self' },
-      predicate: 'routine.work_discovery.weekly-planning',
-      cardinality: 'single',
-      scope: { type: 'global' },
-      kind: 'routine',
-      value: 'Plans the week on Mondays.',
-      normalizedValue: 'plans the week on mondays',
-      statement: 'Plans the week on Mondays.',
-      authority: 'user_explicit',
-      confidence: 1,
-      inferredImportance: 0.6,
-      consequence: 'low',
-      actionability: 0.6,
-      volatility: 'slow',
-      sensitivity: 'normal',
-      disclosurePolicy: 'referenceable',
-      observedAt: 1_500,
-      reviewAt: Date.now() + 86_400_000,
-      createdBy: 'runtime',
-    }, 1_500).assertion;
-    linkAssertionEvidence(assertion.id, evidence.id, 'supports', 0.8, 1_500);
 
     const response = await app.request('/api/user-model');
     expect(response.status).toBe(200);
@@ -272,21 +199,6 @@ describe('user model routes', () => {
         displayName: 'apple-notes',
         lastCollectedAt: 2_000,
       }],
-      assertions: [{
-        id: assertion.id,
-        scope: { type: 'global' },
-        sources: [{
-          id: 'source:apple-notes',
-          kind: 'local_source',
-          label: 'apple-notes',
-          category: 'notes',
-          observedAt: 1_500,
-        }],
-      }],
-    });
-    const listResponse = await app.request('/api/user-model/assertions');
-    await expect(listResponse.json()).resolves.toMatchObject({
-      assertions: [expect.objectContaining({ id: assertion.id, sources: [expect.objectContaining({ label: 'apple-notes' })] })],
     });
   });
 
@@ -302,7 +214,7 @@ describe('user model routes', () => {
     expect(response.status).toBe(400);
   });
 
-  it('updates explicit profile fields through the typed user model', async () => {
+  it('updates and clears explicit profile fields through user_profile_fields', async () => {
     const update = await app.request('/api/user-model/profile', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -318,18 +230,6 @@ describe('user model routes', () => {
       profile: { callName: 'Mic', role: 'Founder', timezone: 'Asia/Shanghai', locale: 'zh-CN' },
     });
 
-    const scoped = await app.request('/api/user-model/assertions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        predicate: 'identity.role',
-        value: 'Project lead',
-        statement: 'The user is the project lead in this project.',
-        kind: 'identity',
-        scope: { type: 'project', id: 'project-1' },
-      }),
-    });
-    expect(scoped.status).toBe(201);
     const summary = await app.request('/api/user-model');
     await expect(summary.json()).resolves.toMatchObject({ profile: { role: 'Founder' } });
 
@@ -343,36 +243,8 @@ describe('user model routes', () => {
     expect(result.profile).not.toHaveProperty('role');
   });
 
-  it('reviews candidate knowledge with optimistic concurrency', async () => {
-    const candidate = writeKnowledgeItem({
-      kind: 'decision',
-      scope: { type: 'workspace', id: '/workspace' },
-      canonicalKey: 'decision:candidate',
-      content: 'Release on Friday.',
-      status: 'candidate',
-      confidence: 0.8,
-      importance: 0.9,
-      originClass: 'agent',
-    }).item;
-    const review = await app.request(`/api/knowledge-memory/${candidate.id}/review`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        action: 'edit_and_approve',
-        expectedStatus: 'candidate',
-        content: 'Release on Monday.',
-      }),
-    });
-    expect(review.status).toBe(200);
-    await expect(review.json()).resolves.toMatchObject({
-      item: { id: candidate.id, status: 'active', content: 'Release on Monday.' },
-    });
-
-    const staleReview = await app.request(`/api/knowledge-memory/${candidate.id}/review`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'archive', expectedStatus: 'candidate' }),
-    });
-    expect(staleReview.status).toBe(409);
+  it('returns 404 for retired assertion and knowledge-memory routes', async () => {
+    expect((await app.request('/api/user-model/assertions')).status).toBe(404);
+    expect((await app.request('/api/knowledge-memory')).status).toBe(404);
   });
 });

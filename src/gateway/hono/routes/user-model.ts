@@ -3,22 +3,10 @@ import { userInfo } from 'node:os';
 
 import type { Hono } from 'hono';
 
-import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { getExecutionContextAudit, recordExecutionContextFeedback } from '../../../agent/context/audit.js';
-import {
-  getKnowledgeItem,
-  deleteKnowledgeItem,
-  KnowledgeReviewConflictError,
-  listKnowledgeItems,
-  listManagedWorkMemory,
-  reviewKnowledgeItem,
-  setKnowledgeScope,
-  searchKnowledgeItems,
-} from '../../../knowledge/index.js';
-import { memoryVersion } from '../../../user-context/memory-version.js';
 import { listUnderstandingSourceGrants } from '../../../user-context/sources/repository.js';
 import { getActiveUnderstandingConsent } from '../../../user-context/sources/consent-repository.js';
-import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import {
   createCollaborationRule,
   getCollaborationRule,
@@ -27,28 +15,16 @@ import {
   type CollaborationRule,
 } from '../../../storage/sqlite/collaboration-rule-repository.js';
 import {
+  applyUserProfilePatch,
   createPriorityWindow,
   createUserGoal,
-  applyUserProfilePatch,
-  getAssertionSlot,
-  getUserAssertion,
-  deleteUserAssertion,
-  canUseAssertion,
-  listPriorityWindows,
-  listUserAssertionEdges,
-  listUserAssertionSources,
-  listUserAssertions,
-  listUserModelObservations,
-  listUserGoals,
-  reconcileAssertion,
   getUserProfileSnapshot,
-  setAssertionStatus,
-  setUserAssertionScope,
+  listPriorityWindows,
+  listUserGoals,
+  listUserModelObservations,
   setUserGoalStatus,
   updatePriorityWindow,
   updateUserGoal,
-  type AssertionCandidate,
-  type AssertionStatus,
   type UserGoalStatus,
   type UserModelScope,
 } from '../../../user-model/index.js';
@@ -77,13 +53,6 @@ function scope(value: unknown): UserModelScope | undefined {
     : undefined;
 }
 
-function subject(value: unknown): AssertionCandidate['subject'] | undefined {
-  const input = object(value);
-  if (!input || !['user', 'person', 'goal', 'project', 'topic'].includes(String(input.type))
-    || typeof input.id !== 'string' || !input.id.trim()) return undefined;
-  return { type: input.type as AssertionCandidate['subject']['type'], id: input.id.trim() };
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -99,51 +68,11 @@ function machineCallName(): string {
   }
 }
 
-const ASSERTION_STATUSES = new Set<AssertionStatus>([
-  'candidate', 'active', 'needs_review', 'conflicted', 'stale', 'archived', 'rejected',
-]);
 const GOAL_STATUSES = new Set<UserGoalStatus>(['proposed', 'active', 'paused', 'achieved', 'abandoned']);
-const KNOWLEDGE_REVIEW_ACTIONS = new Set(['approve', 'edit_and_approve', 'reject', 'archive']);
-const KNOWLEDGE_STATUSES = new Set(['candidate', 'active', 'needs_review', 'stale', 'archived', 'rejected']);
 const RULE_CATEGORIES = new Set<CollaborationRule['category']>([
   'communication', 'execution', 'boundary', 'routine', 'initiative',
 ]);
 const RULE_STATUSES = new Set<CollaborationRule['status']>(['active', 'disabled', 'archived']);
-
-function assertionView(
-  assertion: NonNullable<ReturnType<typeof getUserAssertion>>,
-  sources = listUserAssertionSources([assertion.id]).get(assertion.id) ?? [],
-) {
-  const slot = getAssertionSlot(assertion.slotId);
-  if (!slot) throw new Error(`Assertion slot not found: ${assertion.slotId}`);
-  return {
-    ...assertion,
-    predicate: slot.predicate,
-    subject: slot.subject,
-    scope: slot.scope,
-    version: memoryVersion({ assertion, scope: slot.scope }),
-    sources,
-    usable: canUseAssertion(assertion, Date.now(), {
-      use: 'answer',
-      ...(assertion.allowedAgentIds?.[0] ? { agentId: assertion.allowedAgentIds[0] } : {}),
-    }),
-  };
-}
-
-function encodeTimeCursor(timestamp: number, id: string): string {
-  return Buffer.from(JSON.stringify([timestamp, id])).toString('base64url');
-}
-
-function decodeTimeCursor(value: string | undefined): [number, string] | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as unknown;
-    return Array.isArray(parsed) && typeof parsed[0] === 'number' && Number.isSafeInteger(parsed[0]) && typeof parsed[1] === 'string'
-      ? [parsed[0], parsed[1]] : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export function registerUserModelRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   registerMemoryLearningRoutes(authenticated, deps);
@@ -160,12 +89,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     };
   };
   const snapshot = (aboutOnly = false) => {
-    const rawAssertions = listUserAssertions({
-      statuses: ['active', 'candidate', 'needs_review', 'conflicted', 'stale'],
-      limit: 1_000,
-    });
-    const assertionSources = listUserAssertionSources(rawAssertions.map((item) => item.id));
-    const assertions = rawAssertions.map((item) => assertionView(item, assertionSources.get(item.id) ?? []));
     const goals = listUserGoals();
     const priorities = listPriorityWindows();
     const profile = getUserProfileSnapshot();
@@ -183,7 +106,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
       consent: getActiveUnderstandingConsent(source.id),
     }));
     const about = {
-      assertions,
       goals,
       priorities,
       rules: listCollaborationRules(),
@@ -194,18 +116,12 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     };
     if (aboutOnly) return about;
 
-    const knowledge = listKnowledgeItems({ recordClass: 'memory', limit: 1_000 });
     return {
       ...about,
-      assertionEdges: listUserAssertionEdges(assertions.map((item) => item.id)),
       observations: listUserModelObservations({ limit: 500 }),
-      knowledge: knowledge.map(item => ({ ...item, version: memoryVersion(item) })),
       counts: {
-        activeAssertions: assertions.filter((item) => item.status === 'active').length,
-        reviewAssertions: assertions.filter((item) => item.status === 'needs_review' || item.status === 'conflicted').length,
         activeGoals: goals.filter((item) => item.status === 'active').length,
         activePriorities: priorities.filter((item) => item.status === 'active').length,
-        activeKnowledge: knowledge.filter((item) => item.status === 'active').length,
       },
     };
   };
@@ -256,147 +172,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
       return c.json({ profile: applyUserProfilePatch(Object.fromEntries(
         entries.map((key) => [key, input[key] as string]),
       )) });
-    } catch (error) {
-      return c.json({ error: errorMessage(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/user-model/assertions', (c) => {
-    const requested = c.req.query('status')?.split(',').filter(Boolean) as AssertionStatus[] | undefined;
-    if (requested?.some((status) => !ASSERTION_STATUSES.has(status))) return c.json({ error: 'Invalid assertion status' }, 400);
-    const assertions = listUserAssertions({ ...(requested ? { statuses: requested } : {}), limit: 1_000 });
-    const assertionSources = listUserAssertionSources(assertions.map((item) => item.id));
-    return c.json({ assertions: assertions.map((item) => assertionView(item, assertionSources.get(item.id) ?? [])) });
-  });
-
-  authenticated.get('/api/user-model/assertions/:id', (c) => {
-    const assertion = getUserAssertion(c.req.param('id'));
-    return assertion ? c.json({ assertion: assertionView(assertion) }) : c.json({ error: 'Assertion not found' }, 404);
-  });
-
-  authenticated.post('/api/user-model/assertions', write, async (c) => {
-    const input = await body(c);
-    const assertionScope = scope(input?.scope);
-    if (!input || !assertionScope || typeof input.statement !== 'string'
-      || typeof input.predicate !== 'string' || typeof input.value === 'undefined') {
-      return c.json({ error: 'statement, predicate, value, and a valid scope are required' }, 400);
-    }
-    try {
-      const now = Date.now();
-      const assertionSubject = input.subject === undefined
-        ? { type: 'user' as const, id: 'self' }
-        : subject(input.subject);
-      if (!assertionSubject) return c.json({ error: 'Invalid assertion subject' }, 400);
-      const candidate: AssertionCandidate = {
-        subject: assertionSubject,
-        predicate: input.predicate,
-        cardinality: input.cardinality === 'multiple' ? 'multiple' : 'single',
-        scope: assertionScope,
-        kind: input.kind as AssertionCandidate['kind'] ?? 'derived_insight',
-        value: input.value,
-        normalizedValue: typeof input.normalizedValue === 'string'
-          ? input.normalizedValue : JSON.stringify(input.value).toLocaleLowerCase(),
-        statement: input.statement,
-        authority: 'user_explicit',
-        confidence: 1,
-        ...(typeof input.declaredImportance === 'number' ? { declaredImportance: input.declaredImportance } : {}),
-        inferredImportance: typeof input.inferredImportance === 'number' ? input.inferredImportance : 0.7,
-        consequence: input.consequence as AssertionCandidate['consequence'] ?? 'medium',
-        actionability: typeof input.actionability === 'number' ? input.actionability : 0.7,
-        volatility: input.volatility as AssertionCandidate['volatility'] ?? 'stable',
-        sensitivity: input.sensitivity as AssertionCandidate['sensitivity'] ?? 'normal',
-        disclosurePolicy: input.disclosurePolicy as AssertionCandidate['disclosurePolicy'] ?? 'referenceable',
-        ...(object(input.applicability) ? { applicability: object(input.applicability)! } : {}),
-        ...(typeof input.validFrom === 'number' ? { validFrom: input.validFrom } : {}),
-        ...(typeof input.validTo === 'number' ? { validTo: input.validTo } : {}),
-        observedAt: typeof input.observedAt === 'number' ? input.observedAt : now,
-        ...(typeof input.reviewAt === 'number' ? { reviewAt: input.reviewAt } : {}),
-        createdBy: 'user',
-        ...(typeof input.correctionOfAssertionId === 'string'
-          ? { correctionOfAssertionId: input.correctionOfAssertionId } : {}),
-      };
-      return c.json(reconcileAssertion(candidate, Date.now(), { restoreDeleted: true }), 201);
-    } catch (error) {
-      return c.json({ error: errorMessage(error) }, 400);
-    }
-  });
-
-  authenticated.delete('/api/user-model/assertions/:id', write, (c) => {
-    return deleteUserAssertion(c.req.param('id'))
-      ? c.json({ ok: true }) : c.json({ error: 'Assertion not found' }, 404);
-  });
-
-  authenticated.patch('/api/user-model/assertions/:id/status', write, async (c) => {
-    const input = await body(c);
-    const status = input?.status as AssertionStatus;
-    if (!ASSERTION_STATUSES.has(status)) return c.json({ error: 'Invalid assertion status' }, 400);
-    try {
-      return c.json({ assertion: setAssertionStatus(c.req.param('id'), status, {
-        actor: 'user', reason: typeof input?.reason === 'string' ? input.reason : 'Status changed by user.',
-      }) });
-    } catch (error) {
-      return c.json({ error: errorMessage(error) }, 404);
-    }
-  });
-  authenticated.patch('/api/user-model/assertions/:id/scope', write, async (c) => {
-    const input = await body(c);
-    const nextScope = scope(input?.scope);
-    if (!nextScope || typeof input?.version !== 'string') return c.json({ error: 'scope and version are required' }, 400);
-    try {
-      return runSqliteWriteTransaction(() => {
-        const current = getUserAssertion(c.req.param('id'));
-        if (!current) return c.json({ error: 'Assertion not found' }, 404);
-        const currentScope = getAssertionSlot(current.slotId)?.scope;
-        if (memoryVersion({ assertion: current, scope: currentScope }) !== input.version) return c.json({ error: 'Memory changed; refresh before changing scope' }, 409);
-        const assertion = setUserAssertionScope(current.id, nextScope);
-        return c.json({ assertion: assertionView(assertion) });
-      });
-    } catch (error) {
-      return c.json({ error: errorMessage(error) }, 400);
-    }
-  });
-  authenticated.patch('/api/user-model/assertions/:id', write, async (c) => {
-    const current = getUserAssertion(c.req.param('id'));
-    const input = await body(c);
-    const statement = typeof input?.statement === 'string' ? input.statement.trim() : '';
-    const slot = current ? getAssertionSlot(current.slotId) : undefined;
-    if (!current || !slot) return c.json({ error: 'Assertion not found' }, 404);
-    if (!statement) return c.json({ error: 'statement is required' }, 400);
-    try {
-      return c.json(reconcileAssertion({
-        subject: slot.subject,
-        predicate: slot.predicate,
-        cardinality: slot.cardinality,
-        scope: slot.scope,
-        kind: current.kind,
-        value: input?.value ?? statement,
-        normalizedValue: typeof input?.normalizedValue === 'string'
-          ? input.normalizedValue : String(input?.value ?? statement).trim().toLocaleLowerCase(),
-        statement,
-        authority: 'user_explicit',
-        confidence: 1,
-        ...(current.declaredImportance === undefined ? {} : { declaredImportance: current.declaredImportance }),
-        inferredImportance: current.inferredImportance,
-        consequence: current.consequence,
-        actionability: current.actionability,
-        volatility: current.volatility,
-        sensitivity: current.sensitivity,
-        disclosurePolicy: current.disclosurePolicy,
-        domain: current.domain,
-        layer: current.layer,
-        sensitivityCategories: current.sensitivityCategories,
-        purposeIds: current.purposeIds,
-        allowedUses: current.allowedUses,
-        allowedAgentIds: current.allowedAgentIds,
-        deleteAfter: current.deleteAfter,
-        applicability: current.applicability,
-        ...(current.validFrom === undefined ? {} : { validFrom: current.validFrom }),
-        ...(current.validTo === undefined ? {} : { validTo: current.validTo }),
-        ...(current.reviewAt === undefined ? {} : { reviewAt: current.reviewAt }),
-        observedAt: Date.now(),
-        createdBy: 'user',
-        correctionOfAssertionId: current.id,
-      }));
     } catch (error) {
       return c.json({ error: errorMessage(error) }, 400);
     }
@@ -567,95 +342,6 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
     }
   });
 
-  authenticated.get('/api/knowledge-memory', (c) => {
-    const query = c.req.query('q')?.trim();
-    if (c.req.query('view') === 'manage') {
-      const cursor = c.req.query('cursor');
-      const before = cursor ? decodeTimeCursor(cursor) : undefined;
-      if (cursor && !before) return c.json({ error: 'Invalid memory cursor' }, 400);
-      const limit = 24;
-      const records = listManagedWorkMemory({
-        query: query ?? '',
-        kind: c.req.query('kind'),
-        before: before && { updatedAt: before[0], id: before[1] },
-        limit: limit + 1,
-      });
-      const items = records.slice(0, limit);
-      const last = items.at(-1);
-      return c.json({
-        items: items.map((item) => ({ ...item, version: memoryVersion(item) })),
-        ...(last && records.length > limit
-          ? { nextCursor: encodeTimeCursor(last.updatedAt, last.id) }
-          : {}),
-      });
-    }
-    if (!query) return c.json({ items: listKnowledgeItems({ recordClass: 'memory', limit: 500 }) });
-    return c.json({ items: searchKnowledgeItems({
-      query,
-      context: {
-        agentId: c.req.query('agentId') ?? 'main',
-        workspaceId: c.req.query('workspaceId') ?? '',
-        conversationId: c.req.query('sessionId') ?? '',
-        ...(c.req.query('projectId') ? { projectId: c.req.query('projectId') } : {}),
-      },
-      recordClass: 'memory',
-      limit: 100,
-    }) });
-  });
-  authenticated.get('/api/knowledge-memory/:id', (c) => {
-    const item = getKnowledgeItem(c.req.param('id'));
-    return item ? c.json({ item: { ...item, version: memoryVersion(item) } }) : c.json({ error: 'Knowledge item not found' }, 404);
-  });
-  authenticated.patch('/api/knowledge-memory/:id/scope', write, async (c) => {
-    const input = await body(c);
-    const nextScope = scope(input?.scope);
-    if (!nextScope || typeof input?.version !== 'string') return c.json({ error: 'scope and version are required' }, 400);
-    try {
-      return runSqliteWriteTransaction(() => {
-        const current = getKnowledgeItem(c.req.param('id'));
-        if (!current) return c.json({ error: 'Knowledge item not found' }, 404);
-        if (memoryVersion(current) !== input.version) return c.json({ error: 'Memory changed; refresh before changing scope' }, 409);
-        const item = setKnowledgeScope(current.id, nextScope);
-        return c.json({ item: { ...item, version: memoryVersion(item) } });
-      });
-    } catch (error) { return c.json({ error: errorMessage(error) }, 400); }
-  });
-  authenticated.delete('/api/knowledge-memory/:id', write, (c) => {
-    return deleteKnowledgeItem(c.req.param('id'))
-      ? c.json({ ok: true }) : c.json({ error: 'Knowledge item not found' }, 404);
-  });
-
-  authenticated.post('/api/knowledge-memory/:id/review', write, async (c) => {
-    const input = await body(c);
-    const action = String(input?.action ?? '');
-    if (!KNOWLEDGE_REVIEW_ACTIONS.has(action)) return c.json({ error: 'Invalid knowledge review action' }, 400);
-    if (input?.expectedStatus !== undefined && !KNOWLEDGE_STATUSES.has(String(input.expectedStatus))) {
-      return c.json({ error: 'Invalid expected knowledge status' }, 400);
-    }
-    if (input?.content !== undefined && action !== 'edit_and_approve') {
-      return c.json({ error: 'Content can only be changed while editing and approving knowledge' }, 400);
-    }
-    try {
-      const item = reviewKnowledgeItem({
-        id: c.req.param('id'),
-        action: action as Parameters<typeof reviewKnowledgeItem>[0]['action'],
-        actor: 'user',
-        reason: typeof input?.reason === 'string' && input.reason.trim()
-          ? input.reason : `Knowledge ${action} by user.`,
-        ...(typeof input?.expectedStatus === 'string'
-          ? { expectedStatus: input.expectedStatus as Parameters<typeof reviewKnowledgeItem>[0]['expectedStatus'] }
-          : {}),
-        ...(typeof input?.content === 'string' ? { content: input.content } : {}),
-      });
-      return item ? c.json({ item }) : c.json({ error: 'Knowledge item not found' }, 404);
-    } catch (error) {
-      return c.json(
-        { error: errorMessage(error) },
-        error instanceof KnowledgeReviewConflictError ? 409 : 400,
-      );
-    }
-  });
-
   authenticated.get('/api/turns/:turnId/execution-context', (c) => {
     const audit = getExecutionContextAudit(c.req.param('turnId'));
     if (!audit) return c.json({ error: 'Execution context not found' }, 404);
@@ -712,22 +398,15 @@ export function registerUserModelRoutes(authenticated: Hono, deps: Authenticated
         });
         continue;
       }
-      const value = item.objectType === 'assertion' ? getUserAssertion(item.objectId)
-        : item.objectType === 'knowledge' ? getKnowledgeItem(item.objectId)
-          : item.objectType === 'rule' ? getCollaborationRule(item.objectId)
-            : item.objectType === 'goal' ? goals.get(item.objectId)
-              : priorities.get(item.objectId);
+      const value = item.objectType === 'rule' ? getCollaborationRule(item.objectId)
+        : item.objectType === 'goal' ? goals.get(item.objectId)
+          : item.objectType === 'priority' ? priorities.get(item.objectId)
+            : undefined;
       if (!value) continue;
       const content = 'statement' in value ? value.statement
-        : 'content' in value ? value.content
-          : 'desiredOutcome' in value ? `${value.title}: ${value.desiredOutcome}`
-            : `${value.targetType}: ${value.targetId}`;
-      const origin = item.objectType === 'assertion' && 'authority' in value
-        ? value.authority === 'user_explicit' ? 'told_by_user'
-          : value.authority === 'system_inferred' ? 'inferred' : 'observed'
-        : item.objectType === 'knowledge' && 'originClass' in value && value.originClass === 'untrusted'
-          ? 'connected_source' : 'observed';
-      resolvedItems.push({ ...item, content, origin, sourceLabel: item.objectType });
+        : 'desiredOutcome' in value ? `${value.title}: ${value.desiredOutcome}`
+          : `${value.targetType}: ${value.targetId}`;
+      resolvedItems.push({ ...item, content, origin: 'observed', sourceLabel: item.objectType });
     }
     return c.json({ audit, resolvedItems });
   });

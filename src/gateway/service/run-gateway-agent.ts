@@ -201,9 +201,11 @@ export async function *runGatewayAgent(
     const isAutomationOrigin = origin.type === 'system' && origin.source === 'automation';
     if (!getConnectionResumeInput(webchatConversationId, runId) && !isBrowserResume && !isSecretResume && !isAsyncHandleWakeup && !isAutomationOrigin) {
       updateInteractionStateFromMessage({ conversationId: webchatConversationId, message });
-      recordExplicitRelationshipFollowUp({
+      void recordExplicitRelationshipFollowUp({
         conversationId: webchatConversationId,
         message,
+      }).catch((err) => {
+        log.warn({ err, conversationId: webchatConversationId }, 'Failed to record explicit follow-up memory');
       });
     }
     const executionContext = resolveExecutionContext({

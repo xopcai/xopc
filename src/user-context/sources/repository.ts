@@ -179,12 +179,6 @@ export function revokeUnderstandingSourceGrant(id: string, nowMs = Date.now()): 
       WHERE grant_id = ? AND revoked_at IS NULL`).run(nowMs, id);
     db.prepare('DELETE FROM user_model_observations WHERE source_grant_id = ?').run(id);
     if (sourceInstanceId) {
-      const affected = db.prepare(`SELECT DISTINCT assertion_id FROM user_assertion_evidence
-        WHERE evidence_id IN (SELECT evidence_id FROM context_evidence WHERE source_instance_id = ?)`)
-        .all(sourceInstanceId) as Array<{ assertion_id: string }>;
-      db.prepare(`DELETE FROM user_assertion_evidence
-        WHERE evidence_id IN (SELECT evidence_id FROM context_evidence WHERE source_instance_id = ?)`)
-        .run(sourceInstanceId);
       db.prepare('UPDATE context_evidence SET redacted_excerpt = NULL WHERE source_instance_id = ?')
         .run(sourceInstanceId);
       db.prepare(`UPDATE collaboration_rules SET status = 'disabled', updated_at = ?
@@ -192,44 +186,6 @@ export function revokeUnderstandingSourceGrant(id: string, nowMs = Date.now()): 
           AND json_extract(conditions_json, '$.sourceInstanceId') = ?
           AND COALESCE(json_extract(conditions_json, '$.userEdited'), 0) != 1`)
         .run(nowMs, sourceInstanceId);
-      for (const { assertion_id: assertionId } of affected) {
-        db.prepare(`UPDATE user_assertions SET
-          support_count = (SELECT COUNT(*) FROM user_assertion_evidence WHERE assertion_id = ? AND relation = 'supports'),
-          independent_source_count = (SELECT COUNT(DISTINCT COALESCE(e.source_instance_id, e.source_type || ':' || e.source_ref))
-            FROM user_assertion_evidence ae JOIN context_evidence e ON e.evidence_id = ae.evidence_id
-            WHERE ae.assertion_id = ? AND ae.relation = 'supports'),
-          last_supported_at = (SELECT MAX(e.observed_at) FROM user_assertion_evidence ae
-            JOIN context_evidence e ON e.evidence_id = ae.evidence_id
-            WHERE ae.assertion_id = ? AND ae.relation = 'supports')
-          WHERE assertion_id = ?`).run(assertionId, assertionId, assertionId, assertionId);
-        const assertion = db.prepare(`SELECT status, authority, support_count FROM user_assertions
-          WHERE assertion_id = ?`).get(assertionId) as {
-            status: string; authority: string; support_count: number;
-          } | undefined;
-        const fallbackConsent = db.prepare(`SELECT receipt.receipt_id
-          FROM user_assertion_evidence ae
-          JOIN context_evidence evidence ON evidence.evidence_id = ae.evidence_id
-          JOIN understanding_source_grants grant_record ON grant_record.status = 'active'
-            AND evidence.source_instance_id = json_extract(grant_record.config_json, '$.sourceInstanceId')
-          JOIN understanding_consent_receipts receipt
-            ON receipt.grant_id = grant_record.grant_id AND receipt.revoked_at IS NULL
-          JOIN user_assertions assertion_record ON assertion_record.assertion_id = ae.assertion_id
-          WHERE ae.assertion_id = ? AND ae.relation = 'supports'
-            AND EXISTS (SELECT 1 FROM json_each(receipt.allowed_domains_json)
-              WHERE value = assertion_record.domain)
-          LIMIT 1`).get(assertionId) as { receipt_id: string } | undefined;
-        db.prepare('UPDATE user_assertions SET consent_receipt_id = ? WHERE assertion_id = ?')
-          .run(fallbackConsent?.receipt_id ?? null, assertionId);
-        if (assertion && assertion.authority !== 'user_explicit'
-          && (!fallbackConsent || assertion.support_count < 2)
-          && (assertion.status === 'active' || assertion.status === 'candidate')) {
-          db.prepare("UPDATE user_assertions SET status = 'needs_review' WHERE assertion_id = ?").run(assertionId);
-          db.prepare(`INSERT INTO user_assertion_status_events (
-            event_id, assertion_id, from_status, to_status, actor_type, reason, created_at
-          ) VALUES (?, ?, ?, 'needs_review', 'runtime', 'Supporting context source was revoked.', ?)`)
-            .run(randomUUID(), assertionId, assertion.status, nowMs);
-        }
-      }
     }
   });
   return getUnderstandingSourceGrant(id);

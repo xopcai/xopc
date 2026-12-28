@@ -931,81 +931,13 @@ CREATE TABLE durable_messages (
   UNIQUE(queue, scope, id)
 );
 
-CREATE TABLE user_assertion_slots (
-  slot_id TEXT PRIMARY KEY,
-  principal_id TEXT NOT NULL,
-  subject_type TEXT NOT NULL CHECK(subject_type IN ('user', 'person', 'goal', 'project', 'topic')),
-  subject_id TEXT NOT NULL,
-  predicate TEXT NOT NULL,
-  cardinality TEXT NOT NULL CHECK(cardinality IN ('single', 'multiple')),
-  scope_type TEXT NOT NULL CHECK(scope_type IN ('global', 'agent', 'workspace', 'project', 'session')),
-  scope_id TEXT,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE user_assertions (
-  assertion_id TEXT PRIMARY KEY,
-  slot_id TEXT NOT NULL REFERENCES user_assertion_slots(slot_id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK(kind IN (
-    'identity', 'preference', 'value', 'routine', 'capability',
-    'relationship', 'current_state', 'derived_insight'
-  )),
-  value_json TEXT NOT NULL CHECK(json_valid(value_json)),
-  normalized_value TEXT NOT NULL,
-  statement TEXT NOT NULL,
-  authority TEXT NOT NULL CHECK(authority IN (
-    'user_explicit', 'user_observed', 'system_inferred', 'external_untrusted'
-  )),
-  status TEXT NOT NULL CHECK(status IN (
-    'candidate', 'active', 'needs_review', 'conflicted', 'stale', 'archived', 'rejected'
-  )),
-  confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
-  declared_importance REAL CHECK(declared_importance IS NULL OR (declared_importance >= 0 AND declared_importance <= 1)),
-  inferred_importance REAL NOT NULL CHECK(inferred_importance >= 0 AND inferred_importance <= 1),
-  consequence TEXT NOT NULL CHECK(consequence IN ('low', 'medium', 'high', 'critical')),
-  actionability REAL NOT NULL CHECK(actionability >= 0 AND actionability <= 1),
-  volatility TEXT NOT NULL CHECK(volatility IN ('stable', 'slow', 'dynamic', 'event')),
-  sensitivity TEXT NOT NULL CHECK(sensitivity IN ('normal', 'personal', 'secret', 'regulated')),
-  disclosure_policy TEXT NOT NULL CHECK(disclosure_policy IN ('silent', 'referenceable', 'ask_before_reference')),
-  applicability_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(applicability_json)),
-  valid_from INTEGER,
-  valid_to INTEGER,
+CREATE TABLE user_profile_fields (
+  principal_id TEXT NOT NULL DEFAULT 'local-owner',
+  field TEXT NOT NULL CHECK (field IN ('callName', 'role', 'pronouns', 'timezone', 'locale')),
+  value TEXT NOT NULL,
   observed_at INTEGER NOT NULL,
-  recorded_at INTEGER NOT NULL,
-  review_at INTEGER,
-  supersedes_assertion_id TEXT REFERENCES user_assertions(assertion_id) ON DELETE SET NULL,
-  created_by TEXT NOT NULL CHECK(created_by IN ('user', 'runtime', 'connector', 'maintenance', 'migration')),
-  created_at INTEGER NOT NULL, domain TEXT NOT NULL DEFAULT 'identity'
-  CHECK(domain IN (
-    'identity', 'life_history', 'health', 'emotion', 'personality', 'cognition',
-    'values', 'motivation', 'goals', 'capabilities', 'behavior', 'preferences',
-    'relationships', 'resources_constraints', 'environment', 'digital_life'
-  )), model_layer TEXT NOT NULL DEFAULT 'fact'
-  CHECK(model_layer IN ('fact', 'pattern', 'interpretation')), sensitivity_categories_json TEXT NOT NULL DEFAULT '[]'
-  CHECK(json_valid(sensitivity_categories_json)), purpose_ids_json TEXT NOT NULL DEFAULT '["personalization"]'
-  CHECK(json_valid(purpose_ids_json)), allowed_uses_json TEXT NOT NULL DEFAULT '["answer","rank","recommend"]'
-  CHECK(json_valid(allowed_uses_json)), allowed_agent_ids_json TEXT CHECK(allowed_agent_ids_json IS NULL OR json_valid(allowed_agent_ids_json)), consent_receipt_id TEXT, support_count INTEGER NOT NULL DEFAULT 0 CHECK(support_count >= 0), independent_source_count INTEGER NOT NULL DEFAULT 0 CHECK(independent_source_count >= 0), last_supported_at INTEGER, delete_after INTEGER,
-  CHECK(valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from)
-);
-
-CREATE TABLE user_assertion_evidence (
-  assertion_id TEXT NOT NULL REFERENCES user_assertions(assertion_id) ON DELETE CASCADE,
-  evidence_id TEXT NOT NULL REFERENCES context_evidence(evidence_id) ON DELETE CASCADE,
-  relation TEXT NOT NULL CHECK(relation IN ('supports', 'contradicts', 'supersedes')),
-  confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
-  created_at INTEGER NOT NULL, content_hash TEXT,
-  PRIMARY KEY(assertion_id, evidence_id, relation)
-);
-
-CREATE TABLE user_assertion_status_events (
-  event_id TEXT PRIMARY KEY,
-  assertion_id TEXT NOT NULL REFERENCES user_assertions(assertion_id) ON DELETE CASCADE,
-  from_status TEXT,
-  to_status TEXT NOT NULL,
-  actor_type TEXT NOT NULL CHECK(actor_type IN ('user', 'runtime', 'maintenance', 'migration')),
-  reason TEXT NOT NULL,
-  source_run_id TEXT,
-  created_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (principal_id, field)
 );
 
 CREATE TABLE user_goals (
@@ -1454,49 +1386,6 @@ CREATE TABLE project_workspace_creation (
   next_attempt_at INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE knowledge_items (
-  knowledge_id TEXT PRIMARY KEY,
-  principal_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN (
-    'work_thread', 'project_fact', 'workspace_fact', 'decision', 'task_lesson',
-    'commitment', 'open_question', 'episode', 'note'
-  )),
-  scope_type TEXT NOT NULL CHECK(scope_type IN ('global', 'agent', 'workspace', 'project', 'session')),
-  scope_id TEXT,
-  content TEXT NOT NULL,
-  canonical_key TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('candidate', 'active', 'needs_review', 'stale', 'archived', 'rejected')),
-  confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
-  importance REAL NOT NULL CHECK(importance >= 0 AND importance <= 1),
-  valid_from INTEGER,
-  valid_to INTEGER,
-  expires_at INTEGER,
-  review_at INTEGER,
-  origin_class TEXT NOT NULL CHECK(origin_class IN ('owner', 'agent', 'system', 'untrusted')),
-  source_agent_id TEXT,
-  source_conversation_id TEXT,
-  source_turn_id TEXT,
-  derived_from_recalled_context INTEGER NOT NULL DEFAULT 0 CHECK(derived_from_recalled_context IN (0, 1)),
-  source_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(source_json)),
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  record_class TEXT NOT NULL DEFAULT 'memory' CHECK(record_class IN ('memory', 'source_index')), claim_mode TEXT NOT NULL DEFAULT 'observed'
-  CHECK (claim_mode IN ('explicit', 'observed', 'inferred', 'reported')), verification TEXT NOT NULL DEFAULT 'supported'
-  CHECK (verification IN ('supported', 'tentative', 'conflicted')), sensitivity TEXT NOT NULL DEFAULT 'normal'
-  CHECK (sensitivity IN ('normal', 'personal', 'secret', 'regulated')),
-  CHECK(valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from)
-);
-
-CREATE TABLE knowledge_item_status_events (
-  event_id TEXT PRIMARY KEY,
-  knowledge_id TEXT NOT NULL REFERENCES knowledge_items(knowledge_id) ON DELETE CASCADE,
-  from_status TEXT,
-  to_status TEXT NOT NULL,
-  actor_type TEXT NOT NULL CHECK(actor_type IN ('user', 'agent', 'runtime', 'maintenance', 'migration')),
-  reason TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
 CREATE TABLE context_extraction_outputs (
   output_id TEXT PRIMARY KEY,
   extraction_run_id TEXT NOT NULL REFERENCES context_extraction_runs(extraction_run_id) ON DELETE CASCADE,
@@ -1671,16 +1560,6 @@ CREATE TABLE user_model_observations (
   content_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   UNIQUE(principal_id, content_hash)
-);
-
-CREATE TABLE user_assertion_edges (
-  from_assertion_id TEXT NOT NULL REFERENCES user_assertions(assertion_id) ON DELETE CASCADE,
-  to_assertion_id TEXT NOT NULL REFERENCES user_assertions(assertion_id) ON DELETE CASCADE,
-  relation TEXT NOT NULL CHECK(relation IN ('supports', 'contradicts', 'derived_from', 'specializes')),
-  confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY(from_assertion_id, to_assertion_id, relation),
-  CHECK(from_assertion_id <> to_assertion_id)
 );
 
 CREATE TABLE automation_event_deliveries (
@@ -2222,22 +2101,6 @@ CREATE TABLE device_request_nonces (
   PRIMARY KEY (device_id, nonce)
 ) WITHOUT ROWID;
 
-CREATE TABLE knowledge_revisions (
-  revision_id TEXT PRIMARY KEY,
-  knowledge_id TEXT NOT NULL REFERENCES knowledge_items(knowledge_id) ON DELETE CASCADE,
-  content TEXT NOT NULL,
-  source_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE knowledge_evidence_links (
-  knowledge_id TEXT NOT NULL REFERENCES knowledge_items(knowledge_id) ON DELETE CASCADE,
-  evidence_id TEXT NOT NULL REFERENCES context_evidence(evidence_id) ON DELETE CASCADE,
-  content_hash TEXT,
-  consent_receipt_id TEXT REFERENCES understanding_consent_receipts(receipt_id),
-  PRIMARY KEY (knowledge_id, evidence_id)
-);
-
 CREATE TABLE owner_identity_bindings (
   principal_id TEXT NOT NULL,
   channel TEXT NOT NULL,
@@ -2290,8 +2153,6 @@ CREATE TABLE knowledge_source_chunks (
 );
 
 CREATE VIRTUAL TABLE knowledge_chunks_fts USING fts5(search_text, chunk_id UNINDEXED, tokenize='unicode61');
-
-CREATE VIRTUAL TABLE knowledge_search_fts USING fts5(search_text, knowledge_id UNINDEXED, tokenize='unicode61');
 
 CREATE TABLE next_turn_suggestions (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -2689,32 +2550,6 @@ CREATE UNIQUE INDEX durable_share_token ON durable_state(namespace, json_extract
 CREATE UNIQUE INDEX durable_site_subdomain ON durable_state(json_extract(payload, '$.subdomain'))
   WHERE namespace = 'site-shares' AND json_extract(payload, '$.subdomain') IS NOT NULL;
 
-CREATE UNIQUE INDEX idx_user_assertion_slots_identity
-  ON user_assertion_slots(
-    principal_id, subject_type, subject_id, predicate, scope_type, COALESCE(scope_id, '')
-  );
-
-CREATE INDEX idx_user_assertion_slots_subject
-  ON user_assertion_slots(principal_id, subject_type, subject_id, predicate);
-
-CREATE INDEX idx_user_assertion_slots_scope
-  ON user_assertion_slots(principal_id, scope_type, scope_id);
-
-CREATE INDEX idx_user_assertions_slot_status
-  ON user_assertions(slot_id, status, valid_from, valid_to);
-
-CREATE INDEX idx_user_assertions_review
-  ON user_assertions(status, review_at) WHERE review_at IS NOT NULL;
-
-CREATE INDEX idx_user_assertions_recorded
-  ON user_assertions(recorded_at DESC);
-
-CREATE INDEX idx_user_assertion_evidence_source
-  ON user_assertion_evidence(evidence_id, relation);
-
-CREATE INDEX idx_user_assertion_status_events_assertion
-  ON user_assertion_status_events(assertion_id, created_at DESC);
-
 CREATE INDEX idx_user_goals_status
   ON user_goals(principal_id, status, updated_at DESC);
 
@@ -2787,25 +2622,6 @@ CREATE UNIQUE INDEX idx_cli_active_authorization ON connector_cli_authorizations
 
 CREATE INDEX capability_invocations_operation ON capability_invocations(operation_id, created_at);
 
-CREATE INDEX idx_knowledge_items_status
-  ON knowledge_items(principal_id, status, updated_at DESC);
-
-CREATE INDEX idx_knowledge_items_scope
-  ON knowledge_items(principal_id, scope_type, scope_id, status);
-
-CREATE INDEX idx_knowledge_items_lifecycle
-  ON knowledge_items(status, expires_at, review_at);
-
-CREATE INDEX idx_knowledge_items_class_status
-  ON knowledge_items(principal_id, record_class, status, updated_at DESC);
-
-CREATE UNIQUE INDEX idx_knowledge_items_canonical
-  ON knowledge_items(principal_id, canonical_key, scope_type, COALESCE(scope_id, ''))
-  WHERE status IN ('candidate', 'active', 'needs_review', 'stale');
-
-CREATE INDEX idx_knowledge_item_status_events_item
-  ON knowledge_item_status_events(knowledge_id, created_at DESC);
-
 CREATE UNIQUE INDEX idx_understanding_source_runs_connector_job
   ON understanding_source_runs(connector_learning_job_id)
   WHERE connector_learning_job_id IS NOT NULL;
@@ -2846,9 +2662,6 @@ CREATE INDEX idx_user_model_observations_expiry
 
 CREATE INDEX idx_user_model_observations_source
   ON user_model_observations(source_grant_id, source_item_id);
-
-CREATE INDEX idx_user_assertion_edges_to
-  ON user_assertion_edges(to_assertion_id, relation);
 
 CREATE UNIQUE INDEX idx_automation_event_deliveries_run
   ON automation_event_deliveries(run_id)
@@ -3028,8 +2841,6 @@ CREATE UNIQUE INDEX idx_ai_usage_cloud_request
 
 CREATE INDEX device_request_nonces_expiry ON device_request_nonces(expires_at);
 
-CREATE INDEX knowledge_revisions_item ON knowledge_revisions(knowledge_id, created_at);
-
 CREATE INDEX memory_learning_jobs_due ON memory_learning_jobs(state, next_attempt_at, lease_until);
 
 CREATE INDEX idx_next_turn_feedback_created ON next_turn_suggestion_feedback(created_at);
@@ -3057,35 +2868,12 @@ CREATE TRIGGER session_creation_tombstone BEFORE DELETE ON sessions BEGIN
   ON CONFLICT(environment_id) DO NOTHING;
 END;
 
-CREATE TRIGGER assertion_evidence_snapshot_insert AFTER INSERT ON user_assertion_evidence BEGIN
-  UPDATE user_assertion_evidence SET content_hash = (SELECT content_hash FROM context_evidence WHERE evidence_id = NEW.evidence_id)
-    WHERE assertion_id = NEW.assertion_id AND evidence_id = NEW.evidence_id AND relation = NEW.relation;
-END;
-
-CREATE TRIGGER assertion_evidence_snapshot_update AFTER UPDATE OF confidence ON user_assertion_evidence BEGIN
-  UPDATE user_assertion_evidence SET content_hash = (SELECT content_hash FROM context_evidence WHERE evidence_id = NEW.evidence_id)
-    WHERE assertion_id = NEW.assertion_id AND evidence_id = NEW.evidence_id AND relation = NEW.relation;
-END;
-
 CREATE TRIGGER knowledge_chunk_insert AFTER INSERT ON knowledge_source_chunks BEGIN
   INSERT INTO knowledge_chunks_fts(search_text, chunk_id) VALUES (xopc_memory_search_text(NEW.text), NEW.chunk_id);
 END;
 
 CREATE TRIGGER knowledge_chunk_delete AFTER DELETE ON knowledge_source_chunks BEGIN
   DELETE FROM knowledge_chunks_fts WHERE chunk_id = OLD.chunk_id;
-END;
-
-CREATE TRIGGER knowledge_search_insert AFTER INSERT ON knowledge_items BEGIN
-  INSERT INTO knowledge_search_fts VALUES (xopc_memory_search_text(NEW.content), NEW.knowledge_id);
-END;
-
-CREATE TRIGGER knowledge_search_update AFTER UPDATE OF content ON knowledge_items BEGIN
-  DELETE FROM knowledge_search_fts WHERE knowledge_id = OLD.knowledge_id;
-  INSERT INTO knowledge_search_fts VALUES (xopc_memory_search_text(NEW.content), NEW.knowledge_id);
-END;
-
-CREATE TRIGGER knowledge_search_delete AFTER DELETE ON knowledge_items BEGIN
-  DELETE FROM knowledge_search_fts WHERE knowledge_id = OLD.knowledge_id;
 END;
 
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));

@@ -4,7 +4,6 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { getKnowledgeItem, listKnowledgeItems } from '../repository.js';
 import {
   closeXopcDatabase,
   listKnowledgeSourceItems,
@@ -13,10 +12,17 @@ import {
   upsertKnowledgeSourceItems,
 } from '../../storage/sqlite/index.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { createContextEvidence } from '../../storage/sqlite/context-evidence-repository.js';
 import { grantUnderstandingConsent } from '../../user-context/sources/consent-repository.js';
 import { upsertUnderstandingSourceGrant } from '../../user-context/sources/repository.js';
 import { startConnectedKnowledgeCoordinator } from '../coordinator.js';
 import { ConnectedKnowledgePipeline } from '../connected-knowledge-pipeline.js';
+
+function listChunks(sourceItemId: string): Array<{ text: string; source_version: string }> {
+  return getSqliteDatabase()
+    .prepare('SELECT text, source_version FROM knowledge_source_chunks WHERE source_item_id = ? ORDER BY ordinal ASC')
+    .all(sourceItemId) as Array<{ text: string; source_version: string }>;
+}
 
 describe('ConnectedKnowledgePipeline', () => {
   let stateDir: string;
@@ -37,7 +43,7 @@ describe('ConnectedKnowledgePipeline', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('turns bounded source content into a scoped, traceable source index', async () => {
+  it('turns bounded source content into traceable knowledge_source_chunks without writing knowledge_items', async () => {
     const [source] = upsertKnowledgeSourceItems([{
       sourceInstanceId: 'composio:gmail:work', collectionScope: 'messages', externalId: 'message-1',
       itemType: 'gmail:message', occurredAt: '2026-07-20T08:30:00.000Z', contentHash: 'hash-1',
@@ -47,50 +53,58 @@ describe('ConnectedKnowledgePipeline', () => {
     }]).items;
 
     const result = await pipeline.processPending('composio:gmail:work');
-    expect(result).toMatchObject({ claimed: 1, completed: 1, ignored: 0, failed: 0 });
-    expect(getKnowledgeItem(result.recordIds[0]!)).toMatchObject({
-      kind: 'workspace_fact', status: 'active', scope: { type: 'workspace', id: '/workspace' },
-      recordClass: 'source_index', originClass: 'untrusted',
-      source: { provider: 'gmail', sourceItemId: source!.id },
-    });
-    expect(listKnowledgeItems().some((item) => item.canonicalKey.startsWith('source-day:'))).toBe(false);
+    expect(result).toMatchObject({ claimed: 1, completed: 1, ignored: 0, failed: 0, recordIds: [source!.id] });
+    expect(listChunks(source!.id)).toEqual([
+      { text: 'Quarterly planning review is on Tuesday at 10:00.', source_version: 'hash-1' },
+    ]);
   });
 
-  it('updates stable knowledge and archives it when the source is deleted', async () => {
+  it('updates source chunks when content changes and removes them when the source is deleted', async () => {
     const base = {
       sourceInstanceId: 'composio:notion:personal', collectionScope: 'pages', externalId: 'page-1',
       itemType: 'notion:page', occurredAt: '2026-07-19T12:00:00.000Z',
       metadata: { connectorId: 'notion' }, synthesisPipeline: 'connected_knowledge' as const,
     };
-    upsertKnowledgeSourceItems([{ ...base, contentHash: 'hash-1', normalizedText: 'Checklist is ready.' }]);
+    const [firstItem] = upsertKnowledgeSourceItems([{ ...base, contentHash: 'hash-1', normalizedText: 'Checklist is ready.' }]).items;
     const first = await pipeline.processPending(base.sourceInstanceId);
-    const knowledgeId = first.recordIds[0]!;
+    expect(first.recordIds).toEqual([firstItem!.id]);
+    expect(listChunks(firstItem!.id)[0]?.text).toBe('Checklist is ready.');
+
     upsertKnowledgeSourceItems([{ ...base, contentHash: 'hash-2', normalizedText: 'Checklist is approved.' }]);
     await pipeline.processPending(base.sourceInstanceId);
-    expect(getKnowledgeItem(knowledgeId)?.content).toBe('Checklist is approved.');
+    expect(listChunks(firstItem!.id)).toEqual([
+      { text: 'Checklist is approved.', source_version: 'hash-2' },
+    ]);
 
     upsertKnowledgeSourceItems([{
       ...base, contentHash: 'hash-2', normalizedText: 'Checklist is approved.',
       deletedAt: '2026-07-20T09:00:00.000Z',
     }]);
     await pipeline.processPending(base.sourceInstanceId);
-    expect(getKnowledgeItem(knowledgeId)?.status).toBe('archived');
+    expect(listChunks(firstItem!.id)).toEqual([]);
   });
 
-  it('purges expired raw source indexes and revisions without suppressing future ingestion', async () => {
+  it('purges expired raw source items and chunks without suppressing future ingestion', async () => {
     const sourceInstanceId = 'composio:gmail:retention';
-    upsertKnowledgeSourceItems([{
+    const [expiredItem] = upsertKnowledgeSourceItems([{
       sourceInstanceId, collectionScope: 'messages', externalId: 'old-message', itemType: 'gmail:message',
       occurredAt: new Date(Date.now() - 8 * 86_400_000).toISOString(), contentHash: 'old-hash',
       normalizedText: 'Old bounded content.', metadata: { connectorId: 'gmail' },
       synthesisPipeline: 'connected_knowledge',
-    }]);
+    }]).items;
     const processed = await pipeline.processPending(sourceInstanceId);
+    expect(processed.completed).toBe(1);
+    expect(listChunks(expiredItem!.id)).toHaveLength(1);
     const db = getSqliteDatabase();
-    db.prepare(`INSERT INTO knowledge_revisions(revision_id, knowledge_id, content, source_json, created_at)
-      VALUES ('retention-revision', ?, 'Old raw revision.', '{}', ?)`).run(processed.recordIds[0]!, Date.now());
-    db.prepare(`UPDATE context_evidence SET redacted_excerpt = 'Old raw quote.'
-      WHERE source_instance_id = ?`).run(sourceInstanceId);
+    createContextEvidence({
+      sourceType: 'connector',
+      sourceInstanceId,
+      sourceItemId: expiredItem!.id,
+      sourceRef: 'knowledge-source://old',
+      redactedExcerpt: 'Old raw quote.',
+      trustLevel: 'untrusted',
+      observedAt: Date.now(),
+    });
     const grant = upsertUnderstandingSourceGrant({
       sourceKey: 'gmail:retention', adapterId: 'connector:gmail', category: 'mail', platform: 'all',
       displayName: 'Mail', accessMode: 'continuous', retentionPolicy: 'bounded_raw',
@@ -116,9 +130,7 @@ describe('ConnectedKnowledgePipeline', () => {
     }
     expect(listKnowledgeSourceItems({ sourceInstanceId: 'other' })).toHaveLength(1);
     expect(listKnowledgeSourceItems({ sourceInstanceId })).toEqual([]);
-    expect(getKnowledgeItem(processed.recordIds[0]!)).toBeUndefined();
-    expect(getSqliteDatabase().prepare('SELECT 1 FROM knowledge_revisions WHERE knowledge_id = ?')
-      .get(processed.recordIds[0]!)).toBeUndefined();
+    expect(listChunks(expiredItem!.id)).toEqual([]);
     expect(db.prepare(`SELECT 1 FROM context_evidence
       WHERE source_instance_id = ? AND redacted_excerpt IS NOT NULL`).get(sourceInstanceId)).toBeUndefined();
     expect(db.prepare('SELECT 1 FROM memory_suppressions').get()).toBeUndefined();

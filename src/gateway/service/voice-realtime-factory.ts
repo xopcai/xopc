@@ -7,7 +7,7 @@ import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import type { SessionIndex } from '../../session/index.js';
 import { buildSessionDisplayMessages, isTranscriptCustomMessageEntry } from '../../session/session-context-for-llm.js';
 import { VOICE_CHAT_MESSAGE_TYPE } from '../../session/voice-transcript.js';
-import { getUserTimezone } from '../../user-model/repository.js';
+import { getUserTimezone } from '../../user-model/profile.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { decideConnectorApproval, getConnectorApproval } from '../../storage/sqlite/connector-repository.js';
 import {

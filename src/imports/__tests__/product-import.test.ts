@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { ImportSelectionRepository } from '../../storage/sqlite/import-selection-repository.js';
-import { listKnowledgeItems, searchKnowledgeItems } from '../../knowledge/index.js';
+import { listIndexedDocs, resetMemoryFileStoreForTest, searchMemoryEntries } from '../../memory-store/index.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { createRuntimeImportService } from '../runtime.js';
 import { importSelection, recoverSelectionRuns } from '../productImport.js';
@@ -19,7 +19,7 @@ beforeEach(() => {
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(home, 'test.db') });
   mkdirSync(join(home, '.claude'));
 });
-afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { resetMemoryFileStoreForTest(); closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 function write(path: string, text: string) { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); }
 function skill(path: string, body = 'Write concise reports.') { write(join(path, 'SKILL.md'), `---\nname: reports\ndescription: Weekly reports\n---\n${body}`); }
 const service = () => createRuntimeImportService('gateway-owner');
@@ -35,12 +35,10 @@ it('imports only 2 explicitly selected projects out of 100, and no unselected do
   const result = await run(inventory, [...selected.map(i => i.id), document.id]);
   expect(result).toMatchObject({ projects: 2, context: 1, skills: 0, status: 'completed' });
   expect(new ProjectService().list().items).toHaveLength(2);
-  expect(listKnowledgeItems()).toHaveLength(1);
-  const context = { agentId: 'main', workspaceId: '', sessionId: 'test' };
-  const policy = { scopes: ['global', 'project'] as const, contentSources: ['local_import'] as const };
-  expect(searchKnowledgeItems({ query: 'lunar', context, policy })).toEqual([]);
+  expect(listIndexedDocs({ kinds: ['project', 'topic'] })).toHaveLength(1);
+  expect(searchMemoryEntries('lunar', { excludeProjects: true })).toEqual([]);
   const projectId = result.items.find(i => i.candidateId === selected[0].id)!.targetId;
-  expect(searchKnowledgeItems({ query: 'lunar', context: { ...context, projectId }, policy })).toHaveLength(1);
+  expect(searchMemoryEntries('lunar', { projectId, onlyMatchingProject: true })).toHaveLength(1);
 }, 30_000); // Scans 100 real directories on shared CI disks.
 it('rejects empty, unknown, duplicate, cross-owner and missing-parent selections', async () => {
   const path = join(home, 'project'); write(join(path, 'CLAUDE.md'), 'Context');
@@ -63,7 +61,7 @@ it('preflights all selected content before any project is created', async () => 
   write(join(path, 'CLAUDE.md'), 'Changed');
   await expect(run(inventory, inventory.candidates.map(i => i.id))).rejects.toMatchObject({ code: 'inventory_stale' });
   expect(new ProjectService().list().items).toEqual([]);
-  expect(listKnowledgeItems()).toEqual([]);
+  expect(listIndexedDocs({ kinds: ['project', 'topic'] })).toEqual([]);
 });
 it('ignores changes to unselected files and imports only the chosen skill', async () => {
   skill(join(home, '.claude/skills/reports'));
@@ -133,7 +131,7 @@ it('recovers a durable running record without creating duplicate projects', asyn
   await recoverSelectionRuns(service(), 'gateway-owner');
   expect(repo.get('run', result.id).status).toBe('completed');
   expect(new ProjectService().list().items).toHaveLength(1);
-  expect(listKnowledgeItems()).toHaveLength(1);
+  expect(listIndexedDocs({ kinds: ['project', 'topic'] })).toHaveLength(1);
 });
 it('retries only failed items without repeating successful context writes', async () => {
   skill(join(home, '.claude/skills/reports')); write(join(home, '.claude/CLAUDE.md'), 'Useful context');
@@ -145,7 +143,7 @@ it('retries only failed items without repeating successful context writes', asyn
   await expect(importSelection(service(), { inventoryId: inventory.id, candidateIds: inventory.candidates.map(i => i.id), requestId: randomUUID(), retryOf: first.id })).rejects.toMatchObject({ code: 'invalid_selection' });
   const retry = await importSelection(service(), { inventoryId: inventory.id, candidateIds: failed, requestId: randomUUID(), retryOf: first.id });
   expect(retry).toMatchObject({ status: 'completed', skills: 1, context: 0 });
-  expect(listKnowledgeItems()).toHaveLength(1);
+  expect(listIndexedDocs({ kinds: ['project', 'topic'] })).toHaveLength(1);
 });
 it('resumes a pending skill using its durable staged job', async () => {
   skill(join(home, '.claude/skills/reports')); const inventory = await scan(); const importer = service();

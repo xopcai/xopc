@@ -8,10 +8,8 @@ import { createConversation } from '../../../storage/sqlite/conversation-reposit
 import { updateSessionConfig } from '../../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
 import { parseMemoryDocument } from '../../../memory-store/markdown-parser.js';
-import { upsertDocIndex } from '../../../memory-store/index-store.js';
+import { removeDocIndex, upsertDocIndex } from '../../../memory-store/index-store.js';
 import { notifyUserContextChange } from '../../../user-context/changes.js';
-import { applyUserProfilePatch } from '../../../user-model/profile.js';
-import { getUserAssertion, listUserAssertions, setAssertionStatus } from '../../../user-model/repository.js';
 import { buildVoiceMemoryContext } from '../memory-context.js';
 
 const retrieval = vi.hoisted(() => vi.fn());
@@ -24,10 +22,31 @@ beforeEach(() => {
   const catalog = new AgentCatalogRepository(); catalog.ensureInitialized();
   const agentId = assistantAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
   conversationId = createConversation({ agentId, sourceChannel: 'webchat', sourceChatId: '' }).key;
-  context = { traceId: 'test', asOf: Date.now(), query: '', rules: [], assertions: [], goals: [], priorities: [], knowledge: [] };
+  context = { traceId: 'test', asOf: Date.now(), query: '', rules: [], goals: [], priorities: [] };
   retrieval.mockImplementation(() => context);
 });
 afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.clearAllMocks(); });
+
+function seedProfileFacts(lines: string[], updatedAt = 1_700_000_000_000) {
+  const doc = parseMemoryDocument(
+    'PROFILE.md',
+    [
+      '---',
+      'id: profile',
+      'title: Profile',
+      'kind: profile',
+      'scope: global',
+      'summary: Core profile',
+      '---',
+      '',
+      '## Identity',
+      ...lines.map((line) => `- ${line}`),
+    ].join('\n'),
+    updatedAt,
+  );
+  upsertDocIndex(doc, updatedAt);
+  return doc;
+}
 
 function build(maxChars = 400) {
   return buildVoiceMemoryContext({ getConfig: () => ConfigSchema.parse({}), conversationId, workspaceId: '/workspace', history: [], maxChars });
@@ -40,35 +59,19 @@ describe('bounded native voice memory', () => {
   });
 
   it('keeps fitting facts when another retrieved item exceeds the budget and tracks only included sources', () => {
-    applyUserProfilePatch({ callName: 'Alice', role: 'Engineer' });
-    const rows = listUserAssertions({ statuses: ['active'] });
-    const name = rows.find(item => item.statement.includes('Alice'))!;
-    const role = rows.find(item => item.statement.includes('Engineer'))!;
-    context.assertions = [
-      { assertion: { ...role, statement: 'x'.repeat(5000) }, usage: 'confirmed', score: 1, reasons: [] },
-      { assertion: name, usage: 'confirmed', score: 0.5, reasons: [] },
-    ];
+    const doc = seedProfileFacts(['x'.repeat(5000), 'Prefers to be called Alice.']);
+    const aliceEntry = doc.entries.find((e) => e.cleanText === 'Prefers to be called Alice.')!;
     const snapshot = build()!;
     expect(snapshot.block.length).toBeLessThanOrEqual(400);
     expect(JSON.parse(snapshot.block).backgroundMemory).toMatchObject({ confirmedFacts: ['Prefers to be called Alice.'], omittedItems: 1 });
-    expect(snapshot.references.map(item => item.id)).toEqual([name.id]);
+    expect(snapshot.references.map(item => item.id)).toEqual([aliceEntry.entryKey]);
     expect(snapshot.isCurrent()).toBe(true);
-    setAssertionStatus(name.id, 'archived', { actor: 'user', reason: 'No longer shared.' });
-    expect(getUserAssertion(name.id)?.status).toBe('archived');
+    removeDocIndex('profile');
     expect(snapshot.isCurrent()).toBe(false);
   });
 
-  it('keeps assumptions distinct from confirmed facts', () => {
-    applyUserProfilePatch({ callName: 'Alice', role: 'Engineer' });
-    const rows = listUserAssertions({ statuses: ['active'] });
-    context.assertions = rows.map((assertion, index) => ({ assertion, usage: index ? 'working_assumption' : 'confirmed', score: 1, reasons: [] }));
-    const data = JSON.parse(build()!.block).backgroundMemory;
-    expect(data.confirmedFacts).toHaveLength(1); expect(data.workingAssumptions).toHaveLength(1);
-  });
-
   it('keeps the snapshot valid through unrelated settings writes and invalidates it when privacy changes', () => {
-    applyUserProfilePatch({ callName: 'Alice' });
-    context.assertions = listUserAssertions({ statuses: ['active'] }).map(assertion => ({ assertion, usage: 'confirmed', score: 1, reasons: [] }));
+    seedProfileFacts(['Prefers to be called Alice.']);
     const snapshot = build()!;
     updateSessionConfig(conversationId, { responseLanguage: 'zh' }, '/workspace');
     expect(snapshot.isCurrent()).toBe(true);
@@ -77,8 +80,7 @@ describe('bounded native voice memory', () => {
   });
 
   it('signals relevant policy changes until the subscription is released', async () => {
-    applyUserProfilePatch({ callName: 'Alice' });
-    context.assertions = listUserAssertions({ statuses: ['active'] }).map(assertion => ({ assertion, usage: 'confirmed', score: 1, reasons: [] }));
+    seedProfileFacts(['Prefers to be called Alice.']);
     const onChange = vi.fn(); const unsubscribe = build()!.subscribe(onChange);
     notifyUserContextChange({ kind: 'policy' }); await Promise.resolve();
     expect(onChange).toHaveBeenCalledOnce();

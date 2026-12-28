@@ -3,21 +3,17 @@ import { z } from 'zod';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import {
   CapabilityError,
-  defineAtomicCapability,
+  defineExternalCapability,
   defineReadCapability,
   type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
+import { ExternalEffectNotAppliedError } from '../capabilities/runtime/external-operations.js';
 import {
-  listKnowledgeItems,
-  searchKnowledgeItems,
-  writeKnowledgeItem,
-  type KnowledgeItem,
-} from '../knowledge/index.js';
-import {
+  getMemoryFileStore,
   listIndexedMemoryEntries,
   searchMemoryEntries,
   type IndexedMemoryEntryRecord,
-} from '../memory-store/index-store.js';
+} from '../memory-store/index.js';
 import { listCollaborationRules } from '../storage/sqlite/collaboration-rule-repository.js';
 import { getUserProfileSnapshot, listPriorityWindows, listUserGoals } from '../user-model/index.js';
 
@@ -101,32 +97,6 @@ export const mcpUserContextTools = {
   },
 } as const;
 
-function isSafeForExternalMcp(item: KnowledgeItem): boolean {
-  if (item.status !== 'active') return false;
-  if (item.originClass === 'untrusted') return false;
-  if (item.sensitivity === 'secret' || item.sensitivity === 'regulated') return false;
-  return true;
-}
-
-function isAllowedByMcpProjects(item: KnowledgeItem, mcpProjectIds?: readonly string[]): boolean {
-  if (!mcpProjectIds?.length) return true;
-  if (item.scope.type === 'global' || item.scope.type === 'workspace') return true;
-  return item.scope.type === 'project' && Boolean(item.scope.id && mcpProjectIds.includes(item.scope.id));
-}
-
-function summarizeKnowledge(item: KnowledgeItem): KnowledgeSummary {
-  return {
-    id: item.id,
-    kind: item.kind,
-    scope: item.scope,
-    content: item.content.slice(0, 2000),
-    ...(item.retrievalSnippet ? { snippet: item.retrievalSnippet.slice(0, 400) } : {}),
-    confidence: item.confidence,
-    importance: item.importance,
-    updatedAt: item.updatedAt,
-  };
-}
-
 function summarizeMemoryV2Entry(
   entry: Pick<IndexedMemoryEntryRecord, 'entryKey' | 'docKind' | 'scopeType' | 'scopeId' | 'projectId' | 'cleanText' | 'sectionTitle' | 'pinned' | 'updatedAt'>,
   mcpProjectIds?: readonly string[],
@@ -158,14 +128,10 @@ function summarizeMemoryV2Entry(
   };
 }
 
-function mergeMemorySummaries(
-  v2Items: KnowledgeSummary[],
-  v1Items: KnowledgeSummary[],
-  limit: number,
-) {
+function dedupeMemorySummaries(items: KnowledgeSummary[], limit: number) {
   const merged: KnowledgeSummary[] = [];
   const seen = new Set<string>();
-  for (const item of [...v2Items, ...v1Items]) {
+  for (const item of items) {
     const key = item.content.trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -247,22 +213,14 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
     output: McpKnowledgeListOutput,
     execute({ projectId, limit }, context) {
       context.assertCurrent?.();
-      const v2 = listIndexedMemoryEntries({
+      const entries = listIndexedMemoryEntries({
         projectId,
         onlyMatchingProject: Boolean(projectId),
         limit: Math.min(100, limit * 3),
       })
         .map(entry => summarizeMemoryV2Entry(entry, context.mcpProjectIds))
         .filter((item): item is KnowledgeSummary => Boolean(item));
-      const raw = listKnowledgeItems({
-        statuses: ['active'],
-        scope: projectId ? { type: 'project', id: projectId } : undefined,
-        limit: limit * 2,
-      });
-      const v1 = raw
-        .filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds))
-        .map(summarizeKnowledge);
-      return mergeMemorySummaries(v2, v1, limit);
+      return dedupeMemorySummaries(entries, limit);
     },
   }));
 
@@ -278,38 +236,21 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
     output: McpKnowledgeSearchOutput,
     execute({ query, projectId, limit }, context) {
       context.assertCurrent?.();
-      const v2 = searchMemoryEntries(query, { projectId, limit: Math.min(60, limit * 3) })
+      const entries = searchMemoryEntries(query, { projectId, limit: Math.min(60, limit * 3) })
         .filter(hit => !projectId || hit.scopeType !== 'agent')
         .map(hit => summarizeMemoryV2Entry(hit, context.mcpProjectIds))
         .filter((item): item is KnowledgeSummary => Boolean(item));
-      const raw = searchKnowledgeItems({
-        query,
-        context: {
-          agentId: 'main',
-          workspaceId: 'default',
-          ...(projectId ? { projectId } : {}),
-          conversationId: '',
-        },
-        trustedOnly: true,
-        policy: {
-          scopes: projectId ? ['global', 'workspace', 'project'] : ['global', 'workspace', 'project', 'agent'],
-          contentSources: ['memory', 'local_import', 'connector'],
-        },
-        limit: limit * 2,
-      });
-      const v1 = raw
-        .filter(item => isSafeForExternalMcp(item) && isAllowedByMcpProjects(item, context.mcpProjectIds))
-        .map(summarizeKnowledge);
       return {
         query,
-        ...mergeMemorySummaries(v2, v1, limit),
+        ...dedupeMemorySummaries(entries, limit),
       };
     },
   }));
 
-  dispatcher.register(defineAtomicCapability({
+  dispatcher.register(defineExternalCapability({
     majorVersion: 1,
-    effect: 'local-write',
+    effect: 'external-write',
+    recovery: 'provider-idempotent',
     surfaces: ['mcp'],
     scopes: ['workspace.write'],
     id: 'xopc.knowledge.write',
@@ -326,38 +267,45 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
       importance: z.number().min(0).max(1).optional(),
     }),
     output: McpKnowledgeWriteOutput,
-    execute(input, context) {
+    async execute(input, context) {
       context.assertCurrent?.();
       if (['secret', 'regulated'].includes(inferMemorySensitivity(input.content))) {
-        throw new CapabilityError('FORBIDDEN', 'Sensitive credentials or regulated information cannot be stored as work knowledge.');
+        const message = 'Sensitive credentials or regulated information cannot be stored as work knowledge.';
+        throw new ExternalEffectNotAppliedError(message, { cause: new CapabilityError('FORBIDDEN', message) });
       }
       if (input.scope === 'project' && !input.projectId) {
-        throw new CapabilityError('INVALID_INPUT', 'projectId is required when scope="project".');
+        const message = 'projectId is required when scope="project".';
+        throw new ExternalEffectNotAppliedError(message, { cause: new CapabilityError('INVALID_INPUT', message) });
       }
       if (input.scope === 'session' && !context.conversationId) {
-        throw new CapabilityError('INVALID_INPUT', 'An active session conversationId is required when scope="session".');
+        const message = 'An active session conversationId is required when scope="session".';
+        throw new ExternalEffectNotAppliedError(message, { cause: new CapabilityError('INVALID_INPUT', message) });
       }
       const targetScope = input.scope === 'project'
         ? { type: 'project' as const, id: input.projectId! }
         : input.scope === 'session'
           ? { type: 'session' as const, id: context.conversationId! }
           : { type: 'workspace' as const, id: 'default' };
-      const result = writeKnowledgeItem({
-        kind: input.kind,
-        scope: targetScope,
-        content: input.content,
-        canonicalKey: input.canonicalKey,
-        status: 'active',
-        verification: 'supported',
-        claimMode: 'explicit',
-        confidence: 0.85,
-        importance: input.importance ?? 0.6,
-        originClass: 'agent',
-        sourceAgentId: 'external',
-        ...(context.conversationId ? { sourceConversationId: context.conversationId } : {}),
-        source: { tool: 'xopc_knowledge_write' },
-      });
-      if (!result.item) {
+      const topicSlug = input.canonicalKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'work-knowledge';
+      const target = input.scope === 'project' ? `project:${input.projectId!}` : `topic:${topicSlug}`;
+      const importance = input.importance ?? 0.6;
+      const receipt = await getMemoryFileStore().patchTarget(
+        target,
+        {
+          action: 'add',
+          section: input.kind,
+          content: input.content,
+          pinned: importance >= 0.85,
+          origin: 'explicit',
+          sourceRef: context.conversationId ? `xopc://chat/${context.conversationId}` : 'mcp:xopc_knowledge_write',
+        },
+        {
+          actor: 'agent_tool',
+          reason: `MCP xopc_knowledge_write (${input.canonicalKey})`,
+          ...(context.conversationId ? { conversationId: context.conversationId } : {}),
+        },
+      );
+      if (receipt.status === 'suppressed') {
         return {
           ok: true as const,
           action: 'suppressed' as const,
@@ -365,8 +313,16 @@ export function registerUserContextTools(dispatcher: CapabilityDispatcher): void
       }
       return {
         ok: true as const,
-        action: result.created ? 'created' as const : 'updated' as const,
-        item: summarizeKnowledge(result.item),
+        action: receipt.status === 'saved' ? 'created' as const : 'updated' as const,
+        item: {
+          id: `v2:${receipt.docId}:${input.canonicalKey}`,
+          kind: input.kind,
+          scope: targetScope,
+          content: input.content.slice(0, 2000),
+          confidence: 0.85,
+          importance,
+          updatedAt: Date.now(),
+        },
       };
     },
   }));

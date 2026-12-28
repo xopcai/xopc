@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectTaskContext } from '../project-context.js';
 import { ProjectService } from '../../../projects/index.js';
 import type { Project } from '../../../projects/types.js';
-import { writeKnowledgeItem } from '../../../knowledge/index.js';
+import { formatMemoryEntryLine, parseMemoryDocument, upsertDocIndex } from '../../../memory-store/index.js';
 import { resolveRoutedConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { deleteSessionRecord } from '../../../storage/sqlite/session-repository.js';
 import { buildExecutionScopeContextForPrompt } from '../execution-scope.js';
@@ -201,9 +201,29 @@ describe('buildActiveProjectContextForPrompt', () => {
     const conversationId = '7f9f0629-ac4b-4546-8f45-0d071b02634b';
     projects.attachSession(conversationId, scopedProject.id);
     const sourceId = resolveRoutedConversation({ agentId: 'main', source: 'webchat', peerKind: 'direct', peerId: 'source' });
-    writeKnowledgeItem({ kind: 'decision', scope: { type: 'project', id: scopedProject.id },
-      content: 'Retained source decision', canonicalKey: 'deleted-source', confidence: 1, importance: 1,
-      originClass: 'agent', verification: 'supported', sourceConversationId: sourceId });
+    upsertDocIndex(parseMemoryDocument(
+      `projects/${scopedProject.id}.md`,
+      [
+        '---',
+        `id: project-${scopedProject.id}`,
+        'title: "Retained Memory Project"',
+        'kind: project',
+        `scope: project:${scopedProject.id}`,
+        `projectId: ${scopedProject.id}`,
+        'summary: "Project decisions"',
+        'updated: 2026-07-06',
+        '---',
+        '',
+        '## Decisions',
+        formatMemoryEntryLine({
+          content: 'Retained source decision',
+          origin: 'explicit',
+          sourceRef: `xopc://chat/${sourceId}`,
+        }),
+        '',
+      ].join('\n'),
+      2_000,
+    ));
     expect(buildExecutionScopeContextForPrompt(conversationId)).toContain('Retained source decision');
     deleteSessionRecord(sourceId);
     const text = buildExecutionScopeContextForPrompt(conversationId);
@@ -218,21 +238,51 @@ describe('buildActiveProjectContextForPrompt', () => {
     const conversationId = "7f9f0629-ac4b-4546-8f45-0d071b02634b";
     ensureSessionRecord(conversationId, process.cwd(), { agentId: "main" });
     projects.attachSession(conversationId, scopedProject.id);
-    writeKnowledgeItem({
-      kind: 'task_lesson',
-      scope: { type: 'project', id: scopedProject.id },
-      content: 'Needlearchitecture uses a single execution scope resolver.',
-      canonicalKey: 'relevant-knowledge', confidence: 1, importance: 0.8,
-      originClass: 'owner', now: 1_000,
-    });
+    upsertDocIndex(parseMemoryDocument(
+      `projects/${scopedProject.id}-relevant.md`,
+      [
+        '---',
+        `id: project-${scopedProject.id}-relevant`,
+        'title: "Relevant Lesson"',
+        'kind: project',
+        `scope: project:${scopedProject.id}`,
+        `projectId: ${scopedProject.id}`,
+        'summary: "Architecture lesson"',
+        'updated: 2026-07-06',
+        '---',
+        '',
+        '## Lessons',
+        formatMemoryEntryLine({
+          content: 'Needlearchitecture uses a single execution scope resolver.',
+          origin: 'explicit',
+        }),
+        '',
+      ].join('\n'),
+      1_000,
+    ));
     for (let index = 0; index < 6; index += 1) {
-      writeKnowledgeItem({
-        kind: 'episode',
-        scope: { type: 'project', id: scopedProject.id },
-        content: `Recent unrelated project note ${index}.`,
-        canonicalKey: `recent-knowledge-${index}`, confidence: 1, importance: 0.5,
-        originClass: 'owner', now: 2_000 + index,
-      });
+      upsertDocIndex(parseMemoryDocument(
+        `projects/${scopedProject.id}-recent-${index}.md`,
+        [
+          '---',
+          `id: project-${scopedProject.id}-recent-${index}`,
+          `title: "Recent Note ${index}"`,
+          'kind: project',
+          `scope: project:${scopedProject.id}`,
+          `projectId: ${scopedProject.id}`,
+          'summary: "Recent note"',
+          'updated: 2026-07-06',
+          '---',
+          '',
+          '## Notes',
+          formatMemoryEntryLine({
+            content: `Recent unrelated project note ${index}.`,
+            origin: 'explicit',
+          }),
+          '',
+        ].join('\n'),
+        2_000 + index,
+      ));
     }
 
     const text = buildActiveProjectContextForPrompt(conversationId, {

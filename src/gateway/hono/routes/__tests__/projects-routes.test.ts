@@ -16,7 +16,7 @@ import { createProductSearchTool } from '../../../../agent/tools/product-search-
 import { NotesService } from '../../../../notes/service.js';
 import { ExecutionEnvironmentStore } from '../../../../execution-environments/store.js';
 import { ProjectService } from '../../../../projects/index.js';
-import { listKnowledgeItems } from '../../../../knowledge/index.js';
+import { listIndexedDocs, listIndexedMemoryEntries, resetMemoryFileStoreForTest } from '../../../../memory-store/index.js';
 import { SessionIndex } from '../../../../session/manager.js';
 import {
   appendTranscriptEntry,
@@ -82,6 +82,7 @@ describe('project association routes', () => {
   });
 
   afterEach(() => {
+    resetMemoryFileStoreForTest();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     if (previousStateDir === undefined) {
@@ -736,11 +737,12 @@ describe('project association routes', () => {
     const secondBody = (await second.json()) as { knowledge: { id: string; content: string } };
     expect(secondBody.knowledge.id).toBe(firstBody.knowledge.id);
 
-    const records = listKnowledgeItems({ statuses: ['active'], limit: 10 })
-      .filter((item) => item.scope.type === 'project' && item.scope.id === project.id);
-    expect(records).toHaveLength(1);
-    expect(records[0]?.canonicalKey).toBe(`project-digest:${project.id}`);
-    expect(records[0]?.content).toContain('Review the updated digest');
+    const docs = listIndexedDocs({ kinds: ['project'] })
+      .filter((doc) => doc.projectId === project.id || doc.scopeId === project.id);
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.docId).toBe(`project-digest:${project.id}`);
+    const entries = listIndexedMemoryEntries({ projectId: project.id, onlyMatchingProject: true, limit: 10 });
+    expect(entries.some((entry) => entry.cleanText.includes('Review the updated digest'))).toBe(true);
   });
 
 });

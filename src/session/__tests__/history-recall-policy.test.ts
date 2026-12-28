@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { writeKnowledgeItem } from '../../knowledge/index.js';
+import { formatMemoryEntryLine, parseMemoryDocument, upsertDocIndex } from '../../memory-store/index.js';
 import { assistantAgentId } from '../../assistant/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
@@ -66,17 +66,29 @@ describe('cross-session history recall vs active search policy', () => {
     appendTranscriptEntry(coderId, { role: 'user', content: 'Finished the Alpha API migration', timestamp: 1_700_000_100_000 });
     appendTranscriptEntry(writerId, { role: 'user', content: 'Drafted the Beta launch post', timestamp: 1_700_000_200_000 });
 
-    // Even when a project-scoped knowledge item is linked to coder's conversation, active cross-project search still allows reading it.
-    writeKnowledgeItem({
-      kind: 'project_fact',
-      scope: { type: 'project', id: projectA.id },
-      content: 'Alpha uses GraphQL v2',
-      canonicalKey: 'alpha-api',
-      originClass: 'owner',
-      confidence: 1,
-      importance: 0.8,
-      sourceConversationId: coderId,
-    });
+    // Even when a project-scoped memory entry is linked to coder's conversation, active cross-project search still allows reading it.
+    upsertDocIndex(parseMemoryDocument(
+      `projects/${projectA.id}.md`,
+      [
+        '---',
+        `id: project-${projectA.id}`,
+        'title: Alpha',
+        'kind: project',
+        `scope: project:${projectA.id}`,
+        `projectId: ${projectA.id}`,
+        'summary: Alpha facts',
+        'updated: 2026-07-06',
+        '---',
+        '',
+        '## Facts',
+        formatMemoryEntryLine({
+          content: 'Alpha uses GraphQL v2',
+          origin: 'explicit',
+          sourceRef: `xopc://chat/${coderId}`,
+        }),
+        '',
+      ].join('\n'),
+    ));
 
     const adaCtx = { agentId: adaAgentId, workspaceId: '/ws-home', conversationId: adaId };
     const coderCtx = { agentId: 'coder', workspaceId: '/ws-alpha', conversationId: coderId, projectId: projectA.id };

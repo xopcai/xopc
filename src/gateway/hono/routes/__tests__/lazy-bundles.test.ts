@@ -731,15 +731,13 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/memory-maintenance/runs')).toBeUndefined();
   });
 
-  it('maps memory editing and deletion without intercepting neighboring paths', () => {
+  it('maps user-model and memory-learning routes without intercepting neighboring or retired paths', () => {
     for (const path of [
+      '/api/user-model',
       '/api/user-model/settings',
-      '/api/user-model/assertions/id',
-      '/api/user-model/assertions/id/scope',
-      '/api/knowledge-memory/id',
-      '/api/knowledge-memory/id/review',
-      '/api/knowledge-memory/id/scope',
-      '/api/knowledge-memory/id/evidence',
+      '/api/user-model/profile',
+      '/api/user-model/goals',
+      '/api/user-model/priorities/id',
       '/api/memory-learning/status',
       '/api/memory-learning/jobs/id',
       '/api/memory-learning/rebuild',
@@ -747,7 +745,7 @@ describe('lazy route bundles', () => {
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('user-model');
     }
-    for (const path of ['/api/user-model-other', '/api/knowledge-memory-other', '/api/memory-learning-other']) {
+    for (const path of ['/api/user-model-other', '/api/knowledge-memory', '/api/knowledge-memory/id', '/api/memory-learning-other']) {
       expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
     }
   });
@@ -847,8 +845,8 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/gateway/cors-origin-candidates-preview')?.id).toBe('extension-gateway');
   });
 
-  it('maps knowledge review routes without swallowing neighboring paths', () => {
-    expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory/item-1/review')?.id).toBe('user-model');
+  it('does not register retired knowledge-memory routes', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory/item-1/review')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/knowledge-memory-other/item-1/review')).toBeUndefined();
   });
 

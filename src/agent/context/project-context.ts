@@ -9,11 +9,11 @@ import {
 import type { Project } from '../../projects/types.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import {
-  canUseKnowledge,
-  listKnowledgeItems,
-  searchKnowledgeItems,
-  type KnowledgeReadPolicy,
-} from '../../knowledge/index.js';
+  listIndexedMemoryEntries,
+  searchMemoryEntries,
+} from '../../memory-store/index.js';
+import type { KnowledgeReadPolicy } from '../../user-context/domain.js';
+import { inferMemorySensitivity } from '../memory/sensitivity.js';
 import { sanitizeForPromptLiteral } from '../prompt/sanitize-for-prompt.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
@@ -49,6 +49,20 @@ export interface ProjectTaskContext {
 function formatTask(task: ProjectTaskContext): string {
   const parts = [`- ${sanitizeForPromptLiteral(task.title)}`, `state=${task.state}`, `priority=${task.priority}`];
   return parts.join(' | ');
+}
+
+function isUsableProjectMemoryEntry(entry: { cleanText: string; sourceRef?: string }): boolean {
+  if (inferMemorySensitivity(entry.cleanText) !== 'normal') {
+    return false;
+  }
+  const sourceRef = entry.sourceRef?.trim();
+  if (sourceRef?.startsWith('xopc://chat/')) {
+    const sourceConversationId = sourceRef.slice('xopc://chat/'.length).split(/[?#]/)[0]?.trim();
+    if (sourceConversationId && !getSessionMetadata(sourceConversationId)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function selectProjectKnowledge(input: {
@@ -89,25 +103,43 @@ export function buildActiveProjectContextForPrompt(
         state: `${task.phase}/${new TaskReadModelProjector().project(task).operationalState}`,
       })),
     recentSessions: new ProjectStore().getRecentSessions(project.id, MAX_SESSIONS),
-    knowledgeItems: options.includeKnowledge === false ? [] : selectProjectKnowledge({
-      relevant: options.knowledgeQuery?.trim()
-        ? searchKnowledgeItems({
-            query: options.knowledgeQuery,
-            context: {
-              agentId: project.defaultAgentId ?? 'main',
-              workspaceId: project.workspaceRoot ?? '',
-              projectId: project.id,
-              conversationId: conversationId,
-            },
-            policy: options.knowledgePolicy,
-            limit: MAX_RELEVANT_KNOWLEDGE,
+    knowledgeItems: options.includeKnowledge === false
+      || (options.knowledgePolicy?.scopes && !options.knowledgePolicy.scopes.includes('project'))
+      ? []
+      : selectProjectKnowledge({
+          relevant: options.knowledgeQuery?.trim()
+            ? searchMemoryEntries(options.knowledgeQuery, {
+                agentId: project.defaultAgentId ?? 'main',
+                projectId: project.id,
+                onlyMatchingProject: true,
+                limit: MAX_RELEVANT_KNOWLEDGE * 3,
+              })
+                .filter(isUsableProjectMemoryEntry)
+                .slice(0, MAX_RELEVANT_KNOWLEDGE)
+                .map((hit) => ({
+                  id: hit.entryKey,
+                  canonicalKey: hit.docId,
+                  kind: hit.sectionTitle || hit.docKind,
+                  content: hit.cleanText,
+                  updatedAt: hit.updatedAt,
+                }))
+            : [],
+          recent: listIndexedMemoryEntries({
+            agentId: getSessionMetadata(conversationId)?.agentId ?? 'main',
+            projectId: project.id,
+            onlyMatchingProject: true,
+            limit: 50,
           })
-        : [],
-      recent: listKnowledgeItems({ statuses: ['active'], scope: { type: 'project', id: project.id }, limit: 500 })
-        .filter(item => canUseKnowledge(item, { agentId: getSessionMetadata(conversationId)?.agentId ?? 'main', workspaceId: project.workspaceRoot ?? '',
-          projectId: project.id, conversationId }, options.knowledgePolicy))
-        .slice(0, MAX_RECENT_KNOWLEDGE),
-    }),
+            .filter(isUsableProjectMemoryEntry)
+            .slice(0, MAX_RECENT_KNOWLEDGE)
+            .map((entry) => ({
+              id: entry.entryKey,
+              canonicalKey: entry.docId,
+              kind: entry.sectionTitle || entry.docKind,
+              content: entry.cleanText,
+              updatedAt: entry.updatedAt,
+            })),
+        }),
     localApp: localApp ? {
       extensionId: localApp.extensionId,
       draftVersion: localApp.draftVersion,

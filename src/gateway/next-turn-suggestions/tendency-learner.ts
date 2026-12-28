@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import { resolveEffectiveModelIntents, resolveModelSelector } from '../../config/agent-model-intents.js';
 import type { Config } from '../../config/schema.js';
+import { getMemoryFileStore, listIndexedMemoryEntries } from '../../memory-store/index.js';
 import { resolveModel } from '../../providers/index.js';
 import { completeWithResolvedCredentials } from '../../providers/model-call.js';
 import { notifyUserContextChange } from '../../user-context/changes.js';
-import { getActiveAssertionForSlot, reconcileAssertion, type UserModelScope } from '../../user-model/index.js';
 import { createLogger } from '../../utils/logger.js';
 import {
   getLastSuggestionSynthesisAt,
@@ -23,29 +23,55 @@ const log = createLogger('NextTurnSuggestion:Learner');
 export const MIN_OUTCOMES_FOR_SYNTHESIS = 15;
 export const MIN_CONVERSATIONS_FOR_SYNTHESIS = 3;
 export const SYNTHESIS_COOLDOWN_MS = 24 * 60 * 60_000;
-const REVIEW_TTL_MS = 30 * 86_400_000;
 const SYNTHESIS_TIMEOUT_MS = 15_000;
+
+export const NEXT_TURN_TENDENCY_DOC_TARGET = 'topic:next-turn-tendencies';
+const NEXT_TURN_TENDENCY_SECTION = 'Next-Turn Tendencies';
 
 export const TENDENCY_SLOTS = {
   pacing: {
     predicate: 'preference.next_turn.pacing',
-    scopeForAgent: (agentId: string): UserModelScope => ({ type: 'agent', id: agentId }),
+    scopeType: 'agent' as const,
   },
   voice: {
     predicate: 'preference.next_turn.voice',
-    scopeForAgent: (): UserModelScope => ({ type: 'global' }),
+    scopeType: 'global' as const,
   },
   boundaries: {
     predicate: 'preference.next_turn.boundaries',
-    scopeForAgent: (): UserModelScope => ({ type: 'global' }),
+    scopeType: 'global' as const,
   },
   focus: {
     predicate: 'preference.next_turn.focus',
-    scopeForAgent: (agentId: string): UserModelScope => ({ type: 'agent', id: agentId }),
+    scopeType: 'agent' as const,
   },
 } as const;
 
-type TendencySlotKey = keyof typeof TENDENCY_SLOTS;
+export type TendencySlotKey = keyof typeof TENDENCY_SLOTS;
+
+export function nextTurnTendencySourceRef(key: TendencySlotKey, agentId: string): string {
+  const slot = TENDENCY_SLOTS[key];
+  return slot.scopeType === 'agent'
+    ? `next-turn://agent/${encodeURIComponent(agentId)}/${slot.predicate}`
+    : `next-turn://global/${slot.predicate}`;
+}
+
+export function parseNextTurnTendencySourceRef(sourceRef: string | undefined): {
+  scopeType: 'global' | 'agent';
+  scopeId: string;
+  predicate: string;
+} | null {
+  if (!sourceRef?.startsWith('next-turn://')) return null;
+  const globalMatch = sourceRef.match(/^next-turn:\/\/global\/(preference\.next_turn\.[a-z_]+)$/);
+  if (globalMatch) {
+    return { scopeType: 'global', scopeId: '', predicate: globalMatch[1]! };
+  }
+  const agentMatch = sourceRef.match(/^next-turn:\/\/agent\/([^/]+)\/(preference\.next_turn\.[a-z_]+)$/);
+  if (agentMatch) {
+    return { scopeType: 'agent', scopeId: decodeURIComponent(agentMatch[1]!), predicate: agentMatch[2]! };
+  }
+  return null;
+}
 
 const synthesisOutputSchema = z.object({
   pacing: z.string().trim().min(4).max(120).nullable().optional(),
@@ -156,14 +182,12 @@ function buildSynthesisPayload(
   const enCount = outcomes.length - zhCount;
   const dominantLocale: 'zh' | 'en' = zhCount >= outcomes.length / 2 ? 'zh' : 'en';
   const existing: Partial<Record<TendencySlotKey, string>> = {};
+  const tendencyEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 100 })
+    .filter((entry) => entry.sourceRef?.startsWith('next-turn://'));
   for (const key of Object.keys(TENDENCY_SLOTS) as TendencySlotKey[]) {
-    const slot = TENDENCY_SLOTS[key];
-    const active = getActiveAssertionForSlot({
-      subject: { type: 'user', id: 'self' },
-      predicate: slot.predicate,
-      scope: slot.scopeForAgent(agentId),
-    });
-    if (active?.statement) existing[key] = active.statement;
+    const sourceRef = nextTurnTendencySourceRef(key, agentId);
+    const active = tendencyEntries.find((entry) => entry.sourceRef === sourceRef);
+    if (active?.cleanText) existing[key] = active.cleanText;
   }
   const priors = summarizeAgentPriorsForPrompt(agentId, dominantLocale, now);
   const secondaryLocale: 'zh' | 'en' | null = zhCount > 0 && enCount > 0
@@ -260,50 +284,50 @@ export async function synthesizeNextTurnTendencies(input: {
       }
 
       let agentUpdated = 0;
+      const store = getMemoryFileStore();
+      const existingEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 100 })
+        .filter((entry) => entry.sourceRef?.startsWith('next-turn://'));
       for (const key of Object.keys(TENDENCY_SLOTS) as TendencySlotKey[]) {
         const statement = sanitizeStatement(parsed[key]);
         if (!statement) continue;
-        const slot = TENDENCY_SLOTS[key];
-        const scope = slot.scopeForAgent(agentId);
-        const existing = getActiveAssertionForSlot({
-          subject: { type: 'user', id: 'self' },
-          predicate: slot.predicate,
-          scope,
-        });
-        // Respect explicit user overrides; system-inferred patterns never overwrite user_explicit slots.
-        if (existing?.authority === 'user_explicit') continue;
+        const sourceRef = nextTurnTendencySourceRef(key, agentId);
+        const existing = existingEntries.find((entry) => entry.sourceRef === sourceRef);
+        // Respect explicit user overrides; system-inferred patterns never overwrite explicit entries.
+        if (existing && (existing.origin === 'explicit' || existing.origin === 'manual')) continue;
 
-        const nextConfidence = existing
-          ? Math.min(0.86, Math.round((existing.confidence + 0.04) * 100) / 100)
-          : 0.74;
-        const reconciled = reconcileAssertion({
-          subject: { type: 'user', id: 'self' },
-          predicate: slot.predicate,
-          cardinality: 'single',
-          scope,
-          kind: 'preference',
-          value: { statement, slot: key, sampleCount: pending.length },
-          normalizedValue: statement.normalize('NFKC').toLowerCase(),
-          statement,
-          authority: 'system_inferred',
-          confidence: nextConfidence,
-          inferredImportance: 0.65,
-          consequence: 'low',
-          actionability: 0.7,
-          volatility: 'slow',
-          sensitivity: 'normal',
-          disclosurePolicy: 'silent',
-          domain: 'preferences',
-          layer: 'pattern',
-          allowedUses: ['recommend', 'rank'],
-          observedAt: now,
-          reviewAt: now + REVIEW_TTL_MS,
-          createdBy: 'maintenance',
-        }, now, { restoreDeleted: false });
+        const receipt = existing
+          ? await store.patchDoc(
+              existing.docId,
+              {
+                action: 'replace',
+                entryKey: existing.entryKey,
+                content: statement,
+                origin: 'learned',
+                sourceRef,
+              },
+              {
+                actor: 'background_learn',
+                reason: `Synthesize next-turn ${key} tendency (${pending.length} samples)`,
+              },
+            )
+          : await store.patchTarget(
+              NEXT_TURN_TENDENCY_DOC_TARGET,
+              {
+                action: 'add',
+                section: NEXT_TURN_TENDENCY_SECTION,
+                content: statement,
+                origin: 'learned',
+                sourceRef,
+              },
+              {
+                actor: 'background_learn',
+                reason: `Synthesize next-turn ${key} tendency (${pending.length} samples)`,
+              },
+            );
 
-        if (reconciled.action === 'suppressed') {
+        if (receipt.status === 'suppressed') {
           assertionsSuppressed++;
-        } else {
+        } else if (receipt.status === 'saved' || receipt.status === 'updated') {
           assertionsUpdated++;
           agentUpdated++;
         }

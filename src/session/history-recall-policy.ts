@@ -18,14 +18,11 @@ function hasNarrowSessionMarker(conversationId: string): boolean {
   return Boolean(narrow);
 }
 
-function readLinkedEntryScopes(conversationId: string, entryId: string | null): Array<{ scope_type: string; scope_id: string | null }> {
-  return getSqliteDatabase().prepare(`SELECT s.scope_type, s.scope_id FROM context_evidence e
-    JOIN user_assertion_evidence l ON l.evidence_id = e.evidence_id
-    JOIN user_assertions a ON a.assertion_id = l.assertion_id JOIN user_assertion_slots s ON s.slot_id = a.slot_id
-    WHERE e.conversation_id = ? AND (? IS NULL OR e.message_id = ?)
-    UNION ALL SELECT k.scope_type, k.scope_id FROM context_evidence e
-    JOIN knowledge_evidence_links l ON l.evidence_id = e.evidence_id JOIN knowledge_items k ON k.knowledge_id = l.knowledge_id
-    WHERE e.conversation_id = ? AND (? IS NULL OR e.message_id = ?)`).all(conversationId, entryId, entryId, conversationId, entryId, entryId) as Array<{ scope_type: string; scope_id: string | null }>;
+function readLinkedEntryScopes(conversationId: string, _entryId: string | null): Array<{ scope_type: string; scope_id: string | null }> {
+  return getSqliteDatabase().prepare(`SELECT d.scope_type, CASE WHEN d.scope_type = 'project' THEN COALESCE(d.project_id, d.scope_id) ELSE d.scope_id END AS scope_id
+    FROM memory_entries e
+    JOIN memory_docs d ON d.doc_id = e.doc_id
+    WHERE e.source_ref = ?`).all(`xopc://chat/${conversationId}`) as Array<{ scope_type: string; scope_id: string | null }>;
 }
 
 /** Automatic recall keeps a strict same-agent, same-workspace, same-project source boundary. */

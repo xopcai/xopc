@@ -212,6 +212,8 @@ export interface IndexedMemoryEntryRecord {
   scopeId: string;
   projectId?: string;
   sectionTitle: string;
+  origin: MemoryEntryOrigin;
+  sourceRef?: string;
   cleanText: string;
   pinned: boolean;
   isHardRule: boolean;
@@ -262,6 +264,8 @@ export function listIndexedMemoryEntries(options?: {
       e.entry_key,
       e.doc_id,
       e.section_title,
+      e.origin,
+      e.source_ref,
       e.clean_text,
       e.pinned,
       e.is_hard_rule,
@@ -289,6 +293,8 @@ export function listIndexedMemoryEntries(options?: {
     scopeId: String(row.scope_id ?? ''),
     ...(row.project_id ? { projectId: String(row.project_id) } : {}),
     sectionTitle: String(row.section_title ?? ''),
+    origin: (row.origin as MemoryEntryOrigin) ?? 'explicit',
+    ...(row.source_ref ? { sourceRef: String(row.source_ref) } : {}),
     cleanText: String(row.clean_text ?? ''),
     pinned: Number(row.pinned ?? 0) === 1,
     isHardRule: Number(row.is_hard_rule ?? 0) === 1,
@@ -310,6 +316,8 @@ export function searchMemoryEntries(
     agentId?: string;
     projectId?: string;
     projectSlug?: string;
+    onlyMatchingProject?: boolean;
+    excludeProjects?: boolean;
     includeArchive?: boolean;
     excludeDocIds?: string[];
     limit?: number;
@@ -339,13 +347,23 @@ export function searchMemoryEntries(
     sqlParams.push(options.agentId);
   }
   if (options?.projectId) {
-    if (options.projectSlug) {
+    if (options.onlyMatchingProject) {
+      if (options.projectSlug) {
+        whereClauses.push("(d.scope_type = 'project' AND (d.project_id = ? OR d.scope_id = ?))");
+        sqlParams.push(options.projectId, options.projectSlug);
+      } else {
+        whereClauses.push("(d.scope_type = 'project' AND (d.project_id = ? OR d.scope_id = ?))");
+        sqlParams.push(options.projectId, options.projectId);
+      }
+    } else if (options.projectSlug) {
       whereClauses.push("(d.scope_type != 'project' OR d.project_id = ? OR d.scope_id = ?)");
       sqlParams.push(options.projectId, options.projectSlug);
     } else {
       whereClauses.push("(d.scope_type != 'project' OR d.project_id = ? OR d.scope_id = ?)");
       sqlParams.push(options.projectId, options.projectId);
     }
+  } else if (options?.excludeProjects) {
+    whereClauses.push("d.scope_type != 'project'");
   }
   sqlParams.push(limit * 5);
 

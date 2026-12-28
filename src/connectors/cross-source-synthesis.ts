@@ -1,30 +1,26 @@
 import { createHash } from 'node:crypto';
 
 import type { Config } from '../config/schema.js';
-import { listKnowledgeItems, writeKnowledgeItem } from '../knowledge/index.js';
 import type { KnowledgeSourceItem } from '../knowledge/types.js';
+import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import {
   finishContextExtractionRun,
   listKnowledgeSourceItems,
   type ContextExtractionOutput,
 } from '../storage/sqlite/index.js';
-import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
 import { getActiveUnderstandingConsent } from '../user-context/sources/consent-repository.js';
 import { consentFilteredText } from '../user-context/sources/consent-fields.js';
 import { listUnderstandingSourceGrants } from '../user-context/sources/repository.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
-import {
-  listUserAssertions,
-  listUserAssertionSources,
-  listUserModelObservations,
-  reconcileAssertion,
-} from '../user-model/index.js';
+import { listUserModelObservations } from '../user-model/index.js';
 import { createLogger } from '../utils/logger.js';
 import {
   connectedItemsForUnderstanding,
+  connectedProfileSection,
   containsSensitivePii,
   persistConnectedWritingPreference,
   resolveUnderstandingLocale,
+  upsertConnectedMemoryEntry,
 } from './connected-source-understanding.js';
 import { allowsRemoteSourceProcessing, claimRegisteredExtraction } from './extraction-registry.js';
 import { buildConnectorSignalSummary } from './signal-summary.js';
@@ -240,10 +236,9 @@ export async function synthesizeConnectedSources(input: {
 
   const allowedGrantIds = new Set(bundles.map((bundle) => bundle.grantId));
   const observationSummary = buildObservationSummaryItem(allowedGrantIds, nowMs);
-  const existingWorkThreads = listKnowledgeItems({
-    statuses: ['active', 'candidate'],
-    limit: 100,
-  }).filter((item) => item.kind === 'work_thread').slice(0, 25);
+  const existingWorkThreads = listIndexedMemoryEntries({ kinds: ['topic'], limit: 100 })
+    .filter((entry) => entry.relPath === 'topics/work-threads.md')
+    .slice(0, 25);
 
   // Require >= 2 active connector bundles unless forced or corroborated with multi-week observations / work threads.
   const distinctSourceCount = bundles.length + (observationSummary.item ? 1 : 0);
@@ -312,20 +307,22 @@ export async function synthesizeConnectedSources(input: {
   });
   if (!input.force && !extraction.shouldExecute) return empty;
 
-  const activeAssertions = listUserAssertions({ statuses: ['active'], limit: 40 });
-  const existingProfileStatements = activeAssertions.map((assertion) => assertion.statement);
-  const assertionSourceMap = listUserAssertionSources(activeAssertions.map((assertion) => assertion.id));
-  const localProfileLines = activeAssertions
-    .filter((assertion) => (assertionSourceMap.get(assertion.id) ?? []).some(
-      (source) => source.kind === 'local_source' || source.kind === 'work_folder',
-    ))
+  const existingMemoryEntries = listIndexedMemoryEntries({ kinds: ['profile', 'topic'], limit: 60 });
+  const existingProfileStatements = existingMemoryEntries
+    .filter((entry) => entry.docKind === 'profile'
+      || entry.relPath === 'topics/connected-profile.md'
+      || entry.relPath === 'topics/writing-preferences.md')
+    .slice(0, 40)
+    .map((entry) => entry.cleanText);
+  const localProfileLines = existingMemoryEntries
+    .filter((entry) => entry.sourceRef?.startsWith('import://'))
     .slice(0, 15)
-    .map((assertion) => assertion.statement);
+    .map((entry) => entry.cleanText);
   const workContext = existingWorkThreads.length || localProfileLines.length
     ? {
       projectSummary: 'Cross-source context from local files, work folders, and connected services.',
       currentState: [
-        ...existingWorkThreads.slice(0, 10).map((item) => item.content),
+        ...existingWorkThreads.slice(0, 10).map((item) => item.cleanText),
         ...(localProfileLines.length ? [`Local file & work-folder signals:\n${localProfileLines.join('\n')}`] : []),
       ].join('\n\n'),
       uncertainties: [],
@@ -381,7 +378,10 @@ export async function synthesizeConnectedSources(input: {
         const policy = candidatePolicy(candidate);
         const candidateKey = `cross-source-profile:${candidate.category}:${candidate.factKey}`;
         const blockedRelationship = candidate.category === 'relationship' && PRIVATE_RELATIONSHIP_RE.test(candidate.statement);
-        if (containsSensitivePii(candidate.statement) || blockedRelationship) {
+        if (containsSensitivePii(candidate.statement)
+          || blockedRelationship
+          || policy.sensitivity !== 'normal'
+          || policy.sensitivityCategories.length > 0) {
           outputs.push({ candidateKey, outcome: 'rejected' });
           continue;
         }
@@ -405,60 +405,18 @@ export async function synthesizeConnectedSources(input: {
           outputs.push({ candidateKey, outcome: 'rejected' });
           continue;
         }
-        let assertionId: string | undefined;
-        let candidateCreated = false;
-        for (const [index, evidenceItem] of consentedEvidence.slice(0, 8).entries()) {
-          const entry = allSourceItemsByRef.get(evidenceItem.evidenceRef);
-          if (!entry) continue;
-          const evidence = createContextEvidence({
-            sourceType: 'connector',
-            sourceInstanceId: entry.bundle.sourceInstanceId,
-            sourceItemId: entry.item.id,
-            contentHash: entry.item.contentHash,
-            sourceRef: evidenceItem.evidenceRef,
-            redactedExcerpt: evidenceItem.title.slice(0, 600),
-            trustLevel: 'owner',
-            observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? nowMs,
-          });
-          const result = reconcileAssertion({
-            subject: { type: 'user', id: 'self' },
-            predicate: `${candidate.category}.connected.${candidate.factKey}`,
-            cardinality: 'single',
-            scope: { type: 'global' },
-            kind: candidate.category === 'role' ? 'identity'
-              : candidate.category === 'responsibility' ? 'derived_insight'
-                : candidate.category === 'communication' ? 'preference' : candidate.category,
-            value: candidate.statement,
-            normalizedValue: candidate.statement.toLocaleLowerCase(),
-            statement: candidate.statement,
-            authority: 'user_observed',
-            confidence: 0.9,
-            inferredImportance: distinctSources.size >= 2 ? 0.78 : 0.65,
-            consequence: 'medium',
-            actionability: 0.65,
-            volatility: candidate.category === 'routine' || candidate.category === 'communication' ? 'slow' : 'stable',
-            sensitivity: policy.sensitivity,
-            domain: policy.domain,
-            layer: 'pattern',
-            sensitivityCategories: policy.sensitivityCategories,
-            purposeIds: ['personalization', 'work_assistance'],
-            allowedUses: ['answer', 'rank', 'recommend'],
-            allowedAgentIds: entry.bundle.consent.allowedAgentIds,
-            consentReceiptId: entry.bundle.consent.id,
-            disclosurePolicy: 'referenceable',
-            observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? nowMs,
-            createdBy: 'connector',
-            evidenceId: evidence.id,
-            evidenceConfidence: 0.9,
-          });
-          assertionId = result.assertion?.id ?? assertionId;
-          candidateCreated ||= result.action === 'created' || result.action === 'superseded';
-          if (index === 0 && result.action === 'created') assertionsCreated += 1;
-        }
+        const persisted = await upsertConnectedMemoryEntry({
+          target: 'topic:connected-profile',
+          section: connectedProfileSection(candidate.category),
+          content: candidate.statement,
+          sourceRef: `connector://profile/${candidate.category}/${encodeURIComponent(candidate.factKey)}`,
+          reason: `Cross-source profile synthesis (${[...distinctSources].sort().join(', ')})`,
+        });
+        if (persisted.created) assertionsCreated += 1;
         outputs.push({
           candidateKey,
-          ...(assertionId ? { objectType: 'assertion', objectId: assertionId } : {}),
-          outcome: assertionId ? (candidateCreated ? 'created' : 'deduplicated') : 'rejected',
+          ...(persisted.entryId ? { objectType: 'assertion', objectId: persisted.entryId } : {}),
+          outcome: persisted.entryId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
         });
       }
 
@@ -473,7 +431,7 @@ export async function synthesizeConnectedSources(input: {
           outputs.push({ candidateKey, outcome: 'rejected' });
           continue;
         }
-        const persisted = persistConnectedWritingPreference({
+        const persisted = await persistConnectedWritingPreference({
           pref,
           evidenceItems,
           sourceItemsByRef: rawItemsByRef,
@@ -481,11 +439,11 @@ export async function synthesizeConnectedSources(input: {
           consentReceipt: primary.bundle.consent,
         });
         if (persisted.created) assertionsCreated += 1;
-        if (persisted.assertionId) writingPreferencesPersisted += 1;
+        if (persisted.entryId) writingPreferencesPersisted += 1;
         outputs.push({
           candidateKey,
-          ...(persisted.assertionId ? { objectType: 'assertion', objectId: persisted.assertionId } : {}),
-          outcome: persisted.assertionId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
+          ...(persisted.entryId ? { objectType: 'assertion', objectId: persisted.entryId } : {}),
+          outcome: persisted.entryId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
         });
       }
     }
@@ -504,106 +462,34 @@ export async function synthesizeConnectedSources(input: {
         ? allowedForDomain(expanded, 'goals', 'personalization').filter((item) => item.ownerAttribution === 'user')
         : [];
       if (goalEvidence.length && thread.confidence !== 'low') {
-        const observedAt = Math.max(...goalEvidence.map((item) => item.occurredAt ?? item.modifiedAt ?? nowMs));
-        const validityDays = thread.horizon === 'current' ? 30 : thread.horizon === 'ongoing' ? 90 : 365;
-        let goalCreated = false;
-        for (const evidenceItem of goalEvidence.slice(0, 6)) {
-          const entry = allSourceItemsByRef.get(evidenceItem.evidenceRef);
-          if (!entry) continue;
-          const evidence = createContextEvidence({
-            sourceType: 'connector',
-            sourceInstanceId: entry.bundle.sourceInstanceId,
-            sourceItemId: entry.item.id,
-            contentHash: entry.item.contentHash,
-            sourceRef: evidenceItem.evidenceRef,
-            redactedExcerpt: evidenceItem.title.slice(0, 600),
-            trustLevel: 'owner',
-            observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? observedAt,
-          });
-          const result = reconcileAssertion({
-            subject: { type: 'goal', id: thread.topicKey },
-            predicate: 'goal.connected.current_state',
-            cardinality: 'single',
-            scope: { type: 'global' },
-            kind: 'current_state',
-            value: {
-              title: thread.title,
-              summary: thread.summary,
-              status: thread.status,
-              ...(thread.recommendedFirstStep ? { recommendedFirstStep: thread.recommendedFirstStep } : {}),
-            },
-            normalizedValue: `${thread.status}:${thread.title}:${thread.summary}`.toLocaleLowerCase(),
-            statement: `${thread.title}: ${thread.summary}`,
-            authority: 'user_observed',
-            confidence: distinctSources.size >= 2 || thread.confidence === 'high' ? 0.9 : 0.75,
-            inferredImportance: distinctSources.size >= 2 ? 0.88 : thread.horizon === 'current' ? 0.8 : 0.65,
-            consequence: 'medium',
-            actionability: 0.85,
-            volatility: 'event',
-            sensitivity: 'normal',
-            domain: 'goals',
-            layer: 'fact',
-            sensitivityCategories: [],
-            purposeIds: ['personalization', 'work_assistance'],
-            allowedUses: ['answer', 'rank', 'recommend', 'remind'],
-            allowedAgentIds: entry.bundle.consent.allowedAgentIds,
-            consentReceiptId: entry.bundle.consent.id,
-            disclosurePolicy: 'referenceable',
-            observedAt,
-            validFrom: observedAt,
-            validTo: observedAt + validityDays * 86_400_000,
-            reviewAt: observedAt + Math.min(validityDays, 14) * 86_400_000,
-            createdBy: 'connector',
-            evidenceId: evidence.id,
-            evidenceConfidence: distinctSources.size >= 2 || thread.confidence === 'high' ? 0.9 : 0.75,
-          });
-          goalCreated ||= result.action === 'created' || result.action === 'superseded';
-        }
-        if (goalCreated) assertionsCreated += 1;
+        const goalPersisted = await upsertConnectedMemoryEntry({
+          target: 'topic:connected-goals',
+          section: 'Active Goals',
+          content: `${thread.title}: ${thread.summary}`,
+          sourceRef: `connector://goal/${encodeURIComponent(thread.topicKey)}`,
+          reason: `Cross-source goal synthesis (${[...distinctSources].sort().join(', ')})`,
+        });
+        if (goalPersisted.created) assertionsCreated += 1;
       }
 
       if (!allowWorkConfig) continue;
-      const workEvidence = expanded.flatMap((evidenceItem) => {
+      const workEvidenceCount = expanded.filter((evidenceItem) => {
         const entry = allSourceItemsByRef.get(evidenceItem.evidenceRef);
-        if (!entry || !entry.bundle.consent.purposes.includes('work_assistance')) return [];
-        const record = createContextEvidence({
-          sourceType: 'connector',
-          sourceInstanceId: entry.bundle.sourceInstanceId,
-          sourceRef: evidenceItem.evidenceRef,
-          sourceItemId: entry.item.id,
-          contentHash: entry.item.contentHash,
-          processingPolicy: 'remote_allowed',
-          redactedExcerpt: evidenceItem.title.slice(0, 600),
-          trustLevel: 'untrusted',
-          observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? nowMs,
-        });
-        return [{ id: record.id, contentHash: entry.item.contentHash, consentReceiptId: entry.bundle.consent.id }];
-      });
-      if (!workEvidence.length) continue;
-      const result = writeKnowledgeItem({
-        kind: 'work_thread',
-        claimMode: 'reported',
-        verification: workEvidence.length === expanded.length ? 'supported' : 'tentative',
-        evidence: workEvidence,
-        reviewAt: nowMs + (thread.horizon === 'current' ? 14 : 90) * 86_400_000,
-        scope: { type: 'global' },
+        return Boolean(entry && entry.bundle.consent.purposes.includes('work_assistance'));
+      }).length;
+      if (!workEvidenceCount) continue;
+      const workPersisted = await upsertConnectedMemoryEntry({
+        target: 'topic:work-threads',
+        section: 'Work Threads',
         content: `${thread.title}: ${thread.summary}`,
-        canonicalKey: candidateKey,
-        confidence: distinctSources.size >= 2 ? 0.92 : thread.confidence === 'high' ? 0.88 : 0.72,
-        importance: distinctSources.size >= 2 ? 0.88 : thread.horizon === 'current' ? 0.75 : 0.55,
-        originClass: 'untrusted',
-        sourceAgentId: input.agentId,
-        source: {
-          sourceIds: [...distinctSources],
-          evidenceRefs: expanded.map((item) => item.evidenceRef),
-        },
-        replaceExisting: true,
+        sourceRef: `connector://work-thread/${encodeURIComponent(candidateKey)}`,
+        reason: `Cross-source work thread (${[...distinctSources].sort().join(', ')})`,
       });
-      if (result.created || result.item) knowledgeUpdated += 1;
+      if (workPersisted.created || workPersisted.entryId) knowledgeUpdated += 1;
       outputs.push({
         candidateKey,
-        ...(result.item ? { objectType: 'knowledge', objectId: result.item.id } : {}),
-        outcome: result.created ? 'created' : result.item ? 'deduplicated' : 'rejected',
+        ...(workPersisted.entryId ? { objectType: 'knowledge', objectId: workPersisted.entryId } : {}),
+        outcome: workPersisted.created ? 'created' : workPersisted.entryId ? 'deduplicated' : 'rejected',
       });
     }
 

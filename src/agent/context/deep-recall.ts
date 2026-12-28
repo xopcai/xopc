@@ -10,9 +10,9 @@ import { resolveUserContextSessionAccess } from '../../user-context/access-polic
 import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
 import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../../session/history-recall-policy.js';
+import { searchMemoryEntries } from '../../memory-store/index.js';
 import type { UserModelScope } from '../../user-model/domain.js';
 import type { SessionStore } from '../../session/store.js';
-import { buildExecutionContext } from './execution-context.js';
 import type { ExecutionContext, ExecutionContextRequest } from './execution-context.types.js';
 
 export interface RecallEvidence {
@@ -37,7 +37,11 @@ export interface DeepRecallResult {
 export type RecallQueryPlanner = (query: string, recent: string[], signal: AbortSignal) => Promise<string[]>;
 
 /** A cheap gate keeps ordinary turns and explicit mutations off the model-assisted path. */
-export function deepRecallReason(query: string, context: ExecutionContext): DeepRecallResult['reason'] | undefined {
+export function deepRecallReason(
+  query: string,
+  _context: ExecutionContext,
+  options?: { agentId?: string; projectId?: string },
+): DeepRecallResult['reason'] | undefined {
   const effectiveQuery = query.replace(/^\s*\/skill:[^\s]+\s*/u, '').trim();
   if (!effectiveQuery) return;
   if (/(?:请|帮我|麻烦).{0,25}(?:记住|记下)|^(?:请|帮我|麻烦)?\s*(?:长期)?(?:记住|记下|忘记|忘掉|纠正|更正|修改|把.+(?:范围|偏好).*(?:改|修改))|\b(?:remember|forget|correct|save this)\b/iu.test(effectiveQuery)) return;
@@ -45,8 +49,12 @@ export function deepRecallReason(query: string, context: ExecutionContext): Deep
   const asksMemory = /(?:什么|哪些|怎么|如何|吗|？|\?|\b(?:what|which|how)\b)/iu.test(effectiveQuery)
     && /约定|约束|限制|偏好|规则|发布|流程|决定|方案|入口|检查|习惯|项目|交付|代码线|批准|拍板|我们|我的|\b(?:my|our|preference|agreed|decision)\b/iu.test(effectiveQuery);
   if (!asksMemory) return;
-  const best = Math.max(0, ...context.knowledge.map(item => retrievalLexicalSimilarity(effectiveQuery, item.content)),
-    ...context.assertions.map(item => retrievalLexicalSimilarity(effectiveQuery, item.assertion.statement)));
+  const memoryHits = searchMemoryEntries(effectiveQuery, {
+    agentId: options?.agentId,
+    projectId: options?.projectId,
+    limit: 6,
+  });
+  const best = Math.max(0, ...memoryHits.map(item => retrievalLexicalSimilarity(effectiveQuery, item.cleanText)));
   return best < 0.35 ? 'weak_match' : undefined;
 }
 
@@ -119,7 +127,10 @@ export async function deepenExecutionContext(input: {
     scopes: access.knowledgePolicy.scopes.filter(scope => !input.request.knowledgePolicy || input.request.knowledgePolicy.scopes.includes(scope)),
     contentSources: access.knowledgePolicy.contentSources.filter(source => !input.request.knowledgePolicy || input.request.knowledgePolicy.contentSources.includes(source)),
   } };
-  const reason = deepRecallReason(request.query, context);
+  const reason = deepRecallReason(request.query, context, {
+    agentId: request.agentId,
+    projectId: request.projectId,
+  });
   if (!settings.enabled || !access.crossSessionHistory || !reason) return context;
   const isDeterministicPlanner = Boolean((input.planQueries as { deterministic?: boolean }).deterministic);
   const recall: DeepRecallResult = {
@@ -144,15 +155,12 @@ export async function deepenExecutionContext(input: {
     if (!recall.queries.length) return { ...context, recall };
     // Recheck the policy after awaiting a model, before accessing any local source.
     const currentAccess = resolveUserContextSessionAccess(config, request.conversationId);
-    if (!currentAccess.crossSessionHistory) return { ...context, rules: [], assertions: [], goals: [], priorities: [], knowledge: [] };
-    const expanded = buildExecutionContext({ ...request, query: recall.queries.join(' '), includeUserModel: access.userModel, includeKnowledge: access.knowledge });
-    context.assertions = [...new Map([...context.assertions, ...expanded.assertions].map(item => [item.assertion.id, item])).values()].slice(0, request.maxAssertions ?? 20);
-    context.knowledge = [...new Map([...expanded.knowledge, ...context.knowledge].map(item => [item.id, item])).values()].slice(0, request.maxKnowledge ?? 12);
+    if (!currentAccess.crossSessionHistory) return { ...context, rules: [], goals: [], priorities: [] };
     const requiredScopes: UserModelScope['type'][] = ['agent', 'workspace', 'session'];
     if (request.projectId) requiredScopes.push('project');
     if (!access.knowledge || !request.knowledgePolicy?.contentSources.includes('memory') || request.maxKnowledge === 0
       || !requiredScopes.every(scope => request.knowledgePolicy.scopes.includes(scope))) {
-      recall.status = expanded.assertions.length || expanded.knowledge.length ? 'completed' : 'empty';
+      recall.status = 'empty';
       return { ...context, recall };
     }
     const blocked = forgottenHistoryEntries(request, request.query);
@@ -222,7 +230,7 @@ export async function deepenExecutionContext(input: {
       recall.evidence = [...recall.evidence.slice(0, first), ...recall.evidence.slice(-(settings.maxEvidence - first))];
     }
     recall.evidence.forEach((item, index) => { item.id = `H${index + 1}`; });
-    recall.status = recall.evidence.length || expanded.knowledge.length || expanded.assertions.length ? 'completed' : 'empty';
+    recall.status = recall.evidence.length ? 'completed' : 'empty';
     return { ...context, recall };
   } catch {
     // Recall is an optional enhancement; failure must not prevent the main answer.

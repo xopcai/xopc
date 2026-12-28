@@ -3,7 +3,6 @@ import { buildFileAgentContext } from '../../agent/source-context/file-context.j
 import { buildResultAgentContext } from '../../agent/source-context/result-context.js';
 import { buildSessionAgentContext } from '../../agent/source-context/session-context.js';
 import { buildTaskAgentContext } from '../../agent/source-context/task-context.js';
-import { buildUserAssertionAgentContext } from '../../agent/source-context/user-assertion-context.js';
 import { RealtimeExtensionBrowserProvider } from '../../browser/providers/realtime-extension.js';
 import type { Config } from '../../config/schema.js';
 import type { NoteRecordingsService } from '../../notes/recordings/index.js';
@@ -30,10 +29,6 @@ export function createGatewayTurnContextResolver(deps: GatewayTurnContextResolve
   return async (ref, conversationId) => {
     if (ref.kind === 'result') return buildResultAgentContext(conversationId, ref.sourceId, ref.expectedVersion);
     if (ref.kind === 'task') return buildTaskAgentContext(new TaskRepository().get(ref.sourceId), ref.expectedVersion);
-    if (ref.kind === 'user_assertion') {
-      const metadata = await deps.sessionIndex.getSessionMetadata(conversationId);
-      return buildUserAssertionAgentContext(ref.sourceId, ref.expectedVersion, metadata?.agentId);
-    }
     if (ref.kind === 'file') {
       const files = deps.getFileSpaces();
       const space = await files.forContext('session', conversationId).catch(() => null);

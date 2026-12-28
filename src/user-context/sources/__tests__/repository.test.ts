@@ -11,7 +11,7 @@ import {
   resetXopcDatabaseSingletonForTest,
 } from '../../../storage/sqlite/index.js';
 import {
-  getUserAssertion, listUserModelObservations, reconcileAssertion, recordUserModelObservation,
+  listUserModelObservations, recordUserModelObservation,
 } from '../../../user-model/index.js';
 import {
   createUnderstandingSourceRun,
@@ -132,20 +132,9 @@ describe('understanding source repository', () => {
       redacted_excerpt, trust_level, observed_at, created_at
     ) VALUES ('consent-evidence', 'local-owner', 'connector', 'connector:consent',
       'connector://one', 'private preview', 'owner', 12, 12)`).run();
-    const assertion = reconcileAssertion({
-      subject: { type: 'user', id: 'self' }, predicate: 'preference.connected.test',
-      cardinality: 'single', scope: { type: 'global' }, kind: 'preference',
-      value: 'brief', normalizedValue: 'brief', statement: 'Prefers brief updates.',
-      authority: 'user_observed', confidence: 0.9, inferredImportance: 0.7,
-      consequence: 'low', actionability: 0.8, volatility: 'slow', sensitivity: 'normal',
-      disclosurePolicy: 'referenceable', domain: 'preferences', layer: 'pattern',
-      purposeIds: ['personalization'], allowedUses: ['answer', 'recommend'], allowedAgentIds: ['main'],
-      consentReceiptId: replacement.id, observedAt: 12, createdBy: 'connector', evidenceId: 'consent-evidence',
-    }, 12).assertion;
     revokeUnderstandingSourceGrant(grant.id, 13);
     expect(getActiveUnderstandingConsent(grant.id)).toBeNull();
     expect(listUserModelObservations({ sourceGrantId: grant.id })).toEqual([]);
-    expect(getUserAssertion(assertion.id)).toMatchObject({ status: 'needs_review', supportCount: 0 });
     expect(getSqliteDatabase().prepare('SELECT redacted_excerpt FROM context_evidence WHERE evidence_id = ?')
       .get('consent-evidence')).toEqual({ redacted_excerpt: null });
   });

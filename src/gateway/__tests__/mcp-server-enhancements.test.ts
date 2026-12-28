@@ -16,7 +16,7 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { fileResourceId } from '../../files/file-service.js';
-import { writeKnowledgeItem } from '../../knowledge/index.js';
+import { getMemoryFileStore, resetMemoryFileStoreForTest } from '../../memory-store/index.js';
 import { createMcpConnection, listMcpConnections, MCP_BRIDGE_PATH } from '../../mcp/connection-grants.js';
 import { MCP_TOOLSETS, resolveMcpToolsetCapabilities } from '../../mcp/product-tools.js';
 import { grantRemoteMcpConnection } from '../../mcp/remote-grants.js';
@@ -94,32 +94,20 @@ async function setupGateway() {
     source: 'user',
   });
 
-  // Seed user context & knowledge memory (including a secret item that must be filtered out)
+  // Seed user context & Memory 2.0 knowledge (including a secret entry that must be filtered out)
   applyUserProfilePatch({ callName: 'Alex', role: 'Staff Engineer', timezone: 'Asia/Shanghai' });
   createUserGoal({ title: 'Ship MCP v2', desiredOutcome: 'External AI tools connect seamlessly', status: 'active', scope: { type: 'global' } });
   createCollaborationRule({ category: 'communication', statement: 'Always be concise and structured', priority: 10, scope: { type: 'global' }, conditions: {} });
-  writeKnowledgeItem({
-    kind: 'decision',
-    content: 'Use Streamable HTTP for remote Gateway MCP connections',
-    canonicalKey: 'decision:mcp-transport',
-    scope: { type: 'global' },
-    originClass: 'owner',
-    status: 'active',
-    sensitivity: 'normal',
-    confidence: 0.9,
-    importance: 0.8,
-  });
-  writeKnowledgeItem({
-    kind: 'workspace_fact',
-    content: 'SUPER_SECRET_PASSWORD_12345',
-    canonicalKey: 'secret:password',
-    scope: { type: 'global' },
-    originClass: 'owner',
-    status: 'active',
-    sensitivity: 'secret',
-    confidence: 0.9,
-    importance: 0.8,
-  });
+  await getMemoryFileStore().patchTarget(
+    'topic:mcp-transport',
+    { action: 'add', section: 'decision', content: 'Use Streamable HTTP for remote Gateway MCP connections', pinned: true, origin: 'explicit' },
+    { actor: 'user', reason: 'Seed MCP transport decision' },
+  );
+  await getMemoryFileStore().patchTarget(
+    'topic:mcp-transport',
+    { action: 'add', section: 'workspace_fact', content: 'password=SUPER_SECRET_PASSWORD_12345', origin: 'explicit' },
+    { actor: 'user', reason: 'Seed secret entry' },
+  );
 
   // Enrich default agent metadata
   const catalog = new AgentCatalogRepository();
@@ -176,6 +164,7 @@ async function setupGateway() {
     await new Promise<void>(resolve => gateway.close(() => resolve()));
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    resetMemoryFileStoreForTest();
     vi.unstubAllEnvs();
     rmSync(directory, { recursive: true, force: true });
   };

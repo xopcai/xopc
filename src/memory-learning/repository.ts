@@ -211,6 +211,6 @@ export function learningStatus(config?: Config): { jobs: unknown[]; coverage: un
   return {
     jobs: db.prepare(`SELECT state, error_code AS errorCode, COUNT(*) AS count FROM memory_learning_jobs
       ${config ? 'WHERE policy_hash = ?' : ''} GROUP BY state, error_code`).all(...(config ? [learningPolicyHash(config)] : [])),
-    coverage: db.prepare('SELECT record_class AS recordClass, status, verification, COUNT(*) AS count FROM knowledge_items GROUP BY record_class, status, verification').all(),
+    coverage: db.prepare('SELECT kind, scope_type AS scopeType, COUNT(*) AS count FROM memory_docs GROUP BY kind, scope_type').all(),
   };
 }

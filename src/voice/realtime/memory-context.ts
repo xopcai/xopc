@@ -4,11 +4,6 @@ import { buildExecutionContext } from '../../agent/context/execution-context.js'
 import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
 import type { Config } from '../../config/schema.js';
 import {
-  canUseKnowledge,
-  getKnowledgeItem,
-  type KnowledgeReadPolicy,
-} from '../../knowledge/index.js';
-import {
   getIndexedMemoryEntryUpdatedAt,
   listIndexedMemoryEntries,
   searchMemoryEntries,
@@ -21,15 +16,14 @@ import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { onUserContextChange } from '../../user-context/changes.js';
-import { getUserAssertion } from '../../user-model/index.js';
-import { canUseAssertion } from '../../user-model/usage-policy.js';
+import type { KnowledgeReadPolicy } from '../../user-context/domain.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('Voice:Memory');
 
 export interface VoiceMemorySnapshot {
   block: string;
-  references: Array<{ kind: 'assertion' | 'knowledge' | 'memory_v2'; id: string; updatedAt: number }>;
+  references: Array<{ kind: 'memory_v2'; id: string; updatedAt: number }>;
   isCurrent: () => boolean;
   subscribe: (onChange: () => void) => () => void;
 }
@@ -96,8 +90,6 @@ export function buildVoiceMemoryContext(input: {
       workspaceId: input.workspaceId,
       projectId: input.projectId,
       conversationId: input.conversationId,
-      maxAssertions: 6,
-      maxKnowledge: 3,
       includeKnowledge: access.knowledge,
       knowledgePolicy: access.knowledgePolicy,
     });
@@ -116,7 +108,6 @@ export function buildVoiceMemoryContext(input: {
       seenNormalized.add(normalized);
       if (reference) references.push(reference);
     };
-    // Memory V2 Markdown-indexed entries (SQLite-backed, test-isolated) take precedence when present.
     if (access.knowledge && access.knowledgePolicy.contentSources.includes('memory')) {
       const v2Context = { agentId, projectId: input.projectId };
       const v2Hits = query.trim()
@@ -135,22 +126,19 @@ export function buildVoiceMemoryContext(input: {
         limit: 4,
       });
       for (const hit of v2Hits) {
+        if (hit.entryKey.endsWith(':narrative') || hit.sourceRef?.startsWith('next-turn://')) continue;
         if (!canUseVoiceMemoryV2Entry(hit, v2Context, access.knowledgePolicy)) continue;
         const target = hit.docKind === 'profile' || hit.isHardRule ? memory.confirmedFacts : memory.knowledge;
         add(target, hit.cleanText, { kind: 'memory_v2', id: hit.entryKey, updatedAt: hit.updatedAt });
       }
       for (const entry of [...v2Profile, ...v2Pinned]) {
+        if (entry.entryKey.endsWith(':narrative') || entry.sourceRef?.startsWith('next-turn://')) continue;
         if (!canUseVoiceMemoryV2Entry(entry, v2Context, access.knowledgePolicy)) continue;
         const target = entry.docKind === 'profile' || entry.isHardRule ? memory.confirmedFacts : memory.knowledge;
         add(target, entry.cleanText, { kind: 'memory_v2', id: entry.entryKey, updatedAt: entry.updatedAt });
       }
     }
-    for (const item of [...context.assertions].sort((left, right) => Number(right.usage === 'confirmed') - Number(left.usage === 'confirmed'))) {
-      add(item.usage === 'confirmed' ? memory.confirmedFacts : memory.workingAssumptions,
-        item.assertion.statement, { kind: 'assertion', id: item.assertion.id, updatedAt: item.assertion.recordedAt });
-    }
     for (const item of context.priorities) add(memory.priorities, `${item.rank}: ${item.targetType}/${item.targetId}`);
-    for (const item of context.knowledge) add(memory.knowledge, item.content, { kind: 'knowledge', id: item.id, updatedAt: item.updatedAt });
     if (!Object.values(memory).some(items => items.length)) return;
     const block = serialize();
     const configVersion = JSON.stringify(config.userContext);
@@ -160,20 +148,9 @@ export function buildVoiceMemoryContext(input: {
       if (!currentAccess.userModel || !voiceMemoryEnabled(currentConfig, input.conversationId)
         || getSessionConfig(input.conversationId)?.workingDirectoryOverride !== workspaceOverride
         || JSON.stringify(currentConfig.userContext) !== configVersion) return false;
-      return references.every((reference) => {
-        if (reference.kind === 'memory_v2') {
-          return currentAccess.knowledge && getIndexedMemoryEntryUpdatedAt(reference.id) === reference.updatedAt;
-        }
-        if (reference.kind === 'assertion') {
-          const item = getUserAssertion(reference.id);
-          return Boolean(item && item.recordedAt === reference.updatedAt
-            && canUseAssertion(item, Date.now(), { use: 'answer', agentId }));
-        }
-        const item = getKnowledgeItem(reference.id);
-        return Boolean(currentAccess.knowledge && item && item.updatedAt === reference.updatedAt
-          && canUseKnowledge(item, { agentId, workspaceId: input.workspaceId,
-            projectId: input.projectId, conversationId: input.conversationId }, currentAccess.knowledgePolicy));
-      });
+      return references.every((reference) => (
+        currentAccess.knowledge && getIndexedMemoryEntryUpdatedAt(reference.id) === reference.updatedAt
+      ));
     };
     log.debug({ conversationId: input.conversationId, selectedCount: references.length,
       contextChars: block.length, durationMs: performance.now() - started }, 'Native voice memory selected');

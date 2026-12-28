@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { USER_MODEL_PRINCIPAL_ID, type AssertionSensitivityCategory, type AssertionSubject, type PersonalDomain } from './domain.js';
+import type { PersonalDomain } from '../user-context/domain.js';
+import { USER_MODEL_PRINCIPAL_ID, type AssertionSensitivityCategory, type AssertionSubject } from './domain.js';
 
 export interface UserModelObservation {
   id: string;
@@ -103,46 +104,4 @@ export function listUserModelObservations(input: {
 export function deleteUserModelObservationsForGrant(grantId: string): number {
   return Number(getSqliteDatabase().prepare('DELETE FROM user_model_observations WHERE source_grant_id = ?')
     .run(grantId).changes);
-}
-
-export type UserAssertionEdgeRelation = 'supports' | 'contradicts' | 'derived_from' | 'specializes';
-export interface UserAssertionEdge {
-  fromAssertionId: string;
-  toAssertionId: string;
-  relation: UserAssertionEdgeRelation;
-  confidence: number;
-  createdAt: number;
-}
-
-export function linkUserAssertions(input: {
-  fromAssertionId: string; toAssertionId: string; relation: UserAssertionEdgeRelation;
-  confidence: number; nowMs?: number;
-}): void {
-  if (input.fromAssertionId === input.toAssertionId) throw new Error('An assertion cannot link to itself.');
-  if (!Number.isFinite(input.confidence) || input.confidence < 0 || input.confidence > 1) {
-    throw new Error('Assertion-edge confidence must be between 0 and 1.');
-  }
-  getSqliteDatabase().prepare(`INSERT INTO user_assertion_edges (
-    from_assertion_id, to_assertion_id, relation, confidence, created_at
-  ) VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT(from_assertion_id, to_assertion_id, relation)
-  DO UPDATE SET confidence = excluded.confidence`).run(
-    input.fromAssertionId, input.toAssertionId, input.relation, input.confidence, input.nowMs ?? Date.now(),
-  );
-}
-
-export function listUserAssertionEdges(assertionIds?: string[]): UserAssertionEdge[] {
-  const ids = [...new Set(assertionIds?.filter(Boolean) ?? [])];
-  const where = ids.length
-    ? `WHERE from_assertion_id IN (${ids.map(() => '?').join(',')}) OR to_assertion_id IN (${ids.map(() => '?').join(',')})`
-    : '';
-  const rows = getSqliteDatabase().prepare(`SELECT * FROM user_assertion_edges ${where}
-    ORDER BY created_at DESC`).all(...ids, ...ids) as Array<{
-      from_assertion_id: string; to_assertion_id: string; relation: UserAssertionEdgeRelation;
-      confidence: number; created_at: number;
-    }>;
-  return rows.map((row) => ({
-    fromAssertionId: row.from_assertion_id, toAssertionId: row.to_assertion_id,
-    relation: row.relation, confidence: row.confidence, createdAt: row.created_at,
-  }));
 }

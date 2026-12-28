@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../config/schema.js';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
-import { listKnowledgeItems } from '../../knowledge/index.js';
+import { listIndexedDocs, resetMemoryFileStoreForTest } from '../../memory-store/index.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { createRuntimeImportService } from '../runtime.js';
 import { scanProduct, previewInventoryItem } from '../inventory.js';
@@ -18,7 +18,7 @@ beforeEach(() => {
   writeFileSync(join(home, '.claude/skills/reports/SKILL.md'), '---\nname: reports\ndescription: Reporting\n---\nMake reports');
   writeFileSync(join(home, '.claude/CLAUDE.md'), 'Prefer concise answers');
 });
-afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { resetMemoryFileStoreForTest(); closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 it.each([
   { source: 'codex', rule: 'AGENTS.md', mcpConfig: '.codex/config.toml', mcp: '[mcp_servers.docs]\ncommand = "node"' },
   { source: 'claude-code', rule: 'CLAUDE.md', mcpConfig: '.mcp.json', mcp: '{"mcpServers":{"docs":{"command":"node"}}}' },
@@ -43,7 +43,7 @@ it.each([
   expect(inventory.candidates.find(c => c.parentId === projects[0].id)).toMatchObject({ kind: 'context', name: rule, status: 'ready' });
   expect(inventory.candidates.find(c => c.kind === 'connection')).toMatchObject({ name: 'docs', parentId: undefined, scope: 'project' });
   expect(new ProjectService().list().items).toEqual([]);
-  expect(listKnowledgeItems()).toEqual([]);
+  expect(listIndexedDocs({ kinds: ['project', 'topic'] })).toEqual([]);
   expect(JSON.stringify(inventory)).not.toContain('Project working rules');
   const context = inventory.candidates.find(c => c.parentId === projects[0].id)!;
   expect(previewInventoryItem(service, 'owner', inventory.id, context.id).text).toBe('Project working rules');

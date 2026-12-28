@@ -1,7 +1,14 @@
 import type { TaskOperationalState } from '@xopcai/gateway-contract';
 
-import type { KnowledgeItem } from '../knowledge/index.js';
 import type { ProjectWithDetails } from './types.js';
+
+export type ProjectLoopKnowledgeRecord = {
+  id: string;
+  kind: string;
+  content: string;
+  updatedAt: number;
+  status?: string;
+};
 
 export type ProjectAttentionItem = {
   id: string;
@@ -69,7 +76,7 @@ function compactText(value: string | undefined, max = 180): string | undefined {
 export function buildProjectLoopOverview(input: {
   project: ProjectWithDetails;
   tasks: ProjectTask[];
-  knowledgeItems?: KnowledgeItem[];
+  knowledgeItems?: ProjectLoopKnowledgeRecord[];
   nowMs?: number;
   staleAfterMs?: number;
 }): ProjectLoopOverview {

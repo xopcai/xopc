@@ -1,12 +1,15 @@
-import { createHash } from 'node:crypto';
-
-import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
-import type { UserAssertion } from './domain.js';
-import { reconcileAssertion } from './repository.js';
+import { getMemoryFileStore, type MemoryReceipt } from '../memory-store/index.js';
 
 export interface RelationshipFollowUpRequest {
   subject: string;
   validFrom?: number;
+}
+
+export interface RelationshipFollowUpRecord {
+  subject: string;
+  validFrom?: number;
+  sourceRef: string;
+  receipt: MemoryReceipt;
 }
 
 const CHINESE_FOLLOW_UP_PATTERN = /^(?:请|记得|麻烦|帮我)?\s*(?:明天|下周|之后|到时候)?\s*(?:提醒我|问问我|跟进一下|跟进)(?:关于)?[：:，,\s]*(.+)$/;
@@ -17,10 +20,6 @@ function normalizeFollowUpSubject(value: string | undefined): string | null {
   if (!subject || subject.length > 240) return null;
   if (/^(?:的|地|得|以及|并且|和|与|、|，|。|；|：)/.test(subject)) return null;
   return subject;
-}
-
-function hash(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 20);
 }
 
 export function extractExplicitRelationshipFollowUp(
@@ -37,44 +36,39 @@ export function extractExplicitRelationshipFollowUp(
   return { subject, ...(delayMs ? { validFrom: nowMs + delayMs } : {}) };
 }
 
-export function recordExplicitRelationshipFollowUp(input: {
+export async function recordExplicitRelationshipFollowUp(input: {
   conversationId: string;
   message: string;
   nowMs?: number;
-}): UserAssertion | null {
+}): Promise<RelationshipFollowUpRecord | null> {
   const now = input.nowMs ?? Date.now();
   const request = extractExplicitRelationshipFollowUp(input.message, now);
   if (!request) return null;
-  const key = hash(request.subject.toLocaleLowerCase());
-  const evidence = createContextEvidence({
-    sourceType: 'conversation',
-    sourceRef: `session:${input.conversationId}:follow-up:${hash(input.message)}`,
-    redactedExcerpt: input.message.slice(0, 600),
-    trustLevel: 'owner',
-    observedAt: now,
-  });
-  return reconcileAssertion({
-    subject: { type: 'topic', id: key },
-    predicate: `relationship.follow_up.${key}`,
-    cardinality: 'single',
-    scope: { type: 'global' },
-    kind: 'relationship',
-    value: request.subject,
-    normalizedValue: request.subject.toLocaleLowerCase(),
-    statement: request.subject,
-    authority: 'user_explicit',
-    confidence: 1,
-    declaredImportance: 0.8,
-    inferredImportance: 0.8,
-    consequence: 'medium',
-    actionability: 1,
-    volatility: 'slow',
-    sensitivity: 'normal',
-    disclosurePolicy: 'referenceable',
+  const sourceRef = `xopc://chat/${input.conversationId}`;
+  const validFromTag = request.validFrom
+    ? ` (after ${new Date(request.validFrom).toISOString().slice(0, 10)})`
+    : '';
+  const receipt = await getMemoryFileStore().patchTarget(
+    'topic:follow-ups',
+    {
+      action: 'add',
+      section: 'Follow-ups',
+      content: `${request.subject}${validFromTag}`,
+      date: new Date(now).toISOString().slice(0, 10),
+      origin: 'explicit',
+      sourceRef,
+    },
+    {
+      actor: 'user',
+      reason: 'explicit relationship follow-up',
+      conversationId: input.conversationId,
+      skipSuppressionCheck: true,
+    },
+  );
+  return {
+    subject: request.subject,
     ...(request.validFrom ? { validFrom: request.validFrom } : {}),
-    observedAt: now,
-    createdBy: 'user',
-    evidenceId: evidence.id,
-    evidenceConfidence: 1,
-  }, now, { restoreDeleted: true }).assertion ?? null;
+    sourceRef,
+    receipt,
+  };
 }

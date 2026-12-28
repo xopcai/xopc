@@ -25,13 +25,13 @@ export function buildVoiceUserContext(input: {
     const access = resolveUserContextSessionAccess(config, input.conversationId);
     const conversation = getConversation(input.conversationId);
     if (!access.userModel || conversation?.sessionType !== 'chat') return undefined;
-    return getUserProfileContext(conversation.agentId);
+    return getUserProfileContext();
   };
   const rows = read();
   if (!rows) return;
   const profile: Record<string, string> = {};
   const savedName = rows.find(row => row.field === 'callName');
-  const named = savedName ? explicitConversationName(input.history ?? [], savedName.assertion.observedAt) : undefined;
+  const named = savedName ? explicitConversationName(input.history ?? [], savedName.observedAt) : undefined;
   const omittedFields: string[] = [];
   const serialize = () => JSON.stringify({ currentUser: {
     relationship: 'conversation_owner', profile, nameKnown: Boolean(profile.callName), omittedFields,
@@ -44,14 +44,14 @@ export function buildVoiceUserContext(input: {
     }
   }
   if (named && !profile.callName && named.name.length <= 80) profile.callName = named.name;
-  const version = JSON.stringify(rows.map(row => [row.field, row.assertion.id, row.assertion.recordedAt, row.value]));
+  const version = JSON.stringify(rows.map(row => [row.field, row.updatedAt, row.value]));
   return { block: serialize(), preferredCallName: profile.callName,
-    preferredCallNameObservedAt: profile.callName ? named?.at ?? savedName?.assertion.observedAt : undefined,
+    preferredCallNameObservedAt: profile.callName ? named?.at ?? savedName?.observedAt : undefined,
     isCurrent: () => {
     try {
       const current = read();
       return Boolean(current) && JSON.stringify(current!.map(row =>
-        [row.field, row.assertion.id, row.assertion.recordedAt, row.value])) === version;
+        [row.field, row.updatedAt, row.value])) === version;
     } catch { return false; }
   } };
 }

@@ -1,7 +1,7 @@
 import { isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { listCollaborationRules } from '../storage/sqlite/collaboration-rule-repository.js';
 import { memoryFingerprint, isMemorySuppressed } from '../user-context/memory-suppression.js';
-import { USER_MODEL_PRINCIPAL_ID, type CaptureScopeContext } from '../user-model/domain.js';
+import { type CaptureScopeContext } from '../user-model/domain.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 
 /** A later source-specific read request does not authorize saving forgotten facts again. */
@@ -183,17 +183,12 @@ export function projectForgottenHistoryMessages<T extends { role: string }>(mess
 export const FORGOTTEN_HISTORY_EXCERPT = '[This entry supported information the user asked to forget. Automatic recall is withheld. A later explicit request to re-read original records is required; do not infer the hidden values.]';
 
 /** Recheck rendered memory snapshots at dispatch; deleted facts cannot survive in a cached prompt. */
-export function projectSuppressedMemoryBlocks(text: string, context: CaptureScopeContext): string {
+export function projectSuppressedMemoryBlocks(text: string, _context?: CaptureScopeContext): string {
   if (!isXopcDatabaseOpen() || !text.includes('<user-context>')) return text;
   const db = getSqliteDatabase();
-  const scopes = [{ type: 'global', id: '' }, { type: 'agent', id: context.agentId },
-    { type: 'workspace', id: context.workspaceId }, { type: 'project', id: context.projectId },
-    { type: 'session', id: context.conversationId }].filter(scope => scope.id !== undefined);
   return text.replace(/<user-context>[\s\S]*?<\/user-context>/gu, block => block.replace(
     /^- (.+(?:\n(?!- |\s*$).+)*)/gmu, (item, content: string) => {
       const claim = content.replace(/ \[source report [^\]]+\]$/u, '').replace(/ \(confidence [\d.]+\)$/u, '');
-      const keys = scopes.flatMap(scope => ['knowledge-content', 'assertion-content'].map(kind =>
-        memoryFingerprint([kind, USER_MODEL_PRINCIPAL_ID, scope.type, scope.id, claim])));
-      return isMemorySuppressed(db, keys) ? '' : item;
+      return isMemorySuppressed(db, [memoryFingerprint(['memory_v2', claim])]) ? '' : item;
     }));
 }
