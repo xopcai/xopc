@@ -1,5 +1,5 @@
-export type XopcShareKind = 'file' | 'directory' | 'site' | 'zip' | 'note' | 'session';
-export type XopcShareReachability = 'public' | 'lan' | 'local-only';
+export type XopcShareKind = 'file' | 'directory' | 'site' | 'zip' | 'note' | 'session' | 'file_artifact' | 'living_space';
+export type XopcShareReachability = 'public' | 'tailnet' | 'lan' | 'local-only';
 
 export interface XopcShareItem {
   id: string;
@@ -26,6 +26,39 @@ export interface XopcShareItem {
 
 export interface XopcShareListPayload { shares: XopcShareItem[]; }
 export interface XopcShareListEnvelope { ok: boolean; payload: XopcShareListPayload; }
+
+export interface XopcHostedPublicationRecord {
+  id: string;
+  kind: 'session_document' | 'note_document' | 'static_site' | 'file_artifact' | 'living_space';
+  title: string;
+  description?: string | null;
+  status: 'staging' | 'active' | 'revoked' | 'suspended';
+  revision?: number | null;
+  expiresAt: string;
+  maxViews?: number | null;
+  viewCount?: number;
+  createdAt: string;
+  updatedAt?: string;
+  shareUrl?: string | null;
+}
+
+export interface XopcHostedPublicationListPayload { publications: XopcHostedPublicationRecord[]; }
+export interface XopcHostedPublicationListEnvelope { ok: boolean; payload: XopcHostedPublicationListPayload; }
+
+export interface XopcHostedNotePublicationRecord {
+  id: string;
+  kind: 'note_document';
+  title: string;
+  description?: string | null;
+  shareUrl: string;
+  expiresAt: string;
+  maxViews?: number | null;
+  viewCount?: number;
+  revision?: number;
+  attachmentCount?: number;
+}
+
+export interface XopcHostedNotePublicationEnvelope { ok: boolean; payload: XopcHostedNotePublicationRecord; }
 
 export interface XopcShareResult {
   id: string;

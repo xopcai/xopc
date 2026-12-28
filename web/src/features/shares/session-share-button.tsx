@@ -1,21 +1,18 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ExternalLink, Loader2, MessageSquareShare, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Clock, ExternalLink, Loader2, MessageSquareShare, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import {
   createHostedSessionShare,
-  createSessionShare,
   fetchHostedSessionShares,
   fetchHostedPublicationCapabilities,
   fetchHostedShareAuthStatus,
   fetchSessionSharePreview,
-  fetchSessionShares,
   refreshHostedSessionShare,
-  refreshSessionShare,
+  renewHostedPublication,
   revokeHostedSessionShare,
-  revokeShare,
   type SessionShareListItem,
   type SessionSharePreview,
   type SessionShareResult,
@@ -46,7 +43,6 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
   const [description, setDescription] = useState('');
   const [includeToolActivities, setIncludeToolActivities] = useState(false);
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
-  const [delivery, setDelivery] = useState<'hosted' | 'local'>('hosted');
   const [hostedConnected, setHostedConnected] = useState(false);
   const [hostedPublishingState, setHostedPublishingState] = useState<'idle' | 'loading' | 'allowed' | 'disabled' | 'error'>('idle');
   const [hostedPublishingError, setHostedPublishingError] = useState<string | null>(null);
@@ -66,10 +62,9 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     setLoading(true);
     void Promise.all([
       fetchSessionSharePreview(conversationId),
-      fetchSessionShares(conversationId),
       fetchHostedShareAuthStatus(),
     ])
-      .then(async ([value, localShares, connected]) => {
+      .then(async ([value, connected]) => {
         if (cancelled) return;
         let nextPublishingState: 'idle' | 'allowed' | 'disabled' | 'error' = 'idle';
         let nextPublishingError: string | null = null;
@@ -90,8 +85,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
             nextPublishingError = capabilitiesResult.message;
           }
         }
-        const shares = [...hostedShares, ...localShares];
-        const active = shares.find((share) => !share.revoked && !share.expired);
+        const active = hostedShares.find((share) => !share.revoked && !share.expired);
         setPreview(value);
         setHostedConnected(connected);
         setHostedPublishingState(nextPublishingState);
@@ -125,8 +119,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     setLoading(true);
     setError(null);
     try {
-      const createShare = delivery === 'hosted' ? createHostedSessionShare : createSessionShare;
-      setResult(await createShare(conversationId, {
+      setResult(await createHostedSessionShare(conversationId, {
         expectedTranscriptId: preview.transcriptId,
         expectedCutoffSeq: preview.cutoffSeq,
         expectedMetadataUpdatedAt: preview.metadataUpdatedAt,
@@ -150,12 +143,25 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     try {
       const latest = await fetchSessionSharePreview(conversationId);
       setPreview(latest);
-      const refreshShare = result.delivery === 'hosted' ? refreshHostedSessionShare : refreshSessionShare;
-      setResult(await refreshShare(conversationId, result.id, {
+      setResult(await refreshHostedSessionShare(conversationId, result.id, {
         expectedTranscriptId: latest.transcriptId,
         expectedCutoffSeq: latest.cutoffSeq,
         expectedMetadataUpdatedAt: latest.metadataUpdatedAt,
       }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const renew = async () => {
+    if (!result || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const updated = await renewHostedPublication(result.id, 86_400_000);
+      setResult({ ...result, expiresAt: updated.expiresAt });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -168,8 +174,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
     setLoading(true);
     setError(null);
     try {
-      if (result.delivery === 'hosted') await revokeHostedSessionShare(conversationId, result.id);
-      else await revokeShare(result.id);
+      await revokeHostedSessionShare(conversationId, result.id);
       setOpen(false);
       reset();
     } catch (err) {
@@ -229,7 +234,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
                 <div>
                   <p className="text-sm font-medium text-fg">{result.fileName}</p>
                   <p className="mt-1 text-xs text-fg-muted">{t.snapshotMessages.replace('{{count}}', String(result.messageCount))}</p>
-                  <p className="mt-1 text-xs text-fg-subtle">{result.delivery === 'hosted' ? t.hosted : t.local} · {t.revision.replace('{{revision}}', String(result.snapshotRevision))} · {t.sharedAttachments.replace('{{count}}', String(result.attachmentCount))}</p>
+                  <p className="mt-1 text-xs text-fg-subtle">{t.hosted} · {t.revision.replace('{{revision}}', String(result.snapshotRevision))} · {t.sharedAttachments.replace('{{count}}', String(result.attachmentCount))}</p>
                 </div>
                 <ShareUrlCopyRows shareUrl={result.shareUrl} lanUrl={result.lanUrl} reachability={result.reachability} />
                 <ReachabilityHint reachability={result.reachability} reachabilityHint={result.reachabilityHint} />
@@ -259,14 +264,7 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
                   <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-fg" aria-hidden="true" />
                   <span>{t.scope}</span>
                 </div>
-                <label className="block space-y-1.5 text-xs font-medium text-fg">
-                  <span>{t.delivery}</span>
-                  <Select value={delivery} disabled={loading} onChange={(event) => setDelivery(event.target.value as 'hosted' | 'local')}>
-                    <SelectOption value="hosted">{t.hosted}</SelectOption>
-                    <SelectOption value="local">{t.local}</SelectOption>
-                  </Select>
-                </label>
-                {delivery === 'hosted' && !hostedConnected ? (
+                {!hostedConnected ? (
                   <OAuthProviderConnect
                     providerId="xopc-share"
                     displayName={t.hosted}
@@ -289,12 +287,12 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
                     }}
                   />
                 ) : null}
-                {delivery === 'hosted' && hostedConnected && hostedPublishingState === 'disabled' ? (
+                {hostedConnected && hostedPublishingState === 'disabled' ? (
                   <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning">
                     {t.hostedDisabled}
                   </p>
                 ) : null}
-                {delivery === 'hosted' && hostedConnected && hostedPublishingState === 'error' ? (
+                {hostedConnected && hostedPublishingState === 'error' ? (
                   <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning">
                     {hostedPublishingError ? `${t.hostedStatusError} ${hostedPublishingError}` : t.hostedStatusError}
                   </p>
@@ -365,17 +363,20 @@ export function SessionShareButton({ conversationId, dialogOpen, onDialogOpenCha
             {result ? (
               <>
                 <Button type="button" variant="ghost" disabled={loading} onClick={() => setResult(null)}>{t.newShare}</Button>
+                <Button type="button" variant="ghost" disabled={loading || !hostedPublishingAllowed} onClick={() => void renew()}>
+                  <Clock className="size-4" />{t.extend}
+                </Button>
                 <Button type="button" variant="ghost" disabled={loading} onClick={() => void revoke()}>
                   <Trash2 className="size-4" />{t.revoke}
                 </Button>
-                <Button type="button" disabled={loading || (result.delivery === 'hosted' && !hostedPublishingAllowed)} onClick={() => void refresh()}>
+                <Button type="button" disabled={loading || !hostedPublishingAllowed} onClick={() => void refresh()}>
                   {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}{t.refresh}
                 </Button>
               </>
             ) : (
               <>
                 <Dialog.Close asChild><Button type="button" variant="ghost">{t.cancel}</Button></Dialog.Close>
-                <Button type="button" disabled={!preview || loading || preview.messageCount === 0 || (delivery === 'hosted' && (!hostedConnected || !hostedPublishingAllowed))} onClick={() => void create()}>
+                <Button type="button" disabled={!preview || loading || preview.messageCount === 0 || !hostedConnected || !hostedPublishingAllowed} onClick={() => void create()}>
                   {loading ? <Loader2 className="size-4 animate-spin" /> : null}{t.create}
                 </Button>
               </>
@@ -400,10 +401,10 @@ const LABELS_ZH = {
   includeTools: '包含 {{count}} 条工具活动', toolDisclosure: '只公开工具名称和成功/失败状态，不公开参数与结果。', attachments: '附件', attachmentDisclosure: '附件默认不公开，请逐个选择。',
   oneHour: '1 小时', oneDay: '24 小时', sevenDays: '7 天', thirtyDays: '30 天', unlimited: '不限', description: '说明（可选）',
   publicWarning: '任何获得链接的人都可以查看这份快照。后续会话消息不会自动加入。', cancel: '取消', create: '创建分享', revoke: '撤销分享', refresh: '更新到当前会话', open: '打开分享页面',
-  revision: '快照版本 {{revision}}', sharedAttachments: '{{count}} 个附件', newShare: '新建分享',
-  delivery: '分享方式', hosted: 'XOPC 托管分享', local: '本机 Gateway 分享',
+  revision: '快照版本 {{revision}}', sharedAttachments: '{{count}} 个附件', newShare: '新建分享', extend: '续期 24 小时',
+  hosted: 'XOPC 托管分享',
   hostedDisabled: '管理员已暂停你的公网分享能力。已有托管链接当前不可访问，但仍可撤销。',
-  hostedStatusError: '暂时无法检查 XOPC 托管分享状态，请稍后重试或切换为本机 Gateway 分享。',
+  hostedStatusError: '暂时无法检查 XOPC 托管分享状态，请稍后重试。',
   reviewContent: '检查将要公开的内容', you: '你', assistant: '智能体',
 };
 
@@ -414,9 +415,9 @@ const LABELS_EN = {
   includeTools: 'Include {{count}} tool activities', toolDisclosure: 'Only tool names and success/failure states are shared; arguments and results stay private.', attachments: 'Attachments', attachmentDisclosure: 'Attachments stay private unless selected individually.',
   oneHour: '1 hour', oneDay: '24 hours', sevenDays: '7 days', thirtyDays: '30 days', unlimited: 'Unlimited', description: 'Description (optional)',
   publicWarning: 'Anyone with the link can view this snapshot. Later conversation messages are not added automatically.', cancel: 'Cancel', create: 'Create share', revoke: 'Revoke share', refresh: 'Update to current conversation', open: 'Open shared page',
-  revision: 'Snapshot revision {{revision}}', sharedAttachments: '{{count}} attachments', newShare: 'New share',
-  delivery: 'Delivery', hosted: 'XOPC Hosted Share', local: 'Local Gateway Share',
+  revision: 'Snapshot revision {{revision}}', sharedAttachments: '{{count}} attachments', newShare: 'New share', extend: 'Extend 24h',
+  hosted: 'XOPC Hosted Share',
   hostedDisabled: 'An administrator has paused public sharing for your account. Existing hosted links are unavailable, but can still be revoked.',
-  hostedStatusError: 'Could not check XOPC Hosted Share status. Try again or switch to Local Gateway Share.',
+  hostedStatusError: 'Could not check XOPC Hosted Share status. Please try again.',
   reviewContent: 'Review the content to publish', you: 'You', assistant: 'Agent',
 };

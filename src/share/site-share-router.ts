@@ -23,8 +23,9 @@ const SITE_SUBPATH_PREFIX = '/site/';
  */
 export function extractSiteShareLabel(host: string | null | undefined, suffix: string): string | null {
   if (!host) return null;
+  const normSuffix = suffix.trim().toLowerCase().replace(/^\.+/, '');
+  if (!normSuffix) return null;
   const lowered = host.toLowerCase().split(':')[0];
-  const normSuffix = suffix.toLowerCase();
   if (lowered === normSuffix) return null;
   if (!lowered.endsWith(`.${normSuffix}`)) return null;
   const label = lowered.slice(0, -1 * (normSuffix.length + 1));
@@ -64,6 +65,10 @@ export function createSiteShareMiddleware(service: GatewayService): MiddlewareHa
       const slash = rest.indexOf('/');
       const token = slash < 0 ? rest : rest.slice(0, slash);
       const tail = slash < 0 ? '' : rest.slice(slash);
+      // Let the dedicated site thumbnail route handle `/site/:token/thumbnail`.
+      if (tail === '/thumbnail' && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
+        return next();
+      }
       record = store.getByToken(token) ?? store.getBySubdomain(token);
       if (!record) return next();
       innerPath = tail || '/';

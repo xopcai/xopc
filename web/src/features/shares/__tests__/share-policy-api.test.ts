@@ -36,6 +36,11 @@ describe('normalizeSharePolicyFromConfig', () => {
             maxFolderSize: 1_073_741_824,
             maxFileCount: 2_500,
           },
+          hosted: {
+            baseUrl: 'https://share.internal.example',
+            authMode: 'bearer_token',
+            bearerToken: 'secret-token',
+          },
         },
         siteShare: {
           enabled: false,
@@ -57,6 +62,9 @@ describe('normalizeSharePolicyFromConfig', () => {
     expect(state.directoryMaxFolderSizeMb).toBe(1_024);
     expect(state.directoryMaxFileCount).toBe(2_500);
     expect(state.inlinePreviewMimes).toEqual(['application/pdf']);
+    expect(state.hostedBaseUrl).toBe('https://share.internal.example');
+    expect(state.hostedAuthMode).toBe('bearer_token');
+    expect(state.hostedBearerToken).toBe('secret-token');
     expect(state.siteEnabled).toBe(false);
     expect(state.siteDefaultTtlHours).toBe(12);
     expect(state.siteMaxTtlDays).toBe(14);
@@ -122,6 +130,11 @@ describe('patchSharePolicy', () => {
           directory: {
             maxFolderSize: 2_147_483_648,
             maxFileCount: 10_000,
+          },
+          hosted: {
+            baseUrl: null,
+            authMode: 'oauth',
+            bearerToken: null,
           },
         },
         siteShare: {

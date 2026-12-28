@@ -243,20 +243,16 @@ export const GatewayConfigSchema = z.object({
       listingCacheMs: z.number().int().min(0).max(600_000).default(60_000),
       zipConcurrency: z.number().int().min(1).max(8).default(1),
     }).prefault({}),
-    note: z.object({
-      enabled: z.boolean().default(true),
-      maxMarkdownBytes: z.number().int().min(1_024).max(10_485_760).default(2_097_152),
-      maxAttachmentCount: z.number().int().min(0).max(500).default(50),
-      maxAttachmentSize: z.number().int().min(1_024).max(1_073_741_824).default(104_857_600),
-      maxTotalSize: z.number().int().min(1_024).max(2_147_483_648).default(262_144_000),
-      assetTicketTtlMs: z.number().int().min(60_000).max(3_600_000).default(600_000),
-      revokeOnSourceDelete: z.boolean().default(true),
-    }).prefault({}),
+    hosted: z.object({
+      baseUrl: z.string().url().optional(),
+      authMode: z.enum(['oauth', 'bearer_token']).default('oauth'),
+      bearerToken: z.string().min(1).optional(),
+    }).optional(),
   }).optional(),
   /** Site-share configuration. */
   siteShare: z.object({
     enabled: z.boolean().default(true),
-    publicHostSuffix: z.string().min(1).default('share.xopc.ai'),
+    publicHostSuffix: z.string().default(''),
     defaultTtlMs: z.number().int().min(60_000).max(604_800_000).default(86_400_000),
     maxTtlMs: z.number().int().min(60_000).max(2_592_000_000).default(2_592_000_000),
     maxActiveSites: z.number().int().min(1).max(1_000).default(50),

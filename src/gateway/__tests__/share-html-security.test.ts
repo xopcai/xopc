@@ -91,39 +91,39 @@ describe('shared HTML through the gateway security middleware', () => {
     expect(await response.text()).not.toContain('dataset.ready');
   });
 
-  it('keeps FRP landing page popups and forms working under an opaque sandbox without weakening inline HTML CSP', async () => {
+  it('blocks all /s/* and /site/* share routes on FRP tunnel and P2P remote ingress with 404', async () => {
     const record = await createShare('file');
     const app = createApp();
-    const landing = await app.fetch(
+    expect(isTunnelPublicRoute('GET', `/s/${record.token}`)).toBe(false);
+    expect(isTunnelPublicRoute('POST', `/s/${record.token}/download`)).toBe(false);
+    expect(isTunnelPublicRoute('POST', `/s/${record.token}/playback`)).toBe(false);
+
+    const tunnelLanding = await app.fetch(
       new Request(`https://demo.frp.xopc.ai/s/${record.token}`),
       { [TUNNEL_INGRESS]: true },
     );
-    expect(landing.status).toBe(200);
-    const landingCsp = landing.headers.get('content-security-policy')!;
-    expect(landingCsp).toContain('sandbox');
-    expect(landingCsp).toContain('allow-popups');
-    expect(landingCsp).toContain('allow-popups-to-escape-sandbox');
-    expect(landingCsp).toContain("form-action 'self' https:");
-    expect(landingCsp).not.toContain('allow-same-origin');
+    expect(tunnelLanding.status).toBe(404);
 
-    const inline = await app.fetch(
+    const tunnelInline = await app.fetch(
       new Request(`https://demo.frp.xopc.ai/s/${record.token}?inline=1`),
       { [TUNNEL_INGRESS]: true },
     );
-    expect(inline.status).toBe(200);
-    const inlineCsp = inline.headers.get('content-security-policy')!;
-    expect(inlineCsp).toBe(SHARED_HTML_CSP);
-    expect(inlineCsp).not.toContain('allow-same-origin');
+    expect(tunnelInline.status).toBe(404);
+
+    const tunnelSite = await app.fetch(
+      new Request(`https://demo.frp.xopc.ai/site/${record.token}/`),
+      { [TUNNEL_INGRESS]: true },
+    );
+    expect(tunnelSite.status).toBe(404);
   });
 
-  it('uses &dl=1 for directory share child download links and allows FRP media playback POSTs', async () => {
+  it('uses &dl=1 for directory share child download links and serves local media playback POSTs', async () => {
     const record = await createShare('directory');
     const landing = await createApp().request(`/s/${record.token}`);
     expect(landing.status).toBe(200);
     const htmlBody = await landing.text();
     expect(htmlBody).toContain(`/s/${record.token}/file?path=course.html&amp;dl=1`);
     expect(htmlBody).not.toContain('?path=course.html?dl=1');
-    expect(isTunnelPublicRoute('POST', `/s/${record.token}/playback`)).toBe(true);
 
     writeFileSync(join(root, 'workspace', 'clip.mp4'), 'fake-mp4-bytes');
     const mediaRecord = await getShareStore().create({
@@ -132,16 +132,11 @@ describe('shared HTML through the gateway security middleware', () => {
       workspaceRoot: join(root, 'workspace'),
       gatewayTokenHash: 'test-hash',
     });
-    const playback = await createApp().fetch(
-      new Request(`https://demo.frp.xopc.ai/s/${mediaRecord.token}/playback`, { method: 'POST' }),
-      { [TUNNEL_INGRESS]: true },
-    );
+    const playback = await createApp().request(`/s/${mediaRecord.token}/playback`, { method: 'POST' });
     expect(playback.status).toBe(200);
     const playbackCsp = playback.headers.get('content-security-policy')!;
     expect(playbackCsp).toContain("media-src 'self' https:");
     expect(playbackCsp).toContain("form-action 'self' https:");
-    expect(playbackCsp).toContain('sandbox');
-    expect(playbackCsp).not.toContain('allow-same-origin');
   });
 
   it('keeps /api/* remote sandbox strict (without allow-popups) and validates hasOpaqueSandboxCsp edge cases', async () => {

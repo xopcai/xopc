@@ -225,7 +225,7 @@ class NoteRepository(private val gateway: GatewaySession) {
     requireValidId(note.id)
     require(note.updatedAt > 0) { "INVALID_NOTE_VERSION" }
     val body = JSONObject().put("expectedNoteVersion", note.updatedAt).put("ttlMs", 86_400_000)
-    return parseShare(gateway.request("/api/notes/${note.id}/shares", "POST", body.toString()), note)
+    return parseShare(gateway.request("/api/notes/${note.id}/hosted-publications", "POST", body.toString()), note)
   }
 
   companion object {
@@ -313,15 +313,16 @@ class NoteRepository(private val gateway: GatewaySession) {
       val payload = envelope.getJSONObject("payload")
       val id = payload.getString("id")
       val url = payload.getString("shareUrl")
-      val reachability = payload.getString("reachability")
+      val reachability = payload.optString("reachability").ifBlank { "public" }
       val expiresAt = payload.getString("expiresAt")
       val uri = java.net.URI(url)
-      require(id.matches(idPattern) && payload.getString("kind") == "note" &&
+      require(id.matches(idPattern) && payload.getString("kind") in setOf("note", "note_document") &&
         uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() &&
         uri.userInfo == null && url.length <= 4096 &&
-        reachability in setOf("public", "lan", "local-only") &&
+        reachability in setOf("public", "tailnet", "lan", "local-only") &&
         expiresAt.length in 1..100) { "INVALID_NOTE_SHARE" }
-      return NoteShare(note.id, id, note.title.ifBlank { payload.optString("fileName", "Note") }.take(1000),
+      return NoteShare(note.id, id,
+        note.title.ifBlank { payload.optString("title").ifBlank { payload.optString("fileName", "Note") } }.take(1000),
         url, reachability, payload.optString("reachabilityHint").take(500), expiresAt)
     }
 

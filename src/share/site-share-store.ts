@@ -262,6 +262,13 @@ export class SiteShareStore {
         if (record && !record.revoked) {
           record.revoked = true;
           this.shares.set(record.id, record);
+          if (this.onCleanup) {
+            try {
+              this.onCleanup(record);
+            } catch (err) {
+              log.warn({ err, id }, 'Site share cleanup hook threw during revokeMany');
+            }
+          }
           count++;
         }
       }
@@ -279,6 +286,13 @@ export class SiteShareStore {
         if (!record.revoked && now >= new Date(record.expiresAt).getTime()) {
           record.revoked = true;
           this.shares.set(record.id, record);
+          if (this.onCleanup) {
+            try {
+              this.onCleanup(record);
+            } catch (err) {
+              log.warn({ err, id: record.id }, 'Site share cleanup hook threw during revokeExpired');
+            }
+          }
           count++;
         }
       }
@@ -292,10 +306,19 @@ export class SiteShareStore {
     return runSqliteWriteTransaction(() => {
       const record = this.shares.get(id);
       if (!record) return null;
+      if (record.revoked) {
+        throw new Error('Cannot update a revoked site share');
+      }
       if (patch.extendTtlMs !== undefined) {
+        if (patch.extendTtlMs < 60_000 || patch.extendTtlMs > this.config.maxTtlMs) {
+          throw new Error(`TTL must be between 60s and ${this.config.maxTtlMs / 1000}s`);
+        }
         record.expiresAt = new Date(Date.now() + patch.extendTtlMs).toISOString();
       }
       if (patch.maxRequests !== undefined) {
+        if (patch.maxRequests !== null && (!Number.isInteger(patch.maxRequests) || patch.maxRequests < 1)) {
+          throw new Error('maxRequests must be a positive integer or null');
+        }
         record.maxRequests = patch.maxRequests;
       }
       this.shares.set(record.id, record);

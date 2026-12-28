@@ -3,21 +3,14 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 
-import {
-  applyAigcComplianceToMediaBuffer,
-  buildAigcMetadataPayload,
-  serializeAigcEnvelope,
-} from '../../../../compliance/aigc-metadata.js';
+import { applyAigcComplianceToMediaBuffer } from '../../../../compliance/aigc-metadata.js';
 import { resolveCompliancePolicy, type ResolvedCompliancePolicy } from '../../../../compliance/profiles.js';
 import { fileRangeResponse } from '../../../../media-shared/http/file-response.js';
-import type { NoteShareService } from '../../../../share/note-share-service.js';
-import type { SessionShareService } from '../../../../share/session-share-service.js';
 import { issueShareAssetTicket, verifyShareAssetTicket } from '../../../../share/share-asset-ticket.js';
 import { logShareAudit } from '../../../../share/share-audit.js';
 import {
   renderShareExpiredPage,
   renderShareLandingPage,
-  renderSnapshotShareLandingPage,
   type ShareExpiredReason,
 } from '../../../../share/share-landing.js';
 import { consumeSharePublicLimit } from '../../../../share/share-rate-limit.js';
@@ -43,8 +36,6 @@ import {
   buildLandingOg,
   isPreviewableInline,
   isRichSpaPreviewable,
-  isSafeInlineSessionMime,
-  legacyPlaybackSecret,
   releaseDownloadSlot,
   resolveShareConfig,
   rfc5987ContentDisposition,
@@ -57,8 +48,6 @@ export function registerSharePublicFileAndSnapshotRoutes(
   app: Hono,
   store: ShareStoreInstance,
   service: GatewayService,
-  noteShares: NoteShareService,
-  sessionShares: SessionShareService,
 ): void {
   /** Landing page — does NOT consume downloadCount. */
   app.get('/s/:token', async (c) => {
@@ -89,31 +78,8 @@ export function registerSharePublicFileAndSnapshotRoutes(
 
     const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
     const shareDisclosure = compliancePolicy.share.explicitBanner
-      ? {
-          text: record.kind === 'session'
-            ? '内容由 AI 生成或辅助生成，请注意核实。'
-            : '此分享内容可能包含由 AI 生成或辅助生成的内容。',
-        }
+      ? { text: '此分享内容可能包含由 AI 生成或辅助生成的内容。' }
       : null;
-
-    if (record.kind === 'note' || record.kind === 'session') {
-      const previewUrl = `/#/share/${encodeURIComponent(token)}`;
-      c.header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
-      c.header('X-Frame-Options', 'DENY');
-      c.header('Referrer-Policy', 'no-referrer');
-      const aigcMetaJson = compliancePolicy.share.unmodifiedExportImplicitMetadata
-        ? serializeAigcEnvelope(buildAigcMetadataPayload(compliancePolicy, {
-            produceId: `${record.kind}:${record.id}:v${record.snapshotRevision}`,
-            propagateId: `${record.id}:${record.snapshotRevision}`,
-          }))
-        : null;
-      return c.html(renderSnapshotShareLandingPage(record, previewUrl, {
-        label: record.kind === 'note' ? 'Note' : 'conversation',
-        og: buildLandingOg(service, record),
-        aigcDisclosure: shareDisclosure,
-        aigcMetaJson,
-      }));
-    }
 
     if (c.req.query('dl') === '1') {
       return handleFileDownload(c, store, record, clientIp, false, compliancePolicy);
@@ -154,7 +120,8 @@ export function registerSharePublicFileAndSnapshotRoutes(
     const record = store.getByToken(token);
     if (!record || record.kind !== 'file' || !isSpaceMediaMime(record.mimeType)) return c.text('Not found', 404);
     if (record.revoked || Date.now() >= new Date(record.expiresAt).getTime()) return c.text('Gone', 410);
-    const ticketRecord = { id: record.id, snapshotRevision: 1, assetTicketSecret: record.playbackSecret ?? legacyPlaybackSecret };
+    if (!record.playbackSecret) return c.text('Gone', 410);
+    const ticketRecord = { id: record.id, snapshotRevision: 1, assetTicketSecret: record.playbackSecret };
     const isOpening = c.req.method === 'POST';
     if (!isOpening && !verifyShareAssetTicket(ticketRecord, c.req.query('ticket') ?? '')) return c.text('Forbidden', 403);
     if (!(await store.validateFileIntegrity(record)).valid) return c.text('Gone', 410);
@@ -216,152 +183,6 @@ export function registerSharePublicFileAndSnapshotRoutes(
     return handleFileDownload(c, store, record, clientIp, false, resolveCompliancePolicy(service.currentConfig));
   });
 
-  /** Claim one state-owned snapshot view. POST prevents social unfurlers from consuming maxViews. */
-  app.post('/s/:token/view', async (c) => {
-    const clientIp = getClientIpFromHeaders({ get: (n: string) => c.req.header(n) ?? undefined });
-    const rateResult = consumeSharePublicLimit(clientIp);
-    if (!rateResult.allowed) {
-      c.header('Retry-After', String(Math.ceil(rateResult.retryAfterMs / 1000)));
-      return c.json({ ok: false, error: { message: 'rate_limited' } }, 429);
-    }
-    const token = c.req.param('token');
-    const record = store.getByToken(token);
-    if (!record || (record.kind !== 'note' && record.kind !== 'session')) {
-      return c.json({ ok: false, error: { message: 'not_found' } }, 404);
-    }
-    const validation = store.validateAccess(record);
-    if (!validation.valid) return c.json({ ok: false, error: { message: validation.reason } }, 410);
-    try {
-      const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
-      if (record.kind === 'session') {
-        const manifest = await sessionShares.readManifest(record);
-        const consumed = store.consumeAccess(record.id);
-        if (consumed.valid === false) return c.json({ ok: false, error: { message: consumed.reason } }, 410);
-        logShareAudit(
-          'share.access',
-          { shareId: record.id, sourceTranscriptId: record.sourceTranscriptId, tokenPrefix: token.slice(0, 8), clientIp, snapshotRevision: record.snapshotRevision },
-          `Session share viewed: ${record.fileName}`,
-        );
-        const ticket = manifest.attachments.length ? sessionShares.issueAssetTicket(record) : null;
-        return c.json({
-          ok: true,
-          payload: {
-            kind: 'session',
-            title: manifest.title,
-            snapshotAt: manifest.snapshotAt,
-            expiresAt: record.expiresAt,
-            description: record.description ?? null,
-            snapshotRevision: record.snapshotRevision,
-            aigcDisclosure: compliancePolicy.share.explicitBanner
-              ? { enabled: true, mode: 'partial' as const, label: '内容包含 AI 生成回答' }
-              : { enabled: false },
-            messages: manifest.messages,
-            toolActivities: manifest.toolActivities,
-            attachments: manifest.attachments.map(({ artifactFileName: _artifactFileName, checksum: _checksum, ...attachment }) => ({
-              ...attachment,
-              url: `/s/${encodeURIComponent(token)}/assets/${encodeURIComponent(attachment.id)}?ticket=${encodeURIComponent(ticket ?? '')}`,
-            })),
-          },
-        });
-      }
-      const manifest = await noteShares.readManifest(record);
-      const consumed = store.consumeAccess(record.id);
-      if (consumed.valid === false) return c.json({ ok: false, error: { message: consumed.reason } }, 410);
-      const ticket = noteShares.issueAssetTicket(record);
-      logShareAudit(
-        'share.access',
-        { shareId: record.id, noteId: record.sourceNoteId, tokenPrefix: token.slice(0, 8), clientIp, snapshotRevision: record.snapshotRevision },
-        `Note share viewed: ${record.fileName}`,
-      );
-      return c.json({
-        ok: true,
-        payload: {
-          kind: 'note',
-          title: manifest.title,
-          markdown: noteShares.publicMarkdown(record, manifest, ticket),
-          snapshotAt: manifest.snapshotAt,
-          expiresAt: record.expiresAt,
-          description: record.description ?? null,
-          sourceVersion: record.sourceVersion,
-          snapshotRevision: record.snapshotRevision,
-          aigcDisclosure: compliancePolicy.share.explicitBanner
-            ? { enabled: true, mode: 'partial' as const, label: '此笔记可能包含 AI 辅助生成内容' }
-            : { enabled: false },
-          attachments: manifest.attachments.map(({ artifactFileName: _artifactFileName, checksum: _checksum, ...attachment }) => attachment),
-        },
-      });
-    } catch {
-      logShareAudit(
-        'share.access_denied',
-        {
-          shareId: record.id,
-          ...(record.kind === 'note' ? { noteId: record.sourceNoteId } : { sourceTranscriptId: record.sourceTranscriptId }),
-          tokenPrefix: token.slice(0, 8),
-          clientIp,
-          reason: 'artifact_missing',
-        },
-        'Share artifact could not be read',
-      );
-      return c.json({ ok: false, error: { message: 'artifact_missing' } }, 410);
-    }
-  });
-
-  /** Serve one snapshotted attachment through a short-lived view ticket. */
-  app.get('/s/:token/assets/:attachmentId', async (c) => {
-    const clientIp = getClientIpFromHeaders({ get: (n: string) => c.req.header(n) ?? undefined });
-    const rateResult = consumeSharePublicLimit(clientIp);
-    if (!rateResult.allowed) {
-      c.header('Retry-After', String(Math.ceil(rateResult.retryAfterMs / 1000)));
-      return c.text('Too many requests', 429);
-    }
-    const record = store.getByToken(c.req.param('token'));
-    if (!record || (record.kind !== 'note' && record.kind !== 'session')) return c.text('Not found', 404);
-    if (record.revoked || Date.now() >= new Date(record.expiresAt).getTime()) return c.text('Gone', 410);
-    const ticket = c.req.query('ticket') ?? '';
-    const ticketValid = record.kind === 'note'
-      ? noteShares.verifyAssetTicket(record, ticket)
-      : sessionShares.verifyAssetTicket(record, ticket);
-    if (!ticketValid) return c.text('Forbidden', 403);
-    const resolved = record.kind === 'note'
-      ? await noteShares.resolveAsset(record, c.req.param('attachmentId')).catch(() => null)
-      : await sessionShares.resolveAsset(record, c.req.param('attachmentId')).catch(() => null);
-    if (!resolved) return c.text('Not found', 404);
-    const fileStat = await stat(resolved.path).catch(() => null);
-    if (!fileStat?.isFile()) return c.text('Not found', 404);
-    const inline = record.kind === 'session'
-      ? isSafeInlineSessionMime(resolved.attachment.mimeType)
-      : 'type' in resolved.attachment && resolved.attachment.type !== 'file';
-    const compliancePolicy = resolveCompliancePolicy(service.currentConfig);
-    const baseHeaders: Record<string, string> = {
-      'Content-Type': shareResponseContentType(resolved.attachment.mimeType),
-      'Content-Disposition': rfc5987ContentDisposition(inline ? 'inline' : 'attachment', resolved.attachment.fileName),
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'no-referrer',
-      ...(record.kind === 'session' ? { 'Content-Security-Policy': "sandbox; default-src 'none'" } : {}),
-    };
-    const propagated = await maybePropagateAigcMetadata(
-      resolved.path,
-      fileStat.size,
-      resolved.attachment.mimeType,
-      compliancePolicy,
-      record.id,
-      `${record.id}:${record.snapshotRevision}:${resolved.attachment.id}`,
-    );
-    if (propagated) {
-      return new Response(new Uint8Array(propagated), {
-        status: 200,
-        headers: { ...baseHeaders, 'Content-Length': String(propagated.length) },
-      });
-    }
-    const stream = createReadStream(resolved.path);
-    return new Response(Readable.toWeb(stream) as ReadableStream, {
-      status: 200,
-      headers: { ...baseHeaders, 'Content-Length': String(fileStat.size) },
-    });
-  });
-
   /** Metadata (for link preview cards / unfurl). Does NOT consume views. */
   app.get('/s/:token/meta', async (c) => {
     const clientIp = getClientIpFromHeaders({ get: (n: string) => c.req.header(n) ?? undefined });
@@ -388,17 +209,6 @@ export function registerSharePublicFileAndSnapshotRoutes(
       remainingViews,
       valid: validation.valid,
       directory: record.directory ?? null,
-      ...(record.kind === 'note' ? {
-        sourceVersion: record.sourceVersion,
-        snapshotRevision: record.snapshotRevision,
-        attachmentCount: record.attachmentCount,
-      } : record.kind === 'session' ? {
-        cutoffSeq: record.cutoffSeq,
-        snapshotRevision: record.snapshotRevision,
-        messageCount: record.messageCount,
-        attachmentCount: record.attachmentCount,
-        includeToolActivities: record.includeToolActivities,
-      } : {}),
     });
   });
 
@@ -432,17 +242,6 @@ export function registerSharePublicFileAndSnapshotRoutes(
         headers: {
           'Content-Type': thumbnailContentType(cached),
           'Cache-Control': 'public, max-age=300',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
-    }
-    if (record.kind === 'note' || record.kind === 'session') {
-      const placeholder = placeholderSvg(record.fileName, 'text');
-      return new Response(placeholder, {
-        status: 200,
-        headers: {
-          'Content-Type': 'image/svg+xml; charset=utf-8',
-          'Cache-Control': 'public, max-age=60',
           'X-Content-Type-Options': 'nosniff',
         },
       });
@@ -582,11 +381,18 @@ async function handleFileDownload(
       });
     }
 
-    store.incrementDownloadCount(record.id);
+    const access = store.consumeAccess(record.id);
+    if (!access.valid) {
+      return new Response(renderShareExpiredPage(access.reason as ShareExpiredReason), {
+        status: 410,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
 
+    const updatedCount = store.getById(record.id)?.downloadCount ?? record.downloadCount;
     logShareAudit(
       'share.access',
-      { shareId: record.id, tokenPrefix: record.token.slice(0, 8), clientIp, downloadCount: record.downloadCount },
+      { shareId: record.id, tokenPrefix: record.token.slice(0, 8), clientIp, downloadCount: updatedCount },
       `Share downloaded: ${record.fileName}`,
     );
 
@@ -608,7 +414,7 @@ async function handleFileDownload(
       record.mimeType,
       compliancePolicy,
       record.id,
-      `${record.id}:${record.downloadCount}`,
+      `${record.id}:${updatedCount}`,
     );
     if (propagated) {
       return new Response(new Uint8Array(propagated), {

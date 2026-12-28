@@ -225,7 +225,12 @@ export function buildToolRememberScope(
     };
   }
   if (toolName === 'create_share') {
-    const rawPath = typeof record.path === 'string' ? record.path.trim() : '';
+    const rawPath =
+      typeof record.filePath === 'string'
+        ? record.filePath.trim()
+        : typeof record.path === 'string'
+          ? record.path.trim()
+          : '';
     if (!rawPath) return undefined;
     const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
     return {

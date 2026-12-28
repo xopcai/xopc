@@ -177,7 +177,7 @@ describe('create_share tool', () => {
     expect(res.details.shareUrl).toBe('https://share.xopc.ai/p/report-token/');
   });
 
-  it('falls back to a public file share for a single HTML file in auto mode if hosted share is unauthorized while FRP tunnel is active', async () => {
+  it('surfaces hosted share authorization error instead of falling back to FRP for a single HTML file', async () => {
     write('report.html', '<!doctype html><h1>Report</h1>');
     mockedGetTunnelStatus.mockReturnValue({ state: 'connected', publicUrl: 'https://abc123.frp.xopc.ai' });
     publishHostedStaticSiteMock.mockRejectedValue(new HostedShareAuthorizationError());
@@ -187,10 +187,7 @@ describe('create_share tool', () => {
     });
     const res = await (tool as any).execute('call-1', { filePath: 'report.html' });
     expect(publishHostedStaticSiteMock).toHaveBeenCalledOnce();
-    expect(res.details.kind).toBe('file');
-    expect(res.details.shareUrl).toMatch(/^https:\/\/abc123\.frp\.xopc\.ai\/s\//);
-    expect(res.details.reachability).toBe('public');
-    expect(res.details.routing.hint).toContain('降级为文件分享');
+    expect(res.details.error).toContain('Hosted Share');
   });
 
   it('surfaces hosted share authorization error instead of falling back for force-site or HTML directories', async () => {

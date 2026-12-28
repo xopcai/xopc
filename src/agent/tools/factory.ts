@@ -692,6 +692,7 @@ export class AgentToolsFactory {
             createCreateShareTool({
               workspace,
               getConfig: () => this.deps.getConfig?.(),
+              getAgentId: () => resolvedAgentId,
             }),
           ]
         : []),

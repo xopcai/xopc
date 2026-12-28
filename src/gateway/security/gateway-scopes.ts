@@ -264,6 +264,14 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return 'workspace.write';
   }
   if (
+    /^\/api\/local-apps\/[^/]+\/share(?:\/(?:publish|policy|renew|sync|collaborators(?:\/[^/]+)?))?$/.test(path)
+    || /^\/api\/local-apps\/[^/]+\/blueprint\/export$/.test(path)
+    || path === '/api/local-apps/blueprint/fetch-remote'
+    || path === '/api/local-apps/blueprint/import'
+  ) {
+    return methodScope(method, 'workspace.read', 'workspace.write');
+  }
+  if (
     path.startsWith('/api/workspace')
     || path.startsWith('/api/files')
     || path === '/api/spaces/items' || path.startsWith('/api/spaces/items/')
@@ -271,6 +279,7 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     || path.startsWith('/api/projects')
     || path.startsWith('/api/notes')
     || path.startsWith('/api/shares')
+    || path.startsWith('/api/hosted-publications')
   ) {
     return methodScope(method, 'workspace.read', 'workspace.write');
   }

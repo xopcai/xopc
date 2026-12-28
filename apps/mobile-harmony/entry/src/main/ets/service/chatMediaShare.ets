@@ -7,7 +7,7 @@ import { XopcHistoryMedia } from '../model/chat';
 import { gatewaySession } from './gatewaySession';
 import { XopcShareResult } from '../model/share';
 
-export type XopcShareReachability = 'public' | 'lan' | 'local-only';
+export type XopcShareReachability = 'public' | 'tailnet' | 'lan' | 'local-only';
 
 export interface XopcShareSpaceVersion { itemId: string; versionId: string; }
 
@@ -41,7 +41,7 @@ export async function createManagedShare(request: XopcShareRequest): Promise<Xop
   const result = JSON.parse(await gatewaySession.request('/api/shares/auto', 'POST', JSON.stringify(request))) as XopcShareEnvelope;
   const payload = result.payload;
   if (!result.ok || !payload?.share?.id || !/^https?:\/\//i.test(payload.share.shareUrl)
-    || !['public', 'lan', 'local-only'].includes(payload.share.reachability)) throw new Error('INVALID_SHARE_RESPONSE');
+    || !['public', 'tailnet', 'lan', 'local-only'].includes(payload.share.reachability)) throw new Error('INVALID_SHARE_RESPONSE');
   return payload;
 }
 
@@ -53,8 +53,9 @@ export async function createChatMediaShare(file: XopcHistoryMedia, conversationI
 
 export function shareReachabilityText(share: XopcShareResult, chinese: boolean): string {
   const status = share.reachability === 'public' ? (chinese ? '公网可访问' : 'Publicly reachable')
-    : share.reachability === 'lan' ? (chinese ? '仅同一局域网可访问' : 'Reachable on the same LAN')
-      : (chinese ? '目前仅本机可访问' : 'Currently local to your computer');
+    : share.reachability === 'tailnet' ? (chinese ? '仅 Tailscale 私有网络可访问' : 'Reachable on Tailscale private network')
+      : share.reachability === 'lan' ? (chinese ? '仅同一局域网可访问' : 'Reachable on the same LAN')
+        : (chinese ? '目前仅本机可访问' : 'Currently local to your computer');
   return status + (share.reachabilityHint ? '\n' + share.reachabilityHint : '');
 }
 

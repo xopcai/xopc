@@ -96,8 +96,7 @@ export function isTunnelPublicRoute(method: string, path: string): boolean {
       || path.startsWith('/slack/') || path === '/api/connectors/composio/webhook'
       || /^\/api\/automation-hooks\/[^/]+$/.test(path)
       || [`${MCP_OAUTH_BASE_PATH}/register`, `${MCP_OAUTH_BASE_PATH}/token`, `${MCP_OAUTH_BASE_PATH}/revoke`].includes(path)
-      || /^\/api\/device-pairing\/requests\/[^/]+\/(?:status|complete|cancel)$/.test(path)
-      || /^\/s\/[^/]+\/(?:download|view|playback)$/.test(path);
+      || /^\/api\/device-pairing\/requests\/[^/]+\/(?:status|complete|cancel)$/.test(path);
   }
   const artifact = /^\/api\/endpoint-artifacts\/presigned\/[^/]+$/.test(path);
   if (method === 'PUT') return artifact;
@@ -105,6 +104,5 @@ export function isTunnelPublicRoute(method: string, path: string): boolean {
   return artifact || path === '/health' || path === '/api/health'
     || publicConsoleAssets.has(path) || path.startsWith('/assets/')
     || /^\/(?:channel-icons|connector-icons)\/[a-z0-9_%.-]+(?:\/[a-z0-9_%.-]+)?$/i.test(path)
-    || /^\/mcp-setup\/callback\/mobile\/[^/]+$/.test(path)
-    || path.startsWith('/s/');
+    || /^\/mcp-setup\/callback\/mobile\/[^/]+$/.test(path);
 }

@@ -557,16 +557,32 @@ private fun ColumnScope.LibraryDetail(id: String, summary: LibraryItem?, profile
   sharedLink?.let { link ->
     val reachability = when (link.reachability) {
       "public" -> t("公网可访问", "Publicly reachable")
+      "tailnet" -> t("仅 Tailscale 私有网络可访问", "Reachable on Tailscale private network")
       "lan" -> t("仅同一局域网可访问", "Reachable on the same LAN")
       else -> t("目前仅网关本机可访问", "Currently local to the gateway")
     }
     AlertDialog(onDismissRequest = { sharedLink = null }, title = { Text(t("分享链接", "Share link")) },
-      text = { Text(reachability) },
-      confirmButton = { TextButton(onClick = {
-        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.url)
-        runCatching { context.startActivity(Intent.createChooser(intent, t("分享链接", "Share link"))) }
-        sharedLink = null
-      }) { Text(t("分享", "Share")) } },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(reachability)
+          Text(link.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+      },
+      confirmButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(onClick = {
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("xopc-share", link.url))
+            xopcShowToast(context, t("已复制链接", "Link copied"))
+            sharedLink = null
+          }) { Text(t("复制链接", "Copy link")) }
+          TextButton(onClick = {
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link.url)
+            runCatching { context.startActivity(Intent.createChooser(intent, t("分享链接", "Share link"))) }
+            sharedLink = null
+          }) { Text(t("分享", "Share")) }
+        }
+      },
       dismissButton = { TextButton(onClick = { sharedLink = null }) { Text(t("关闭", "Close")) } })
   }
   if (purge) XopcConfirmDialog(

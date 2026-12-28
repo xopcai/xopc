@@ -5,8 +5,8 @@ import {
   SHARE_CONFIG_DEFAULTS,
   type ShareConfig,
   type ShareDirectoryConfig,
+  type ShareHostedConfig,
   type ShareThumbnailConfig,
-  type ShareNoteConfig,
 } from './share-types.js';
 
 const ShareDirectoryPatchSchema = z.object({
@@ -29,14 +29,10 @@ const ShareThumbnailPatchSchema = z.object({
   internalGatewayUrl: z.string().min(1).optional(),
 });
 
-const ShareNotePatchSchema = z.object({
-  enabled: z.boolean().optional(),
-  maxMarkdownBytes: z.number().int().min(1_024).max(10_485_760).optional(),
-  maxAttachmentCount: z.number().int().min(0).max(500).optional(),
-  maxAttachmentSize: z.number().int().min(1_024).max(1_073_741_824).optional(),
-  maxTotalSize: z.number().int().min(1_024).max(2_147_483_648).optional(),
-  assetTicketTtlMs: z.number().int().min(60_000).max(3_600_000).optional(),
-  revokeOnSourceDelete: z.boolean().optional(),
+const ShareHostedPatchSchema = z.object({
+  baseUrl: z.union([z.string().url(), z.literal(''), z.null()]).optional(),
+  authMode: z.enum(['oauth', 'bearer_token']).optional(),
+  bearerToken: z.union([z.string().min(1), z.literal(''), z.null()]).optional(),
 });
 
 const ShareConfigPatchSchema = z.object({
@@ -48,7 +44,7 @@ const ShareConfigPatchSchema = z.object({
   inlinePreviewMimes: z.array(z.string().min(1)).optional(),
   directory: ShareDirectoryPatchSchema.optional(),
   thumbnail: ShareThumbnailPatchSchema.optional(),
-  note: ShareNotePatchSchema.optional(),
+  hosted: ShareHostedPatchSchema.optional(),
 });
 
 function resolveDirectoryConfig(raw: unknown): ShareDirectoryConfig {
@@ -81,26 +77,22 @@ function resolveThumbnailConfig(raw: unknown): ShareThumbnailConfig {
   };
 }
 
-function resolveNoteConfig(raw: unknown): ShareNoteConfig {
-  const base = SHARE_CONFIG_DEFAULTS.note;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...base };
-  const patch = raw as Partial<ShareNoteConfig>;
-  return {
-    enabled: patch.enabled ?? base.enabled,
-    maxMarkdownBytes: patch.maxMarkdownBytes ?? base.maxMarkdownBytes,
-    maxAttachmentCount: patch.maxAttachmentCount ?? base.maxAttachmentCount,
-    maxAttachmentSize: patch.maxAttachmentSize ?? base.maxAttachmentSize,
-    maxTotalSize: patch.maxTotalSize ?? base.maxTotalSize,
-    assetTicketTtlMs: patch.assetTicketTtlMs ?? base.assetTicketTtlMs,
-    revokeOnSourceDelete: patch.revokeOnSourceDelete ?? base.revokeOnSourceDelete,
-  };
+function resolveHostedConfig(raw: unknown): ShareHostedConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const patch = raw as Partial<ShareHostedConfig>;
+  const baseUrl = typeof patch.baseUrl === 'string' && patch.baseUrl.trim() ? patch.baseUrl.trim() : undefined;
+  const authMode = patch.authMode === 'bearer_token' ? 'bearer_token' : 'oauth';
+  const bearerToken = typeof patch.bearerToken === 'string' && patch.bearerToken.trim() ? patch.bearerToken.trim() : undefined;
+  if (!baseUrl && authMode === 'oauth' && !bearerToken) return undefined;
+  return { ...(baseUrl ? { baseUrl } : {}), authMode, ...(bearerToken ? { bearerToken } : {}) };
 }
 
 export function resolveShareConfig(raw: unknown): ShareConfig {
   const patch =
     raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Partial<ShareConfig> & { directory?: unknown; thumbnail?: unknown; note?: unknown })
+      ? (raw as Partial<ShareConfig> & { directory?: unknown; thumbnail?: unknown; hosted?: unknown })
       : {};
+  const hosted = resolveHostedConfig(patch.hosted);
   return {
     enabled: patch.enabled ?? SHARE_CONFIG_DEFAULTS.enabled,
     defaultTtlMs: patch.defaultTtlMs ?? SHARE_CONFIG_DEFAULTS.defaultTtlMs,
@@ -112,7 +104,7 @@ export function resolveShareConfig(raw: unknown): ShareConfig {
       : [...SHARE_CONFIG_DEFAULTS.inlinePreviewMimes],
     directory: resolveDirectoryConfig(patch.directory),
     thumbnail: resolveThumbnailConfig(patch.thumbnail),
-    note: resolveNoteConfig(patch.note),
+    ...(hosted ? { hosted } : {}),
   };
 }
 
@@ -135,21 +127,34 @@ export function mergeShareConfigPatch(
   }
 
   const current = resolveShareConfig(config.gateway.share);
+  const { hosted: hostedPatch, directory: directoryPatch, thumbnail: thumbnailPatch, inlinePreviewMimes: mimesPatch, ...restPatch } = parsed.data;
   const next: ShareConfig = {
     ...current,
-    ...parsed.data,
-    inlinePreviewMimes: parsed.data.inlinePreviewMimes
-      ? parsed.data.inlinePreviewMimes.map((x) => x.trim()).filter(Boolean)
+    ...restPatch,
+    inlinePreviewMimes: mimesPatch
+      ? mimesPatch.map((x) => x.trim()).filter(Boolean)
       : current.inlinePreviewMimes,
-    directory: parsed.data.directory
-      ? { ...current.directory, ...parsed.data.directory }
+    directory: directoryPatch
+      ? { ...current.directory, ...directoryPatch }
       : current.directory,
-    thumbnail: parsed.data.thumbnail
-      ? { ...current.thumbnail, ...parsed.data.thumbnail }
+    thumbnail: thumbnailPatch
+      ? { ...current.thumbnail, ...thumbnailPatch }
       : current.thumbnail,
-    note: parsed.data.note
-      ? { ...current.note, ...parsed.data.note }
-      : current.note,
+    ...(hostedPatch !== undefined
+      ? {
+          hosted: resolveHostedConfig({
+            ...(current.hosted ?? {}),
+            baseUrl: hostedPatch.baseUrl === null ? '' : (hostedPatch.baseUrl ?? current.hosted?.baseUrl),
+            authMode: hostedPatch.authMode ?? current.hosted?.authMode ?? 'oauth',
+            bearerToken:
+              hostedPatch.bearerToken === null
+                ? ''
+                : (hostedPatch.bearerToken ?? current.hosted?.bearerToken),
+          }),
+        }
+      : current.hosted
+        ? { hosted: current.hosted }
+        : {}),
   };
 
   if (next.defaultTtlMs > next.maxTtlMs) {

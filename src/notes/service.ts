@@ -17,7 +17,6 @@ import { listNoteProjectSummaries } from '../storage/sqlite/notes-repository.js'
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { DomainOutboxDispatcher } from '../infra/domain-outbox-dispatcher.js';
 import { currentOperationId } from '../infra/operation-context.js';
-import { revokeNoteShareRecords } from '../share/note-share-revocation.js';
 import type {
   CaptureSource,
   CreateNoteParams,
@@ -573,16 +572,14 @@ export class NotesService {
     return result.deleted;
   }
 
-  deleteNoteAtomically(id: string, expectedRevision?: number, revokeShares = true): { deleted: boolean; revokedShares: number } {
+  deleteNoteAtomically(id: string, expectedRevision?: number, _revokeShares = true): { deleted: boolean; revokedShares: number } {
     return runSqliteWriteTransaction(() => {
       const note = this.store.getNote(id);
       if (!note) return { deleted: false, revokedShares: 0 };
       if (expectedRevision !== undefined && expectedRevision !== (note.remoteVersion ?? 1)) throw new NoteRevisionConflictError('Note revision conflict');
-      const shareIds = revokeShares ? revokeNoteShareRecords(id) : [];
-      for (const shareId of shareIds) this.store.queueDeletionCleanup('share', shareId);
       this.store.deleteNoteAtomically(id);
       enqueueNoteEvent('note.deleted', { ...note, remoteVersion: (note.remoteVersion ?? 1) + 1, updatedAt: Math.max(Date.now(), note.updatedAt + 1) });
-      return { deleted: true, revokedShares: shareIds.length };
+      return { deleted: true, revokedShares: 0 };
     });
   }
 

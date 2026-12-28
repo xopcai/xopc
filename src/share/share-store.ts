@@ -2,10 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { requireXopcDatabase } from '../storage/sqlite/connection.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
-import { join, relative as relPathPosix, resolve as resolvePath } from 'node:path';
-import { stat, lstat, realpath, readdir, rm } from 'node:fs/promises';
+import { relative as relPathPosix, resolve as resolvePath } from 'node:path';
+import { stat, lstat, realpath, readdir } from 'node:fs/promises';
 
-import { resolveStateDir } from '../config/paths.js';
 import { isPathUnderWorkspace } from '../gateway/workspace-editor-path.js';
 import { createLogger } from '../utils/logger.js';
 import { logShareAudit } from './share-audit.js';
@@ -15,8 +14,6 @@ import type {
   CreateShareParams,
   WorkspaceShareKind,
   WorkspaceShareRecord,
-  NoteShareRecord,
-  SessionShareRecord,
   DirectoryShareRecord,
   ShareDirectoryMeta,
 } from './share-types.js';
@@ -309,194 +306,6 @@ export class ShareStore {
     return record;
   }
 
-  createNoteShare(input: {
-    id: string;
-    sourceNoteId: string;
-    sourceVersion: number;
-    artifactRelativePath: string;
-    artifactSize: number;
-    attachmentCount: number;
-    snapshotRevision?: number;
-    fileName: string;
-    ttlMs?: number;
-    maxViews?: number | null;
-    description?: string;
-    gatewayTokenHash: string;
-  }): NoteShareRecord {
-    if (!this.config.enabled || !this.config.note.enabled) {
-      throw new Error('Note sharing is disabled');
-    }
-    if (this.getActiveShares().length >= this.config.maxActiveShares) {
-      throw new Error(`Maximum active shares reached (${this.config.maxActiveShares})`);
-    }
-    const ttlMs = input.ttlMs ?? this.config.defaultTtlMs;
-    if (ttlMs < 60_000 || ttlMs > this.config.maxTtlMs) {
-      throw new Error(`TTL must be between 60s and ${this.config.maxTtlMs / 1000}s`);
-    }
-    if (input.maxViews !== undefined && input.maxViews !== null && (input.maxViews < 1 || input.maxViews > 1000)) {
-      throw new Error('maxViews must be between 1 and 1000');
-    }
-    const now = new Date();
-    const record: NoteShareRecord = {
-      id: input.id,
-      token: randomBytes(32).toString('base64url'),
-      kind: 'note',
-      fileName: input.fileName,
-      fileSize: input.artifactSize,
-      mimeType: 'application/x-xopc-note',
-      workspaceRelativePath: '',
-      sourceNoteId: input.sourceNoteId,
-      sourceVersion: input.sourceVersion,
-      artifactRelativePath: input.artifactRelativePath,
-      attachmentCount: input.attachmentCount,
-      snapshotRevision: input.snapshotRevision ?? 1,
-      assetTicketSecret: randomBytes(32).toString('base64url'),
-      createdAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
-      maxViews: input.maxViews ?? null,
-      downloadCount: 0,
-      revoked: false,
-      createdByTokenHash: input.gatewayTokenHash,
-      description: input.description,
-    };
-    this.saveNew(record);
-    this.persistAndAudit(record, 'share.create', `Note share created: ${record.fileName}`, {
-      noteId: record.sourceNoteId,
-      sourceVersion: record.sourceVersion,
-      attachmentCount: record.attachmentCount,
-      ttlMs,
-    });
-    return record;
-  }
-
-  updateNoteSnapshot(id: string, patch: {
-    sourceVersion: number;
-    artifactSize: number;
-    attachmentCount: number;
-    fileName: string;
-  }): NoteShareRecord | null {
-    requireXopcDatabase();
-    return runSqliteWriteTransaction(() => {
-      const record = this.shares.get(id);
-      if (!record || record.kind !== 'note') return null;
-      record.sourceVersion = patch.sourceVersion;
-      record.fileSize = patch.artifactSize;
-      record.attachmentCount = patch.attachmentCount;
-      record.fileName = patch.fileName;
-      record.snapshotRevision += 1;
-      this.shares.set(record.id, record);
-      logShareAudit(
-        'share.update',
-        { shareId: id, noteId: record.sourceNoteId, snapshotRevision: record.snapshotRevision },
-        `Note share snapshot updated: ${record.fileName}`,
-      );
-      return record;
-    });
-  }
-
-  getNoteShares(noteId: string): NoteShareRecord[] {
-    return this.getAllShares().filter(
-      (record): record is NoteShareRecord => record.kind === 'note' && record.sourceNoteId === noteId,
-    );
-  }
-
-  createSessionShare(input: {
-    id: string;
-    sourceTranscriptId: string;
-    cutoffSeq: number;
-    artifactRelativePath: string;
-    artifactSize: number;
-    messageCount: number;
-    attachmentCount?: number;
-    includeToolActivities?: boolean;
-    snapshotRevision?: number;
-    fileName: string;
-    ttlMs?: number;
-    maxViews?: number | null;
-    description?: string;
-    gatewayTokenHash: string;
-  }): SessionShareRecord {
-    if (!this.config.enabled) throw new Error('Session sharing is disabled');
-    if (this.getActiveShares().length >= this.config.maxActiveShares) {
-      throw new Error(`Maximum active shares reached (${this.config.maxActiveShares})`);
-    }
-    const ttlMs = input.ttlMs ?? this.config.defaultTtlMs;
-    if (ttlMs < 60_000 || ttlMs > this.config.maxTtlMs) {
-      throw new Error(`TTL must be between 60s and ${this.config.maxTtlMs / 1000}s`);
-    }
-    if (input.maxViews !== undefined && input.maxViews !== null && (input.maxViews < 1 || input.maxViews > 1000)) {
-      throw new Error('maxViews must be between 1 and 1000');
-    }
-    const now = new Date();
-    const record: SessionShareRecord = {
-      id: input.id,
-      token: randomBytes(32).toString('base64url'),
-      kind: 'session',
-      fileName: input.fileName,
-      fileSize: input.artifactSize,
-      mimeType: 'application/x-xopc-session',
-      workspaceRelativePath: '',
-      sourceTranscriptId: input.sourceTranscriptId,
-      cutoffSeq: input.cutoffSeq,
-      artifactRelativePath: input.artifactRelativePath,
-      messageCount: input.messageCount,
-      attachmentCount: input.attachmentCount ?? 0,
-      includeToolActivities: input.includeToolActivities ?? false,
-      snapshotRevision: input.snapshotRevision ?? 1,
-      assetTicketSecret: randomBytes(32).toString('base64url'),
-      createdAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
-      maxViews: input.maxViews ?? null,
-      downloadCount: 0,
-      revoked: false,
-      createdByTokenHash: input.gatewayTokenHash,
-      description: input.description,
-    };
-    this.saveNew(record);
-    this.persistAndAudit(record, 'share.create', `Session share created: ${record.fileName}`, {
-      sourceTranscriptId: record.sourceTranscriptId,
-      cutoffSeq: record.cutoffSeq,
-      messageCount: record.messageCount,
-      ttlMs,
-    });
-    return record;
-  }
-
-  getSessionShares(transcriptId: string): SessionShareRecord[] {
-    return this.getAllShares().filter(
-      (record): record is SessionShareRecord => record.kind === 'session' && record.sourceTranscriptId === transcriptId,
-    );
-  }
-
-  updateSessionSnapshot(id: string, patch: {
-    cutoffSeq: number;
-    artifactSize: number;
-    messageCount: number;
-    attachmentCount: number;
-    includeToolActivities: boolean;
-    fileName: string;
-  }): SessionShareRecord | null {
-    requireXopcDatabase();
-    return runSqliteWriteTransaction(() => {
-      const record = this.shares.get(id);
-      if (!record || record.kind !== 'session') return null;
-      record.cutoffSeq = patch.cutoffSeq;
-      record.fileSize = patch.artifactSize;
-      record.messageCount = patch.messageCount;
-      record.attachmentCount = patch.attachmentCount;
-      record.includeToolActivities = patch.includeToolActivities;
-      record.fileName = patch.fileName;
-      record.snapshotRevision += 1;
-      this.shares.set(record.id, record);
-      logShareAudit(
-        'share.update',
-        { shareId: id, sourceTranscriptId: record.sourceTranscriptId, cutoffSeq: record.cutoffSeq, snapshotRevision: record.snapshotRevision },
-        `Session share snapshot updated: ${record.fileName}`,
-      );
-      return record;
-    });
-  }
-
   private persistAndAudit(
     record: ShareRecord,
     event: Parameters<typeof logShareAudit>[0],
@@ -696,7 +505,6 @@ export class ShareStore {
       const record = this.shares.get(id);
       if (!record) return false;
       record.revoked = true;
-      this.cleanupStateArtifact(record);
       this.invalidateListingCache(id);
       this.shares.set(record.id, record);
       logShareAudit(
@@ -717,7 +525,6 @@ export class ShareStore {
         if (record && !record.revoked) {
           record.revoked = true;
           this.shares.set(record.id, record);
-          this.cleanupStateArtifact(record);
           this.invalidateListingCache(id);
           count++;
           logShareAudit(
@@ -741,7 +548,6 @@ export class ShareStore {
         if (!record.revoked && now >= new Date(record.expiresAt).getTime()) {
           record.revoked = true;
           this.shares.set(record.id, record);
-          this.cleanupStateArtifact(record);
           this.invalidateListingCache(record.id);
           count++;
         }
@@ -806,7 +612,6 @@ export class ShareStore {
     let removed = 0;
     for (const [id, record] of this.shares) {
       const expiredMs = now - new Date(record.expiresAt).getTime();
-      if (expiredMs >= 0) this.cleanupStateArtifact(record);
       if (expiredMs > EXPIRED_RETENTION_MS) {
         this.shares.delete(id);
         this.invalidateListingCache(id);
@@ -848,18 +653,6 @@ export class ShareStore {
       throw new Error('Path is outside workspace');
     }
     return abs;
-  }
-
-  private cleanupStateArtifact(record: ShareRecord): void {
-    if (record.kind !== 'note' && record.kind !== 'session') return;
-    const expected = join('share-artifacts', record.id);
-    if (record.artifactRelativePath !== expected) {
-      log.warn({ shareId: record.id, artifactRelativePath: record.artifactRelativePath }, 'Skipped unsafe share artifact cleanup path');
-      return;
-    }
-    void rm(join(resolveStateDir(), expected), { recursive: true, force: true }).catch((err) => {
-      log.warn({ err, shareId: record.id }, 'Failed to clean share artifact');
-    });
   }
 }
 

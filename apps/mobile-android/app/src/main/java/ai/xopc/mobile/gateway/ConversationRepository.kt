@@ -1081,7 +1081,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
 
   fun activeShare(conversationId: String): ConversationShare? {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
-    val envelope = JSONObject(gateway.request("/api/sessions/$conversationId/shares"))
+    val envelope = JSONObject(gateway.request("/api/sessions/$conversationId/hosted-shares"))
     require(envelope.getBoolean("ok")) { "INVALID_SESSION_SHARE_LIST" }
     val items = envelope.getJSONObject("payload").getJSONArray("shares")
     return (0 until items.length()).asSequence().map(items::getJSONObject)
@@ -1098,7 +1098,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       .put("ttlMs", ttlMs).put("maxViews", JSONObject.NULL)
       .put("includeToolActivities", false).put("attachmentIds", JSONArray(attachmentIds))
     return parseConversationShare(preview,
-      gateway.request("/api/sessions/${preview.conversationId}/shares", "POST", body.toString()))
+      gateway.request("/api/sessions/${preview.conversationId}/hosted-shares", "POST", body.toString()))
   }
 
   fun cachedHistory(conversationId: String): ConversationHistory? {
@@ -2349,7 +2349,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val uri = java.net.URI(url)
       require(id.matches(Regex("[A-Za-z0-9_-]{1,128}")) && payload.getString("kind") == "session" &&
         uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null &&
-        url.length <= 4096 && reachability in setOf("public", "lan", "local-only") &&
+        url.length <= 4096 && reachability in setOf("public", "tailnet", "lan", "local-only") &&
         expiresAt.length in 1..100) { "INVALID_SESSION_SHARE" }
       return ConversationShare(conversationId, id,
         payload.optString("title").ifBlank { title }.take(1000), url,

@@ -104,17 +104,12 @@ describe('note transactional capabilities', () => {
     store.drainDeletionCleanup();
     expect(getSqliteDatabase().prepare('SELECT attempts FROM note_deletion_cleanup').get()?.attempts).toBe(1);
   });
-  it('commits deletion, share revocation and file cleanup before retrying a failed notification', async () => {
+  it('commits deletion and file cleanup before retrying a failed notification', async () => {
     const store = new NotesStore();
     const service = new NotesService(store);
     const note = await service.createNote({ markdown: 'Delete fixture' });
     const saved = await store.saveAttachment(note.id, 'fixture.txt', Buffer.from('private'));
     const path = store.resolveAttachmentPath(note.id, saved.relativePath);
-    const shares = new DurableState<ShareRecord>('shares');
-    shares.set('share-delete', { id: 'share-delete', kind: 'note', sourceNoteId: note.id, revoked: false } as ShareRecord);
-    const artifact = join(directory, 'share-artifacts', 'share-delete');
-    mkdirSync(artifact, { recursive: true });
-    writeFileSync(join(artifact, 'fixture.txt'), 'private');
     const dispatcher = createProductDispatcher(() => service);
     const operation = 'xopc.notes.delete';
     const input = { id: note.id, expectedRevision: note.remoteVersion ?? 1 };
@@ -122,24 +117,19 @@ describe('note transactional capabilities', () => {
     vi.spyOn(service, 'flushCommittedEffects').mockImplementationOnce(() => { throw new Error('Wake failed'); });
     await expect(invoke()).rejects.toThrow('Wake failed');
     expect(await service.getNote(note.id)).toBeNull();
-    expect(shares.get('share-delete')?.revoked).toBe(true);
     expect(existsSync(path)).toBe(true);
-    expect(existsSync(artifact)).toBe(true);
-    expect(await invoke()).toEqual({ deleted: true, revokedShares: 1 });
+    expect(await invoke()).toEqual({ deleted: true, revokedShares: 0 });
     expect(existsSync(path)).toBe(false);
-    expect(existsSync(artifact)).toBe(false);
-    expect(await invoke()).toEqual({ deleted: true, revokedShares: 1 });
+    expect(await invoke()).toEqual({ deleted: true, revokedShares: 0 });
     await expect(invoke({ ...context, authorize: () => false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(getSqliteDatabase().prepare("SELECT * FROM domain_outbox WHERE event_type = 'note.deleted'").all()).toHaveLength(1);
   });
 
-  it('rolls back note, snapshots, share revocation and cleanup on output validation failure', async () => {
+  it('rolls back note, snapshots and cleanup on output validation failure', async () => {
     const store = new NotesStore();
     const service = new NotesService(store);
     const note = await service.createNote({ markdown: 'Keep fixture' });
     store.saveSnapshot(note, 'edit');
-    const shares = new DurableState<ShareRecord>('shares');
-    shares.set('keep-share', { id: 'keep-share', kind: 'note', sourceNoteId: note.id, revoked: false } as ShareRecord);
     const original = service.deleteNoteAtomically.bind(service);
     vi.spyOn(service, 'deleteNoteAtomically').mockImplementation((...args) => ({ ...original(...args), revokedShares: -1 }));
     const flush = vi.spyOn(service, 'flushCommittedEffects');
@@ -149,18 +139,15 @@ describe('note transactional capabilities', () => {
       { ...dispatcher.describe(operation, context), idempotencyKey: 'rollback' })).rejects.toMatchObject({ code: 'INTERNAL' });
     expect(await service.getNote(note.id)).toEqual(note);
     expect(store.listSnapshots(note.id)).not.toHaveLength(0);
-    expect(shares.get('keep-share')?.revoked).toBe(false);
     expect(getSqliteDatabase().prepare('SELECT * FROM note_deletion_cleanup').all()).toEqual([]);
     expect(flush).not.toHaveBeenCalled();
   });
 
-  it('recovers deletion cleanup on restart and preserves explicitly retained shares', async () => {
+  it('recovers deletion cleanup on restart', async () => {
     const store = new NotesStore();
     const service = new NotesService(store);
     const note = await service.createNote({ markdown: 'Restart fixture' });
     await store.saveAttachment(note.id, 'fixture.txt', Buffer.from('private'));
-    const shares = new DurableState<ShareRecord>('shares');
-    shares.set('retained', { id: 'retained', kind: 'note', sourceNoteId: note.id, revoked: false } as ShareRecord);
     expect(service.deleteNoteAtomically(note.id, 1, false)).toEqual({ deleted: true, revokedShares: 0 });
     expect(existsSync(resolveNoteMediaDir(note.id))).toBe(true);
     closeXopcDatabase();
@@ -168,7 +155,6 @@ describe('note transactional capabilities', () => {
     openXopcDatabase({ path: join(directory, 'xopc.db') });
     await new NotesService().initialize();
     expect(existsSync(resolveNoteMediaDir(note.id))).toBe(false);
-    expect(shares.get('retained')?.revoked).toBe(false);
   });
 
   it('does not delete a newer revision or clean media belonging to a recreated identity', async () => {

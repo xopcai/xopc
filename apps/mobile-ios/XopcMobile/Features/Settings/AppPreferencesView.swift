@@ -1,5 +1,7 @@
 // swiftlint:disable file_length
+import CoreImage.CIFilterBuiltins
 import SwiftUI
+import UIKit
 
 struct AppSettingsView: View {
     let configuration: GatewayConfiguration
@@ -291,6 +293,7 @@ struct ShareCenterView: View {
     @State private var busy = false
     @State private var failed = false
     @State private var revokeTarget: MobileShare?
+    @State private var qrShare: MobileShare?
 
     private let filters = [
         SegmentOption(id: false, title: "全部", accessibilityID: "share-filter-all"),
@@ -320,6 +323,9 @@ struct ShareCenterView: View {
             }
         } message: { _ in
             Text("该链接将立即停止访问。")
+        }
+        .sheet(item: $qrShare) { share in
+            ShareQRCodeSheet(share: share)
         }
     }
 
@@ -368,6 +374,12 @@ struct ShareCenterView: View {
                        ChatMessageLink.externalURL(url)
                     {
                         Link("打开链接", destination: url)
+                        Button {
+                            UIPasteboard.general.string = link
+                        } label: { Label("复制链接", systemImage: "doc.on.doc") }
+                        Button {
+                            qrShare = share
+                        } label: { Label("二维码", systemImage: "qrcode") }
                         ShareLink(item: url) { Label("分享链接", systemImage: "square.and.arrow.up") }
                     }
                     Menu("延长有效期") {
@@ -395,6 +407,7 @@ struct ShareCenterView: View {
         case "session": "bubble.left"
         case "note": "note.text"
         case "site": "globe"
+        case "living_space": "square.grid.2x2"
         default: "doc"
         }
     }
@@ -438,6 +451,72 @@ struct ShareCenterView: View {
                 failed = true
             }
         }
+    }
+}
+
+private struct ShareQRCodeSheet: View {
+    let share: MobileShare
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Text(share.fileName)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                if let link = share.shareUrl, let qrImage = generateQRCode(from: link) {
+                    Image(uiImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 220, height: 220)
+                        .padding(14)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Text(link)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button {
+                            UIPasteboard.general.string = link
+                            copied = true
+                        } label: {
+                            Label(copied ? "已复制" : "复制链接", systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        if let url = URL(string: link) {
+                            ShareLink(item: url) {
+                                Label("系统分享", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(24)
+            .navigationTitle("分享二维码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func generateQRCode(from string: String) -> UIImage? {
+        let context = CIContext()
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let outputImage = filter.outputImage else { return nil }
+        let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        guard let cgImage = context.createCGImage(transformed, from: transformed.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 

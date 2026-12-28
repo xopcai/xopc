@@ -21,7 +21,7 @@ import {
 } from '../lazy-bundles.js';
 import { registerNotesRoutes } from '../notes.js';
 import { registerSecretRequestRoutes } from '../secret-requests.js';
-import { registerShareRoutes } from '../shares.js';
+import { registerHostedShareRoutes, registerLocalShareRoutes } from '../shares.js';
 import { registerSideChatRoutes } from '../side-chats.js';
 import { registerSiteShareRoutes } from '../site-shares.js';
 
@@ -242,7 +242,8 @@ describe('lazy route bundles', () => {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('local-app-spaces');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/spaces/items')?.id).toBe('space');
-    expect(findAuthenticatedLazyRouteBundle('/api/shares')?.id).toBe('shares');
+    expect(findAuthenticatedLazyRouteBundle('/api/shares')?.id).toBe('shares-local');
+    expect(findAuthenticatedLazyRouteBundle('/api/shares/auto')?.id).toBe('shares-hosted');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/share/extra/deep')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
@@ -922,34 +923,40 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/chat/workspace-trust')?.id).toBe('commands-skills');
   });
 
-  it('routes session share APIs to the shares bundle', () => {
+  it('routes session share APIs to the shares-hosted bundle and drops retired local session share routes', () => {
     const paths = [
       '/api/sessions/agent%3Amain%3Achat/share-preview',
-      '/api/sessions/agent%3Amain%3Achat/shares',
-      '/api/sessions/agent%3Amain%3Achat/shares/share-1/refresh',
       '/api/sessions/agent%3Amain%3Achat/hosted-shares',
       '/api/sessions/agent%3Amain%3Achat/hosted-shares/share-1/refresh',
     ];
     for (const path of paths) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('shares');
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('shares-hosted');
     }
+    expect(findAuthenticatedLazyRouteBundle('/api/sessions/agent%3Amain%3Achat/shares')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/example/inputs')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/example/checkpoints/turn-1/diff')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/example/checkpoints/turn-1/restore')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/example/shares-extra')).toBeUndefined();
   });
 
-  it('routes hosted publication APIs to the shares bundle', () => {
+  it('routes hosted publication APIs to shares-hosted and blocks local shares in Cloud Cell', () => {
     const paths = [
+      '/api/shares/auto',
       '/api/hosted-publications',
       '/api/hosted-publications/capabilities',
+      '/api/hosted-publications/files',
       '/api/hosted-publications/static-sites',
+      '/api/hosted-publications/pub-1/renew',
       '/api/notes/note-1/hosted-publications',
       '/api/notes/note-1/hosted-publications/publication-1/refresh',
     ];
     for (const path of paths) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('shares');
+      const bundle = findAuthenticatedLazyRouteBundle(path);
+      expect(bundle?.id).toBe('shares-hosted');
+      expect(bundle?.blockedInCloudCell).toBeUndefined();
     }
+    expect(findAuthenticatedLazyRouteBundle('/api/shares')?.blockedInCloudCell).toBeDefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/site-shares')?.blockedInCloudCell).toBeDefined();
     expect(findAuthenticatedLazyRouteBundle('/api/notes/note-1')?.id).toBe('notes');
     expect(findAuthenticatedLazyRouteBundle('/api/notes/tag-summaries')?.id).toBe('notes');
     expect(findAuthenticatedLazyRouteBundle('/api/notes/note-1/backlinks')?.id).toBe('notes');
@@ -1166,7 +1173,8 @@ describe('declarative matcher builders, samplePaths anti-shadowing, and defineGa
       { name: 'secret-requests.ts', expectedBundleId: 'secret-requests', register: registerSecretRequestRoutes },
       { name: 'channels.ts', expectedBundleId: 'channels', register: registerChannelRoutes },
       { name: 'site-shares.ts', expectedBundleId: 'site-shares', register: registerSiteShareRoutes },
-      { name: 'shares.ts', expectedBundleId: 'shares', register: registerShareRoutes },
+      { name: 'shares.ts (hosted)', expectedBundleId: 'shares-hosted', register: registerHostedShareRoutes },
+      { name: 'shares.ts (local)', expectedBundleId: 'shares-local', register: registerLocalShareRoutes },
       { name: 'side-chats.ts', expectedBundleId: null, register: registerSideChatRoutes },
     ];
 

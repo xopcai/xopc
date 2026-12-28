@@ -1,5 +1,5 @@
 export type WorkspaceShareKind = 'file' | 'directory';
-export type ShareKind = WorkspaceShareKind | 'note' | 'session';
+export type ShareKind = WorkspaceShareKind;
 
 export interface ShareDirectoryMeta {
   /** 'browse' shows a file tree; 'zip-only' hides structure and only offers ZIP. */
@@ -76,38 +76,8 @@ export interface DirectoryShareRecord extends WorkspaceShareRecordBase {
   directory: ShareDirectoryMeta;
 }
 
-export interface NoteShareRecord extends ShareRecordBase {
-  kind: 'note';
-  /** Notes are state-owned objects, not workspace paths. */
-  workspaceRelativePath: '';
-  sourceNoteId: string;
-  sourceVersion: number;
-  artifactRelativePath: string;
-  attachmentCount: number;
-  snapshotRevision: number;
-  /** Private HMAC key for short-lived public asset tickets. */
-  assetTicketSecret: string;
-  directory?: undefined;
-}
-
-export interface SessionShareRecord extends ShareRecordBase {
-  kind: 'session';
-  /** Sessions are state-owned objects, not workspace paths. */
-  workspaceRelativePath: '';
-  sourceTranscriptId: string;
-  cutoffSeq: number;
-  artifactRelativePath: string;
-  messageCount: number;
-  attachmentCount: number;
-  includeToolActivities: boolean;
-  snapshotRevision: number;
-  /** Private HMAC key for short-lived public asset tickets. */
-  assetTicketSecret: string;
-  directory?: undefined;
-}
-
 export type WorkspaceShareRecord = FileShareRecord | DirectoryShareRecord;
-export type ShareRecord = WorkspaceShareRecord | NoteShareRecord | SessionShareRecord;
+export type ShareRecord = WorkspaceShareRecord;
 
 export interface CreateShareParams {
   /** Display filename for a stored media attachment. */
@@ -142,7 +112,7 @@ export interface CreateShareParams {
 
 
 
-export type ShareReachability = 'public' | 'lan' | 'local-only';
+export type ShareReachability = 'public' | 'tailnet' | 'lan' | 'local-only';
 
 export interface ResolvedShareUrl {
   shareUrl: string;
@@ -175,14 +145,13 @@ export interface ShareThumbnailConfig {
   internalGatewayUrl?: string;
 }
 
-export interface ShareNoteConfig {
-  enabled: boolean;
-  maxMarkdownBytes: number;
-  maxAttachmentCount: number;
-  maxAttachmentSize: number;
-  maxTotalSize: number;
-  assetTicketTtlMs: number;
-  revokeOnSourceDelete: boolean;
+export interface ShareHostedConfig {
+  /** Custom self-hosted xopc-share base URL (e.g. https://share.internal.company.com). */
+  baseUrl?: string;
+  /** Authentication mode for custom hosted share service. */
+  authMode: 'oauth' | 'bearer_token';
+  /** Optional static bearer token when authMode is 'bearer_token'. */
+  bearerToken?: string;
 }
 
 export interface ShareConfig {
@@ -194,7 +163,7 @@ export interface ShareConfig {
   inlinePreviewMimes: string[];
   directory: ShareDirectoryConfig;
   thumbnail: ShareThumbnailConfig;
-  note: ShareNoteConfig;
+  hosted?: ShareHostedConfig;
 }
 
 /** Default share configuration values. */
@@ -232,14 +201,5 @@ export const SHARE_CONFIG_DEFAULTS: ShareConfig = {
     viewportHeight: 630,
     generationTimeoutMs: 8_000,
     failureCooldownMs: 5 * 60_000,
-  },
-  note: {
-    enabled: true,
-    maxMarkdownBytes: 2 * 1024 * 1024,
-    maxAttachmentCount: 50,
-    maxAttachmentSize: 100 * 1024 * 1024,
-    maxTotalSize: 250 * 1024 * 1024,
-    assetTicketTtlMs: 10 * 60_000,
-    revokeOnSourceDelete: true,
   },
 };

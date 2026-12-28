@@ -215,15 +215,14 @@ describe('managed file sharing', () => {
     });
 
     publishHostedStaticSiteMock.mockRejectedValueOnce(new HostedShareAuthorizationError());
-    const fallbackResponse = await share({ fileId: resource.id });
-    expect(fallbackResponse.status).toBe(201);
-    const fallbackBody = await fallbackResponse.json() as {
-      payload: { share: { kind: string; shareUrl: string; reachability: string }; routing: { hint: string } };
+    const authErrorResponse = await share({ fileId: resource.id });
+    expect(authErrorResponse.status).toBe(401);
+    const authErrorBody = await authErrorResponse.json() as {
+      ok: boolean;
+      error: { code?: string; message: string };
     };
-    expect(fallbackBody.payload.share.kind).toBe('file');
-    expect(fallbackBody.payload.share.reachability).toBe('public');
-    expect(fallbackBody.payload.share.shareUrl).toMatch(/^https:\/\/demo\.frp\.xopc\.ai\/s\//);
-    expect(fallbackBody.payload.routing.hint).toContain('降级为文件分享');
+    expect(authErrorBody.ok).toBe(false);
+    expect(authErrorBody.error.code).toBe('hosted_share_auth_required');
   });
 
   it('retains path-based share requests', async () => {
