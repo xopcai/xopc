@@ -187,7 +187,7 @@ mac:
   # spawn-helper, Contents/Resources/bin/*, Frameworks/*) and xopc.app are still signed and
   # every resource file remains sealed in Contents/_CodeSignature/CodeResources.
   signIgnore:
-    - '/Contents/Resources/(app\.asar\.unpacked|browser-ext|resources|playwright-core|compliance)/.*\.(bcmap|pfb|png|jpe?g|webp|gif|ico|icns|woff2?|ttf|otf|eot|svg|pdf|wasm|gz|br|zip|map|js|mjs|cjs|json|css|html?|txt|md|sql|yml|yaml|xml)$'
+    - '/Contents/Resources/(app\.asar\.unpacked|browser-ext|resources|playwright-core|compliance)/.*\.(bcmap|pfb|icc|png|jpe?g|webp|gif|ico|icns|woff2?|ttf|otf|eot|svg|pdf|wasm|gz|br|zip|map|js|mjs|cjs|ts|json|css|html?|txt|md|sql|yml|yaml|xml|c|h|cc|cpp|gyp|gypi)$'
   extendInfo:
     NSMicrophoneUsageDescription: 'xopc needs microphone access to record voice messages in chat.'
     NSScreenCaptureUsageDescription: 'xopc needs screen recording access for screen capture and vision features.'

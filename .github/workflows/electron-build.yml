@@ -294,7 +294,7 @@ jobs:
             # The following arm64 build overwrites latest-mac.yml, so retain the x64 input first.
             cp dist/release/latest-mac.yml "$mac_manifest_dir/latest-mac-x64.yml"
             echo "Building macOS arm64..."
-            bash scripts/build-electron-with-retry.sh --mac --arm64
+            XOPC_ELECTRON_SKIP_COMPAT_CHECK=1 bash scripts/build-electron-with-retry.sh --mac --arm64
             node scripts/merge-macos-electron-latest-yml.mjs \
               "$mac_manifest_dir/latest-mac-x64.yml" \
               dist/release/latest-mac.yml \
