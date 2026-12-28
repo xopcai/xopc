@@ -25,7 +25,7 @@ it('requires the independently paired device key, explicit observation grant and
   const device: DeviceRecord = { id: binding.deviceId, displayName: 'Synthetic desktop', platform: 'desktop', publicKeyJwk: deviceKeys.publicKey.export({ format: 'jwk' }),
     requestProofVersion: 1, scopes: ['device.self', 'desktop.observe.state'], createdAt: Date.now() };
   const hello: EndpointHelloPayload = { principalId: device.id, endpointId: randomUUID(), connectionInstanceId: randomUUID(), kind: 'desktop', platform: 'desktop',
-    displayName: device.displayName, appVersion: '1', availability: 'background', nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [deviceStateDescriptor('desktop', 'state')] };
+    displayName: device.displayName, appVersion: '1.0.0', availability: 'background', nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: [deviceStateDescriptor('desktop', 'state')] };
   const key = desktopDeviceEndpointKey(device);
   expect(() => assertDesktopObservationHello(device, hello, key)).not.toThrow();
   expect(() => assertDesktopObservationHello(device, { ...hello, tools: [screenCaptureDescriptor()] }, key)).toThrow();

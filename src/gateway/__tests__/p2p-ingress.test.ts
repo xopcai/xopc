@@ -274,7 +274,6 @@ describe('Gateway P2P remote-ingress listener', () => {
     // Issue mobile realtime ticket over P2P and connect WebSocket over P2P.
     const ticketBody = JSON.stringify({
       clientId: 'ios-client-1',
-      clientKind: 'mobile',
       protocolVersion: REALTIME_PROTOCOL_VERSION,
     });
     const ticketRes = await fetch(`${p2p}/api/realtime/tickets`, {
@@ -282,6 +281,9 @@ describe('Gateway P2P remote-ingress listener', () => {
       headers: {
         Authorization: `Bearer ${mobile.credential}`,
         'Content-Type': 'application/json',
+        'X-Xopc-Client-Kind': 'ios',
+        'X-Xopc-Client-Version': '1.0.0',
+        'X-Xopc-Client-Platform': 'ios',
         'X-Xopc-Proof': mobile.signRequest('POST', '/api/realtime/tickets', ticketBody, { 'Content-Type': 'application/json' }),
       },
       body: ticketBody,
@@ -303,7 +305,7 @@ describe('Gateway P2P remote-ingress listener', () => {
         messageId: randomUUID(),
         kind: 'realtime.hello',
         sentAt: Date.now(),
-        payload: { ticket: mobileTicket.ticket, clientId: 'ios-client-1', clientKind: 'mobile', subscriptions: [] },
+        payload: { ticket: mobileTicket.ticket, clientId: 'ios-client-1', clientKind: 'ios', subscriptions: [] },
       }));
       expect(await replyPromise).toMatchObject({ kind: 'realtime.ready' });
     } finally {
@@ -313,8 +315,14 @@ describe('Gateway P2P remote-ingress listener', () => {
     // Local owner realtime ticket MUST be rejected over P2P WebSocket ingress.
     const ownerTicketRes = await fetch(`${local}/api/realtime/tickets`, {
       method: 'POST',
-      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientId: 'web-owner', clientKind: 'web', protocolVersion: REALTIME_PROTOCOL_VERSION }),
+      headers: {
+        ...ownerAuth,
+        'Content-Type': 'application/json',
+        'X-Xopc-Client-Kind': 'web',
+        'X-Xopc-Client-Version': '1.0.0',
+        'X-Xopc-Client-Platform': 'web',
+      },
+      body: JSON.stringify({ clientId: 'web-owner', protocolVersion: REALTIME_PROTOCOL_VERSION }),
     });
     expect(ownerTicketRes.status).toBe(200);
     const { payload: ownerTicket } = await ownerTicketRes.json() as { payload: { ticket: string } };

@@ -13,6 +13,7 @@ import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client'
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { createLogger } from '../utils/logger.js';
+import { PACKAGE_VERSION } from '../package-version.js';
 import { createDeviceHostCredentials, type DeviceHostIdentity } from './host-credentials.js';
 import { collectSandboxWorkspaceSummary, createSandboxToolRegistry } from './sandbox-daemon.js';
 
@@ -208,7 +209,7 @@ async function connectSandboxSession(options: SandboxHostOptions): Promise<Conne
     issueTicket: async (signal) => {
       const ticket = await request(
         '/api/realtime/tickets',
-        { clientId, clientKind: 'bridge', protocolVersion: REALTIME_PROTOCOL_VERSION },
+        { clientId, protocolVersion: REALTIME_PROTOCOL_VERSION },
         signal,
       );
       latestTicket = ticket.ticket;
@@ -243,7 +244,7 @@ async function connectSandboxSession(options: SandboxHostOptions): Promise<Conne
         displayName,
         kind: 'sandbox',
         platform: process.platform,
-        appVersion: '1',
+        appVersion: PACKAGE_VERSION,
         availability: 'background',
         nonce: randomUUID(),
         signedAt: Date.now(),

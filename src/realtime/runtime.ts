@@ -8,6 +8,7 @@ import type { Socket } from 'node:net';
 
 import { compactRunEvent } from './compact-run-event.js';
 
+import { isDesktopClientKind, isMobileClientKind } from '@xopcai/gateway-contract';
 import {
   BACKGROUND_KEEPALIVE_CAPABILITY,
   BACKGROUND_TOOLS_CAPABILITY,
@@ -443,7 +444,7 @@ export class RealtimeRuntime {
           : endpointPrincipalId && /^[0-9a-f-]{36}$/.test(endpointPrincipalId) ? getDevice(endpointPrincipalId) : undefined;
         if (device?.platform === 'desktop') {
           try {
-            if (claim.deviceId !== device.id || claim.clientKind !== 'desktop' || !message.payload.endpoint) throw new Error('DESKTOP_OBSERVATION_DENIED');
+            if (claim.deviceId !== device.id || !isDesktopClientKind(claim.clientKind) || !message.payload.endpoint) throw new Error('DESKTOP_OBSERVATION_DENIED');
             if (message.payload.endpoint.execution) {
               if (!claim.scopes.includes('desktop.execute')) throw new Error('DESKTOP_EXECUTION_DENIED');
               executionAuthority = assertDesktopExecutionHello(device, message.payload.endpoint, getEndpointPrincipal(device.id)?.publicKey,
@@ -470,12 +471,15 @@ export class RealtimeRuntime {
             sendError('CLIENT_UPDATE_REQUIRED', 'Device Endpoint protocol v3 is required');
             socket.close(4400, 'CLIENT_UPDATE_REQUIRED'); return;
           }
-          const endpointKindMatches = message.payload.endpoint.kind === message.payload.clientKind
+          const endpointKindMatches = (message.payload.clientKind === 'web' && message.payload.endpoint.kind === 'web')
+            || (isDesktopClientKind(message.payload.clientKind) && message.payload.endpoint.kind === 'desktop')
+            || (isMobileClientKind(message.payload.clientKind) && message.payload.endpoint.kind === 'mobile')
             || (message.payload.clientKind === 'browser_extension'
               && message.payload.endpoint.kind === 'browser')
             || (message.payload.clientKind === 'bridge'
-              && message.payload.endpoint.kind === 'sandbox'
-              && (!device || (device.platform === 'bridge' && device.id === message.payload.endpoint.principalId)));
+              && (message.payload.endpoint.kind === 'bridge'
+                || (message.payload.endpoint.kind === 'sandbox'
+                  && (!device || (device.platform === 'bridge' && device.id === message.payload.endpoint.principalId)))));
           if (!this.endpointTools || !endpointKindMatches) {
             socket.close(4401, 'Realtime endpoint identity is invalid');
             return;
@@ -500,10 +504,10 @@ export class RealtimeRuntime {
               connectionId,
               transport,
               executionAuthority,
-              claim.clientKind === 'mobile' && Boolean(device && device.id === message.payload.endpoint.principalId)
+              isMobileClientKind(claim.clientKind) && Boolean(device && device.id === message.payload.endpoint.principalId)
                 && hasGatewayScope(claim.scopes, 'sessions.write')
                 && message.payload.capabilities.includes(MOBILE_MCP_SETUP_CARD_CAPABILITY),
-              claim.clientKind === 'mobile'
+              isMobileClientKind(claim.clientKind)
                 && message.payload.capabilities.includes(BACKGROUND_TOOLS_CAPABILITY),
               isDirectLoopbackUpgradeRequest(request),
             );
@@ -552,13 +556,13 @@ export class RealtimeRuntime {
             || device?.platform === 'ios'
             || device?.platform === 'harmonyos';
           // The Web UI can register its local tools on the same owner-authenticated socket.
-          const previewViewer = ((!device && ['web', 'desktop'].includes(claim.clientKind))
-            || claim.clientKind === 'mobile' && mobilePlatformAllowed
+          const previewViewer = ((!device && (claim.clientKind === 'web' || isDesktopClientKind(claim.clientKind)))
+            || isMobileClientKind(claim.clientKind) && mobilePlatformAllowed
               && (!endpointId || this.endpointTools?.registry.get(endpointId)?.principalId === device.id))
             && hasGatewayScope(claim.scopes, 'sessions.read') && hasGatewayScope(claim.scopes, 'agents.run');
           if (previewSource || previewViewer) {
             const activeConnection = connectionId;
-            const viewerName = device?.displayName || (claim.clientKind === 'mobile' ? 'Mobile' : 'xopc');
+            const viewerName = device?.displayName || (isMobileClientKind(claim.clientKind) ? 'Mobile' : 'xopc');
             const isPeerActive = () => {
               const current = device && getDevice(device.id);
               return socket.readyState === 1 && this.isPrincipalActive(claim.principalId)
@@ -597,7 +601,18 @@ export class RealtimeRuntime {
         desktopReady = true;
         for (const frame of pendingDesktopFrames.splice(0)) writer.enqueue(scopedFrame(frame), 'critical');
         subscribe(message.payload.subscriptions);
-        log.info({ connectionId, principalId, clientId: claim.clientId, clientKind: claim.clientKind }, 'Realtime client connected');
+        log.info(
+          {
+            connectionId,
+            principalId,
+            clientId: claim.clientId,
+            clientKind: claim.clientKind,
+            ...(claim.clientVersion ? { clientVersion: claim.clientVersion } : {}),
+            ...(claim.clientBuild ? { clientBuild: claim.clientBuild } : {}),
+            ...(claim.clientPlatform ? { clientPlatform: claim.clientPlatform } : {}),
+          },
+          'Realtime client connected',
+        );
         return;
       }
 

@@ -90,8 +90,9 @@ describe('RealtimeRuntime', () => {
 
   it.each(['web', 'compatible', 'non-admin', 'old-contract', 'bad-signature', 'old-endpoint-version'])('handles desktop-compatible endpoint %s without confusing protocol and auth failures', async (variant) => {
     const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-    const kind = variant === 'web' ? 'web' : 'desktop';
-    const principal = { id: 'desktop-test', kind, displayName: 'Desktop', platform: 'darwin',
+    const kind = variant === 'web' ? 'web' : 'electron';
+    const endpointKind = variant === 'web' ? 'web' : 'desktop';
+    const principal = { id: 'desktop-test', kind: endpointKind, displayName: 'Desktop', platform: 'darwin',
       publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'), createdAt: Date.now() };
     const endpoints = new EndpointToolRuntime({ auth: {
       getPrincipal: () => principal, bindEndpoint: () => true, touchPrincipal: () => {},
@@ -112,7 +113,7 @@ describe('RealtimeRuntime', () => {
     if (!address || typeof address === 'string') throw new Error('Missing test address');
     const hello: EndpointHelloPayload = {
       principalId: principal.id, endpointId: 'desktop-instance', connectionInstanceId: crypto.randomUUID(),
-      displayName: principal.displayName, kind: principal.kind, platform: principal.platform, appVersion: 'test',
+      displayName: principal.displayName, kind: principal.kind, platform: principal.platform, appVersion: '1.0.0',
       availability: 'foreground', nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending-signature',
       tools: kind === 'web' ? [] : [JSON.parse(JSON.stringify(EMBEDDED_BROWSER_DESCRIPTOR))],
     };
@@ -230,11 +231,11 @@ describe('RealtimeRuntime', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Missing test address');
       const endpoint: EndpointHelloPayload = { principalId: device.id, endpointId: 'mobile-instance', connectionInstanceId: crypto.randomUUID(),
-        displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: 'test', availability: 'foreground', tools: [],
+        displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground', tools: [],
         nonce: crypto.randomUUID(), signedAt: Date.now(), signature: 'pending-signature' };
       const signValue = (value: string) => sign('sha256', Buffer.from(value), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
       endpoint.signature = signValue(endpointHelloSigningPayload(endpoint));
-      const { ticket } = runtime.tickets.issue(endpoint.endpointId, 'mobile', { principalId: device.id, deviceId: device.id, scopes: [...scopes] });
+      const { ticket } = runtime.tickets.issue(endpoint.endpointId, 'android', { principalId: device.id, deviceId: device.id, scopes: [...scopes] });
       const target = '/api/realtime/v1/ws';
       const proof = { timestamp: Date.now(), nonce: crypto.randomUUID(), digest: proofDigest('') };
       const signature = signValue(requestProofMessage({ gatewayId: getOrCreateGatewayIdentity().id,
@@ -243,7 +244,7 @@ describe('RealtimeRuntime', () => {
       await waitForOpen(socket);
       const messages = collectMessages(socket);
       socket.send(JSON.stringify({ protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), kind: 'realtime.hello',
-        sentAt: Date.now(), payload: { ticket, clientId: endpoint.endpointId, clientKind: 'mobile', subscriptions: [], endpoint,
+        sentAt: Date.now(), payload: { ticket, clientId: endpoint.endpointId, clientKind: 'android', subscriptions: [], endpoint,
           connectionProof: `${proof.timestamp}.${proof.nonce}.${proof.digest}.${signature}`,
           capabilities: ['endpoint.tools.v3', MOBILE_MCP_SETUP_CARD_CAPABILITY, BROWSER_PREVIEW_CAPABILITY] } }));
       await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.ready', payload: { endpoint: { endpointId: endpoint.endpointId } } });
@@ -348,7 +349,7 @@ describe('RealtimeRuntime', () => {
     for (let i = 0; i < 100; i++) {
       runtime.broker.publish('run:burst', 'assistant_delta', { delta: 'x'.repeat(64 * 1024) });
     }
-    const issued = runtime.tickets.issue('desktop-burst', 'desktop', { principalId: 'owner', scopes: ['gateway.admin'] });
+    const issued = runtime.tickets.issue('desktop-burst', 'electron', { principalId: 'owner', scopes: ['gateway.admin'] });
     socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
     await waitForOpen(socket);
     const messages = collectMessages(socket);
@@ -356,7 +357,7 @@ describe('RealtimeRuntime', () => {
     socket.on('close', onClose);
     socket.send(JSON.stringify({
       protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), kind: 'realtime.hello', sentAt: Date.now(),
-      payload: { ticket: issued.ticket, clientId: 'desktop-burst', clientKind: 'desktop',
+      payload: { ticket: issued.ticket, clientId: 'desktop-burst', clientKind: 'electron',
         subscriptions: [{ topic: 'run:burst', afterSeq: 0 }] },
     }));
     expect(await messages.next()).toMatchObject({ kind: 'realtime.ready' });
@@ -377,13 +378,13 @@ describe('RealtimeRuntime', () => {
     if (!address || typeof address === 'string') throw new Error('Missing address');
     runtime.broker.publish('run:compact', 'thinking_delta', { type: 'thinking_delta', payload: { delta: 'private' } });
     runtime.broker.publish('run:compact', 'assistant_delta', { type: 'assistant_delta', payload: { delta: 'answer', offset: 0 } });
-    const issued = runtime.tickets.issue('compact-client', 'mobile', { principalId: 'owner', scopes: ['gateway.admin'] });
+    const issued = runtime.tickets.issue('compact-client', 'ios', { principalId: 'owner', scopes: ['gateway.admin'] });
     socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
     await waitForOpen(socket);
     const messages = collectMessages(socket);
     socket.send(JSON.stringify({
       protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), kind: 'realtime.hello', sentAt: Date.now(),
-      payload: { ticket: issued.ticket, clientId: 'compact-client', clientKind: 'mobile',
+      payload: { ticket: issued.ticket, clientId: 'compact-client', clientKind: 'ios',
         subscriptions: [{ topic: 'run:compact', afterSeq: 0, view: 'compact' }] },
     }));
     await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
@@ -542,7 +543,7 @@ describe('RealtimeRuntime', () => {
       await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Missing address');
-      const ticket = runtime.tickets.issue('mobile-client', 'mobile', { principalId: 'owner', scopes: ['sessions.read'] }).ticket;
+      const ticket = runtime.tickets.issue('mobile-client', 'ios', { principalId: 'owner', scopes: ['sessions.read'] }).ticket;
       socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
       await waitForOpen(socket);
       const messages = collectMessages(socket);
@@ -556,7 +557,7 @@ describe('RealtimeRuntime', () => {
         payload: {
           ticket,
           clientId: 'mobile-client',
-          clientKind: 'mobile',
+          clientKind: 'ios',
           subscriptions: [],
           capabilities: [BACKGROUND_KEEPALIVE_CAPABILITY],
         },

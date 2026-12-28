@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import type { ClientPlatform } from '@xopcai/gateway-contract';
 import type { RealtimeClientKind } from '@xopcai/realtime-protocol';
 import type { GatewayPrincipal } from '../gateway/security/gateway-principal.js';
 import type { GatewayScope } from '../gateway/security/gateway-scopes.js';
@@ -10,6 +11,9 @@ const MAX_OUTSTANDING_TICKETS = 1_000;
 export interface RealtimeTicketClaim {
   clientId: string;
   clientKind: RealtimeClientKind;
+  clientVersion?: string;
+  clientBuild?: string;
+  clientPlatform?: ClientPlatform;
   principalId: string;
   principalKind?: GatewayPrincipal['kind'];
   executionPrincipalId?: string;

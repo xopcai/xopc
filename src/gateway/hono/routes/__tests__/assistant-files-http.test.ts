@@ -17,7 +17,7 @@ it('serves compatibility and device-owned files over authenticated HTTP; rejects
   const root = mkdtempSync(join(tmpdir(), 'xopc-personal-http-'));
   const runtime = new EndpointToolRuntime({ uploadRoot: root, audit: { started: vi.fn(), finished: vi.fn() } });
   runtime.registry.register({ principalId: 'phone-owner', endpointId: 'phone', connectionInstanceId: randomUUID(), displayName: 'Phone',
-    kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
+    kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
     signature: 'fixture-signature', tools: [deviceDataDescriptor('mobile.file.pick')] }, 'connection', { readyState: 1, send: () => {}, close: () => {} });
   const app = new Hono();
   const ownToken = randomUUID(), foreignToken = randomUUID();

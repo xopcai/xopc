@@ -126,6 +126,7 @@ class GatewayTransport(
     val parts = listOf(prefix, bytes, suffix)
     val (url, guard) = resolveGatewayUrl(origin, "/api/voice/transcriptions")
     val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     builder.header("Authorization", "Bearer $bearer")
     headers.forEach { (k, v) -> builder.header(k, v) }
@@ -164,6 +165,7 @@ class GatewayTransport(
     require(bodyBytes.size <= maxRequestBytes) { "REQUEST_TOO_LARGE" }
     val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
     val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     builder.header("Accept", "application/json")
     if (bearer.isNotEmpty()) builder.header("Authorization", "Bearer $bearer")
@@ -173,9 +175,7 @@ class GatewayTransport(
           value.matches(Regex("[0-9a-fA-F-]{36}"))
         "x-xopc-client-instance-id" ->
           value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
-        "x-xopc-client-kind" ->
-          value in setOf("android", "ios", "harmony", "electron")
-        else -> false
+        else -> XopcClientMetadata.isValidHeader(name, value)
       }) { "INVALID_REQUEST_HEADER" }
       builder.header(name, value)
     }
@@ -239,6 +239,7 @@ class GatewayTransport(
   ): T {
     val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
     val builder = Request.Builder().url(url).get()
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     if (bearer.isNotEmpty()) builder.header("Authorization", "Bearer $bearer")
     headers.forEach { (k, v) -> builder.header(k, v) }
@@ -259,6 +260,7 @@ class GatewayTransport(
     val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
     val jsonContentType = "application/json; charset=utf-8"
     val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     builder.header("Accept", "audio/*")
     builder.header("Content-Type", jsonContentType)
@@ -278,6 +280,7 @@ class GatewayTransport(
     contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String {
     val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
     val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     builder.header("Content-Type", contentType)
     builder.header("Authorization", "Bearer $bearer")
@@ -314,6 +317,7 @@ class GatewayTransport(
     val parts = listOf(prefix, bytes, suffix)
     val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
     val builder = Request.Builder().url(url)
+    XopcClientMetadata.apply(builder)
     guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
     builder.header("Content-Type", contentType)
     builder.header("Authorization", "Bearer $bearer")

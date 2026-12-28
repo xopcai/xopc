@@ -611,6 +611,7 @@ internal class RealtimeVoiceController(
     }
     socketReady = false
     val wsBuilder = XopcLinkLoopback.socketRequest(session.origin, path)
+    ai.xopc.mobile.gateway.XopcClientMetadata.apply(wsBuilder)
     if (session.bearer.startsWith("xopc_at_")) {
       val proofToken = if (resume) session.resumeToken else session.ticket
       val connectionProof = withContext(Dispatchers.IO) {
@@ -619,7 +620,6 @@ internal class RealtimeVoiceController(
       wsBuilder.header("X-Xopc-Proof", connectionProof)
     } else {
       wsBuilder.header("Authorization", "Bearer ${session.bearer}")
-        .header("x-xopc-client-kind", ai.xopc.mobile.gateway.CLOUD_CLIENT_KIND)
     }
     val attempt = client.newWebSocket(wsBuilder.build(), listener)
     socketForAttempt = attempt

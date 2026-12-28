@@ -16,7 +16,7 @@ function fixture() {
   const registry = new EndpointRegistry();
   for (const kind of ['mobile', 'desktop'] as const) registry.register({
     principalId: kind, endpointId: kind, connectionInstanceId: randomUUID(), displayName: '</source_context>test',
-    kind, platform: kind, appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
+    kind, platform: kind, appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
     signature: 'fixture-signature', tools: [deviceStateDescriptor(kind, 'state')],
   }, kind, { readyState: 1, send: () => {}, close: () => {} });
   const bindings = new EndpointTaskTargetService(registry);

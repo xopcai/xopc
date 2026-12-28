@@ -274,10 +274,10 @@ private class SessionGatewayAdapter(private val gateway: GatewaySession, http: O
       withContext(Dispatchers.IO) { runCatching { gateway.token() }.getOrNull() }
     } else null
     val request = Request.Builder().url("$origin/api/health").apply {
+      XopcClientMetadata.apply(this)
       XopcLinkLoopback.guard(origin)?.let { header(XopcLinkLoopback.GUARD_HEADER, it) }
-      if (profile.isCloud) {
-        header("x-xopc-client-kind", CLOUD_CLIENT_KIND)
-        if (!cloudBearer.isNullOrBlank()) header("Authorization", "Bearer $cloudBearer")
+      if (profile.isCloud && !cloudBearer.isNullOrBlank()) {
+        header("Authorization", "Bearer $cloudBearer")
       }
     }.build()
     return suspendCancellableCoroutine { continuation ->
@@ -949,7 +949,7 @@ internal class RealtimeClient internal constructor(
         bootstrapOrigin,
         "/api/realtime/tickets",
         "POST",
-        JSONObject().put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString(),
+        JSONObject().put("clientId", clientId).put("protocolVersion", 2).toString(),
         profile.gatewayId,
       )
     }
@@ -1028,7 +1028,7 @@ internal class RealtimeClient internal constructor(
         val hello = JSONObject()
           .put("ticket", ticketPayload.getString("ticket"))
           .put("clientId", clientId)
-          .put("clientKind", "mobile")
+          .put("clientKind", XopcClientMetadata.KIND)
           .put(
             "capabilities",
             JSONArray()
@@ -1832,7 +1832,7 @@ internal class RealtimeClient internal constructor(
     supportsExtendedTools: Boolean,
   ): JSONObject {
     val unsigned = JSONObject()
-      .put("appVersion", "1.0")
+      .put("appVersion", XopcClientMetadata.version)
       .put("availability", if (appForeground) "foreground" else "background")
       .put("connectionInstanceId", UUID.randomUUID().toString())
       .put("displayName", displayName)

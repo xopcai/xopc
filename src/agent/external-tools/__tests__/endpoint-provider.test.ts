@@ -166,7 +166,7 @@ describe('EndpointToolProvider', () => {
     try {
       const descriptor = deviceDataDescriptor('mobile.file.pick');
       native.registry.register({ principalId: 'phone-owner', endpointId: 'phone', connectionInstanceId: randomUUID(),
-        displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
+        displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
         signature: 'fixture-signature', tools: [descriptor] }, 'connection', { readyState: 1, send: () => {}, close: () => {} });
       const grant = native.uploads.createGrant('fixture', 'phone', Date.now(), 'personal', 'phone-owner');
       const bytes = mimeType === 'text/plain' ? Buffer.from('Selected document body')

@@ -43,7 +43,12 @@ describe('HttpOnly browser session bootstrap', () => {
     const code = `xopc_web_${'a'.repeat(43)}`;
     expect((await establishBrowserSession(code)).ok).toBe(true);
     expect(fetch).toHaveBeenLastCalledWith('/api/browser-session/tunnel', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ code }), headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      body: JSON.stringify({ code }),
+      headers: expect.objectContaining({
+        'Content-Type': 'application/json',
+        'X-Xopc-Client-Kind': 'electron',
+      }),
     }));
   });
   it('does not transmit an owner value before the listener identifies its sign-in mode', async () => {

@@ -1,8 +1,11 @@
 import {
   appendStreamTextWithOverlap,
+  buildClientMetadataHeaders,
+  buildClientUserAgent,
   isChatStreamEventType,
   isSessionCommandRejected,
   mergeStreamToolDetails,
+  normalizeNodeClientPlatform,
   sessionInputCommandSchema,
   type ChatStreamEvent,
   type ClarificationResponseCommand,
@@ -23,6 +26,7 @@ import type { ChildRunView } from '../../agent/orchestration/child-run-monitor.j
 import type { TuiClarification } from '../tui-clarification.js';
 import type { SessionInteractionPolicy } from '../../agent/session/interaction-policy.js';
 import type { TuiJob, TuiHistoryMatch } from '../backend-services.js';
+import { PACKAGE_VERSION } from '../../package-version.js';
 import { resolveStateDir } from '../../config/paths.js';
 import { parseModelRef } from '../../agent/models/selection.js';
 import type { ExportFormat } from '../../session/types.js';
@@ -78,7 +82,20 @@ function normalizeGatewayModelChoice(model: TuiModelChoice): TuiModelChoice {
   return { ...model, id };
 }
 
-/** Fetch wrapper that adds auth headers. */
+const TUI_CLIENT_META = {
+  kind: 'tui' as const,
+  version: PACKAGE_VERSION,
+  platform: normalizeNodeClientPlatform(),
+};
+const TUI_CLIENT_HEADERS: Record<string, string> = {
+  ...buildClientMetadataHeaders(TUI_CLIENT_META),
+  'User-Agent': buildClientUserAgent(TUI_CLIENT_META, {
+    arch: process.arch,
+    runtime: `Node/${process.versions.node}`,
+  }),
+};
+
+/** Fetch wrapper that adds auth and canonical client metadata headers. */
 async function gatewayFetch(
   baseUrl: string,
   path: string,
@@ -88,6 +105,7 @@ async function gatewayFetch(
 ): Promise<Response> {
   const authorization = gatewayCredentialAuthorization(credential);
   const headers: Record<string, string> = {
+    ...TUI_CLIENT_HEADERS,
     'Content-Type': 'application/json',
     ...(authorization ? { Authorization: authorization } : {}),
     ...(init?.headers as Record<string, string> | undefined),
@@ -708,7 +726,7 @@ export class GatewayRealtimeBackend implements TuiBackend {
     wsUrl.search = `?ticket=${encodeURIComponent(ticket.ticket)}`;
     wsUrl.hash = '';
 
-    const ws = new WebSocket(wsUrl.toString());
+    const ws = new WebSocket(wsUrl.toString(), { headers: TUI_CLIENT_HEADERS });
     let closed = false;
     let opened = false;
     let resolveDone!: () => void;
@@ -1616,7 +1634,7 @@ export class GatewayRealtimeBackend implements TuiBackend {
         await this.initializeDrafts();
         const response = await gatewayFetch(this.baseUrl, '/api/realtime/tickets', this.credential, {
           method: 'POST',
-          body: JSON.stringify({ clientId: this.clientId, clientKind: 'tui', protocolVersion: REALTIME_PROTOCOL_VERSION }),
+          body: JSON.stringify({ clientId: this.clientId, protocolVersion: REALTIME_PROTOCOL_VERSION }),
         });
         const body = await response.json().catch(() => null) as {
           payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } };
@@ -1627,7 +1645,7 @@ export class GatewayRealtimeBackend implements TuiBackend {
         }
         return { ticket: body.payload.ticket, realtime: body.payload.realtime };
       },
-      createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
+      createWebSocket: (url) => new WebSocket(url, { headers: TUI_CLIENT_HEADERS }) as unknown as RealtimeWebSocket,
       onStateChange: (state, error) => {
         if (state === 'connected') this.onConnected?.();
         else if (state === 'error') this.onDisconnected?.(error ?? 'Realtime connection failed');

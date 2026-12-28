@@ -1,9 +1,9 @@
 import { hostname } from 'node:os';
 
+import { getElectronClientHeaders } from '../client-metadata.js';
 import { normalizeGatewayOrigin } from './desktop-settings.js';
 
 export const DEFAULT_CLOUD_APP_URL = 'https://app.xopc.ai';
-export const ELECTRON_CLIENT_KIND_HEADER = 'x-xopc-client-kind';
 export const ELECTRON_CLIENT_KIND = 'electron';
 
 export interface CloudUserInfo {
@@ -83,9 +83,9 @@ export async function sendCloudEmailOtp(input: {
   const res = await fetchImpl(`${origin}/api/auth/email-otp/send-verification-otp`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       'content-type': 'application/json',
       accept: 'application/json',
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     body: JSON.stringify({ email, type: 'sign-in' }),
     signal: AbortSignal.timeout(15_000),
@@ -113,9 +113,9 @@ export async function verifyCloudEmailOtp(input: {
   const res = await fetchImpl(`${origin}/api/cloud/mobile/auth/email-otp`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       'content-type': 'application/json',
       accept: 'application/json',
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     body: JSON.stringify({
       email,
@@ -154,9 +154,9 @@ export async function refreshCloudSession(input: {
   const res = await fetchImpl(`${origin}/api/cloud/mobile/auth/refresh`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       'content-type': 'application/json',
       accept: 'application/json',
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     body: JSON.stringify({ refreshToken: input.refreshToken }),
     signal: AbortSignal.timeout(15_000),
@@ -188,9 +188,9 @@ export async function logoutCloudSession(input: {
   const origin = resolveBaseUrl(input.baseUrl);
   const fetchImpl = input.fetchImpl ?? fetch;
   const headers: Record<string, string> = {
+    ...getElectronClientHeaders(),
     'content-type': 'application/json',
     accept: 'application/json',
-    [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
   };
   if (input.accessToken) {
     headers.authorization = `Bearer ${input.accessToken}`;
@@ -213,9 +213,9 @@ export async function fetchCloudBootstrap(input: {
   const res = await fetchImpl(`${origin}/api/cloud/bootstrap`, {
     method: 'GET',
     headers: {
+      ...getElectronClientHeaders(),
       accept: 'application/json',
       authorization: `Bearer ${input.accessToken}`,
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -235,9 +235,9 @@ export async function prewarmCloudCell(input: {
   await fetchImpl(`${origin}/api/cloud/prewarm?wait=false`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       accept: 'application/json',
       authorization: `Bearer ${input.accessToken}`,
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     signal: AbortSignal.timeout(10_000),
   }).catch(() => {});
@@ -258,10 +258,10 @@ export async function redeemCloudInviteCode(input: {
   const res = await fetchImpl(`${origin}/api/cloud/access/redeem`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       'content-type': 'application/json',
       accept: 'application/json',
       authorization: `Bearer ${input.accessToken}`,
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     body: JSON.stringify({ code: cleaned }),
     signal: AbortSignal.timeout(15_000),
@@ -291,10 +291,10 @@ export async function submitCloudWaitlist(input: {
   const res = await fetchImpl(`${origin}/api/cloud/access/waitlist`, {
     method: 'POST',
     headers: {
+      ...getElectronClientHeaders(),
       'content-type': 'application/json',
       accept: 'application/json',
       authorization: `Bearer ${input.accessToken}`,
-      [ELECTRON_CLIENT_KIND_HEADER]: ELECTRON_CLIENT_KIND,
     },
     body: JSON.stringify({ ...(input.note?.trim() ? { note: input.note.trim() } : {}) }),
     signal: AbortSignal.timeout(15_000),

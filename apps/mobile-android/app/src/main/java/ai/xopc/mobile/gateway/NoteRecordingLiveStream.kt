@@ -97,11 +97,11 @@ internal class NoteRecordingLiveStream(
       val events = Channel<String>(64)
       val request = runInterruptible(Dispatchers.IO) {
         XopcLinkLoopback.socketRequest(origin, ticket.wsPath)
+          .apply { XopcClientMetadata.apply(this) }
           .header("Sec-WebSocket-Protocol", "${ticket.protocol}, ${ticket.ticket}")
           .apply {
             if (!cloudBearer.isNullOrBlank()) {
               header("Authorization", "Bearer $cloudBearer")
-              header("x-xopc-client-kind", CLOUD_CLIENT_KIND)
             }
           }
           .build()

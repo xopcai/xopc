@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { prepareGatewayRealtimeEndpoint } from '@/features/gateway/gateway-realtime';
+import { getWebClientMetadata } from '@/lib/client-metadata';
 import { isElectron } from '@/lib/electron-env';
 import { DESKTOP_ENDPOINT_TOOL_DEFINITIONS } from './desktop-tools';
 import { EndpointToolConfirmationDialog } from './confirmation-dialog';
@@ -38,18 +39,19 @@ export function EndpointToolBridge() {
       release();
       return requestEndpointReenrollment();
     };
+    const appVersion = getWebClientMetadata().version;
     const host = new EndpointToolHost(desktop ? {
       kind: 'desktop',
       platform: window.electronAPI?.platform ?? 'desktop',
       displayName: 'xopc Desktop',
-      appVersion: '1',
+      appVersion,
       definitions: DESKTOP_ENDPOINT_TOOL_DEFINITIONS,
       confirmReenrollment,
     } : {
       kind: 'web',
       platform: 'web',
       displayName: 'Web browser',
-      appVersion: '1',
+      appVersion,
       definitions: WEB_ENDPOINT_TOOL_DEFINITIONS,
       confirmReenrollment,
     });

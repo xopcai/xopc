@@ -64,7 +64,9 @@ struct CloudAuthTests {
         CloudMockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
             seenPaths.append(path)
-            #expect(request.value(forHTTPHeaderField: "x-xopc-client-kind") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Kind") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Platform") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Version")?.isEmpty == false)
             if path == "/api/auth/email-otp/send-verification-otp" {
                 let body = try #require(requestBodyData(request))
                 let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -132,7 +134,9 @@ struct CloudAuthTests {
         var attempt = 0
         CloudMockURLProtocol.handler = { request in
             attempt += 1
-            #expect(request.value(forHTTPHeaderField: "x-xopc-client-kind") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Kind") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Platform") == "ios")
+            #expect(request.value(forHTTPHeaderField: "X-Xopc-Client-Version")?.isEmpty == false)
             #expect(request.value(forHTTPHeaderField: "X-Xopc-Proof") == nil)
             if attempt == 1 {
                 #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer expired-token")

@@ -8,7 +8,7 @@ import { DeviceGrantService } from '../grant-service.js';
 function fixture() {
   let now = 100_000; const registry = new EndpointRegistry();
   const connect = (id: string) => registry.register({ principalId: id, endpointId: id, connectionInstanceId: randomUUID(),
-    displayName: 'Same name', kind: 'mobile', platform: 'ios', appVersion: '1', availability: 'foreground',
+    displayName: 'Same name', kind: 'mobile', platform: 'ios', appVersion: '1.0.0', availability: 'foreground',
     nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture', tools: [locationDescriptor('mobile')] }, randomUUID(), { readyState: 1, send: () => {}, close: () => {} });
   connect('source'); connect('target'); const grants = new DeviceGrantService(registry, () => now);
   const resolver = new DeviceTargetResolver(registry, new EndpointTaskTargetService(registry), grants);

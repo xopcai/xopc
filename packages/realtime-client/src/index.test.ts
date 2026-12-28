@@ -126,7 +126,7 @@ describe('RealtimeClient', () => {
     const socket = new FakeSocket();
     const onSubscribed = vi.fn();
     const client = new RealtimeClient({
-      clientId: 'mobile', clientKind: 'mobile',
+      clientId: 'mobile', clientKind: 'ios',
       getWebSocketUrl: () => 'ws://gateway/realtime',
       issueTicket: async () => issuedTicket(), createWebSocket: () => socket, onSubscribed,
     });
@@ -177,7 +177,7 @@ describe('RealtimeClient', () => {
     const client = new RealtimeClient({ clientId: 'device', clientKind: 'web', getWebSocketUrl: () => 'ws://gateway/realtime',
       issueTicket: async () => issuedTicket({ capabilities: [] }), createWebSocket, onStateChange });
     client.setEndpoint({ createHello: async () => ({ principalId: 'p', endpointId: 'e', connectionInstanceId: crypto.randomUUID(),
-      displayName: 'Device', kind: 'web', platform: 'web', appVersion: '1', availability: 'foreground', nonce: 'fixture-nonce',
+      displayName: 'Device', kind: 'web', platform: 'web', appVersion: '1.0.0', availability: 'foreground', nonce: 'fixture-nonce',
       signedAt: Date.now(), signature: 'fixture-signature', tools: [] }), onReady: vi.fn(), onMessage: vi.fn() });
     client.connect();
     await vi.waitFor(() => expect(onStateChange).toHaveBeenCalledWith('error', 'GATEWAY_UPDATE_REQUIRED'));
@@ -238,7 +238,7 @@ describe('RealtimeClient', () => {
       getEnvironment: () => ({ timezone: 'Asia/Shanghai', locale }),
       createHello: async () => ({
         principalId: 'p1', endpointId: 'e1', connectionInstanceId: crypto.randomUUID(),
-        displayName: 'Web', kind: 'web', platform: 'web', appVersion: '1',
+        displayName: 'Web', kind: 'web', platform: 'web', appVersion: '1.0.0',
         availability: 'foreground', nonce: 'n1', signedAt: Date.now(),
         signature: 'signed-endpoint-payload', tools: [],
       }),
@@ -364,7 +364,7 @@ describe('RealtimeClient', () => {
     client.setEndpoint({
       createHello: async () => ({
         principalId: 'p1', endpointId: 'e1', connectionInstanceId: crypto.randomUUID(),
-        displayName: 'Web', kind: 'web', platform: 'web', appVersion: '1',
+        displayName: 'Web', kind: 'web', platform: 'web', appVersion: '1.0.0',
         availability: 'foreground', nonce: 'n1', signedAt: Date.now(),
         signature: 'signed-endpoint-payload', tools: [],
       }),
@@ -454,7 +454,7 @@ describe('RealtimeClient', () => {
     const issueTicket = vi.fn(async () => { throw new RealtimeConnectionError('GATEWAY_PROTOCOL_INCOMPATIBLE', false); });
     const createWebSocket = vi.fn(() => new FakeSocket());
     const onStateChange = vi.fn();
-    const client = new RealtimeClient({ clientId: 'test', clientKind: 'desktop',
+    const client = new RealtimeClient({ clientId: 'test', clientKind: 'electron',
       getWebSocketUrl: () => 'ws://gateway/realtime', issueTicket, createWebSocket, onStateChange });
     try {
       client.connect();
@@ -476,7 +476,7 @@ describe('RealtimeClient', () => {
         const onStateChange = vi.fn();
         const client = new RealtimeClient({
           clientId: scenario.error,
-          clientKind: 'mobile',
+          clientKind: 'ios',
           getWebSocketUrl: () => 'ws://gateway/realtime',
           issueTicket: async () => issuedTicket(scenario.range),
           createWebSocket,
@@ -498,7 +498,7 @@ describe('RealtimeClient', () => {
     const socket = new FakeSocket();
     const client = new RealtimeClient({
       clientId: 'c1',
-      clientKind: 'mobile',
+      clientKind: 'ios',
       createMessageId: () => crypto.randomUUID(),
       getWebSocketUrl: () => 'ws://gateway/realtime',
       issueTicket: async () => issuedTicket(),
@@ -725,7 +725,7 @@ describe('RealtimeClient M3 unified state machine', () => {
         displayName: 'Web',
         kind: 'web' as const,
         platform: 'web',
-        appVersion: '1',
+        appVersion: '1.0.0',
         availability: 'foreground' as const,
         nonce: 'n1',
         signedAt: Date.now(),

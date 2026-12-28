@@ -54,7 +54,7 @@ function fixture(options: EndpointInvocationServiceOptions = {}) {
     displayName: 'Browser tab',
     kind: 'web',
     platform: 'web',
-    appVersion: '1',
+    appVersion: '1.0.0',
     availability: 'foreground',
     nonce: 'nonce',
     signedAt: Date.now(),

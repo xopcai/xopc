@@ -7,9 +7,8 @@ import { gatewaySession } from './gatewaySession';
 import { XopcSecureStore } from './secureStore';
 import { XopcHttpError } from './transport';
 import { appSettings } from './settings';
-import { xopcAppVersion } from '../common/appInfo';
 
-interface PushRegistration { platform: string; pushToken: string; permissions: string; locale: string; appVersion: string; }
+interface PushRegistration { platform: string; pushToken: string; permissions: string; locale: string; }
 
 interface PushRegistrationResponse { gatewayId?: string; }
 
@@ -82,7 +81,7 @@ export class XopcPushNotifications {
       if (generation !== this.generation || gatewaySession.currentProfile()?.deviceId !== profile.deviceId) return;
       if (!token) throw new Error('PUSH_TOKEN_UNAVAILABLE');
       const body: PushRegistration = { platform: 'harmonyos', pushToken: token,
-        permissions: granted ? 'granted' : 'denied', locale: appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en', appVersion: xopcAppVersion() };
+        permissions: granted ? 'granted' : 'denied', locale: appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en' };
       phase = 'registration';
       const raw = await gatewaySession.request('/api/devices/me/push', 'PUT', JSON.stringify(body));
       if (generation !== this.generation) return;

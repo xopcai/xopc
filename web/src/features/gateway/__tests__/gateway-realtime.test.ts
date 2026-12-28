@@ -302,6 +302,10 @@ describe('gateway realtime topic multiplexing', () => {
       method: 'GET',
       cache: 'no-store',
       credentials: 'same-origin',
+      headers: expect.objectContaining({
+        'X-Xopc-Client-Kind': 'web',
+        'X-Xopc-Client-Platform': 'web',
+      }),
       signal,
     });
     await expect(checkHost(signal)).resolves.toBe(false);

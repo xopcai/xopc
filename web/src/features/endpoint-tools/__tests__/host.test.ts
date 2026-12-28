@@ -25,7 +25,7 @@ describe('EndpointToolHost', () => {
       kind: 'desktop',
       platform: 'darwin',
       displayName: 'Desktop',
-      appVersion: 'test',
+      appVersion: '1.0.0',
       definitions: [],
       confirmReenrollment: async () => true,
     });

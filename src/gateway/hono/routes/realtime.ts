@@ -1,16 +1,19 @@
-import { REALTIME_CAPABILITIES, REALTIME_PROTOCOL_VERSION, realtimeClientKindSchema } from '@xopcai/realtime-protocol';
+import {
+  isMobileClientKind,
+  parseRequiredClientMetadataFromHeaders,
+} from '@xopcai/gateway-contract';
+import { REALTIME_CAPABILITIES, REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { deviceExecutionPrincipalId } from '../../../endpoint-tools/execution-actor.js';
 import { getP2pLinkService } from '../../../p2p-link/p2p-link-service.js';
-import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { resolveP2pIngressPeerId } from '../../security/tunnel-ingress.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
 
 const ticketRequestSchema = z.strictObject({
   clientId: z.string().min(1).max(160),
-  clientKind: realtimeClientKindSchema,
   protocolVersion: z.number().int().positive(),
 });
 
@@ -35,15 +38,29 @@ export function registerRealtimeRoutes(authenticated: Hono, deps: AuthenticatedR
         },
       }, 426);
     }
+    const headerMeta = parseRequiredClientMetadataFromHeaders((name) => c.req.header(name));
+    if (!headerMeta) {
+      return c.json({
+        ok: false,
+        error: {
+          code: 'INVALID_CLIENT_METADATA',
+          message: 'Valid X-Xopc-Client-Kind, X-Xopc-Client-Version, and X-Xopc-Client-Platform headers are required.',
+        },
+      }, 400);
+    }
     try {
       const principal = getGatewayPrincipal(c);
+      const clientKind = principal.clientKind ?? headerMeta.kind;
       const peerId = resolveP2pIngressPeerId(c);
-      const boundPeer = parsed.data.clientKind === 'mobile' && principal.deviceId && peerId
+      const boundPeer = isMobileClientKind(clientKind) && principal.deviceId && peerId
         && getP2pLinkService().isDevicePeer(principal.deviceId, peerId) ? peerId : undefined;
       const ticket = deps.service.realtime.tickets.issue(
         parsed.data.clientId,
-        parsed.data.clientKind,
+        clientKind,
         {
+          clientVersion: headerMeta.version,
+          ...(headerMeta.build ? { clientBuild: headerMeta.build } : {}),
+          clientPlatform: headerMeta.platform,
           principalId: principal.principalId,
           principalKind: principal.kind,
           executionPrincipalId: deviceExecutionPrincipalId(principal),

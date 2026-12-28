@@ -1,7 +1,15 @@
 import { createHash, randomBytes, randomUUID, sign, verify } from 'node:crypto';
 
-import { buildRefreshProofMessage, deviceRequestProofMessage } from '@xopcai/gateway-contract';
+import {
+  buildClientMetadataHeaders,
+  buildClientUserAgent,
+  buildRefreshProofMessage,
+  deviceRequestProofMessage,
+  normalizeNodeClientPlatform,
+} from '@xopcai/gateway-contract';
 import { z } from 'zod';
+
+import { PACKAGE_VERSION } from '../package-version.js';
 
 const tokenPairSchema = z.strictObject({ accessToken: z.string().min(1).max(256), accessTokenExpiresAt: z.number().int().positive(),
   refreshToken: z.string().min(1).max(256), refreshTokenExpiresAt: z.number().int().positive() });
@@ -17,8 +25,17 @@ export async function createDeviceHostCredentials(options: {
   persist(): Promise<void>;
 }) {
   const { origin, identity, signal } = options;
+  const clientMeta = {
+    kind: 'bridge' as const,
+    version: PACKAGE_VERSION,
+    platform: normalizeNodeClientPlatform(),
+  };
+  const clientHeaders = {
+    ...buildClientMetadataHeaders(clientMeta),
+    'User-Agent': buildClientUserAgent(clientMeta, { arch: process.arch, runtime: `Node/${process.versions.node}` }),
+  };
   const fetchJson = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
-    const response = await fetch(new URL(path, origin), { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    const response = await fetch(new URL(path, origin), { method: 'POST', headers: { ...clientHeaders, 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
     if (!response.ok) throw new Error(`Device credential request failed: HTTP ${response.status}`);
     return response.json() as Promise<any>;
@@ -74,8 +91,8 @@ export async function createDeviceHostCredentials(options: {
   return {
     async headers(method: string, target: string, body: string | Uint8Array = '', headers: Record<string, string> = {}) {
       await ensureAccess(); const token = identity.credential!.tokens.accessToken;
-      return { ...proofHeaders(token, method, target, body, headers), Authorization: `Bearer ${token}` };
+      return { ...clientHeaders, ...proofHeaders(token, method, target, body, headers), Authorization: `Bearer ${token}` };
     },
-    connectionHeaders(ticket: string) { return proofHeaders(ticket, 'CONNECT', '/api/realtime/v1/ws', '', {}); },
+    connectionHeaders(ticket: string) { return { ...clientHeaders, ...proofHeaders(ticket, 'CONNECT', '/api/realtime/v1/ws', '', {}) }; },
   };
 }

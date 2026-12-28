@@ -4,6 +4,14 @@
 
 import { existsSync } from 'node:fs';
 
+import {
+  buildClientMetadataHeaders,
+  buildClientUserAgent,
+  normalizeNodeClientPlatform,
+} from '@xopcai/gateway-contract';
+
+import { PACKAGE_VERSION } from '../../package-version.js';
+
 import { readConfigFileSnapshot } from '../../config/config-file.js';
 import { loadDotenvIfAllowed } from '../../config/loader.js';
 import { ConfigSchema, type Config } from '../../config/schema.js';
@@ -130,7 +138,17 @@ export async function callGatewayApi<T = unknown>(
   const timeoutMs = opts?.timeoutMs ?? 10_000;
   const url = `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
 
+  const clientMeta = {
+    kind: 'cli' as const,
+    version: PACKAGE_VERSION,
+    platform: normalizeNodeClientPlatform(),
+  };
   const headers: Record<string, string> = {
+    ...buildClientMetadataHeaders(clientMeta),
+    'User-Agent': buildClientUserAgent(clientMeta, {
+      arch: process.arch,
+      runtime: `Node/${process.versions.node}`,
+    }),
     Accept: 'application/json',
   };
   const authorization = gatewayCredentialAuthorization(credential);

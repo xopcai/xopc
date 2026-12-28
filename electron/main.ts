@@ -19,6 +19,7 @@ import {
   stopAutoUpdater,
 } from './auto-updater.js';
 import { EmbeddedBrowserService, registerBrowserIpc } from './browser/browser-host.js';
+import { setElectronRuntimeAppVersion } from './client-metadata.js';
 import { xopcDeepLinkTarget } from './deep-link.js';
 import {
   appendElectronStartupLog,
@@ -812,6 +813,7 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   if (!gotTheLock || installerQuitRequested) return;
+  setElectronRuntimeAppVersion(app.getVersion());
 
   registerSessionPermissionHandlers({ getMainWindow: () => mainWindow });
 

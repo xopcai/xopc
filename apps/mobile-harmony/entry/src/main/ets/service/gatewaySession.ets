@@ -1,4 +1,5 @@
 import { registerCloudConnectionAuth, registerRequestProof, unregisterCloudConnectionAuth } from './requestProof';
+import { mergeClientMetadataHeaders } from '../common/appInfo';
 import {
   CLOUD_CLIENT_KIND,
   cloudProfileGatewayId,
@@ -320,17 +321,8 @@ export class XopcGatewaySession {
     return secureOrigin(active?.url ?? DEFAULT_CLOUD_ORIGIN);
   }
 
-  private withCloudHeaders(profile: XopcProfile, extraHeaders?: Record<string, string>): Record<string, string> | undefined {
-    if (!isCloudProfile(profile)) return extraHeaders;
-    const merged: Record<string, string> = {};
-    if (extraHeaders) {
-      const keys = Object.keys(extraHeaders);
-      for (let i = 0; i < keys.length; i++) {
-        merged[keys[i]] = extraHeaders[keys[i]];
-      }
-    }
-    merged['x-xopc-client-kind'] = CLOUD_CLIENT_KIND;
-    return merged;
+  private withCloudHeaders(_profile: XopcProfile, extraHeaders?: Record<string, string>): Record<string, string> {
+    return mergeClientMetadataHeaders(extraHeaders);
   }
 
   private async executeCloudAwareRequest(

@@ -14,6 +14,7 @@ import type {
   NotificationPreferences,
 } from '../../../notifications/types.js';
 import { getGatewayPrincipal, resolveCloudMobilePushIdentity } from '../../security/gateway-principal.js';
+import { getRequestClientMetadata } from '../middleware/client-metadata.js';
 import { ensureCloudMobileDevice, getDevice } from '../../../storage/sqlite/device-access-repository.js';
 import { PlatformPushError, registerPlatformPushDevice, removePlatformPushDevice } from '../../../notifications/platform-push.js';
 import { getOrCreateGatewayIdentity } from '../../../storage/sqlite/gateway-identity-repository.js';
@@ -85,10 +86,10 @@ export function registerDevicePushRoutes(authenticated: Hono): void {
     const permissions = parsePermission(body?.permissions);
     const preferences = parsePreferences(body?.preferences);
     const locale = parseLocale(body?.locale);
-    const appVersion = body?.appVersion === undefined ? undefined : stringField(body.appVersion, 128);
-    if (!pushToken || !platform || !permissions || !locale || preferences === null || appVersion === null) {
+    if (!pushToken || !platform || !permissions || !locale || preferences === null) {
       return c.json({ ok: false, error: 'Invalid push registration' }, 400);
     }
+    const appVersion = getRequestClientMetadata(c).version;
     if (cloudPlatform) {
       if (cloudPlatform !== platform) {
         return c.json({ ok: false, error: 'Push platform must match the paired device' }, 400);

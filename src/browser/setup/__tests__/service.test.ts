@@ -20,7 +20,7 @@ function fixture() {
   let tab: { tabId: string; url: string } | undefined;
   let online = true;
   let allowed = true;
-  const endpoint = { endpointId: 'chrome-one', principalId: 'device-one', kind: 'browser', displayName: 'Chrome', appVersion: '1', tools: [{ descriptor: { name: 'browser.control' } }] };
+  const endpoint = { endpointId: 'chrome-one', principalId: 'device-one', kind: 'browser', displayName: 'Chrome', appVersion: '1.0.0', tools: [{ descriptor: { name: 'browser.control' } }] };
   const deps: BrowserSetupDeps = {
     getConfig: () => config, saveConfig: vi.fn(async next => { config = next; return { saved: true }; }),
     endpoints: { registry: { list: () => online ? [endpoint] : [], getTool: () => ({ revision: 1 }) },

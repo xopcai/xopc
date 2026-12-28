@@ -2,6 +2,7 @@ import { ENDPOINT_PROTOCOL_VERSION } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { RealtimeConnectionError } from '@xopcai/realtime-client';
 import { localGatewayOrigin } from './gateway/local-connection.js';
+import { getElectronClientHeaders } from './client-metadata.js';
 
 export const GATEWAY_PROTOCOL_INCOMPATIBLE = 'GATEWAY_PROTOCOL_INCOMPATIBLE';
 
@@ -12,6 +13,7 @@ export async function assertGatewayCompatibility(
 ): Promise<void> {
   const response = await fetch(`${connection.origin ?? localGatewayOrigin({ port: connection.port! })}/api/endpoint-tools/compatibility`, {
     headers: {
+      ...getElectronClientHeaders(),
       Authorization: `Bearer ${connection.token}`,
       ...connection.extraHeaders,
     },

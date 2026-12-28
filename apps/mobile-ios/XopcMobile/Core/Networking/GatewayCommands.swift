@@ -110,7 +110,6 @@ struct AbortCommand: Encodable {
 
 struct RealtimeTicketCommand: Encodable {
     let clientId: String
-    let clientKind: String
     let protocolVersion: Int
 }
 

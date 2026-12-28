@@ -465,6 +465,7 @@ actor RealtimeVoiceTransport {
     private func makeSocketRequest(route: URL, ticket: String, auth: SocketAuth) async throws -> URLRequest {
         var request = URLRequest(url: route)
         request.timeoutInterval = 15
+        XopcClientMetadata.apply(to: &request)
         guard auth.isCloud else {
             return try await GatewayPairingService.shared.signedSocketRequest(request, ticket: ticket)
         }
@@ -472,7 +473,6 @@ actor RealtimeVoiceTransport {
         if let token = auth.token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        request.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
         return request
     }
 

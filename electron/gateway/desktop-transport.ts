@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { NOTE_RECORDING_LIVE_WS_PATH, NOTE_RECORDING_LIVE_WS_PROTOCOL } from '@xopcai/gateway-contract';
 
 import { HTML_PREVIEW_HEADERS, HTML_PREVIEW_PATH, HTML_PREVIEW_SHELL } from '../../src/gateway/html-preview-shell.js';
+import { getElectronClientHeaders } from '../client-metadata.js';
 
 export type DesktopGatewayTarget = {
   origin: string;
@@ -114,12 +115,13 @@ export class DesktopGatewayTransport {
       if (liveRecording && (
         protocols.length !== 2 || protocols[0] !== NOTE_RECORDING_LIVE_WS_PROTOCOL || !/^[\w-]{43}$/.test(protocols[1]!)
       )) { socket.destroy(); return; }
-      const wsHeaders: Record<string, string> = target.isCloud
-        ? { Authorization: `Bearer ${target.token}`, 'x-xopc-client-kind': 'electron' }
-        : {};
+      const wsHeaders: Record<string, string> = {
+        ...getElectronClientHeaders(),
+        ...(target.isCloud ? { Authorization: `Bearer ${target.token}` } : {}),
+      };
       const remote = new WebSocket(target.origin.replace(/^http/, 'ws') + req.url, protocols, {
         origin: target.origin,
-        ...(target.isCloud ? { headers: wsHeaders } : {}),
+        headers: wsHeaders,
         handshakeTimeout: 15_000,
         maxPayload: 32 * 1024 * 1024,
       });
@@ -227,8 +229,8 @@ export class DesktopGatewayTransport {
       try {
         const buildHeaders = (token: string): Record<string, string> => {
           const out: Record<string, string> = {
+            ...getElectronClientHeaders(),
             ...(isAuthenticated || !uiAssetScope ? { Authorization: `Bearer ${token}` } : {}),
-            ...(target.isCloud ? { 'x-xopc-client-kind': 'electron' } : {}),
             Origin: uiAssetScope && req.headers.origin === 'null' ? 'null' : target.origin,
             'Accept-Encoding': 'identity',
           };

@@ -93,7 +93,7 @@ extension DeviceEndpointHost {
         let ticketEnvelope: GatewayEnvelope<RealtimeTicket> = try await activeClient.request(
             path: "/api/realtime/tickets",
             method: "POST",
-            body: activeClient.encoder.encode(RealtimeTicketCommand(clientId: endpointId, clientKind: "mobile", protocolVersion: 2)),
+            body: activeClient.encoder.encode(RealtimeTicketCommand(clientId: endpointId, protocolVersion: 2)),
             timeout: 10
         )
         guard let ticket = ticketEnvelope.payload else {
@@ -110,20 +110,20 @@ extension DeviceEndpointHost {
         var endpoint: [String: Any] = [
             "principalId": bootstrap.principalId, "endpointId": endpointId,
             "connectionInstanceId": UUID().uuidString.lowercased(),
-            "displayName": "xopc iOS", "kind": "mobile", "platform": "ios", "appVersion": "1",
+            "displayName": "xopc iOS", "kind": "mobile", "platform": XopcClientMetadata.platform, "appVersion": XopcClientMetadata.version,
             "availability": isForeground ? "foreground" : "background",
             "nonce": UUID().uuidString.lowercased(), "signedAt": Self.now(), "tools": tools
         ]
         endpoint["signature"] = try bootstrap.key.signature(for: Self.json(endpoint)).rawRepresentation.base64URL()
         let url = try activeClient.configuration.realtimeWebSocketURL()
         var socketRequest = URLRequest(url: url)
+        XopcClientMetadata.apply(to: &socketRequest)
         let request: URLRequest
         if activeClient.configuration.isCloud {
             socketRequest.httpShouldHandleCookies = false
             if !activeClient.configuration.token.isEmpty {
                 socketRequest.setValue("Bearer \(activeClient.configuration.token)", forHTTPHeaderField: "Authorization")
             }
-            socketRequest.setValue(CloudAuthClient.clientKindValue, forHTTPHeaderField: CloudAuthClient.clientKindHeader)
             request = socketRequest
         } else {
             request = try await GatewayPairingService.shared.signedSocketRequest(
@@ -178,7 +178,7 @@ extension DeviceEndpointHost {
         }
         defer { timeout.cancel() }
         try await send("realtime.hello", [
-            "ticket": ticket, "clientId": endpointId, "clientKind": "mobile", "subscriptions": [],
+            "ticket": ticket, "clientId": endpointId, "clientKind": XopcClientMetadata.kind, "subscriptions": [],
             "endpoint": endpoint,
             "capabilities": [
                 "endpoint.tools.v3",

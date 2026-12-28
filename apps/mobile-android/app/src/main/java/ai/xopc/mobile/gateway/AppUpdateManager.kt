@@ -528,7 +528,7 @@ class AppUpdateManager internal constructor(
     val request = Request.Builder()
       .url(url)
       .header("Accept", "application/json")
-      .header("User-Agent", "xopc-android/${config.currentVersionCode}")
+      .apply { XopcClientMetadata.apply(this) }
       .get()
       .build()
     return try {
@@ -616,7 +616,7 @@ class AppUpdateManager internal constructor(
         }
         val reqBuilder = Request.Builder()
           .url(downloadUrl)
-          .header("User-Agent", "xopc-android/${config.currentVersionCode}")
+          .apply { XopcClientMetadata.apply(this) }
           .get()
         if (resumeOffset > 0L) {
           reqBuilder.header("Range", "bytes=$resumeOffset-")

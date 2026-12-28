@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import {
   fetchCloudBootstrap,
   isCloudModeEnabled,
@@ -48,7 +49,7 @@ export async function verifyDevGatewayIdentityChallenge(signal?: AbortSignal): P
   try {
     response = await fetch('/api/gateway-identity/challenge', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       redirect: 'error',
       body: JSON.stringify({ nonce }),
@@ -207,7 +208,7 @@ export const useGatewayStore = create<GatewayState>((set) => ({
         method: 'POST',
         credentials: 'same-origin',
         redirect: 'error',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
         body: '{}',
         signal: AbortSignal.timeout(8_000),
       }).catch(() => {});
@@ -221,7 +222,7 @@ export const useGatewayStore = create<GatewayState>((set) => ({
       });
       return;
     }
-    void fetch('/api/browser-session', { method: 'DELETE', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) }).catch(() => {});
+    void fetch('/api/browser-session', { method: 'DELETE', credentials: 'same-origin', redirect: 'error', headers: getWebClientMetadataHeaders(), signal: AbortSignal.timeout(8_000) }).catch(() => {});
     set({ conversationId: undefined, realtimeCursors: undefined });
   },
   openTokenDialog: () => set({ tokenDialogOpen: true }),
@@ -248,10 +249,10 @@ export async function establishBrowserSession(credential: string): Promise<Respo
     if (!/^xopc_web_[A-Za-z0-9_-]{43}$/.test(credential)) return new Response(null, { status: 401 });
     return fetch('/api/browser-session/tunnel', {
       method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: credential }),
+      headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ code: credential }),
     });
   }
-  return fetch('/api/browser-session', { method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { Authorization: `Bearer ${credential}` } });
+  return fetch('/api/browser-session', { method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { ...getWebClientMetadataHeaders(), Authorization: `Bearer ${credential}` } });
 }
 
 export async function initGatewayFromWindow(): Promise<void> {
@@ -309,7 +310,7 @@ export async function initGatewayFromWindow(): Promise<void> {
       return;
     }
     useGatewayStore.getState().setGatewayIdentityError(null);
-    const response = await fetch('/api/browser-session', { credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(8_000) });
+    const response = await fetch('/api/browser-session', { credentials: 'same-origin', redirect: 'error', headers: getWebClientMetadataHeaders(), signal: AbortSignal.timeout(8_000) });
     if (response.ok) {
       const body = await response.json() as BrowserSession;
       useGatewayStore.setState({ tunnelBrowser: body.tunnel === true, credentialModeKnown: true });

@@ -1,5 +1,6 @@
 import { providerOperationIntentSchema, providerOperationReceiptSchema, providerOperationQuerySchema, providerOperationStatusSchema } from './provider-execution.js';
 export * from './provider-execution.js';
+import { clientVersionSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { DEVICE_EMPTY_INPUT_SCHEMA } from './shared-schemas.js';
@@ -184,7 +185,7 @@ export const endpointHelloPayloadSchema = z.strictObject({
   displayName: z.string().min(1).max(120),
   kind: endpointKindSchema,
   platform: z.string().min(1).max(80),
-  appVersion: z.string().min(1).max(80),
+  appVersion: clientVersionSchema,
   availability: endpointAvailabilitySchema,
   nonce: identifierSchema,
   signedAt: timestampSchema,

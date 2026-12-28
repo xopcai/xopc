@@ -12,7 +12,7 @@ function fixture() {
   const registry = new EndpointRegistry(); const contexts = new EndpointContextStore(registry, () => now);
   const service = new LocationSharingService(registry, contexts, () => now); services.push(service);
   registry.register({ principalId: 'principal', endpointId: 'phone', connectionInstanceId: 'instance', displayName: 'Phone', kind: 'web', platform: 'web',
-    appVersion: '1', availability: 'foreground', signedAt: now, signature: 'signature', nonce: 'nonce', tools: [] }, 'epoch', { readyState: 1, send() {}, close() {} }, now);
+    appVersion: '1.0.0', availability: 'foreground', signedAt: now, signature: 'signature', nonce: 'nonce', tools: [] }, 'epoch', { readyState: 1, send() {}, close() {} }, now);
   const request = { conversationId: randomUUID(), precision: 'precise' as const, mode: 'while_in_use' as const, durationMs: 120_000 };
   const share = service.create('phone', request);
   const sample = { latitude: 31.234567, longitude: 121.345678, accuracyMeters: 12, precision: 'precise', coordinateSystem: 'WGS84', capturedAt: now };

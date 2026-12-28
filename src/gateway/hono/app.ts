@@ -4,7 +4,12 @@ import { cors } from 'hono/cors';
 import { createMiddleware } from 'hono/factory';
 import { bodyLimit } from 'hono/body-limit';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { VIDEO_IMAGE_MAX_BYTES } from '@xopcai/gateway-contract';
+import {
+  CLIENT_METADATA_HEADERS,
+  MIN_CLIENT_VERSION_HEADER,
+  RECOMMENDED_CLIENT_VERSION_HEADER,
+  VIDEO_IMAGE_MAX_BYTES,
+} from '@xopcai/gateway-contract';
 import { ENDPOINT_MAX_FILE_BYTES } from '@xopcai/endpoint-tools-protocol';
 
 import { authenticateMcpConnection, getMcpBearerToken, MCP_BRIDGE_PATH } from '../../mcp/connection-grants.js';
@@ -44,6 +49,7 @@ import { listDevices } from '../../storage/sqlite/device-access-repository.js';
 import { isLoopbackIpAddress, isTrustedProxyAddress } from '../client-ip.js';
 import { resolveReverseProxyPublicUrl } from '../public-url.js';
 import { auth } from './middleware/auth.js';
+import { clientMetadataMiddleware } from './middleware/client-metadata.js';
 import { gatewayScopes } from './middleware/scopes.js';
 import {
   createChatRateLimitMiddleware,
@@ -196,6 +202,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   };
 
   app.use(logContextMiddleware());
+  app.use(clientMetadataMiddleware());
   app.use(logger({
     trustedProxies: service.currentConfig.gateway?.trustedProxies,
     allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
@@ -290,8 +297,12 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     allowHeaders: [
       'Content-Type', 'Authorization', 'Accept', 'X-Session-Id', 'Last-Event-ID', 'Idempotency-Key',
       'MCP-Protocol-Version', 'Mcp-Session-Id', 'Mcp-Method', 'Mcp-Name',
+      ...CLIENT_METADATA_HEADERS,
     ],
-    exposeHeaders: ['Mcp-Session-Id', 'WWW-Authenticate', 'MCP-Protocol-Version'],
+    exposeHeaders: [
+      'Mcp-Session-Id', 'WWW-Authenticate', 'MCP-Protocol-Version',
+      MIN_CLIENT_VERSION_HEADER, RECOMMENDED_CLIENT_VERSION_HEADER,
+    ],
     credentials: true,
     maxAge: 86400,
   });

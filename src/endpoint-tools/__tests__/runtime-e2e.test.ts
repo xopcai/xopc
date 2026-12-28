@@ -74,7 +74,7 @@ describe('endpoint tools over realtime', () => {
     const unsigned: EndpointHelloPayload = {
       principalId: 'principal-1', endpointId: 'endpoint-1',
       connectionInstanceId: crypto.randomUUID(), displayName: 'Test browser', kind: 'web',
-      platform: 'web', appVersion: '1', availability: 'foreground', nonce: crypto.randomUUID(),
+      platform: 'web', appVersion: '1.0.0', availability: 'foreground', nonce: crypto.randomUUID(),
       signedAt: Date.now(), signature: 'pending', tools: [descriptor],
     };
     const signature = crypto.sign(

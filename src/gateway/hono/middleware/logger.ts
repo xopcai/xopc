@@ -5,6 +5,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { getClientIpFromHeaders } from '../../security/loopback.js';
 import { resolveClientIpFromRequest } from '../../client-ip.js';
 import { createLogger } from '../../../utils/logger.js';
+import { getRequestClientMetadata } from './client-metadata.js';
 
 const log = createLogger('Gateway:HTTP');
 
@@ -59,12 +60,17 @@ export function logger(config?: LoggerMiddlewareConfig) {
     const isClientError = status >= 400 && status < 500;
     const isSlow = duration > 1000 && !(c.req.method === 'GET' && status < 400 && isLongPollPath(c.req.path));
 
+    const clientMeta = getRequestClientMetadata(c);
     const logData = {
       method: c.req.method,
       path: c.req.path,
       status,
       durationMs: duration,
       clientIp,
+      ...(clientMeta.kind ? { clientKind: clientMeta.kind } : {}),
+      ...(clientMeta.version ? { clientVersion: clientMeta.version } : {}),
+      ...(clientMeta.build ? { clientBuild: clientMeta.build } : {}),
+      ...(clientMeta.platform ? { clientPlatform: clientMeta.platform } : {}),
       ...(userAgent ? { userAgent } : {}),
       ...(contentLength ? { contentLength: Number(contentLength) } : {}),
       ...(referer ? { referer } : {}),

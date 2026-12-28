@@ -9,6 +9,7 @@ import {
 import { endpointHelloSigningPayload, type EndpointHelloPayload } from '@xopcai/endpoint-tools-protocol';
 
 import { t } from '../i18n';
+import { getBrowserExtensionClientHeaders, getBrowserExtensionVersion } from '../client-metadata';
 import { clearBrowserChatState } from './chat-state';
 
 const PROFILE_KEY = 'xopc.browser.profile';
@@ -270,7 +271,10 @@ async function post(origin: string, path: string, body: unknown): Promise<Record
   try {
     response = await fetch(`${origin}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        ...getBrowserExtensionClientHeaders(),
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -795,6 +799,9 @@ export async function gatewayFetch(path: string, init: RequestInit = {}, expecte
   assertProfileIdentity(profile, identity);
   const request = async () => {
     const headers = new Headers(init.headers);
+    for (const [name, value] of Object.entries(getBrowserExtensionClientHeaders())) {
+      if (!headers.has(name)) headers.set(name, value);
+    }
     headers.set('Authorization', `Bearer ${profile.accessToken}`);
     const outgoing = new Request(`${profile.gatewayUrl}${path}`, { ...init, headers });
     outgoing.headers.set('X-Xopc-Proof', await createBrowserRequestProof(profile, outgoing));
@@ -842,7 +849,7 @@ export async function createBrowserEndpointHello(
     displayName: 'xopc Chrome',
     kind: 'browser',
     platform: 'chrome',
-    appVersion: chrome.runtime.getManifest().version,
+    appVersion: getBrowserExtensionVersion(),
     availability: 'foreground',
     nonce: crypto.randomUUID(),
     signedAt: Date.now(),

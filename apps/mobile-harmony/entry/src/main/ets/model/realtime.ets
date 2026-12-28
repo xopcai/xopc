@@ -7,7 +7,7 @@ export interface XopcEndpointRegistration {
   principalId: string; displayName: string; kind: string; platform: string; publicKey: string;
 }
 export interface XopcRealtimeClientIdentity { clientId: string; clientKind: string; }
-export interface XopcTicketRequest extends XopcRealtimeClientIdentity { protocolVersion: number; }
+export interface XopcTicketRequest { clientId: string; protocolVersion: number; }
 export interface XopcRealtimeRange { minVersion: number; maxVersion: number; capabilities: string[]; }
 export interface XopcTicket { ticket: string; realtime: XopcRealtimeRange; }
 export interface XopcPayload<T> { payload: T; }

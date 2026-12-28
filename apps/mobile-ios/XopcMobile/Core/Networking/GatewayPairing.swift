@@ -943,6 +943,7 @@ final class GatewayPairingService {
 
     func signedRequest(_ original: URLRequest) throws -> URLRequest {
         var request = original
+        XopcClientMetadata.apply(to: &request)
         XopcLinkLoopback.apply(to: &request)
         guard let authorization = request.value(forHTTPHeaderField: "Authorization"),
               authorization.hasPrefix("Bearer xopc_at_") else { return request }
@@ -966,6 +967,7 @@ final class GatewayPairingService {
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { throw GatewayPairingError.invalidResponse }
         var request = original
+        XopcClientMetadata.apply(to: &request)
         XopcLinkLoopback.apply(to: &request)
         if let gatewayID = proofOrigins[origin] {
             guard url.scheme == "wss" || XopcLinkLoopback.guardToken(for: url) != nil else {
@@ -1264,6 +1266,7 @@ final class GatewayPairingService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 12
+        XopcClientMetadata.apply(to: &request)
         XopcLinkLoopback.apply(to: &request)
         let session = XopcLinkLoopback.guardToken(for: origin) == nil ? URLSession.shared : XopcLinkLoopback.session
         let (data, response): (Data, URLResponse)

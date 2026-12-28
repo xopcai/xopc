@@ -30,6 +30,7 @@ import { getElectronShellLanguage, showEndpointNotification } from '../ipc/syste
 import { MIME_TYPE_BY_EXTENSION } from '../ipc/file-ipc.js';
 import { normalizeExternalHttpUrl } from '../external-url.js';
 import { assertGatewayCompatibility, GATEWAY_PROTOCOL_INCOMPATIBLE } from '../gateway-compatibility.js';
+import { getElectronClientHeaders, setElectronRuntimeAppVersion } from '../client-metadata.js';
 import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
 import { createLogger } from '../../src/utils/logger.js';
 import { DesktopFolderStore } from '../files/device-folders.js';
@@ -564,10 +565,11 @@ export class DesktopEndpointHost {
     const buildHeaders = (includeJson = true): Record<string, string> => {
       const live = getLiveConnection();
       return {
+        ...getElectronClientHeaders(),
         Authorization: `Bearer ${resolveEffectiveToken()}`,
         ...(includeJson ? { 'Content-Type': 'application/json' } : {}),
         ...(isCloudConnection(live)
-          ? { 'x-xopc-client-kind': 'electron', 'x-xopc-ws-role': 'companion-endpoint' }
+          ? { 'x-xopc-ws-role': 'companion-endpoint' }
           : {}),
       };
     };
@@ -617,7 +619,7 @@ export class DesktopEndpointHost {
           ...live,
           token: resolveEffectiveToken(),
           ...(isCloudConnection(live)
-            ? { extraHeaders: { 'x-xopc-client-kind': 'electron', 'x-xopc-ws-role': 'companion-endpoint' } }
+            ? { extraHeaders: { 'x-xopc-ws-role': 'companion-endpoint' } }
             : {}),
         },
         this.lifetime.signal,
@@ -823,10 +825,11 @@ export class DesktopEndpointHost {
         signal: AbortSignal.any([context.signal, this.lifetime.signal]),
       }),
     });
+    setElectronRuntimeAppVersion(app.getVersion());
     const clientId = randomUUID();
     const realtime = new RealtimeClient({
       clientId,
-      clientKind: 'desktop',
+      clientKind: 'electron',
       createMessageId: randomUUID,
       onStateChange: (state, error) => {
         if (!this.reenrollmentRequired) {
@@ -836,7 +839,6 @@ export class DesktopEndpointHost {
       },
       issueTicket: async (signal) => (await request('/api/realtime/tickets', {
         clientId,
-        clientKind: 'desktop',
         protocolVersion: REALTIME_PROTOCOL_VERSION,
       }, signal)).payload,
       getWebSocketUrl: () => {
@@ -846,15 +848,17 @@ export class DesktopEndpointHost {
       },
       createWebSocket: (url) => {
         const live = getLiveConnection();
-        const socket = isCloudConnection(live)
-          ? new WebSocket(url, {
-              headers: {
-                Authorization: `Bearer ${resolveEffectiveToken()}`,
-                'x-xopc-client-kind': 'electron',
-                'x-xopc-ws-role': 'companion-endpoint',
-              },
-            })
-          : new WebSocket(url);
+        const socket = new WebSocket(url, {
+          headers: {
+            ...getElectronClientHeaders(),
+            ...(isCloudConnection(live)
+              ? {
+                  Authorization: `Bearer ${resolveEffectiveToken()}`,
+                  'x-xopc-ws-role': 'companion-endpoint',
+                }
+              : {}),
+          },
+        });
         socket.once('close', (code) => {
           if (code === CLOUD_CELL_HIBERNATED_CLOSE_CODE && isCloudConnection(live)) {
             // Cell hibernated cleanly; drop back to zero-cost Edge Standby without re-waking Cell.
@@ -1015,9 +1019,9 @@ export class DesktopEndpointHost {
       const res = await fetch(`${conn.origin}/api/cloud/companion/desktop/enroll`, {
         method: 'POST',
         headers: {
+          ...getElectronClientHeaders(),
           Authorization: `Bearer ${conn.token}`,
           'Content-Type': 'application/json',
-          'x-xopc-client-kind': 'electron',
         },
         body: JSON.stringify({
           publicKeySpki: id.data.publicKey,

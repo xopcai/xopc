@@ -5,6 +5,7 @@ import {
   endpointHelloPayloadSchema,
   serverEndpointMessageSchema,
 } from '@xopcai/endpoint-tools-protocol';
+import { clientKindSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import {
@@ -41,15 +42,7 @@ export function isRealtimeCompatibilityErrorCode(
     && REALTIME_COMPATIBILITY_ERROR_CODES.some((code) => code === value);
 }
 
-export const realtimeClientKindSchema = z.enum([
-  'web',
-  'desktop',
-  'mobile',
-  'browser_extension',
-  'bridge',
-  'tui',
-  'mcp',
-]);
+export const realtimeClientKindSchema = clientKindSchema;
 export const realtimeTopicSchema = z.string().min(1).max(512);
 export const realtimeEventNameSchema = z.string().regex(/^[a-z][a-z0-9_.-]*$/).max(160);
 

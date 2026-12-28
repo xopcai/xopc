@@ -140,7 +140,7 @@ it.each(['android', 'ios', 'harmonyos'])('preserves a %s turn across device disc
   const endpointId = `${platform}:device`;
   const hello: EndpointHelloPayload = {
     principalId: 'owner', endpointId, connectionInstanceId: crypto.randomUUID(), displayName: platform,
-    kind: 'mobile', platform, appVersion: '1', availability: 'foreground', nonce: 'fixture',
+    kind: 'mobile', platform, appVersion: '1.0.0', availability: 'foreground', nonce: 'fixture',
     signedAt: Date.now(), signature: 'fixture-signature', tools: [{
       name: 'mobile.device.get_info', title: 'Device information', description: 'Read device information',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA,
@@ -338,7 +338,7 @@ it('discovers and calls real device services through pi, keeps confirmation and 
     requiresForeground: false, requiredPermissions: [], timeoutMs: 1000, maxConcurrency: 1,
     supportsCancellation: true, idempotent: true, resultKinds: ['text' as const] };
   const hello: EndpointHelloPayload = { principalId: 'owner', endpointId: 'phone', connectionInstanceId: crypto.randomUUID(),
-    displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground',
+    displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground',
     nonce: 'fixture', signedAt: Date.now(), signature: 'fixture-signature', tools: [descriptor,
       { ...descriptor, name: 'mobile.clipboard.write', title: 'Write clipboard', description: 'Write text to the device clipboard',
         inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false },

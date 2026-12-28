@@ -12,7 +12,7 @@ it('does not allow device or proxy credentials to access another context source'
   const registry = new EndpointRegistry();
   const contexts = new EndpointContextStore(registry);
   registry.register({ principalId: 'device-a', endpointId: 'phone-a', connectionInstanceId: 'instance', displayName: 'Phone',
-    kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground', nonce: 'n', signedAt: Date.now(), signature: 's', tools: [] },
+    kind: 'mobile', platform: 'android', appVersion: '1.0.0', availability: 'foreground', nonce: 'n', signedAt: Date.now(), signature: 's', tools: [] },
   'epoch', { readyState: 1, send() {}, close() {} });
   const app = new Hono();
   let actor: GatewayPrincipal = { kind: 'device', principalId: 'device-b', deviceId: 'device-b', scopes: ['device.self'] };

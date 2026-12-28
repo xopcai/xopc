@@ -14,6 +14,7 @@ import { createProcessDiagnosticWriter } from '../src/infra/process-diagnostics.
 
 import type { GatewayBindMode } from '../src/config/schema.js';
 import { assertGatewayCompatibility, GATEWAY_PROTOCOL_INCOMPATIBLE } from './gateway-compatibility.js';
+import { getElectronClientHeaders } from './client-metadata.js';
 import { resolvePackagedAppPath } from './packaged-app-path.js';
 import { LocalGatewayConnectionRegistry, localGatewayOrigin, type GatewayConnectionCredentials } from './gateway/local-connection.js';
 import { resolveElectronVaultKeyEnv } from './vault-key.js';
@@ -168,6 +169,7 @@ async function probeGatewayHealthOnce(
   const startedWall = Date.now();
   try {
     const response = await fetch(`${localGatewayOrigin(runtime)}/health`, {
+      headers: getElectronClientHeaders(),
       redirect: 'error',
       signal: AbortSignal.any([controller.signal, probeController.signal, AbortSignal.timeout(timeoutMs)]),
     });
@@ -378,7 +380,7 @@ function tryListenOnce(hostname: string, port: number): Promise<boolean> {
 async function acceptsConfiguredGatewayToken(port: number, token: string): Promise<boolean> {
   try {
     const res = await fetch(`${localGatewayOrigin({ port })}/api/config`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { ...getElectronClientHeaders(), Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(1500),
     });
     return res.ok;
@@ -729,7 +731,7 @@ export async function waitForGatewayReady(
   const startedAt = performance.now();
   const deadline = startedAt + timeoutMs;
   const origin = localGatewayOrigin({ port });
-  const headers = { Authorization: `Bearer ${token}` };
+  const headers = { ...getElectronClientHeaders(), Authorization: `Bearer ${token}` };
   const requestSignal = () => signal
     ? AbortSignal.any([signal, AbortSignal.timeout(2000)])
     : AbortSignal.timeout(2000);
@@ -873,6 +875,7 @@ async function requestGracefulEmbeddedShutdown(
     const res = await fetch(`${localGatewayOrigin(runtime)}/api/runtime/shutdown`, {
       method: 'POST',
       headers: {
+        ...getElectronClientHeaders(),
         'Content-Type': 'application/json',
         Authorization: `Bearer ${runtime.authToken}`,
         'x-xopc-launch-secret': launchSecret,

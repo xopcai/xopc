@@ -66,7 +66,11 @@ describe('authenticated chat media transport', () => {
   it('uses bounded authenticated requests for registered artifacts', async () => {
     await readChatMedia(file, 'c');
     expect(mocks.request).toHaveBeenCalledWith('https://gateway.test/api/files/f/content', expect.objectContaining({ maxRedirects: 0,
-      maxLimit: 16 * 1024 * 1024, header: { Authorization: 'Bearer fixture-token' } }));
+      maxLimit: 16 * 1024 * 1024, header: expect.objectContaining({
+        Authorization: 'Bearer fixture-token',
+        'X-Xopc-Client-Kind': 'harmony',
+        'X-Xopc-Client-Platform': 'harmonyos',
+      }) }));
     expect(mocks.destroy).toHaveBeenCalledOnce();
   });
   it('never sends credentials or obtains a gateway token for external images', async () => {

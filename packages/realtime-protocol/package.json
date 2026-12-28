@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@xopcai/endpoint-tools-protocol": "workspace:*",
+    "@xopcai/gateway-contract": "workspace:*",
     "zod": "^4.4.3"
   },
   "devDependencies": {

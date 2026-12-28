@@ -122,7 +122,7 @@ describe('Device Bridge', () => {
     const register = (id: string) => {
       const connectionId = randomUUID();
       runtime.registry.register({ principalId: id, endpointId: id, connectionInstanceId: randomUUID(),
-        displayName: 'Same name', kind: 'mobile', platform: 'ios', appVersion: '1', availability: 'foreground',
+        displayName: 'Same name', kind: 'mobile', platform: 'ios', appVersion: '1.0.0', availability: 'foreground',
         nonce: randomUUID(), signedAt: Date.now(), signature: 'fixture', tools: [descriptor] }, connectionId,
         { readyState: 1, close: () => {}, send: data => {
           const message = JSON.parse(data);

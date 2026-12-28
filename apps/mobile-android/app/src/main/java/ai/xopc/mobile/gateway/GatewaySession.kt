@@ -559,12 +559,9 @@ class GatewaySession internal constructor(
   internal fun webSocketHeaders(origin: String, path: String, ticket: String): Map<String, String> {
     val active = synchronized(this) { profile }
     if (active?.isCloud == true) {
-      return mapOf(
-        "Authorization" to "Bearer ${token()}",
-        "x-xopc-client-kind" to CLOUD_CLIENT_KIND,
-      )
+      return XopcClientMetadata.headers() + ("Authorization" to "Bearer ${token()}")
     }
-    return mapOf("X-Xopc-Proof" to DeviceRequestProof.connection(origin, path, ticket))
+    return XopcClientMetadata.headers() + ("X-Xopc-Proof" to DeviceRequestProof.connection(origin, path, ticket))
   }
 
   private fun cloudOriginFor(target: GatewayProfile): String =
@@ -575,7 +572,7 @@ class GatewaySession internal constructor(
     )
 
   private fun headersFor(target: GatewayProfile, headers: Map<String, String>): Map<String, String> =
-    if (target.isCloud) headers + ("x-xopc-client-kind" to CLOUD_CLIENT_KIND) else headers
+    XopcClientMetadata.headers() + headers
 
   private fun invalidateAccessTokenLocked(current: GatewayProfile, failedBearer: String) {
     val matchesMemory = accessToken == failedBearer

@@ -94,7 +94,7 @@ class DeviceRequestProofTest {
           method = "GET",
           body = "",
           bearer = "test-owner-token",
-          headers = mapOf("x-xopc-client-kind" to "android"),
+          headers = mapOf("X-Xopc-Client-Kind" to "android"),
         )
       }
       assertTrue(done.await(5, TimeUnit.SECONDS))

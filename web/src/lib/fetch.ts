@@ -1,3 +1,4 @@
+import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { formatApiHttpError } from '@/lib/http-error-message';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -67,6 +68,11 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   const headers = new Headers(init?.headers);
+  for (const [name, value] of Object.entries(getWebClientMetadataHeaders())) {
+    if (!headers.has(name)) {
+      headers.set(name, value);
+    }
+  }
   const body = init?.body;
   const isFormData =
     typeof FormData !== 'undefined' && body instanceof FormData;

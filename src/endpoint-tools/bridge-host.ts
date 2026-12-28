@@ -8,6 +8,7 @@ import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client'
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 
 import { createLogger } from '../utils/logger.js';
+import { PACKAGE_VERSION } from '../package-version.js';
 import { FileProviderOperationJournal } from './provider-operation-journal.js';
 import { createDeviceHostCredentials, type DeviceHostIdentity } from './host-credentials.js';
 
@@ -141,7 +142,7 @@ async function connectBridge(options: DeviceBridgeHostOptions) {
   const client = new RealtimeClient({ clientId, clientKind: 'bridge', createMessageId: randomUUID,
     getWebSocketUrl: () => websocketUrl.href,
     issueTicket: async signal => {
-      const ticket = await request('/api/realtime/tickets', { clientId, clientKind: 'bridge', protocolVersion: REALTIME_PROTOCOL_VERSION }, signal);
+      const ticket = await request('/api/realtime/tickets', { clientId, protocolVersion: REALTIME_PROTOCOL_VERSION }, signal);
       latestTicket = ticket.ticket; return ticket;
     },
     createWebSocket: address => new WebSocket(address, { headers: credentials.connectionHeaders(latestTicket) }) as unknown as RealtimeWebSocket,
@@ -157,7 +158,7 @@ async function connectBridge(options: DeviceBridgeHostOptions) {
   client.setEndpoint({ createHello: async () => {
     await register();
     const hello: EndpointHelloPayload = { principalId: identity.principalId, endpointId, connectionInstanceId: randomUUID(),
-      displayName, kind: 'bridge', platform: process.platform, appVersion: '1', availability: 'background',
+      displayName, kind: 'bridge', platform: process.platform, appVersion: PACKAGE_VERSION, availability: 'background',
       nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: options.registry.descriptors() };
     hello.signature = sign('sha256', Buffer.from(endpointHelloSigningPayload(hello)), { key: identity.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
     return hello;

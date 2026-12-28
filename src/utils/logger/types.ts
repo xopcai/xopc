@@ -20,6 +20,10 @@ export interface LogEntry {
   conversationId?: string;
   transcriptId?: string;
   userId?: string;
+  clientKind?: string;
+  clientVersion?: string;
+  clientBuild?: string;
+  clientPlatform?: string;
   [key: string]: unknown;
 }
 
@@ -68,6 +72,14 @@ export interface LogContext {
   correlationId?: string;
   /** User ID */
   userId?: string;
+  /** Client application kind (`X-Xopc-Client-Kind`) */
+  clientKind?: string;
+  /** Client SemVer version (`X-Xopc-Client-Version`) */
+  clientVersion?: string;
+  /** Client build identifier (`X-Xopc-Client-Build`) */
+  clientBuild?: string;
+  /** Client OS / host platform (`X-Xopc-Client-Platform`) */
+  clientPlatform?: string;
   /** Module/component name */
   module?: string;
   /** Extension name */

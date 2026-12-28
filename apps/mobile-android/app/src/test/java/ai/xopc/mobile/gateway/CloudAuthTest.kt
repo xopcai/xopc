@@ -82,7 +82,9 @@ class CloudAuthTest {
     val client = CloudAuthClient(
       transport = CloudHttpTransport { _, path, method, body, headers ->
         calls += Triple(method, path, body)
-        assertEquals("android", headers["x-xopc-client-kind"])
+        assertEquals("android", headers["X-Xopc-Client-Kind"])
+        assertEquals("android", headers["X-Xopc-Client-Platform"])
+        assertTrue(!headers["X-Xopc-Client-Version"].isNullOrBlank())
         when (path) {
           "/api/auth/email-otp/send-verification-otp" -> CloudHttpResponse(200, """{"ok":true}""")
           "/api/cloud/mobile/auth/email-otp" -> {
@@ -169,7 +171,9 @@ class CloudAuthTest {
         bearer: String,
         headers: Map<String, String>,
       ): String {
-        assertEquals("android", headers["x-xopc-client-kind"])
+        assertEquals("android", headers["X-Xopc-Client-Kind"])
+        assertEquals("android", headers["X-Xopc-Client-Platform"])
+        assertTrue(!headers["X-Xopc-Client-Version"].isNullOrBlank())
         return when (path) {
           "/api/wake-test" -> {
             if (wakeAttempts.incrementAndGet() < 3) {
@@ -258,7 +262,9 @@ class CloudAuthTest {
     // Cloud WebSocket headers carry Bearer + x-xopc-client-kind (no X-Xopc-Proof)
     val wsHeaders = restoredSession.webSocketHeaders(DEFAULT_CLOUD_ORIGIN, "/api/realtime/v1/ws", "tkt")
     assertEquals("Bearer acc-refreshed", wsHeaders["Authorization"])
-    assertEquals("android", wsHeaders["x-xopc-client-kind"])
+    assertEquals("android", wsHeaders["X-Xopc-Client-Kind"])
+    assertEquals("android", wsHeaders["X-Xopc-Client-Platform"])
+    assertTrue(!wsHeaders["X-Xopc-Client-Version"].isNullOrBlank())
     assertNull(wsHeaders["X-Xopc-Proof"])
 
     // Delete account calls /api/cloud/account/delete and clears profile
