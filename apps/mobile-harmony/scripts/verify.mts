@@ -35,7 +35,19 @@ for (const mode of ['debug', 'release']) {
 mkdirSync(join(project, '.test'), { recursive: true });
 const lintReport = join(project, '.test/code-linter.json');
 run(binary('codelinter'), ['-c', join(project, 'code-linter.json5'), '-f', 'json', '-e', 'error,warn', '-o', lintReport, project], project);
-const report = JSON.parse(readFileSync(lintReport, 'utf8')) as { messages?: { severity: string }[] }[];
-const diagnostics = report.flatMap((file) => file.messages ?? []);
-if (diagnostics.length) throw new Error(`CodeLinter returned ${diagnostics.length} diagnostics; inspect ${lintReport}`);
+const report = JSON.parse(readFileSync(lintReport, 'utf8')) as {
+  filePath?: string;
+  messages?: { severity?: string; line?: number; column?: number; rule?: string; message?: string }[];
+}[];
+const diagnostics = report.flatMap((file) =>
+  (file.messages ?? [])
+    .filter((m) => ['error', 'warn', 'warning'].includes(String(m.severity ?? '').toLowerCase()))
+    .map((m) => ({ filePath: file.filePath ?? '', ...m })),
+);
+if (diagnostics.length) {
+  for (const d of diagnostics) {
+    console.error(`${d.filePath}:${d.line}:${d.column} [${d.severity}] ${d.rule}: ${d.message}`);
+  }
+  throw new Error(`CodeLinter returned ${diagnostics.length} error/warn diagnostics; inspect ${lintReport}`);
+}
 console.log('Host checks, debug/release unsigned HAP builds and CodeLinter passed. Device acceptance is a separate gate.');
