@@ -31,15 +31,8 @@ final class AssistantState {
     private(set) var musicJobsRevision = 0
     private(set) var suggestionRevision = 0
     private(set) var nextTurnSuggestion: NextTurnSuggestion?
-    private var suggestionImpression: SuggestionImpression?
-    var acceptedSuggestion: SuggestionImpression?
-
-    struct SuggestionImpression {
-        let suggestion: NextTurnSuggestion
-        let id = UUID()
-        let gateway: GatewayClient
-        var acceptance: Task<Void, Never>?
-    }
+    private var suggestionGateway: GatewayConfiguration?
+    private var consumedPrediction: String?
 
     private(set) var contextSummary: ConversationContextSummary?
     private(set) var isLoadingContext = false
@@ -242,8 +235,6 @@ final class AssistantState {
         messages = []
         failedSend = nil
         nextTurnSuggestion = nil
-        suggestionImpression = nil
-        acceptedSuggestion = nil
         streamBuffer.reset()
         streamGap = false
         runProgress = AssistantRunProgress()
@@ -1525,14 +1516,6 @@ extension AssistantState {
     }
 }
 
-enum SuggestionPolling {
-    /// Leave time for a queued prediction and one foreground retry.
-    static func delay(after attempt: Int) -> Int? {
-        guard attempt < 23 else { return nil }
-        return attempt < 5 ? 600 : 1200
-    }
-}
-
 extension AssistantState {
     func invalidateNextTurnSuggestion() {
         nextTurnSuggestion = nil
@@ -1547,52 +1530,35 @@ extension AssistantState {
         guard let conversation, let transcriptID else { return }
         let revision = suggestionRevision
         do {
-            var attempt = 0
-            while true {
-                try Task.checkCancellation()
-                let response = try await gateway.fetchNextTurnSuggestion(conversationID: conversation.id, locale: locale)
-                try Task.checkCancellation()
-                guard isCurrentConversation(conversation.id), historyTranscriptID(for: conversation) == transcriptID,
-                      suggestionRevision == revision else { return }
-                if response.status == "ready", let suggestion = response.suggestion,
-                   suggestion.conversationId == conversation.id, suggestion.transcriptId == transcriptID,
-                   suggestion.agentId == conversation.agentId, suggestion.locale == locale, suggestion.isCurrent,
-                   !suggestion.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    if suggestionImpression?.suggestion.id != suggestion.id ||
-                        suggestionImpression?.gateway.configuration != gateway.configuration
-                    {
-                        let impression = SuggestionImpression(suggestion: suggestion, gateway: gateway)
-                        suggestionImpression = impression
-                        Task { await gateway.reportNextTurnSuggestion(suggestion, impressionID: impression.id, event: "shown") }
-                    }
-                    nextTurnSuggestion = suggestion
-                    let now = Int64(Date.now.timeIntervalSince1970 * 1000)
-                    try await Task.sleep(for: .milliseconds(max(0, suggestion.expiresAt - now)))
-                    nextTurnSuggestion = nil
-                    return
-                }
-                guard response.status == "pending", let delay = SuggestionPolling.delay(after: attempt) else { return }
-                attempt += 1
-                try await Task.sleep(for: .milliseconds(delay))
+            try Task.checkCancellation()
+            let response = try await gateway.fetchNextTurnSuggestion(conversationID: conversation.id, locale: locale)
+            try Task.checkCancellation()
+            guard isCurrentConversation(conversation.id), historyTranscriptID(for: conversation) == transcriptID,
+                  suggestionRevision == revision else { return }
+            if response.status == "ready", let suggestion = response.suggestion,
+               suggestion.conversationId == conversation.id, suggestion.transcriptId == transcriptID,
+               suggestion.agentId == conversation.agentId, suggestion.locale == locale, suggestion.isCurrent,
+               !suggestion.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                guard consumedPrediction != suggestion.id else { return }
+                suggestionGateway = gateway.configuration
+                nextTurnSuggestion = suggestion
+                let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+                try await Task.sleep(for: .milliseconds(max(0, suggestion.expiresAt - now)))
+                nextTurnSuggestion = nil
+                return
             }
         } catch { /* The ordinary placeholder also covers unavailable Gateways. */ }
     }
 
     func visibleNextTurnSuggestion(using configuration: GatewayConfiguration) -> NextTurnSuggestion? {
-        guard suggestionImpression?.gateway.configuration == configuration else { return nil }
+        guard suggestionGateway == configuration else { return nil }
         return nextTurnSuggestion
     }
 
     func acceptNextTurnSuggestion(_ suggestion: NextTurnSuggestion, using configuration: GatewayConfiguration) -> String? {
-        guard suggestion == visibleNextTurnSuggestion(using: configuration), suggestion.isCurrent,
-              var impression = suggestionImpression, impression.suggestion.id == suggestion.id else { return nil }
-        let gateway = impression.gateway
-        let id = impression.id
-        impression.acceptance = Task {
-            await gateway.reportNextTurnSuggestion(suggestion, impressionID: id, event: "accepted")
-        }
-        acceptedSuggestion = impression
+        guard suggestion == visibleNextTurnSuggestion(using: configuration), suggestion.isCurrent else { return nil }
+        consumedPrediction = suggestion.id
         nextTurnSuggestion = nil
         return suggestion.prompt
     }

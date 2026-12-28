@@ -21,7 +21,7 @@ See [Documentation information architecture](./documentation-information-archite
 - [事件驱动主动感知与能力沉淀优先（RSI）建设方案](./proactive-event-driven-rsi-plan.md)
 - [Benchmark 驱动 Harness 持续自我迭代](./benchmark-driven-harness-evolution-plan.md)
 - [Realtime voice PRD](./realtime-voice-prd.md) · [Technical design](./realtime-voice-technical-design.md) · [WebSocket protocol](./realtime-voice-websocket-protocol.md) · [Voice opening greeting](./personal-ai-voice-opening-greeting.md)
-- [Rich UI / A2UI / MCP Apps](./rich-ui-a2ui-mcp-apps.md) · [Next-turn suggestions](./next-turn-suggestions-2026-12-17.md)
+- [Rich UI / A2UI / MCP Apps](./rich-ui-a2ui-mcp-apps.md) · [下一轮输入预测精简方案](./composer-predictions.md)
 
 ## Maintained reference areas
 

@@ -174,6 +174,7 @@ export const GatewayConfigSchema = z.object({
   mcp: RemoteMcpConfigSchema.optional(),
   mcpCallback: McpCallbackConfigSchema.optional(),
   outboundProxy: OutboundProxySchema.optional(),
+  composerPredictions: z.boolean().optional(),
   deviceProvidersEnabled: z.boolean().optional(),
   /** Allow paired phones to review and launch stdio MCP processes on this Gateway. */
   mobileMcpAllowStdio: z.boolean().optional(),

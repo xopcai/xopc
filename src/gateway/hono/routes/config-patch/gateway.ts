@@ -53,6 +53,11 @@ export function applyGatewayPatch(config: Config, body: any): PatchResult {
     if (!parsed.success) return patchError('Invalid outbound proxy: use an HTTP(S) origin without credentials, with environment/custom/direct mode');
     ensureGateway(config).outboundProxy = parsed.data;
   }
+  if (body.gateway?.composerPredictions !== undefined) {
+    const enabled = body.gateway.composerPredictions;
+    if (typeof enabled !== 'boolean') return patchError('gateway.composerPredictions must be boolean');
+    ensureGateway(config).composerPredictions = enabled;
+  }
   if (body.gateway?.webchat?.activityDetailDefault !== undefined) {
     const level = body.gateway.webchat.activityDetailDefault;
     if (level !== 'off' && level !== 'on' && level !== 'stream') {

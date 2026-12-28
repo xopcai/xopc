@@ -7,21 +7,21 @@ export function NextTurnSuggestionChip({
   prompt,
   disabled = false,
   language,
-  onSend,
+  onAccept,
 }: {
   prompt: string;
   disabled?: boolean;
   language: 'zh' | 'en';
-  onSend: () => void;
+  onAccept: () => void;
 }) {
   const m = messages(language);
-  const ariaLabel = interpolateTemplate(m.chat.welcomeSpotlight.sendSuggestionAria, { prompt });
+  const ariaLabel = interpolateTemplate(m.chat.welcomeSpotlight.acceptSuggestionAria, { prompt });
   return (
     <div className="flex justify-start" data-next-turn-suggestion>
       <button
         type="button"
         disabled={disabled}
-        onClick={onSend}
+        onClick={onAccept}
         aria-label={ariaLabel}
         className="inline-flex min-h-11 max-w-[min(100%,32rem)] items-center gap-2 rounded-2xl border border-edge-subtle bg-surface-panel px-3.5 py-2.5 text-left text-sm leading-snug text-fg transition-colors hover:bg-surface-hover active:bg-surface-active disabled:pointer-events-none disabled:opacity-50"
       >

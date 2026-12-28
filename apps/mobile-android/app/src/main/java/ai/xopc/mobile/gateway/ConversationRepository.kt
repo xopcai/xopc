@@ -1768,13 +1768,6 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     }
   }
 
-  fun nextTurnSuggestionFeedback(suggestion: NextTurnSuggestion, impressionId: String,
-    event: String, edited: Boolean?) {
-    val body = JSONObject().put("suggestionId", suggestion.id).put("impressionId", impressionId).put("event", event)
-    if (edited != null) body.put("edited", edited)
-    gateway.request("/api/sessions/${encode(suggestion.conversationId)}/next-turn-suggestion-feedback", "POST", body.toString())
-  }
-
   fun abortRun(runId: String): Boolean {
     require(runId.isNotBlank()) { "INVALID_RUN_ID" }
     val response = JSONObject(gateway.request("/api/agent/abort", "POST", JSONObject().put("runId", runId).toString()))

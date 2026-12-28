@@ -596,7 +596,6 @@ extension AssistantView {
             }
             .onChange(of: configuration) {
                 attachmentError = nil
-                state.acceptedSuggestion = nil
                 restoreComposerDraft()
             }
             .onDisappear(perform: chatDidDisappear))
@@ -605,9 +604,6 @@ extension AssistantView {
     var chatDraftLifecycle: AnyView {
         AnyView(chatObservation
             .onChange(of: draft) {
-                if draft.isEmpty {
-                    state.acceptedSuggestion = nil
-                }
                 attachmentError = nil
                 if readAloud.owner == activeReadAloudOwner, readAloud.errorMessage != nil {
                     readAloud.dismissError()

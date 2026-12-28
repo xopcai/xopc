@@ -1188,7 +1188,7 @@ export struct XopcChatView {
     'chat.suggestionRevision', 'options.modelId')
   onNextTurnTarget(): void { this.chat.observeNextTurnSuggestion(this.nextTurnEligible ? this.nextTurnLocale : ''); }
 
-  private async sendNextTurnSuggestion(): Promise<void> {
+  private async fillNextTurnSuggestion(): Promise<void> {
     const item = this.chat.nextTurnSuggestion;
     if (!this.nextTurnPrompt || !item || this.restoringDraft || this.pickingAttachment
       || this.chat.connection !== 'connected' || this.chat.cachedHistory
@@ -1196,15 +1196,10 @@ export struct XopcChatView {
       || this.draft.length > 0 || this.attachments.length > 0 || this.refs.length > 0 || !!this.editingTurnId || !!this.replyTo) return;
     const text = this.chat.acceptNextTurnSuggestion(item.id);
     if (!text) return;
-    const id = this.chat.selectedId;
-    this.editor.stopEditing();
-    this.composerFocused = false;
-    const sent = await this.chat.send(text, [], [], (): void => {
-      if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
-      this.followAfterSend();
-      this.palette.close(); this.setPanel(false);
-    });
-    if (sent && this.visible && id === this.chat.selectedId) this.options.refreshPreparation();
+    this.draft = text;
+    this.cursor = text.length;
+    this.focusComposerOnMount = true;
+    this.focusMountedComposer();
   }
 
   @Monitor('draft', 'refs', 'attachments', 'replyTo')
@@ -2670,8 +2665,8 @@ export struct XopcChatView {
         .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(16))
         .enabled(!this.options.loading && !this.options.saving && !!this.options.modelId
           && this.chat.connection === 'connected' && !this.chat.sending)
-        .accessibilityText($r('app.string.chat_send_suggestion', this.nextTurnPrompt))
-        .onClick((): void => { void this.sendNextTurnSuggestion(); })
+        .accessibilityText($r('app.string.chat_accept_suggestion', this.nextTurnPrompt))
+        .onClick((): void => { void this.fillNextTurnSuggestion(); })
     }.width('100%').justifyContent(FlexAlign.Start).padding({ top: 4 })
   }
 
@@ -2870,7 +2865,6 @@ export struct XopcChatView {
         .onChange((value: string, preview?: PreviewText): void => {
           const change = this.draftChange; this.draftChange = undefined;
           this.draftComposing = !!preview?.value;
-          if (!value && !this.draftComposing) this.chat.clearAcceptedSuggestion();
           const presentation = this.draftPresentation;
           const range = change?.oldContent === presentation.text ? change?.rangeBefore : undefined;
           this.draft = editCapabilityText(this.draft, presentation, value, range?.start, range?.end);

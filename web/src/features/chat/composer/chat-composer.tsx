@@ -114,7 +114,7 @@ export type TouchNextTurnSuggestion = {
   id: string;
   prompt: string;
   disabled: boolean;
-  onSend: () => void;
+  onAccept: () => void;
 };
 
 function isSingleDroppedDirectory(dataTransfer: DataTransfer | null | undefined): boolean {
@@ -290,16 +290,7 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     void fetchCommandsCached();
   }, []);
-  const onSend: ComposerSendHandler = (...args) => {
-    if (sendDisabled) return false;
-    const result = submit(...args);
-    if (result instanceof Promise) return result.then(accepted => {
-      if (accepted !== false) nextTurn.submitted(args[0]);
-      return accepted;
-    });
-    if (result !== false) nextTurn.submitted(args[0]);
-    return result;
-  };
+  const onSend: ComposerSendHandler = (...args) => sendDisabled ? false : submit(...args);
   const shouldSyncSelectionRef = useRef(false);
   const commandPalettePanelRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -701,9 +692,6 @@ export const ChatComposer = memo(function ChatComposer({
     editor.resetEditor({ nextText: text, focus: true });
     return true;
   };
-  useEffect(() => {
-    if (suggestionEligible && nextTurn.suggestion && !pickers.palette.open) nextTurn.shown();
-  }, [suggestionEligible, nextTurn.suggestion, nextTurn.shown, pickers.palette.open]);
 
   const draftGateway = useGatewayStore(state => state.conversationId);
   const draftScope = useMemo(() => ({ gatewayIdentity: draftGateway, conversationId, unboundDraftKey }), [draftGateway, conversationId, unboundDraftKey]);
@@ -793,15 +781,8 @@ export const ChatComposer = memo(function ChatComposer({
     [onBeginEditFollowUp],
   );
 
-  const sendTouchNextTurnSuggestionRef = useRef<() => void>(() => {});
-  sendTouchNextTurnSuggestionRef.current = () => {
-    if (!suggestionEligible || disabled || sendDisabled || editNeedsPause
-      || editor.valueRef.current.length > 0 || contextRefsRef.current.length > 0) return;
-    const text = nextTurn.accept();
-    if (!text) return;
-    editor.editorRef.current?.blur();
-    void onSend(text, [], thinkingLevelRef.current);
-  };
+  const acceptTouchSuggestionRef = useRef<() => void>(() => {});
+  acceptTouchSuggestionRef.current = acceptNextTurnSuggestion;
   const touchSuggestionDisabled = disabled || sendDisabled || editNeedsPause;
   useEffect(() => {
     if (!onTouchNextTurnSuggestionChange) return;
@@ -810,7 +791,7 @@ export const ChatComposer = memo(function ChatComposer({
         id: nextTurn.suggestion.id,
         prompt: nextTurn.suggestion.prompt,
         disabled: touchSuggestionDisabled,
-        onSend: () => sendTouchNextTurnSuggestionRef.current(),
+        onAccept: () => acceptTouchSuggestionRef.current(),
       });
     } else {
       onTouchNextTurnSuggestionChange(null);

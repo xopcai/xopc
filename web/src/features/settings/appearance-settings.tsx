@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { ReasoningLevel } from '@/features/chat/messages/messages.types';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import {
+  predictionsEnabled, patchPredictions,
   normalizeActivityDetailDefault,
   patchActivityDetailDefault,
 } from '@/features/settings/activity-detail-config-api';
@@ -248,6 +249,15 @@ function ActivityDetailDefaultSection() {
           </Select>
         )}
       </div>
+      <label className="flex items-center justify-between gap-3 text-sm text-fg">
+        {language === 'zh' ? '输入预测（此网关所有设备）' : 'Composer predictions (all devices on this gateway)'}
+        <input type="checkbox" checked={predictionsEnabled(data?.payload?.config)}
+          disabled={saving || !data?.payload?.config} onChange={event => {
+            setError(false);
+            setSaving(true);
+            void patchPredictions(event.target.checked).catch(() => setError(true)).finally(() => setSaving(false));
+          }} />
+      </label>
       {error || saving ? (
         <p className={cn('text-xs', error ? 'text-danger-fg' : 'text-fg-subtle')} role={error ? 'alert' : 'status'}>
           {error ? a.activityDetailSaveError : a.activityDetailSaving}

@@ -373,7 +373,6 @@ export class GatewayAgentRunner {
       emit: (type, payload) => {
         opts.emit(type, payload);
         if (type === 'session.input-interrupt') opts.publishRealtime('sessions', type, payload);
-        if (type === 'session.input-state') this.nextTurnSuggestions.changed((payload as { conversationId: string }).conversationId);
       },
     });
   }
@@ -607,14 +606,7 @@ export class GatewayAgentRunner {
   }
 
   async submitSessionInput(...args: Parameters<SessionInputCoordinator['submit']>) {
-    const result = await this.inputs.submit(...args);
-    const [input] = args;
-    const isInteractiveOrigin = input.origin.type === 'endpoint'
-      || (input.origin.type === 'channel' && input.origin.channel === 'webchat');
-    if (result.ok && isInteractiveOrigin && typeof input.content === 'string' && input.content.trim()) {
-      this.nextTurnSuggestions.observeUserFollowUp(input.conversationId.trim(), input.content);
-    }
-    return result;
+    return this.inputs.submit(...args);
   }
 
   replaceLatestSessionTurn(input: ReplaceLatestTurnInput, actor?: GatewayPrincipal) {

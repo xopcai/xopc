@@ -325,7 +325,7 @@ extension AssistantView {
     func nextTurnSuggestionRow(_ suggestion: NextTurnSuggestion, maximumWidth: CGFloat) -> some View {
         HStack {
             Button {
-                sendNextTurnSuggestion(suggestion)
+                fillNextTurnSuggestion(suggestion)
             } label: {
                 HStack(spacing: 8) {
                     Text(suggestion.prompt)
@@ -347,21 +347,21 @@ extension AssistantView {
             .buttonStyle(.plain)
             .disabled(!canSendOnChatConnection || importingChatPhotos)
             .frame(maxWidth: maximumWidth, alignment: .leading)
-            .accessibilityLabel(String(format: AppLocalization.string("发送建议：%@", locale: locale), suggestion.prompt))
+            .accessibilityLabel(String(format: AppLocalization.string("填入建议：%@", locale: locale), suggestion.prompt))
             .accessibilityIdentifier("assistant-next-turn-suggestion")
             Spacer(minLength: 0)
         }
     }
 
-    func sendNextTurnSuggestion(_ item: NextTurnSuggestion) {
+    func fillNextTurnSuggestion(_ item: NextTurnSuggestion) {
         let visibleMessages = VisibleTimeline(state.messages)
         guard canSendOnChatConnection, !importingChatPhotos,
               draft.isEmpty, attachments.isEmpty, references.isEmpty, replyTo == nil,
               item == activeNextTurnSuggestion(for: visibleMessages),
               let text = state.acceptNextTurnSuggestion(item, using: configuration) else { return }
-        composerFocused = false
+        draft = text
         isActionPanelExpanded = false
-        send(overrideText: text)
+        composerFocused = true
     }
 
     func makeComposer() -> AssistantComposer {

@@ -342,11 +342,9 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     id: 'next-turn-suggestions',
     samplePaths: [
       '/api/sessions/session-1/next-turn-suggestion',
-      '/api/sessions/session-1/next-turn-suggestion-feedback',
     ],
     match: resourceSubpaths('/api/sessions', [
       'next-turn-suggestion',
-      'next-turn-suggestion-feedback',
     ]),
     load: async () => {
       const { registerNextTurnSuggestionRoutes } = await import('./next-turn-suggestions.js');

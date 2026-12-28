@@ -199,6 +199,7 @@ export async function buildSafeWebConfigPayload(service: GatewayService, options
           exemptLoopback: config.gateway?.auth?.rateLimit?.exemptLoopback !== false,
         },
       },
+      composerPredictions: config.gateway?.composerPredictions !== false,
       webchat: {
         activityDetailDefault: config.gateway?.webchat?.activityDetailDefault ?? 'on',
       },

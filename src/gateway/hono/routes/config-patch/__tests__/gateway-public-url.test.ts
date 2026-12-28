@@ -25,6 +25,13 @@ function minimalConfig(): Config {
 }
 
 describe('applyGatewayPatch publicUrl', () => {
+  it('only accepts boolean prediction settings', () => {
+    const cfg = minimalConfig();
+    expect(applyGatewayPatch(cfg, { gateway: { composerPredictions: false } }).ok).toBe(true);
+    expect(applyGatewayPatch(cfg, { gateway: { composerPredictions: 'on' } }).ok).toBe(false);
+    expect(cfg.gateway.composerPredictions).toBe(false);
+  });
+
   it('persists the Web UI activity detail default', () => {
     const cfg = minimalConfig();
     const result = applyGatewayPatch(cfg, {
