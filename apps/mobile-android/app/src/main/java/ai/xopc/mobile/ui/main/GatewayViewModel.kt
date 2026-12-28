@@ -446,11 +446,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var draftWriteJob: Job? = null
   internal var suggestionJob: Job? = null
   internal var suggestionLocale: String? = null
-  internal var suggestionImpression: SuggestionImpression? = null
-  internal var acceptedSuggestion: SuggestionImpression? = null
-
-  internal data class SuggestionImpression(val gatewayId: String, val deviceId: String, val suggestion: NextTurnSuggestion,
-    val impressionId: String = UUID.randomUUID().toString(), val acceptance: Job? = null)
+  private var suggestionOwner: Pair<String, String>? = null
+  private var consumedSuggestion: String? = null
   internal var refWriteJob: Job? = null
   internal var replyWriteJob: Job? = null
   internal var deleteJob: Job? = null
@@ -2114,31 +2111,21 @@ class GatewayViewModel internal constructor(application: Application, internal v
     if (!current.canSuggestNextTurn()) return
     suggestionJob = viewModelScope.launch {
       try {
-        var attempt = 0
-        while (true) {
           val (status, suggestion) = withContext(Dispatchers.IO) { conversations.nextTurnSuggestion(id, locale) }
           val latest = mutableState.value
           if (latest.profile?.gatewayId != profile.gatewayId || latest.profile.deviceId != profile.deviceId ||
             latest.selectedConversationId != id ||
             latest.historyTranscriptId != transcriptId || !latest.canSuggestNextTurn()) return@launch
-          if (status == "ready" && suggestion != null && suggestion.conversationId == id &&
+          if (status == "ready" && suggestion != null && suggestion.id != consumedSuggestion && suggestion.conversationId == id &&
             suggestion.transcriptId == transcriptId && suggestion.locale == locale &&
             (latest.selectedAgentId.isEmpty() || latest.selectedAgentId == suggestion.agentId) &&
             suggestion.expiresAt > System.currentTimeMillis() && suggestion.prompt.isNotBlank()) {
-            val previous = suggestionImpression
-            val impression = previous?.takeIf {
-              it.gatewayId == profile.gatewayId && it.deviceId == profile.deviceId && it.suggestion.id == suggestion.id
-            } ?: SuggestionImpression(profile.gatewayId, profile.deviceId, suggestion)
-            suggestionImpression = impression
+            suggestionOwner = profile.gatewayId to profile.deviceId
             mutableState.update { it.copy(nextTurnSuggestion = suggestion) }
-            if (impression !== previous) reportSuggestion(impression, "shown")
             delay((suggestion.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
             mutableState.update { it.copy(nextTurnSuggestion = null) }
             return@launch
           }
-          if (status != "pending") return@launch
-          delay(suggestionPollDelay(attempt++) ?: return@launch)
-        }
       } catch (error: CancellationException) {
         throw error
       } catch (_: Exception) {
@@ -2147,7 +2134,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
-  fun sendNextTurnSuggestion(id: String): Boolean {
+  fun fillNextTurnSuggestion(id: String): Boolean {
     val current = mutableState.value
     val conversationId = current.selectedConversationId ?: return false
     if (current.draftText.isNotEmpty() || current.draftRefs.isNotEmpty() || current.draftAttachments.isNotEmpty() ||
@@ -2155,38 +2142,16 @@ class GatewayViewModel internal constructor(application: Application, internal v
       current.pendingInput != null || !current.canSuggestNextTurn() || current.sending ||
       current.attachmentLoading || current.isConversationDeleting(conversationId) ||
       current.taskScopeLoading || !current.draftModelReady || current.realtimeStatus != "connected") return false
-    val prompt = acceptNextTurnSuggestion(id) ?: return false
-    return sendContent(conversationId, prompt, refsOverride = emptyList(), attachmentsOverride = emptyList(),
-      preserveDraft = false, replyToOverride = null, useReplyToOverride = true)
-  }
-
-  fun acceptNextTurnSuggestion(id: String): String? {
-    val impression = suggestionImpression ?: return null
-    val current = mutableState.value
-    val suggestion = current.nextTurnSuggestion ?: return null
-    if (!current.canSuggestNextTurn() || id != suggestion.id || impression.suggestion.id != id ||
-      current.profile?.gatewayId != impression.gatewayId || current.profile.deviceId != impression.deviceId ||
-      current.selectedConversationId != suggestion.conversationId ||
-      current.historyTranscriptId != suggestion.transcriptId || suggestion.expiresAt <= System.currentTimeMillis()) return null
-    acceptedSuggestion = impression.copy(acceptance = reportSuggestion(impression, "accepted"))
+    val suggestion = current.nextTurnSuggestion ?: return false
+    val profile = current.profile ?: return false
+    if (id != suggestion.id || suggestionOwner != (profile.gatewayId to profile.deviceId) ||
+      conversationId != suggestion.conversationId || current.historyTranscriptId != suggestion.transcriptId ||
+      suggestion.expiresAt <= System.currentTimeMillis()) return false
+    consumedSuggestion = id
     mutableState.update { it.copy(nextTurnSuggestion = null) }
-    return suggestion.prompt
+    changeDraft(suggestion.prompt)
+    return true
   }
-
-  internal fun reportSuggestion(impression: SuggestionImpression, event: String, edited: Boolean? = null): Job =
-    viewModelScope.launch(Dispatchers.IO) {
-      try {
-        impression.acceptance?.join()
-        val profile = session.currentProfile()
-        if (profile?.gatewayId == impression.gatewayId && profile.deviceId == impression.deviceId) {
-          conversations.nextTurnSuggestionFeedback(impression.suggestion, impression.impressionId, event, edited)
-        }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        // Feedback is optional.
-      }
-    }
 
   fun changeDraft(text: String) {
     val current = mutableState.value
@@ -2194,7 +2159,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val gatewayId = current.profile?.gatewayId ?: return
     if (current.isConversationDeleting(id) || current.historyLoading) return
     if (text.length > 32_000) return
-    if (text.isEmpty()) acceptedSuggestion = null
     mutableState.update { it.copy(draftText = text) }
     draftWriteJob?.cancel()
     draftWriteJob = viewModelScope.launch {
@@ -3657,10 +3621,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
       mutableState.value.taskScopeLoading ||
       (!modelPrepared && !original.draftModelReady && !(queueable && original.realtimeStatus != "connected")) ||
       ((original.realtimeStatus != "connected" || waiting) && !queueable)) return false
-    val accepted = acceptedSuggestion?.takeIf { !preserveDraft && content.isNotBlank() &&
-      it.gatewayId == mutableState.value.profile?.gatewayId && it.deviceId == mutableState.value.profile?.deviceId &&
-      it.suggestion.conversationId == id &&
-      it.suggestion.transcriptId == mutableState.value.historyTranscriptId }
     val clientMessageId = UUID.randomUUID().toString()
     val queued = QueuedChatInput(id, if (original.localChatDraft) "" else original.historyTranscriptId.orEmpty(),
       PendingInput(clientMessageId, content, original.taskConversationTaskId, refs, attachments, replyTo),
@@ -3730,10 +3690,6 @@ class GatewayViewModel internal constructor(application: Application, internal v
             }
             if (taskId != null) conversations.sendTask(taskId, id, content, realtime.turnClaim(), refs, attachments, clientMessageId, replyTo)
             else conversations.send(id, content, realtime.turnClaim(), refs, attachments, clientMessageId, replyTo = replyTo)
-          }
-          if (accepted != null) {
-            if (acceptedSuggestion == accepted) acceptedSuggestion = null
-            reportSuggestion(accepted, "submitted", content.trim() != accepted.suggestion.prompt)
           }
           knownLocalDraftIds -= id
           val sameRun = runId.isNotBlank() && mutableState.value.activeRunId == runId && mutableState.value.realtimeStatus == "connected"

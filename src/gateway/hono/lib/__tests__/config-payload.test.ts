@@ -36,10 +36,11 @@ describe('buildSafeWebConfigPayload', () => {
       currentConfig: {
         agents: { list: [] },
         channels: {},
-        gateway: { webchat: { activityDetailDefault: 'stream' } },
+        gateway: { composerPredictions: false, webchat: { activityDetailDefault: 'stream' } },
       },
     } as never);
 
+    expect(payload.gateway.composerPredictions).toBe(false);
     expect(payload.gateway.webchat.activityDetailDefault).toBe('stream');
     expect(payload.compliance.profile).toBe('auto');
     expect(payload.compliance.effective.profile).toBe('minimal');

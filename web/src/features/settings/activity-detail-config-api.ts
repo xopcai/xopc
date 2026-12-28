@@ -22,3 +22,14 @@ export async function patchActivityDetailDefault(level: ReasoningLevel): Promise
   });
   await revalidateGatewayConfig();
 }
+
+export function predictionsEnabled(config: unknown): boolean {
+  return !(isRecord(config) && isRecord(config.gateway) && config.gateway.composerPredictions === false);
+}
+
+export async function patchPredictions(enabled: boolean): Promise<void> {
+  await fetchJson(apiUrl('/api/config'), {
+    method: 'PATCH', body: JSON.stringify({ gateway: { composerPredictions: enabled } }),
+  });
+  await revalidateGatewayConfig();
+}

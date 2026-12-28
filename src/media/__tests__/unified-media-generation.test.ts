@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,20 +8,14 @@ import { initializeTestAgentCatalog } from '../../agent-catalog/test-support.js'
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import type { OutboundMessage } from '../../channels/transport-types.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { NextTurnSuggestionService } from '../../gateway/next-turn-suggestions/service.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import { musicArtifactPath } from '../../music-generation/artifact.js';
 import { claimMusicJob, enqueueMusicJob, updateMusicJob } from '../../music-generation/repository.js';
 import {
-  claimNextSessionInput,
   closeXopcDatabase,
-  finishSessionInputRun,
-  getCurrentTranscriptId,
-  insertSessionInput,
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
-import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { confirmPendingVideoDraft, isVideoDraftConfirmationText } from '../../video-generation/confirm-draft.js';
 import { prepareVideoDraft } from '../../video-generation/drafts.js';
 import { MediaGenerationDeliveryService } from '../generation-delivery.js';
@@ -235,81 +228,5 @@ describe('unified media generation across channels', () => {
     expect(contextPrompt).toContain('errorCode=provider_rejected');
     expect(contextPrompt).toContain('[video draft]');
     expect(contextPrompt).toContain('awaiting user confirmation');
-  });
-
-  it('recomputes next-turn suggestions when a music_generation job transitions from pending to failed/completed', async () => {
-    vi.stubEnv('MUREKA_CN_API_KEY', 'mureka-test-key');
-    const conv = createConversation({ agentId: 'main', sourceChannel: 'webchat' }, dir);
-    const transcriptId = getCurrentTranscriptId(conv.key)!;
-    const runId = randomUUID();
-
-    insertSessionInput({
-      id: randomUUID(),
-      conversationId: conv.key,
-      clientMessageId: randomUUID(),
-      requestedDelivery: 'next',
-      effectiveDelivery: 'next',
-      expectedTranscriptId: transcriptId,
-      content: '写一首轻松的吉他曲',
-      origin: { type: 'endpoint', endpointId: 'web-1' },
-      status: 'queued',
-    });
-    claimNextSessionInput(conv.key, runId);
-    appendTranscriptEntry(conv.key, { role: 'user', content: '写一首轻松的吉他曲', timestamp: Date.now() - 2000 }, { transcriptId });
-    appendTranscriptEntry(conv.key, { role: 'assistant', content: [{ type: 'text', text: '好的，正在帮你生成这首曲子。' }] } as never, { transcriptId });
-    finishSessionInputRun(conv.key, runId, 'completed');
-
-    const music = await enqueueMusicJob(conv.key, transcriptId, 'nts-music-1', {
-      title: '午后吉他',
-      mode: 'instrumental',
-      prompt: 'Warm acoustic guitar',
-    });
-
-    const emitted: string[] = [];
-    const seenSnapshots: Array<{ media: unknown }> = [];
-    const svc = new NextTurnSuggestionService({
-      getConfig: () => ConfigSchema.parse({}),
-      emit: (id) => emitted.push(id),
-      isAcceptingInput: () => false,
-      resolveModel: () => 'openai/gpt-4o-mini',
-      generate: async (snapshot) => {
-        seenSnapshots.push({ media: snapshot.media });
-        const musicMedia = snapshot.media.find(m => m.kind === 'music');
-        if (musicMedia?.phase === 'pending') return '帮我再准备一个舒缓版编曲';
-        if (musicMedia?.phase === 'failed') return '看看这首歌为什么生成失败了';
-        return '把节奏再放慢一点';
-      },
-    });
-
-    try {
-      expect(svc.get(conv.key, 'zh')).toEqual({ status: 'pending' });
-      await vi.waitFor(() => {
-        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '帮我再准备一个舒缓版编曲' } });
-      });
-
-      const claimed = claimMusicJob();
-      updateMusicJob(music.job!.id, claimed!.token, 'failed', {
-        error: 'Rate limited',
-        errorCode: 'provider_rate_limited',
-      });
-
-      expect(emitted).toContain(conv.key);
-      // Cache invalidated because music phase & errorCode changed
-      expect(svc.get(conv.key, 'zh')).toEqual({ status: 'pending' });
-      await vi.waitFor(() => {
-        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '看看这首歌为什么生成失败了' } });
-      });
-      expect(seenSnapshots.at(-1)?.media).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'music',
-            phase: 'failed',
-            errorCode: 'provider_rate_limited',
-          }),
-        ]),
-      );
-    } finally {
-      svc.dispose();
-    }
   });
 });

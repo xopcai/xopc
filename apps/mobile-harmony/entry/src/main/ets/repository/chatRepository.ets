@@ -22,7 +22,7 @@ import {
   XopcChatModels, XopcChatAgents, XopcAgentConfig, XopcInputState, XopcContextRef,
   XopcSessionApprovalGrant, XopcSessionInteractionPolicyPayload, XopcSessionInteractionPolicyPatch,
   XopcSessionApprovalRevokePayload,
-  XopcInputResult, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
+  XopcInputResult, XopcNextTurnSuggestionResponse,
   XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup,
   XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
   XopcSecretRequestResponseResult, XopcMessageReplyToInput
@@ -37,7 +37,6 @@ import {
   XopcSidebarSessionFilter,
 } from '../common/sidebarPreferences';
 
-interface XopcSuggestionFeedback { suggestionId: string; impressionId: string; event: string; edited?: boolean; }
 interface XopcPreparationRetry { operationId: string; expectedRevision: number; idempotencyKey: string; executionMode?: string; }
 interface XopcReplaceTurnCommand {
   clientMessageId: string; content: string; attachments?: XopcInputAttachment[]; contextRefs?: XopcContextRef[];
@@ -900,13 +899,6 @@ export class XopcChatRepository {
   async nextTurnSuggestion(id: string, locale: string): Promise<XopcNextTurnSuggestionResponse> {
     const path = '/api/sessions/' + encodeURIComponent(id) + '/next-turn-suggestion?locale=' + encodeURIComponent(locale);
     return JSON.parse(await gatewaySession.request(path)) as XopcNextTurnSuggestionResponse;
-  }
-
-  async reportNextTurnSuggestion(suggestion: XopcNextTurnSuggestion, impressionId: string, event: string,
-    edited?: boolean): Promise<void> {
-    const feedback: XopcSuggestionFeedback = { suggestionId: suggestion.id, impressionId, event, edited };
-    const path = '/api/sessions/' + encodeURIComponent(suggestion.conversationId) + '/next-turn-suggestion-feedback';
-    await gatewaySession.request(path, 'POST', JSON.stringify(feedback));
   }
 
   async retryPreparation(id: string, operationId: string, revision: number, executionMode?: string): Promise<void> {

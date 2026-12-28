@@ -550,12 +550,6 @@ data class ConnectionUiState(
   }
 }
 
-internal fun suggestionPollDelay(attempt: Int): Long? = when {
-  attempt < 5 -> 600L
-  attempt < 23 -> 1200L
-  else -> null
-}
-
 internal fun ConnectionUiState.canSuggestNextTurn(): Boolean =
   historyTranscriptId != null && selectedConversationId != null && realtimeStatus == "connected" &&
     !historyLoading && !sending && draftModelReady && !modelSaving && !attachmentLoading &&

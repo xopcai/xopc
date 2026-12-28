@@ -35,15 +35,7 @@ interface XopcPendingChatSend {
   attachments: XopcChatAttachment[];
   refs: XopcContextRef[];
   replyTo?: XopcComposerReplyTarget;
-  suggestion?: XopcSuggestionImpression;
   durable?: XopcQueuedInput;
-}
-
-interface XopcSuggestionImpression {
-  suggestion: XopcNextTurnSuggestion;
-  scope: string;
-  id: string;
-  acceptance?: Promise<void>;
 }
 
 interface XopcChatHttpFailure { status?: number; }
@@ -94,8 +86,8 @@ export class XopcChatViewModel {
   @Trace nextTurnSuggestion?: XopcNextTurnSuggestion;
   private suggestionGeneration: number = 0;
   private suggestionTimer: number = -1;
-  private suggestionImpression?: XopcSuggestionImpression;
-  private acceptedSuggestion?: XopcSuggestionImpression;
+  private predictionScope: string = '';
+  private consumedPrediction: string = '';
   @Trace musicJobsRevision: number = 0;
   private repository: XopcChatRepository;
   private creating: boolean = false;
@@ -389,7 +381,6 @@ export class XopcChatViewModel {
     }
     this.resetSyncRetry();
     this.selection++; this.historyRequest++; this.olderPending = false;
-    this.clearAcceptedSuggestion();
     this.observeNextTurnSuggestion('');
     this.settledRunStatus = '';
     this.selectedId = id; this.rows = []; this.runId = ''; this.stopping = false; this.streaming = ''; this.thinking = ''; this.tool = '';
@@ -966,12 +957,12 @@ export class XopcChatViewModel {
     this.nextTurnSuggestion = undefined;
     if (locale && this.selectedId && this.transcriptId) {
       void this.loadNextTurnSuggestion(this.selectedId, this.transcriptId, locale,
-        this.suggestionScope(), this.suggestionGeneration, 0);
+        this.suggestionScope(), this.suggestionGeneration);
     }
   }
 
   private async loadNextTurnSuggestion(id: string, transcriptId: string, locale: string,
-    scope: string, generation: number, attempt: number): Promise<void> {
+    scope: string, generation: number): Promise<void> {
     if (this.disposed || generation !== this.suggestionGeneration || scope !== this.suggestionScope()) return;
     try {
       const result = await this.repository.nextTurnSuggestion(id, locale);
@@ -982,43 +973,22 @@ export class XopcChatViewModel {
       if (result.status === 'ready' && item && item.conversationId === id && item.transcriptId === transcriptId
         && item.locale === locale && (!this.agentId || item.agentId === this.agentId)
         && item.expiresAt > Date.now() && item.prompt.trim()) {
-        if (this.suggestionImpression?.suggestion.id !== item.id || this.suggestionImpression.scope !== scope) {
-          const impression: XopcSuggestionImpression = { suggestion: item, id: this.repository.uuid(), scope };
-          this.suggestionImpression = impression;
-          void this.reportSuggestion(impression, 'shown');
-        }
+        if (item.id === this.consumedPrediction) return;
+        this.predictionScope = scope;
         this.nextTurnSuggestion = item;
         this.suggestionTimer = setTimeout((): void => { this.nextTurnSuggestion = undefined; }, item.expiresAt - Date.now());
-      } else if (result.status === 'pending' && attempt < 23) {
-        this.suggestionTimer = setTimeout((): void => {
-          void this.loadNextTurnSuggestion(id, transcriptId, locale, scope, generation, attempt + 1);
-        }, attempt < 5 ? 600 : 1200);
       }
     } catch (_error) { /* The ordinary placeholder covers unavailable Gateways. */ }
   }
 
   acceptNextTurnSuggestion(id: string): string {
     const item = this.nextTurnSuggestion;
-    const impression = this.suggestionImpression;
-    if (!item || !impression || item.id !== id || impression.suggestion.id !== id
+    if (!item || item.id !== id
       || item.expiresAt <= Date.now() || item.conversationId !== this.selectedId
-      || item.transcriptId !== this.transcriptId || impression.scope !== this.suggestionScope()) return '';
-    this.acceptedSuggestion = {
-      suggestion: item, scope: impression.scope, id: impression.id,
-      acceptance: this.reportSuggestion(impression, 'accepted')
-    };
+      || item.transcriptId !== this.transcriptId || this.predictionScope !== this.suggestionScope()) return '';
+    this.consumedPrediction = item.id;
     this.nextTurnSuggestion = undefined;
     return item.prompt;
-  }
-
-  clearAcceptedSuggestion(): void { this.acceptedSuggestion = undefined; }
-
-  private async reportSuggestion(impression: XopcSuggestionImpression, event: string, edited?: boolean): Promise<void> {
-    if (impression.acceptance) await impression.acceptance;
-    if (impression.scope !== this.suggestionScope()) return;
-    try {
-      await this.repository.reportNextTurnSuggestion(impression.suggestion, impression.id, event, edited);
-    } catch (_error) { /* Feedback is optional. */ }
   }
 
   private freezeLiveRowIntoRows(): void {
@@ -1087,14 +1057,9 @@ export class XopcChatViewModel {
       size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
     const row: XopcChatRow = { id, role: 'user', text: content, media: chatAttachments(media, id), refs: refs.slice(),
       replyTo: toOptimisticReplyTo(replyTo), sendState: 'sending', turnId: this.runId || undefined, timestampMs: this.nextLocalTimestampMs() };
-    const accepted = this.acceptedSuggestion;
-    const suggestion = accepted && accepted.scope === this.suggestionScope() && content.trim()
-      && accepted.suggestion.conversationId === this.selectedId && accepted.suggestion.transcriptId === this.transcriptId
-      ? accepted : undefined;
-    if (suggestion) this.clearAcceptedSuggestion();
     const convId = this.selectedId;
     const input: XopcPendingChatSend = { scope: this.suggestionScope(), conversationId: convId, transcriptId: this.transcriptId,
-      row, attachments: attachments.slice(), refs: refs.slice(), replyTo, suggestion };
+      row, attachments: attachments.slice(), refs: refs.slice(), replyTo };
     this.outbox.set(id, input);
     if (this.liveRow) {
       this.freezeLiveRowIntoRows();
@@ -1218,8 +1183,6 @@ export class XopcChatViewModel {
           input.attachments, input.refs, this.taskId, undefined, wireReplyTo)
         : await this.repository.send(input.conversationId, input.row.text, input.row.id, input.transcriptId,
           input.attachments, input.refs, this.taskId);
-      if (input.suggestion) void this.reportSuggestion(input.suggestion, 'submitted',
-        input.row.text.trim() !== input.suggestion.suggestion.prompt);
       if (selection !== this.selection) return false;
       // In-flight reads predate this acceptance and must not roll back the visible input or run.
       this.historyRequest++; this.recoveryRequest++; this.olderPending = false;

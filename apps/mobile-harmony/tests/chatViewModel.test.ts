@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
   return { profile: vi.fn(() => ({ gatewayId: 'gateway', deviceId: 'device' })), queued: vi.fn(), enqueue: vi.fn(), deliverQueued: vi.fn(), failQueued: vi.fn(), history: vi.fn(), list: vi.fn(), activeRun: vi.fn(), send: vi.fn(), uuid: vi.fn(),
-    replaceLatest: vi.fn(), nextTurnSuggestion: vi.fn(), reportSuggestion: vi.fn(),
+    replaceLatest: vi.fn(), nextTurnSuggestion: vi.fn(),
     create: vi.fn(), draft: vi.fn(), pendingInput: vi.fn(), reconcile: vi.fn(),
     subscribe: vi.fn(), unsubscribe: vi.fn(), reconnect: vi.fn(), start: vi.fn(),
     currentState: vi.fn(() => 'connected'),
@@ -16,7 +16,6 @@ vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChat
   recoverableSend(error: Error) { return error.message === 'HTTP_503'; }
   history = mocks.history; list = mocks.list; activeRun = mocks.activeRun; send = mocks.send; uuid = mocks.uuid;
   replaceLatest = mocks.replaceLatest; nextTurnSuggestion = mocks.nextTurnSuggestion;
-  reportNextTurnSuggestion = mocks.reportSuggestion;
   create = mocks.create; draft = mocks.draft; pendingInput = mocks.pendingInput; reconcile = mocks.reconcile;
   cachedHistory = mocks.cachedHistory; rememberHistory = mocks.rememberHistory;
 } }));
@@ -40,18 +39,19 @@ const page = (id: string, text: string, before = '') => ({
   pagination: { hasMore: !!before, nextBeforeCursor: before },
 });
 describe('chat history isolation', () => {
-  it('keeps polling past a slow first attempt and stops when the view is closed', async () => {
+  it('reads once and only refreshes on notification', async () => {
     vi.useFakeTimers();
     const chat = new XopcChatViewModel();
     chat.selectedId = 'one'; chat.transcriptId = 't'; chat.connection = 'connected';
     const suggestion = { id: 'slow', conversationId: 'one', transcriptId: 't', agentId: 'main',
       locale: 'en', prompt: 'Follow up', expiresAt: Date.now() + 60_000 };
-    mocks.nextTurnSuggestion.mockReset().mockResolvedValue({ status: 'pending' });
+    mocks.nextTurnSuggestion.mockReset().mockResolvedValue({ status: 'none' });
     try {
       chat.observeNextTurnSuggestion('en');
       await vi.advanceTimersByTimeAsync(8000);
-      expect(mocks.nextTurnSuggestion).toHaveBeenCalledTimes(10);
+      expect(mocks.nextTurnSuggestion).toHaveBeenCalledTimes(1);
       mocks.nextTurnSuggestion.mockResolvedValueOnce({ status: 'ready', suggestion });
+      chat.observeNextTurnSuggestion('en');
       await vi.advanceTimersByTimeAsync(1200);
       expect(chat.nextTurnSuggestion?.id).toBe('slow');
       chat.observeNextTurnSuggestion('en');
@@ -64,22 +64,16 @@ describe('chat history isolation', () => {
     } finally { chat.dispose(); vi.useRealTimers(); }
   });
 
-  it('accepts a suggestion as text and reports submission only after the edited message is sent', async () => {
+  it('accepts a suggestion as text without sending', async () => {
     const chat = new XopcChatViewModel();
     chat.selectedId = 'one'; chat.transcriptId = 't'; chat.connection = 'connected';
     const suggestion = { id: 'suggestion', conversationId: 'one', transcriptId: 't', agentId: 'main',
       locale: 'en', prompt: 'Follow up', expiresAt: Date.now() + 30_000 };
     mocks.nextTurnSuggestion.mockResolvedValue({ status: 'ready', suggestion });
-    mocks.reportSuggestion.mockResolvedValue(undefined);
-    mocks.uuid.mockReturnValueOnce('impression').mockReturnValueOnce('send');
-    mocks.send.mockResolvedValue('run');
     try {
       chat.observeNextTurnSuggestion('en'); await Promise.resolve();
       expect(chat.acceptNextTurnSuggestion('suggestion')).toBe('Follow up');
       expect(mocks.send).not.toHaveBeenCalled();
-      expect(mocks.reportSuggestion).toHaveBeenLastCalledWith(suggestion, 'impression', 'accepted', undefined);
-      expect(await chat.send('Follow up with detail')).toBe(true);
-      expect(mocks.reportSuggestion).toHaveBeenLastCalledWith(suggestion, 'impression', 'submitted', true);
     } finally { chat.dispose(); }
   });
 
@@ -96,7 +90,6 @@ describe('chat history isolation', () => {
       finish({ status: 'ready', suggestion }); await Promise.resolve();
       expect(chat.nextTurnSuggestion).toBeUndefined();
       expect(chat.acceptNextTurnSuggestion('stale')).toBe('');
-      expect(mocks.reportSuggestion).not.toHaveBeenCalled();
     } finally { chat.dispose(); }
   });
 

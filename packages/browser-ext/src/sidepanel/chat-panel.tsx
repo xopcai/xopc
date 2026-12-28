@@ -172,7 +172,6 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
   const submittingRef = useRef(false);
   const composing = useRef(false);
   const historyWalk = useRef<{ items: string[]; index: number; draft: string } | undefined>(undefined);
-  const acceptedSuggestionRef = useRef<BrowserNextTurnSuggestion | undefined>(undefined);
   const [sending, setSending] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -442,7 +441,6 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
 
   useEffect(() => {
     historyWalk.current = undefined;
-    acceptedSuggestionRef.current = undefined;
     mentionRequest.current += 1;
     setTabMention(undefined);
     setMentionTabs([]);
@@ -553,11 +551,6 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
       }
       if (interrupt && snapshot.runId) await client.abort();
       await client.send(payload.text, payload.pages.map(page => page.context), payload.attachments);
-      if (acceptedSuggestionRef.current) {
-        const accepted = acceptedSuggestionRef.current;
-        acceptedSuggestionRef.current = undefined;
-        client.sendSuggestionFeedback?.(accepted, 'submitted', payload.text.trim() !== accepted.prompt.trim());
-      }
       historyWalk.current = undefined;
       drafts.update(targetKey, current => ({
         text: current.text === payload.text ? '' : current.text,
@@ -827,8 +820,8 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
   }
 
   function acceptSuggestion(suggestion: BrowserNextTurnSuggestion) {
-    acceptedSuggestionRef.current = suggestion;
-    client.sendSuggestionFeedback?.(suggestion, 'accepted');
+    if (draft || attachments.length || suggestion.expiresAt <= Date.now()) return;
+    client.dismissNextTurnSuggestion?.();
     setDraft(suggestion.prompt);
     requestAnimationFrame(() => {
       textarea.current?.focus();
@@ -859,7 +852,7 @@ export function ChatPanel({ gatewayId, deviceId }: { gatewayId: string; deviceId
   const hasComposerContent = Boolean(draft.trim() || attachments.length > 0);
   const showSuggestion = Boolean(
     snapshot.nextTurnSuggestion
-    && !draft.trim()
+    && !draft && attachments.length === 0
     && !snapshot.runId
     && !snapshot.submitting
     && !snapshot.clarification

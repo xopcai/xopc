@@ -149,7 +149,6 @@ def global_model_payload():
  return envelope({'revision':str(global_model_revision), 'routing':routing,
   'tasks':[dict(key='coding',pool='chat',ref=None,name=None,inherited=True,allowInherit=True)],
   'fallbacks':[], 'pools':model_pools})
-suggestion_started = {}
 suggestion_sent = {}
 suggestion_prompt = '把刚才的结果拆成三个步骤'
 
@@ -616,16 +615,12 @@ class Handler(BaseHTTPRequestHandler):
      'session':{'key':key,'transcriptId':f'transcript-{key}'},'inputState':{'conversationId':key,'revision':2}})
   elif suggestion_fixture and path.endswith('/next-turn-suggestion') and suggestion_scope in suggestion_sent:
    data={'status':'none'}
-  elif suggestion_fixture and path.endswith('/next-turn-suggestion') and time.monotonic() - suggestion_started.setdefault(suggestion_scope,time.monotonic()) < 5:
-   data={'status':'pending'}
   elif suggestion_fixture and path.endswith('/next-turn-suggestion'):
    key=path.split('/')[3]
    data={'status':'ready','suggestion':{'id':'99999999-9999-4999-8999-999999999999',
     'conversationId':key,'transcriptId':f'transcript-{key}','agentId':'assistant' if key==assistant else 'main',
     'locale':query.get('locale',['zh'])[0],'prompt':suggestion_prompt,
     'sourceRunId':'fixture-run','inputRevision':1,'transcriptCursor':1,'expiresAt':int(time.time()*1000)+600000}}
-  elif suggestion_fixture and path.endswith('/next-turn-suggestion-feedback'):
-   data={'ok':True}
   elif path.endswith('/context-summary'): data={'summary':{'conversationId':path.split('/')[3],'work':{},'sources':[],'sourcesHasMore':False,'unavailableSections':[],'environment':{'kind':'local_checkout','rootPath':'/fixture','available':True}}}
   elif path.endswith('/agent-config'):
    current = assistant_config if path.split('/')[3] == assistant else config

@@ -381,6 +381,12 @@ export class GatewayService {
     const now = Date.now();
     markStaleAiUsageEventsUnknown(now - 6 * 60 * 60 * 1000, now);
     pruneAiUsageEvents(now - AI_USAGE_RETENTION_MS);
+    const cleanup = getSqliteDatabase();
+    cleanup.prepare('DELETE FROM next_turn_suggestion_feedback WHERE created_at < ?').run(now - 30 * 86_400_000);
+    cleanup.prepare('DELETE FROM next_turn_suggestion_outcomes WHERE delete_after <= ?').run(now);
+    cleanup.prepare(`DELETE FROM next_turn_suggestions WHERE expires_at <= ? AND NOT EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(schedule_json) THEN schedule_json END, '$.phases')
+      WHERE json_extract(value, '$.endAt') > ?)`).run(now, now);
     this.config = loadConfig(this.configPath);
     this.endpointTools.setProvidersEnabled(this.config.gateway?.deviceProvidersEnabled !== false);
     configureGatewayHttpProxy(this.config.gateway.outboundProxy);

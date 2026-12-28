@@ -251,7 +251,6 @@ describe('browser composer interactions', () => {
         conversationId: 'a',
         transcriptId: 'tx',
         expiresAt: Date.now() + 60_000,
-        impressionId: 'imp-1',
       },
     }));
 

@@ -8,7 +8,6 @@ import {
   type BrowserTabBindingMode,
   type ClarificationPresentation,
   type ClarificationSubmission,
-  type NextTurnSuggestionFeedback,
   type SessionCreation,
   type SessionInputCommand,
 } from '@xopcai/gateway-contract';
@@ -72,7 +71,6 @@ export type BrowserNextTurnSuggestion = {
   conversationId: string;
   transcriptId: string;
   expiresAt: number;
-  impressionId: string;
 };
 
 export type BrowserClarification = ClarificationPresentation & {
@@ -324,15 +322,6 @@ function suggestionLocale(): 'zh' | 'en' {
   return extensionLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
-function detectBrowserTimeZone(): string | undefined {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    return tz && tz.trim() ? tz.trim() : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 async function clientId(): Promise<string> {
   const stored = await chrome.storage.local.get(CLIENT_ID_KEY);
   if (typeof stored[CLIENT_ID_KEY] === 'string') return stored[CLIENT_ID_KEY];
@@ -392,6 +381,7 @@ export class BrowserChatClient {
   private lastOutboxRecoveryAt = 0;
   private sessionsRequest = 0;
   private suggestionRequest = 0;
+  private dismissedPrediction?: string;
   private defaultModelId?: string;
   private inputsRequest = 0;
   private panelPort?: chrome.runtime.Port;
@@ -1566,10 +1556,8 @@ export class BrowserChatClient {
     if (await readDraft(conversationId).catch(() => undefined)) return;
     const requestId = ++this.suggestionRequest;
     const locale = suggestionLocale();
-    const tz = detectBrowserTimeZone();
-    const query = tz ? `locale=${locale}&tz=${encodeURIComponent(tz)}` : `locale=${locale}`;
     const response = await gatewayFetch(
-      `/api/sessions/${encodeURIComponent(conversationId)}/next-turn-suggestion?${query}`,
+      `/api/sessions/${encodeURIComponent(conversationId)}/next-turn-suggestion?locale=${locale}`,
     );
     if (!response.ok) return;
     const parsed = nextTurnSuggestionResponseSchema.safeParse(await response.json().catch(() => null));
@@ -1579,6 +1567,8 @@ export class BrowserChatClient {
     if (
       parsed.data.status === 'ready'
       && suggestion
+      && suggestion.id !== this.dismissedPrediction
+      && !this.snapshot.runId && !this.snapshot.submitting
       && suggestion.conversationId === conversationId
       && suggestion.locale === locale
       && suggestion.expiresAt > Date.now()
@@ -1593,7 +1583,6 @@ export class BrowserChatClient {
           conversationId: suggestion.conversationId,
           transcriptId: suggestion.transcriptId,
           expiresAt: suggestion.expiresAt,
-          impressionId: crypto.randomUUID(),
         };
       this.clearSuggestionTimer();
       this.suggestionTimer = setTimeout(() => {
@@ -1602,38 +1591,18 @@ export class BrowserChatClient {
         }
       }, Math.max(0, next.expiresAt - Date.now()));
       this.update({ nextTurnSuggestion: next });
-      if (existing?.id !== suggestion.id) {
-        this.sendSuggestionFeedback(next, 'shown');
-      }
       return;
     }
     this.clearSuggestionTimer();
     if (this.snapshot.nextTurnSuggestion) this.update({ nextTurnSuggestion: undefined });
   }
 
-  sendSuggestionFeedback(
-    suggestion: BrowserNextTurnSuggestion,
-    event: NextTurnSuggestionFeedback['event'],
-    edited?: boolean,
-  ): void {
-    void gatewayFetch(`/api/sessions/${encodeURIComponent(suggestion.conversationId)}/next-turn-suggestion-feedback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        suggestionId: suggestion.id,
-        impressionId: suggestion.impressionId,
-        event,
-        ...(edited === undefined ? {} : { edited }),
-      }),
-    }).catch(() => undefined);
-  }
-
   dismissNextTurnSuggestion(): void {
     const current = this.snapshot.nextTurnSuggestion;
     if (!current) return;
+    this.dismissedPrediction = current.id;
     this.clearSuggestionTimer();
     this.update({ nextTurnSuggestion: undefined });
-    this.sendSuggestionFeedback(current, 'dismissed');
   }
 
   private async waitForRun(conversationId: string, clientMessageId: string): Promise<string | undefined> {

@@ -69,15 +69,10 @@ extension AssistantView {
         onInterrupted: ((String) -> Bool)?
     ) {
         let activeStarterCard = starterDeck.focusedCard ?? starterDeck.focusedContextCard
-        let candidate = state.acceptedSuggestion
-        let impression = voice == nil && candidate?.gateway.configuration == configuration &&
-            candidate?.suggestion.conversationId == conversation.id &&
-            candidate?.suggestion.transcriptId == state.historyTranscriptID(for: conversation) ? candidate : nil
         if let activeStarterCard {
             starterDeck.markSent(card: activeStarterCard, configuration: configuration)
         }
         if voice == nil {
-            state.acceptedSuggestion = nil
             if onInterrupted != nil {
                 draft = ""
                 attachments = []
@@ -101,10 +96,7 @@ extension AssistantView {
                 onInterrupted: onInterrupted,
                 onEnqueued: { _ in followLatestAfterSend() }
             )
-            if materialized != nil {
-                reportSuggestedSend(impression, text: input.text)
-            } else {
-                restoreSuggestionAfterFailure(impression, scope: scope)
+            if materialized == nil {
                 restoreDraft(input, scope: scope, voice: voice)
             }
         }
@@ -160,22 +152,6 @@ extension AssistantView {
         }
         .font(.caption)
         .padding(.horizontal, 16)
-    }
-
-    private func restoreSuggestionAfterFailure(_ impression: AssistantState.SuggestionImpression?, scope: String) {
-        if let impression, composerDraftScope == scope, draft.isEmpty {
-            state.acceptedSuggestion = impression
-        }
-    }
-
-    private func reportSuggestedSend(_ impression: AssistantState.SuggestionImpression?, text: String) {
-        guard let impression else { return }
-        let edited = text.trimmingCharacters(in: .whitespacesAndNewlines) != impression.suggestion.prompt
-        Task {
-            await impression.acceptance?.value
-            await impression.gateway.reportNextTurnSuggestion(impression.suggestion, impressionID: impression.id,
-                                                              event: "submitted", edited: edited)
-        }
     }
 
     private func restoreVoiceDraft(_ voice: MessageAttachment, replyTo selectedReplyTo: ComposerReplyDraft?, scope: String) {

@@ -1210,7 +1210,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
   }
 
-  @Test fun nextTurnSuggestionRendersBelowReplyAndSendsDirectly() {
+  @Test fun nextTurnSuggestionRendersBelowReplyAndFillsDraft() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val prompt = "Turn the previous response into three steps"
     val suggestion = NextTurnSuggestion("suggestion", "test", "transcript", "main", "en", prompt, Long.MAX_VALUE)
@@ -1226,10 +1226,9 @@ class MainScreenTest {
     val sent = AtomicReference<String?>(null)
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = state.value,
-        onSendSuggestion = { id ->
+        onAcceptSuggestion = { id ->
           val matched = state.value.nextTurnSuggestion?.takeIf { it.id == id }?.prompt ?: return@MainContent false
-          state.value = state.value.copy(nextTurnSuggestion = null)
-          sent.set(matched)
+          state.value = state.value.copy(nextTurnSuggestion = null, draftText = matched)
           true
         },
         onDraftChange = { state.value = state.value.copy(draftText = it) },
@@ -1246,8 +1245,8 @@ class MainScreenTest {
     assertEquals(null, sent.get())
     suggestionNode.performTouchInput { click() }
     composeTestRule.onNodeWithTag("assistant-next-turn-suggestion").assertDoesNotExist()
-    assertEquals("", state.value.draftText)
-    assertEquals(prompt, sent.get())
+    assertEquals(prompt, state.value.draftText)
+    assertEquals(null, sent.get())
   }
 
   @Test fun assistantFirstKeystrokeExpandsComposerWithoutLosingEditorFocus() {

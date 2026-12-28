@@ -2463,7 +2463,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
-    func testNextTurnSuggestionRendersBelowReplyAndSendsDirectly() async throws {
+    func testNextTurnSuggestionRendersBelowReplyAndFillsDraft() async throws {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/next-turn"
         let token = "next-turn-fixture-\(UUID().uuidString)"
@@ -2484,18 +2484,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
         var request = try URLRequest(url: XCTUnwrap(URL(string: fixtureBase + "/next-turn/fixture/submissions")))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        var count = 0
-        for _ in 0 ..< 20 {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            count = try JSONDecoder().decode([String: Int].self, from: data)["count"] ?? 0
-            if count > 0 {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        XCTAssertEqual(count, 1)
-        XCTAssertEqual((composer.value as? String) ?? "", "")
-        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let count = try JSONDecoder().decode([String: Int].self, from: data)["count"]
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(composer.value as? String, "把刚才的结果拆成三个步骤")
     }
 
     func testComposerPlacesAddOnTheLeftAndVoiceOnTheRight() {
