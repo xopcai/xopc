@@ -228,7 +228,6 @@ export struct XopcHomeView {
   @Local dockSearchOpen: boolean = false;
   @Local dockSearchQuery: string = '';
   @Local notesSearchOpen: boolean = false;
-  @Local dockHeight: number = 0;
   @Local moreMenuCardKey: string = '';
   private moreMenuAction?: () => void;
   @Local moreEditing: boolean = false;
@@ -360,9 +359,25 @@ export struct XopcHomeView {
       ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [LayoutSafeAreaEdge.TOP];
   }
 
+  @Computed get dockHeight(): number {
+    return (this.showDockSearch ? XOPC_DOCK_FADE_HEIGHT_VP + XOPC_DOCK_SEARCH_HEIGHT_VP : 0)
+      + (this.showGlobalMusicMiniPlayer ? 64 : 0)
+      + (this.showBottomTabBar ? bottomChromeInsetFor(true) : 0);
+  }
+
+  @Computed get notesTabBottomInset(): number {
+    const tabBarVisible = this.notesDepth === 0 && !this.notesSearchOpen && !this.layout.keyboardVisible
+      && !this.fullScreenOverlayActive;
+    return bottomChromeInsetFor(tabBarVisible);
+  }
+
   @Computed get tabContentBottomInset(): number {
-    return this.bottomChromeInset + (this.showDockSearch ? XOPC_DOCK_SEARCH_HEIGHT_VP + XOPC_DOCK_FADE_HEIGHT_VP : 0)
-      + (this.showGlobalMusicMiniPlayer ? 64 : 0);
+    // Keep search-dock tabs (Library, More, PinnedSpace) on a tab-local bottom inset so
+    // switching away to Chat/Notes does not trigger cross-tab padding jumps on hidden tabs.
+    const baseTabBar = bottomChromeInsetFor(!this.dockSearchOpen && !this.layout.keyboardVisible && !this.fullScreenOverlayActive);
+    const searchAllowance = !this.moreEditing && !this.fullScreenOverlayActive && (this.dockSearchOpen || !this.layout.keyboardVisible)
+      ? XOPC_DOCK_SEARCH_HEIGHT_VP + XOPC_DOCK_FADE_HEIGHT_VP : 0;
+    return baseTabBar + searchAllowance + (this.music.track ? 64 : 0);
   }
 
   @Computed get allowSidebarEdgeSwipe(): boolean {
@@ -2072,7 +2087,7 @@ export struct XopcHomeView {
       XopcNotesTabView({
         activePage: this.selectedTab === 'notes' && this.notesDepth === 0 && this.layout.foreground,
         rootTab: true,
-        bottomChromeInset: this.tabContentBottomInset,
+        bottomChromeInset: this.notesTabBottomInset,
         scrollTopRevision: this.notesScrollRevision,
         recordingAvailable: this.recordingAvailable,
         onSearchOpenChange: (open: boolean): void => { this.notesSearchOpen = open; },
@@ -2569,9 +2584,6 @@ export struct XopcHomeView {
           }
           .width('100%')
           .linearGradient(xopcDockGradient(this.colors, this.dockHeight, this.showDockSearch))
-          .onAreaChange((_previous: Area, current: Area): void => {
-            this.dockHeight = Number(current.height);
-          })
           .hitTestBehavior(HitTestMode.None)
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)

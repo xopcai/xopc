@@ -98,6 +98,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
@@ -1521,11 +1522,18 @@ private class MainContentScope(
     topRoute is MobileRoute.TaskChat ||
     topRoute is MobileRoute.ProjectChat ||
     topRoute is MobileRoute.AutomationSetupChat
-  val activeChatConnection = if (isAdaRoot) connection.forAdaRoot() else connection
+  val sessionChatConnection = (topRoute as? MobileRoute.SessionChat)?.let {
+    connection.forSessionChat(it.effectiveConversationId)
+  }
+  val activeChatConnection = when {
+    isAdaRoot -> connection.forAdaRoot()
+    sessionChatConnection != null -> sessionChatConnection
+    else -> connection
+  }
   val taskRoute = topRoute as? MobileRoute.TaskChat
   val chatRouteReady = when (topRoute) {
     is MobileRoute.TaskChat -> topRoute.matchesConversation(connection.selectedConversationId, connection.taskConversationTaskId)
-    is MobileRoute.SessionChat -> topRoute.effectiveConversationId == connection.selectedConversationId
+    is MobileRoute.SessionChat -> sessionChatConnection != null
     else -> true
   }
   val conversationId = activeChatConnection.selectedConversationId.takeIf { chatRouteReady }
@@ -2103,11 +2111,18 @@ private class MainContentScope(
     onRoutePopped(removed)
   }
 
+  var lastNotesTabRefreshMs by remember(gatewayId) { mutableStateOf(0L) }
   LaunchedEffect(activeTab, topRoute, gatewayId, isPaired) {
     if (!isPaired) return@LaunchedEffect
     if (activeTab == MobileTab.Ada && topRoute == null) onLoadAssistant()
     if ((activeTab == MobileTab.Notes && topRoute == null) || topRoute == MobileRoute.NotesBrowse) {
-      onLoadNotes(connection.notes.search, connection.notes.status)
+      val nowMs = android.os.SystemClock.elapsedRealtime()
+      val notesLoaded = connection.notes.gatewayId == gatewayId &&
+        connection.notes.items.isNotEmpty() && !connection.notes.listError
+      if (!notesLoaded || nowMs - lastNotesTabRefreshMs >= 15_000L) {
+        lastNotesTabRefreshMs = nowMs
+        onLoadNotes(connection.notes.search, connection.notes.status)
+      }
     }
     when (topRoute) {
       MobileRoute.TasksBrowse -> onRefreshProgressTasks()
@@ -2513,8 +2528,9 @@ private class MainContentScope(
     FloatingTabBar(
       selectedTab = activeTab,
       onSelectTab = { tab ->
-        closeKeyboard()
+        if (imeVisible || assistantActionsOpen) closeKeyboard()
         navState.selectTab(tab)
+        syncChatForActiveDestination()
         onRememberChatTab(tab)
       },
       assistantAvatar = connection.me.agentAvatar,
@@ -2539,12 +2555,18 @@ private class MainContentScope(
     onCloseKeyboard = closeKeyboard,
     onOpenSidebar = openSidebar,
     bottomBar = {
-      if (showBottomChrome) Column(
+      val showNonChatMusic = !showBottomChrome && showMusicMini && !showOverview
+      val showUnifiedBottomBar = showBottomChrome || showBottomTabBar || showDockSearch || showNonChatMusic
+      if (showUnifiedBottomBar) Column(
         modifier = Modifier
           .fillMaxWidth()
-          .dockBackdrop(MaterialTheme.colorScheme.background)
-          .padding(top = ROOT_DOCK_TOP_PADDING),
+          .then(
+            if (showBottomChrome || showDockSearch) Modifier.dockBackdrop(MaterialTheme.colorScheme.background)
+            else Modifier,
+          )
+          .then(if (showBottomChrome) Modifier.padding(top = ROOT_DOCK_TOP_PADDING) else Modifier),
       ) {
+        if (showBottomChrome) {
           val cloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
           val cloudBannerSuppressesNotice = connection.profile.isCloud &&
             (cloudRuntime.isWaking || cloudRuntime.insufficientCredits || cloudRuntime.inviteRequired)
@@ -2813,61 +2835,72 @@ private class MainContentScope(
               },
             )
           }
-          if (showBottomTabBar) {
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .onSizeChanged { size ->
-                  if (size.height > 0) rootTabDockHeightPx = size.height
+        } else if (showDockSearch || showNonChatMusic) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            if (showNonChatMusic) {
+              MusicMiniPlayer(
+                activeMusic,
+                openMusicPlayer,
+                if (showBottomTabBar || showDockSearch) {
+                  Modifier.padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 4.dp)
+                } else {
+                  Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 7.dp)
                 },
-            ) {
+              )
+            }
+            if (showDockSearch) dockSearch.Content()
+          }
+        }
+        // Keep FloatingTabBar in a single stable composition slot across chat and non-chat
+        // tabs so its pill Animatable glides smoothly without unmounting/remounting.
+        if (showBottomTabBar) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .onSizeChanged { size ->
+                if (size.height > 0) rootTabDockHeightPx = size.height
+              },
+          ) {
+            if (showBottomChrome) {
               Spacer(
                 Modifier
                   .fillMaxWidth()
                   .height(if (rootChatComposer) ROOT_DOCK_TAB_SPACING else FLOATING_TAB_BAR_COMPOSER_GAP),
               )
-              floatingTabBarSlot()
             }
-          } else {
-            val keyboardSpacingPx = with(mainDensity) {
-              if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING.roundToPx() else 0
-            }
-            Spacer(
-              Modifier
-                .fillMaxWidth()
-                .layout { measurable, constraints ->
-                  val imeBottomPx = imeInsets.getBottom(this)
-                  val imeAnimating = imeTargetInsets.getBottom(this) != imeBottomPx
-                  val targetHeight = computeRootDockImeSpacerHeightPx(
-                    imeBottomPx = imeBottomPx,
-                    navBarBottomPx = navBarInsets.getBottom(this),
-                    tabDockHeightPx = rootTabDockHeightPx,
-                    keyboardSpacingPx = keyboardSpacingPx,
-                    imeAnimating = imeAnimating,
-                    bridgeTabDock = rootTabBarEligible,
-                  ).coerceIn(constraints.minHeight, constraints.maxHeight)
-                  val placeable = measurable.measure(
-                    constraints.copy(minHeight = targetHeight, maxHeight = targetHeight),
-                  )
-                  layout(placeable.width, placeable.height) {
-                    placeable.place(0, 0)
-                  }
-                }
-                .testTag("bottom-content-mask"),
-            )
+            floatingTabBarSlot()
           }
-      } else if (showBottomTabBar || showDockSearch) {
-        MainTabBottomDock(
-          showDockSearch = showDockSearch,
-          showBottomTabBar = showBottomTabBar,
-          activeMusic = activeMusic.takeIf { showMusicMini && !showOverview },
-          onOpenMusicPlayer = openMusicPlayer,
-          dockSearch = dockSearch,
-          floatingTabBarSlot = floatingTabBarSlot,
-        )
-      } else if (showMusicMini && !showOverview) {
-        MusicMiniPlayer(activeMusic, openMusicPlayer, Modifier.navigationBarsPadding()
-          .padding(horizontal = 12.dp, vertical = 7.dp))
+        } else if (showBottomChrome) {
+          val keyboardSpacingPx = with(mainDensity) {
+            if (rootChatComposer && imeVisible) ROOT_DOCK_KEYBOARD_SPACING.roundToPx() else 0
+          }
+          Spacer(
+            Modifier
+              .fillMaxWidth()
+              .layout { measurable, constraints ->
+                val imeBottomPx = imeInsets.getBottom(this)
+                val imeAnimating = imeTargetInsets.getBottom(this) != imeBottomPx
+                val targetHeight = computeRootDockImeSpacerHeightPx(
+                  imeBottomPx = imeBottomPx,
+                  navBarBottomPx = navBarInsets.getBottom(this),
+                  tabDockHeightPx = rootTabDockHeightPx,
+                  keyboardSpacingPx = keyboardSpacingPx,
+                  imeAnimating = imeAnimating,
+                  bridgeTabDock = rootTabBarEligible,
+                ).coerceIn(constraints.minHeight, constraints.maxHeight)
+                val placeable = measurable.measure(
+                  constraints.copy(minHeight = targetHeight, maxHeight = targetHeight),
+                )
+                layout(placeable.width, placeable.height) {
+                  placeable.place(0, 0)
+                }
+              }
+              .testTag("bottom-content-mask"),
+          )
+        }
       }
     },
     page = { insets, sidebarGesture ->
@@ -2924,19 +2957,51 @@ private class MainContentScope(
         )
       }
     } else {
-      val isConversationsRootChat = activeTab == MobileTab.Conversations &&
-        (rawTopRoute == null || (navState.isAtRoot && topRoute is MobileRoute.SessionChat))
-      val renderKey = when {
-        isConversationsRootChat -> "${gatewayId}:root:conversations"
-        topRoute == null -> "${gatewayId}:root:${activeTab.key}"
-        else -> "${gatewayId}:${activeTab.key}:${topRoute.routeKey}"
+      // Keep visited top-level tabs alive in Composition (bounded to visible bottom tabs + active tab)
+      // so switching tabs is a 0ms visibility swap without unmounting lists, chat streams, or WebViews.
+      var visitedTabs by remember(gatewayId) { mutableStateOf(listOf(activeTab)) }
+      if (activeTab !in visitedTabs) {
+        visitedTabs = visitedTabs + activeTab
+      }
+      val visibleTabSet = remember(resolvedSpaceLayout.visibleBottomTabs) {
+        resolvedSpaceLayout.visibleBottomTabs.toSet()
+      }
+      val keepAliveTabs = remember(visitedTabs, visibleTabSet, activeTab) {
+        val kept = visitedTabs.filter { it == activeTab || it in visibleTabSet }
+        if (activeTab in kept) kept else kept + activeTab
       }
       val pageMotionAllowed = rememberMotionAllowed()
-      val routeDepth = if (isConversationsRootChat || topRoute == null) 0 else navState.activeStack.size
+      Box(modifier = Modifier.fillMaxSize()) {
+      for (slotTab in keepAliveTabs) {
+      key(slotTab.key) {
+      val isTabActive = slotTab == activeTab
+      val slotStack = navState.stackFor(slotTab)
+      val slotRawTopRoute = slotStack.lastOrNull()
+      val slotTopRoute = slotRawTopRoute ?: if (slotTab == MobileTab.Conversations) preboundStartupDraftRoute else null
+      val isConversationsRootChat = slotTab == MobileTab.Conversations &&
+        (slotRawTopRoute == null || (slotStack.singleOrNull() is MobileRoute.SessionChat))
+      val renderKey = when {
+        isConversationsRootChat -> "${gatewayId}:root:conversations"
+        slotTopRoute == null -> "${gatewayId}:root:${slotTab.key}"
+        else -> "${gatewayId}:${slotTab.key}:${slotTopRoute.routeKey}"
+      }
+      val routeDepth = if (isConversationsRootChat || slotTopRoute == null) 0 else slotStack.size
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+              if (isTabActive) {
+                placeable.place(0, 0)
+              }
+            }
+          },
+      ) {
       AnimatedContent(
-        targetState = MainRenderTarget(renderKey, activeTab, topRoute, routeDepth),
+        targetState = MainRenderTarget(renderKey, slotTab, slotTopRoute, routeDepth),
         modifier = Modifier.graphicsLayer {
-          if (predictiveBackProgress > 0f && pageMotionAllowed) {
+          if (isTabActive && predictiveBackProgress > 0f && pageMotionAllowed) {
             val scale = 1f - predictiveBackProgress * 0.06f
             val direction = if (predictiveBackFromRight) -1f else 1f
             scaleX = scale
@@ -2950,11 +3015,11 @@ private class MainContentScope(
               xopcPushTransition(pageMotionAllowed)
             targetState.tab == initialState.tab && targetState.depth < initialState.depth ->
               xopcPopTransition(pageMotionAllowed)
-            else -> xopcScreenTransition(pageMotionAllowed)
+            else -> xopcTabSwitchTransition()
           }
         },
         contentKey = { it.stateKey },
-        label = "main-destination",
+        label = "main-destination-${slotTab.key}",
       ) { target ->
         tabStateHolder.SaveableStateProvider(target.stateKey) {
           val route = target.route
@@ -3078,16 +3143,16 @@ private class MainContentScope(
                 onReferenceKindChange = { assistantReferenceKind = it },
                 referenceQuery = assistantReferenceQuery,
                 onReferenceQueryChange = { assistantReferenceQuery = it },
-                agentPickerOpen = agentPickerOpen,
+                agentPickerOpen = isTabActive && agentPickerOpen,
                 onAgentPickerOpenChange = { agentPickerOpen = it },
-                contextOpenModeRequest = contextOpenModeRequest,
+                contextOpenModeRequest = contextOpenModeRequest.takeIf { isTabActive },
                 onContextOpenModeConsumed = { contextOpenModeRequest = null },
                 onOpenScheduleSheet = openScheduleSheet,
                 onActivateChatScheduleDraft = { cid, sid -> onActivateChatScheduleDraft(cid, sid) },
                 onCancelChatScheduleDraft = { cid, sid -> onCancelChatScheduleDraft(cid, sid) },
                 onActionsOpenChange = { assistantActionsOpen = it },
                 onShareConversation = onBeginConversationShare,
-                messageSearchOpen = messageSearchOpen,
+                messageSearchOpen = isTabActive && messageSearchOpen,
                 onMessageSearchOpenChange = { messageSearchOpen = it },
                 onOpenSidebar = openSidebar,
                 onRetryHomeChat = onOpenAssistant,
@@ -3120,7 +3185,7 @@ private class MainContentScope(
                 },
                 generatedMediaAccess = generatedMediaAccess,
                 activeMusic = activeMusic,
-                onInlineMusic = { inlineMusicKey = it },
+                onInlineMusic = { if (isTabActive) inlineMusicKey = it },
                 onExpandMusic = openMusicPlayer,
                 isAdaRoot = isAdaRootSurface,
                 scrollToTopRevision = if (isAdaRootSurface) navState.scrollToTopRevision(MobileTab.Ada) else 0,
@@ -3130,6 +3195,7 @@ private class MainContentScope(
                 sessionTitleOverride = sessionChatRoute?.title,
                 isTaskChatRoute = taskChatRoute != null,
                 isAutomationSetupRoute = automationSetupRoute != null,
+                isActive = isTabActive,
                 taskChrome = { search, options, readAloudAction ->
                   val tid = taskChatRoute?.taskId ?: chatConn.taskConversationTaskId
                   if (tid != null) {
@@ -3286,11 +3352,12 @@ private class MainContentScope(
                 onOpen = { navState.push(it) },
               )
               is MobileRoute.SessionChat -> {
-                if (route.effectiveConversationId == connection.selectedConversationId) {
-                  renderChatSurface(chatConn = connection, isAdaRootSurface = false, sessionChatRoute = route,
-                    isOrdinaryRootSurface = target.tab == MobileTab.Conversations && navState.isAtRoot)
+                val resolvedSessionConn = connection.forSessionChat(route.effectiveConversationId)
+                val atRoot = target.tab == MobileTab.Conversations && slotStack.singleOrNull() is MobileRoute.SessionChat
+                if (resolvedSessionConn != null) {
+                  renderChatSurface(chatConn = resolvedSessionConn, isAdaRootSurface = false, sessionChatRoute = route,
+                    isOrdinaryRootSurface = atRoot)
                 } else {
-                  val atRoot = target.tab == MobileTab.Conversations && navState.isAtRoot
                   ChatRouteLoading("session-chat-back", rootInsets, if (atRoot) openSidebar else ::popCurrentRoute,
                     sidebarGesture = if (atRoot) sidebarGesture else Modifier)
                 }
@@ -3814,6 +3881,10 @@ private class MainContentScope(
             }
           }
         }
+      }
+      }
+      }
+      }
       }
     }
     },

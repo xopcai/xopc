@@ -53,6 +53,7 @@ struct AppRootView: View {
     @State private var dockSearchQuery = ""
     @State private var notesSearchOpen = false
     @State private var notesDetailOpen = false
+    @State private var mountedTabs: Set<MobileTab> = []
     @AppStorage("more.cardOrder") private var storedMoreOrder = ""
     @State private var moreMenu: MoreCardMenuSelection?
     @State private var moreEditingPage: String?
@@ -401,23 +402,26 @@ struct AppRootView: View {
     }
 
     private var homeShellTabs: AnyView {
-        AnyView(
+        let baseTabBarHeight = FloatingTabBar.pillHeight + MobileDockLayout.tabTopPadding + tabBarBottomPadding
+        let overlayBottomOffset = showBottomTabBar ? baseTabBarHeight : 0
+        return AnyView(
             ZStack {
                 tabStack(for: .ada) { adaRootContainer }
                 tabStack(for: .conversations) {
                     sessionChatScreen(route: appState.ordinaryRootRoute, in: .conversations, root: true)
                 }
                 tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
-                if appState.selectedTab == .notes || appState.visibleBottomTabs.contains(.notes) {
+                if appState.selectedTab == .notes || appState.visibleBottomTabs.contains(.notes) || mountedTabs.contains(.notes) {
                     tabStack(for: .notes) { notesRoot }
                 }
-                if appState.selectedTab == .library || appState.visibleBottomTabs.contains(.library) {
+                if appState.selectedTab == .library || appState.visibleBottomTabs.contains(.library) || mountedTabs.contains(.library) {
                     tabStack(for: .library) { libraryRoot }
                 }
                 ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
                     if case let .pinnedSpace(extensionID) = spaceTab,
                        let space = appState.space(forExtensionID: extensionID)
                     {
+                        let spaceAtRoot = appState.path(for: spaceTab).isEmpty
                         tabStack(for: spaceTab) {
                             SpaceContainerView(
                                 space: space,
@@ -425,8 +429,9 @@ struct AppRootView: View {
                                 buildTracker: appState.spaceBuildTracker,
                                 onRefreshSpaces: { await appState.refreshSpaces() },
                                 isPinnedTabRoot: true,
-                                tabBarInset: (showBottomTabBar ? FloatingTabBar.pillHeight + MobileDockLayout.tabTopPadding + tabBarBottomPadding + 24 : 0)
-                                    + (showDockSearch ? MobileDockLayout.searchHeight : 0),
+                                tabBarInset: spaceAtRoot
+                                    ? baseTabBarHeight + 24 + MobileDockLayout.searchHeight
+                                    : 0,
                                 findInPage: appState.selectedTab == spaceTab ? dockSearchQuery : "",
                                 onOpenSidebar: { setSidebar(true) },
                                 onBack: nil,
@@ -444,8 +449,8 @@ struct AppRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showsShellMusicDock || showBottomTabBar || showDockSearch {
+            .overlay(alignment: .bottom) {
+                if showsShellMusicDock || showDockSearch {
                     VStack(spacing: 0) {
                         if showsShellMusicDock {
                             GeneratedMusicDock(playback: music)
@@ -453,37 +458,43 @@ struct AppRootView: View {
                         if showDockSearch {
                             dockSearchBar
                         }
-                        if showBottomTabBar {
-                            FloatingTabBar(
-                                configuration: appState.gatewayConfiguration,
-                                tabs: appState.visibleBottomTabs,
-                                spaces: appState.spaces,
-                                spaceLabels: appState.spaceLabels,
-                                selectedTab: appState.selectedTab,
-                                assistant: assistantAgent.record(using: appState.gatewayConfiguration),
-                                assistantUnread: unreadState.assistantItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
-                                assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
-                                conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
-                                conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
-                                bottomPadding: tabBarBottomPadding,
-                                onSelect: { tab in
-                                    appState.switchTab(tab)
-                                },
-                                swipeClearController: unreadSwipeController,
-                                onClearUnread: handleSwipeClearUnread
-                            )
-                            .transition(.opacity)
-                        }
                     }
                     .background {
                         if showDockSearch {
                             Color.clear.mobileDockBackdrop(mobileTheme.canvas)
                         }
                     }
+                    .padding(.bottom, overlayBottomOffset)
+                    .animation(nil, value: appState.selectedTab)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if showBottomTabBar {
+                    FloatingTabBar(
+                        configuration: appState.gatewayConfiguration,
+                        tabs: appState.visibleBottomTabs,
+                        spaces: appState.spaces,
+                        spaceLabels: appState.spaceLabels,
+                        selectedTab: appState.selectedTab,
+                        assistant: assistantAgent.record(using: appState.gatewayConfiguration),
+                        assistantUnread: unreadState.assistantItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
+                        assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
+                        conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
+                        conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
+                        bottomPadding: tabBarBottomPadding,
+                        onSelect: { tab in
+                            appState.switchTab(tab)
+                        },
+                        swipeClearController: unreadSwipeController,
+                        onClearUnread: handleSwipeClearUnread
+                    )
                 }
             }
             .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
-            .onChange(of: appState.selectedTab) { closeDockSearch() }
+            .onChange(of: appState.selectedTab, initial: true) { _, tab in
+                mountedTabs.insert(tab)
+                closeDockSearch()
+            }
             .onChange(of: dockSearchAvailable) { _, allowed in
                 if !allowed {
                     closeDockSearch()
@@ -792,6 +803,7 @@ struct AppRootView: View {
             .allowsHitTesting(isSelected)
             .accessibilityHidden(!isSelected)
             .zIndex(isSelected ? 1 : 0)
+            .animation(nil, value: isSelected)
         )
     }
 
@@ -1011,7 +1023,7 @@ struct AppRootView: View {
         let page = showsSidebar ? "root" : tab.accessibilityID
         let moreEditing = moreEditingPage == page
         let query = showsSidebar ? dockSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let dockClearance = showsSidebar && showDockSearch && showBottomTabBar
+        let dockClearance = showsSidebar && !moreEditing
             ? MobileDockLayout.searchHeight + MobileDockLayout.tabTopPadding + FloatingTabBar.pillHeight + tabBarBottomPadding
             : 0
         return AnyView(
@@ -1440,12 +1452,13 @@ struct AppRootView: View {
     }
 
     private var notesRoot: some View {
-        NotesView(
+        let notesHasTabBar = appState.path(for: .notes).isEmpty && !notesSearchOpen && !notesDetailOpen
+        return NotesView(
             configuration: appState.gatewayConfiguration,
             onOpenConversation: appState.openConversation,
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .notes),
-            tabBarClearance: showBottomTabBar ? max(0, rootComposerBottomSpacing - MobileDockLayout.searchTabPadding) : 0,
+            tabBarClearance: notesHasTabBar ? max(0, rootComposerBottomSpacing - MobileDockLayout.searchTabPadding) : 0,
             onSearchOpenChange: { notesSearchOpen = $0 },
             onDetailPresentedChange: { notesDetailOpen = $0 }
         )
@@ -1474,7 +1487,8 @@ struct AppRootView: View {
             },
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .library),
-            dockSearchQuery: appState.selectedTab == .library ? dockSearchQuery : ""
+            dockSearchQuery: appState.selectedTab == .library ? dockSearchQuery : "",
+            dockSearchClearance: MobileDockLayout.searchHeight
         )
     }
 

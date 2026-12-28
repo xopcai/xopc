@@ -90,12 +90,13 @@ export class XopcNoteViewModel {
     this.cancelSaveTimer();
   }
 
-  async list(more: boolean = false, replace: boolean = false): Promise<void> {
+  async list(more: boolean = false, replace: boolean = false, silent: boolean = false): Promise<void> {
     if ((this.loading || this.loadingMore) && !(replace && this.listInFlight)) return;
     if (more && !this.hasMore) return;
     this.listInFlight = true;
     const generation = ++this.generation;
-    this.loadingMore = more; this.loading = !more;
+    const showForegroundLoading = !more && !(silent && this.items.length > 0);
+    this.loadingMore = more; this.loading = showForegroundLoading;
     this.error = '';
     try {
       const offset = more ? this.listOffset : 0;

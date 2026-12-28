@@ -1,9 +1,11 @@
 import { motion } from 'motion/react';
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { UI_SPRING } from '@/lib/motion';
+import { preloadRouteForPath } from '@/lib/route-preload';
 import {
   MOBILE_PRIMARY_SECTIONS,
   productSectionAtLocation,
@@ -19,6 +21,30 @@ export function MobilePrimaryNav() {
   const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
   const copy = messages(language).productNavigation;
   const activeSection = productSectionAtLocation(pathname, search);
+
+  // Warm the primary mobile tab chunks during idle time so first-time tab switches
+  // never fall back to a loading skeleton flash.
+  useEffect(() => {
+    const warm = () => {
+      for (const sectionId of MOBILE_PRIMARY_SECTIONS) {
+        const section = productSectionDefinition(sectionId);
+        const to = resolveRememberedRoute(rememberedRoutes, `nav:${sectionId}`, section.path, sectionId === activeSection);
+        preloadRouteForPath(to);
+      }
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warm, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warm, 350);
+    return () => window.clearTimeout(timer);
+    // Warm once when mounted; pointerdown/focus handles remembered-route updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <nav
@@ -48,6 +74,8 @@ export function MobilePrimaryNav() {
               key={sectionId}
               to={to}
               aria-current={active ? 'page' : undefined}
+              onPointerDown={() => preloadRouteForPath(to)}
+              onFocus={() => preloadRouteForPath(to)}
               className={cn(
                 'relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1.5',
                 'text-[11px] leading-3.5 font-medium transition-[color,transform] duration-150 select-none active:scale-[0.96]',

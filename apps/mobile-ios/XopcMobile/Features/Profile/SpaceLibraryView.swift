@@ -94,6 +94,7 @@ struct SpaceLibraryView: View {
     var onOpenSidebar: (() -> Void)?
     var retapToken = 0
     var dockSearchQuery: String?
+    var dockSearchClearance: CGFloat = 0
     @Environment(\.locale) private var locale
     @Environment(\.mobileTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -288,7 +289,7 @@ struct SpaceLibraryView: View {
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 24, for: .scrollContent)
+            .contentMargins(.bottom, 24 + dockSearchClearance, for: .scrollContent)
             .refreshable { await load(filters) }
             .onChange(of: retapToken) {
                 guard retapToken > 0 else { return }

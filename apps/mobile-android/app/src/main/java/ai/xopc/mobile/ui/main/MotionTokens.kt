@@ -230,6 +230,9 @@ internal fun xopcScreenTransition(motionAllowed: Boolean): ContentTransform {
     fadeOut(tween(exitMs, easing = XopcMotionTokens.StandardEasing))
 }
 
+internal fun xopcTabSwitchTransition(): ContentTransform =
+  EnterTransition.None togetherWith ExitTransition.None
+
 internal fun xopcPushTransition(motionAllowed: Boolean): ContentTransform {
   val enterMs = xopcMotionDuration(XopcMotionTokens.StandardMs, motionAllowed)
   val exitMs = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)

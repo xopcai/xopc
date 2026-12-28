@@ -63,6 +63,7 @@ export struct XopcNotesTabView {
   @Local contentWidth: number = 0;
   @Local selectedId: string = '';
   private initialized: boolean = false;
+  private lastActiveRefreshAtMs: number = 0;
   private searchTimer: number = -1;
 
   @Monitor('dockSearchQuery')
@@ -203,10 +204,15 @@ export struct XopcNotesTabView {
     }
     if (!this.initialized) {
       this.initialized = true;
+      this.lastActiveRefreshAtMs = Date.now();
       const context = this.getUIContext().getHostContext() as common.Context;
       void this.model.start(context, '', this.initialStatus);
     } else {
-      void this.model.list();
+      const now = Date.now();
+      if (!this.model.items.length || this.model.error || now - this.lastActiveRefreshAtMs >= 15000) {
+        this.lastActiveRefreshAtMs = now;
+        void this.model.list(false, false, true);
+      }
     }
   }
 

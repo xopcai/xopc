@@ -1598,6 +1598,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     if (snap.conversationId == current.me.agent?.conversationId) {
       mutableState.update { it.copy(assistantChatSnapshot = snap) }
+    } else if (current.taskConversationTaskId == null && !current.automationConfigurationChat) {
+      mutableState.update { it.copy(ordinaryChatSnapshot = snap) }
     }
   }
 
