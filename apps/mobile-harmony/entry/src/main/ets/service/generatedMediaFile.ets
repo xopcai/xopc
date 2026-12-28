@@ -26,7 +26,7 @@ export async function gatewayMediaPlaybackUrl(path: string): Promise<string> {
 
 export function generatedMediaContentPath(kind: XopcGeneratedMediaKind, conversationId: string, id: string): string {
   return generatedMediaPath(kind, conversationId) + '/' + encodeURIComponent(id)
-    + (kind === 'music' ? '/audio' : kind === 'image' ? '/images/0' : '/video');
+    + (kind === 'music' ? '/audio' : '/video');
 }
 
 export async function removeGeneratedMediaFile(path: string): Promise<void> {
