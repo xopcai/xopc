@@ -42,7 +42,20 @@ export function BrowserHandoff({ conversationId, gatewayId, deviceId, zh }: {
         await chrome.windows.update(tab.windowId, { focused: true });
         await chrome.tabs.update(pending.tabId, { active: true });
       } else {
-        if (!tab.url || URL.parse(tab.url)?.origin !== pending.origin) {
+        const parsedTabUrl = tab.url ? URL.parse(tab.url) : null;
+        const expectedUrl = URL.parse(pending.origin);
+        const originCompatible = Boolean(
+          parsedTabUrl
+          && expectedUrl
+          && parsedTabUrl.protocol === expectedUrl.protocol
+          && parsedTabUrl.port === expectedUrl.port
+          && (
+            parsedTabUrl.origin === pending.origin
+            || parsedTabUrl.hostname.endsWith(`.${expectedUrl.hostname}`)
+            || expectedUrl.hostname.endsWith(`.${parsedTabUrl.hostname}`)
+          ),
+        );
+        if (!parsedTabUrl || !originCompatible) {
           throw new Error(zh ? '请在原标签返回原站点后交还。' : 'Return to the original site in the same Chrome tab.');
         }
         const status = await chrome.runtime.sendMessage({ type: 'browser/get-status' });
@@ -54,7 +67,9 @@ export function BrowserHandoff({ conversationId, gatewayId, deviceId, zh }: {
           throw new Error(zh ? '当前 Gateway 已切换。' : 'The active Gateway changed.');
         }
         const response = await gatewayFetch(`${path}/handback`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending),
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ waitId: pending.waitId, tabId: pending.tabId, origin: parsedTabUrl.origin }),
         }, profile);
         if (!response.ok) {
           const result = await response.json() as { error?: { message?: string } };

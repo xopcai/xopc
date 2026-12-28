@@ -192,7 +192,7 @@ export class BrowserRuntimeHost {
         },
         requestApproval: actionApprovalFn
           ? async (conversationId, approval) => {
-              const res = await actionApprovalFn(conversationId, {
+              return actionApprovalFn(conversationId, {
                 sessionId: manager.getSessionId(conversationId) ?? 'active',
                 tabId: 'active',
                 documentId: approval.destination,
@@ -202,12 +202,11 @@ export class BrowserRuntimeHost {
                 nodes: [],
                 changes: { added: [], changed: [], removed: [] },
               }, approval);
-              return res === 'approved';
             }
           : undefined,
         requestCrossDomainApproval: navApprovalFn
           ? async (conversationId, fromOrigin, toUrl) => {
-              const res = await navApprovalFn(conversationId, {
+              return navApprovalFn(conversationId, {
                 sessionId: manager.getSessionId(conversationId) ?? 'active',
                 tabId: 'active',
                 documentId: fromOrigin,
@@ -217,7 +216,6 @@ export class BrowserRuntimeHost {
                 nodes: [],
                 changes: { added: [], changed: [], removed: [] },
               }, toUrl);
-              return res === 'approved';
             }
           : undefined,
       });

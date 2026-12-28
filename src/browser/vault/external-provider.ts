@@ -41,8 +41,8 @@ export async function detectExternalVaultProviders(): Promise<ExternalVaultProvi
       ...(op.version ? { version: op.version } : {}),
       mode: 'read_only',
       hint: op.installed
-        ? 'Detected local 1Password CLI. Export CSV or use local Vault for zero-knowledge autofill.'
-        : 'Install 1Password CLI (`op`) or import a Chrome/1Password CSV file into local Vault.',
+        ? 'Detected local 1Password CLI. Enter `op://vault/item/field` in the Password field for live zero-storage autofill, or import CSV.'
+        : 'Install 1Password CLI (`op`) for live `op://` references, or import a Chrome/1Password CSV file into local Vault.',
     },
     {
       id: 'bitwarden',

@@ -4,7 +4,7 @@ import type { BrowserContext, CDPSession, ElementHandle, FrameLocator, Locator, 
 import { redactBrowserUrl, type ManagedBrowserTabSummary } from '@xopcai/browser-control-contract';
 
 import type { Config } from '../../config/schema.js';
-import type { BrowserActionApproval, NormalizedViewportRect } from '../browser-approval.js';
+import type { BrowserActionApproval, BrowserApprovalOutcome, NormalizedViewportRect } from '../browser-approval.js';
 import type { BrowserHostFactsLedger } from '../host-facts.js';
 import {
   BrowserProtectedState,
@@ -90,8 +90,8 @@ export interface GuardedPageOptions {
   allowedUploadRoots?: string[];
   navigationOrigin?: string;
   getControlEpoch?: () => number;
-  requestApproval?: (approval: BrowserActionApproval) => Promise<boolean>;
-  requestCrossDomainApproval?: (fromOrigin: string, toUrl: string) => Promise<boolean>;
+  requestApproval?: (approval: BrowserActionApproval) => Promise<boolean | BrowserApprovalOutcome>;
+  requestCrossDomainApproval?: (fromOrigin: string, toUrl: string) => Promise<boolean | BrowserApprovalOutcome>;
   attachedTabConstraint?: {
     readOnly?: boolean;
     allowedOrigin?: string;
@@ -109,7 +109,7 @@ export interface GuardedPageOptions {
 
 export class GuardedBrowserInterrupt extends Error {
   constructor(
-    readonly code: 'TAKEOVER_REQUIRED' | 'BLOCKED_URL' | 'POLICY_REQUIRES_USER' | 'ABORTED',
+    readonly code: 'TAKEOVER_REQUIRED' | 'APPROVAL_WAITING' | 'BLOCKED_URL' | 'POLICY_REQUIRES_USER' | 'ABORTED',
     message: string,
     readonly takeover?: BrowserTakeoverRequest,
   ) {
@@ -265,6 +265,12 @@ export class GuardedPageController {
     this.getProtectedState().enter(this.safePageUrl(), values);
   }
 
+  private normalizeApprovalOutcome(res: boolean | BrowserApprovalOutcome): BrowserApprovalOutcome {
+    if (res === true || res === 'approved') return 'approved';
+    if (res === 'waiting') return 'waiting';
+    return 'denied';
+  }
+
   isProtected(): boolean {
     return this.getProtectedState().isActive(this.safePageUrl());
   }
@@ -384,8 +390,17 @@ export class GuardedPageController {
           return false;
         }
         if (policy === 'ask' && this.options.requestCrossDomainApproval) {
-          const approved = await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl));
-          if (!approved) {
+          const decision = this.normalizeApprovalOutcome(
+            await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl)),
+          );
+          if (decision === 'waiting') {
+            this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+              'APPROVAL_WAITING',
+              `Waiting for user approval to open ${nextOrigin}.`,
+            ));
+            return false;
+          }
+          if (decision !== 'approved') {
             this.recordBlocked('route', 'BLOCKED_URL', `Cross-domain navigation to ${nextOrigin} was denied by the user.`, rawUrl);
             return false;
           }
@@ -946,13 +961,20 @@ export class GuardedPageController {
         if (!this.options.requestApproval) {
           return this.ok({ approved: false, reason: 'No interactive approval channel is available.' });
         }
-        const approved = await this.options.requestApproval({
+        const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
           operation: 'Submit form',
           destination: redactBrowserUrl(this.safePageUrl()),
           fingerprint: hashFingerprint(`confirm:${summary}:${detail}:${this.safePageUrl()}`),
           summary: detail ? `${summary} (${detail})` : summary,
-        });
-        return this.ok({ approved });
+        }));
+        if (decision === 'waiting') {
+          this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+            'APPROVAL_WAITING',
+            `Waiting for user approval: ${summary}`,
+          ));
+          throw this.pendingInterrupt!;
+        }
+        return this.ok({ approved: decision === 'approved' });
       }
 
       case 'playbooks.list': {
@@ -1391,8 +1413,17 @@ export class GuardedPageController {
         throw new GuardedBrowserInterrupt('BLOCKED_URL', msg);
       }
       if (policy === 'ask' && this.options.requestCrossDomainApproval) {
-        const approved = await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl));
-        if (!approved) {
+        const decision = this.normalizeApprovalOutcome(
+          await this.options.requestCrossDomainApproval(this.activeOrigin, redactBrowserUrl(rawUrl)),
+        );
+        if (decision === 'waiting') {
+          this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+            'APPROVAL_WAITING',
+            `Waiting for user approval to open ${nextOrigin}.`,
+          ));
+          throw this.pendingInterrupt!;
+        }
+        if (decision !== 'approved') {
           throw new Error(`Cross-domain navigation to ${nextOrigin} was denied by the user.`);
         }
         this.approvedNavigationOrigins.add(nextOrigin);
@@ -1554,14 +1585,21 @@ export class GuardedPageController {
       throw new Error(`Consequential browser action ("${meta.text || label}") is denied by security policy.`);
     }
     if (policy === 'ask' && this.options.requestApproval) {
-      const approved = await this.options.requestApproval({
+      const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
         operation: 'Submit form',
         destination: redactBrowserUrl(currentUrl),
         fingerprint: hashFingerprint(`click:${meta.tag}:${meta.text}:${currentUrl}`),
         summary: meta.text ? `${label}: "${meta.text}"` : label,
         targetRect: normalizeRect(box, vp),
-      });
-      if (!approved) {
+      }));
+      if (decision === 'waiting') {
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'APPROVAL_WAITING',
+          `Waiting for user approval for "${meta.text || label}".`,
+        ));
+        throw this.pendingInterrupt!;
+      }
+      if (decision !== 'approved') {
         throw new Error(`User declined browser action: "${meta.text || label}".`);
       }
     }
@@ -1642,14 +1680,21 @@ export class GuardedPageController {
     if (policy === 'deny') throw new Error(`Consequential click ("${label || 'submit'}") is denied by policy.`);
     if (policy === 'ask' && this.options.requestApproval) {
       const vp = this.options.liveHandle.getViewport();
-      const approved = await this.options.requestApproval({
+      const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
         operation: 'Submit form',
         destination: redactBrowserUrl(currentUrl),
         fingerprint: hashFingerprint(`point:${Math.round(x)},${Math.round(y)}:${label}:${currentUrl}`),
         summary: `Click "${label || 'submit'}"`,
         targetRect: normalizeRect({ x: Math.max(0, x - 24), y: Math.max(0, y - 16), width: 48, height: 32 }, vp),
-      });
-      if (!approved) throw new Error(`User declined click on "${label || 'submit'}".`);
+      }));
+      if (decision === 'waiting') {
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'APPROVAL_WAITING',
+          `Waiting for user approval to click "${label || 'submit'}".`,
+        ));
+        throw this.pendingInterrupt!;
+      }
+      if (decision !== 'approved') throw new Error(`User declined click on "${label || 'submit'}".`);
     }
     this.writeGuard.recordSubmit(currentUrl, info.tag || 'button', label || 'submit');
   }
@@ -1681,14 +1726,21 @@ export class GuardedPageController {
       const box = await locator.boundingBox({ timeout: timeoutMs ? Math.min(timeoutMs, 3_000) : 3_000 }).catch(() => null);
       const vp = this.options.liveHandle.getViewport();
       const summary = `Upload ${staged.length} file(s): ${filePaths.map((p) => p.split(/[\\/]/).pop()).join(', ')}`;
-      const approved = await this.options.requestApproval({
+      const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
         operation: 'Upload files',
         destination: redactBrowserUrl(this.safePageUrl()),
         fingerprint: hashFingerprint(`upload:${staged.join('|')}:${this.safePageUrl()}`),
         summary,
         targetRect: normalizeRect(box, vp),
-      });
-      if (!approved) throw new Error('User declined file upload.');
+      }));
+      if (decision === 'waiting') {
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'APPROVAL_WAITING',
+          `Waiting for user approval: ${summary}`,
+        ));
+        throw this.pendingInterrupt!;
+      }
+      if (decision !== 'approved') throw new Error('User declined file upload.');
     }
 
     return staged;
@@ -1706,6 +1758,16 @@ export class GuardedPageController {
 
     if (meta.policy === 'manual_only' || meta.sensitiveOrigin) {
       const reason = `Vault credential "${meta.label}" requires manual login (${meta.sensitiveOrigin ? 'sensitive/financial site' : 'manual_only'}).`;
+      this.options.vault.recordAudit({
+        action: 'denied',
+        credentialId: meta.id,
+        origin: currentOrigin,
+        actorKind: 'agent',
+        actorLabel: meta.label,
+        conversationId: this.options.taskKey,
+        outcome: 'denied',
+        detail: meta.sensitiveOrigin ? 'Sensitive financial origin requires manual login' : 'Policy is manual_only',
+      });
       this.triggerFatalInterrupt(new GuardedBrowserInterrupt('TAKEOVER_REQUIRED', reason, {
         category: 'login',
         reason,
@@ -1726,13 +1788,41 @@ export class GuardedPageController {
         }));
         throw this.pendingInterrupt!;
       }
-      const approved = await this.options.requestApproval({
+      const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
         operation: 'Fill saved login',
         destination: currentOrigin,
         fingerprint: `${credentialId}:${meta.updatedAt}`,
         summary: `Fill saved ${isTotp ? '2FA code' : 'login'} "${meta.label}" (${meta.usernameHint})`,
-      });
-      if (!approved) throw new Error(`User declined Vault fill for "${meta.label}".`);
+        vaultCredentialId: meta.id,
+        allowAlwaysAuto: !meta.sensitiveOrigin,
+      }));
+      if (decision === 'waiting') {
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'APPROVAL_WAITING',
+          `Waiting for user approval to fill saved ${isTotp ? '2FA code' : 'login'} "${meta.label}".`,
+        ));
+        throw this.pendingInterrupt!;
+      }
+      if (decision !== 'approved') {
+        this.options.vault.recordAudit({
+          action: 'denied',
+          credentialId: meta.id,
+          origin: currentOrigin,
+          actorKind: 'agent',
+          actorLabel: meta.label,
+          conversationId: this.options.taskKey,
+          outcome: 'denied',
+          detail: 'User chose to sign in manually',
+        });
+        const reason = `User declined Vault autofill for "${meta.label}" and chose to sign in manually.`;
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt('TAKEOVER_REQUIRED', reason, {
+          category: 'login',
+          reason,
+          url: redactBrowserUrl(currentUrl),
+          title: await this.safePageTitle(),
+        }));
+        throw this.pendingInterrupt!;
+      }
 
       // Guard against TOCTOU: abort if the page navigated away or the credential changed during approval.
       const postOrigin = safeOrigin(this.safePageUrl());
@@ -1746,7 +1836,7 @@ export class GuardedPageController {
     }
 
     if (isTotp) {
-      const generated = this.options.vault.generateTotpForOrigin(credentialId, currentUrl);
+      const generated = await this.options.vault.generateTotpForOriginAsync(credentialId, currentUrl);
       const fillResult = await this.options.liveHandle.fillTotpCode(
         currentOrigin,
         generated.code,
@@ -1761,6 +1851,7 @@ export class GuardedPageController {
         origin: currentOrigin,
         actorKind: 'agent',
         actorLabel: meta.label,
+        conversationId: this.options.taskKey,
         outcome: fillResult.filled ? 'ok' : 'error',
         detail: fillResult.filled ? 'Filled via isolated world' : 'No OTP field matched',
       });
@@ -1771,7 +1862,7 @@ export class GuardedPageController {
       return this.ok({ filled: fillResult.filled, expiresInSeconds: generated.remainingSeconds });
     }
 
-    const resolved = this.options.vault.resolveSecretForOrigin(credentialId, currentUrl);
+    const resolved = await this.options.vault.resolveSecretForOriginAsync(credentialId, currentUrl);
     const fillResult = await this.options.liveHandle.fillCredentials(
       currentOrigin,
       {
@@ -1793,6 +1884,7 @@ export class GuardedPageController {
       origin: currentOrigin,
       actorKind: 'agent',
       actorLabel: meta.label,
+      conversationId: this.options.taskKey,
       outcome: (fillResult.filledUsername || fillResult.filledPassword) ? 'ok' : 'error',
       detail: `username=${fillResult.filledUsername}, password=${fillResult.filledPassword}`,
     });

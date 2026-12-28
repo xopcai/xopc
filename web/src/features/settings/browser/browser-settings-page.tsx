@@ -36,9 +36,27 @@ export function AgentBrowserSettingsPage() {
     }
   }, [form, searchParams, vm.update]);
 
-  const driverOptions = [
-    { value: 'managed_chrome', label: zh ? '受管真实 Chrome（推荐）' : 'Managed Real Chrome (recommended)' },
-    { value: 'chrome_attach', label: zh ? '附着本机 Chrome（零重登）' : 'Attach running Chrome (zero re-login)' },
+  const isCustomEngine = form?.driverKind === 'electron' || form?.driverKind === 'playwright' || form?.driverKind === 'cdp';
+  const primaryIntent = form?.driverKind === 'chrome_attach' || form?.driverKind === 'extension'
+    ? 'my_chrome'
+    : isCustomEngine
+      ? 'custom'
+      : 'managed';
+
+  const primaryIntentOptions = [
+    { value: 'managed', label: zh ? '内置托管浏览器（推荐，隔离免打扰）' : 'Built-in managed browser (recommended)' },
+    { value: 'my_chrome', label: zh ? '连接我的 Chrome（复用已有登录态）' : 'Use my Chrome (reuse existing sign-ins)' },
+    ...(isCustomEngine ? [{ value: 'custom', label: zh ? `自定义引擎（${form?.driverKind}）` : `Custom engine (${form?.driverKind})` }] : []),
+  ];
+
+  const chromeAttachModeOptions = [
+    { value: 'chrome_attach', label: zh ? '原生远程调试附着 Chrome 136+（推荐，免装扩展）' : 'Native Chrome 136+ attach (recommended, no extension)' },
+    { value: 'extension', label: zh ? 'Chrome 扩展桥接（远程/旧版 Chrome）' : 'Chrome extension bridge (remote / older Chrome)' },
+  ];
+
+  const customEngineOptions = [
+    { value: 'managed_chrome', label: zh ? '受管真实 Chrome（默认）' : 'Managed Real Chrome (default)' },
+    { value: 'chrome_attach', label: zh ? '附着本机 Chrome' : 'Attach running Chrome' },
     { value: 'extension', label: zh ? 'Chrome 扩展' : 'Chrome extension' },
     { value: 'electron', label: zh ? 'Electron 内嵌浏览器' : 'Electron embedded browser' },
     { value: 'playwright', label: zh ? 'Playwright Chromium（兼容模式）' : 'Playwright Chromium (legacy)' },
@@ -62,7 +80,31 @@ export function AgentBrowserSettingsPage() {
         </section>
 
         <Section title={zh ? '连接方式' : 'Browser connection'}>
-          <PopoverSelect ariaLabel={zh ? '浏览器连接' : 'Browser connection'} value={form.driverKind} options={driverOptions} placeholder={zh ? '选择连接方式' : 'Choose a connection'} allowEmpty={false} onChange={(driverKind) => vm.update({ driverKind: driverKind as typeof form.driverKind })} />
+          <PopoverSelect
+            ariaLabel={zh ? '浏览器连接' : 'Browser connection'}
+            value={primaryIntent}
+            options={primaryIntentOptions}
+            placeholder={zh ? '选择连接方式' : 'Choose a connection'}
+            allowEmpty={false}
+            onChange={(intent) => {
+              if (intent === 'managed') vm.update({ driverKind: 'managed_chrome' });
+              else if (intent === 'my_chrome') {
+                vm.update({ driverKind: form.driverKind === 'extension' ? 'extension' : 'chrome_attach' });
+              }
+            }}
+          />
+          {primaryIntent === 'my_chrome' ? (
+            <Field label={zh ? 'Chrome 连接协议' : 'Chrome connection method'}>
+              <PopoverSelect
+                ariaLabel={zh ? 'Chrome 连接协议' : 'Chrome connection method'}
+                value={form.driverKind}
+                options={chromeAttachModeOptions}
+                placeholder={zh ? '选择连接协议' : 'Choose method'}
+                allowEmpty={false}
+                onChange={(driverKind) => vm.update({ driverKind: driverKind as typeof form.driverKind })}
+              />
+            </Field>
+          ) : null}
           <BrowserSettingsDisclosure name="connection-help" title={zh ? '了解此连接方式' : 'About this connection'} inset icon={<Info className="size-4" />}><DriverDescription kind={form.driverKind} zh={zh} /></BrowserSettingsDisclosure>
 
           {form.driverKind === 'managed_chrome' ? <BrowserSettingsDisclosure name="managed-chrome-options" title={zh ? '运行选项' : 'Launch options'} summary={form.windowMode === 'headless' ? (zh ? '无头后台' : 'Headless') : form.startMinimized ? (zh ? '后台静默 · 接管贴靠' : 'Quiet · Dock on takeover') : (zh ? '始终显示窗口' : 'Visible window')} inset>
@@ -195,9 +237,74 @@ export function AgentBrowserSettingsPage() {
             <Section title={zh ? '执行限制' : 'Execution limits'} icon={<Gauge className="size-4" />}>
               <div className="grid gap-4 sm:grid-cols-2"><NumberField label={zh ? '操作超时（毫秒）' : 'Action timeout (ms)'} min={1_000} max={120_000} step={1_000} value={form.actionTimeoutMs} onChange={(actionTimeoutMs) => vm.update({ actionTimeoutMs })} /><NumberField label={zh ? '会话超时（毫秒）' : 'Session timeout (ms)'} min={60_000} max={3_600_000} step={60_000} value={form.sessionTimeoutMs} onChange={(sessionTimeoutMs) => vm.update({ sessionTimeoutMs })} /></div>
             </Section>
+
+            <Section title={zh ? '开发者 / 自定义驱动引擎' : 'Developer / custom driver engine'} icon={<Settings2 className="size-4" />}>
+              <Field
+                label={zh ? '底层浏览器驱动' : 'Underlying browser driver'}
+                description={zh ? '仅用于调试或兼容特定环境（Electron / Playwright / 自定义 CDP）。日常使用建议保持顶部默认连接方式。' : 'For debugging or custom environments (Electron / Playwright / raw CDP).'}
+              >
+                <PopoverSelect
+                  ariaLabel={zh ? '底层浏览器驱动' : 'Underlying browser driver'}
+                  value={form.driverKind}
+                  options={customEngineOptions}
+                  placeholder={zh ? '选择底层驱动' : 'Choose driver'}
+                  allowEmpty={false}
+                  onChange={(driverKind) => vm.update({ driverKind: driverKind as typeof form.driverKind })}
+                />
+              </Field>
+            </Section>
           </>
         </BrowserSettingsDisclosure>
-        <BrowserSettingsDisclosure name="access" title={zh ? '访问策略' : 'Access policies'} summary={zh ? '权限与私网' : 'Permissions'} icon={<LockKeyhole className="size-5" />}>
+        <BrowserSettingsDisclosure name="access" title={zh ? '访问策略' : 'Access policies'} summary={zh ? '域名、权限与私网' : 'Domains & permissions'} icon={<LockKeyhole className="size-5" />}>
+          <BrowserSettingsDisclosure
+            name="domain-policy"
+            title={zh ? '域名访问边界与混合路由' : 'Domain boundaries & routing'}
+            inset
+            summary={form.domainPolicyMode === 'allowlist' ? (zh ? '白名单模式' : 'Allowlist mode') : (zh ? '开放 + 黑名单' : 'Open + denylist')}
+          >
+            <Field label={zh ? '域名策略模式' : 'Domain policy mode'}>
+              <PopoverSelect
+                ariaLabel={zh ? '域名策略模式' : 'Domain policy mode'}
+                value={form.domainPolicyMode}
+                allowEmpty={false}
+                placeholder={zh ? '选择模式' : 'Choose mode'}
+                options={[
+                  { value: 'open', label: zh ? '开放访问（仅拦截黑名单与支付高危页）' : 'Open (block denylist & protected payment pages)' },
+                  { value: 'allowlist', label: zh ? '严格白名单（仅允许下方域名）' : 'Strict allowlist (only listed domains)' },
+                ]}
+                onChange={(mode) => vm.update({ domainPolicyMode: mode as typeof form.domainPolicyMode })}
+              />
+            </Field>
+            {form.domainPolicyMode === 'allowlist' ? (
+              <TextField
+                label={zh ? '允许访问的域名（白名单）' : 'Allowed domains (allowlist)'}
+                description={zh ? '每行一个域名或 *.example.com 通配符。' : 'One lowercase domain or *.example.com wildcard per line.'}
+                multiline
+                value={form.domainAllowlist}
+                onChange={(domainAllowlist) => vm.update({ domainAllowlist })}
+              />
+            ) : null}
+            <TextField
+              label={zh ? '禁止访问的域名（黑名单）' : 'Blocked domains (denylist)'}
+              description={zh ? '每行一个域名或 *.example.com 通配符，命中后直接阻断。' : 'One lowercase domain or *.example.com wildcard per line.'}
+              multiline
+              value={form.domainDenylist}
+              onChange={(domainDenylist) => vm.update({ domainDenylist })}
+            />
+            <TextField
+              label={zh ? '优先走本机 Chrome 的域名' : 'Domains routed to local Chrome'}
+              description={zh ? '每行一个域名或 *.example.com，适合需要本机登录态的特定站点。' : 'One domain or *.example.com per line to prefer your local Chrome bridge.'}
+              multiline
+              value={form.localChromeDomains}
+              onChange={(localChromeDomains) => vm.update({ localChromeDomains })}
+            />
+            <Toggle
+              label={zh ? '支付与结账页强制人工接管' : 'Force manual takeover on payment & checkout pages'}
+              description={zh ? '命中 Stripe / 支付宝 / 微信支付 / 结账确认页时始终暂停并交由你本人操作。' : 'Always pause and hand over to you on payment and checkout flows.'}
+              checked={form.protectedPaymentPatterns}
+              onChange={(protectedPaymentPatterns) => vm.update({ protectedPaymentPatterns })}
+            />
+          </BrowserSettingsDisclosure>
           <BrowserSettingsDisclosure name="private-hosts" title={zh ? "私网访问例外" : "Private network exceptions"} inset summary={form.allowedPrivateHosts || (zh ? "未设置私网例外" : "No private network exceptions")}>
             <TextField label={zh ? '允许访问的私网主机' : 'Allowed private hosts'} description={zh ? '每行一个主机名或 IP，不支持通配符。' : 'One hostname or IP per line. Wildcards are not supported.'} multiline value={form.allowedPrivateHosts} onChange={(allowedPrivateHosts) => vm.update({ allowedPrivateHosts })} />
           </BrowserSettingsDisclosure>

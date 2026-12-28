@@ -2,6 +2,9 @@ import { getActiveClarification, supersedeActiveClarification } from '../storage
 
 export const BROWSER_NAVIGATION_APPROVAL_PREFIX = 'browser-navigate:';
 export const BROWSER_ACTION_APPROVAL_PREFIX = 'browser-action:';
+export const BROWSER_VAULT_AUTO_SCOPE_PREFIX = 'vault_auto:';
+
+export type BrowserApprovalOutcome = 'approved' | 'waiting' | 'denied';
 
 export interface NormalizedViewportRect {
   x: number;
@@ -17,6 +20,10 @@ export interface BrowserActionApproval {
   summary: string;
   /** Optional normalized [0, 1] viewport bounding box of the target control for anchored approval UI. */
   targetRect?: NormalizedViewportRect;
+  /** Vault credential ID when operation === 'Fill saved login'. */
+  vaultCredentialId?: string;
+  /** True when the approval prompt may offer upgrading this credential to policy='auto'. */
+  allowAlwaysAuto?: boolean;
 }
 
 const approvalRects = new Map<string, NormalizedViewportRect>();

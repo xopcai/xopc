@@ -97,6 +97,11 @@ export interface GatewayAgentRunnerOptions {
   ) => { status: 'issued' } | { status: 'needs_foreground'; displayName: string } | { status: 'unavailable' };
   isDeviceForeground?: (endpointId: string) => boolean;
   afterConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput, status: string) => Promise<void>;
+  canTransitionBrowserVaultDenyToTakeover?: (conversationId: string) => boolean;
+  onBrowserVaultApprovalDecision?: (
+    wait: import('@xopcai/gateway-contract').ClarificationWait,
+    decision: 'approve' | 'approve_session' | 'deny',
+  ) => void;
   onSessionInputSettled?: (input: {
     conversationId: string;
     sessionInputId: string;
@@ -764,9 +769,29 @@ export class GatewayAgentRunner {
         }
       }
     }
-    const result = resolveClarification(input);
+    const isVaultManualTakeover = Boolean(
+      wait?.kind === 'approval'
+      && wait.status === 'open'
+      && input.action === 'answer'
+      && wait.approval?.operation === 'Fill saved login'
+      && input.decision === 'deny'
+      && this.opts.canTransitionBrowserVaultDenyToTakeover?.(wait.conversationId),
+    );
+    const result = resolveClarification(isVaultManualTakeover ? { ...input, skipResume: true } : input);
     if (result.ok) {
       this.opts.emit('clarification.updated', result.clarification);
+      if (
+        !result.idempotent
+        && result.clarification.kind === 'approval'
+        && result.clarification.approval?.operation === 'Fill saved login'
+        && (
+          result.clarification.decision === 'approve'
+          || result.clarification.decision === 'approve_session'
+          || result.clarification.decision === 'deny'
+        )
+      ) {
+        this.opts.onBrowserVaultApprovalDecision?.(result.clarification, result.clarification.decision);
+      }
       if (result.clarification.kind === 'approval' && result.clarification.decision === 'approve_session') {
         this.opts.emit('session.approvals.updated', { conversationId: result.clarification.conversationId });
       }

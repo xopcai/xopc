@@ -240,16 +240,16 @@ async function invokeExtensionLiveVaultFill(
 
 function buildVaultLoginResumeNote(result: { filledUsername: boolean; filledPassword: boolean }): string {
   if (result.filledUsername && result.filledPassword) {
-    return '用户已在聊天内通过安全密码本（Vault）向当前页面填入了账号和密码（密码对你不可见）。请先调用 observe 检查当前页面状态，然后点击页面上的登录/提交按钮，并验证是否登录成功或触发了二次验证（如短信验证码、滑块或扫码）；如触发二次验证请再次调用 request_user。';
+    return '用户已在聊天内通过安全凭据库（Vault）向当前页面填入了账号和密码（密码对你不可见）。请先调用 `await page.observe()` 检查当前页面状态，然后点击页面上的登录/提交按钮，并验证是否登录成功或触发了二次验证（如短信验证码、滑块或扫码）；如触发二次验证请再次调用 `await user.takeover({ category: "mfa", reason: "..." })`。';
   }
   if (result.filledUsername) {
-    return '用户已在聊天内通过安全密码本（Vault）向当前页面填入了账号。请先调用 observe 检查当前页面，点击「下一步/继续」进入密码或验证环节；如仍需登录或二次验证请调用 request_user。';
+    return '用户已在聊天内通过安全凭据库（Vault）向当前页面填入了账号。请先调用 `await page.observe()` 检查当前页面，点击「下一步/继续」进入密码或验证环节；如仍需登录或二次验证请调用 `await user.takeover({ category: "login", reason: "..." })`。';
   }
-  return '用户已在聊天内通过安全密码本（Vault）向当前页面填入了密码（密码对你不可见）。请先调用 observe 检查当前页面并点击登录/提交按钮，再验证登录结果。';
+  return '用户已在聊天内通过安全凭据库（Vault）向当前页面填入了密码（密码对你不可见）。请先调用 `await page.observe()` 检查当前页面并点击登录/提交按钮，再验证登录结果。';
 }
 
 function buildVaultOtpResumeNote(): string {
-  return '用户已在聊天内安全填入了验证码/动态码（内容对你不可见）。请先调用 observe 检查当前页面状态，如需点击确认/登录按钮请点击并验证是否登录成功。';
+  return '用户已在聊天内安全填入了验证码/动态码（内容对你不可见）。请先调用 `await page.observe()` 检查当前页面状态，如需点击确认/登录按钮请点击并验证是否登录成功。';
 }
 
 function isActiveMobileDevice(deviceId?: string): boolean {
@@ -503,7 +503,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Take over the browser before filling saved credentials.', 409);
       }
       const liveOrigin = normalizeVaultOrigin(liveStatus.url);
-      const { meta, secret } = service.browserVault.resolveSecretForOrigin(parsed.data.credentialId, liveOrigin);
+      const { meta, secret } = await service.browserVault.resolveSecretForOriginAsync(parsed.data.credentialId, liveOrigin);
       const result = await service.managedBrowserLive.fillVaultCredentials(
         conversationId,
         actorKey,
@@ -566,7 +566,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         throw new ManagedBrowserLiveError('BROWSER_CONTROL_LOST', 'Take over the browser before filling a 2FA code.', 409);
       }
       const liveOrigin = normalizeVaultOrigin(liveStatus.url);
-      const { meta, code, remainingSeconds, period } = service.browserVault.generateTotpForOrigin(parsed.data.credentialId, liveOrigin);
+      const { meta, code, remainingSeconds, period } = await service.browserVault.generateTotpForOriginAsync(parsed.data.credentialId, liveOrigin);
       const result = await service.managedBrowserLive.fillVaultTotp(
         conversationId,
         actorKey,
@@ -721,7 +721,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
       let credentialId: string | undefined;
       let credentials: { username: string; password: string };
       if (data.mode === 'saved') {
-        const resolved = service.browserVault.resolveSecretForOrigin(data.credentialId, target.origin);
+        const resolved = await service.browserVault.resolveSecretForOriginAsync(data.credentialId, target.origin);
         credentialId = resolved.meta.id;
         credentials = { username: resolved.secret.username, password: resolved.secret.password };
       } else {
@@ -901,7 +901,7 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
       let remainingSeconds: number | undefined;
       let period: number | undefined;
       if (data.mode === 'totp') {
-        const generated = service.browserVault.generateTotpForOrigin(data.credentialId, target.origin);
+        const generated = await service.browserVault.generateTotpForOriginAsync(data.credentialId, target.origin);
         credentialId = generated.meta.id;
         code = generated.code;
         remainingSeconds = generated.remainingSeconds;

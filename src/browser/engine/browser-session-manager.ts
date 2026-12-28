@@ -8,7 +8,7 @@ import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
-import type { BrowserActionApproval } from '../browser-approval.js';
+import type { BrowserActionApproval, BrowserApprovalOutcome } from '../browser-approval.js';
 import {
   findDesktopManagedBrowserEndpoint,
   launchUnifiedPlaywrightSession,
@@ -61,8 +61,8 @@ export interface BrowserSessionManagerOptions {
   desktopFillSecret?: string;
   /** Optional override for idle-session reaper sweep cadence (primarily for tests). */
   idleSweepIntervalMs?: number;
-  requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean>;
-  requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean>;
+  requestApproval?: (conversationId: string, approval: BrowserActionApproval) => Promise<boolean | BrowserApprovalOutcome>;
+  requestCrossDomainApproval?: (conversationId: string, fromOrigin: string, toUrl: string) => Promise<boolean | BrowserApprovalOutcome>;
   /** Optional Site Playbook store override (defaults to shared `~/.xopc/browser-playbooks`). */
   playbooks?: SitePlaybookStore;
 }
@@ -172,6 +172,18 @@ export class BrowserSessionManager {
     if (activeFlag) {
       active.activeAbort?.abort(new Error('Human took control of browser session.'));
       void active.liveHandle.clearOverlay();
+    }
+  }
+
+  /** Engage BrowserProtectedState on the active document after external/assistance secret injection. */
+  markProtectedValues(conversationId: string, values: readonly string[]): void {
+    this.sessions.get(conversationId)?.controller.markProtectedValues(values);
+  }
+
+  focusNativeWindowIfAvailable(conversationId: string): void {
+    const active = this.sessions.get(conversationId);
+    if (active?.unified.hasNativeWindow) {
+      void active.unified.focusNativeWindow?.().catch(() => {});
     }
   }
 

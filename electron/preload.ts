@@ -7,7 +7,6 @@ import type { NotificationTarget } from '@xopcai/gateway-contract';
 
 import type {
   BrowserBounds,
-  BrowserSiteLoginRequest,
   ElectronAPI,
   ElectronCloseActivePayload,
   ElectronMenuGroupModel,
@@ -100,7 +99,6 @@ const electronApi = {
       ipcRenderer.invoke('browser:confirm-handoff-switch', input),
     cancelHandoff: (input: { tabId: string }) =>
       ipcRenderer.invoke('browser:cancel-handoff', input),
-    siteLogin: (input: BrowserSiteLoginRequest) => ipcRenderer.invoke('browser:site-login', input),
     captureScreenshot: (id: string) => ipcRenderer.invoke('browser:capture-screenshot', id),
     pickElement: (id: string) => ipcRenderer.invoke('browser:pick-element', id),
     cancelPickElement: (id: string) => ipcRenderer.invoke('browser:cancel-pick-element', id),

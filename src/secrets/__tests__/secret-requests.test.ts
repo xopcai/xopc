@@ -356,6 +356,29 @@ describe('SecretRequests staging, one-use consume, file delivery & sweep', () =>
     expect(await readdir(secrets.filesDir)).toEqual([]);
   });
 
+  it('encrypts staged .bin store entries at rest so plaintext secret never appears on disk', async () => {
+    const rootDir = await makeTempRoot();
+    const secrets = new SecretRequests({ rootDir });
+    const view = makeView({ requestId: 'req-enc', delivery: 'tool' });
+    const secretVal = 'ultra-secret-token-never-plaintext-9911';
+    const ans = await secrets.answer({
+      request: view,
+      submission: { action: 'save', value: secretVal },
+      canUseReference: false,
+      recordAnswer: () => ({ ok: true, request: { ...view, status: 'saved' } }),
+    });
+    expect(ans.status).toBe('saved');
+    const files = await readdir(secrets.storeDir);
+    expect(files.length).toBe(1);
+    const rawOnDisk = await readFile(join(secrets.storeDir, files[0]!), 'utf8');
+    expect(rawOnDisk.startsWith('xopc-sec-v1:')).toBe(true);
+    expect(rawOnDisk).not.toContain(secretVal);
+    expect(rawOnDisk).not.toContain('conv-1');
+
+    const consumed = await secrets.consume({ ref: ans.ref!, conversationId: 'conv-1' });
+    expect(consumed).toBe(secretVal);
+  });
+
   it('preserves exact whitespace in savePasted and handles long delegated conversationIds', async () => {
     const rootDir = await makeTempRoot();
     const secrets = new SecretRequests({ rootDir });

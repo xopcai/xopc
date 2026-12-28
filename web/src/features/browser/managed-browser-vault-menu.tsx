@@ -58,15 +58,12 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHi
   const [tab, setTab] = useState<'list' | 'audit'>('list');
   const [auditItems, setAuditItems] = useState<BrowserVaultAuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [savePolicy, setSavePolicy] = useState<BrowserVaultPolicy>(() => (
-    isSensitiveFinancialOrigin(origin) ? 'manual_only' : 'ask'
-  ));
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState<{ error?: boolean; text?: string; until?: number }>();
   const active = useRef(false);
   const username = useRef<HTMLInputElement>(null);
   const financial = isSensitiveFinancialOrigin(origin);
-  const title = zh ? '密码本' : 'Password Book';
+  const title = zh ? '凭据库' : 'Vault';
 
   useEffect(() => {
     active.current = true;
@@ -168,7 +165,7 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHi
     const password = String(form.get('password') ?? '');
     const totpSecret = String(form.get('totpSecret') ?? '').trim() || undefined;
     const label = String(form.get('label') ?? '').trim() || undefined;
-    const policy: BrowserVaultPolicy = financial && savePolicy === 'auto' ? 'manual_only' : savePolicy;
+    const policy: BrowserVaultPolicy = financial ? 'manual_only' : 'ask';
     const fillAfter = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'fill';
     if (!user || !password) return;
     setBusy('save');
@@ -196,7 +193,7 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHi
       setAdding(false);
       setList(prev => prev && { ...prev, entries: [created, ...prev.entries] });
       if (fillAfter) await fill(created, false, true);
-      else setNotice({ text: zh ? '已保存到密码本。' : 'Saved to password book.' });
+      else setNotice({ text: zh ? '已保存到凭据库。' : 'Saved to Vault.' });
     } catch (error) {
       setNotice({ error: true, text: vaultErrorText(error, zh) });
     } finally {
@@ -208,11 +205,6 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHi
   const hasTotpMatch = Boolean(list?.entries.some(entry => entry.hasTotp));
   const focusReady = count > 0 && Boolean(focusedInputHint) && (focusedInputHint !== 'otp' || hasTotpMatch);
   const field = 'h-9 w-full rounded-lg border border-edge bg-surface-panel px-2.5 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent';
-  const policyChoices: Array<{ value: BrowserVaultPolicy; label: string }> = [
-    { value: 'ask', label: zh ? '每次询问' : 'Ask' },
-    { value: 'manual_only', label: zh ? '仅手动' : 'Manual' },
-    ...(!financial ? [{ value: 'auto' as const, label: zh ? '自动填' : 'Auto' }] : []),
-  ];
   return (
     <Popover.Root open={open} onOpenChange={next => {
       if (busy) return;
@@ -287,34 +279,9 @@ function VaultMenu({ conversationId, clientId, epoch, origin, zh, focusedInputHi
                 <label className="grid gap-1">{zh ? '动态码密钥 2FA（选填）' : '2FA key (optional)'}
                   <input type="password" name="totpSecret" autoComplete="off" placeholder="Base32 / otpauth://" maxLength={512} className={field} />
                 </label>
-                <div className="grid gap-1">
-                  <span>{zh ? '填充策略' : 'Autofill policy'}</span>
-                  <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label={zh ? '填充策略' : 'Autofill policy'}>
-                    {policyChoices.map(choice => {
-                      const selected = savePolicy === choice.value;
-                      return (
-                        <button
-                          key={choice.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => setSavePolicy(choice.value)}
-                          className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-                            selected
-                              ? 'border-accent bg-accent/12 text-accent'
-                              : 'border-edge bg-surface-panel text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          {choice.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <p className="text-fg-muted">{financial ? (zh ? '金融或支付网站仅支持你接管时手动填入。' : 'Financial sites only support manual fill during takeover.')
-                  : savePolicy === 'auto' ? (zh ? '助手可在此网站自动填入此账号。' : 'Your assistant can fill this login automatically on this site.')
-                    : savePolicy === 'manual_only' ? (zh ? '仅在你接管浏览器时手动填入。' : 'Only you can fill this login during takeover.')
-                      : (zh ? '以后助手填入前会先征求你的同意。' : 'Your assistant will ask before filling this login.')}</p>
+                <p className="text-fg-muted">{financial
+                  ? (zh ? '金融或支付网站仅支持你接管时手动填入。' : 'Financial sites only support manual fill during takeover.')
+                  : (zh ? '默认每次填入前先确认，确认时可一键设为以后自动填入。' : 'Asks before filling; you can enable auto-fill when prompted.')}</p>
                 <div className="flex items-center gap-2">
                   <Button type="submit" value="fill" variant="primary" disabled={!!busy} className="h-8 rounded-lg px-3 text-xs">{busy ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存并填入' : 'Save & fill')}</Button>
                   <Button type="submit" variant="secondary" disabled={!!busy} className="h-8 rounded-lg px-3 text-xs">{zh ? '仅保存' : 'Save only'}</Button>

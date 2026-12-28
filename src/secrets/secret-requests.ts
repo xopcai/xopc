@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, stat, unlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,6 +27,8 @@ import { SecretResolver } from './secret-resolver.js';
 
 const log = createLogger('Secrets:Requests');
 const ONE_HOUR_MS = 60 * 60 * 1000;
+const STORE_ENCRYPTION_PREFIX = 'xopc-sec-v1:';
+const STORE_HKDF_INFO = Buffer.from('xopc/secret-request-store/v1', 'utf8');
 
 interface StoredSecretPayload {
   conversationId: string;
@@ -212,6 +214,11 @@ export class SecretRequests {
     return join(this.filesDir, secretFileBasename(ref));
   }
 
+  private async deriveStoreKey(): Promise<Buffer> {
+    const salt = await this.getOrCreateSalt();
+    return Buffer.from(hkdfSync('sha256', salt, Buffer.alloc(0), STORE_HKDF_INFO, 32));
+  }
+
   private async writeStoreEntry(name: string, payload: StoredSecretPayload): Promise<void> {
     if (this.writeStoreEntryHook) {
       await this.writeStoreEntryHook(name);
@@ -219,9 +226,18 @@ export class SecretRequests {
     await ensureSecureDir(this.storeDir);
     const target = this.storePath(name);
     const tmp = `${target}.${randomUUID()}.tmp`;
-    const serialized = JSON.stringify(payload);
+    const key = await this.deriveStoreKey();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from(name, 'utf8'));
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(payload), 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    const encoded = `${STORE_ENCRYPTION_PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${ciphertext.toString('base64')}`;
     try {
-      await writeExclusiveSecureFile(tmp, serialized);
+      await writeExclusiveSecureFile(tmp, encoded);
       await rename(tmp, target);
     } catch (err) {
       await unlink(tmp).catch(() => {});
@@ -235,7 +251,22 @@ export class SecretRequests {
   private async readStoreEntry(name: string): Promise<StoredSecretPayload | undefined> {
     try {
       const raw = await readFile(this.storePath(name), 'utf8');
-      const parsed = JSON.parse(raw) as Partial<StoredSecretPayload>;
+      if (!raw.startsWith(STORE_ENCRYPTION_PREFIX)) {
+        return undefined;
+      }
+      const parts = raw.slice(STORE_ENCRYPTION_PREFIX.length).split(':');
+      if (parts.length !== 3) return undefined;
+      const [ivB64, tagB64, ctB64] = parts as [string, string, string];
+      const iv = Buffer.from(ivB64, 'base64');
+      const tag = Buffer.from(tagB64, 'base64');
+      const ciphertext = Buffer.from(ctB64, 'base64');
+      if (iv.length !== 12 || tag.length !== 16) return undefined;
+      const key = await this.deriveStoreKey();
+      const decipher = createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAAD(Buffer.from(name, 'utf8'));
+      decipher.setAuthTag(tag);
+      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(plaintext) as Partial<StoredSecretPayload>;
       if (
         !parsed ||
         typeof parsed !== 'object' ||
@@ -256,6 +287,10 @@ export class SecretRequests {
     } catch (err) {
       if (isEnoent(err)) return undefined;
       if (err instanceof SyntaxError) return undefined;
+      // Treat auth-tag/decrypt failures on tampered or corrupt .bin entries as unreadable so sweep removes them.
+      if (err instanceof Error && /Unsupported state|unable to authenticate|Invalid initialization vector/i.test(err.message)) {
+        return undefined;
+      }
       throw new SecretRequestError('read_failed', 'Failed to read staged secret');
     }
   }

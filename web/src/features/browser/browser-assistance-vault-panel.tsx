@@ -61,7 +61,6 @@ function AssistanceVaultPanelInner({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [saveToVault, setSaveToVault] = useState(true);
-  const [policy, setPolicy] = useState<BrowserVaultPolicy>('ask');
   const [otpCode, setOtpCode] = useState('');
 
   const [busyKey, setBusyKey] = useState('');
@@ -85,8 +84,6 @@ function AssistanceVaultPanelInner({
       .then((result) => {
         if (stale) return;
         setContext(result);
-        const financial = result.sensitiveOrigin || isSensitiveFinancialOrigin(result.origin);
-        setPolicy(financial ? 'manual_only' : 'ask');
         const qrOnlyColdStart = result.entries.length === 0
           && Boolean(result.formHints && !result.formHints.hasPasswordInput && result.formHints.hasQrLoginCue);
         setShowDirectForm(result.entries.length === 0 && !qrOnlyColdStart);
@@ -159,14 +156,14 @@ function AssistanceVaultPanelInner({
     // Clear plaintext secret from React state while in flight.
     setPassword('');
     try {
-      const effectivePolicy: BrowserVaultPolicy = financial ? 'manual_only' : policy;
+      const effectivePolicy: BrowserVaultPolicy = financial ? 'manual_only' : 'ask';
       const result = await submitAssistanceVaultLogin(conversationId, {
         mode: 'direct',
         assistanceId,
         username: trimmedUser,
         password: typedPassword,
         saveToVault,
-        ...(saveToVault ? { policy: effectivePolicy } : {}),
+        ...(saveToVault ? { deferSaveUntilVerified: true, policy: effectivePolicy } : {}),
         autoResume: true,
       });
       if (!mountedRef.current) return;
@@ -300,12 +297,6 @@ function AssistanceVaultPanelInner({
 
   const inputClass =
     'h-8 w-full rounded-lg border border-edge bg-surface-panel px-2.5 text-xs text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
-
-  const policyChoices: Array<{ value: BrowserVaultPolicy; label: string }> = [
-    { value: 'ask', label: zh ? '每次询问' : 'Ask' },
-    { value: 'manual_only', label: zh ? '仅手动' : 'Manual' },
-    ...(!financial ? [{ value: 'auto' as const, label: zh ? '自动填' : 'Auto' }] : []),
-  ];
 
   return (
     <div
@@ -442,7 +433,7 @@ function AssistanceVaultPanelInner({
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-muted select-none">
                 <input
                   type="checkbox"
@@ -451,35 +442,13 @@ function AssistanceVaultPanelInner({
                   onChange={(event) => setSaveToVault(event.target.checked)}
                   className="size-3.5 rounded border-edge accent-accent"
                 />
-                <span>{zh ? '安全保存到密码本（下次免输）' : 'Securely save to Vault for next time'}</span>
+                <span>{zh ? '登录成功后保存到凭据库（下次免输）' : 'Save to Vault after sign-in succeeds'}</span>
               </label>
-
-              {saveToVault && !financial ? (
-                <div className="flex items-center gap-1" role="radiogroup" aria-label={zh ? '填充策略' : 'Autofill policy'}>
-                  {policyChoices.map((choice) => {
-                    const selected = policy === choice.value;
-                    return (
-                      <button
-                        key={choice.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={busy}
-                        onClick={() => setPolicy(choice.value)}
-                        className={`h-6 flex-1 rounded-md border px-2 text-[11px] transition-colors ${
-                          selected
-                            ? 'border-accent bg-accent-soft font-medium text-accent-fg'
-                            : 'border-edge-subtle bg-surface-panel text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        {choice.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : saveToVault && financial ? (
+              {saveToVault ? (
                 <p className="text-[10.5px] text-fg-subtle">
-                  {zh ? '敏感金融站点将自动设为「仅手动」保护策略。' : 'Financial sites default to manual-only protection.'}
+                  {financial
+                    ? (zh ? '金融站点默认仅允许手动填入。' : 'Financial sites always require manual sign-in.')
+                    : (zh ? '默认每次填入前确认，确认时可一键设为以后自动填入。' : 'Asks before filling; you can enable auto-fill when prompted.')}
                 </p>
               ) : null}
             </div>

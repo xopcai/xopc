@@ -82,7 +82,7 @@ function buildProtectedVariants(value: string): string[] {
 }
 
 /**
- * Runtime Protected State engaged after injecting vault/secure-form secrets into a page.
+ * Runtime Protected State engaged after injecting Vault secrets into a page.
  * Blocks script evaluation, screenshots, and attribute/XPath side-channel selectors while
  * redacting all occurrences of protected values (and encoded spellings) from tool outputs.
  */

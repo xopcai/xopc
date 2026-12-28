@@ -237,6 +237,7 @@ export interface ManagedBrowserLiveRuntimeDeps {
   pinSession: (conversationId: string) => void;
   unpinSession: (conversationId: string) => void;
   setHumanControlled?: (conversationId: string, active: boolean) => void;
+  markProtectedValues?: (conversationId: string, values: readonly string[]) => void;
   suspendForTakeover?: (conversationId: string, checkpoint: BrowserAssistanceCheckpoint) => void;
   resumeBrowserAssistance: (conversationId: string, waitId: string) => void;
   abortRun?: (conversationId: string, runId?: string) => Promise<void> | void;
@@ -650,6 +651,8 @@ export class ManagedBrowserLiveRuntime {
           question: approvalWait.question,
           ...(approvalWait.approval?.riskTier ? { riskTier: approvalWait.approval.riskTier } : {}),
           ...(approvalWait.expiresAt ? { expiresAt: approvalWait.expiresAt } : {}),
+          ...(approvalWait.approval?.allowedDecisions ? { allowedDecisions: approvalWait.approval.allowedDecisions } : {}),
+          ...(approvalWait.approval?.rememberScope?.label ? { rememberLabel: approvalWait.approval.rememberScope.label } : {}),
           ...(approvalTargetRect ? { targetRect: approvalTargetRect } : {}),
         }
       : undefined;
@@ -1068,7 +1071,15 @@ export class ManagedBrowserLiveRuntime {
   ): Promise<{ filledUsername: boolean; filledPassword: boolean; origin: string }> {
     return this.queueVaultInput(conversationId, actorKey, epoch, expectedOrigin, async handle => {
       if (!handle.fillCredentials) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      return { ...await handle.fillCredentials(expectedOrigin, credentials), origin: expectedOrigin };
+      const res = await handle.fillCredentials(expectedOrigin, credentials);
+      const protectedVals = [
+        ...(res.filledPassword ? [credentials.password] : []),
+        ...(res.filledUsername ? [credentials.username] : []),
+      ];
+      if (protectedVals.length > 0) {
+        this.deps.markProtectedValues?.(conversationId, protectedVals);
+      }
+      return { ...res, origin: expectedOrigin };
     });
   }
 
@@ -1081,7 +1092,11 @@ export class ManagedBrowserLiveRuntime {
   ): Promise<{ filled: boolean; origin: string }> {
     return this.queueVaultInput(conversationId, actorKey, epoch, expectedOrigin, async handle => {
       if (!handle.fillTotpCode) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      return { ...await handle.fillTotpCode(expectedOrigin, code), origin: expectedOrigin };
+      const res = await handle.fillTotpCode(expectedOrigin, code);
+      if (res.filled) {
+        this.deps.markProtectedValues?.(conversationId, [code]);
+      }
+      return { ...res, origin: expectedOrigin };
     });
   }
 
@@ -1097,7 +1112,15 @@ export class ManagedBrowserLiveRuntime {
   ): Promise<{ filledUsername: boolean; filledPassword: boolean; origin: string }> {
     return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
       if (!handle.fillCredentials) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      return { ...await handle.fillCredentials(expectedOrigin, credentials), origin: expectedOrigin };
+      const res = await handle.fillCredentials(expectedOrigin, credentials);
+      const protectedVals = [
+        ...(res.filledPassword ? [credentials.password] : []),
+        ...(res.filledUsername ? [credentials.username] : []),
+      ];
+      if (protectedVals.length > 0) {
+        this.deps.markProtectedValues?.(conversationId, protectedVals);
+      }
+      return { ...res, origin: expectedOrigin };
     });
   }
 
@@ -1113,7 +1136,11 @@ export class ManagedBrowserLiveRuntime {
   ): Promise<{ filled: boolean; origin: string }> {
     return this.queueAssistanceVaultInput(conversationId, assistanceId, expectedOrigin, async handle => {
       if (!handle.fillTotpCode) throw new ManagedBrowserLiveError('VAULT_FILL_UNSUPPORTED', 'Autofill is unavailable.', 409);
-      return { ...await handle.fillTotpCode(expectedOrigin, code), origin: expectedOrigin };
+      const res = await handle.fillTotpCode(expectedOrigin, code);
+      if (res.filled) {
+        this.deps.markProtectedValues?.(conversationId, [code]);
+      }
+      return { ...res, origin: expectedOrigin };
     });
   }
 

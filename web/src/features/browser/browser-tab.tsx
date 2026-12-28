@@ -21,7 +21,6 @@ import type { EmbeddedBrowserAvailability } from '../../../../electron/browser/t
 import { resolveBrowserInput, type BrowserSearchEngine } from '../../../../electron/browser/url-policy';
 import { useEmbeddedBrowserStore } from './browser-store';
 import { useBrowserLayout } from './use-browser-layout';
-import { BrowserSiteLogin } from './browser-site-login';
 
 function safeHostname(rawUrl?: string): string {
   if (!rawUrl) return '';
@@ -62,7 +61,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [engine, setEngine] = useState<BrowserSearchEngine>();
   const [chooseSearch, setChooseSearch] = useState(false);
   const [grantMode, setGrantMode] = useState<'act' | 'read'>('read');
-  const [showSiteLogin, setShowSiteLogin] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [pickingElement, setPickingElement] = useState(false);
   const [capturingShot, setCapturingShot] = useState(false);
@@ -407,7 +405,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const isManagedTab = Boolean(managedState || tab.id.startsWith('managed-browser:'));
   const handoffState = state?.handoff;
   const isSecureUrl = Boolean(state?.url?.startsWith('https://'));
-  const loginOrigin = isSecureUrl && !isManagedTab && (!controlState || controlState.status === 'idle') ? URL.parse(state?.url ?? '')?.origin : undefined;
   const displayAddress = editing ? address : (formatCompactAddress(state?.url || address) || address);
   const canGrant = Boolean(
     !isManagedTab
@@ -507,10 +504,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
             <span>{zh ? '使用已有登录' : 'Use existing login'}</span>
           </button>
         ) : null}
-        {!isManagedTab && !managedActive && loginOrigin && api?.siteLogin ? <button type="button" className={control} aria-expanded={showSiteLogin}
-          aria-label={zh ? '保存和填写网站登录凭据' : 'Saved site login'} onClick={() => setShowSiteLogin(value => !value)}>
-          <KeyRound className="size-3.5" aria-hidden />
-        </button> : null}
         {api?.pickElement && state?.url ? (
           <button
             type="button"
@@ -539,9 +532,6 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
         {treeControl?.button}
         <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-3.5" /></button>
       </form>
-
-      {!isManagedTab && !managedActive && showSiteLogin && loginOrigin && state && api?.siteLogin ? <BrowserSiteLogin key={loginOrigin}
-        tabId={state.id} origin={loginOrigin} send={api.siteLogin} zh={zh} /> : null}
 
       {embeddedWait ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs">
