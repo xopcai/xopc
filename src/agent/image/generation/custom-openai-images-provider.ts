@@ -4,8 +4,8 @@ import type {
 } from '../../../config/models-json.js';
 import {
   isProviderApiKeyConfigured,
-  resolveAuthProfileForProvider,
-} from '../../../providers/auth-runtime/index.js';
+  resolveApiKeyForProvider,
+} from '../../../providers/auth-runtime.js';
 import { createOpenAiImagesProvider } from './openai-images-provider.js';
 import type {
   ImageGenerationProvider,
@@ -52,12 +52,12 @@ export function buildCustomOpenAiImagesProvider(params: {
         isConfigured,
         resolveApiKey: (req) => {
           if (auth.type === 'none') return null;
-          return resolveAuthProfileForProvider({
+          return resolveApiKeyForProvider({
             providerId,
             cfg: req.cfg,
             agentId: req.agentId,
             store: req.authStore,
-          }).apiKey;
+          });
         },
         resolveEndpoint: () => ({
           baseUrl: provider.baseUrl!,

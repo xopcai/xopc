@@ -6,7 +6,7 @@ import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 vi.mock('@/components/block-editor', () => ({
   BlockEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => (
@@ -304,7 +304,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand');
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const electronApiDescriptor = Object.getOwnPropertyDescriptor(window, 'electronAPI');
-    const previousMode = useSettingsModeStore.getState().mode;
+    const previousMode = useUiPreferencesStore.getState().settingsMode;
     const electronWriteText = vi.fn().mockResolvedValue(true);
 
     Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
@@ -318,7 +318,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
     });
 
     try {
-      useSettingsModeStore.getState().setMode('advanced');
+      useUiPreferencesStore.getState().setSettingsMode('advanced');
       await act(async () => {
         root.render(
           <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -342,7 +342,7 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       expect(electronWriteText).toHaveBeenCalledWith('/Users/tester/.xopc/memory');
       expect(container.textContent).toContain('已复制路径');
     } finally {
-      useSettingsModeStore.getState().setMode(previousMode);
+      useUiPreferencesStore.getState().setSettingsMode(previousMode);
       if (execCommandDescriptor) Object.defineProperty(document, 'execCommand', execCommandDescriptor);
       else Reflect.deleteProperty(document, 'execCommand');
       if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
@@ -353,9 +353,9 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
   });
 
   it('gates MemoryRecallDebugger behind advanced settings mode on the privacy settings pane', async () => {
-    const previousMode = useSettingsModeStore.getState().mode;
+    const previousMode = useUiPreferencesStore.getState().settingsMode;
     try {
-      useSettingsModeStore.getState().setMode('simple');
+      useUiPreferencesStore.getState().setSettingsMode('simple');
       await act(async () => {
         root.render(
           <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -371,13 +371,13 @@ describe('UserModelPage (Memory 2.0 Modified Option A)', () => {
       expect(container.textContent).not.toContain('召回测试沙盒');
 
       await act(async () => {
-        useSettingsModeStore.getState().setMode('advanced');
+        useUiPreferencesStore.getState().setSettingsMode('advanced');
       });
       await flush();
 
       expect(container.textContent).toContain('召回测试沙盒');
     } finally {
-      useSettingsModeStore.getState().setMode(previousMode);
+      useUiPreferencesStore.getState().setSettingsMode(previousMode);
     }
   });
 });

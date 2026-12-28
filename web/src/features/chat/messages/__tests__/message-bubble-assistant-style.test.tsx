@@ -10,7 +10,7 @@ import { ExtensionProvider } from '@/features/extensions/extension-provider';
 import type { Message } from '@/features/chat/messages/messages.types';
 import * as workspaceApi from '@/features/workspace/workspace-api';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 describe('Personal AI message styling', () => {
@@ -21,14 +21,14 @@ describe('Personal AI message styling', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
       .IS_REACT_ACT_ENVIRONMENT = true;
     useLocaleStore.setState({ language: 'en' });
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
   });
 
   afterEach(() => {
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     useRightWorkspaceStore.getState().setPreviewPath(null);
     vi.restoreAllMocks();
     act(() => root.unmount());
@@ -181,7 +181,7 @@ describe('Personal AI message styling', () => {
   });
 
   it.each([false, true])('uses only dots during Personal activity with raw tool data=%s', (showRawToolData) => {
-    useDevViewStore.setState({ showRawToolData });
+    useUiPreferencesStore.setState({ showRawToolData });
     const opening: Message = { role: 'assistant', content: [{ type: 'text', text: '我先核对论文里的数值。', segmentId: 'first', presentation: 'pending' }] };
     render(opening, true, true);
     expect(container.querySelector('.assistant-markdown-content')?.textContent).toContain('我先核对论文里的数值。');

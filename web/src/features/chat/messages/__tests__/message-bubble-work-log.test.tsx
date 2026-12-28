@@ -10,7 +10,7 @@ vi.mock('@/features/extensions/extension-provider', () => ({ useUiExtensions: ()
 import { MessageBubble } from '@/features/chat/messages/message-bubble';
 import { useLocaleStore } from '@/stores/locale-store';
 import { sessionWireToUiMessages } from '../agent-messages';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import type { Message, ReasoningLevel } from '../messages.types';
 
 describe('MessageBubble assistant work log', () => {
@@ -100,12 +100,12 @@ describe('ordered assistant conversation', () => {
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     useLocaleStore.setState({ language: 'zh' });
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
   });
-  afterEach(() => { act(() => root.unmount()); container.remove(); useDevViewStore.setState({ showRawToolData: false }); });
+  afterEach(() => { act(() => root.unmount()); container.remove(); useUiPreferencesStore.setState({ showRawToolData: false }); });
   const content: Message['content'] = [
     { type: 'text', text: '先核对文件。', presentation: 'narration', segmentId: 'opening' },
     { type: 'thinking', text: '分析文件之间的关系。', streaming: true },
@@ -213,7 +213,7 @@ describe('ordered assistant conversation', () => {
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
   it.each([false, true])('uses only three dots for Personal activity even with developer mode=%s', showRawToolData => {
-    useDevViewStore.setState({ showRawToolData });
+    useUiPreferencesStore.setState({ showRawToolData });
     render({ role: 'assistant', content: content.slice(0, 3) }, true, { personal: true, reasoningLevel: 'stream' });
     expect(container.querySelectorAll('.xopc-personal-thinking-dots i')).toHaveLength(3);
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);

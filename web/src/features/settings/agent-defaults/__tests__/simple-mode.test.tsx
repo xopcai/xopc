@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { AgentDefaults } from '@/features/settings/types/agent-gateway';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 vi.mock('swr', () => ({ default: () => ({ data: [{ id: 'daily', title: 'Daily work' }] }) }));
 
@@ -19,7 +19,7 @@ const saveDraft = vi.fn((next: AgentDefaults) => { draft = next; });
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useLocaleStore.setState({ language: 'en' });
-  useSettingsModeStore.setState({ mode: 'simple' });
+  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   draft = {
     models: { chat: { primary: 'test/main', fallbacks: ['test/backup'] }, intents: {} },
     skills: { mode: 'selected', include: [] },
@@ -35,7 +35,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  useSettingsModeStore.setState({ mode: 'simple' });
+  useUiPreferencesStore.setState({ settingsMode: 'simple' });
 });
 
 it('keeps tool authorization editable and preserves hidden call limits', async () => {

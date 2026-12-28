@@ -1,5 +1,5 @@
 import type { Config } from '../../../config/schema.js';
-import type { AuthProfileStore } from '../../../providers/auth-runtime/index.js';
+import type { AuthProfileStore } from '../../../providers/auth-runtime.js';
 
 // ============================================
 // Capability dimensions (Step 2 — new model)

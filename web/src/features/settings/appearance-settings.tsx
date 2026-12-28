@@ -19,7 +19,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { loadKeyboardShortcutsSettingsPanel } from '@/lib/route-preload';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { type ColorScheme, useThemeStore } from '@/stores/theme-store';
@@ -260,8 +260,8 @@ function ActivityDetailDefaultSection() {
 function DeveloperOptionsSection() {
   const language = useLocaleStore((s) => s.language);
   const a = messages(language).appearanceSettings;
-  const showRawToolData = useDevViewStore((s) => s.showRawToolData);
-  const setShowRawToolData = useDevViewStore((s) => s.setShowRawToolData);
+  const showRawToolData = useUiPreferencesStore((s) => s.showRawToolData);
+  const setShowRawToolData = useUiPreferencesStore((s) => s.setShowRawToolData);
 
   return (
     <div className="px-4 py-3.5 sm:px-5 sm:py-4">

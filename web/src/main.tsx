@@ -10,7 +10,7 @@ import { applyDocumentLocale } from '@/i18n/document-locale';
 import { ensureLocaleLoaded } from '@/i18n/messages';
 import { getLanguage } from '@/lib/storage';
 import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
-import { hydrateFontScaleFromStorage } from '@/stores/font-scale-store';
+import { hydrateFontScaleFromStorage } from '@/stores/ui-preferences-store';
 import { hydrateThemeFromStorage } from '@/stores/theme-store';
 
 import '@/styles/globals.css';

@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { describe, it, expect } from 'vitest';
-import { parseLsofOutput, parseNetstatOutput, checkPortAvailable } from '../ports.js';
+import { parseLsofOutput, parseNetstatOutput, checkPortAvailable } from '../../infra/ports.js';
 
 describe('Ports', () => {
   describe('parseLsofOutput', () => {

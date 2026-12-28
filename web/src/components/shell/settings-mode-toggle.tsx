@@ -4,7 +4,7 @@ import { memo } from 'react';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 type Props = {
   className?: string;
@@ -14,8 +14,8 @@ type Props = {
 export const SettingsModeToggle = memo(function SettingsModeToggle({ className }: Props) {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language).settingsMode;
-  const showAdvanced = useSettingsModeStore((s) => s.mode === 'advanced');
-  const setShowAdvanced = useSettingsModeStore((s) => s.setShowAdvanced);
+  const showAdvanced = useUiPreferencesStore((s) => s.settingsMode === 'advanced');
+  const setShowAdvanced = useUiPreferencesStore((s) => s.setShowAdvancedSettings);
 
   return (
     <div

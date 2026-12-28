@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ensureLocaleLoaded } from '@/i18n/messages';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const MOCK_CONFIG_RESPONSE = {
   payload: {
@@ -60,7 +60,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   useLocaleStore.setState({ language: 'zh' });
-  useSettingsModeStore.setState({ mode: 'simple' });
+  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   useGatewayStore.setState({
     baseUrl: 'http://127.0.0.1:18790',
     conversationId: 'test-token',

@@ -9,7 +9,7 @@
 
 import type { Config } from '../../../config/schema.js';
 import type { ToolModelConfig } from '../tool-model-config.js';
-import type { AuthProfileStore } from '../../../providers/auth-runtime/index.js';
+import type { AuthProfileStore } from '../../../providers/auth-runtime.js';
 import type { FallbackAttempt } from '../../failover-error.js';
 import type {
   GeneratedImageAsset,

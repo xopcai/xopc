@@ -28,7 +28,7 @@ import { AssistantStepsBlock, AssistantStepsTimeline } from '../assistant-steps-
 import type { AssistantTurnWorkLogPresentation, AssistantWorkLogItem } from '../assistant-turn-view-model';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { clearToolCallDetailCache, getCachedToolCallDetail } from '@/features/chat/session/session-manager';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { messages } from '@/i18n/messages';
 
@@ -87,7 +87,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     useLocaleStore.setState({ language: 'en' });
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     widgetsEnabled = false;
     clearToolCallDetailCache();
     subscribeRealtimeTopicMock.mockReset();
@@ -389,7 +389,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
 
   it('keeps lazy-load alive when closing Raw details while Card details stays open with showRawToolData=true, and recovers cleanly after abort', async () => {
     const convId = 'conv-raw-dual-details';
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
 
     let resolveFirst!: (res: Response) => void;
     apiFetchMock.mockImplementationOnce(

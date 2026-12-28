@@ -10,7 +10,7 @@ import {
 import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
 import { CHANNELS_HUB_PATH, channelDetailPath } from '@/features/channels/channels-routes';
 import { capabilityPath } from '@/navigation/product-navigation';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { type SettingsMode, useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 export type RouteHitSeed = {
   id: string;
@@ -32,7 +32,7 @@ const AGENT_SETTINGS_ROUTE_KEYWORDS: Partial<Record<Tab, string[]>> = {
   settingsAgentBrowser: ['browser', 'playwright', 'automation'],
 };
 
-function buildAgentSettingsRouteSeeds(language: StoredLanguage, settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode']): RouteHitSeed[] {
+function buildAgentSettingsRouteSeeds(language: StoredLanguage, settingsMode: SettingsMode): RouteHitSeed[] {
   const m = messages(language);
   const subtitle = m.commandPalette.routes.agentsSubtitle;
   return AGENT_SETTINGS_PALETTE_TABS.filter((tab) =>
@@ -48,7 +48,7 @@ function buildAgentSettingsRouteSeeds(language: StoredLanguage, settingsMode: Re
 
 function filterRouteSeedsBySettingsMode(
   seeds: RouteHitSeed[],
-  settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode'],
+  settingsMode: SettingsMode,
 ): RouteHitSeed[] {
   const cloudMode = isCloudModeEnabled();
   return seeds.filter((seed) => {
@@ -67,7 +67,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
   const m = messages(language);
   const r = m.commandPalette.routes;
   const ch = m.channelsSettings;
-  const settingsMode = useSettingsModeStore.getState().mode;
+  const settingsMode = useUiPreferencesStore.getState().settingsMode;
   return filterRouteSeedsBySettingsMode(
     [
     {

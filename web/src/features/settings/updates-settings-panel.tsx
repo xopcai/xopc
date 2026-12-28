@@ -29,7 +29,7 @@ import { docsGuidePageUrl } from '@/navigation';
 import { showActivity } from '@/stores/activity-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 function inputClassName(): string {
   return cn(
@@ -89,7 +89,7 @@ export function UpdatesSettingsPanel() {
   const m = messages(language);
   const g = m.gatewaySettings;
   const tp = m.updatePanel;
-  const settingsMode = useSettingsModeStore((s) => s.mode);
+  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
   const showAdvanced = settingsMode === 'advanced';
   const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
 

@@ -34,8 +34,7 @@ import {
   isSettingsTabVisibleInMode,
 } from '@/navigation/settings-nav-visibility';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
-import { clampSettingsRailWidthPx, useSettingsRailStore } from '@/stores/settings-rail-store';
+import { clampSettingsRailWidthPx, type SettingsMode, useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const MOBILE_SETTINGS_MQ = '(max-width: 767px)';
 
@@ -76,7 +75,7 @@ function resolveSettingsTabLabel(tab: SettingsShellNavGroup['tabs'][number], lan
   return tabLabel(language, tab);
 }
 
-function visibleSettingsNavTabs(group: SettingsShellNavGroup, settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode']) {
+function visibleSettingsNavTabs(group: SettingsShellNavGroup, settingsMode: SettingsMode) {
   return group.tabs.filter((tab) => isSettingsTabVisibleInMode(tab, settingsMode));
 }
 
@@ -95,7 +94,7 @@ function SettingsNavGroupBlock({
   groupIndex: number;
   language: StoredLanguage;
   location: ReturnType<typeof useLocation>;
-  settingsMode: ReturnType<typeof useSettingsModeStore.getState>['mode'];
+  settingsMode: SettingsMode;
   mobile?: boolean;
   onSelectItem?: () => void;
 }) {
@@ -162,9 +161,9 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
   const m = messages(language);
   const { displayName: personalName } = useAssistantProfile();
   const location = useLocation();
-  const settingsMode = useSettingsModeStore((s) => s.mode);
-  const settingsRailWidthPx = useSettingsRailStore((s) => s.widthPx);
-  const setSettingsRailWidthPx = useSettingsRailStore((s) => s.setWidthPx);
+  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
+  const settingsRailWidthPx = useUiPreferencesStore((s) => s.settingsRailWidthPx);
+  const setSettingsRailWidthPx = useUiPreferencesStore((s) => s.setSettingsRailWidthPx);
   const [widthResizing, setWidthResizing] = useState(false);
 
   useIosHistoryTraversalTracker();
@@ -217,7 +216,7 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
       el.setPointerCapture(e.pointerId);
       setWidthResizing(true);
       const startX = e.clientX;
-      const startW = useSettingsRailStore.getState().widthPx;
+      const startW = useUiPreferencesStore.getState().settingsRailWidthPx;
       const pid = e.pointerId;
       let rafId = 0;
       let nextWidth = startW;

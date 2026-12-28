@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MessageBubble } from '@/features/chat/messages/message-bubble';
 import type { Message, ReasoningLevel } from '@/features/chat/messages/messages.types';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
 
 describe('assistant reply completion layout', () => {
@@ -18,7 +18,7 @@ describe('assistant reply completion layout', () => {
   beforeEach(() => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     useLocaleStore.setState({ language: 'en' });
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);

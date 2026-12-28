@@ -18,7 +18,6 @@ import {
 } from '@/features/side-chat/side-chat-shortcut';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
-import { useAppShellStore } from '@/stores/app-shell-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSidebarStore } from '@/stores/sidebar-store';
@@ -109,7 +108,7 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
   const setSideChatOpen = useSideChatStore((s) => s.setOpen);
   const [terminalPreparing, setTerminalPreparing] = useState(false);
-  const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
+  const mobileNavOpen = useSidebarStore((s) => s.mobileNavOpen);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
   const terminalPlatform = window.electronAPI?.platform;

@@ -1,6 +1,6 @@
 import { executeImageProvider, getImageProviderSpec } from '@xopcai/image-providers';
 
-import { isProviderApiKeyConfigured, resolveApiKeyForProvider } from '../../../providers/auth-runtime/index.js';
+import { isProviderApiKeyConfigured, resolveApiKeyForProvider } from '../../../providers/auth-runtime.js';
 import { fetchWithTimeoutGuarded, privateNetworkPolicyToSsrfGuardOptions, resolveProviderHttpRequestConfig } from '../../../media-shared/http/index.js';
 import type { ImageGenerationProvider } from './types.js';
 
