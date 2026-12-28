@@ -61,15 +61,22 @@ export const useEmbeddedBrowserStore = create<{
     }),
 }));
 
-export async function closeEmbeddedBrowser(workspaceTabId: string) {
-  const state = useEmbeddedBrowserStore.getState().tabs[workspaceTabId];
-  if (state && window.electronAPI?.browser && !(await window.electronAPI.browser.close(state.id))) return false;
+export function removeEmbeddedBrowserState(workspaceTabId: string, expectedTabId?: string): boolean {
+  const existing = useEmbeddedBrowserStore.getState().tabs[workspaceTabId];
+  if (expectedTabId && existing && existing.id !== expectedTabId) return false;
   useEmbeddedBrowserStore.setState((current) => ({
     tabs: Object.fromEntries(Object.entries(current.tabs).filter(([id]) => id !== workspaceTabId)),
     pendingGrants: Object.fromEntries(
       Object.entries(current.pendingGrants).filter(([, grant]) => grant.workspaceTabId !== workspaceTabId),
     ),
   }));
+  return true;
+}
+
+export async function closeEmbeddedBrowser(workspaceTabId: string) {
+  const state = useEmbeddedBrowserStore.getState().tabs[workspaceTabId];
+  if (state && window.electronAPI?.browser && !(await window.electronAPI.browser.close(state.id))) return false;
+  removeEmbeddedBrowserState(workspaceTabId, state?.id);
   return true;
 }
 

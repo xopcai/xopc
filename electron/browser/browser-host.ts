@@ -99,18 +99,56 @@ export interface EmbeddedBrowserControlBridge {
   approveCrossOrigin(input: { tabId: string; allowNavigate: boolean; reauthorize?: boolean }): Promise<{ ok: boolean; grantId?: string; error?: string }>;
 }
 
-const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com|id\.atlassian\.com|notion\.so|linear\.app|figma\.com|vercel\.com|auth\.openai\.com|claude\.ai)$/i;
-const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc)(?:\/|$|\?)/i;
+const OAUTH_POPUP_HOST_PATTERN = /(?:^|\.)(?:accounts\.google\.com|accounts\.youtube\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|auth0\.com|okta\.com|github\.com|gitlab\.com|slack\.com|feishu\.cn|larksuite\.com|dingtalk\.com|id\.atlassian\.com|notion\.so|notion\.com|linear\.app|figma\.com|vercel\.com|auth\.openai\.com|claude\.ai)$/i;
+const OAUTH_POPUP_PATH_PATTERN = /\/(?:oauth|oauth2|authorize|login|signin|sso|auth|saml|oidc|verifynopopupblocker[a-z0-9_-]*)(?:\/|$|\?)/i;
+
+const MAX_POPUP_WINDOWS = 4;
+
+function isExplicitPopupRequest(details: Electron.HandlerDetails): boolean {
+  const features = (details.features ?? '').toLowerCase();
+  const tokens = features.split(/[\s,]+/).filter(Boolean);
+  let explicitPopupOff = false;
+  let hasPopupFeature = false;
+  for (const token of tokens) {
+    const eq = token.indexOf('=');
+    const key = eq >= 0 ? token.slice(0, eq) : token;
+    const value = eq >= 0 ? token.slice(eq + 1) : '';
+    if (key === 'popup') {
+      if (eq < 0 || value === 'yes' || value === '1' || value === 'true') {
+        hasPopupFeature = true;
+      } else if (value === 'no' || value === '0' || value === 'false') {
+        explicitPopupOff = true;
+      }
+    } else if ((key === 'width' || key === 'height') && /^\d+$/.test(value) && Number.parseInt(value, 10) > 0) {
+      hasPopupFeature = true;
+    }
+  }
+  if (explicitPopupOff) return false;
+  if (hasPopupFeature) return true;
+  return details.disposition === 'new-window';
+}
+
+function parsePopupDimension(
+  features: string | undefined,
+  name: 'width' | 'height',
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const match = (features ?? '').match(new RegExp(`\\b${name}\\s*=\\s*(\\d+)`, 'i'));
+  if (!match) return fallback;
+  const parsed = Number.parseInt(match[1]!, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
 
 function shouldAllowControlledAuthPopup(details: Electron.HandlerDetails, safeUrl: string): boolean {
-  const features = (details.features ?? '').toLowerCase();
-  const hasPopupDimensions = /\b(?:width|height|popup)\s*=/.test(features);
+  if (isExplicitPopupRequest(details)) {
+    return true;
+  }
   try {
     const parsed = new URL(safeUrl);
-    if (OAUTH_POPUP_HOST_PATTERN.test(parsed.hostname) && (hasPopupDimensions || OAUTH_POPUP_PATH_PATTERN.test(parsed.pathname))) {
-      return true;
-    }
-    if (hasPopupDimensions && OAUTH_POPUP_PATH_PATTERN.test(parsed.pathname)) {
+    if (OAUTH_POPUP_HOST_PATTERN.test(parsed.hostname) && OAUTH_POPUP_PATH_PATTERN.test(parsed.pathname)) {
       return true;
     }
   } catch {
@@ -164,6 +202,9 @@ type Entry = {
   state: EmbeddedBrowserState;
   requested?: string;
   closing?: (closed: boolean) => void;
+  closingPromise?: Promise<boolean>;
+  rendererClosed?: boolean;
+  disposed?: boolean;
   documentGeneration: number;
   navigating: boolean;
   readOnly: boolean;
@@ -182,6 +223,7 @@ type Entry = {
 
 export class EmbeddedBrowserHost {
   private tabs = new Map<string, Entry>();
+  private popupWindows = new Set<BrowserWindow>();
   private grantsByTab = new Map<string, EmbeddedTabGrantRecord>();
   private grantsById = new Map<string, EmbeddedTabGrantRecord>();
   private active: string | null = null;
@@ -478,8 +520,12 @@ export class EmbeddedBrowserHost {
     }
     const existing = [...this.tabs.values()].find((t) => t.state.workspaceTabId === input.workspaceTabId);
     if (existing) {
-      existing.state.scope = input.scope;
-      return { ...existing.state };
+      if (!existing.contents.isDestroyed()) {
+        existing.state.scope = input.scope;
+        return { ...existing.state };
+      }
+      if (this.active === existing.state.id) this.hideActive();
+      this.tabs.delete(existing.state.id);
     }
     if (this.tabs.size >= 24) throw new Error('Close a browser tab before opening another (limit: 24)');
 
@@ -625,30 +671,43 @@ export class EmbeddedBrowserHost {
     });
 
     wc.setWindowOpenHandler((details) => {
-      let safeUrl: string;
-      try {
-        safeUrl = browserHttpUrl(details.url);
-      } catch {
-        this.update(tab, { notice: 'This link uses an unsupported protocol.' });
-        return { action: 'deny' };
+      const rawUrl = typeof details.url === 'string' ? details.url.trim() : '';
+      const isBlankPopup = (rawUrl === '' || rawUrl === 'about:blank') && isExplicitPopupRequest(details);
+      let safeUrl: string | null = null;
+      if (!isBlankPopup) {
+        try {
+          safeUrl = browserHttpUrl(rawUrl);
+        } catch {
+          this.update(tab, { notice: 'This link uses an unsupported protocol.' });
+          return { action: 'deny' };
+        }
       }
 
       const activeGrant = this.getActiveControlGrant(tab.state.id);
       if (activeGrant) {
         // Never allow popups under Agent control; pause and hand back to user.
-        this.markCrossOriginBlocked(tab, activeGrant, safeUrl, 'agent_popup_blocked');
+        if (safeUrl) {
+          this.markCrossOriginBlocked(tab, activeGrant, safeUrl, 'agent_popup_blocked');
+        } else {
+          this.pauseGrantForTab(tab.state.id, 'agent_popup_blocked');
+        }
         return { action: 'deny' };
       }
 
-      // Allow controlled same-partition OAuth/SSO popups during manual browsing so window.opener works.
-      if (shouldAllowControlledAuthPopup(details, safeUrl)) {
+      // Allow controlled same-partition OAuth/SSO/window.opener popups during manual browsing.
+      if (!tab.readOnly && (isBlankPopup || (safeUrl && shouldAllowControlledAuthPopup(details, safeUrl)))) {
+        if (this.popupWindows.size >= MAX_POPUP_WINDOWS) {
+          this.update(tab, { notice: 'Close an open popup window before opening another.' });
+          return { action: 'deny' };
+        }
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
             parent: this.win,
             modal: false,
-            width: 520,
-            height: 680,
+            width: parsePopupDimension(details.features, 'width', 520, 420, 1100),
+            height: parsePopupDimension(details.features, 'height', 680, 520, 860),
+            backgroundColor: getShellWindowBackground(getElectronShellColorScheme(), nativeTheme.shouldUseDarkColors),
             autoHideMenuBar: true,
             webPreferences: {
               session: profile,
@@ -663,18 +722,45 @@ export class EmbeddedBrowserHost {
         };
       }
 
-      this.emit({ kind: 'popup', url: safeUrl, scope: tab.state.scope, sourceTabId: tab.state.workspaceTabId });
+      if (safeUrl) {
+        this.emit({ kind: 'popup', url: safeUrl, scope: tab.state.scope, sourceTabId: tab.state.workspaceTabId });
+      }
       return { action: 'deny' };
     });
 
     wc.on('did-create-window', (childWin) => {
       try {
+        this.popupWindows.add(childWin);
+        childWin.once?.('closed', () => {
+          this.popupWindows.delete(childWin);
+        });
         const childWc = childWin.webContents;
         if (typeof childWc.getUserAgent === 'function' && typeof childWc.setUserAgent === 'function') {
           const compat = buildCompatibleBrowserUserAgent(childWc.getUserAgent());
           if (compat && compat !== childWc.getUserAgent()) childWc.setUserAgent(compat);
         }
         childWc.setWindowOpenHandler(() => ({ action: 'deny' }));
+        childWc.on('will-navigate', (event, url) => {
+          if (url === 'about:blank') return;
+          try {
+            browserHttpUrl(url);
+          } catch {
+            event.preventDefault();
+          }
+        });
+        childWc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+          if (isMainFrame === false) return;
+          try {
+            browserHttpUrl(url);
+          } catch {
+            event.preventDefault();
+          }
+        });
+        childWc.on('certificate-error', (event, _certUrl, _error, _certificate, callback) => {
+          event.preventDefault();
+          callback(false);
+        });
+        childWc.on('will-attach-webview', (event) => event.preventDefault());
       } catch { /* ignore child popup setup errors */ }
     });
 
@@ -799,7 +885,16 @@ export class EmbeddedBrowserHost {
       void this.managedExecutor.detachSession(tab.contents);
       if (this.active === tab.state.id) this.hideActive();
       this.tabs.delete(tab.state.id);
+      const notifyRenderer = !tab.disposed && !tab.rendererClosed;
       tab.closing?.(true);
+      if (notifyRenderer) {
+        this.emit({
+          kind: 'closed',
+          tabId: tab.state.id,
+          workspaceTabId: tab.state.workspaceTabId,
+          scope: tab.state.scope,
+        });
+      }
     });
 
     if (!this.downloadHandlers.has(profile)) {
@@ -1126,7 +1221,10 @@ export class EmbeddedBrowserHost {
   }
 
   present(id: string, bounds: BrowserBounds | null, options?: { readOnly?: boolean }) {
-    if (bounds === null && !this.tabs.has(id)) return;
+    if (bounds === null) {
+      const existing = this.tabs.get(id);
+      if (!existing || existing.contents.isDestroyed()) return;
+    }
     const tab = this.entry(id);
     const wasReadOnly = tab.readOnly;
     tab.readOnly = Boolean(options?.readOnly);
@@ -1201,13 +1299,33 @@ export class EmbeddedBrowserHost {
     this.active = null;
   }
 
-  close(id: string): Promise<boolean> {
-    const tab = this.entry(id);
-    if (tab.closing) throw new Error('This tab is already closing');
-    return new Promise((resolve) => {
-      tab.closing = resolve;
+  close(id: string, options?: { fromRenderer?: boolean }): Promise<boolean> {
+    const tab = this.tabs.get(id);
+    if (!tab) return Promise.resolve(true);
+    if (tab.contents.isDestroyed()) {
+      if (this.active === id) this.hideActive();
+      this.tabs.delete(id);
+      return Promise.resolve(true);
+    }
+    if (options?.fromRenderer) {
+      tab.rendererClosed = true;
+    }
+    if (tab.closingPromise) return tab.closingPromise;
+    let settled = false;
+    const promise = new Promise<boolean>((resolve) => {
+      tab.closing = (closed) => {
+        settled = true;
+        tab.closing = undefined;
+        tab.closingPromise = undefined;
+        if (!closed) tab.rendererClosed = false;
+        resolve(closed);
+      };
       tab.contents.close({ waitForBeforeUnload: true });
     });
+    if (!settled) {
+      tab.closingPromise = promise;
+    }
+    return promise;
   }
 
   private buildManagedTabList(session: { activeTabId: string; tabIds: string[] }) {
@@ -1389,7 +1507,7 @@ export class EmbeddedBrowserHost {
             const target = this.tabs.get(tabId);
             if (target) {
               this.unregisterManagedWebContentsPolicy(target);
-              this.close(tabId);
+              await this.close(tabId);
             }
           },
           canDetachDebugger: (tabId: string) => !this.activePickers.has(tabId),
@@ -1684,10 +1802,20 @@ export class EmbeddedBrowserHost {
     this.revokeAllGrants('host_disposed');
     this.handoff.dispose();
     this.hideActive();
+    for (const popup of [...this.popupWindows]) {
+      try {
+        if (typeof popup.isDestroyed === 'function' ? !popup.isDestroyed() : true) {
+          popup.close?.();
+        }
+      } catch { /* ignore popup close errors */ }
+    }
+    this.popupWindows.clear();
     for (const tab of [...this.tabs.values()]) {
+      tab.disposed = true;
       clearTimeout(tab.hideDebounceTimer);
       tab.closing?.(true);
       tab.closing = undefined;
+      tab.closingPromise = undefined;
       this.managedExecutor.clearTab(tab.state.id);
       void this.managedExecutor.detachSession(tab.contents);
       if (!tab.contents.isDestroyed()) tab.contents.close();
@@ -1805,7 +1933,7 @@ export function registerBrowserIpc(
   ipc.handle('browser:navigate', (e, id, url) => host(e).navigate(id, url));
   ipc.handle('browser:command', (e, id, command) => host(e).command(id, command));
   ipc.handle('browser:present', (e, id, bounds, options) => host(e).present(id, bounds, options));
-  ipc.handle('browser:close', (e, id) => host(e).close(id));
+  ipc.handle('browser:close', (e, id) => host(e).close(id, { fromRenderer: true }));
   ipc.handle('browser:release', (e) => host(e).dispose());
 
   ipc.handle('browser:availability', async (e) => {

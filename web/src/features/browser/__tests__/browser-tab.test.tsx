@@ -124,3 +124,56 @@ it('never invokes browser:navigate or displays "blank" when initialUrl is about:
   expect(opened?.open).toBe(true);
   expect(opened?.activeId).toBe('managed-browser:conv-blank');
 });
+
+it('removes workspace and embedded browser state when native tab emits closed, while ignoring stale tabId mismatches', async () => {
+  let listener: ((event: any) => void) | undefined;
+  window.electronAPI = {
+    browser: {
+      onEvent: vi.fn((cb: (event: any) => void) => {
+        listener = cb;
+        return () => { listener = undefined; };
+      }),
+    },
+  } as any;
+  const tab = { id: 'notion-popup-tab', kind: 'browser' as const, title: 'app.notion.com', visitedAt: 1 };
+  useRightWorkspaceStore.setState({ panes: { 'conv-1': { open: true, tabs: [tab], activeId: tab.id } } });
+  useEmbeddedBrowserStore.setState({
+    tabs: {
+      'notion-popup-tab': {
+        id: 'native-tab-2',
+        workspaceTabId: 'notion-popup-tab',
+        scope: 'conv-1',
+        url: 'https://app.notion.com/verifyNoPopupBlockerHtmlAndRedirect',
+        title: 'app.notion.com',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+      },
+    },
+    pendingGrants: {},
+  });
+
+  function Harness() {
+    useBrowserEvents();
+    return null;
+  }
+
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<Harness />));
+
+  // Stale closed event from a superseded native tab ID must not close the active tab.
+  await act(async () => {
+    listener?.({ kind: 'closed', tabId: 'native-tab-1', workspaceTabId: 'notion-popup-tab', scope: 'conv-1' });
+  });
+  expect(useEmbeddedBrowserStore.getState().tabs['notion-popup-tab']?.id).toBe('native-tab-2');
+  expect(useRightWorkspaceStore.getState().panes['conv-1']?.tabs.some((t) => t.id === 'notion-popup-tab')).toBe(true);
+
+  // Matching closed event cleanly removes both store state and workspace tab.
+  await act(async () => {
+    listener?.({ kind: 'closed', tabId: 'native-tab-2', workspaceTabId: 'notion-popup-tab', scope: 'conv-1' });
+  });
+  expect(useEmbeddedBrowserStore.getState().tabs['notion-popup-tab']).toBeUndefined();
+  expect(useRightWorkspaceStore.getState().panes['conv-1']?.tabs.some((t) => t.id === 'notion-popup-tab')).toBe(false);
+});
