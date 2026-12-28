@@ -362,15 +362,16 @@ describe('Gateway MCP P0-P2 enhancements', () => {
       requestInit: { headers: { Authorization: `Bearer ${rotated.access_token}`, Origin: allowedOrigin } },
     }));
 
-    // Verify server instructions & tool annotations
-    expect(client.getInstructions()).toContain('xopc_workspace_search');
+    // Verify server instructions & tool annotations (progressive surface)
+    expect(client.getInstructions()).toContain('xopc_discover');
+    expect(client.getInstructions()).toContain('idempotencyKey');
     const { tools } = await client.listTools();
-    const notesCreate = tools.find(t => t.name === 'xopc_notes_create');
-    const notesUpdate = tools.find(t => t.name === 'xopc_notes_update');
-    const agentStart = tools.find(t => t.name === 'xopc_agent_runs_start');
-    expect(notesCreate?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
-    expect(notesUpdate?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect(agentStart?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: true });
+    const discoverTool = tools.find(t => t.name === 'xopc_discover');
+    const callTool = tools.find(t => t.name === 'xopc_call');
+    const workspaceSearch = tools.find(t => t.name === 'xopc_workspace_search');
+    expect(discoverTool?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(callTool?.annotations).toMatchObject({ readOnlyHint: false });
+    expect(workspaceSearch?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
 
     // 6. Workspace Files tools (spaces, list, search, get UTF-8 & base64)
     const spacesRes = await client.callTool({ name: 'xopc_files_spaces', arguments: {} });

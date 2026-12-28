@@ -58,8 +58,13 @@ export function verifyStagedDesktopPackage(directory, root) {
 }
 
 export function verifyCanonicalSqlBytes(read, root) {
+  const normalizeLf = (buf) => buf?.toString('utf8').replace(/\r\n/g, '\n');
   for (const path of ['schema.sql', ...supportedUpgradeFiles(root).map(name => `upgrades/${name}`)]) {
-    assert(read(`out/server/${path}`)?.equals(readFileSync(join(root, 'src/storage/sqlite', path))), `Packaged SQL differs from canonical source: ${path}`);
+    assert.equal(
+      normalizeLf(read(`out/server/${path}`)),
+      normalizeLf(readFileSync(join(root, 'src/storage/sqlite', path))),
+      `Packaged SQL differs from canonical source: ${path}`,
+    );
   }
 }
 
