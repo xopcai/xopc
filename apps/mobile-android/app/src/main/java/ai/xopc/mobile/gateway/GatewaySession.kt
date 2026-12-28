@@ -462,6 +462,53 @@ class GatewaySession internal constructor(
     }
   }
 
+  internal fun writeProductMediaFile(
+    path: String,
+    method: String,
+    contentType: String,
+    prefix: ByteArray,
+    file: java.io.File,
+    suffix: ByteArray,
+    headers: Map<String, String> = emptyMap(),
+  ): String {
+    val expected = scopedGatewayId.get()
+    val active = synchronized(this) {
+      val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(expected == null || current.gatewayId == expected) { "GATEWAY_CHANGED" }
+      current
+    }
+    val reqHeaders = headersFor(active, headers)
+    fun auth(): VoiceGatewayAuth {
+      check(expected == null || profile?.gatewayId == expected) { "GATEWAY_CHANGED" }
+      return voiceAuth()
+    }
+    var currentAuth = auth()
+    return executeWithResilience(active, retryTransient = false) {
+      try {
+        withLoopbackHealing(active, currentAuth.origin) {
+          http.writeProductMediaFile(
+            currentAuth.origin, path, method, currentAuth.bearer,
+            contentType, prefix, file, suffix, reqHeaders,
+          )
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        synchronized(tokenLock) {
+          if (expected == null || profile?.gatewayId == expected) {
+            invalidateAccessTokenLocked(active, currentAuth.bearer)
+          }
+        }
+        currentAuth = auth()
+        withLoopbackHealing(active, currentAuth.origin) {
+          http.writeProductMediaFile(
+            currentAuth.origin, path, method, currentAuth.bearer,
+            contentType, prefix, file, suffix, reqHeaders,
+          )
+        }
+      }
+    }
+  }
+
   fun transcribeAudio(bytes: ByteArray, language: String): String {
     val active = synchronized(this) { profile ?: throw IllegalStateException("NOT_PAIRED") }
     val reqHeaders = headersFor(active, emptyMap())

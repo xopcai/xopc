@@ -45,8 +45,12 @@ function extensionForMime(mimeType: string): string {
 
 function formatClock(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const min = Math.floor(totalSec / 60);
+  const hours = Math.floor(totalSec / 3600);
+  const min = Math.floor((totalSec % 3600) / 60);
   const sec = totalSec % 60;
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 

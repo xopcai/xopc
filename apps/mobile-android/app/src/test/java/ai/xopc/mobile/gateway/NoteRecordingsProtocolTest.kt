@@ -137,4 +137,19 @@ class NoteRecordingsProtocolTest {
     assertTrue(prefix.contains("filename=\"clip.wav\""))
     assertArrayEquals(audio, parts[1])
   }
+
+  @Test
+  fun supportsMultiHourDurationCeilingAndLiveInterruptedMultipartField() {
+    assertTrue(NOTE_RECORDING_MAX_DURATION_MS >= 4L * 60 * 60 * 1000)
+    val (_, prefix, _) = buildRecordingFinishMultipartEnvelope(
+      fileName = "meeting.m4a",
+      mimeType = "audio/mp4",
+      durationMs = 2L * 3600 * 1000 + 15_000L,
+      liveInterrupted = true,
+      boundary = "b1",
+    )
+    val text = prefix.decodeToString()
+    assertTrue(text.contains("name=\"liveInterrupted\"\r\n\r\ntrue"))
+    assertTrue(text.contains("Content-Type: audio/mp4"))
+  }
 }

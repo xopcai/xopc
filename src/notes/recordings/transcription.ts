@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { NoteRecording, NoteRecordingSegment } from '@xopcai/gateway-contract';
 
+import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../../gateway/chat-limits.js';
 import { withRetry } from '../../infra/retry.js';
 import { getModelCatalogStore } from '../../providers/model-catalog-store.js';
 import { AudioNormalizationError, forEachNormalizedAudioSegment, isMostlySilentPcm } from '../../voice/audio/normalize.js';
@@ -70,7 +71,7 @@ export async function transcribeRecording(
 
   let elapsed = 0;
   await forEachNormalizedAudioSegment({
-    filePath: audio.filePath, segmentSeconds, maxDurationSeconds: 120 * 60, signal,
+    filePath: audio.filePath, segmentSeconds, maxDurationSeconds: MAX_NOTE_RECORDING_DURATION_SECONDS, signal,
   }, async (buffer, sequence) => {
     const decoded = decodeWavToMonoFloat32(buffer);
     const startedAtMs = Math.round(elapsed);

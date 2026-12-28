@@ -104,6 +104,10 @@
             android:name=".ui.main.VoiceCallForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <service
+            android:name=".ui.main.NoteRecordingForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <receiver
             android:name=".gateway.LocalReminderReceiver"
             android:exported="false" />

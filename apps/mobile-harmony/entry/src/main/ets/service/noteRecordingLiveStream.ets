@@ -15,6 +15,7 @@ import { gatewayWebSocketOrigin } from './transport';
 export interface XopcNoteRecordingLiveStreamCallbacks {
   onTranscript: (text: string, segments: XopcNoteRecordingSegment[], interim: string) => void;
   onAvailability: (available: boolean) => void;
+  onReconnecting?: (reconnecting: boolean) => void;
 }
 
 interface XopcBufferedAudioChunk {
@@ -26,6 +27,7 @@ interface XopcLiveServerMessage {
   type?: string;
   text?: string;
   reason?: string;
+  confirmedAudioMs?: number;
   segment?: XopcNoteRecordingSegment;
 }
 
@@ -37,18 +39,26 @@ interface XopcLiveSessionStartMessage {
   resumeFromAudioMs: number;
 }
 
-const MAX_BUFFERED_AUDIO_BYTES: number = 64000;
+const MAX_BUFFERED_AUDIO_BYTES: number = 16000 * 2 * 4; // 4s ring buffer during handshake/reconnect
 const COMMIT_TIMEOUT_MS: number = 1500;
 const HEARTBEAT_INTERVAL_MS: number = 5000;
 
-/** Live streaming STT client for /api/notes/recordings/live/v1/ws. */
+/** Live streaming STT client for /api/notes/recordings/live/v1/ws with automatic reconnect. */
 export class XopcNoteRecordingLiveStream {
   private callbacks: XopcNoteRecordingLiveStreamCallbacks;
   private repository: XopcNoteRecordingRepository;
   private socket?: webSocket.WebSocket;
   private generation: number = 0;
+  private noteId: string = '';
+  private recordingId: string = '';
+  private language?: string;
   private connected: boolean = false;
-  private degraded: boolean = false;
+  private paused: boolean = false;
+  private disabledByServer: boolean = false;
+  private interrupted: boolean = false;
+  private reconnectAttempt: number = 0;
+  private reconnectTimer: number = -1;
+  private lastConfirmedAudioMs: number = 0;
   private buffered: XopcBufferedAudioChunk[] = [];
   private bufferedBytes: number = 0;
   private segments: XopcNoteRecordingSegment[] = [];
@@ -68,6 +78,10 @@ export class XopcNoteRecordingLiveStream {
     return this.segments.slice();
   }
 
+  isInterrupted(): boolean {
+    return this.interrupted;
+  }
+
   getCombinedTranscript(): string {
     const parts = this.segments.map((item: XopcNoteRecordingSegment): string => item.text.trim())
       .filter((text: string): boolean => text.length > 0);
@@ -78,15 +92,34 @@ export class XopcNoteRecordingLiveStream {
 
   async start(noteId: string, recordingId: string, language?: string): Promise<void> {
     const generation = ++this.generation;
+    this.noteId = noteId;
+    this.recordingId = recordingId;
+    this.language = language;
     this.connected = false;
-    this.degraded = false;
+    this.paused = false;
+    this.disabledByServer = false;
+    this.interrupted = false;
+    this.reconnectAttempt = 0;
+    this.lastConfirmedAudioMs = 0;
     this.segments = [];
     this.interim = '';
+    this.clearReconnectTimer();
+    await this.connectOnce(generation);
+  }
+
+  private async connectOnce(generation: number): Promise<void> {
+    if (generation !== this.generation || this.disabledByServer) return;
     try {
-      const ticket: XopcNoteRecordingStreamTicket = await this.repository.streamTicket(noteId, recordingId, language);
+      const ticket: XopcNoteRecordingStreamTicket = await this.repository.streamTicket(
+        this.noteId,
+        this.recordingId,
+        this.language,
+      );
       if (generation !== this.generation) return;
       if (!ticket.capabilities.streaming || ticket.protocol !== NOTE_RECORDING_LIVE_WS_PROTOCOL) {
+        this.disabledByServer = true;
         this.callbacks.onAvailability(false);
+        this.callbacks.onReconnecting?.(false);
         return;
       }
       const auth = await gatewaySession.transferAuth();
@@ -101,13 +134,14 @@ export class XopcNoteRecordingLiveStream {
       this.socket = socket;
       socket.on('open', (_error: BusinessError, _value: Object): void => {
         if (generation !== this.generation || this.socket !== socket) return;
+        const nextSequence = this.nextSegmentSequence();
         const startMessage: XopcLiveSessionStartMessage = {
           type: 'session.start',
           tracks: ['mix'],
-          nextSequence: 0,
-          resumeFromAudioMs: 0,
+          nextSequence,
+          resumeFromAudioMs: Math.max(0, Math.round(this.lastConfirmedAudioMs)),
         };
-        if (language && language.trim()) startMessage.language = language.trim();
+        if (this.language && this.language.trim()) startMessage.language = this.language.trim();
         void socket.send(JSON.stringify(startMessage)).catch((): void => {
           this.handleDisconnect(generation);
         });
@@ -128,32 +162,45 @@ export class XopcNoteRecordingLiveStream {
       await socket.connect(url, { header: headers });
     } catch (_error) {
       if (generation === this.generation) {
-        this.cleanupSocket();
-        this.callbacks.onAvailability(false);
+        this.handleDisconnect(generation);
       }
     }
   }
 
   sendAudio(pcm: Uint8Array, audioOffsetMs: number): void {
-    if (this.degraded || !pcm.byteLength) return;
+    if (this.disabledByServer || !pcm.byteLength) return;
     if (this.socket && this.connected) {
-      const frame = xopcEncodeLiveAudioFrame(NOTE_RECORDING_TRACK_MIX, audioOffsetMs, pcm);
+      const generation = this.generation;
+      const copy = pcm.slice();
+      const frame = xopcEncodeLiveAudioFrame(NOTE_RECORDING_TRACK_MIX, audioOffsetMs, copy);
       void this.socket.send(frame).catch((): void => {
-        this.handleDisconnect(this.generation);
+        if (generation === this.generation) {
+          this.enqueueBufferedChunk(copy, audioOffsetMs);
+        }
+        this.handleDisconnect(generation);
       });
       return;
     }
-    if (this.bufferedBytes + pcm.byteLength > MAX_BUFFERED_AUDIO_BYTES) return;
-    this.buffered.push({ audioOffsetMs, pcm: pcm.slice() });
+    this.enqueueBufferedChunk(pcm.slice(), audioOffsetMs);
+  }
+
+  private enqueueBufferedChunk(pcm: Uint8Array, audioOffsetMs: number): void {
+    this.buffered.push({ audioOffsetMs, pcm });
     this.bufferedBytes += pcm.byteLength;
+    while (this.bufferedBytes > MAX_BUFFERED_AUDIO_BYTES && this.buffered.length > 1) {
+      const dropped = this.buffered.shift();
+      if (dropped) this.bufferedBytes -= dropped.pcm.byteLength;
+    }
   }
 
   pause(): void {
+    this.paused = true;
     if (!this.socket || !this.connected) return;
     void this.socket.send(JSON.stringify({ type: 'stream.pause' })).catch((): void => {});
   }
 
   resume(timelineOffsetMs: number): void {
+    this.paused = false;
     if (!this.socket || !this.connected) return;
     void this.socket.send(JSON.stringify({
       type: 'stream.resume',
@@ -162,9 +209,11 @@ export class XopcNoteRecordingLiveStream {
   }
 
   async commitAndClose(): Promise<void> {
+    this.clearReconnectTimer();
+    this.callbacks.onReconnecting?.(false);
     const socket = this.socket;
     const connected = this.connected;
-    if (socket && connected && !this.degraded) {
+    if (socket && connected && !this.disabledByServer) {
       await new Promise<void>((resolve: () => void): void => {
         const timer = setTimeout((): void => {
           this.commitResolver = undefined;
@@ -189,11 +238,21 @@ export class XopcNoteRecordingLiveStream {
     ++this.generation;
     this.resolveCommit();
     this.clearHeartbeat();
+    this.clearReconnectTimer();
     this.connected = false;
     this.buffered = [];
     this.bufferedBytes = 0;
     await this.releaseSocket();
+    this.callbacks.onReconnecting?.(false);
     this.callbacks.onAvailability(false);
+  }
+
+  private nextSegmentSequence(): number {
+    let maxSeq = -1;
+    for (const seg of this.segments) {
+      if (seg.sequence > maxSeq) maxSeq = seg.sequence;
+    }
+    return maxSeq + 1;
   }
 
   private handleMessage(generation: number, raw: string): void {
@@ -205,9 +264,22 @@ export class XopcNoteRecordingLiveStream {
     }
     if (message.type === 'ready') {
       this.connected = true;
-      this.flushBuffered();
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      this.callbacks.onReconnecting?.(false);
+      if (this.paused && this.socket) {
+        void this.socket.send(JSON.stringify({ type: 'stream.pause' })).catch((): void => {});
+      } else {
+        this.flushBuffered();
+      }
       this.startHeartbeat(generation);
       this.callbacks.onAvailability(true);
+      return;
+    }
+    if (message.type === 'pong') {
+      if (typeof message.confirmedAudioMs === 'number' && Number.isFinite(message.confirmedAudioMs)) {
+        this.lastConfirmedAudioMs = Math.max(this.lastConfirmedAudioMs, message.confirmedAudioMs);
+      }
       return;
     }
     if (message.type === 'transcript.interim') {
@@ -222,11 +294,8 @@ export class XopcNoteRecordingLiveStream {
       return;
     }
     if (message.type === 'degraded') {
-      this.degraded = true;
-      this.connected = false;
-      this.buffered = [];
-      this.bufferedBytes = 0;
-      this.callbacks.onAvailability(false);
+      this.interrupted = true;
+      this.handleDisconnect(generation);
       return;
     }
     if (message.type === 'session.committed') {
@@ -244,6 +313,7 @@ export class XopcNoteRecordingLiveStream {
       text: cleanText,
       speakerLabel: segment.speakerLabel,
     };
+    this.lastConfirmedAudioMs = Math.max(this.lastConfirmedAudioMs, normalized.endedAtMs);
     const index = this.segments.findIndex((item: XopcNoteRecordingSegment): boolean => item.sequence === normalized.sequence);
     if (index >= 0) this.segments[index] = normalized;
     else {
@@ -280,15 +350,36 @@ export class XopcNoteRecordingLiveStream {
     this.heartbeatTimer = -1;
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== -1) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = -1;
+  }
+
   private handleDisconnect(generation: number): void {
     if (generation !== this.generation) return;
     this.connected = false;
     this.clearHeartbeat();
     this.resolveCommit();
-    this.buffered = [];
-    this.bufferedBytes = 0;
     this.cleanupSocket();
     this.callbacks.onAvailability(false);
+    if (this.disabledByServer || !this.noteId || !this.recordingId) {
+      this.callbacks.onReconnecting?.(false);
+      return;
+    }
+    this.interrupted = true;
+    this.scheduleReconnect(generation);
+  }
+
+  private scheduleReconnect(generation: number): void {
+    if (this.reconnectTimer !== -1 || generation !== this.generation || this.disabledByServer) return;
+    this.reconnectAttempt += 1;
+    const delayMs = Math.min(15000, 1000 * Math.pow(2, Math.min(this.reconnectAttempt - 1, 4)));
+    this.callbacks.onReconnecting?.(true);
+    this.reconnectTimer = setTimeout((): void => {
+      this.reconnectTimer = -1;
+      if (generation !== this.generation || this.disabledByServer) return;
+      void this.connectOnce(generation);
+    }, delayMs);
   }
 
   private resolveCommit(): void {

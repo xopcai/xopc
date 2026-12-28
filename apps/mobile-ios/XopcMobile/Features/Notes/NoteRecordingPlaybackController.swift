@@ -18,7 +18,7 @@ final class NoteRecordingPlaybackController {
     private var player: AVAudioPlayer?
     private var progressTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
-    private var cachedAudio: [String: Data] = [:]
+    private var cachedAudioURLs: [String: URL] = [:]
 
     var formattedRate: String {
         switch playbackRate {
@@ -76,7 +76,9 @@ final class NoteRecordingPlaybackController {
     }
 
     func invalidateCache(recordingID: String) {
-        cachedAudio.removeValue(forKey: recordingID)
+        if let url = cachedAudioURLs.removeValue(forKey: recordingID) {
+            try? FileManager.default.removeItem(at: url)
+        }
         if activeRecordingID == recordingID {
             stop()
         }
@@ -116,21 +118,26 @@ final class NoteRecordingPlaybackController {
             guard let self else { return }
             defer { self.isLoading = false }
             do {
-                let data: Data
-                if let cached = cachedAudio[recording.id] {
-                    data = cached
+                let fileURL: URL
+                if let cached = cachedAudioURLs[recording.id],
+                   FileManager.default.fileExists(atPath: cached.path)
+                {
+                    fileURL = cached
                 } else {
-                    data = try await GatewayClient(configuration: configuration).fetchNoteRecordingAudio(
+                    let destination = Self.cacheFileURL(for: recording)
+                    try await GatewayClient(configuration: configuration).downloadNoteRecordingAudio(
                         noteID: noteID,
-                        recordingID: recording.id
+                        recordingID: recording.id,
+                        to: destination
                     )
                     try Task.checkCancellation()
-                    cachedAudio[recording.id] = data
+                    cachedAudioURLs[recording.id] = destination
+                    fileURL = destination
                 }
                 let session = AVAudioSession.sharedInstance()
                 try? session.setCategory(.playback, mode: .default)
                 try? session.setActive(true)
-                let nextPlayer = try AVAudioPlayer(data: data)
+                let nextPlayer = try AVAudioPlayer(contentsOf: fileURL)
                 nextPlayer.enableRate = true
                 nextPlayer.rate = playbackRate
                 nextPlayer.prepareToPlay()
@@ -179,5 +186,25 @@ final class NoteRecordingPlaybackController {
                 }
             }
         }
+    }
+
+    private static func cacheFileURL(for recording: NoteRecording) -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = caches.appending(path: "xopc-note-recordings-playback", directoryHint: .isDirectory)
+        let mime = (recording.mimeType ?? "").lowercased()
+        let ext = if mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") {
+            "m4a"
+        } else if mime.contains("mpeg") || mime.contains("mp3") {
+            "mp3"
+        } else if mime.contains("ogg") {
+            "ogg"
+        } else if mime.contains("webm") {
+            "webm"
+        } else {
+            "wav"
+        }
+        let safeID = recording.id.replacingOccurrences(of: "/", with: "_")
+        return dir.appending(path: "\(safeID).\(ext)")
     }
 }

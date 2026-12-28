@@ -14,3 +14,8 @@ export const voiceBargeInFade: (streamId: number, fadeMs?: number) => number;
 export const voiceUpdateEpoch: (epoch: number) => number;
 export const voiceGetStats: () => string;
 export const voiceClose: () => Promise<void>;
+
+export const noteAacOpen: (fd: number, sampleRate?: number, bitRate?: number) => number;
+export const noteAacFeed: (handleId: number, pcm: ArrayBuffer) => boolean;
+export const noteAacFinish: (handleId: number) => Promise<boolean>;
+export const noteAacAbort: (handleId: number) => void;

@@ -123,5 +123,11 @@ struct NoteAudioPlayerView: View {
 
 func voiceNoteTime(_ duration: Double) -> String {
     let seconds = duration.isFinite && duration >= 0 && duration < Double(Int64.max) ? Int64(duration) : 0
-    return String(format: "%02lld:%02lld", seconds / 60, seconds % 60)
+    let hours = seconds / 3600
+    let minutes = (seconds % 3600) / 60
+    let remainder = seconds % 60
+    if hours > 0 {
+        return String(format: "%02lld:%02lld:%02lld", hours, minutes, remainder)
+    }
+    return String(format: "%02lld:%02lld", minutes, remainder)
 }

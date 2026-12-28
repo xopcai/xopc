@@ -5,6 +5,7 @@ import type { ImageContent } from '@earendil-works/pi-ai';
 
 import type { NoteRecording } from '@xopcai/gateway-contract';
 import type { Config } from '../config/schema.js';
+import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../gateway/chat-limits.js';
 import { formatRecordingsForAgentContext } from './recordings/service.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
 import { getNoteAgentContextRecord, upsertNoteAgentContextRecord } from '../storage/sqlite/index.js';
@@ -131,7 +132,7 @@ async function ensureMediaTranscript(params: {
     let firstError: unknown;
     try {
       await forEachNormalizedAudioSegment(
-        { filePath: located.filePath, segmentSeconds: 75, mergeShortTailSeconds: 20, maxDurationSeconds: 120 * 60 },
+        { filePath: located.filePath, segmentSeconds: 75, mergeShortTailSeconds: 20, maxDurationSeconds: MAX_NOTE_RECORDING_DURATION_SECONDS },
         async (chunkBuffer, index) => {
           if (firstError) throw firstError;
           const decoded = decodeWavToMonoFloat32(chunkBuffer);

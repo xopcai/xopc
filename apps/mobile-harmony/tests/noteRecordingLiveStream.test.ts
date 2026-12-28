@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('@kit.CoreFileKit', () => ({
+  fileIo: { OpenMode: { READ_ONLY: 0 }, open: vi.fn(), stat: vi.fn(), read: vi.fn(), close: vi.fn() },
+}));
 vi.mock('@kit.NetworkKit', () => ({
   webSocket: { createWebSocket: () => mocks.socket },
 }));

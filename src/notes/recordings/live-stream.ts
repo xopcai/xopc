@@ -26,8 +26,9 @@ const TICKET_TTL_MS = 30_000;
 const MAX_ACTIVE_TICKETS = 256;
 const HEARTBEAT_TIMEOUT_MS = 20_000;
 const MAX_GATEWAY_RING_BYTES = 16_000 * 2 * 15; // 15s of 16kHz PCM16 per track
-const MAX_UPSTREAM_FAILURES_IN_WINDOW = 2;
-const UPSTREAM_FAILURE_WINDOW_MS = 30_000;
+const MAX_UPSTREAM_FAILURES_IN_WINDOW = 4;
+const UPSTREAM_FAILURE_WINDOW_MS = 60_000;
+const UPSTREAM_RECONNECT_BASE_DELAY_MS = 350;
 
 type TrackId = 'mix' | 'mic' | 'system';
 
@@ -63,6 +64,7 @@ interface TrackState {
   lastAudioMs: number;
   confirmedAudioMs: number;
   failureTimestamps: number[];
+  reconnectTimer?: ReturnType<typeof setTimeout>;
   speakerLabel?: string;
 }
 
@@ -220,6 +222,10 @@ export class NoteRecordingLiveStreamGateway {
 
     const abortAllTrackSessions = (reason: string) => {
       for (const st of tracks.values()) {
+        if (st.reconnectTimer) {
+          clearTimeout(st.reconnectTimer);
+          st.reconnectTimer = undefined;
+        }
         if (st.session) {
           try { st.session.abort(reason); } catch { /* ignore */ }
           st.session = undefined;
@@ -344,8 +350,14 @@ export class NoteRecordingLiveStreamGateway {
             state.failureTimestamps.push(now);
             if (state.failureTimestamps.length >= MAX_UPSTREAM_FAILURES_IN_WINDOW) {
               enterDegraded('upstream_stt_jitter');
-            } else {
-              void openTrackUpstream(state).catch(() => undefined);
+            } else if (!state.reconnectTimer && !disposed && !degraded) {
+              const delayMs = UPSTREAM_RECONNECT_BASE_DELAY_MS * state.failureTimestamps.length;
+              state.reconnectTimer = setTimeout(() => {
+                state.reconnectTimer = undefined;
+                if (disposed || degraded) return;
+                void openTrackUpstream(state).catch(() => undefined);
+              }, delayMs);
+              state.reconnectTimer.unref?.();
             }
           }
         };
@@ -394,6 +406,10 @@ export class NoteRecordingLiveStreamGateway {
       this.connections.delete(ws);
       controller.abort('WebSocket closed');
       for (const state of tracks.values()) {
+        if (state.reconnectTimer) {
+          clearTimeout(state.reconnectTimer);
+          state.reconnectTimer = undefined;
+        }
         try { state.session?.abort('Client disconnected'); } catch { /* ignore */ }
       }
       tracks.clear();
@@ -440,7 +456,7 @@ export class NoteRecordingLiveStreamGateway {
             state.session = undefined;
             void openTrackUpstream(state);
           }
-        } else if (!state.opening) {
+        } else if (!state.opening && !state.reconnectTimer) {
           void openTrackUpstream(state);
         }
         return;
@@ -511,6 +527,10 @@ export class NoteRecordingLiveStreamGateway {
       }
       if (type === 'session.commit') {
         void Promise.all([...tracks.values()].map(async (st) => {
+          if (st.reconnectTimer) {
+            clearTimeout(st.reconnectTimer);
+            st.reconnectTimer = undefined;
+          }
           if (st.opening) {
             await st.opening.catch(() => undefined);
           }

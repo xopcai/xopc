@@ -1,5 +1,6 @@
 package ai.xopc.mobile.gateway
 
+import java.io.File
 import java.security.MessageDigest
 import java.net.URI
 import java.net.HttpURLConnection
@@ -27,15 +28,35 @@ object DeviceRequestProof {
     (listOf("xopc-request-v1", gatewayId, digest(credential.toByteArray(Charsets.UTF_8)), method, target, bodyHash)
       + headers + listOf(timestamp.toString(), nonce)).joinToString("\n")
 
+  private fun proofFromDigest(binding: Binding, credential: String, method: String, target: String,
+    digest: String, headers: List<String>): String {
+    val timestamp = System.currentTimeMillis() + binding.offsetMs
+    val nonce = binding.identity.nonce()
+    val message = message(binding.gatewayId, credential, method, target, digest, headers, timestamp, nonce)
+    return "$timestamp.$nonce.$digest.${binding.identity.sign(message)}"
+  }
+
   private fun proof(binding: Binding, credential: String, method: String, target: String,
     body: List<ByteArray>, headers: List<String>): String {
     val hash = MessageDigest.getInstance("SHA-256")
     body.forEach(hash::update)
     val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-    val timestamp = System.currentTimeMillis() + binding.offsetMs
-    val nonce = binding.identity.nonce()
-    val message = message(binding.gatewayId, credential, method, target, digest, headers, timestamp, nonce)
-    return "$timestamp.$nonce.$digest.${binding.identity.sign(message)}"
+    return proofFromDigest(binding, credential, method, target, digest, headers)
+  }
+
+  private fun streamingMultipartDigest(prefix: ByteArray, file: File, suffix: ByteArray): String {
+    val hash = MessageDigest.getInstance("SHA-256")
+    hash.update(prefix)
+    val buffer = ByteArray(64 * 1024)
+    file.inputStream().use { input ->
+      while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        hash.update(buffer, 0, read)
+      }
+    }
+    hash.update(suffix)
+    return hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
   }
 
   @Synchronized
@@ -67,6 +88,32 @@ object DeviceRequestProof {
     val headers = listOf("Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token")
       .map { headerLookup(it) ?: "" }
     builder.header("X-Xopc-Proof", proof(binding, bearer, method, target, body, headers))
+  }
+
+  fun applyMultipartFile(
+    builder: Request.Builder,
+    url: String,
+    method: String,
+    bearer: String,
+    prefix: ByteArray,
+    file: File,
+    suffix: ByteArray,
+    headerLookup: (String) -> String? = { null },
+  ) {
+    if (!bearer.startsWith("xopc_at_")) return
+    // Compute SHA-256 over the disk file outside the global DeviceRequestProof lock so
+    // concurrent API calls are never blocked during large recording uploads.
+    val digest = streamingMultipartDigest(prefix, file, suffix)
+    val proofHeader = synchronized(this) {
+      val binding = tokens[bearer] ?: error("DEVICE_PROOF_CONTEXT_MISSING")
+      val uri = URI(url)
+      require(origins["${uri.scheme}://${uri.rawAuthority}"]?.gatewayId == binding.gatewayId) { "GATEWAY_IDENTITY_MISMATCH" }
+      val target = uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+      val headers = listOf("Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token")
+        .map { headerLookup(it) ?: "" }
+      proofFromDigest(binding, bearer, method, target, digest, headers)
+    }
+    builder.header("X-Xopc-Proof", proofHeader)
   }
 
   @Synchronized

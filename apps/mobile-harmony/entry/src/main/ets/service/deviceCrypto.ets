@@ -55,7 +55,12 @@ export class XopcDeviceCrypto {
 
   async digest(bytes: Uint8Array): Promise<string> {
     const hash = cryptoFramework.createMd('SHA256');
-    if (bytes.length > 0) await hash.update({ data: bytes });
+    const chunkSize = 1024 * 1024;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const end = Math.min(bytes.length, offset + chunkSize);
+      const slice = offset === 0 && end === bytes.length ? bytes : bytes.subarray(offset, end);
+      await hash.update({ data: slice });
+    }
     return Array.from((await hash.digest()).data).map((byte: number): string => byte.toString(16).padStart(2, '0')).join('');
   }
 

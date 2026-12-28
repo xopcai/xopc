@@ -180,6 +180,9 @@ struct NoteDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             recordingCapture.handleAudioInterruption(notification)
         }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notification in
+            recordingCapture.handleAudioRouteChange(notification)
+        }
         .task(id: markdown) {
             let source = markdown
             let previous = readingParts

@@ -1194,6 +1194,7 @@
     {"name":"note_recording_saved_local_hint","value":"Recording is kept safely on this device. Tap retry once you are back online."},
     {"name":"note_recording_clip_label","value":"Clip %d"},
     {"name":"note_recording_listening_live","value":"Listening — live transcript will appear here"},
+    {"name":"note_recording_live_reconnecting","value":"Reconnecting live transcript…"},
     {"name":"note_recording_recording_audio","value":"Recording audio…"},
     {"name":"note_recording_pause","value":"Pause"},
     {"name":"note_recording_resume","value":"Resume"},

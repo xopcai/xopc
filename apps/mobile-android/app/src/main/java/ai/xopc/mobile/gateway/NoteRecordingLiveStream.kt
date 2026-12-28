@@ -3,10 +3,13 @@ package ai.xopc.mobile.gateway
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runInterruptible
@@ -21,8 +24,10 @@ import org.json.JSONObject
 
 internal interface NoteRecordingLive {
   val available: StateFlow<Boolean>
+  val reconnecting: StateFlow<Boolean>
   val transcript: StateFlow<String>
   val segments: StateFlow<List<NoteRecordingSegment>>
+  val interrupted: Boolean
   suspend fun connect()
   fun audio(pcm: ByteArray, audioOffsetMs: Double)
   fun pause()
@@ -63,18 +68,50 @@ internal class NoteRecordingLiveStream(
   private val webSockets: WebSocket.Factory = client,
 ) : NoteRecordingLive {
   override val available = MutableStateFlow(false)
+  override val reconnecting = MutableStateFlow(false)
   override val transcript = MutableStateFlow("")
   override val segments = MutableStateFlow<List<NoteRecordingSegment>>(emptyList())
+  @Volatile override var interrupted: Boolean = false
+    private set
 
   private var socket: WebSocket? = null
   @Volatile private var committed = false
   @Volatile private var closed = false
-  private val commitAck = CompletableDeferred<Unit>()
+  @Volatile private var paused = false
+  @Volatile private var lastConfirmedAudioMs = 0L
+  @Volatile private var reconnectAttempt = 0
+  private var commitAck = CompletableDeferred<Unit>()
   private val finalizedSegments = linkedMapOf<Int, NoteRecordingSegment>()
   private var interimText = ""
+  private val bufferedFrames = ArrayDeque<Pair<Double, ByteArray>>()
+  private var bufferedBytes = 0
 
   override suspend fun connect() {
-    if (committed || closed) return
+    reconnectAttempt = 0
+    while (!committed && !closed) {
+      val outcome = connectOnce()
+      if (outcome == ConnectOutcome.STOP_PERMANENTLY || committed || closed) {
+        break
+      }
+      interrupted = true
+      reconnectAttempt += 1
+      reconnecting.value = true
+      val backoffMs = min(15_000L, 1_000L shl min(reconnectAttempt - 1, 4))
+      delay(backoffMs)
+    }
+    available.value = false
+    reconnecting.value = false
+    commitAck.complete(Unit)
+  }
+
+  private enum class ConnectOutcome {
+    STOP_PERMANENTLY,
+    RECONNECT,
+  }
+
+  private suspend fun connectOnce(): ConnectOutcome {
+    if (committed || closed) return ConnectOutcome.STOP_PERMANENTLY
+    var currentSocket: WebSocket? = null
     try {
       val ticketAndOrigin = runInterruptible(Dispatchers.IO) {
         gateway.withActiveGateway(gatewayId) {
@@ -92,7 +129,7 @@ internal class NoteRecordingLiveStream(
         }
       }
       val (ticket, origin, cloudBearer) = ticketAndOrigin
-      if (!ticket.capabilities.streaming) return
+      if (!ticket.capabilities.streaming) return ConnectOutcome.STOP_PERMANENTLY
 
       val events = Channel<String>(64)
       val request = runInterruptible(Dispatchers.IO) {
@@ -108,11 +145,14 @@ internal class NoteRecordingLiveStream(
       }
       val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+          val nextSeq = synchronized(this@NoteRecordingLiveStream) {
+            (finalizedSegments.keys.maxOrNull() ?: -1) + 1
+          }
           val start = JSONObject()
             .put("type", "session.start")
             .put("tracks", JSONArray().put("mix"))
-            .put("nextSequence", finalizedSegments.size)
-            .put("resumeFromAudioMs", 0)
+            .put("nextSequence", nextSeq)
+            .put("resumeFromAudioMs", lastConfirmedAudioMs.coerceAtLeast(0L))
             .apply {
               language?.trim()?.takeIf(String::isNotEmpty)?.let { put("language", it) }
             }
@@ -138,44 +178,67 @@ internal class NoteRecordingLiveStream(
       }
 
       val connected = webSockets.newWebSocket(request, listener)
+      currentSocket = connected
       synchronized(this) {
-        if (closed) {
+        if (closed || committed) {
           connected.close(1000, null)
-          return
+          return ConnectOutcome.STOP_PERMANENTLY
         }
         socket = connected
       }
 
-      val first = withTimeoutOrNull(8_000) { events.receiveCatching().getOrNull() } ?: return
-      if (!handleMessage(first)) return
-      if (!available.value) return
+      val first = withTimeoutOrNull(8_000) { events.receiveCatching().getOrNull() }
+        ?: return ConnectOutcome.RECONNECT
+      if (!handleMessage(first, connected)) {
+        return if (committed || closed) ConnectOutcome.STOP_PERMANENTLY else ConnectOutcome.RECONNECT
+      }
+      if (!available.value) return ConnectOutcome.RECONNECT
 
       for (raw in events) {
-        if (!handleMessage(raw)) break
+        if (!handleMessage(raw, connected)) {
+          return if (committed || closed) ConnectOutcome.STOP_PERMANENTLY else ConnectOutcome.RECONNECT
+        }
       }
+      return if (committed || closed) ConnectOutcome.STOP_PERMANENTLY else ConnectOutcome.RECONNECT
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
-      // Live transcription is best-effort; final WAV upload triggers one-shot STT fallback when needed.
+      return if (committed || closed) ConnectOutcome.STOP_PERMANENTLY else ConnectOutcome.RECONNECT
     } finally {
       available.value = false
-      commitAck.complete(Unit)
       synchronized(this) {
-        socket?.close(1000, null)
-        socket = null
+        if (socket === currentSocket) {
+          socket = null
+        }
       }
+      currentSocket?.close(1000, null)
     }
   }
 
-  private fun handleMessage(raw: String): Boolean {
+  private fun handleMessage(raw: String, ws: WebSocket): Boolean {
     val msg = runCatching { JSONObject(raw) }.getOrNull() ?: return true
     return when (msg.optString("type")) {
       "ready" -> {
         available.value = true
+        reconnecting.value = false
+        reconnectAttempt = 0
+        if (paused) {
+          ws.send(JSONObject().put("type", "stream.pause").toString())
+        } else {
+          flushBufferedFrames(ws)
+        }
+        true
+      }
+      "pong" -> {
+        val confirmed = msg.optDouble("confirmedAudioMs", Double.NaN)
+        if (confirmed.isFinite() && confirmed >= 0.0) {
+          lastConfirmedAudioMs = max(lastConfirmedAudioMs, confirmed.toLong())
+        }
         true
       }
       "degraded" -> {
         available.value = false
+        interrupted = true
         false
       }
       "transcript.interim" -> {
@@ -187,9 +250,12 @@ internal class NoteRecordingLiveStream(
         val segJson = msg.optJSONObject("segment")
         val segment = segJson?.let(::parseNoteRecordingSegment)
         if (segment != null) {
-          finalizedSegments[segment.sequence] = segment
+          synchronized(this) {
+            finalizedSegments[segment.sequence] = segment
+            lastConfirmedAudioMs = max(lastConfirmedAudioMs, segment.endedAtMs)
+          }
           interimText = ""
-          segments.value = finalizedSegments.values.sortedBy { it.sequence }
+          segments.value = synchronized(this) { finalizedSegments.values.sortedBy { it.sequence } }
           publishTranscript()
         }
         true
@@ -203,35 +269,64 @@ internal class NoteRecordingLiveStream(
   }
 
   private fun publishTranscript() {
-    val confirmed = finalizedSegments.values
-      .sortedBy { it.sequence }
-      .joinToString("\n") { it.text }
+    val confirmed = synchronized(this) {
+      finalizedSegments.values
+        .sortedBy { it.sequence }
+        .joinToString("\n") { it.text }
+    }
     val combined = listOf(confirmed, interimText)
       .filter { it.isNotBlank() }
       .joinToString("\n")
-      .takeLast(8_000)
+      .takeLast(MAX_LIVE_TRANSCRIPT_CHARS)
     transcript.value = combined
   }
 
   @Synchronized
+  private fun flushBufferedFrames(ws: WebSocket) {
+    while (bufferedFrames.isNotEmpty()) {
+      val (offsetMs, pcm) = bufferedFrames.removeFirst()
+      bufferedBytes -= pcm.size
+      val frame = encodeNoteRecordingAudioFrame(pcm, offsetMs, track = 0).toByteString()
+      if (ws.queueSize() > MAX_WS_QUEUE_BYTES || !ws.send(frame)) {
+        available.value = false
+        ws.cancel()
+        break
+      }
+    }
+    bufferedBytes = bufferedBytes.coerceAtLeast(0)
+  }
+
+  @Synchronized
   override fun audio(pcm: ByteArray, audioOffsetMs: Double) {
-    val ws = socket ?: return
-    if (!available.value || committed || closed || pcm.isEmpty()) return
-    val frame = encodeNoteRecordingAudioFrame(pcm, audioOffsetMs, track = 0).toByteString()
-    if (ws.queueSize() > 32_768 || !ws.send(frame)) {
-      available.value = false
-      ws.cancel()
+    if (committed || closed || pcm.isEmpty()) return
+    val ws = socket
+    if (ws != null && available.value) {
+      val frame = encodeNoteRecordingAudioFrame(pcm, audioOffsetMs, track = 0).toByteString()
+      if (ws.queueSize() > MAX_WS_QUEUE_BYTES || !ws.send(frame)) {
+        available.value = false
+        ws.cancel()
+      } else {
+        return
+      }
+    }
+    // Keep a bounded 4-second PCM ring buffer while connecting / reconnecting.
+    bufferedFrames.addLast(audioOffsetMs to pcm)
+    bufferedBytes += pcm.size
+    while (bufferedBytes > MAX_BUFFERED_PCM_BYTES && bufferedFrames.size > 1) {
+      bufferedBytes -= bufferedFrames.removeFirst().second.size
     }
   }
 
   @Synchronized
   override fun pause() {
+    paused = true
     if (!available.value || committed || closed) return
     socket?.send(JSONObject().put("type", "stream.pause").toString())
   }
 
   @Synchronized
   override fun resume(timelineOffsetMs: Double) {
+    paused = false
     if (!available.value || committed || closed) return
     socket?.send(
       JSONObject()
@@ -259,16 +354,23 @@ internal class NoteRecordingLiveStream(
   override fun close() {
     closed = true
     available.value = false
+    reconnecting.value = false
+    bufferedFrames.clear()
+    bufferedBytes = 0
     commitAck.complete(Unit)
     socket?.close(1000, null)
     socket = null
   }
 
   private companion object {
+    const val MAX_BUFFERED_PCM_BYTES = 16_000 * 2 * 4 // 4 seconds
+    const val MAX_WS_QUEUE_BYTES = 128 * 1024L
+    const val MAX_LIVE_TRANSCRIPT_CHARS = 64_000
+
     val client = OkHttpClient.Builder()
       .withLoopbackNoProxy()
       .followRedirects(false)
-      .pingInterval(15, TimeUnit.SECONDS)
+      .pingInterval(5, TimeUnit.SECONDS)
       .build()
   }
 }

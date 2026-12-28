@@ -68,9 +68,11 @@ export struct XopcNoteLiveRecordingBar {
             .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
         } else if (this.capture.phase === 'recording') {
-          Text(this.capture.liveActive
-            ? $r('app.string.note_recording_listening_live')
-            : $r('app.string.note_recording_recording_audio'))
+          Text(this.capture.liveReconnecting
+            ? $r('app.string.note_recording_live_reconnecting')
+            : this.capture.liveActive
+              ? $r('app.string.note_recording_listening_live')
+              : $r('app.string.note_recording_recording_audio'))
             .fontSize(12).fontColor(this.colors.tertiary).width('100%')
         }
 

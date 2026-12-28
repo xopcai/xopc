@@ -15,10 +15,14 @@ export const MAX_NOTE_MEDIA_FILE_BYTES = MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
 
 /**
  * Max raw bytes per note voice recording upload (`POST /api/notes/:id/recordings/:recordingId/finish`).
- * Meetings can span 2+ hours (matching segmented transcription) and uncompressed WAV or higher-bitrate
- * browser recordings easily exceed the 32 MB general attachment ceiling.
+ * Meetings can span 2–4 hours (matching segmented transcription); 4 hours of 48–64 kbps AAC/Opus
+ * fits comfortably around 86–115 MB while uncompressed WAV or higher-bitrate browser captures
+ * remain safely under 256 MiB.
  */
 export const MAX_NOTE_RECORDING_AUDIO_BYTES = 256 * 1024 * 1024;
+
+/** Max single-clip note voice recording duration (4 hours) shared by offline transcription and agent context. */
+export const MAX_NOTE_RECORDING_DURATION_SECONDS = 4 * 60 * 60;
 
 /** Max raw bytes per workspace file-space upload (`POST /api/files/spaces/:id/upload`). */
 export const MAX_FILE_SPACE_UPLOAD_BYTES = MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;

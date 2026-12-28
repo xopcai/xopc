@@ -15,6 +15,15 @@ const mocks = vi.hoisted(() => ({
   destroy: vi.fn(),
 }));
 
+vi.mock('@kit.CoreFileKit', () => ({
+  fileIo: {
+    OpenMode: { READ_ONLY: 0 },
+    open: vi.fn(),
+    stat: vi.fn(),
+    read: vi.fn(),
+    close: vi.fn(),
+  },
+}));
 vi.mock('@kit.NetworkKit', () => ({
   http: {
     RequestMethod: { GET: 'GET', POST: 'POST' },

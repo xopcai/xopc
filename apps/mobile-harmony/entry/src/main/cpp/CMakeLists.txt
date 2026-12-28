@@ -7,9 +7,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(XOPC_LINK_FFI_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native/xopc-link/crates/xopc-link-mobile-ffi/include")
 set(XOPC_LINK_FFI_SO "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/${OHOS_ARCH}/libxopc_link_mobile_ffi.so")
 
-add_library(xopc_link_napi SHARED xopc_link_napi.cpp oh_voice_audio.cpp)
+add_library(xopc_link_napi SHARED xopc_link_napi.cpp oh_voice_audio.cpp oh_aac_recorder.cpp)
 target_include_directories(xopc_link_napi PRIVATE "${XOPC_LINK_FFI_INCLUDE}")
-target_link_libraries(xopc_link_napi PUBLIC libace_napi.z.so libhilog_ndk.z.so libohaudio.so)
+target_link_libraries(xopc_link_napi PUBLIC
+  libace_napi.z.so
+  libhilog_ndk.z.so
+  libohaudio.so
+  libnative_media_acodec.so
+  libnative_media_avmuxer.so
+  libnative_media_codecbase.so
+  libnative_media_core.so
+)
 
 option(XOPC_LINK_ALLOW_STUB "Allow building stub N-API module when libxopc_link_mobile_ffi.so is absent" OFF)
 

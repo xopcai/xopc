@@ -1194,6 +1194,7 @@
     {"name":"note_recording_saved_local_hint","value":"录音已安全保存在本机，恢复网络后点重试即可整理文字。"},
     {"name":"note_recording_clip_label","value":"录音 %d"},
     {"name":"note_recording_listening_live","value":"正在聆听，实时转写将显示在这里"},
+    {"name":"note_recording_live_reconnecting","value":"实时字幕重连中…"},
     {"name":"note_recording_recording_audio","value":"正在录制音频…"},
     {"name":"note_recording_pause","value":"暂停"},
     {"name":"note_recording_resume","value":"继续"},

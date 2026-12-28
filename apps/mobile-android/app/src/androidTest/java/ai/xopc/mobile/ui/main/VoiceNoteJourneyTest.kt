@@ -202,8 +202,10 @@ class VoiceNoteJourneyTest {
       language: String?,
     ): NoteRecordingLive = object : NoteRecordingLive {
       override val available = MutableStateFlow(false)
+      override val reconnecting = MutableStateFlow(false)
       override val transcript = MutableStateFlow("")
       override val segments = MutableStateFlow<List<NoteRecordingSegment>>(emptyList())
+      override val interrupted: Boolean = false
 
       override suspend fun connect() {
         available.value = true
@@ -235,6 +237,7 @@ class VoiceNoteJourneyTest {
       transcriptText: String?,
       language: String?,
       segments: List<NoteRecordingSegment>?,
+      liveInterrupted: Boolean,
     ): NoteRecording {
       if (audioFile != null && audioFile.exists()) {
         lastUploadedAudio = audioFile.readBytes()

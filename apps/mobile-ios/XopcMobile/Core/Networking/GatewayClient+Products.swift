@@ -781,12 +781,60 @@ extension GatewayClient {
         durationMs: Int64,
         transcriptText: String? = nil,
         language: String? = nil,
-        segments: [NoteRecordingSegment]? = nil
+        segments: [NoteRecordingSegment]? = nil,
+        liveInterrupted: Bool = false
+    ) async throws -> NoteRecording {
+        if let audio, !audio.data.isEmpty {
+            let tempAudioURL = FileManager.default.temporaryDirectory
+                .appending(path: "xopc-rec-inline-\(UUID().uuidString)-\(audio.fileName)")
+            try audio.data.write(to: tempAudioURL, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: tempAudioURL) }
+            return try await finishNoteRecording(
+                noteID: noteID,
+                recordingID: recordingID,
+                audioFileURL: tempAudioURL,
+                fileName: audio.fileName,
+                mimeType: audio.mimeType,
+                durationMs: durationMs,
+                transcriptText: transcriptText,
+                language: language,
+                segments: segments,
+                liveInterrupted: liveInterrupted
+            )
+        }
+        return try await finishNoteRecording(
+            noteID: noteID,
+            recordingID: recordingID,
+            audioFileURL: nil,
+            fileName: nil,
+            mimeType: nil,
+            durationMs: durationMs,
+            transcriptText: transcriptText,
+            language: language,
+            segments: segments,
+            liveInterrupted: liveInterrupted
+        )
+    }
+
+    func finishNoteRecording(
+        noteID: String,
+        recordingID: String,
+        audioFileURL: URL?,
+        fileName: String?,
+        mimeType: String?,
+        durationMs: Int64,
+        transcriptText: String? = nil,
+        language: String? = nil,
+        segments: [NoteRecordingSegment]? = nil,
+        liveInterrupted: Bool = false
     ) async throws -> NoteRecording {
         let noteSegment = try pathSegment(noteID)
         let recordingSegment = try pathSegment(recordingID)
         let path = "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/finish"
-        guard let audio, !audio.data.isEmpty else {
+        let hasAudioFile = audioFileURL.map {
+            ((try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.int64Value ?? 0) > 0
+        } ?? false
+        guard let audioFileURL, hasAudioFile else {
             let body = try encoder.encode(NoteRecordingFinishJSONCommand(
                 durationMs: max(0, durationMs),
                 transcriptText: transcriptText,
@@ -797,32 +845,43 @@ extension GatewayClient {
         }
 
         let boundary = "xopc-ios-rec-\(UUID().uuidString)"
-        var body = Data()
-        body.appendMultipart(name: "durationMs", value: String(max(0, durationMs)), boundary: boundary)
-        if let transcriptText, !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            body.appendMultipart(name: "transcriptText", value: transcriptText, boundary: boundary)
-        }
-        if let language, !language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            body.appendMultipart(name: "language", value: language, boundary: boundary)
-        }
-        if let segments, !segments.isEmpty,
-           let segmentsData = try? encoder.encode(segments),
-           let segmentsJSON = String(data: segmentsData, encoding: .utf8)
+        let multipartURL = FileManager.default.temporaryDirectory
+            .appending(path: "xopc-rec-multipart-\(UUID().uuidString).body")
+        defer { try? FileManager.default.removeItem(at: multipartURL) }
+
+        let segmentsJSON: String? = if let segments, !segments.isEmpty,
+           let segmentsData = try? encoder.encode(segments)
         {
-            body.appendMultipart(name: "segmentsJson", value: segmentsJSON, boundary: boundary)
+            String(data: segmentsData, encoding: .utf8)
+        } else {
+            nil
         }
-        appendNoteRecordingFile(audio, boundary: boundary, body: &body)
+        let bodyHash = try await Task.detached(priority: .utility) {
+            try Self.writeNoteRecordingMultipartFile(
+                to: multipartURL,
+                boundary: boundary,
+                audioFileURL: audioFileURL,
+                fileName: fileName ?? audioFileURL.lastPathComponent,
+                mimeType: mimeType ?? "audio/mp4",
+                durationMs: max(0, durationMs),
+                transcriptText: transcriptText,
+                language: language,
+                segmentsJSON: segmentsJSON,
+                liveInterrupted: liveInterrupted
+            )
+            return try GatewayRequestProof.digest(fileURL: multipartURL)
+        }.value
 
         var urlRequest = try URLRequest(url: makeURL(path: path, queryItems: []))
         urlRequest.httpMethod = "POST"
-        urlRequest.httpBody = body
-        urlRequest.timeoutInterval = 120
+        urlRequest.timeoutInterval = 300
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         urlRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if !configuration.token.isEmpty {
             urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
         }
-        let (data, response) = try await session.data(for: GatewayPairingService.shared.signedRequest(urlRequest))
+        let signed = try await GatewayPairingService.shared.signedRequest(urlRequest, bodyHash: bodyHash)
+        let (data, response) = try await session.upload(for: signed, fromFile: multipartURL)
         guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
         guard (200 ..< 300).contains(http.statusCode) else {
             let payload = try? decoder.decode(GatewayErrorPayload.self, from: data)
@@ -832,17 +891,83 @@ extension GatewayClient {
         catch { throw GatewayClientError.invalidPayload(error.localizedDescription) }
     }
 
-    private func appendNoteRecordingFile(_ audio: RecordedAudio, boundary: String, body: inout Data) {
-        let safeFileName = audio.fileName
+    private nonisolated static func writeNoteRecordingMultipartFile(
+        to destinationURL: URL,
+        boundary: String,
+        audioFileURL: URL,
+        fileName: String,
+        mimeType: String,
+        durationMs: Int64,
+        transcriptText: String?,
+        language: String?,
+        segmentsJSON: String?,
+        liveInterrupted: Bool
+    ) throws {
+        FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
+        let output = try FileHandle(forWritingTo: destinationURL)
+        defer { try? output.close() }
+
+        var prefix = Data()
+        prefix.appendMultipart(name: "durationMs", value: String(durationMs), boundary: boundary)
+        if let transcriptText, !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            prefix.appendMultipart(name: "transcriptText", value: transcriptText, boundary: boundary)
+        }
+        if let language, !language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            prefix.appendMultipart(name: "language", value: language, boundary: boundary)
+        }
+        if let segmentsJSON, !segmentsJSON.isEmpty {
+            prefix.appendMultipart(name: "segmentsJson", value: segmentsJSON, boundary: boundary)
+        }
+        if liveInterrupted {
+            prefix.appendMultipart(name: "liveInterrupted", value: "true", boundary: boundary)
+        }
+        let safeFileName = fileName
             .replacingOccurrences(of: "\"", with: "_")
             .replacingOccurrences(of: "\\", with: "_")
             .replacingOccurrences(of: "\r", with: "")
             .replacingOccurrences(of: "\n", with: "")
-        body.append("--\(boundary)\r\n")
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.wav" : safeFileName)\"\r\n")
-        body.append("Content-Type: \(audio.mimeType)\r\n\r\n")
-        body.append(audio.data)
-        body.append("\r\n--\(boundary)--\r\n")
+        prefix.append("--\(boundary)\r\n")
+        prefix.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFileName.isEmpty ? "recording.m4a" : safeFileName)\"\r\n")
+        prefix.append("Content-Type: \(mimeType)\r\n\r\n")
+        try output.write(contentsOf: prefix)
+
+        let input = try FileHandle(forReadingFrom: audioFileURL)
+        defer { try? input.close() }
+        while true {
+            let chunk = try autoreleasepool { try input.read(upToCount: 64 * 1024) }
+            guard let chunk, !chunk.isEmpty else { break }
+            try output.write(contentsOf: chunk)
+        }
+        try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+    }
+
+    func downloadNoteRecordingAudio(noteID: String, recordingID: String, to destinationURL: URL) async throws {
+        let noteSegment = try pathSegment(noteID)
+        let recordingSegment = try pathSegment(recordingID)
+        var urlRequest = try URLRequest(url: makeURL(
+            path: "/api/notes/\(noteSegment)/recordings/\(recordingSegment)/audio",
+            queryItems: []
+        ))
+        urlRequest.httpMethod = "GET"
+        urlRequest.timeoutInterval = 180
+        if !configuration.token.isEmpty {
+            urlRequest.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        }
+        let signed = try await GatewayPairingService.shared.signedRequest(urlRequest)
+        let (tempURL, response) = try await session.download(for: signed)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        guard let http = response as? HTTPURLResponse else { throw GatewayClientError.invalidResponse }
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let errorData = (try? Data(contentsOf: tempURL)) ?? Data()
+            let payload = try? decoder.decode(GatewayErrorPayload.self, from: errorData)
+            throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
+        }
+        let parent = destinationURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            try FileManager.default.removeItem(at: destinationURL)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: destinationURL)
     }
 
     func fetchNoteRecordingAudio(noteID: String, recordingID: String) async throws -> Data {
