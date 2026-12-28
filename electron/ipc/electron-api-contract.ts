@@ -106,6 +106,7 @@ export type EmbeddedBrowserState = {
 
 export type EmbeddedBrowserEvent =
   | { kind: 'state'; state: EmbeddedBrowserState }
+  | { kind: 'closed'; tabId: string; workspaceTabId: string; scope: string }
   | { kind: 'focus-address'; workspaceTabId: string }
   | { kind: 'popup'; url: string; scope: string; sourceTabId: string }
   | { kind: 'open-managed-tab'; workspaceTabId: string; scope: string; title: string; url?: string }

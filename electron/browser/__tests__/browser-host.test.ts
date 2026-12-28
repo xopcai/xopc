@@ -404,4 +404,152 @@ describe('embedded browser network & performance fixes', () => {
       }),
     }));
   });
+
+  it('makes close() idempotent for already-destroyed or missing tabs and notifies renderer on page self-close but not dispose()', async () => {
+    const host = new EmbeddedBrowserHost(win);
+    const a = host.ensure(owner('popup-tab'));
+    host.present(a.id, { x: 0, y: 0, width: 300, height: 300 });
+    win.webContents.send.mockClear();
+
+    // Simulate a page calling window.close() inside the WebContentsView.
+    const wc = mocks.views[0].webContents;
+    wc.dead = true;
+    wc.emit('destroyed');
+
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', {
+      kind: 'closed',
+      tabId: a.id,
+      workspaceTabId: 'popup-tab',
+      scope: 'parent',
+    });
+    // Closing the already-destroyed tab or an unknown tab ID must succeed cleanly instead of throwing.
+    await expect(host.close(a.id)).resolves.toBe(true);
+    await expect(host.close('missing-tab-id')).resolves.toBe(true);
+
+    // Host dispose (e.g. conversation/identity switch) must NOT emit 'closed' so other panes keep their tab metadata.
+    const b = host.ensure(owner('keep-tab'));
+    win.webContents.send.mockClear();
+    host.dispose();
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'closed',
+      tabId: b.id,
+    }));
+
+    // Renderer-initiated close skips redundant 'closed' event; canceling beforeunload resets the flag cleanly.
+    const c = host.ensure(owner('renderer-close'));
+    const wcC = mocks.views.at(-1).webContents;
+    wcC.guard = true;
+    win.webContents.send.mockClear();
+    expect(await host.close(c.id, { fromRenderer: true })).toBe(false);
+    mocks.response = 1;
+    expect(await host.close(c.id, { fromRenderer: true })).toBe(true);
+    expect(win.webContents.send).not.toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'closed',
+      tabId: c.id,
+    }));
+  });
+
+  it('allows Notion popup-blocker verification, explicit popup windows, and about:blank popups during manual browsing while guarding child navigations and popup limits', () => {
+    const host = new EmbeddedBrowserHost(win);
+    const tab = host.ensure(owner('notion'));
+    const wc = mocks.views[0].webContents;
+    const handle = wc.setWindowOpenHandler.mock.calls[0][0];
+
+    // Notion verifyNoPopupBlockerHtmlAndRedirect (even without popup dimensions) opens as a controlled same-partition popup.
+    const notionRes = handle({
+      url: 'https://app.notion.com/verifyNoPopupBlockerHtmlAndRedirect?redirectUrl=https%3A%2F%2Faccounts.google.com',
+      features: '',
+      disposition: 'foreground-tab',
+    });
+    expect(notionRes).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        parent: win,
+        webPreferences: { session: mocks.profile, sandbox: true, contextIsolation: true, nodeIntegration: false },
+      },
+    });
+
+    // Explicit popup window features (e.g. third-party SSO) and about:blank popups are allowed with clamped dimensions.
+    const ssoRes = handle({
+      url: 'https://sso.corp.example/login',
+      features: 'width=640,height=720',
+      disposition: 'new-window',
+    });
+    expect(ssoRes).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: { width: 640, height: 720 },
+    });
+    const blankRes = handle({
+      url: 'about:blank',
+      features: 'popup=yes,width=500,height=600',
+      disposition: 'new-window',
+    });
+    expect(blankRes).toMatchObject({ action: 'allow' });
+
+    // popup=no explicitly requests a tab rather than a popup window.
+    win.webContents.send.mockClear();
+    expect(handle({
+      url: 'https://example.com/article',
+      features: 'popup=no,width=640',
+      disposition: 'foreground-tab',
+    })).toEqual({ action: 'deny' });
+    expect(win.webContents.send).toHaveBeenCalledWith('browser:event', expect.objectContaining({
+      kind: 'popup',
+      url: 'https://example.com/article',
+    }));
+
+    // Non-HTTP protocols remain blocked even with popup features.
+    expect(handle({ url: 'javascript:alert(1)', features: 'width=500,height=600', disposition: 'new-window' })).toEqual({ action: 'deny' });
+
+    // Under readOnly automation, explicit popups do not spawn OS child windows.
+    host.present(tab.id, { x: 0, y: 0, width: 300, height: 300 }, { readOnly: true });
+    expect(handle({ url: 'about:blank', features: 'width=500,height=600', disposition: 'new-window' })).toEqual({ action: 'deny' });
+    host.present(tab.id, { x: 0, y: 0, width: 300, height: 300 }, { readOnly: false });
+
+    // Child popup windows enforce HTTP/HTTPS-only navigation, strict cert rejection, popup caps, and cleanup on dispose().
+    const makeChildWin = () => {
+      const childWc = Object.assign(new EventEmitter(), {
+        getUserAgent: () => 'Chrome/136.0.0.0 Electron/36.0.0',
+        setUserAgent: vi.fn(),
+        setWindowOpenHandler: vi.fn(),
+      });
+      let destroyed = false;
+      const childWin = Object.assign(new EventEmitter(), {
+        webContents: childWc,
+        isDestroyed: () => destroyed,
+        close: vi.fn(() => {
+          destroyed = true;
+          childWin.emit('closed');
+        }),
+      });
+      return { childWin, childWc };
+    };
+
+    const children = [makeChildWin(), makeChildWin(), makeChildWin(), makeChildWin()];
+    for (const { childWin } of children) {
+      wc.emit('did-create-window', childWin);
+    }
+    const { childWc } = children[0]!;
+    expect(childWc.setWindowOpenHandler).toHaveBeenCalledTimes(1);
+    const preventFile = vi.fn();
+    childWc.emit('will-navigate', { preventDefault: preventFile }, 'file:///etc/passwd');
+    expect(preventFile).toHaveBeenCalledTimes(1);
+    const preventHttp = vi.fn();
+    childWc.emit('will-navigate', { preventDefault: preventHttp }, 'https://accounts.google.com/o/oauth2/v2/auth');
+    expect(preventHttp).not.toHaveBeenCalled();
+    const certCb = vi.fn();
+    childWc.emit('certificate-error', { preventDefault: vi.fn() }, 'https://bad.test/', 'ERR_CERT', {}, certCb);
+    expect(certCb).toHaveBeenCalledWith(false);
+
+    // 5th concurrent popup is denied while 4 popups are still open.
+    expect(handle({ url: 'https://sso.corp.example/login', features: 'width=500,height=600', disposition: 'new-window' })).toEqual({ action: 'deny' });
+
+    // Closing one popup frees capacity; disposing the host closes remaining popups.
+    children[0]!.childWin.close();
+    expect(handle({ url: 'https://sso.corp.example/login', features: 'width=500,height=600', disposition: 'new-window' })).toMatchObject({ action: 'allow' });
+    host.dispose();
+    expect(children[1]!.childWin.close).toHaveBeenCalledTimes(1);
+    expect(children[2]!.childWin.close).toHaveBeenCalledTimes(1);
+    expect(children[3]!.childWin.close).toHaveBeenCalledTimes(1);
+  });
 });
