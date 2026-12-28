@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { FolderInput, SquarePlus } from 'lucide-react';
+import { FolderInput, PanelRight } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -101,7 +101,7 @@ export function ChatWorkspaceControl({
           data-workspace-trigger
           onClick={toggleWorkspace}
         >
-          <SquarePlus className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+          <PanelRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
           {showSideChatRunningDot ? (
             <span
               data-side-chat-running-indicator={sideChatRunState}
