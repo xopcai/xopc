@@ -14,7 +14,13 @@ import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/setti
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
-export function BrowserNotificationSettings({ children }: { children?: ReactNode } = {}) {
+export function BrowserNotificationSettings({
+  children,
+  pageTitle,
+}: {
+  children?: ReactNode;
+  pageTitle?: string;
+} = {}) {
   const language = useLocaleStore((state) => state.language);
   const copy = messages(language).systemSettings.browserNotify;
   const [preferences, setPreferences] = useState(getBrowserNotificationPreferences);
@@ -50,7 +56,7 @@ export function BrowserNotificationSettings({ children }: { children?: ReactNode
 
   return (
     <SettingsPageFrame gap="gap-6">
-      <SettingsPageHeader title={copy.pageTitle} />
+      <SettingsPageHeader title={pageTitle ?? copy.pageTitle} />
       <SettingsFormSection>
         <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-fg">
           <Bell className="size-4 text-accent" strokeWidth={1.75} />

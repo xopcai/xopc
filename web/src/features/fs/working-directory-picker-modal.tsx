@@ -13,6 +13,7 @@ import {
   type HostFsListPayload,
 } from '@/features/fs/host-fs-api';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { settingsInputFocusClass } from '@/lib/form-field-width';
 import { interaction } from '@/lib/interaction';
 import type { MessageBundle } from '@/i18n/messages';
@@ -96,6 +97,7 @@ export function WorkingDirectoryPickerModal({
 }: Props) {
   const manualId = useId();
   const createFolderId = useId();
+  const cloudMode = isCloudModeEnabled();
   const [ui, dispatch] = useReducer(uiPatchReducer<PickerUi>, initialPickerUi);
   const {
     metaHostname,
@@ -111,6 +113,7 @@ export function WorkingDirectoryPickerModal({
   } = ui;
 
   const refreshFromPath = useCallback(async (pathArg?: string) => {
+    if (cloudMode) return;
     dispatch({ type: 'patch', patch: { listLoading: true, listError: null, selectedFilePath: '' } });
     try {
       const payload = await listHostFs(pathArg);
@@ -274,6 +277,8 @@ export function WorkingDirectoryPickerModal({
   };
 
   const showLoadingOverlay = listLoading && listState;
+
+  if (cloudMode) return null;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>

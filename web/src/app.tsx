@@ -34,6 +34,7 @@ import {
   loadProductOpenPage,
   loadCapabilitiesSettingsPanel,
 } from '@/lib/route-preload';
+import { isAppPathBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import { SwrProvider } from '@/providers/swr-provider';
 import { syncFontScaleAfterHydration, useFontScaleStore } from '@/stores/font-scale-store';
 import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/locale-store';
@@ -116,6 +117,14 @@ function HomeRedirect() {
   return <Navigate to={{ pathname, search, hash }} state={state} replace />;
 }
 
+function CloudBlockedRoute({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  if (isAppPathBlockedByCloudMode(pathname)) {
+    return <Navigate to="/assistant" replace />;
+  }
+  return <>{children}</>;
+}
+
 function NotFoundRoute() {
   const zh = useLocaleStore((state) => state.language) === 'zh';
   return (
@@ -147,7 +156,7 @@ const router = createHashRouter([
     element: <RoutedShell />,
     errorElement: <RouteErrorFallback />,
     children: [
-      { path: 'configuration/:scene/:setupId', element: <SetupInteractionPage /> },
+      { path: 'configuration/:scene/:setupId', element: <CloudBlockedRoute><SetupInteractionPage /></CloudBlockedRoute> },
       { path: 'mcp-setup/:setupId', element: <McpConversationSetupPage /> },
       { path: 'assistant', element: <AssistantPage /> },
       { path: 'open', element: <ProductOpenPage /> },
@@ -159,7 +168,7 @@ const router = createHashRouter([
           { path: CHAT_SESSION_ROUTE_PATH, element: <ChatPage /> },
         ],
       },
-      { path: 'debug', element: <WorkbenchPage /> },
+      { path: 'debug', element: <CloudBlockedRoute><WorkbenchPage /></CloudBlockedRoute> },
       {
         path: 'automations',
         element: <LegacyTasksSubrouteRedirect target="/tasks/automations" />,

@@ -410,6 +410,12 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
       'proxy-authorization',
       'x-gateway-token',
       'x-api-key',
+      'x-xopc-edge-assertion',
+      'x-xopc-cloud-model-token',
+      'x-xopc-cloud-share-token',
+      'x-xopc-companion-hint',
+      'x-xopc-model-router-url',
+      'x-xopc-share-url',
     ]);
     const sanitizedHeaders: Record<string, string> = {};
     for (const [key, value] of Object.entries(c.req.header())) {

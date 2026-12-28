@@ -14,6 +14,8 @@ import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js'
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles, invalidateWorkspaceFileCache } from '../../workspace-file-search.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { FileUploadBuffer, parseUploadChunk } from './file-upload.js';
@@ -208,6 +210,9 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
   });
 
   authenticated.get('/api/files/:id/host-path', async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Host file paths');
+    }
     try {
       const { absolutePath } = await files.resource(c.req.param('id'));
       if (!absolutePath) throw new FileServiceError(404, 'File is not stored on the local filesystem');

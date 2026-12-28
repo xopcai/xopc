@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiUrl } from '@/lib/url';
 import { apiFetch } from '@/lib/fetch';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import type { ElectronUpdateState, ElectronUpdateStatus } from '@/types/electron';
 
 export type { ElectronUpdateState, ElectronUpdateStatus };
@@ -134,9 +135,10 @@ export function useUpdateStatus(): UpdateStatus & {
   );
   const mockCheckTimeoutRef = useRef<number | null>(null);
   const isEffectiveElectron = isElectronEnv || devMockElectron !== null;
+  const disableNpmUpdates = isEffectiveElectron || isCloudModeEnabled();
 
   useEffect(() => {
-    if (isEffectiveElectron) return;
+    if (disableNpmUpdates) return;
     void fetchNpmStatus().then((payload) => setNpm(applyNpmStatus(payload))).catch(() => {});
 
     const handler = (e: Event) => {
@@ -159,7 +161,7 @@ export function useUpdateStatus(): UpdateStatus & {
     };
     window.addEventListener('update-available', handler);
     return () => window.removeEventListener('update-available', handler);
-  }, [isEffectiveElectron]);
+  }, [disableNpmUpdates]);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI?.updater : undefined;
@@ -192,7 +194,7 @@ export function useUpdateStatus(): UpdateStatus & {
   );
 
   const checkNow = useCallback(async (): Promise<boolean> => {
-    if (isEffectiveElectron) return false;
+    if (disableNpmUpdates) return false;
     try {
       const res = await apiFetch(apiUrl('/api/update/check'), { method: 'POST' });
       if (!res.ok) return false;
@@ -205,7 +207,7 @@ export function useUpdateStatus(): UpdateStatus & {
     } catch {
       return false;
     }
-  }, [isEffectiveElectron]);
+  }, [disableNpmUpdates]);
 
   const runNpmUpdate = useCallback(async (): Promise<NpmUpdateRunResult> => {
     if (isEffectiveElectron) {

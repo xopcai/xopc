@@ -1,6 +1,8 @@
 import { Hono, type Context } from 'hono';
 
 import type { GatewayService } from '../../service.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import {
   APP_LAZY_ROUTE_BUNDLES,
@@ -127,6 +129,9 @@ export function registerAuthenticatedLazyRouteFallback(
     if (!bundle) {
       return c.json({ error: 'Not found' }, 404);
     }
+    if (bundle.blockedInCloudCell && isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, bundle.blockedInCloudCell);
+    }
     const sub = await ensureAuthenticatedLazyBundle(bundle.id, deps);
     if (!sub) {
       return c.json({ error: 'Not found' }, 404);
@@ -141,6 +146,9 @@ export function mountAppLazyRoutePrefixes(
 ): void {
   for (const bundle of APP_LAZY_ROUTE_BUNDLES) {
     const handler = async (c: Context) => {
+      if (bundle.blockedInCloudCell && isCloudCellMode()) {
+        return cloudCellUnavailableResponse(c, bundle.blockedInCloudCell);
+      }
       const sub = await ensureAppLazyBundle(bundle.id, params);
       if (!sub) {
         return c.json({ error: 'Not found' }, 404);

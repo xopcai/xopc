@@ -45,6 +45,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { useGatewayStore } from '@/stores/gateway-store';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useLocaleStore } from '@/stores/locale-store';
 
 const capabilityPagePadding = 'px-4 pb-7 pt-3 sm:px-6 lg:px-8 lg:pb-9 lg:pt-4';
@@ -90,12 +91,13 @@ export function AgentsSettingsPanel({
   const navigate = useNavigate();
   const { profile: personalProfile } = useAssistantProfile();
   const { data, error, isLoading, mutate } = useSWR(token ? 'settings-gateway-agents' : null, fetchGatewayAgents);
+  const cloudMode = useGatewayStore((state) => state.cloudMode) || isCloudModeEnabled();
   const {
     data: externalRuntimes,
     isLoading: externalRuntimesLoading,
     mutate: mutateExternalRuntimes,
   } = useSWR(
-    token ? 'settings-external-agent-runtimes' : null,
+    token && !cloudMode ? 'settings-external-agent-runtimes' : null,
     fetchExternalAgentRuntimes,
     { revalidateOnFocus: false },
   );
@@ -105,6 +107,7 @@ export function AgentsSettingsPanel({
   const storeVersionParam = searchParams.get('storeVersion')?.trim() || null;
   const tabParam = searchParams.get('tab')?.trim() || null;
   const resolveTabParam = (raw: string | null): AgentDirectoryTab | null => {
+    if (raw === 'external' && cloudMode) return 'all';
     if (raw === 'all' || raw === 'standard' || raw === 'external' || raw === 'store') return raw;
     return null;
   };

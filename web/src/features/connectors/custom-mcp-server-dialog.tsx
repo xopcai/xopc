@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import type { ConnectorsSettingsMessages, McpSettingsMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { applyMcpAuthDraft, createMcpAuthDraft, invalidMcpHeaderIndex, type McpAuthDraft } from './mcp/mcp-auth-draft';
@@ -181,12 +182,28 @@ export function CustomMcpServerDialog(props: { open: boolean; mode: 'add' | 'edi
     if (unsaved) setConfirmClose(true); else props.onClose();
   }
   function previewImport() {
-    try { setImports(parseMcpConfigImport(importText)); setSelectedImport('0'); setImportError(''); }
-    catch { setImportError(t.setupImportError); setImports([]); }
+    try {
+      const parsed = parseMcpConfigImport(importText);
+      const filtered = isCloudModeEnabled() ? parsed.filter(item => item.transport !== 'stdio') : parsed;
+      if (isCloudModeEnabled() && parsed.length > 0 && filtered.length === 0) {
+        setImportError(language === 'zh'
+          ? '云端模式不支持本地命令（stdio）MCP 服务，请导入远程 HTTP/SSE MCP 配置。'
+          : 'Local stdio MCP servers are not supported in XOPC Cloud. Import a remote HTTP/SSE MCP server instead.');
+        setImports([]);
+        return;
+      }
+      setImports(filtered); setSelectedImport('0'); setImportError('');
+    } catch { setImportError(t.setupImportError); setImports([]); }
   }
   function applyImport() {
     const selected = imports[Number(selectedImport)];
     if (!selected) return;
+    if (isCloudModeEnabled() && selected.transport === 'stdio') {
+      setImportError(language === 'zh'
+        ? '云端模式不支持本地命令（stdio）MCP 服务。'
+        : 'Local stdio MCP servers are not supported in XOPC Cloud.');
+      return;
+    }
     const next = { ...selected, id: savedId.current || selected.id, clientKey: props.initialRow.clientKey,
       extra: { ...selected.extra, ...(savedId.current ? { enabled: row.extra.enabled } : {}) } };
     setRow(next); setAuth(createMcpAuthDraft(next)); clearResult();
@@ -201,6 +218,11 @@ export function CustomMcpServerDialog(props: { open: boolean; mode: 'add' | 'edi
       if (auth.mode === 'oauth' && next.headers.some(header => header.key.trim().toLowerCase() === 'authorization')) return invalid('auth', t.setupOAuthHeaderConflict);
       if (auth.mode === 'headers' && !next.headers.some(header => header.key.trim() && (header.value.trim() || header.reference))) return invalid('auth', t.setupCredentialRequired);
     } else {
+      if (isCloudModeEnabled()) {
+        return invalid('command', language === 'zh'
+          ? '云端模式不支持本地命令（stdio）MCP 服务。'
+          : 'Local stdio MCP servers are not supported in XOPC Cloud.');
+      }
       if (!next.command.trim()) return invalid('command', t.setupCommandRequired);
     }
     if (next.timeout !== undefined && (!Number.isFinite(next.timeout) || next.timeout <= 0)) return invalid('advanced', t.setupInvalidConfig);
@@ -317,7 +339,7 @@ export function CustomMcpServerDialog(props: { open: boolean; mode: 'add' | 'edi
           <fieldset disabled={busy || reloadRequired} className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SlidingTabList className="flex gap-1" role="group" aria-label={t.transportLabel}>
-                {(['streamable-http', 'sse', 'stdio'] as const).map(transport => <Button key={transport} type="button" variant={row.transport === transport ? 'secondary' : 'ghost'} aria-pressed={row.transport === transport}
+                {((isCloudModeEnabled() ? ['streamable-http', 'sse'] : ['streamable-http', 'sse', 'stdio']) as readonly ('streamable-http' | 'sse' | 'stdio')[]).map(transport => <Button key={transport} type="button" variant={row.transport === transport ? 'secondary' : 'ghost'} aria-pressed={row.transport === transport}
                   onClick={() => update({ transport })}>{transport === 'stdio' ? t.setupUseCommand : transport === 'sse' ? (language === 'zh' ? '旧版 SSE' : 'Legacy SSE') : t.setupUseUrl}</Button>)}
               </SlidingTabList>
               <Button type="button" variant="ghost" onClick={() => setImporting(true)}>{t.setupImport}</Button>

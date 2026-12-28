@@ -18,6 +18,8 @@ export type AuthenticatedLazyRouteBundle = {
   id: string;
   samplePaths: readonly string[];
   match: PathMatcher;
+  /** When set, rejected with 403 `unavailable_in_cloud_cell` in hosted Cloud Cells (`XOPC_CLOUD_CELL=true`). */
+  blockedInCloudCell?: string;
   load: () => Promise<{ register: (authenticated: Hono, deps: AuthenticatedRouteDeps) => void }>;
 };
 
@@ -26,6 +28,8 @@ export type AppLazyRouteBundle = {
   prefixes: readonly string[];
   samplePaths: readonly string[];
   match: PathMatcher;
+  /** When set, rejected with 403 `unavailable_in_cloud_cell` in hosted Cloud Cells (`XOPC_CLOUD_CELL=true`). */
+  blockedInCloudCell?: string;
   load: () => Promise<{
     registerOnApp: (app: Hono, service: GatewayService) => void;
   }>;
@@ -109,6 +113,7 @@ export function excludePaths(include: PathMatcher, exclude: PathMatcher): PathMa
 export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBundle[] = [
   {
     id: 'desktop-power',
+    blockedInCloudCell: 'Desktop power management',
     samplePaths: [
       '/api/desktop/power-state',
       '/api/desktop/power-commands/next',
@@ -556,6 +561,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mcp-bridge',
+    blockedInCloudCell: 'Local MCP stdio bridge',
     samplePaths: [MCP_BRIDGE_PATH],
     match: exactPaths(MCP_BRIDGE_PATH),
     load: async () => {
@@ -565,6 +571,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mcp-server-admin',
+    blockedInCloudCell: 'Inbound MCP server administration',
     samplePaths: [
       '/api/mcp-server/overview',
       '/api/mcp-server/grants/local/conn-1',
@@ -599,6 +606,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'desktop-host',
+    blockedInCloudCell: 'Local desktop host bridge',
     samplePaths: [
       '/api/desktop-host/status',
       '/api/desktop-host/operations/op-1/review',
@@ -654,6 +662,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-hosts',
+    blockedInCloudCell: 'Local device host enrollment',
     samplePaths: ['/api/endpoint-tools/hosts/enrollment'],
     match: exactPaths('/api/endpoint-tools/hosts/enrollment'),
     load: async () => {
@@ -729,6 +738,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'imports',
+    blockedInCloudCell: 'Local CLI imports',
     samplePaths: ['/api/imports/sources', '/api/imports/runs'],
     match: prefixPaths('/api/imports'),
     load: async () => {
@@ -747,6 +757,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'runtime-tools',
+    blockedInCloudCell: 'Managed host runtime toolchains',
     samplePaths: ['/api/runtime-tools/status'],
     match: prefixPaths('/api/runtime-tools'),
     load: async () => {
@@ -810,6 +821,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'host-fs',
+    blockedInCloudCell: 'Host filesystem browsing',
     samplePaths: ['/api/host/fs/list'],
     match: prefixPaths('/api/host/fs'),
     load: async () => {
@@ -828,6 +840,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser-install',
+    blockedInCloudCell: 'Local Playwright browser installation',
     samplePaths: [
       '/api/browser/playwright/install/stream',
       '/api/browser/playwright/install/cancel',
@@ -843,6 +856,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser-setup',
+    blockedInCloudCell: 'Local browser extension setup',
     samplePaths: ['/api/browser/setup'],
     match: exactPaths('/api/browser/setup'),
     load: async () => {
@@ -1101,6 +1115,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'logs',
+    blockedInCloudCell: 'Host gateway logs',
     samplePaths: ['/api/logs'],
     match: prefixPaths('/api/logs'),
     load: async () => {
@@ -1110,6 +1125,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'observability',
+    blockedInCloudCell: 'Host tracing and debug workbench',
     samplePaths: [
       '/api/observability/traces',
       '/api/observability/workbench/runs',
@@ -1164,6 +1180,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'tunnel',
+    blockedInCloudCell: 'Self-hosted tunnel',
     samplePaths: ['/api/tunnel', '/api/tunnel/browser-sessions'],
     match: prefixPaths('/api/tunnel'),
     load: async () => {
@@ -1173,6 +1190,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'p2p-link',
+    blockedInCloudCell: 'Self-hosted P2P link',
     samplePaths: [
       '/api/p2p-link/status',
       '/api/p2p-link/peers',
@@ -1189,6 +1207,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'exposure',
+    blockedInCloudCell: 'Tailscale exposure',
     samplePaths: ['/api/exposure'],
     match: prefixPaths('/api/exposure'),
     load: async () => {
@@ -1207,6 +1226,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'update',
+    blockedInCloudCell: 'Software updates',
     samplePaths: ['/api/update'],
     match: prefixPaths('/api/update'),
     load: async () => {
@@ -1398,6 +1418,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
 export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
   {
     id: 'mcp-remote',
+    blockedInCloudCell: 'Inbound remote MCP server',
     prefixes: [
       REMOTE_MCP_PATH,
       MCP_RESOURCE_METADATA_PATH,

@@ -18,6 +18,7 @@ import {
   type ExternalAgentKind,
 } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -59,11 +60,12 @@ export function persistDismissedHotDetectKinds(kinds: readonly ExternalAgentKind
  */
 export function ExternalRuntimeHotDetectBanner() {
   const token = useGatewayStore((s) => s.conversationId);
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
   const language = useLocaleStore((s) => s.language);
   const zh = language === 'zh';
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const suppressedRoute = pathname.startsWith('/capabilities/agents') || pathname.startsWith('/onboarding');
+  const suppressedRoute = cloudMode || pathname.startsWith('/capabilities/agents') || pathname.startsWith('/onboarding');
 
   const [dismissedKinds, setDismissedKinds] = useState<ExternalAgentKind[]>(() => readDismissedHotDetectKinds());
   const lastFocusCheckRef = useRef<number>(Date.now());

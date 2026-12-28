@@ -17,6 +17,8 @@ import { checkBrowserReadiness } from '../../../browser/readiness.js';
 import { discoverUserChromeDebugEndpoints } from '../../../browser/managed-chrome/index.js';
 import { getSharedSitePlaybookStore, toPlaybookSummary } from '../../../browser/playbooks/playbook-store.js';
 import { BrowserProfileBusy, clearBrowserProfileSite, defaultBrowserProfilePath, parseProfileOrigin, resolveBrowserProfilePath } from '../../../browser/profile-storage.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { isLoopbackClientIp } from '../../security/loopback.js';
 import { isRemoteIngress } from '../../security/tunnel-ingress.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -117,7 +119,7 @@ async function extensionStatus(
 }
 
 export function isLocalOwnerRequest(c: Context, service: AuthenticatedRouteDeps['service']): boolean {
-  if (isRemoteIngress(c)) return false;
+  if (isRemoteIngress(c) || isCloudCellMode()) return false;
   const principal = getGatewayPrincipal(c);
   if (principal.kind !== 'owner' && principal.kind !== 'trusted-proxy') return false;
   if (service.currentConfig.gateway?.bind === 'loopback') return true;
@@ -672,6 +674,9 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
 
   authenticated.post('/api/browser/managed/:conversationId/focus-window', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
     c.header('Cache-Control', 'no-store');
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Native browser window focus');
+    }
     if (!canViewBrowserPreview(c) || !service.managedBrowserLive) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Focusing browser window is not authorized.' } }, 403);
     }
@@ -775,6 +780,9 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
 
   authenticated.get('/api/browser/chrome-attach/discover', async (c) => {
     c.header('Cache-Control', 'no-store');
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local Chrome attach discovery');
+    }
     if (!canViewBrowserPreview(c)) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Browser discovery is not authorized.' } }, 403);
     }
@@ -1020,6 +1028,9 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
   });
 
   authenticated.get('/api/browser/playwright/doctor', async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Playwright Chromium doctor');
+    }
     try {
       const { playwrightChromiumDoctor } = await import('../../../browser/providers/playwright-doctor.js');
       return c.json({ ok: true, payload: await playwrightChromiumDoctor() });

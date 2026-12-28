@@ -15,7 +15,13 @@ import {
   type OAuthLoginCallbacks,
   type OAuthCredentials 
 } from '../../auth/oauth/types.js';
-import { getOAuthProviderInterfaces } from '../../auth/oauth/registry.js';
+import {
+  getOAuthProviderCloudSupport,
+  getOAuthProviderDefinition,
+  getOAuthProviderInterfaces,
+  isOAuthProviderAllowedInCloudCell,
+} from '../../auth/oauth/registry.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
 import { CredentialResolver } from '../../auth/credentials.js';
 import { isLoopbackHost } from '../host.js';
 import { resolveReverseProxyPublicUrl } from '../public-url.js';
@@ -263,6 +269,18 @@ export function createOAuthAsyncHandler(service: GatewayService) {
     const oauthProvider = OAUTH_PROVIDERS[provider];
     if (!oauthProvider) {
       return c.json({ error: `Unknown OAuth provider: ${provider}` }, 400);
+    }
+
+    if (isCloudCellMode() && !isOAuthProviderAllowedInCloudCell(provider)) {
+      const cloudSupport = getOAuthProviderCloudSupport(provider);
+      const displayName = getOAuthProviderDefinition(provider)?.displayName ?? provider;
+      const message = cloudSupport === 'edge_managed'
+        ? `${displayName} authentication is managed automatically by XOPC Cloud.`
+        : `OAuth sign-in for ${displayName} requires a local loopback callback and is not supported in XOPC Cloud. Use an API key or XOPC Cloud models instead.`;
+      return c.json(
+        { ok: false, error: message, code: 'oauth_unavailable_in_cloud' },
+        403,
+      );
     }
 
     const sessionId = generateSessionId();

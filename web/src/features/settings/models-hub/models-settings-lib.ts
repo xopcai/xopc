@@ -1,3 +1,4 @@
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { selectFieldMaxWidthClass, selectTriggerClass, settingsInputFocusClass } from '@/lib/form-field-width';
 import { cn } from '@/lib/cn';
 
@@ -199,10 +200,17 @@ export const PROVIDER_PRESETS: Record<string, ProviderPresetOption> = {
   },
 };
 
+export const LOCAL_ONLY_PROVIDER_PRESET_KEYS = new Set(['ollama', 'lmstudio']);
+
 export const PROVIDER_PRESET_OPTIONS = Object.entries(PROVIDER_PRESETS).map(([key, preset]) => ({
   key,
   ...preset,
 }));
+
+export function getVisibleProviderPresetOptions() {
+  if (!isCloudModeEnabled()) return PROVIDER_PRESET_OPTIONS;
+  return PROVIDER_PRESET_OPTIONS.filter((option) => !LOCAL_ONLY_PROVIDER_PRESET_KEYS.has(option.key));
+}
 
 export function providerIdForPreset(presetKey: string): string {
   return PROVIDER_PRESETS[presetKey]?.providerId ?? presetKey;

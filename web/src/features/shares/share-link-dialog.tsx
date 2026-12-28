@@ -12,6 +12,7 @@ import type {
   ShareReachability,
 } from '@/features/shares/shares-api';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -142,11 +143,16 @@ export function ReachabilityHint({
         {t.reachLocal}
       </span>
       <span className="flex items-center gap-1 text-xs text-fg-muted">
-        {reachabilityHint ?? t.reachLocalHint}{' '}
-        <Link to="/settings/remote-access?tab=public" className="inline-flex items-center gap-0.5 text-accent hover:underline">
-          {t.openTunnel}
-          <ExternalLink className="size-3" />
-        </Link>
+        {reachabilityHint ?? t.reachLocalHint}
+        {!isCloudModeEnabled() ? (
+          <>
+            {' '}
+            <Link to="/settings/remote-access?tab=public" className="inline-flex items-center gap-0.5 text-accent hover:underline">
+              {t.openTunnel}
+              <ExternalLink className="size-3" />
+            </Link>
+          </>
+        ) : null}
       </span>
     </div>
   );

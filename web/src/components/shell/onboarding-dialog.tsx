@@ -7,6 +7,7 @@ import { useNeedsModelSetup } from '@/features/onboarding/use-needs-model-setup'
 import { useCloudOnboarding } from '@/features/onboarding/use-cloud-onboarding';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { isElectron } from '@/lib/electron-env';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -21,12 +22,13 @@ const CloudOnboardingCard = lazy(() =>
 /** First-run model setup and Cloud authorization flow, mounted above every authenticated route. */
 export function OnboardingDialog() {
   const token = useGatewayStore((s) => s.conversationId);
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const modelSetup = useNeedsModelSetup(Boolean(token));
-  const cloudOnboarding = useCloudOnboarding(Boolean(token));
+  const modelSetup = useNeedsModelSetup(Boolean(token) && !cloudMode);
+  const cloudOnboarding = useCloudOnboarding(Boolean(token) && !cloudMode);
   const isSettingsRoute = pathname.startsWith('/settings') || pathname === '/assistant';
   const [experienceClosed, setExperienceClosed] = useState(false);
   const [setupInProgress, setSetupInProgress] = useState(false);

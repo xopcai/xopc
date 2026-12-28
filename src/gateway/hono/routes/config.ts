@@ -8,6 +8,8 @@ import { getTunnelService } from '../../../tunnel/tunnel-service.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
 import { enumerateLanGatewayCandidates, isAllInterfacesHost, isLoopbackHost, resolveGatewayServiceListenPort } from '../../host.js';
 import { buildSafeWebConfigPayload } from '../lib/config-payload.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { voiceSettingsRevisions, VOICE_SETTING_SCOPES, type VoiceSettingScope } from '../lib/voice-settings-revisions.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import {
@@ -19,6 +21,55 @@ import {
 
 function localeFromRequest(c: { req: { query(name: string): string | undefined; header(name: string): string | undefined } }): string | undefined {
   return c.req.query('locale') ?? c.req.header('X-XOPC-Locale') ?? c.req.header('Accept-Language')?.split(',')[0];
+}
+
+const CLOUD_CELL_FORBIDDEN_GATEWAY_KEYS = new Set([
+  'bind',
+  'customBindHost',
+  'port',
+  'auth',
+  'trustedProxies',
+  'allowRealIpFallback',
+  'dangerouslyAllowHostHeaderOriginFallback',
+  'outboundProxy',
+  'security',
+  'tailscale',
+  'publicUrl',
+  'corsOrigins',
+  'channelConnectDeferMode',
+  'channelConnectDeferIds',
+  'channelConnectDeferSkipIds',
+]);
+
+function findCloudCellForbiddenConfigPatch(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record.tunnel !== undefined) return 'Tunnel configuration';
+  if (record.update !== undefined) return 'Software update configuration';
+  if (record.browser !== undefined) return 'Host browser driver configuration';
+  if (record.gateway && typeof record.gateway === 'object' && !Array.isArray(record.gateway)) {
+    const gatewayKeys = Object.keys(record.gateway as Record<string, unknown>);
+    const blocked = gatewayKeys.find((key) => CLOUD_CELL_FORBIDDEN_GATEWAY_KEYS.has(key));
+    if (blocked) return `Gateway ${blocked} configuration`;
+  }
+  if (record.mcp && typeof record.mcp === 'object' && !Array.isArray(record.mcp)) {
+    const servers = (record.mcp as { servers?: unknown }).servers;
+    if (servers && typeof servers === 'object' && !Array.isArray(servers)) {
+      for (const server of Object.values(servers as Record<string, unknown>)) {
+        if (
+          server
+          && typeof server === 'object'
+          && (
+            typeof (server as { command?: unknown }).command === 'string'
+            || (server as { transport?: unknown }).transport === 'stdio'
+          )
+        ) {
+          return 'Local stdio MCP servers';
+        }
+      }
+    }
+  }
+  return null;
 }
 
 export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -35,6 +86,9 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
   });
 
   authenticated.get('/api/gateway/cors-origin-candidates', (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'LAN CORS origin discovery');
+    }
     const listenPort = deps.gatewayListener?.port ?? resolveGatewayServiceListenPort(service);
     const listenHost = deps.gatewayListener?.host ?? resolveGatewayEffectiveHost(service.currentConfig);
     const requestedPort = Number(c.req.query('port'));
@@ -64,6 +118,12 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
   // HTTP write lock also covers MCP draft commits so read/merge/write stays ordered.
   authenticated.patch('/api/config', strictRateLimitMiddleware, async (c) => withGatewayConfigWriteLock(service, async () => {
     const body = await c.req.json();
+    if (isCloudCellMode()) {
+      const blockedFeature = findCloudCellForbiddenConfigPatch(body);
+      if (blockedFeature) {
+        return cloudCellUnavailableResponse(c, blockedFeature);
+      }
+    }
     const expectedConfig = structuredClone(service.currentConfig);
     const config: Config = structuredClone(expectedConfig) as Config;
     if (body.expectedVoiceRevision !== undefined) {
@@ -122,6 +182,9 @@ export function registerConfigRoutes(authenticated: Hono, deps: AuthenticatedRou
   }));
 
   const revealGatewayAuthSecretHandler = async (c: Context) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Gateway auth secret reveal');
+    }
     const value = c.req.param('field');
     const field = value === 'token' || value === 'password' ? value : null;
     if (!field) {

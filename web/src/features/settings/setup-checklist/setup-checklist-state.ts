@@ -150,16 +150,23 @@ function statusFromDone(done: boolean): DoctorCheckStatus {
   return done ? 'pass' : 'fail';
 }
 
-function issuePath(id: string): string | undefined {
-  if (id === 'tool-runtimes') return '/settings/runtimes';
+const CLOUD_MODE_SKIPPED_DOCTOR_CHECK_IDS = new Set([
+  'gateway-service',
+  'version-check',
+  'tool-runtimes',
+  'security-audit',
+]);
+
+function issuePath(id: string, isCloudMode = false): string | undefined {
+  if (id === 'tool-runtimes') return isCloudMode ? undefined : '/settings/runtimes';
   if (id === 'provider-auth') return '/settings/capabilities/models';
-  if (id === 'config-health') return '/settings/gateway';
+  if (id === 'config-health') return isCloudMode ? undefined : '/settings/gateway';
   if (id === 'state-integrity' || id === 'workspace-status') return '/capabilities/agents';
   if (id === 'database-schema' || id === 'session-integrity') return '/settings/agent-defaults?panel=session';
   if (id === 'channel-config' || id === 'channel-pairing-pending' || id.startsWith('channel:')) return '/capabilities/channels';
-  if (id === 'security-audit') return '/settings/gateway?tab=security';
-  if (id === 'gateway-service' || id === 'gateway-health') return '/settings/gateway';
-  if (id === 'version-check') return '/settings/updates';
+  if (id === 'security-audit') return isCloudMode ? undefined : '/settings/gateway?tab=security';
+  if (id === 'gateway-service' || id === 'gateway-health') return isCloudMode ? undefined : '/settings/gateway';
+  if (id === 'version-check') return isCloudMode ? undefined : '/settings/updates';
   return undefined;
 }
 
@@ -207,7 +214,7 @@ function localizeDoctorCheck(check: DoctorCheck, copy?: SetupDiagnosticsCopy): D
   };
 }
 
-function buildDoctorIssues(checks: DoctorCheck[], copy?: SetupDiagnosticsCopy): SetupIssue[] {
+function buildDoctorIssues(checks: DoctorCheck[], copy?: SetupDiagnosticsCopy, isCloudMode = false): SetupIssue[] {
   return checks
     .filter((check) => check.status === 'fail' || check.status === 'warn')
     .map((rawCheck) => {
@@ -218,7 +225,7 @@ function buildDoctorIssues(checks: DoctorCheck[], copy?: SetupDiagnosticsCopy): 
         status: check.status,
         message: check.message,
         hints: check.hints,
-        path: issuePath(check.id),
+        path: issuePath(check.id, isCloudMode),
         source: 'doctor' as const,
       };
     })
@@ -296,6 +303,7 @@ function buildDiagnosticSignals(input: {
 
 export function buildSetupStatusSnapshot(input: {
   isElectron?: boolean;
+  isCloudMode?: boolean;
   hasToken: boolean;
   realtimeConnected: boolean;
   config: unknown;
@@ -330,10 +338,13 @@ export function buildSetupStatusSnapshot(input: {
   const gatewayConnected = input.hasToken && input.realtimeConnected;
   const channelConfigured = isAnyChannelConfigured(input.config);
   const skillInstalled = input.skillCount > 0;
-  const doctorChecks = (input.doctorChecks ?? []).filter(
-    (check) => !input.isElectron || check.id !== 'gateway-service',
-  );
-  const issues = buildDoctorIssues(doctorChecks, input.labels.diagnostics);
+  const isCloudMode = input.isCloudMode === true;
+  const doctorChecks = (input.doctorChecks ?? []).filter((check) => {
+    if (input.isElectron && check.id === 'gateway-service') return false;
+    if (isCloudMode && CLOUD_MODE_SKIPPED_DOCTOR_CHECK_IDS.has(check.id)) return false;
+    return true;
+  });
+  const issues = buildDoctorIssues(doctorChecks, input.labels.diagnostics, isCloudMode);
 
   const checklist: SetupChecklistItemState[] = [
     {
@@ -379,9 +390,9 @@ export function buildSetupStatusSnapshot(input: {
     {
       id: 'gateway',
       status: statusFromDone(gatewayConnected),
-      title: 'Gateway',
+      title: isCloudMode ? 'Cloud workspace' : 'Gateway',
       detail: gatewayConnected ? input.labels.gatewayOnline : input.labels.gatewayOffline,
-      path: '/settings/gateway',
+      ...(isCloudMode ? {} : { path: '/settings/gateway' }),
     },
     {
       id: 'provider',

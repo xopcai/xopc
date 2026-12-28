@@ -11,6 +11,8 @@ import {
 } from '@xopcai/gateway-contract';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse, rejectInCloudCell } from '../../security/cloud-cell-guard.js';
 
 import {
   AgentEntrySchema,
@@ -136,6 +138,9 @@ export function registerAgentsRoutes(authenticated: Hono, deps: AuthenticatedRou
       if ('error' in parsed) {
         return c.json({ ok: false, error: { message: parsed.error } }, 400);
       }
+      if (isCloudCellMode() && parsed.execution) {
+        return cloudCellUnavailableResponse(c, 'External coding agent runtimes');
+      }
       const prep = await createGatewayAgent(parsed);
       if (prep.ok === false) {
         return c.json({ ok: false, error: { message: prep.error } }, prep.status ?? 400);
@@ -153,6 +158,9 @@ export function registerAgentsRoutes(authenticated: Hono, deps: AuthenticatedRou
       });
     },
   });
+
+  authenticated.use('/api/agents/external-runtimes', rejectInCloudCell('External coding agent runtimes'));
+  authenticated.use('/api/agents/external-runtimes/*', rejectInCloudCell('External coding agent runtimes'));
 
   defineGatewayRoute(authenticated, {
     method: 'get',
@@ -299,6 +307,9 @@ export function registerAgentsRoutes(authenticated: Hono, deps: AuthenticatedRou
     querySchema: agentRuntimeModelsQuerySchema,
     errorFormat: 'legacy-error-object',
     handler: async ({ c, query }) => {
+      if (isCloudCellMode()) {
+        return cloudCellUnavailableResponse(c, 'External coding agent runtimes');
+      }
       const id = normalizeAgentId(c.req.param('id') ?? '');
       const externalAgent = getExternalAgent(id);
       if (!externalAgent) {
@@ -394,6 +405,9 @@ export function registerAgentsRoutes(authenticated: Hono, deps: AuthenticatedRou
           : undefined;
       if (profilePatch && profilePatch !== null && !profilePatch.success) {
         return c.json({ ok: false, error: { message: `profile ${profilePatch.error.issues[0]?.message ?? 'is invalid'}` } }, 400);
+      }
+      if (isCloudCellMode() && Object.hasOwn(body, 'execution')) {
+        return cloudCellUnavailableResponse(c, 'External coding agent runtimes');
       }
       const executionPatch = Object.hasOwn(body, 'execution')
         ? ExternalAgentExecutionSchema.safeParse(body.execution)

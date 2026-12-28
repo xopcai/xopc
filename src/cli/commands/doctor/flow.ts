@@ -1,4 +1,5 @@
 import { printJsonResults, printResults } from './format.js';
+import { isCloudCellMode } from '../../../gateway/security/cloud-edge-assertion.js';
 import { isXopcDatabaseOpen } from '../../../storage/sqlite/connection.js';
 import type { CheckResult, DoctorCheck, DoctorContext } from './types.js';
 import { checkNodeVersion } from './checks/node-version.js';
@@ -44,6 +45,13 @@ const DATABASE_CHECKS: DoctorCheck[] = [
   checkAutomationIntegrity,
 ];
 
+const CLOUD_CELL_SKIPPED_DOCTOR_CHECKS = new Set<DoctorCheck>([
+  checkVersionUpdate,
+  checkToolRuntimes,
+  checkSecurityAudit,
+  checkGatewayService,
+]);
+
 /**
  * Headless data collection — used by both CLI and gateway API.
  */
@@ -54,8 +62,12 @@ export async function collectDoctorResults(ctx: DoctorContext): Promise<CheckRes
 
   const databaseSchema = await checkDatabaseSchema(ctx);
   const results: CheckResult[] = [databaseSchema];
+  const cloudCell = isCloudCellMode();
 
   for (const check of DOCTOR_CHECKS) {
+    if (cloudCell && CLOUD_CELL_SKIPPED_DOCTOR_CHECKS.has(check)) {
+      continue;
+    }
     results.push(await check(ctx));
   }
 

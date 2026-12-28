@@ -35,6 +35,7 @@ import type { ExtensionApiRow, PageContribution } from '@/features/extensions/ty
 import { messages } from '@/i18n/messages';
 import type { MessageBundle } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { interaction } from '@/lib/interaction';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -568,7 +569,9 @@ function ExtensionDetailDialog({
               </div>
             ) : null}
 
-            <p className="mt-6 text-[11px] leading-relaxed text-fg-muted">{copy.restartNote}</p>
+            {!isCloudModeEnabled() ? (
+              <p className="mt-6 text-[11px] leading-relaxed text-fg-muted">{copy.restartNote}</p>
+            ) : null}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

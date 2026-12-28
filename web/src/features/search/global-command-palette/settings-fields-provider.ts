@@ -12,6 +12,7 @@
 import type { GlobalHit } from '@/features/search/global-command-palette/types';
 import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
 import { CHANNELS_HUB_PATH } from '@/features/channels/channels-routes';
+import { isAppPathBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import type { StoredLanguage } from '@/lib/storage';
 import type { NavigateFunction } from 'react-router-dom';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';
@@ -259,7 +260,12 @@ export function buildSettingsFieldHits(
   closePalette: () => void,
   groupLabel: string,
 ): Array<Omit<GlobalHit, 'rank'>> {
-  return buildFieldSeeds(language).map((seed) => ({
+  return buildFieldSeeds(language)
+    .filter((seed) => {
+      const pathname = seed.path.split('?')[0] ?? seed.path;
+      return !isAppPathBlockedByCloudMode(pathname);
+    })
+    .map((seed) => ({
     kind: 'setting' as const,
     id: seed.id,
     title: seed.title,

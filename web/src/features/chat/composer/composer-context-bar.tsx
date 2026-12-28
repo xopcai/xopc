@@ -13,6 +13,7 @@ import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-pic
 import { fetchProjects } from '@/features/projects/api';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -92,7 +93,7 @@ export function ComposerContextBar({ conversationId, project, workspacePath, can
           {environment.kind === 'managed_worktree' ? 'Worktree' : 'Local'}
         </span> : null}
         {projects.error ? <button type="button" className={cn(controlClass, 'size-7 px-0')} aria-label={copy.retryProjects} onClick={() => void projects.mutate()}><RefreshCw className="size-3.5" aria-hidden /></button> : null}
-        {!project ? <button type="button" className={cn(controlClass, 'max-w-52')} disabled={disabled || !canChangeWorkspace || picker.picking} title={workspaceTitle} aria-label={copy.chooseFolder} onClick={picker.pick}>
+        {!project && !isCloudModeEnabled() ? <button type="button" className={cn(controlClass, 'max-w-52')} disabled={disabled || !canChangeWorkspace || picker.picking} title={workspaceTitle} aria-label={copy.chooseFolder} onClick={picker.pick}>
           <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
           {rootPath ? <span className="truncate">{folderDisplayName(rootPath)}</span> : context.isLoading ? <Skeleton className="h-4 w-16" /> : <span>{copy.chooseFolder}</span>}
         </button> : null}
@@ -122,7 +123,7 @@ export function ComposerContextBar({ conversationId, project, workspacePath, can
         ) : null}
         {directoryError ? <p role="alert" className="w-full px-2 py-1 text-xs text-danger">{directoryError}</p> : null}
       </div>
-      {!picker.hasNativePicker ? <WorkingDirectoryPickerModal open={picker.modalOpen} onOpenChange={picker.setModalOpen} initialAbsolutePath={rootPath || undefined} onConfirm={picker.confirmPick} wd={m.chat.workingDirectory} /> : null}
+      {!isCloudModeEnabled() && !picker.hasNativePicker ? <WorkingDirectoryPickerModal open={picker.modalOpen} onOpenChange={picker.setModalOpen} initialAbsolutePath={rootPath || undefined} onConfirm={picker.confirmPick} wd={m.chat.workingDirectory} /> : null}
     </>
   );
 }

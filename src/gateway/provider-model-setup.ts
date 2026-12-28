@@ -1,4 +1,6 @@
-import { getAllModels, getModelsByProvider, getAllProviders, getProviderDisplayName, providerSupportsOAuth, isProviderConfigured, isProviderConfiguredSync } from '../providers/index.js';
+import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from '../auth/oauth/registry.js';
+import { getAllModels, getModelsByProvider, getAllProviders, getProviderDisplayName, providerSupportsOAuth, isProviderConfigured, isProviderConfiguredSync, PROVIDER_META } from '../providers/index.js';
+import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { getRecommendedModelsForProvider } from '../providers/presentation.js';
 import { getModelCatalogStore } from '../providers/model-catalog-store.js';
 import { getImageGenerationProvider } from '../agent/image/generation/provider-registry.js';
@@ -11,6 +13,14 @@ import { listTtsProvidersForApi } from '../voice/tts/list-providers.js';
 import { readSetupVoiceState } from '../providers/setup/voice.js';
 
 export async function loadProviderSetupSnapshot(provider: string, config?: Config): Promise<SetupSnapshot> {
+  if (
+    isCloudCellMode()
+    && PROVIDER_META[provider]?.supportsOAuth
+    && PROVIDER_META[provider]?.supportsApiKey === false
+    && getOAuthProviderCloudSupport(provider) === 'unsupported'
+  ) {
+    throw new Error(`Provider "${provider}" is not available in XOPC Cloud.`);
+  }
   const languageProvider = getAllProviders().includes(provider);
   const mediaProvider = getImageGenerationProvider(provider)
     || listSttProvidersForApi(config).providers.some(entry => entry.id === provider)
@@ -34,10 +44,12 @@ export function readProviderSetupSnapshot(provider: string, configured: boolean,
   const voice = config ? readSetupVoiceState(provider, config) : undefined;
   const imageConfigured = image?.isConfigured({ cfg: config }) ?? false;
   const nativeVoiceConfigured = Boolean(!['qwen-token-plan-cn', 'xopc-cloud'].includes(provider) && voice && Object.values(voice.choices).some(choices => choices.length));
+  const supportsOAuth = providerSupportsOAuth(provider)
+    && (!isCloudCellMode() || isOAuthProviderSupportedInRuntime(provider));
   return {
     ...(config ? { voice: voice! } : {}),
     configured: configured || configuredProviders.has(provider) || imageConfigured || nativeVoiceConfigured, configuredProviders, backgroundRestrictedModels, defaults: listGlobalDefaults().defaults,
-    profile: getProviderSetupProfile(provider, getProviderDisplayName(provider), providerSupportsOAuth(provider), models[0]?.baseUrl),
+    profile: getProviderSetupProfile(provider, getProviderDisplayName(provider), supportsOAuth, models[0]?.baseUrl),
     models: (!configured && !configuredProviders.has(provider) && (nativeVoiceConfigured || imageConfigured) ? [] : models).map(model => ({ ref: `${provider}/${model.id}`, name: model.name, vision: model.input.includes('image'), reasoning: model.reasoning, baseUrl: model.baseUrl, api: model.api, recommended: recommended.has(`${provider}/${model.id}`) })),
     images: (nativeVoiceConfigured && !imageConfigured && !configured ? [] : images).map(id => ({ ref: `${provider}/${id}`, name: id })),
   };

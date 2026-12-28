@@ -5,6 +5,7 @@ import { CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached } from '@/featur
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { fetchProviderMetaList } from '@/features/settings/providers-api';
 import { getSkills } from '@/features/skills/skill-list-api';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { isElectron } from '@/lib/electron-env';
 import { messages } from '@/i18n/messages';
 import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
@@ -32,6 +33,7 @@ export function useSetupChecklist(): {
   refresh: () => Promise<void>;
 } {
   const token = useGatewayStore((s) => s.conversationId);
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const l = m.setupStatus.labels;
@@ -76,20 +78,20 @@ export function useSetupChecklist(): {
     data: logsHealth,
     isLoading: logsLoading,
     mutate: mutateLogs,
-  } = useSWR(Boolean(token) ? logsHealthSwrKey() : null, fetchLogsHealth, {
+  } = useSWR(Boolean(token) && !cloudMode ? logsHealthSwrKey() : null, fetchLogsHealth, {
     revalidateOnFocus: false,
   });
 
   const browserDiagnosticsInput = useMemo(
-    () => readOverviewBrowserDiagnosticsInput(configData?.payload?.config),
-    [configData?.payload?.config],
+    () => (cloudMode ? null : readOverviewBrowserDiagnosticsInput(configData?.payload?.config)),
+    [cloudMode, configData?.payload?.config],
   );
 
   const {
     data: browserDiagnostics,
     isLoading: browserDiagnosticsLoading,
     mutate: mutateBrowserDiagnostics,
-  } = useSWR(browserDiagnosticsSwrKey(Boolean(token) ? browserDiagnosticsInput : null), ([, input]) =>
+  } = useSWR(browserDiagnosticsSwrKey(Boolean(token) && !cloudMode ? browserDiagnosticsInput : null), ([, input]) =>
     fetchBrowserDiagnostics(input),
   {
     revalidateOnFocus: false,
@@ -123,6 +125,7 @@ export function useSetupChecklist(): {
 
     return buildSetupStatusSnapshot({
       isElectron: isElectron(),
+      isCloudMode: cloudMode,
       hasToken: Boolean(token),
       realtimeConnected,
       config: configData?.payload?.config,
