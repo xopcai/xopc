@@ -26,6 +26,7 @@ const ConnectorsPage = lazy(() => import('@/features/connectors/connectors-page'
 const DeviceConnectionsPanel = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.DeviceConnectionsPanel })));
 const ConnectDeviceButton = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.ConnectDeviceButton })));
 const CloudCompanionBridgePanel = lazy(() => import('@/features/settings/cloud-companion-bridge-panel').then(module => ({ default: module.CloudCompanionBridgePanel })));
+const CloudMobileDevicesCard = lazy(() => import('@/features/endpoint-tools/cloud-mobile-devices-card').then(module => ({ default: module.CloudMobileDevicesCard })));
 const PluginDetailsDialog = lazy(() => import('@/features/extensions/plugin-details-dialog').then(module => ({ default: module.PluginDetailsDialog })));
 const ExtensionsPage = lazy(() => import('@/features/extensions/extensions-page').then(module => ({ default: module.ExtensionsPage })));
 const AgentsPage = lazy(() => import('@/features/agents').then(module => ({ default: module.AgentsSettingsPanel })));
@@ -104,8 +105,14 @@ export function CapabilitiesPage() {
         {section === 'connectors' ? <ConnectorsPage embedded onHeaderActionChange={onHeaderActionChange} /> : null}
         {section === 'devices' ? (
           <section aria-label={sectionTitle} className="mx-auto w-full max-w-7xl px-4 pb-7 sm:px-6 lg:px-8 lg:pb-9">
+            {cloudMode || isCloudModeEnabled() ? (
+              <CloudMobileDevicesCard zh={language.startsWith('zh')} className="mb-5 mt-3 lg:mt-4" />
+            ) : null}
             {cloudBridgeEnabled ? (
-              <CloudCompanionBridgePanel isCloudMode className="mb-5 mt-3 lg:mt-4" />
+              <CloudCompanionBridgePanel
+                isCloudMode
+                className={cloudMode || isCloudModeEnabled() ? 'mb-5 mt-0' : 'mb-5 mt-3 lg:mt-4'}
+              />
             ) : null}
             {!cloudMode && !isCloudModeEnabled() ? (
               hasToken ? <DeviceConnectionsPanel zh={language.startsWith('zh')} /> : (

@@ -33,6 +33,8 @@ import {
   signGatewayPayload,
 } from '../../../storage/sqlite/gateway-identity-repository.js';
 import { resolveSecureDeviceRoutes } from '../../device-routes.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { buckets } from '../../rate-limit/index.js';
 import { publicDeviceRateLimit } from '../middleware/public-device-rate-limit.js';
@@ -85,6 +87,9 @@ function resolveP2pPairingDescriptor(p2pStatus: P2pLinkStatus): {
 export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPublicRouteOptions & { onDesktopExecutionStopped?(deviceId: string): void }): void {
   registerDesktopExecutionStopPublicRoutes(app, { ...options, onStopped: options?.onDesktopExecutionStopped });
   app.post('/api/gateway-identity/challenge', publicDeviceRateLimit('challenge', options), bodyLimit({ maxSize: 512 }), async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local gateway identity challenge');
+    }
     const budget = buckets.identityChallenge().consume('gateway');
     if (!budget.allowed) {
       c.header('Retry-After', String(Math.ceil(budget.retryAfterMs / 1000)));
@@ -100,6 +105,9 @@ export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPubli
   });
   registerPairingApprovalPublicRoutes(app, options);
   app.post('/api/device-auth/refresh', publicDeviceRateLimit('refresh', options), bodyLimit({ maxSize: 4096 }), async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device token refresh');
+    }
     const parsed = refreshRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid refresh request' } }, 400);
@@ -130,6 +138,9 @@ export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPubli
   });
 
   app.post('/api/device-pairing/probe', publicDeviceRateLimit('pairing', options), bodyLimit({ maxSize: 512 }), async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     const clientKey = pairingClientKey(c, options);
     const blocked = buckets.pairingExchange().check(clientKey);
     if (blocked.blocked) {
@@ -156,6 +167,9 @@ export function registerDeviceAuthPublicRoutes(app: Hono, options?: PairingPubli
 export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   registerPairingApprovalAdminRoutes(authenticated);
   authenticated.get('/api/device-pairing/readiness', (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     c.header('Cache-Control', 'no-store');
     const routes = resolveSecureDeviceRoutes(deps.service.currentConfig);
     const p2pStatus = getP2pLinkService().getStatus();
@@ -201,6 +215,9 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
   });
 
   authenticated.post('/api/device-pairing/setups', async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     const parsed = pairingSetupSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Choose a device type' } }, 400);
@@ -304,7 +321,9 @@ export function registerDeviceRoutes(authenticated: Hono, deps: AuthenticatedRou
       deps.service.voiceRealtime.disconnectPrincipal(principal.deviceId);
       deps.service.noteRecordingLiveStreams?.disconnectPrincipal(principal.deviceId);
       deps.service.tuiTerminalWs?.disconnectPrincipal(principal.deviceId);
-      await getP2pLinkService().revokeDevicePeer(principal.deviceId);
+      if (!isCloudCellMode()) {
+        await getP2pLinkService().revokeDevicePeer(principal.deviceId);
+      }
     }
     return c.json({ ok: true, revoked });
   });

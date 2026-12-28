@@ -27,7 +27,9 @@ import { closeOAuthAuthorizationWindow, reserveOAuthAuthorizationWindow } from '
 import { messages } from '@/i18n/messages';
 import { openExternalHttpLink } from '@/lib/app-link';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useAsyncResource } from '@/lib/use-async-resource';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import type { DevicePairingTargetKind } from '@xopcai/gateway-contract';
 import { cn } from '@/lib/cn';
@@ -43,6 +45,7 @@ import {
   type CloudRoutePhase,
 } from './cloud-route-starter';
 import { DevicePairingRouteSetup } from './device-pairing-route-setup';
+import { CloudDeviceConnectDialog } from './cloud-device-connect-dialog';
 
 const WIZARD_DIALOG_CLASS = 'xopc-dialog-content fixed left-1/2 top-1/2 flex h-[min(600px,calc(100dvh-48px))] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay';
 const LOCAL_BROWSER_SETTINGS_PATH = '/settings/agent-browser?driver=extension&browser-status=1';
@@ -50,6 +53,34 @@ const LOCAL_BROWSER_SETTINGS_PATH = '/settings/agent-browser?driver=extension&br
 type WizardStep = DevicePairingTargetKind | 'local-browser';
 
 export function DevicePairingWizard({ open, onOpenChange, onPaired, targetKind, preferDualChannel = false }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPaired?: () => void;
+  targetKind?: DevicePairingTargetKind;
+  preferDualChannel?: boolean;
+}) {
+  const cloudMode = useGatewayStore((s) => s.cloudMode) || isCloudModeEnabled();
+  if (cloudMode) {
+    return (
+      <CloudDeviceConnectDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        initialFocus={targetKind}
+      />
+    );
+  }
+  return (
+    <SelfHostedDevicePairingWizard
+      open={open}
+      onOpenChange={onOpenChange}
+      onPaired={onPaired}
+      targetKind={targetKind}
+      preferDualChannel={preferDualChannel}
+    />
+  );
+}
+
+function SelfHostedDevicePairingWizard({ open, onOpenChange, onPaired, targetKind, preferDualChannel = false }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPaired?: () => void;

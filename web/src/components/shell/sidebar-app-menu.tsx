@@ -12,6 +12,7 @@ import {
   MessageSquareWarning,
   MonitorSmartphone,
   Settings,
+  Smartphone,
   Type,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -284,6 +285,21 @@ export function SidebarAppMenu({
           </span>
         </button>
       )}
+
+      {cloudMode && onDeviceConnectClick ? (
+        <button
+          type="button"
+          className={rowClass}
+          onClick={() => onDeviceConnectClick()}
+          onMouseEnter={() => setOpenFlyout(null)}
+          onFocus={() => setOpenFlyout(null)}
+        >
+          <Smartphone className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 flex-1 text-left">
+            {language === 'zh' ? '连接手机端' : 'Mobile app'}
+          </span>
+        </button>
+      ) : null}
 
       {cloudBridgeEnabled ? (
         <Link

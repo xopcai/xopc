@@ -9,8 +9,10 @@ import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchManagedDevices, managedDevicesKey, type ManagedDevice, type ManagedEndpoint } from '@/features/endpoint-tools/management-api';
 import { apiFetch, fetchJson } from '@/lib/fetch';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { useDeadlineReached } from '@/lib/use-deadline-reached';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { ArtifactTransfer } from './artifact-transfer';
 import { DevicePairingWizard } from './device-pairing-wizard';
@@ -162,6 +164,7 @@ export function selectVisibleEndpoints(
 
 export function ExecutionDevicePicker({ conversationId, disabled }: { conversationId: string | null; disabled: boolean }) {
   const zh = useLocaleStore(state => state.language) === 'zh';
+  const cloudMode = useGatewayStore(state => state.cloudMode) || isCloudModeEnabled();
   const inRouter = useInRouterContext();
   const path = executionTargetPath(conversationId);
   const target = useExecutionTarget(conversationId);
@@ -239,13 +242,17 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
   const autoPlaceholder = defaultSandbox
     ? (zh ? '默认云工作区（按需自动唤醒）' : 'Cloud Workspace (auto-wake by default)')
     : (zh ? '自动（按对话选择）' : 'Auto (chosen in chat)');
-  const connectLabel = !hasMobile && !hasBrowser
-    ? (zh ? '配对手机或 Chrome' : 'Pair phone or Chrome')
-    : !hasMobile
-      ? (zh ? '配对手机或其他设备' : 'Pair phone or device')
-      : !hasBrowser
-        ? (zh ? '配对 Chrome 或其他设备' : 'Pair Chrome or device')
-        : (zh ? '配对新设备' : 'Pair device');
+  const connectLabel = cloudMode
+    ? (!hasMobile
+        ? (zh ? '连接手机或本机伴侣' : 'Connect phone or companion')
+        : (zh ? '连接其他设备' : 'Connect device'))
+    : !hasMobile && !hasBrowser
+      ? (zh ? '配对手机或 Chrome' : 'Pair phone or Chrome')
+      : !hasMobile
+        ? (zh ? '配对手机或其他设备' : 'Pair phone or device')
+        : !hasBrowser
+          ? (zh ? '配对 Chrome 或其他设备' : 'Pair Chrome or device')
+          : (zh ? '配对新设备' : 'Pair device');
 
   return <section className="space-y-2 border-t border-edge-subtle px-2 pt-3">
     <h3 className="text-xs font-medium text-fg-subtle">{zh ? '执行设备' : 'Execution device'}</h3>

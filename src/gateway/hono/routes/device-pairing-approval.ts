@@ -14,6 +14,8 @@ import {
 import { getOrCreateGatewayIdentity, signGatewayPayload } from '../../../storage/sqlite/gateway-identity-repository.js';
 import { getP2pLinkService } from '../../../p2p-link/index.js';
 import { buckets } from '../../rate-limit/index.js';
+import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
+import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';
 import { pairingClientKey, publicDeviceRateLimit, type PairingPublicRouteOptions } from '../middleware/public-device-rate-limit.js';
 
 export { pairingClientKey, type PairingPublicRouteOptions } from '../middleware/public-device-rate-limit.js';
@@ -34,6 +36,9 @@ export function registerPairingApprovalPublicRoutes(app: Hono, options?: Pairing
   for (const action of ['request', 'status', 'complete', 'cancel'] as const) {
     const path = action === 'request' ? '/api/device-pairing/requests' : `/api/device-pairing/requests/:id/${action}`;
     app.post(path, publicDeviceRateLimit('pairing', options), bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+      if (isCloudCellMode()) {
+        return cloudCellUnavailableResponse(c, 'Local device pairing');
+      }
       const clientKey = pairingClientKey(c, options);
       const blocked = pairingBlocked(c, clientKey);
       if (blocked) return blocked;
@@ -76,15 +81,24 @@ export function registerPairingApprovalPublicRoutes(app: Hono, options?: Pairing
 
 export function registerPairingApprovalAdminRoutes(app: Hono): void {
   app.get('/api/device-pairing/setups/:id', (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     try { return c.json({ ok: true, ...readDevicePairingSetup(c.req.param('id')) }); }
     catch (error) { return pairingError(c, error); }
   });
   app.delete('/api/device-pairing/setups/:id', async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     cancelDevicePairingSetup(c.req.param('id'));
     await getP2pLinkService().syncPairingWindow();
     return c.json({ ok: true });
   });
   app.post('/api/device-pairing/requests/:id/decision', async (c) => {
+    if (isCloudCellMode()) {
+      return cloudCellUnavailableResponse(c, 'Local device pairing');
+    }
     const parsed = z.strictObject({ decision: z.enum(['approve', 'reject']), expectedRevision: z.number().int().positive() })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid decision' } }, 400);
