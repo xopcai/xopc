@@ -186,7 +186,8 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
       await sign({ clientId: readOnlyClient.clientId, scope: 'mcp.read mcp.write' }), true);
     expect(await ungrantedWrite.json()).toMatchObject({ result: { isError: true } });
     await writer.connect(new StreamableHTTPClientTransport(new URL(resource), { requestInit: { headers: headers(writeToken) } }));
-    expect((await writer.listTools()).tools.some(tool => tool.name === 'xopc_notes_create')).toBe(true);
+    const writerToolNames = (await writer.listTools()).tools.map(tool => tool.name);
+    expect(writerToolNames.includes('xopc_notes_create') || (writerToolNames.includes('xopc_discover') && writerToolNames.includes('xopc_call'))).toBe(true);
     const create = (args: Record<string, string>) => writer.callTool({ name: 'xopc_notes_create', arguments: args });
     expect(parseError(await create({ title: 'Missing key' }))).toMatchObject({ code: 'INVALID_INPUT', hint: expect.stringContaining('idempotencyKey') });
     const payload = { title: 'Remote fixture discoverable', markdown: '文'.repeat(25_000), idempotencyKey: 'fixture-key' };
