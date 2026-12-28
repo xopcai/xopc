@@ -5,6 +5,7 @@ import SwiftUI
 enum XopcQuickAction: String, Sendable {
     case askAssistant
     case openConversations
+    case importSpaceRemix
 }
 
 struct PendingQuickAction: Equatable, Sendable {
@@ -28,6 +29,24 @@ final class XopcQuickActionStore {
     func consume() -> PendingQuickAction? {
         let current = pending
         pending = nil
+        return current
+    }
+}
+
+/// Deep-link inbox for `xopc://spaces/import?url=...` handoff into `SpacesHubView`.
+@MainActor
+@Observable
+final class XopcSpaceRemixInbox {
+    static let shared = XopcSpaceRemixInbox()
+    private(set) var pendingURL: String?
+
+    func enqueue(_ url: String) {
+        pendingURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func consume() -> String? {
+        let current = pendingURL
+        pendingURL = nil
         return current
     }
 }

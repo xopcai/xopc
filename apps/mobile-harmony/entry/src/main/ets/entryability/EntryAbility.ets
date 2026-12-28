@@ -28,6 +28,7 @@ import { MUSIC_OPEN_URI } from '../model/musicPlayback';
 import { browserLiveController } from '../service/browserLiveAccess';
 import { mobileCacheService } from '../service/mobileCacheService';
 import { cloudSocialAuthInbox } from '../service/cloudAuth';
+import { spaceRemixDeepLinkInbox } from '../service/spaceRemixDeepLink';
 
 const P2P_FOREGROUND_REPROBE_AFTER_MS: number = 5000;
 
@@ -90,6 +91,9 @@ export default class EntryAbility extends UIAbility {
     }
     if (want.uri && want.uri.startsWith('xopc://auth/')) {
       cloudSocialAuthInbox.deliver(want.uri);
+      return;
+    }
+    if (want.uri && spaceRemixDeepLinkInbox.deliver(want.uri)) {
       return;
     }
     if (want.uri) notificationNavigation.receive(want.uri);

@@ -22,6 +22,7 @@ import {
 } from '../common/spaceShareModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
+import { shareChatLink } from '../service/chatMediaShare';
 import { copyChatMessage } from '../service/chatMessageActions';
 import { XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
 
@@ -153,6 +154,22 @@ export struct XopcSpaceShareSheet {
       await context.openLink(url, { appLinkingOnly: false });
     } catch (_err) {
       await this.copyLink(url, '已复制链接，请在浏览器中打开');
+    }
+  }
+
+  private async systemShareLink(url: string): Promise<void> {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await shareChatLink(context, {
+        id: this.space.id,
+        kind: 'living_space',
+        title: this.space.name || 'XOPC Space',
+        shareUrl: url,
+        reachability: 'public',
+        expiresAt: '',
+      });
+    } catch (_err) {
+      await this.copyLink(url, '系统分享不可用，已复制链接');
     }
   }
 
@@ -396,6 +413,18 @@ export struct XopcSpaceShareSheet {
                     .onClick((): void => {
                       const b = this.currentBinding();
                       if (b) void this.openInBrowser(b.shareUrl);
+                    })
+
+                  Button('系统分享', { type: ButtonType.Capsule })
+                    .layoutWeight(1)
+                    .height(XOPC_BUTTON_HEIGHT_SM)
+                    .fontSize(12)
+                    .fontColor(this.colors.foreground)
+                    .backgroundColor(this.colors.input)
+                    .clickEffect(xopcClickEffect())
+                    .onClick((): void => {
+                      const b = this.currentBinding();
+                      if (b) void this.systemShareLink(b.shareUrl);
                     })
                 }
                 .width('100%')

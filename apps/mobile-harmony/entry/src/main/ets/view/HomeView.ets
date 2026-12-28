@@ -112,6 +112,7 @@ import { shareIntake, XopcShareIntake } from '../service/shareIntake';
 import { XopcMobileRoute } from '../model/home';
 import { pushNotifications } from '../service/pushNotifications';
 import { notificationNavigation } from '../service/notificationNavigation';
+import { spaceRemixDeepLinkInbox } from '../service/spaceRemixDeepLink';
 import { isBrowserTakeoverNotification, XopcNotificationRoute } from '../common/notificationRoute';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { accessibility } from '@kit.AccessibilityKit';
@@ -722,8 +723,12 @@ export struct XopcHomeView {
     notificationNavigation.onTarget = (route: XopcNotificationRoute): void => {
       this.applyNotificationRoute(route);
     };
+    spaceRemixDeepLinkInbox.onImportUrl = (url: string): void => {
+      this.navigate({ page: 'spaces-hub', itemId: url });
+    };
     if (this.openSettingsOnMount) this.navigate({ page: 'settings', itemId: '' });
     notificationNavigation.consume();
+    spaceRemixDeepLinkInbox.consume();
     this.refreshAssistantUnread();
     this.stopSessionUnreadListener = realtimeClient.addSessionListener((event: XopcEvent): void => {
       if (this.disposed) return;
@@ -775,6 +780,7 @@ export struct XopcHomeView {
     layoutState.handleBackPress = undefined;
     layoutState.bottomChromeInset = 0;
     notificationNavigation.onTarget = undefined;
+    spaceRemixDeepLinkInbox.onImportUrl = undefined;
     clearInterval(this.attentionTimer);
     clearTimeout(this.sidebarRefreshTimer);
     this.sidebarRefreshTimer = -1;
@@ -1723,6 +1729,7 @@ export struct XopcHomeView {
         XopcSpacesHubView({
           spaces: this.spaces,
           spacesLayout: this.spacesLayout,
+          initialRemixUrl: (param as XopcMobileRoute).itemId || '',
           onBack: (): void => { this.popActiveStack(); },
           onRefresh: (): void => { void this.refreshSpaces(); },
           onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },

@@ -54,6 +54,21 @@ internal object XopcShortcutInbox {
   }
 }
 
+internal object XopcSpaceRemixInbox {
+  private val pendingUrl = MutableStateFlow<String?>(null)
+  val url = pendingUrl.asStateFlow()
+
+  fun receive(value: String) {
+    pendingUrl.value = value
+  }
+
+  fun consume(): String? {
+    val current = pendingUrl.value
+    pendingUrl.value = null
+    return current
+  }
+}
+
 class MainActivity : ComponentActivity() {
   private val locationPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
     ai.xopc.mobile.gateway.DeviceLocation.permissionsChanged()
@@ -66,9 +81,21 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     if (captureCloudOAuthCallback(intent)) return
+    if (captureSpaceRemixDeepLink(intent)) return
     if (captureShortcut(intent)) return
     capturePush(intent)
     captureExternalIntent(intent)
+  }
+
+  private fun captureSpaceRemixDeepLink(intent: Intent?): Boolean {
+    if (intent?.action != Intent.ACTION_VIEW) return false
+    val uri = intent.data ?: return false
+    if (uri.scheme == "xopc" && uri.host == "spaces" && uri.path?.startsWith("/import") == true) {
+      val blueprintUrl = (uri.getQueryParameter("url") ?: uri.getQueryParameter("blueprintUrl")).orEmpty().trim()
+      XopcSpaceRemixInbox.receive(blueprintUrl)
+      return true
+    }
+    return false
   }
 
   private fun captureCloudOAuthCallback(intent: Intent?): Boolean {
@@ -144,9 +171,10 @@ class MainActivity : ComponentActivity() {
     ai.xopc.mobile.gateway.createPushChannel(this)
     publishLauncherShortcuts()
     val handledOAuth = captureCloudOAuthCallback(intent)
-    val handledShortcut = !handledOAuth && captureShortcut(intent)
+    val handledSpaceRemix = !handledOAuth && captureSpaceRemixDeepLink(intent)
+    val handledShortcut = !handledOAuth && !handledSpaceRemix && captureShortcut(intent)
     capturePush(intent)
-    captureExternalIntent(if (savedInstanceState == null && !handledOAuth && !handledShortcut) intent else null)
+    captureExternalIntent(if (savedInstanceState == null && !handledOAuth && !handledSpaceRemix && !handledShortcut) intent else null)
     enableEdgeToEdge()
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }

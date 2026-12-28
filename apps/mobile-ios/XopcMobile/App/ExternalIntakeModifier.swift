@@ -9,6 +9,16 @@ struct ExternalIntakeModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { url in
+                if url.scheme?.lowercased() == "xopc",
+                   url.host?.lowercased() == "spaces",
+                   url.path.lowercased().hasPrefix("/import")
+                {
+                    let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    let blueprintURL = components?.queryItems?.first(where: { $0.name == "url" || $0.name == "blueprintUrl" })?.value ?? ""
+                    XopcSpaceRemixInbox.shared.enqueue(blueprintURL)
+                    XopcQuickActionStore.shared.enqueue(.importSpaceRemix, prompt: blueprintURL)
+                    return
+                }
                 guard url.isFileURL else { return }
                 do { _ = try ExternalIntakeStore().capture([url]); refresh() }
                 catch { errorMessage = error.localizedDescription }

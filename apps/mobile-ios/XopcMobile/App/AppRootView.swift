@@ -2452,6 +2452,11 @@ struct AppRootView: View {
         case .openConversations:
             appState.switchTab(.conversations)
             appState.popToRoot(in: .conversations)
+        case .importSpaceRemix:
+            if let incoming = request.prompt, XopcSpaceRemixInbox.shared.pendingURL == nil {
+                XopcSpaceRemixInbox.shared.enqueue(incoming)
+            }
+            appState.openSidebarDestination(.spacesHub)
         }
     }
 
