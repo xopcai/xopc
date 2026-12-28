@@ -76,7 +76,7 @@ export async function runGatewayFromCliOptions(
   const [{ resolveConfigPath }, { runGatewayLoop }, gatewayPorts, { resolveGatewayListenPlan }] = await Promise.all([
     import('../../../config/paths.js'),
     import('../../../gateway/run-loop.js'),
-    import('../../../gateway/ports.js'),
+    import('../../../infra/ports.js'),
     import('../../../gateway/listen.js'),
   ]);
   const { checkPortAvailable, forceFreePortAndWait } = gatewayPorts;

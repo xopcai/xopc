@@ -19,7 +19,6 @@ const allowed = new Set([
   'src/daemon/schtasks.ts',
   'src/daemon/systemd.ts',
   'src/extensions/install.ts',
-  'src/gateway/ports.ts',
   'src/gateway/respawn.ts',
   'src/gateway/workspace-ripgrep.ts',
   'src/infra/gateway-processes.ts',

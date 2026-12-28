@@ -10,7 +10,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
-import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
 vi.mock('@/features/chat/context/use-session-context', () => ({
   useSessionContext: (conversationId: string) => ({
@@ -53,8 +52,7 @@ describe('ChatPageHeaderRegistration', () => {
     });
     usePageHeaderStore.setState(emptyHeader);
     useLocaleStore.setState({ language: 'en' });
-    useRightWorkspaceStore.setState({ panes: {}, scope: 'new' });
-    useWorkspacePanelStore.setState({ open: false, conversationIdOverride: null });
+    useRightWorkspaceStore.setState({ panes: {}, scope: 'new', panelOpen: false, conversationIdOverride: null });
     useSideChatStore.setState({ panes: {}, tabs: [], pendingCreate: null });
     Object.defineProperty(window, 'electronAPI', { configurable: true, value: undefined });
     container = document.createElement('div');
@@ -81,7 +79,7 @@ describe('ChatPageHeaderRegistration', () => {
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
     expect(usePageHeaderStore.getState().main).toBe(pageTitle);
     act(() => (container.querySelector('[aria-label="Open workspace tools"]') as HTMLButtonElement).click());
-    expect(useWorkspacePanelStore.getState().conversationIdOverride).toBe('task-chat');
+    expect(useRightWorkspaceStore.getState().conversationIdOverride).toBe('task-chat');
     expect(useRightWorkspaceStore.getState().panes['task-chat']?.open).toBe(true);
     act(() => root.render(<MemoryRouter />));
     expect(usePageHeaderStore.getState().main).toBe(pageTitle);
@@ -204,8 +202,8 @@ describe('ChatPageHeaderRegistration', () => {
     expect(chooseFolderButton).toBeNull();
 
     act(() => projectFilesButton?.click());
-    expect(useWorkspacePanelStore.getState()).toMatchObject({
-      open: true,
+    expect(useRightWorkspaceStore.getState()).toMatchObject({
+      panelOpen: true,
       conversationIdOverride: 'session-1',
     });
     expect(useRightWorkspaceStore.getState().panes['session-1'].tabs[0]?.kind).toBe('home');
@@ -232,7 +230,7 @@ describe('ChatPageHeaderRegistration', () => {
   });
 
   it('opens tools before a session is created', () => {
-    useWorkspacePanelStore.setState({ conversationIdOverride: 'previous-session' });
+    useRightWorkspaceStore.setState({ conversationIdOverride: 'previous-session' });
     act(() => {
       root.render(
         <MemoryRouter initialEntries={['/chat/new?projectId=project-1']}>
@@ -263,7 +261,7 @@ describe('ChatPageHeaderRegistration', () => {
     expect(button?.disabled).toBe(false);
     expect(button?.title).toBe('Open workspace tools');
     act(() => button!.click());
-    expect(useWorkspacePanelStore.getState()).toMatchObject({ open: true, conversationIdOverride: null });
+    expect(useRightWorkspaceStore.getState()).toMatchObject({ panelOpen: true, conversationIdOverride: null });
   });
 
   it('prepares and opens a terminal before the first project message', async () => {
@@ -348,8 +346,8 @@ describe('ChatPageHeaderRegistration', () => {
     expect(document.querySelector('[aria-label="Choose folder…"]')).toBeNull();
 
     act(() => projectFilesButton?.click());
-    expect(useWorkspacePanelStore.getState()).toMatchObject({
-      open: true,
+    expect(useRightWorkspaceStore.getState()).toMatchObject({
+      panelOpen: true,
       conversationIdOverride: 'session-1',
     });
   });

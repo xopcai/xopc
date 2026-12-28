@@ -7,7 +7,70 @@ import type { FileReferencePreview } from '@/features/workspace/file-reference-p
 import { useGatewayStore } from '@/stores/gateway-store';
 
 const STORAGE_KEY = 'xopc:right-workspace:v1';
+const PANEL_OPEN_STORAGE_KEY = 'xopc-web-workspace-panel-open';
+const PANEL_WIDTH_STORAGE_KEY = 'xopc-web-workspace-panel-width-px';
 export const EMPTY_WORKSPACE_SCOPE = 'new';
+export const WORKSPACE_PANEL_WIDTH_MIN = 200;
+export const WORKSPACE_PANEL_WIDTH_MAX = 520;
+export const WORKSPACE_PANEL_WIDTH_DEFAULT = 320;
+
+export type WorkspacePreviewState = {
+  path: string | null;
+  resultRevision?: number;
+  line: number | null;
+  projectId: string | null;
+  conversationId: string | null;
+};
+
+export const EMPTY_WORKSPACE_PREVIEW: WorkspacePreviewState = {
+  path: null,
+  line: null,
+  projectId: null,
+  conversationId: null,
+};
+
+export function clampWorkspacePanelWidthPx(px: number): number {
+  return Math.min(
+    WORKSPACE_PANEL_WIDTH_MAX,
+    Math.max(WORKSPACE_PANEL_WIDTH_MIN, Math.round(px)),
+  );
+}
+
+function readPanelOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(PANEL_OPEN_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePanelOpen(open: boolean) {
+  try {
+    globalThis.localStorage?.setItem(PANEL_OPEN_STORAGE_KEY, open ? '1' : '0');
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function readPanelWidthPx(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(PANEL_WIDTH_STORAGE_KEY);
+    if (raw == null) return WORKSPACE_PANEL_WIDTH_DEFAULT;
+    const n = Number.parseInt(raw, 10);
+    if (!Number.isFinite(n)) return WORKSPACE_PANEL_WIDTH_DEFAULT;
+    return clampWorkspacePanelWidthPx(n);
+  } catch {
+    return WORKSPACE_PANEL_WIDTH_DEFAULT;
+  }
+}
+
+function writePanelWidthPx(px: number) {
+  try {
+    globalThis.localStorage?.setItem(PANEL_WIDTH_STORAGE_KEY, String(px));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
 export type FileTab = {
   id: string;
   kind: 'file';
@@ -161,6 +224,33 @@ type State = Stored & {
   setPersonalPreviewChatWidth: (width: number) => void;
   setTreeWidth: (width: number) => void;
   setTreeOpen: (kind: 'file' | 'sidechat', open: boolean) => void;
+  /** Chat-selected agent id for resolving the active managed file space (empty outside chat). */
+  editorAgentId: string;
+  setEditorAgentId: (agentId: string) => void;
+  preview: WorkspacePreviewState;
+  setPreviewPath: (
+    path: string | null,
+    line?: number | null,
+    projectId?: string | null,
+    conversationId?: string | null,
+    resultRevision?: number,
+    pending?: {
+      id: string;
+      scope: string;
+      reference: FileReferencePreview;
+      defaultWorkspace?: boolean;
+      resolvedFile?: FileTab['resolvedFile'];
+    },
+  ) => void;
+  syncPreview: (next: WorkspacePreviewState) => void;
+  panelOpen: boolean;
+  setPanelOpen: (open: boolean) => void;
+  togglePanelOpen: () => void;
+  conversationIdOverride: string | null;
+  setConversationIdOverride: (conversationId: string | null) => void;
+  openPanelForSession: (conversationId: string) => void;
+  panelWidthPx: number;
+  setPanelWidthPx: (px: number) => void;
   reset: () => void;
 };
 
@@ -517,13 +607,89 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
     setPersonalPreviewChatWidth: (personalPreviewChatWidth) => { set({ personalPreviewChatWidth }); try { localStorage.setItem('xopc:personal-preview-chat-width', String(personalPreviewChatWidth)); } catch { /* Optional preference. */ } },
     setTreeWidth: (treeWidth) => { set({ treeWidth: Math.max(200, Math.min(320, treeWidth)) }); try { localStorage.setItem('xopc:workspace-tree-width', String(get().treeWidth)); } catch { /* Optional preference. */ } },
     setTreeOpen: (kind, open) => set(kind === 'file' ? { fileTreeOpen: open } : { sideTreeOpen: open }),
+    editorAgentId: '',
+    setEditorAgentId: (editorAgentId) => set({ editorAgentId }),
+    preview: EMPTY_WORKSPACE_PREVIEW,
+    setPreviewPath: (path, line, projectId, conversationId, resultRevision, pending) => {
+      if (path) {
+        const workspace = get();
+        const owner = pending?.scope ?? workspace.scope;
+        const file = {
+          path,
+          line,
+          projectId: projectId || undefined,
+          conversationId: conversationId || (!pending?.defaultWorkspace && owner !== 'new' ? owner : undefined),
+          agentId: !pending?.defaultWorkspace ? workspace.editorAgentId || undefined : undefined,
+          resultRevision,
+          resolvedFile: pending?.resolvedFile,
+        };
+        if (pending) {
+          if (!workspace.finishFileReference(pending.id, owner, pending.reference, file) || owner !== get().scope) return;
+        } else {
+          workspace.openFile(file);
+        }
+      }
+      set({
+        preview: {
+          path,
+          resultRevision: path ? resultRevision : undefined,
+          line: path && typeof line === 'number' && Number.isFinite(line) && line > 0 ? Math.floor(line) : null,
+          projectId: path ? projectId?.trim() || null : null,
+          conversationId: path ? conversationId?.trim() || null : null,
+        },
+      });
+    },
+    syncPreview: (preview) => set((state) => (
+      state.preview.path === preview.path
+      && state.preview.line === preview.line
+      && state.preview.projectId === preview.projectId
+      && state.preview.conversationId === preview.conversationId
+      && state.preview.resultRevision === preview.resultRevision
+        ? state
+        : { preview }
+    )),
+    panelOpen: readPanelOpen(),
+    setPanelOpen: (panelOpen) => {
+      get().setOpen(panelOpen);
+      set(panelOpen ? { panelOpen } : { panelOpen, conversationIdOverride: null });
+      queueMicrotask(() => writePanelOpen(panelOpen));
+    },
+    togglePanelOpen: () => {
+      get().setPanelOpen(!get().panelOpen);
+    },
+    conversationIdOverride: null,
+    setConversationIdOverride: (conversationIdOverride) => set({ conversationIdOverride }),
+    openPanelForSession: (conversationId) => {
+      const normalizedConversationId = conversationId.trim();
+      const scope = normalizedConversationId || 'new';
+      get().setScope(scope);
+      get().setOpen(true, scope);
+      set({ panelOpen: true, conversationIdOverride: normalizedConversationId || null });
+      queueMicrotask(() => writePanelOpen(true));
+    },
+    panelWidthPx: readPanelWidthPx(),
+    setPanelWidthPx: (px) => {
+      const panelWidthPx = clampWorkspacePanelWidthPx(px);
+      if (get().panelWidthPx === panelWidthPx) return;
+      set({ panelWidthPx });
+      queueMicrotask(() => writePanelWidthPx(panelWidthPx));
+    },
     reset: () => {
       for (const pane of Object.values(get().panes)) {
         for (const tab of pane.tabs) {
           if (tab.kind === 'terminal') disposeWorkspaceTerminal(tab.terminalKey);
         }
       }
-      set({ panes: {}, fileStatus: {}, notices: {}, noticeCodes: {}, scope: EMPTY_WORKSPACE_SCOPE, newChatTerminal: { available: false, preparing: false } });
+      set({
+        panes: {},
+        fileStatus: {},
+        notices: {},
+        noticeCodes: {},
+        scope: EMPTY_WORKSPACE_SCOPE,
+        newChatTerminal: { available: false, preparing: false },
+        preview: EMPTY_WORKSPACE_PREVIEW,
+        conversationIdOverride: null,
+      });
       persist(get());
     },
   };

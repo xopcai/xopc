@@ -99,7 +99,9 @@ describe('Gateway FRP listener', () => {
     if (!primary.listening) await once(primary, 'listening');
     const address = primary.address();
     if (!address || typeof address === 'string') throw new Error('Gateway test listener is unavailable');
-    const ingressPort = setPort.mock.lastCall?.[0];
+    expect(setPort).not.toHaveBeenCalled();
+    const ingressPort = await tunnelService.ensureIngressPort();
+    expect(setPort).toHaveBeenCalledWith(ingressPort);
     expect(ingressPort).toBeTypeOf('number');
     expect(ingressPort).not.toBe(address.port);
     local = `http://127.0.0.1:${address.port}`;

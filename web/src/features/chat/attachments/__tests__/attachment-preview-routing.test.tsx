@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 vi.mock('../attachment-tile', () => ({
   AttachmentTile: ({ attachment, onOpen }: { attachment: MessageAttachment; onOpen: (attachment: MessageAttachment) => void }) => (
@@ -34,12 +34,12 @@ describe('file preview entry points', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
   });
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
   });
 
   it('opens AI deliverables in the workspace preview with their source session', () => {
@@ -63,16 +63,16 @@ describe('file preview entry points', () => {
     };
     act(() => root.render(<AssistantResultTail view={view} conversationId="session-a" projectId="project-a" />));
     act(() => container.querySelector<HTMLButtonElement>('button')?.click());
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({ path: 'output/report.md', conversationId: 'session-a', projectId: 'project-a' });
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({ path: 'output/report.md', conversationId: 'session-a', projectId: 'project-a' });
     expect(container.querySelector('dialog')).toBeNull();
   });
 
   it('uses the same workspace preview for generated message attachments', () => {
     act(() => root.render(<AttachmentRenderer attachments={[file]} conversationId="session-b" />));
     act(() => container.querySelector<HTMLButtonElement>('button')?.click());
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({ path: 'output/report.md', conversationId: 'session-b' });
-    act(() => useWorkspacePreviewStore.getState().setPath('another.md'));
-    expect(useWorkspacePreviewStore.getState().conversationId).toBeNull();
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({ path: 'output/report.md', conversationId: 'session-b' });
+    act(() => useRightWorkspaceStore.getState().setPreviewPath('another.md'));
+    expect(useRightWorkspaceStore.getState().preview.conversationId).toBeNull();
   });
 
   it('uses the parent workspace for generated Sidechat attachments', () => {
@@ -84,7 +84,7 @@ describe('file preview entry points', () => {
       />,
     ));
     act(() => container.querySelector<HTMLButtonElement>('button')?.click());
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({
       path: 'output/report.md',
       conversationId: 'parent-session-id',
     });
@@ -100,7 +100,7 @@ describe('file preview entry points', () => {
     act(() => nextButton.click());
     const activeCardButton = container.querySelector<HTMLButtonElement>('[data-image-stack-active-card="true"] button')!;
     act(() => activeCardButton.click());
-    expect(useWorkspacePreviewStore.getState().path).toBeNull();
+    expect(useRightWorkspaceStore.getState().preview.path).toBeNull();
     expect(container.querySelector('dialog')?.dataset).toMatchObject({ imageCount: '25', activeImage: 'image-1' });
   });
 
@@ -111,7 +111,7 @@ describe('file preview entry points', () => {
   ])('keeps media attachments in the attachment preview when workspace scope is unavailable', ({ layout, attachment, conversationId }) => {
     act(() => root.render(<AttachmentRenderer attachments={[attachment]} layout={layout} conversationId={conversationId} />));
     act(() => container.querySelector<HTMLButtonElement>('button')?.click());
-    expect(useWorkspacePreviewStore.getState().path).toBeNull();
+    expect(useRightWorkspaceStore.getState().preview.path).toBeNull();
     expect(container.querySelector('dialog')).not.toBeNull();
   });
 });

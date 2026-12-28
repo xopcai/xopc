@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { forceFreePortAndWait } from '../ports.js';
+import { forceFreePortAndWait } from '../../infra/ports.js';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }));
 

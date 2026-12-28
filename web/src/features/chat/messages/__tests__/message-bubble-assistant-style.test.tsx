@@ -11,7 +11,7 @@ import type { Message } from '@/features/chat/messages/messages.types';
 import * as workspaceApi from '@/features/workspace/workspace-api';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useDevViewStore } from '@/stores/dev-view-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 describe('Personal AI message styling', () => {
   let container: HTMLDivElement;
@@ -29,7 +29,7 @@ describe('Personal AI message styling', () => {
 
   afterEach(() => {
     useDevViewStore.setState({ showRawToolData: false });
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
     vi.restoreAllMocks();
     act(() => root.unmount());
     container.remove();
@@ -95,11 +95,11 @@ describe('Personal AI message styling', () => {
       availability: 'available', location: 'workspace', capabilities: ['preview'],
       workspaceRelativePath: 'Report.md' }]), true, false);
     act(() => container.querySelector<HTMLButtonElement>('[data-result-attachment] button')?.click());
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({
       path: 'Report.md', conversationId: 'personal-chat', resultRevision: 2,
     });
-    useWorkspacePreviewStore.getState().setPath('Other.md');
-    expect(useWorkspacePreviewStore.getState().resultRevision).toBeUndefined();
+    useRightWorkspaceStore.getState().setPreviewPath('Other.md');
+    expect(useRightWorkspaceStore.getState().preview.resultRevision).toBeUndefined();
   });
 
   it('preserves task follow-up controls outside personal conversations', () => {

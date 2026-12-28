@@ -32,7 +32,7 @@ import { fetchTask, retryTask } from '@/features/tasks/home-api';
 import { taskRetryMessage } from '@/features/tasks/home-task-actions';
 import { taskDetailHref } from '@/features/tasks/task-detail-route';
 import { useGatewayStore } from '@/stores/gateway-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
 import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
@@ -144,7 +144,7 @@ function DeliveryRow({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const setPreviewPath = useWorkspacePreviewStore((state) => state.setPath);
+  const setPreviewPath = useRightWorkspaceStore((state) => state.setPreviewPath);
   const Icon = KIND_ICON[reference.kind];
   const route = productReferenceOpenRoute(reference);
   const filePath = reference.kind === 'file' && reference.capabilities.includes('preview')

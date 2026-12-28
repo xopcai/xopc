@@ -35,7 +35,6 @@ import { resolveAppLink } from '@/lib/app-link';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 import type { sessionContextCopy } from './session-context-copy';
 
@@ -334,7 +333,7 @@ export function openContextFileInRightWorkspace(
     if (!isCurrent()) return;
     const path = scoped?.absolutePath || scoped?.workspaceRelativePath;
     if (path && scoped?.capabilities.includes('preview')) {
-      useWorkspacePreviewStore.getState().setPath(
+      useRightWorkspaceStore.getState().setPreviewPath(
         path,
         target.line,
         context.projectId,
@@ -353,7 +352,7 @@ export function openContextFileInRightWorkspace(
       if (!isCurrent()) return;
       const fallbackPath = fallback?.absolutePath || fallback?.workspaceRelativePath;
       if (fallbackPath && fallback?.capabilities.includes('preview')) {
-        useWorkspacePreviewStore.getState().setPath(
+        useRightWorkspaceStore.getState().setPreviewPath(
           fallbackPath,
           target.line,
           undefined,

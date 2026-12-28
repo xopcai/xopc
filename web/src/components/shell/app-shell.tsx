@@ -14,7 +14,6 @@ import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
 import { WorkspaceOwnerContext } from '@/features/right-workspace/workspace-context';
-import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
 import { SideChatSelectionLauncher } from '@/features/side-chat/side-chat-selection-launcher';
 import { useChatRouteConversationId } from '@/features/chat/use-chat-route-conversation-id';
@@ -154,7 +153,7 @@ function AppShellContent() {
     pathname.startsWith('/extensions/') && new URLSearchParams(search).get('chrome') === 'compact';
   const language = useLocaleStore((s) => s.language);
   const updateReminder = useUpdateReminder();
-  const workspaceOverride = useWorkspacePanelStore((s) => s.conversationIdOverride);
+  const workspaceOverride = useRightWorkspaceStore((s) => s.conversationIdOverride);
   const [workspaceDockedWidth, setWorkspaceDockedWidth] = useState(0);
   const parentConversationId = useChatRouteConversationId(pathname);
   const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');

@@ -8,7 +8,7 @@ import { useTaskDetailQuery } from '@/features/tasks/use-task-detail';
 import { loadTaskDetailView } from '@/lib/route-preload';
 import type { TaskDetailView, TaskHeaderState } from '@/features/tasks/task-detail-view';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 function TaskDetailModalBody({ contentRef, ...props }: ComponentProps<typeof TaskDetailView> & {
   contentRef: RefObject<HTMLDivElement | null>;
@@ -47,7 +47,7 @@ export function TaskDetailModal({ taskId, backgroundPath, initialTitle, workspac
   onClose: () => void;
 }) {
   const language = useLocaleStore((state) => state.language);
-  const setPreviewPath = useWorkspacePreviewStore((state) => state.setPath);
+  const setPreviewPath = useRightWorkspaceStore((state) => state.setPreviewPath);
   const workspacePanelOpen = workspacePanelWidth > 0;
   const [header, setHeader] = useState<TaskHeaderState>();
   const contentRef = useRef<HTMLDivElement>(null);

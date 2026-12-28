@@ -13,7 +13,6 @@ import type { MessageContent } from '@/features/chat/messages/messages.types';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useDevViewStore } from '@/stores/dev-view-store';
 import { messages } from '@/i18n/messages';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import * as workspaceApi from '@/features/workspace/workspace-api';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
@@ -71,7 +70,7 @@ describe('streaming assistant Markdown rendering', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
     useRightWorkspaceStore.getState().reset();
     useDevViewStore.setState({ showRawToolData: false });
   });
@@ -79,7 +78,7 @@ describe('streaming assistant Markdown rendering', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
     useDevViewStore.setState({ showRawToolData: false });
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -309,7 +308,7 @@ describe('streaming assistant Markdown rendering', () => {
     render([{ type: 'text', text: '[HTML](xopc://workspace/file?path=report.html)' }], false, false, undefined, undefined, undefined, 'producing-run');
     await act(async () => { container.querySelector<HTMLAnchorElement>('a')?.click(); });
     expect(resolveFile).toHaveBeenCalledWith('report.html', expect.objectContaining({ taskRunId: 'producing-run', conversationId: 'side-chat-id' }));
-    expect(useWorkspacePreviewStore.getState().path).toBe('/worker/report.html');
+    expect(useRightWorkspaceStore.getState().preview.path).toBe('/worker/report.html');
   });
 
   it('opens the preview before resolving the path and keeps the same tab when ready', async () => {
@@ -339,7 +338,7 @@ describe('streaming assistant Markdown rendering', () => {
     });
     render([{ type: 'text', text: '[Open page](/tmp/report.html)' }], false, false, undefined, 'parent-conversation-id');
     await act(async () => { container.querySelector<HTMLAnchorElement>('a')?.click(); });
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({ path: '/private/tmp/report.html', conversationId: 'parent-conversation-id' });
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({ path: '/private/tmp/report.html', conversationId: 'parent-conversation-id' });
   });
 
   it('opens Sidechat workspace links against the parent conversation', async () => {
@@ -357,7 +356,7 @@ describe('streaming assistant Markdown rendering', () => {
 
     await act(async () => { container.querySelector<HTMLAnchorElement>('a')?.click(); });
 
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({
       path: 'checklist.html',
       conversationId: 'parent-conversation-id',
     });
@@ -374,7 +373,7 @@ describe('streaming assistant Markdown rendering', () => {
     await act(async () => { container.querySelector<HTMLAnchorElement>('a')?.click(); });
 
     expect(resolveFile).toHaveBeenCalledTimes(2);
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({
       path: 'ai-news-brief-2026-10-07.md',
       conversationId: null,
     });

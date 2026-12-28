@@ -25,7 +25,7 @@ import { AssistantResultTail } from '@/features/chat/messages/assistant-result-t
 import type { AssistantTurnViewModel } from '@/features/chat/messages/assistant-turn-view-model';
 import { productDeliveryReferences } from '@/features/chat/product-delivery/product-delivery-model';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 
 function LocationProbe() {
@@ -110,7 +110,7 @@ describe('AssistantResultTail product deliveries', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    useWorkspacePreviewStore.getState().setPath(null);
+    useRightWorkspaceStore.getState().setPreviewPath(null);
   });
 
   afterEach(() => {
@@ -371,7 +371,7 @@ describe('AssistantResultTail product deliveries', () => {
     const button = container.querySelector<HTMLButtonElement>('[data-product-delivery="file"] button');
     expect(button?.disabled).toBe(false);
     act(() => button?.click());
-    expect(useWorkspacePreviewStore.getState()).toMatchObject({
+    expect(useRightWorkspaceStore.getState().preview).toMatchObject({
       path: 'reports/personal-ai-2026-report.md',
       conversationId: 'worker-session',
     });

@@ -57,6 +57,7 @@ export class P2pLinkService extends EventEmitter {
   private activePeers: P2pPeerPathSnapshot[] = [];
   private gatewayPort: number | null = null;
   private ingressPort: number | undefined;
+  private ingressPortProvider: (() => Promise<number>) | undefined;
   private stopping = false;
   private restartAttempt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +85,21 @@ export class P2pLinkService extends EventEmitter {
   /** Sets the dedicated loopback remote-ingress port managed by GatewayServer. */
   setIngressPort(port: number | undefined): void {
     this.ingressPort = port;
+  }
+
+  /** Registers a lazy provider that binds the isolated P2P loopback ingress listener on first use. */
+  setIngressPortProvider(provider: (() => Promise<number>) | undefined): void {
+    this.ingressPortProvider = provider;
+  }
+
+  async ensureIngressPort(): Promise<number | undefined> {
+    if (this.ingressPort !== undefined) return this.ingressPort;
+    const provider = this.ingressPortProvider;
+    if (!provider) return undefined;
+    const port = await provider();
+    if (this.ingressPortProvider !== provider) return undefined;
+    if (this.ingressPort === undefined) this.setIngressPort(port);
+    return this.ingressPort;
   }
 
   getIngressPort(): number | undefined {
@@ -194,10 +210,12 @@ export class P2pLinkService extends EventEmitter {
 
   async start(gatewayPort?: number): Promise<P2pLinkStatus> {
     if (this.startInFlight) return this.startInFlight;
-    const targetPort = this.ingressPort ?? gatewayPort ?? this.gatewayPort ?? undefined;
+    const ingressPort = await this.ensureIngressPort();
+    const targetPort = ingressPort ?? gatewayPort ?? this.gatewayPort ?? undefined;
     if (!targetPort || targetPort <= 0) {
       throw new Error('P2P ingress port is not configured');
     }
+    if (this.startInFlight) return this.startInFlight;
     if (this.handle && this.state === 'running' && this.gatewayPort === targetPort) {
       return this.getStatus();
     }
@@ -512,6 +530,7 @@ export class P2pLinkService extends EventEmitter {
 
   async shutdown(): Promise<void> {
     this.ingressPort = undefined;
+    this.ingressPortProvider = undefined;
     await this.stop();
   }
 

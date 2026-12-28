@@ -44,7 +44,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 import type { FileReferencePreview } from '@/features/workspace/file-reference-preview';
 import { openWorkspaceFileInDefaultApp } from '@/features/workspace/open-workspace-file-external';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 function reviewLocation(finding: ReviewContent['findings'][number]): string {
   if (!finding.filePath) return '';
@@ -180,7 +179,7 @@ export function ChatMarkdownView({
     startStreamingRenderMetrics(metricsKey);
     return () => finishStreamingRenderMetrics(metricsKey);
   }, [metricsKey, streaming]);
-  const setPreview = useWorkspacePreviewStore((s) => s.setPath);
+  const setPreview = useRightWorkspaceStore((s) => s.setPreviewPath);
   const language = useLocaleStore((s) => s.language);
   const fileReferenceMessages = messages(language).chat.fileReference;
   const openFileFailedMessage = messages(language).workspace.openFileFailed;

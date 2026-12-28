@@ -16,7 +16,7 @@ export {
   parseLsofOutput,
   type PortProcess,
   type ForceFreePortResult,
-} from './ports.js';
+} from '../infra/ports.js';
 
 export * from './protocol.js';
 export * from './hono/index.js';

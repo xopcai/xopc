@@ -36,6 +36,10 @@ export class GatewayServer {
   private server?: ServerType;
   private tunnelServer?: ServerType;
   private p2pServer?: ServerType;
+  private tunnelIngressPort?: number;
+  private p2pIngressPort?: number;
+  private tunnelIngressStarting: Promise<number> | null = null;
+  private p2pIngressStarting: Promise<number> | null = null;
   private cloudCellControl?: CloudCellControlServer;
   private extraServers: ServerType[] = [];
   private readonly serverSockets = new Map<ServerType, Set<Socket>>();
@@ -144,45 +148,61 @@ export class GatewayServer {
       });
     };
 
-    // Only this listener is handed to frpc. Forwarded headers never select its policy.
+    // Register lazy remote-ingress loopback listeners so FRP tunnel and Iroh P2P
+    // only allocate dedicated HTTP servers when those features actually start.
     // Cloud Cells sit behind Cloud Edge and never run local FRP tunnel or Iroh P2P listeners.
     if (!isCloudCellMode()) {
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const tunnelServer = serve({
-            fetch: (request, env) => app.fetch(request, { ...env, [TUNNEL_INGRESS]: true }),
+      const startIsolatedIngress = (kind: 'tunnel' | 'p2p'): Promise<number> => {
+        if (this.stopPromise) {
+          return Promise.reject(new Error(`Gateway ${kind} ingress is unavailable because the server is stopping`));
+        }
+        const existingPort = kind === 'tunnel' ? this.tunnelIngressPort : this.p2pIngressPort;
+        if (existingPort !== undefined) return Promise.resolve(existingPort);
+        const inFlight = kind === 'tunnel' ? this.tunnelIngressStarting : this.p2pIngressStarting;
+        if (inFlight) return inFlight;
+
+        const ingressKey = kind === 'tunnel' ? TUNNEL_INGRESS : P2P_INGRESS;
+        const starting = new Promise<number>((resolve, reject) => {
+          const isolatedServer = serve({
+            fetch: (request, env) => app.fetch(request, { ...env, [ingressKey]: true }),
             port: 0,
             hostname: '127.0.0.1',
           }, (address) => {
-            tunnelServer.off('error', reject);
-            getTunnelService().setIngressPort(address.port);
-            resolve();
+            isolatedServer.off('error', reject);
+            if (this.stopPromise) {
+              isolatedServer.close();
+              reject(new Error(`Gateway ${kind} ingress is unavailable because the server is stopping`));
+              return;
+            }
+            if (kind === 'tunnel') {
+              this.tunnelServer = isolatedServer;
+              this.tunnelIngressPort = address.port;
+            } else {
+              this.p2pServer = isolatedServer;
+              this.p2pIngressPort = address.port;
+            }
+            attachUpgrade(isolatedServer, kind);
+            resolve(address.port);
           });
-          tunnelServer.once('error', reject);
-          this.tunnelServer = tunnelServer;
-          attachUpgrade(tunnelServer, 'tunnel');
+          isolatedServer.once('error', reject);
+        }).finally(() => {
+          if (kind === 'tunnel' && this.tunnelIngressStarting === starting) {
+            this.tunnelIngressStarting = null;
+          } else if (kind === 'p2p' && this.p2pIngressStarting === starting) {
+            this.p2pIngressStarting = null;
+          }
         });
 
-        // Dedicated loopback remote-ingress listener for xopc-link-daemon so P2P works
-        // regardless of `gateway.bind` and never inherits loopback trust.
-        await new Promise<void>((resolve, reject) => {
-          const p2pServer = serve({
-            fetch: (request, env) => app.fetch(request, { ...env, [P2P_INGRESS]: true }),
-            port: 0,
-            hostname: '127.0.0.1',
-          }, (address) => {
-            p2pServer.off('error', reject);
-            getP2pLinkService().setIngressPort(address.port);
-            resolve();
-          });
-          p2pServer.once('error', reject);
-          this.p2pServer = p2pServer;
-          attachUpgrade(p2pServer, 'p2p');
-        });
-      } catch (err) {
-        await this.stop();
-        throw err;
-      }
+        if (kind === 'tunnel') {
+          this.tunnelIngressStarting = starting;
+        } else {
+          this.p2pIngressStarting = starting;
+        }
+        return starting;
+      };
+
+      getTunnelService().setIngressPortProvider(() => startIsolatedIngress('tunnel'));
+      getP2pLinkService().setIngressPortProvider(() => startIsolatedIngress('p2p'));
     }
 
     this.server = serve(
@@ -264,6 +284,16 @@ export class GatewayServer {
       });
     };
 
+    getTunnelService().setIngressPortProvider(undefined);
+    getP2pLinkService().setIngressPortProvider(undefined);
+
+    const pendingIngressStarts = [this.tunnelIngressStarting, this.p2pIngressStarting].filter(
+      (task): task is Promise<number> => task != null,
+    );
+    if (pendingIngressStarts.length > 0) {
+      await Promise.allSettled(pendingIngressStarts);
+    }
+
     const primaryServer = this.server;
     const extraServers = [
       ...this.extraServers,
@@ -317,6 +347,10 @@ export class GatewayServer {
     this.server = undefined;
     this.tunnelServer = undefined;
     this.p2pServer = undefined;
+    this.tunnelIngressPort = undefined;
+    this.p2pIngressPort = undefined;
+    this.tunnelIngressStarting = null;
+    this.p2pIngressStarting = null;
     this.extraServers = [];
 
     console.log('[GatewayServer] Gateway server stopped');
