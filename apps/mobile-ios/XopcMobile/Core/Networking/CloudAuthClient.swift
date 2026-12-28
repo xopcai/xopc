@@ -73,7 +73,7 @@ struct CloudAuthClient: Sendable {
         if let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]],
            let scheme = urlTypes
                .compactMap({ $0["CFBundleURLSchemes"] as? [String] })
-               .flatMap({ $0 })
+               .flatMap(\.self)
                .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
                .first(where: { !$0.isEmpty && !$0.hasPrefix("$(") })
         {

@@ -344,7 +344,9 @@ struct CloudInviteGateView: View {
                 Task { await submitInvite() }
             } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView().tint(mobileTheme.onAction) }
+                    if busy {
+                        ProgressView().tint(mobileTheme.onAction)
+                    }
                     Text(isZh ? "激活并进入工作空间" : "Redeem & unlock workspace")
                         .font(.body.weight(.semibold))
                 }
