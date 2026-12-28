@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { ImportSelectionRepository } from '../../storage/sqlite/import-selection-repository.js';
-import { listKnowledgeItems, searchKnowledgeItems } from '../../knowledge-memory/index.js';
+import { listKnowledgeItems, searchKnowledgeItems } from '../../knowledge/index.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { createRuntimeImportService } from '../runtime.js';
 import { importSelection, recoverSelectionRuns } from '../productImport.js';

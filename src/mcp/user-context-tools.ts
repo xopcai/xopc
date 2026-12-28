@@ -12,7 +12,7 @@ import {
   searchKnowledgeItems,
   writeKnowledgeItem,
   type KnowledgeItem,
-} from '../knowledge-memory/index.js';
+} from '../knowledge/index.js';
 import {
   listIndexedMemoryEntries,
   searchMemoryEntries,

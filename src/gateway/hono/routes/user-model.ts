@@ -14,7 +14,7 @@ import {
   reviewKnowledgeItem,
   setKnowledgeScope,
   searchKnowledgeItems,
-} from '../../../knowledge-memory/index.js';
+} from '../../../knowledge/index.js';
 import { memoryVersion } from '../../../user-context/memory-version.js';
 import { listUnderstandingSourceGrants } from '../../../user-context/sources/repository.js';
 import { getActiveUnderstandingConsent } from '../../../user-context/sources/consent-repository.js';

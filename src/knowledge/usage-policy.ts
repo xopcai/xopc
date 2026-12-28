@@ -1,7 +1,9 @@
-import { getConversationRouting } from '../routing/session-key.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { getUnderstandingConsent } from '../user-context/sources/consent-repository.js';
-import { isOwnerIdentity } from '../user-context/identity-bindings.js';
+import {
+  isOwnerDirectConversation,
+  verifyActiveConsentReceipt,
+  verifySourceItemIntegrity,
+} from '../user-context/evidence-policy.js';
 import type { KnowledgeItem, KnowledgeReadPolicy, KnowledgeVisibilityContext } from './domain.js';
 
 export type KnowledgeExclusion = 'principal' | 'scope' | 'source_not_allowed' | 'expired'
@@ -31,9 +33,8 @@ export function knowledgeExclusion(item: KnowledgeItem, context: KnowledgeVisibi
     || (item.reviewAt !== undefined && item.reviewAt <= asOf)) return 'expired';
   if (item.verification === 'conflicted' || item.verification === 'tentative') return 'conflicted';
   if (item.sensitivity === 'secret' || item.sensitivity === 'regulated') return 'sensitive';
-  if (item.originClass !== 'owner' && item.sourceConversationId) {
-    const routing = getConversationRouting(item.sourceConversationId);
-    if (!routing || routing.peerKind !== 'direct' || !isOwnerIdentity(routing)) return 'source_revoked';
+  if (item.originClass !== 'owner' && item.sourceConversationId && !isOwnerDirectConversation(item.sourceConversationId)) {
+    return 'source_revoked';
   }
   const db = getSqliteDatabase();
   const links = db.prepare(`SELECT e.*, l.content_hash AS linked_hash, l.consent_receipt_id
@@ -45,25 +46,19 @@ export function knowledgeExclusion(item: KnowledgeItem, context: KnowledgeVisibi
   }>;
   if (item.originClass === 'untrusted' && !links.length) return 'evidence_missing';
   for (const link of links) {
-    if (link.conversation_id) {
-      const routing = getConversationRouting(link.conversation_id);
-      if (!routing || routing.peerKind !== 'direct' || !isOwnerIdentity(routing)) return 'source_revoked';
-    }
+    if (link.conversation_id && !isOwnerDirectConversation(link.conversation_id)) return 'source_revoked';
     if (link.linked_hash && link.linked_hash !== link.content_hash) return 'source_changed';
     if (link.source_item_id) {
-      const source = db.prepare('SELECT content_hash, deleted_at FROM knowledge_source_items WHERE item_id = ?')
-        .get(link.source_item_id) as { content_hash: string; deleted_at: string | null } | undefined;
-      if (!source || source.deleted_at) return 'source_revoked';
-      if (link.linked_hash && link.linked_hash !== source.content_hash) return 'source_changed';
+      const integrity = verifySourceItemIntegrity(db, link.source_item_id, link.linked_hash);
+      if (integrity !== 'ok') return integrity;
     }
     if (link.source_type === 'connector') {
       if (!link.consent_receipt_id) return 'evidence_missing';
-      const consent = getUnderstandingConsent(link.consent_receipt_id);
-      if (!consent || consent.revokedAt !== undefined || !consent.purposes.includes('work_assistance')) return 'source_revoked';
-      const grant = db.prepare('SELECT status FROM understanding_source_grants WHERE grant_id = ?')
-        .get(consent.grantId) as { status: string } | undefined;
-      if (grant?.status !== 'active') return 'source_revoked';
-      if (consent.allowedAgentIds && !consent.allowedAgentIds.includes(context.agentId)) return 'agent_not_allowed';
+      const consentCheck = verifyActiveConsentReceipt(db, link.consent_receipt_id, {
+        purpose: 'work_assistance',
+        agentId: context.agentId,
+      });
+      if (consentCheck !== 'ok') return consentCheck;
     }
   }
   return undefined;

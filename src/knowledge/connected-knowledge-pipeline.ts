@@ -10,7 +10,7 @@ import {
   listKnowledgeItems,
   transitionKnowledgeStatus,
   writeKnowledgeItem,
-} from '../knowledge-memory/index.js';
+} from './repository.js';
 import {
   claimKnowledgeSourceItems,
   completeKnowledgeSourceItemSynthesis,

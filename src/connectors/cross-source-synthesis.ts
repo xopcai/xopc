@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { Config } from '../config/schema.js';
-import { listKnowledgeItems, writeKnowledgeItem } from '../knowledge-memory/index.js';
+import { listKnowledgeItems, writeKnowledgeItem } from '../knowledge/index.js';
 import type { KnowledgeSourceItem } from '../knowledge/types.js';
 import {
   finishContextExtractionRun,

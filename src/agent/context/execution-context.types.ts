@@ -2,7 +2,7 @@ import type {
   KnowledgeItem,
   KnowledgeReadPolicy,
   KnowledgeVisibilityContext,
-} from '../../knowledge-memory/index.js';
+} from '../../knowledge/index.js';
 import type { DeepRecallResult } from './deep-recall.js';
 import type { UserAssertion } from '../../user-model/domain.js';
 

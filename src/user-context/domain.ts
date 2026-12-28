@@ -1,5 +1,21 @@
 export const USER_CONTEXT_PRINCIPAL_ID = 'local-owner';
 
+export const PERSONAL_DOMAINS = [
+  'identity', 'life_history', 'health', 'emotion', 'personality', 'cognition',
+  'values', 'motivation', 'goals', 'capabilities', 'behavior', 'preferences',
+  'relationships', 'resources_constraints', 'environment', 'digital_life',
+] as const;
+
+export type PersonalDomain = typeof PERSONAL_DOMAINS[number];
+
+export type KnowledgeVisibilityScope = 'global' | 'agent' | 'workspace' | 'project' | 'session';
+export type KnowledgeContentSource = 'memory' | 'local_import' | 'connector';
+
+export interface KnowledgeReadPolicy {
+  scopes: readonly KnowledgeVisibilityScope[];
+  contentSources: readonly KnowledgeContentSource[];
+}
+
 export type UserProfile = {
   callName: string;
   role: string;

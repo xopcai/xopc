@@ -6,7 +6,7 @@ import { resolveSkillsDir } from '../config/paths.js';
 import { resolveWorkspaceSkillsDir } from '../agent/skills/workspace-skills-dir.js';
 import { ProjectService } from '../projects/project-service.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
-import { listKnowledgeItems } from '../knowledge-memory/index.js';
+import { listKnowledgeItems } from '../knowledge/index.js';
 import { digest } from './files.js';
 import { canonicalTarget } from './planner.js';
 import { detectImportSources } from './sources.js';

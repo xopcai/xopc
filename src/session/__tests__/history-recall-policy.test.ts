@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../knowledge/index.js';
 import { assistantAgentId } from '../../assistant/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';

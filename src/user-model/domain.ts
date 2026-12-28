@@ -37,12 +37,9 @@ export type AssertionVolatility = 'stable' | 'slow' | 'dynamic' | 'event';
 export type AssertionCreator = 'user' | 'runtime' | 'connector' | 'maintenance' | 'migration';
 export type AssertionSensitivity = 'normal' | 'personal' | 'secret' | 'regulated';
 export type AssertionDisclosurePolicy = 'silent' | 'referenceable' | 'ask_before_reference';
-export const PERSONAL_DOMAINS = [
-  'identity', 'life_history', 'health', 'emotion', 'personality', 'cognition',
-  'values', 'motivation', 'goals', 'capabilities', 'behavior', 'preferences',
-  'relationships', 'resources_constraints', 'environment', 'digital_life',
-] as const;
-export type PersonalDomain = typeof PERSONAL_DOMAINS[number];
+import { PERSONAL_DOMAINS, type PersonalDomain } from '../user-context/domain.js';
+
+export { PERSONAL_DOMAINS, type PersonalDomain };
 export type PersonalModelLayer = 'fact' | 'pattern' | 'interpretation';
 export type AssertionAllowedUse = 'answer' | 'rank' | 'recommend' | 'remind';
 export type AssertionSensitivityCategory =

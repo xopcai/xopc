@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { consentFilteredText } from '../user-context/sources/consent-fields.js';
 import type { Config } from '../config/schema.js';
-import { writeKnowledgeItem } from '../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../knowledge/index.js';
 import type { KnowledgeSourceItem } from '../knowledge/types.js';
 import {
   finishContextExtractionRun,

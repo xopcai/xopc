@@ -25,7 +25,7 @@ import {
 } from '../../../tasks/index.js';
 import { listActiveChatSchedulesByConversation } from '../../../chat-schedules/repository.js';
 import { getSessionMetadata, isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../../../storage/sqlite/index.js';
-import { listKnowledgeItems, writeKnowledgeItem } from '../../../knowledge-memory/index.js';
+import { listKnowledgeItems, writeKnowledgeItem } from '../../../knowledge/index.js';
 import { parseActivityIncludeRelated, parseActivityQuery } from './activity.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { ProjectDeletionBlockedError, ProjectWorkspaceInUseError } from '../../../projects/project-service.js';

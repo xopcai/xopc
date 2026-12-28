@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../config/schema.js';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
-import { listKnowledgeItems } from '../../knowledge-memory/index.js';
+import { listKnowledgeItems } from '../../knowledge/index.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { createRuntimeImportService } from '../runtime.js';
 import { scanProduct, previewInventoryItem } from '../inventory.js';

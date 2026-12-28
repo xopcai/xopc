@@ -3,7 +3,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { createSessionSearchTool } from '../../agent/tools/session-search-tool.js';
-import { writeKnowledgeItem, deleteKnowledgeItem } from '../../knowledge-memory/index.js';
+import { writeKnowledgeItem, deleteKnowledgeItem } from '../../knowledge/index.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';

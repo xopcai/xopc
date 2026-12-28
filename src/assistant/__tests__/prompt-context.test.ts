@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../knowledge/index.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, setSessionConfig } from '../../storage/sqlite/index.js';

@@ -16,7 +16,7 @@ import { createProductSearchTool } from '../../../../agent/tools/product-search-
 import { NotesService } from '../../../../notes/service.js';
 import { ExecutionEnvironmentStore } from '../../../../execution-environments/store.js';
 import { ProjectService } from '../../../../projects/index.js';
-import { listKnowledgeItems } from '../../../../knowledge-memory/index.js';
+import { listKnowledgeItems } from '../../../../knowledge/index.js';
 import { SessionIndex } from '../../../../session/manager.js';
 import {
   appendTranscriptEntry,

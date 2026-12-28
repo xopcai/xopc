@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { getKnowledgeItem, listKnowledgeItems } from '../../knowledge-memory/index.js';
+import { getKnowledgeItem, listKnowledgeItems } from '../repository.js';
 import {
   closeXopcDatabase,
   listKnowledgeSourceItems,

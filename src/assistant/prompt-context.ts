@@ -3,7 +3,7 @@ import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig } from '../agent-config/index.js';
 import type { Config } from '../config/schema.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
-import { isKnowledgeCurrent, knowledgeItemAllowed, listKnowledgeItems } from '../knowledge-memory/index.js';
+import { isKnowledgeCurrent, knowledgeItemAllowed, listKnowledgeItems } from '../knowledge/index.js';
 import { getProjectForSession } from '../projects/workspace.js';
 import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import { getSessionMetadata, isXopcDatabaseOpen } from '../storage/sqlite/index.js';
