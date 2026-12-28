@@ -1,16 +1,26 @@
-import type { SessionContextItem, SessionContextItemCategory } from '@xopcai/gateway-contract';
+import type { SessionContextItem } from '@xopcai/gateway-contract';
 import {
-  AlertTriangle,
+  BookOpen,
   CircleDot,
-  Code2,
+  File,
+  FileCodeCorner,
+  FileDiff,
+  FileImage,
+  FileSpreadsheet,
   FileText,
-  GitBranch,
+  FolderGit2,
+  GitCommitHorizontal,
   GitPullRequest,
   Globe,
-  Layers,
+  LayoutTemplate,
+  Lightbulb,
   Link2,
   MessageSquare,
-  Sparkles,
+  NotebookText,
+  PenTool,
+  Server,
+  TriangleAlert,
+  type LucideIcon,
 } from 'lucide-react';
 
 import {
@@ -36,32 +46,166 @@ export type ContextItemAction =
   | { kind: 'file'; target: WorkspaceFileLinkTarget }
   | { kind: 'preview' };
 
-export function iconForContextItem(category: SessionContextItemCategory) {
-  switch (category) {
-    case 'pr':
-    case 'pr_review':
-      return GitPullRequest;
-    case 'issue':
-      return CircleDot;
-    case 'repo':
-      return GitBranch;
-    case 'discussion':
-      return MessageSquare;
-    case 'doc':
-      return FileText;
-    case 'design':
-      return Layers;
-    case 'alert':
-      return AlertTriangle;
-    case 'env':
-      return Globe;
-    case 'decision':
-      return Sparkles;
-    case 'code':
-      return Code2;
-    default:
-      return Link2;
+export type ContextItemTone = 'neutral' | 'accent' | 'warning';
+
+export type ContextItemTypeBadgeKey =
+  | 'typeNote'
+  | 'typeHtml'
+  | 'typeDoc'
+  | 'typeCode'
+  | 'typeImage'
+  | 'typeSheet'
+  | 'typeFile'
+  | 'typePr'
+  | 'typePrReview'
+  | 'typeIssue'
+  | 'typeRepo'
+  | 'typeDiscussion'
+  | 'typeDesign'
+  | 'typeBlocker'
+  | 'typeAlert'
+  | 'typeDecision'
+  | 'typeEnv'
+  | 'typeCommit'
+  | 'typeLink';
+
+export interface ContextItemVisual {
+  icon: LucideIcon;
+  tone: ContextItemTone;
+  badgeKey: ContextItemTypeBadgeKey;
+}
+
+const HTML_FILE_EXTENSIONS = new Set(['html', 'htm']);
+const DOC_FILE_EXTENSIONS = new Set(['md', 'markdown', 'mdx', 'pdf', 'txt', 'rtf', 'doc', 'docx']);
+const IMAGE_FILE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif']);
+const SHEET_FILE_EXTENSIONS = new Set(['csv', 'tsv', 'xls', 'xlsx', 'ods']);
+const CODE_FILE_EXTENSIONS = new Set([
+  'ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs',
+  'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'swift',
+  'c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'cs', 'php',
+  'sh', 'bash', 'zsh', 'fish', 'sql', 'css', 'scss', 'sass', 'less',
+  'json', 'jsonc', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env',
+  'vue', 'svelte', 'astro', 'graphql', 'gql', 'proto', 'prisma', 'tf',
+]);
+const CODE_FILE_BASENAMES = new Set([
+  'dockerfile', 'makefile', 'procfile', 'gemfile', 'rakefile', 'justfile', 'cmakelists.txt',
+]);
+
+const CONTEXT_ITEM_ICON_BADGE_TONE_CLASS: Record<ContextItemTone, string> = {
+  neutral: 'bg-surface-inset text-fg-muted',
+  accent: 'bg-accent-soft text-accent-fg',
+  warning: 'bg-warning-soft text-warning-fg',
+};
+
+export function contextItemIconBadgeClassName(tone: ContextItemTone): string {
+  return `inline-flex size-6 shrink-0 items-center justify-center rounded-md ${CONTEXT_ITEM_ICON_BADGE_TONE_CLASS[tone]}`;
+}
+
+function isWorkspaceFileLink(raw: string): boolean {
+  return /^xopc:\/\/workspace\/file/i.test(raw) || raw.startsWith('/xopc/workspace/file');
+}
+
+function extractFileVisualInfo(rawPath: string): { basename: string; ext: string } {
+  const parsed = parseContextFileTarget(rawPath);
+  const candidate = (parsed?.path ?? rawPath).trim().split(/[?#]/, 1)[0] ?? '';
+  const basename = (candidate.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '').toLowerCase();
+  const dot = basename.lastIndexOf('.');
+  const ext = dot > 0 && dot < basename.length - 1 ? basename.slice(dot + 1) : '';
+  return { basename, ext };
+}
+
+function resolveFileContextVisual(item: SessionContextItem, rawPath: string): ContextItemVisual {
+  const { basename, ext } = extractFileVisualInfo(rawPath);
+  if (HTML_FILE_EXTENSIONS.has(ext)) {
+    return { icon: LayoutTemplate, tone: 'neutral', badgeKey: 'typeHtml' };
   }
+  if (DOC_FILE_EXTENSIONS.has(ext)) {
+    return { icon: FileText, tone: 'neutral', badgeKey: 'typeDoc' };
+  }
+  if (IMAGE_FILE_EXTENSIONS.has(ext)) {
+    return { icon: FileImage, tone: 'neutral', badgeKey: 'typeImage' };
+  }
+  if (SHEET_FILE_EXTENSIONS.has(ext)) {
+    return { icon: FileSpreadsheet, tone: 'neutral', badgeKey: 'typeSheet' };
+  }
+  if (CODE_FILE_EXTENSIONS.has(ext) || CODE_FILE_BASENAMES.has(basename)) {
+    return { icon: FileCodeCorner, tone: 'neutral', badgeKey: 'typeCode' };
+  }
+  if (item.category === 'design') {
+    return { icon: LayoutTemplate, tone: 'neutral', badgeKey: 'typeDesign' };
+  }
+  if (item.category === 'doc') {
+    return { icon: FileText, tone: 'neutral', badgeKey: 'typeDoc' };
+  }
+  if (item.category === 'code') {
+    return { icon: FileCodeCorner, tone: 'neutral', badgeKey: 'typeCode' };
+  }
+  return { icon: File, tone: 'neutral', badgeKey: 'typeFile' };
+}
+
+export function resolveContextItemVisual(item: SessionContextItem): ContextItemVisual {
+  if (item.kind === 'note') {
+    return { icon: NotebookText, tone: 'neutral', badgeKey: 'typeNote' };
+  }
+
+  const rawTarget = (item.url || item.target).trim();
+  if (isWorkspaceFileLink(rawTarget)) {
+    return resolveFileContextVisual(item, rawTarget);
+  }
+
+  if (item.kind === 'file') {
+    if (/^xopc:\/\//i.test(rawTarget) || rawTarget.startsWith('#/')) {
+      return { icon: Link2, tone: 'neutral', badgeKey: 'typeLink' };
+    }
+    return resolveFileContextVisual(item, item.target);
+  }
+
+  if (item.kind === 'fact') {
+    if (item.category === 'alert') {
+      return { icon: TriangleAlert, tone: 'warning', badgeKey: 'typeBlocker' };
+    }
+    return { icon: Lightbulb, tone: 'neutral', badgeKey: 'typeDecision' };
+  }
+
+  // kind === 'link' (external or internal links classified by semantic category)
+  switch (item.category) {
+    case 'pr':
+      return { icon: GitPullRequest, tone: 'accent', badgeKey: 'typePr' };
+    case 'pr_review':
+      return { icon: FileDiff, tone: 'accent', badgeKey: 'typePrReview' };
+    case 'issue':
+      return { icon: CircleDot, tone: 'neutral', badgeKey: 'typeIssue' };
+    case 'repo':
+      return { icon: FolderGit2, tone: 'neutral', badgeKey: 'typeRepo' };
+    case 'discussion':
+      return { icon: MessageSquare, tone: 'neutral', badgeKey: 'typeDiscussion' };
+    case 'doc':
+      return { icon: BookOpen, tone: 'neutral', badgeKey: 'typeDoc' };
+    case 'design':
+      return { icon: PenTool, tone: 'neutral', badgeKey: 'typeDesign' };
+    case 'alert':
+      return { icon: TriangleAlert, tone: 'warning', badgeKey: 'typeAlert' };
+    case 'env':
+      return { icon: Server, tone: 'neutral', badgeKey: 'typeEnv' };
+    case 'decision':
+      return { icon: Lightbulb, tone: 'neutral', badgeKey: 'typeDecision' };
+    case 'code': {
+      if (/\/commits?(?:\/|$)/i.test(rawTarget)) {
+        return { icon: GitCommitHorizontal, tone: 'neutral', badgeKey: 'typeCommit' };
+      }
+      return { icon: FileCodeCorner, tone: 'neutral', badgeKey: 'typeCode' };
+    }
+    default:
+      return { icon: Globe, tone: 'neutral', badgeKey: 'typeLink' };
+  }
+}
+
+export function typeBadgeLabel(
+  item: SessionContextItem,
+  copy: ReturnType<typeof sessionContextCopy>,
+): string {
+  const { badgeKey } = resolveContextItemVisual(item);
+  return copy[badgeKey];
 }
 
 export function originBadgeLabel(

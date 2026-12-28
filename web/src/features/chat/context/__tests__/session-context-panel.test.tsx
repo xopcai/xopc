@@ -12,7 +12,13 @@ import * as workspaceApi from '@/features/workspace/workspace-api';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
-import { parseContextFileTarget, resolveContextItemAction } from '../context-item-actions';
+import {
+  parseContextFileTarget,
+  resolveContextItemAction,
+  resolveContextItemVisual,
+  typeBadgeLabel,
+} from '../context-item-actions';
+import { sessionContextCopy } from '../session-context-copy';
 import { mergeContextSources } from '../merge-context-sources';
 import { formatDisplayPath, SessionContextPanel, type SessionContextPanelProps } from '../session-context-panel';
 
@@ -424,5 +430,121 @@ describe('session context panel', () => {
     }, '/chat/one')).toEqual({
       kind: 'preview',
     });
+  });
+
+  it('resolves context item icon badges, tones, and short type labels by kind, extension, and category without highlighting agent origin', () => {
+    const zh = sessionContextCopy('zh');
+    const en = sessionContextCopy('en');
+
+    const htmlDesign = {
+      id: '1', kind: 'file' as const, category: 'design' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: 'Tool Approval 浅色交互架构图', target: 'output/tool-approval.html', updatedAt: 1,
+    };
+    const htmlCode = {
+      id: '2', kind: 'file' as const, category: 'code' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: 'PR #15584 工具权限说明 HTML', target: 'docs/permissions.htm:10', updatedAt: 1,
+    };
+    const blockerFact = {
+      id: '3', kind: 'fact' as const, category: 'alert' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: 'PR #15584 仍有安全审查阻塞项', target: 'blocker:security', updatedAt: 1,
+    };
+    const decisionFact = {
+      id: '4', kind: 'fact' as const, category: 'decision' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: '改用统一图标语义规则', target: 'decision:icons', updatedAt: 1,
+    };
+    const prLink = {
+      id: '5', kind: 'link' as const, category: 'pr' as const, scope: 'session' as const, origin: 'extracted' as const,
+      title: 'PR #15584', target: 'https://github.com/acme/repo/pull/15584', url: 'https://github.com/acme/repo/pull/15584', updatedAt: 1,
+    };
+    const prReviewLink = {
+      id: '6', kind: 'link' as const, category: 'pr_review' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: 'PR #15584 Review', target: 'https://github.com/acme/repo/pull/15584/files', url: 'https://github.com/acme/repo/pull/15584/files', updatedAt: 1,
+    };
+    const tsFile = {
+      id: '7', kind: 'file' as const, category: 'code' as const, scope: 'session' as const, origin: 'agent' as const,
+      title: 'actions', target: 'web/src/context-item-actions.ts', updatedAt: 1,
+    };
+    const noteItem = {
+      id: '8', kind: 'note' as const, category: 'doc' as const, scope: 'session' as const, origin: 'pinned' as const,
+      title: 'Spec note', target: 'note-1', updatedAt: 1,
+    };
+    const commitLink = {
+      id: '9', kind: 'link' as const, category: 'code' as const, scope: 'session' as const, origin: 'extracted' as const,
+      title: 'Commit abc1234', target: 'https://github.com/acme/repo/commit/abc1234', url: 'https://github.com/acme/repo/commit/abc1234', updatedAt: 1,
+    };
+
+    expect(resolveContextItemVisual(htmlDesign)).toMatchObject({ tone: 'neutral', badgeKey: 'typeHtml' });
+    expect(resolveContextItemVisual(htmlCode).icon).toBe(resolveContextItemVisual(htmlDesign).icon);
+    expect(resolveContextItemVisual(htmlCode)).toMatchObject({ tone: 'neutral', badgeKey: 'typeHtml' });
+    expect(resolveContextItemVisual(blockerFact)).toMatchObject({ tone: 'warning', badgeKey: 'typeBlocker' });
+    expect(resolveContextItemVisual(decisionFact)).toMatchObject({ tone: 'neutral', badgeKey: 'typeDecision' });
+    expect(resolveContextItemVisual(prLink)).toMatchObject({ tone: 'accent', badgeKey: 'typePr' });
+    expect(resolveContextItemVisual(prReviewLink)).toMatchObject({ tone: 'accent', badgeKey: 'typePrReview' });
+    expect(resolveContextItemVisual(prReviewLink).icon).not.toBe(resolveContextItemVisual(prLink).icon);
+    expect(resolveContextItemVisual(tsFile)).toMatchObject({ tone: 'neutral', badgeKey: 'typeCode' });
+    expect(resolveContextItemVisual(noteItem)).toMatchObject({ tone: 'neutral', badgeKey: 'typeNote' });
+    expect(resolveContextItemVisual(commitLink)).toMatchObject({ tone: 'neutral', badgeKey: 'typeCommit' });
+
+    expect(typeBadgeLabel(htmlDesign, zh)).toBe('HTML');
+    expect(typeBadgeLabel(blockerFact, zh)).toBe('阻塞');
+    expect(typeBadgeLabel(decisionFact, zh)).toBe('结论');
+    expect(typeBadgeLabel(prReviewLink, zh)).toBe('评审');
+    expect(typeBadgeLabel(noteItem, zh)).toBe('笔记');
+    expect(typeBadgeLabel(blockerFact, en)).toBe('Blocker');
+    expect(typeBadgeLabel(decisionFact, en)).toBe('Decision');
+  });
+
+  it('renders 24x24 rounded icon badges with restrained tones and type short labels in the context list', async () => {
+    vi.mocked(fetchJson).mockResolvedValue({
+      summary: {
+        ...summary('one'),
+        contextItems: [
+          {
+            id: 'ctx-html',
+            kind: 'file',
+            category: 'design',
+            scope: 'session',
+            origin: 'agent',
+            title: 'Architecture Diagram',
+            target: 'docs/arch.html',
+            updatedAt: 3000,
+          },
+          {
+            id: 'ctx-blocker',
+            kind: 'fact',
+            category: 'alert',
+            scope: 'session',
+            origin: 'agent',
+            title: 'Security review blocker',
+            summary: 'Needs auth check fix',
+            target: 'blocker:security',
+            updatedAt: 2500,
+          },
+          {
+            id: 'ctx-pr',
+            kind: 'link',
+            category: 'pr',
+            scope: 'project',
+            origin: 'agent',
+            pinned: true,
+            title: 'PR #15584',
+            target: 'https://github.com/acme/repo/pull/15584',
+            url: 'https://github.com/acme/repo/pull/15584',
+            updatedAt: 2000,
+          },
+        ],
+      },
+    });
+
+    await render();
+    await toggle();
+
+    expect(document.body.textContent).toContain('HTML');
+    expect(document.body.textContent).toContain('Blocker');
+    expect(document.body.textContent).toContain('PR');
+    // Neutral agent item must not receive accent styling; PR gets accent-soft, blocker gets warning-soft
+    expect(document.querySelector('.size-6.rounded-md.bg-surface-inset.text-fg-muted')).not.toBeNull();
+    expect(document.querySelector('.size-6.rounded-md.bg-warning-soft.text-warning-fg')).not.toBeNull();
+    expect(document.querySelector('.size-6.rounded-md.bg-accent-soft.text-accent-fg')).not.toBeNull();
   });
 });
