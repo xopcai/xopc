@@ -10,5 +10,3 @@
 export * from './types.js';
 export * from './store.js';
 export * from './profiles.js';
-export { resolveApiKeyForProfile, profileHasAuth } from './oauth.js';
-export * from './order.js';

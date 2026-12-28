@@ -24,7 +24,6 @@ const GATEWAY_SUBCOMMANDS = new Set([
   'restart',
   'logs',
   'service',
-  'ssh-tunnel',
 ]);
 
 function isValueToken(token: string | undefined): boolean {

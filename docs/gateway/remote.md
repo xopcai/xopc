@@ -28,12 +28,6 @@ Run on your local computer:
 ssh -N -L 18790:127.0.0.1:18790 user@gateway-host
 ```
 
-Or use:
-
-```bash
-xopc gateway ssh-tunnel --target user@gateway-host
-```
-
 Keep that terminal running, open `http://127.0.0.1:18790` locally, and use the remote Gateway's token.
 
 ## Safety

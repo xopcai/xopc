@@ -1,4 +1,4 @@
-import { publishSlackRealtimeEvent } from '@xopcai/xopc/channels/slack-runtime-bridge.js';
+import { publishChannelRealtimeEvent } from '@xopcai/xopc/channels/channel-event-bridge.js';
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
 import type { ResolvedSlackAccount } from '../state/accounts.js';
@@ -46,7 +46,7 @@ export function subscribeSlackObservedEvents(listener: SlackObservedEventListene
 }
 
 export function emitSlackObservedEvent(event: SlackObservedEvent): void {
-  publishSlackRealtimeEvent(event as unknown as Record<string, unknown>);
+  publishChannelRealtimeEvent('slack.event', event as unknown as Record<string, unknown>);
   for (const listener of observedListeners) {
     try {
       listener(event);

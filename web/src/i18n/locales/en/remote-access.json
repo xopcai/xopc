@@ -168,10 +168,10 @@
     "ssh": {
       "title": "SSH tunnel (CLI)",
       "subtitle": "Forward the remote gateway loopback port to your laptop when Tailscale is unavailable.",
-      "hint": "Run this on the computer you want to connect. Replace user@your-host with the gateway host’s SSH username and address. If the local port is in use, change --local-port and use that port in your browser.",
+      "hint": "Run this on the computer you want to connect. Replace user@your-host with the gateway host’s SSH username and address. If the local port is in use, change the first port in -L and use that port in your browser.",
       "copy": "Copy command",
       "copied": "Copied",
-      "portFallback": "Could not read the listening port. Change --remote-port if the remote gateway uses a different port."
+      "portFallback": "Could not read the listening port. Change the second port in -L if the remote gateway uses a different port."
     },
     "reverseProxy": {
       "title": "Reverse proxy (self-hosted HTTPS)",

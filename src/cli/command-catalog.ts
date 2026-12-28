@@ -75,5 +75,4 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   { commandPath: ['gateway', 'service', 'status'], exact: true, policy: { loadExtensions: 'never' } },
   { commandPath: ['gateway', 'service', 'stop'], exact: true, policy: { loadExtensions: 'never' } },
   { commandPath: ['gateway', 'service', 'restart'], exact: true, policy: { loadExtensions: 'never' } },
-  { commandPath: ['gateway', 'ssh-tunnel'], exact: true, policy: { loadExtensions: 'never' } },
 ];

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { memorySearchText } from '../../../knowledge-memory/search-text.js';
+import { memorySearchText } from '../../../memory-store/search-text.js';
 import { closeXopcDatabase, openXopcDatabase } from '../connection.js';
 import { ensureXopcDatabaseSchema, readSchemaVersion, setSchemaVersion, XOPC_DB_MINIMUM_SCHEMA_VERSION, XOPC_DB_SCHEMA_VERSION } from '../schema.js';
 import { readSqliteAsset, resolveSqliteAssetPath } from '../sql-assets.js';

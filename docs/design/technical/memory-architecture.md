@@ -45,7 +45,7 @@ Repeated admission of the same source identity updates that provenance row. Asse
 
 `user_assertion_slots` owns stable fact identity. `user_assertions` owns values and includes kind, structured value, user-readable statement, authority, lifecycle, confidence, importance, consequence, actionability, volatility, sensitivity, disclosure policy, applicability, valid/observed/recorded/review time, and an optional superseded assertion id.
 
-`user_assertion_status_events` records every lifecycle transition. `user_assertions_fts` indexes statements.
+`user_assertion_status_events` records every lifecycle transition.
 
 Current values are resolved from lifecycle eligibility, valid-time containment, scope, authority, explicit supersession, and conflicts. Unresolved same-slot conflicts are withheld instead of selecting the newest row.
 

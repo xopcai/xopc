@@ -101,7 +101,6 @@ erDiagram
 | 表 | 职责 | 主要关系 |
 |---|---|---|
 | `projects` | 项目聚合根、目标、范围、工作区和执行模式 | `default_agent_id` 为隐式关系 |
-| `projects_fts` | 项目全文检索虚拟表 | 隐式 → `projects` |
 | `project_milestones` | 项目里程碑 | FK → `projects` |
 | `project_updates` | 项目健康度、进展、风险与下一步的时间线 | FK → `projects` |
 | `project_workspace_creation` | 项目工作区创建重试队列 | FK → `projects` |
@@ -209,7 +208,6 @@ erDiagram
 | `context_edges` | 任意 owner 到任意 target 的上下文绑定 | 双端多态关系 |
 | `user_assertion_slots` | 主体 + 谓词 + scope 的事实槽位 | 聚合根 |
 | `user_assertions` | 事实/偏好/边界等断言及置信度、用途和保留策略 | FK → slot、自引用 supersedes；consent receipt 为隐式关系 |
-| `user_assertions_fts` | 用户断言全文检索虚拟表 | 隐式 → assertions/slots |
 | `user_assertion_evidence` | assertion 与证据的多对多关系 | FK → `user_assertions`、`context_evidence` |
 | `user_assertion_edges` | assertion 间支持/冲突等图关系 | 双 FK → `user_assertions` |
 | `user_assertion_status_events` | assertion 状态转换审计 | FK → `user_assertions` |

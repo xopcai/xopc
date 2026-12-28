@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { setSlackWebhookDispatcher } from '@xopcai/xopc/channels/slack-runtime-bridge.js';
 import { registerChannelWebhookRoute } from '@xopcai/xopc/channels/channel-webhook-bridge.js';
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
@@ -50,7 +49,6 @@ export function registerSlackWebhookHandler(params: {
     );
   }
   registeredWebhooks.set(normalized, { accountId: params.accountId, handler: params.handler });
-  setSlackWebhookDispatcher(dispatchSlackWebhookRequest);
   const unregisterGeneric = registerChannelWebhookRoute({
     path: normalized,
     ownerId: `slack:${params.accountId}`,
@@ -69,9 +67,6 @@ export function registerSlackWebhookHandler(params: {
     const current = registeredWebhooks.get(normalized);
     if (current?.accountId === params.accountId) {
       registeredWebhooks.delete(normalized);
-    }
-    if (registeredWebhooks.size === 0) {
-      setSlackWebhookDispatcher(undefined);
     }
   };
 }
