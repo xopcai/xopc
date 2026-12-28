@@ -162,7 +162,6 @@ private extension RealtimeVoiceCallView {
     var headerBar: some View {
         HStack(spacing: 10) {
             Button("收起浮窗", systemImage: "chevron.down") {
-                MobileHaptics.selection()
                 call.minimize()
             }
             .labelStyle(.iconOnly)
@@ -176,7 +175,6 @@ private extension RealtimeVoiceCallView {
                 .padding(.vertical, 7)
                 .background(mobileTheme.panel, in: .capsule)
             Button {
-                MobileHaptics.selection()
                 showingWorkspaceDrawer = true
             } label: {
                 ZStack(alignment: .topTrailing) {
@@ -245,19 +243,16 @@ private extension RealtimeVoiceCallView {
     var controlBar: some View {
         HStack(spacing: 12) {
             control("静音", image: call.muted ? "mic.slash.fill" : "mic", active: call.muted) {
-                MobileHaptics.selection()
                 call.setMuted(!call.muted)
             }
             .disabled(call.phase != .connected)
             control("扬声器", image: call.speaker ? "speaker.wave.2.fill" : "speaker.wave.2", active: call.speaker) {
-                MobileHaptics.selection()
                 call.setSpeaker(!call.speaker)
             }
             .disabled(call.phase != .connected)
             photoControl
             if call.phase == .paused {
                 control("重新连上", image: "arrow.clockwise", active: true) {
-                    MobileHaptics.light()
                     Task { await call.resume() }
                 }
             }

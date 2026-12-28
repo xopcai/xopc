@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -71,13 +70,11 @@ internal fun MessageImageStack(
   val activeIndex = wrapChatImageStackIndex(rawActiveIndex, count)
   var dragOffsetPx by remember { mutableFloatStateOf(0f) }
   val motionAllowed = rememberMotionAllowed()
-  val view = LocalView.current
   val density = LocalDensity.current
   val swipeThresholdPx = with(density) { 48.dp.toPx() }
 
   fun step(direction: Int) {
     if (count < 2) return
-    XopcHaptics.selection(view)
     rawActiveIndex = wrapChatImageStackIndex(activeIndex + direction, count)
     dragOffsetPx = 0f
   }

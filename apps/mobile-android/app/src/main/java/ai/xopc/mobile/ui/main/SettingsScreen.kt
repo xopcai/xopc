@@ -126,7 +126,6 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
         .padding(start = 20.dp, end = 20.dp, top = headerTopPadding + 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (currentSection == "appearance") {
-          val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
           SettingsSectionLabel(R.string.settings_display_mode)
           val modes = listOf("system" to R.string.settings_system, "light" to R.string.settings_light,
             "dark" to R.string.settings_dark)
@@ -140,10 +139,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
               Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .background(if (appearanceMode == mode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                   else androidx.compose.ui.graphics.Color.Transparent)
-                .clickable {
-                  haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                  onAppearanceModeChange(mode)
-                }
+                .clickable { onAppearanceModeChange(mode) }
                 .padding(horizontal = 16.dp).testTag("appearance-$mode"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(label), modifier = Modifier.weight(1f),
@@ -170,10 +166,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
                 Column(Modifier.weight(1f).heightIn(min = 96.dp).clip(themedCorners(14))
                   .background(if (selected) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerLow)
-                  .clickable {
-                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                    onColorSchemeChange(scheme)
-                  }
+                  .clickable { onColorSchemeChange(scheme) }
                   .padding(8.dp).testTag("scheme-$scheme"),
                   verticalArrangement = Arrangement.spacedBy(8.dp)) {
                   Row(Modifier.fillMaxWidth().height(44.dp)) {
@@ -197,7 +190,6 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
             }
           }
         } else if (currentSection == "language") {
-          val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
           val langOptions = listOf("system" to R.string.settings_system,
             "zh-CN" to R.string.settings_language_zh,
             "en-US" to R.string.settings_language_en)
@@ -211,10 +203,7 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
               Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 .background(if (language == option) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                   else androidx.compose.ui.graphics.Color.Transparent)
-                .clickable {
-                  haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                  onLanguageChange(option)
-                }
+                .clickable { onLanguageChange(option) }
                 .padding(horizontal = 16.dp).testTag("language-$option"),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(label), modifier = Modifier.weight(1f),

@@ -1,5 +1,4 @@
 import { formatChatTimeSeparator } from '../common/chatTime';
-import { xopcHaptic } from '../common/haptics';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatRow } from '../model/chat';
 import { appSettings } from '../service/settings';
@@ -56,7 +55,6 @@ export struct XopcChatMessageSearchSheet {
   }
 
   private selectRow(row: XopcChatRow): void {
-    xopcHaptic('selection');
     this.close();
     this.onSelectRow(row);
   }

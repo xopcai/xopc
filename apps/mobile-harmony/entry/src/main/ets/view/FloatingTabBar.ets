@@ -13,7 +13,6 @@ import {
   PRIMARY_MOBILE_TABS,
   XopcMobileTab,
 } from '../common/mobileTabNavigation';
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_MICRO_MS, xopcComposerSpring, xopcMotionDuration, xopcStandardCurve } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
@@ -126,8 +125,8 @@ export struct XopcFloatingTabBar {
     return tab === 'notes' && this.recordingAvailable;
   }
 
-  private triggerHaptic(stage: 'armed' | 'threshold' | 'commit'): void {
-    const duration = stage === 'threshold' ? 24 : (stage === 'commit' ? 16 : 10);
+  private triggerHaptic(stage: 'threshold' | 'commit'): void {
+    const duration = stage === 'threshold' ? 24 : 16;
     try {
       vibrator.startVibration({ type: 'time', duration }, { id: 0, usage: 'touch' }).catch((): void => {});
     } catch (_) {
@@ -202,7 +201,6 @@ export struct XopcFloatingTabBar {
           if (this.swipeState && this.swipeState.armPress(token, this.latestTouchX, this.latestTouchY)) {
             this.swipeArmedOnTouch = true;
             this.suppressNextClickTab = tab;
-            this.triggerHaptic('armed');
           }
         }, UNREAD_SWIPE_ARM_DELAY_MS);
       }
@@ -270,9 +268,6 @@ export struct XopcFloatingTabBar {
     if (this.suppressNextClickTab === tab) {
       this.suppressNextClickTab = '';
       return;
-    }
-    if (tab !== this.selectedTab) {
-      xopcHaptic('selection');
     }
     this.onSelectTab(tab);
   }

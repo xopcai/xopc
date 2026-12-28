@@ -76,8 +76,6 @@ extension NoteRichCanvasView {
         case .todo:
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Button {
-                    let generator = UIImpactFeedbackGenerator(style: .light)
-                    generator.impactOccurred()
                     var next = blocks
                     guard next.indices.contains(index) else { return }
                     next[index].checked.toggle()

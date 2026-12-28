@@ -107,7 +107,6 @@ extension SpaceCreatorSheet {
             if !withCustomIdea {
                 let installed = try await GatewayClient(configuration: configuration).installStoreApp(packageName: item.name)
                 await onRefreshSpaces()
-                successFeedback &+= 1
                 onDismiss()
                 onOpenApp(installed.extensionId)
                 return
@@ -155,7 +154,6 @@ extension SpaceCreatorSheet {
             let published = try await GatewayClient(configuration: configuration).confirmMobilePublish(appID: job.appId)
             buildTracker.upsertLocalJob(published, configuration: configuration)
             await onRefreshSpaces()
-            successFeedback &+= 1
             buildTracker.watchingJobID = nil
             onDismiss()
             onOpenApp(published.extensionId)
@@ -195,7 +193,6 @@ extension SpaceCreatorSheet {
         case "ready":
             if let job = response.job {
                 await onRefreshSpaces()
-                successFeedback &+= 1
                 onDismiss()
                 onOpenApp(job.extensionId)
             }
@@ -215,7 +212,7 @@ extension SpaceCreatorSheet {
         holdingVoice = true
         cancellingVoice = false
         errorMessage = nil
-        selectionFeedback &+= 1
+        MobileHaptics.medium()
         voiceTask?.cancel()
         voiceTask = Task {
             await voiceRecorder.start()

@@ -21,9 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +41,6 @@ internal fun ClarificationWizard(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberClarificationPalette()
-  val haptic = LocalHapticFeedback.current
   val context = LocalContext.current.applicationContext
   val store = remember(context) { AndroidSecureStore(context) }
   val key = clarificationRecordKey(request.scope, "clarify-draft.${request.id}.${request.version}")
@@ -313,7 +310,7 @@ internal fun ClarificationWizard(
             ) { Text(stringResource(R.string.clarify_next), fontWeight = FontWeight.SemiBold) }
           } else {
             Button(
-              onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); submit(pending ?: "answer") },
+              onClick = { submit(pending ?: "answer") },
               enabled = !disabled && (pending != null || complete),
               shape = CircleShape,
               colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.onAccent),

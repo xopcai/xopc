@@ -328,7 +328,6 @@ private extension ChatMessageSearchView {
 
     func selectSearchResult(_ message: TimelineMessage) {
         focused = false
-        MobileHaptics.selection()
         if let onJumpToMessage {
             onJumpToMessage(message.id)
         } else {

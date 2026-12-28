@@ -325,7 +325,6 @@ export struct XopcChatStepsView {
         .clickEffect(this.canExpandDetails ? xopcClickEffect() : null)
         .onClick((): void => {
           if (!this.canExpandDetails) return;
-          xopcHaptic('selection');
           this.detailsExpanded = !this.detailsExpanded;
         })
 

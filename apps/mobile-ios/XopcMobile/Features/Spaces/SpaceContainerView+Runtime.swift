@@ -182,7 +182,6 @@ extension SpaceContainerView {
         let previousRelease = job.previousReleaseId ?? space.activeReleaseId
         await onRefreshSpaces?()
         reloadToken += 1
-        swapFeedback &+= 1
         if let previousRelease, previousRelease != job.releaseId {
             undoDismissTask?.cancel()
             undoRollbackReleaseID = previousRelease

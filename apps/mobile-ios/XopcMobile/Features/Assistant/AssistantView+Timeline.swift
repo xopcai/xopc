@@ -313,7 +313,6 @@ extension AssistantView {
 
     private func triggerJumpToBottom(_ scroller: ScrollViewProxy) {
         guard bottomJumpID == nil else { return }
-        MobileHaptics.light()
         showJumpBottom = false
         unseenReplyCount = 0
         readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
@@ -366,7 +365,6 @@ extension AssistantView {
     }
 
     func scrollToLatestMessage(_ scroller: ScrollViewProxy) {
-        MobileHaptics.light()
         readingHistory.bottomScrollTask?.cancel()
         readingHistory.bottomScrollTask = nil
         userScrollingMessages = false

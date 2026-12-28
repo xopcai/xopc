@@ -2,7 +2,6 @@ import { image } from '@kit.ImageKit';
 import { XopcHistoryMedia } from '../model/chat';
 import { readChatMedia } from '../service/chatMedia';
 import { imageZoomOffset, boundedImageOffset } from '../common/chatImageViewport';
-import { xopcHaptic } from '../common/haptics';
 import { xopcComposerSpring, xopcWithMotion } from '../common/motionTokens';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -219,7 +218,6 @@ struct XopcChatImagePage {
           this.clampImageOffset(); this.onZoom(this.zoom);
         }),
         TapGesture({ count: 2 }).onAction((event: GestureEvent): void => {
-          xopcHaptic('selection');
           const finger = event.fingerList[0];
           const nextZoom = this.zoom > 1 ? 1 : 2;
           let nextX = 0;
@@ -262,7 +260,6 @@ struct XopcChatImagePage {
         })
         .onActionEnd((): void => {
           if (this.verticalDismissLocked && this.dismissOffsetY > 110) {
-            xopcHaptic('light');
             this.verticalDismissLocked = false;
             this.horizontalSwipeRejected = false;
             this.dismissOffsetY = 0;

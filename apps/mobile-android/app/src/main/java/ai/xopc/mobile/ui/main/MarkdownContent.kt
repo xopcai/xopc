@@ -1259,20 +1259,14 @@ private fun MarkdownTable(
             )
           }
           TextButton(
-            onClick = {
-              XopcHaptics.click(view)
-              scope.launch { shareMarkdownTableCsv(context, allRows) }
-            },
+            onClick = { scope.launch { shareMarkdownTableCsv(context, allRows) } },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             modifier = Modifier.heightIn(min = 30.dp).testTag("markdown-table-csv"),
           ) {
             Text("CSV", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
           TextButton(
-            onClick = {
-              XopcHaptics.selection(view)
-              fullScreenOpen = true
-            },
+            onClick = { fullScreenOpen = true },
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             modifier = Modifier.heightIn(min = 30.dp).testTag("markdown-table-expand"),
           ) {
@@ -1618,10 +1612,7 @@ private fun MarkdownTableFullScreenDialog(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        TextButton(onClick = {
-          XopcHaptics.selection(view)
-          rotated = !rotated
-        }, modifier = Modifier.testTag("markdown-table-rotate")) {
+        TextButton(onClick = { rotated = !rotated }, modifier = Modifier.testTag("markdown-table-rotate")) {
           Text(if (rotated) (if (isZh) "竖排" else "Portrait") else (if (isZh) "横看 90°" else "Rotate 90°"))
         }
         Spacer(Modifier.weight(1f))
@@ -1634,10 +1625,7 @@ private fun MarkdownTableFullScreenDialog(
         }) {
           Text(if (copied) "✓ ${stringResource(R.string.assistant_copied)}" else stringResource(R.string.assistant_copy))
         }
-        TextButton(onClick = {
-          XopcHaptics.click(view)
-          onExportCsv()
-        }) {
+        TextButton(onClick = onExportCsv) {
           Text("CSV")
         }
         TextButton(onClick = onDismiss, modifier = Modifier.testTag("markdown-table-fullscreen-close")) {

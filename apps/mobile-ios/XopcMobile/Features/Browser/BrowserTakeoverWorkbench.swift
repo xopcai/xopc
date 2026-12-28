@@ -336,7 +336,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 Button {
                     if let url = status?.url, !url.isEmpty {
                         UIPasteboard.general.string = url
-                        MobileHaptics.light()
                         copiedURL = true
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))
@@ -432,7 +431,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
             }
 
             Button {
-                MobileHaptics.selection()
                 if isTakeover {
                     Task { await store.release(minimizeAfter: true) }
                 } else {
@@ -556,7 +554,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
                 Task {
                     let ok = await store.saveCurrentFrameToPhotos()
                     if ok {
-                        MobileHaptics.medium()
                         qrSavedNotice = true
                         try? await Task.sleep(for: .seconds(4))
                         qrSavedNotice = false
@@ -583,7 +580,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
         store.sendInput(.text(code))
         otpCodeDraft = ""
         otpFieldFocused = false
-        MobileHaptics.medium()
     }
 
     private var addressToolbar: some View {
@@ -1014,7 +1010,6 @@ struct BrowserTakeoverWorkbench<MediaContent: View>: View {
     }
 
     private func pulseTakeoverButton() {
-        MobileHaptics.light()
         guard !reduceMotion else { return }
         takeoverPulseTask?.cancel()
         takeoverPulse = true

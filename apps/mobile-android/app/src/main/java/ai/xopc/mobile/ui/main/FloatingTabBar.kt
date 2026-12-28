@@ -246,10 +246,7 @@ internal fun FloatingTabBar(
             dotColor = chatColors.action,
             dotTag = "floating-tab-ada-active-dot",
             dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.Ada)
-            },
+            onClick = { onSelectTab(MobileTab.Ada) },
             onLongClick = onLongPressTab?.let { handler ->
               {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -283,10 +280,7 @@ internal fun FloatingTabBar(
             dotColor = chatColors.action,
             dotTag = null,
             dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.Conversations)
-            },
+            onClick = { onSelectTab(MobileTab.Conversations) },
             onLongClick = onLongPressTab?.let { handler ->
               {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -320,10 +314,7 @@ internal fun FloatingTabBar(
             dotColor = scheme.error,
             dotTag = null,
             dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.Notes)
-            },
+            onClick = { onSelectTab(MobileTab.Notes) },
             onLongClick = onLongPressTab?.let { handler ->
               {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -353,10 +344,7 @@ internal fun FloatingTabBar(
             dotColor = scheme.primary,
             dotTag = null,
             dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.Library)
-            },
+            onClick = { onSelectTab(MobileTab.Library) },
             onLongClick = onLongPressTab?.let { handler ->
               {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -386,10 +374,7 @@ internal fun FloatingTabBar(
             dotColor = scheme.primary,
             dotTag = null,
             dotDescription = null,
-            onClick = {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(MobileTab.More)
-            },
+            onClick = { onSelectTab(MobileTab.More) },
             onLongClick = null,
             modifier = Modifier.weight(1f),
           ) { selected ->
@@ -420,10 +405,7 @@ internal fun FloatingTabBar(
               dotColor = scheme.primary,
               dotTag = null,
               dotDescription = null,
-              onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onSelectTab(tab)
-              },
+              onClick = { onSelectTab(tab) },
               onLongClick = onLongPressTab?.let { handler ->
                 {
                   haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -587,7 +569,6 @@ private fun FloatingTabSlot(
             pointerPressed = false
             return@awaitEachGesture
           }
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
 
           var prevPhase = swipeClearController.phase
           var pointerCancelled = false

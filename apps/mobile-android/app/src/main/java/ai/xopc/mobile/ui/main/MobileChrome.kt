@@ -1025,15 +1025,9 @@ internal fun XopcSwitch(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
 ) {
-  val haptics = LocalHapticFeedback.current
   Switch(
     checked = checked,
-    onCheckedChange = onCheckedChange?.let { callback ->
-      { next ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        callback(next)
-      }
-    },
+    onCheckedChange = onCheckedChange,
     modifier = modifier,
     enabled = enabled,
     colors = xopcSwitchColors(),

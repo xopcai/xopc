@@ -656,7 +656,7 @@ export struct XopcFloatingBrowserBar {
         .backgroundColor(this.colors.accent)
         .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
-        .onClick((): void => { xopcHaptic('light'); this.onHandback(); })
+        .onClick((): void => { this.onHandback(); })
       } else if (this.canOpen() && !this.status.approvalPending) {
         Button({ type: ButtonType.Normal }) {
           Text(this.isWaiting() ? $r('app.string.browser_takeover_action') : $r('app.string.browser_takeover_view'))
@@ -671,9 +671,12 @@ export struct XopcFloatingBrowserBar {
         .clickEffect(xopcClickEffect())
         .enabled(!this.busy)
         .onClick((): void => {
-          xopcHaptic(this.isWaiting() ? 'medium' : 'light');
-          if (this.isWaiting()) this.onTakeover();
-          else this.onOpen();
+          if (this.isWaiting()) {
+            xopcHaptic('medium');
+            this.onTakeover();
+          } else {
+            this.onOpen();
+          }
         })
       }
 

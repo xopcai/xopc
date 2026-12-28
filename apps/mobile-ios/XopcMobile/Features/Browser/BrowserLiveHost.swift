@@ -185,7 +185,6 @@ struct BrowserLiveHost: View {
                     )
                     Spacer(minLength: 4)
                     Button {
-                        MobileHaptics.light()
                         MobileMotion.performSpring(MobileMotion.spring(reduceMotion: reduceMotion)) {
                             store.expandToFullWatch()
                         }
@@ -260,7 +259,6 @@ struct BrowserLiveHost: View {
                         containerSize: containerSize,
                         safeInsets: safeInsets
                     )
-                    MobileHaptics.selection()
                     MobileMotion.performSpring(MobileMotion.pipSnapSpring(reduceMotion: reduceMotion)) {
                         corner = snapped
                         dragTranslation = .zero
@@ -268,7 +266,6 @@ struct BrowserLiveHost: View {
                 }
         )
         .onTapGesture {
-            MobileHaptics.light()
             MobileMotion.performSpring(MobileMotion.spring(reduceMotion: reduceMotion)) {
                 store.expandToFullWatch()
             }

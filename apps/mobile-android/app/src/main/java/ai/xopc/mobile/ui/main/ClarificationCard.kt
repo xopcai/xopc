@@ -25,9 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -192,7 +190,6 @@ internal fun ClarificationOptionsGroup(
   onPick: (String) -> Unit,
   onToggleCustom: () -> Unit,
 ) {
-  val haptic = LocalHapticFeedback.current
   Column(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.grouped),
   ) {
@@ -211,7 +208,6 @@ internal fun ClarificationOptionsGroup(
           .background(if (isSelected) palette.accentSoft else Color.Transparent)
           .semantics { selected = isSelected }
           .clickable(enabled = !disabled, role = Role.RadioButton) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onPick(choice.id)
           }
           .padding(horizontal = 14.dp, vertical = 12.dp)
@@ -372,7 +368,6 @@ internal fun ClarificationCard(
     return
   }
   val palette = rememberClarificationPalette()
-  val haptic = LocalHapticFeedback.current
   var draft by rememberSaveable(request.id) { mutableStateOf("") }
   var selected by rememberSaveable(request.id) { mutableStateOf<String?>(null) }
   var editing by rememberSaveable(request.id) { mutableStateOf(false) }
@@ -773,7 +768,6 @@ internal fun ClarificationCard(
             )
             Button(
               onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCommand(ClarificationCommand(decision = "deny", text = denyGuidance.trim().ifEmpty { null }))
               },
               enabled = !disabled,
@@ -823,7 +817,7 @@ internal fun ClarificationCard(
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
-            onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCommand(ClarificationCommand(decision = "approve")) },
+            onClick = { onCommand(ClarificationCommand(decision = "approve")) },
             enabled = !disabled,
             modifier = Modifier.weight(1f).heightIn(min = 44.dp),
             shape = RoundedCornerShape(12.dp),
@@ -838,7 +832,6 @@ internal fun ClarificationCard(
           }
           Button(
             onClick = {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onCommand(ClarificationCommand(decision = "deny", text = denyGuidance.trim().ifEmpty { null }))
             },
             enabled = !disabled,
@@ -929,7 +922,6 @@ internal fun ClarificationCard(
         ) {
           Button(
             onClick = {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onCommand(ClarificationCommand(choiceId = selected, text = text.ifEmpty { null }))
             },
             enabled = !disabled && text.length <= 8000 && (selected != null || text.isNotEmpty()),

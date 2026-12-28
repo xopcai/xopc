@@ -2682,7 +2682,6 @@ private fun AndroidManagedBrowserPreview(
         ) {
           IconButton(
             onClick = {
-              XopcHaptics.selection(view)
               if (ownControl) releaseControl()
               onClose()
             },
@@ -2702,7 +2701,6 @@ private fun AndroidManagedBrowserPreview(
               .clickable {
                 val url = status?.url.orEmpty()
                 if (url.isNotBlank()) {
-                  XopcHaptics.click(view)
                   scope.launch {
                     runCatching { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("url", url))) }
                     copiedUrl = true
@@ -4065,9 +4063,6 @@ internal fun BrowserPreviewWindow(
                 }
                 val startX = dragX + shiftX
                 val startY = dragY + shiftY
-                if (nextCorner != corner) {
-                  XopcHaptics.selection(view)
-                }
                 onMove(nextCorner)
                 if (!motionAllowed) {
                   dragX = 0f; dragY = 0f
@@ -4111,7 +4106,6 @@ internal fun BrowserPreviewWindow(
               if (expanded && primaryActionLabel != null && onPrimaryAction != null) {
                 detectTapGestures(
                   onDoubleTap = {
-                    XopcHaptics.click(view)
                     pulseJob?.cancel()
                     takeoverPulse = true
                     pulseJob = scope.launch {

@@ -35,7 +35,6 @@ extension SpaceCreatorSheet {
         VStack(spacing: 0) {
             ForEach($blueprintFeatures) { $feature in
                 Button {
-                    selectionFeedback &+= 1
                     feature.enabled.toggle()
                 } label: {
                     HStack(spacing: 12) {

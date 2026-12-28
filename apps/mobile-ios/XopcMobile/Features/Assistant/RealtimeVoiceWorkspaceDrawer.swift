@@ -267,7 +267,7 @@ struct RealtimeVoiceArtifactCardView: View {
                 if !artifact.content.isEmpty {
                     Button {
                         UIPasteboard.general.string = artifact.content
-                        MobileHaptics.selection()
+                        MobileHaptics.success()
                         copied = true
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))

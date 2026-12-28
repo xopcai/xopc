@@ -47,7 +47,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -84,7 +83,6 @@ internal fun UserVoiceMessage(media: ConversationMedia,
   load: (suspend (ConversationMedia) -> ByteArray)?, onLongPress: () -> Unit, modifier: Modifier = Modifier,
   loadPlaybackUrl: (suspend (ConversationMedia) -> String?)? = null) {
   val context = LocalContext.current
-  val view = LocalView.current
   val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
   var requestCount by remember(media) { mutableIntStateOf(0) }
   var playing by remember(media) { mutableStateOf(false) }
@@ -243,7 +241,6 @@ internal fun UserVoiceMessage(media: ConversationMedia,
       .combinedClickable(onLongClick = onLongPress,
         onClickLabel = stringResource(if (playing) R.string.message_audio_pause else R.string.message_audio_play), onClick = {
         if (busy || load == null && loadPlaybackUrl == null) return@combinedClickable
-        XopcHaptics.click(view)
         if (failed) {
           requestCount++
           playbackFailed = false
@@ -284,7 +281,6 @@ internal fun UserVoiceMessage(media: ConversationMedia,
               },
               onDragEnd = {
                 draggingFraction?.let { fraction ->
-                  XopcHaptics.selection(view)
                   seekToFraction(fraction)
                 }
                 draggingFraction = null

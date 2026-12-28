@@ -250,7 +250,6 @@ internal fun LiveExecutionStatusBar(
                 interactionSource = statusInteraction,
                 indication = null,
               ) {
-                XopcHaptics.selection(view)
                 detailsExpanded = !detailsExpanded
               }
             } else {

@@ -73,7 +73,6 @@ extension SpaceCreatorSheet {
                     HStack(spacing: 8) {
                         ForEach(quickAdditiveChips, id: \.self) { chip in
                             Button {
-                                selectionFeedback &+= 1
                                 let trimmed = ideaText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 ideaText = trimmed.isEmpty ? "需要\(chip)" : "\(trimmed)，加上\(chip)"
                             } label: {
@@ -185,7 +184,6 @@ extension SpaceCreatorSheet {
                         ForEach(group.options, id: \.self) { option in
                             let selected = recipeSelections[group.id]?.contains(option) ?? false
                             Button {
-                                selectionFeedback &+= 1
                                 var set = recipeSelections[group.id] ?? []
                                 if group.multiSelect {
                                     if selected {

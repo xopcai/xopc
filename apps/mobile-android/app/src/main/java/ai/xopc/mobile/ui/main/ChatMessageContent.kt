@@ -106,7 +106,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -1161,7 +1160,6 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
     pageCount = { gallery.size })
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  val view = LocalView.current
   var zoomed by remember(request) { mutableStateOf(false) }
   LaunchedEffect(pager.currentPage) { zoomed = false }
   val selectedImage = gallery[pager.currentPage.coerceIn(0, gallery.lastIndex)]
@@ -1216,10 +1214,7 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
           identity = media.id,
           active = page == pager.currentPage,
           modifier = Modifier.fillMaxSize(),
-          onDismiss = {
-            XopcHaptics.click(view)
-            onClose()
-          },
+          onDismiss = onClose,
           onZoomChanged = { zoomed = it },
         )
         else if (bitmap == null) BrandLoadingPanel(modifier = Modifier.testTag("message-image-decoding"))
@@ -1233,7 +1228,6 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
         conversationId = request.conversationId,
         load = load,
         onSelect = { target ->
-          XopcHaptics.selection(view)
           scope.launch { pager.animateScrollToPage(target) }
         },
       )
@@ -1329,7 +1323,6 @@ internal fun ZoomableMessageImage(
   var dismissY by remember(identity) { mutableFloatStateOf(0f) }
   var animJob by remember(identity) { mutableStateOf<Job?>(null) }
   val scope = rememberCoroutineScope()
-  val view = LocalView.current
   val motionAllowed = rememberMotionAllowed()
   val zoomChanged by rememberUpdatedState(onZoomChanged)
   val latestOnDismiss by rememberUpdatedState(onDismiss)
@@ -1369,7 +1362,6 @@ internal fun ZoomableMessageImage(
           detectTapGestures(
             onDoubleTap = { tap ->
               if (!active) return@detectTapGestures
-              XopcHaptics.selection(view)
               animJob?.cancel()
               val startZoom = zoom
               val startX = offsetX

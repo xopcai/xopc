@@ -46,7 +46,6 @@ struct RealtimeVoiceMiniBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("返回语音通话")
             Button(call.muted ? "取消静音" : "静音", systemImage: call.muted ? "mic.slash.fill" : "mic") {
-                MobileHaptics.selection()
                 call.setMuted(!call.muted)
             }
             .labelStyle(.iconOnly)

@@ -38,13 +38,11 @@ struct HoldToSpeakBar: View {
             if let retryAudio {
                 HStack(spacing: 12) {
                     Button("重试") {
-                        MobileHaptics.light()
                         transcribe(retryAudio)
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mobileTheme.action)
                     Button("取消") {
-                        MobileHaptics.selection()
                         self.retryAudio = nil
                         onError("")
                     }
@@ -175,7 +173,6 @@ struct HoldToSpeakBar: View {
             MobileHaptics.warning()
             return
         }
-        MobileHaptics.light()
         if action == .text {
             transcribe(audio)
         } else {
@@ -193,7 +190,6 @@ struct HoldToSpeakBar: View {
                 let text = try await GatewayClient(configuration: configuration)
                     .transcribeVoice(audio, language: locale.language.languageCode?.identifier)
                 try Task.checkCancellation()
-                MobileHaptics.success()
                 onText(text)
             } catch is CancellationError {} catch {
                 if !Task.isCancelled {

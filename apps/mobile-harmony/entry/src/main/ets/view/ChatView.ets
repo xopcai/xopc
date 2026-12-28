@@ -2494,7 +2494,6 @@ export struct XopcChatView {
 
   private toggleVoice(): void {
     if (this.chat.sending || this.voice.busy || this.voice.state !== 'idle') return;
-    xopcHaptic('selection');
     this.voice.dismissError(); this.reader.dismissError();
     this.setPanel(false); this.palette.close(); this.editor.stopEditing();
     this.focusComposerOnMount = this.showVoice; this.showVoice = !this.showVoice;
@@ -2542,7 +2541,6 @@ export struct XopcChatView {
         xopcHaptic('warning');
         await this.voice.cancel(); return;
       }
-      xopcHaptic('light');
       if (this.voice.state === 'recording') await this.voice.stop();
       await this.deliverVoiceRecording();
     } finally { this.voiceFinishing = false; this.voiceDestination = 'send'; }
@@ -2648,7 +2646,7 @@ export struct XopcChatView {
       .backgroundColor(Color.Transparent).accessibilityText(this.panelOpen ? $r('app.string.close') : $r('app.string.add_attachment'))
       .clickEffect(xopcClickEffect())
       .enabled(!!this.chat.selectedId && !this.pickingAttachment && !this.chat.sending && this.voice.state === 'idle' && !this.voice.busy)
-      .onClick((): void => { xopcHaptic('selection'); this.setPanel(!this.panelOpen); })
+      .onClick((): void => { this.setPanel(!this.panelOpen); })
   }
 
   @Builder
@@ -2685,7 +2683,7 @@ export struct XopcChatView {
             && this.voice.state === 'idle' && !this.voice.busy && !this.options.saving
             && (this.chat.connection === 'connected' ? !this.chat.cachedHistory && !this.options.loading && !!this.options.modelId
               : !this.editingTurnId && this.chat.canQueue(this.draft)),
-          onSend: (): void => { xopcHaptic('light'); void this.send(); },
+          onSend: (): void => { void this.send(); },
         })
       } else if (this.chat.runId && !this.showVoice) {
         Button({ type: ButtonType.Circle }) {
@@ -3497,7 +3495,6 @@ export struct XopcChatView {
           .backgroundColor(this.colors.grouped).accessibilityText($r('app.string.chat_jump_bottom'))
           .onClick((): void => {
             if (this.jumpingToBottom) return;
-            xopcHaptic('light');
             this.unseenReplyCount = 0;
             const animate = !this.layout.reduceMotion && !this.messagesScroller.isAtEnd();
             if (!animate) {

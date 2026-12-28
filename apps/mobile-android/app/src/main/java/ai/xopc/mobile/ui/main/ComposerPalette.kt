@@ -4,7 +4,6 @@ import ai.xopc.mobile.gateway.ComposerPaletteItem
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,7 +90,6 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
       .map { it.first }
   }
   val motionAllowed = rememberMotionAllowed()
-  val view = LocalView.current
   var lastToken by remember { mutableStateOf<ComposerSlashToken?>(null) }
   var lastSuggestions by remember { mutableStateOf<List<ComposerPaletteItem>>(emptyList()) }
   SideEffect {
@@ -121,7 +119,6 @@ internal fun ComposerPaletteSuggestions(value: TextFieldValue, focused: Boolean,
               .clickable(enabled = token != null) {
                 val current = token ?: return@clickable
                 if (current.start !in 0..current.caret || current.caret > value.text.length) return@clickable
-                XopcHaptics.selection(view)
                 val text = value.text.replaceRange(current.start, current.caret, item.insertion)
                 val nextCaret = current.start + item.insertion.length
                 dismissed = if (item.insertion.endsWith(" ")) null else (text to nextCaret)
