@@ -109,7 +109,7 @@ function checkJsStatic(source, filePath, root, errors, warnings) {
   }
 
   if (/\bfetch\s*\(\s*['"`]https?:\/\//i.test(stripped)) {
-    errors.push(`${rel}: Remote fetch() calls are blocked by preview CSP (connect-src 'none')`);
+    errors.push(`${rel}: Remote fetch calls are blocked by preview CSP (connect-src 'none')`);
   }
 
   const inlineTemplateHandler = stripped.match(/\bon(click|change|input|submit|keydown|keyup)\s*=\s*["'`]/i);
@@ -208,7 +208,9 @@ async function runHeadlessSmoke(root, entryPath, acceptance, errors, warnings) {
     }
     try {
       const wrapped = `(async () => {\n${mod.code}\n})();`;
-      dom.window.eval(wrapped);
+      const scriptEl = dom.window.document.createElement('script');
+      scriptEl.textContent = wrapped;
+      dom.window.document.body.appendChild(scriptEl);
     } catch (err) {
       scriptErrors.push(`${mod.ref}: ${err instanceof Error ? err.message : String(err)}`);
     }

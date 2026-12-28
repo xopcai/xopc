@@ -623,19 +623,22 @@ export class SkillTestRunner {
     return { reports, passed: allPassed };
   }
 
-  private findSkillDirectories(skillsDir: string): string[] {
+  private findSkillDirectories(skillsDir: string, depth = 0): string[] {
     const dirs: string[] = [];
+    if (depth > 3) return dirs;
 
     try {
       const entries = readdirSync(skillsDir, { withFileTypes: true });
       
       for (const entry of entries) {
-        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+        if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules') {
           const skillDir = join(skillsDir, entry.name);
           const skillMdPath = join(skillDir, 'SKILL.md');
           
           if (existsSync(skillMdPath)) {
             dirs.push(skillDir);
+          } else {
+            dirs.push(...this.findSkillDirectories(skillDir, depth + 1));
           }
         }
       }
@@ -643,7 +646,7 @@ export class SkillTestRunner {
       log.warn({ error: err }, 'Failed to scan skills directory');
     }
 
-    return dirs;
+    return depth === 0 ? dirs.sort() : dirs;
   }
 }
 

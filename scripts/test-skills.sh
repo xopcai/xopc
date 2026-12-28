@@ -89,7 +89,7 @@ if [ ! -d "$SKILLS_DIR" ]; then
 fi
 
 # Count skills
-SKILL_COUNT=$(find "$SKILLS_DIR" -maxdepth 2 -name "SKILL.md" | wc -l | tr -d ' ')
+SKILL_COUNT=$(find "$SKILLS_DIR" -maxdepth 3 -name "SKILL.md" | wc -l | tr -d ' ')
 echo -e "${BLUE}Testing $SKILL_COUNT skill(s) in $SKILLS_DIR${NC}"
 echo ""
 
