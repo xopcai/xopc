@@ -81,7 +81,6 @@ struct ClarificationCard: View {
                             ClarificationOptionsGroup(choices: choices, recommendedID: clarification.recommendedChoiceId, selectedID: selectedID,
                                                       customExpanded: compose, disabled: disabled, palette: palette,
                                                       onPick: { choiceID in
-                                                          clarificationHaptic()
                                                           if compose || !draft.isEmpty {
                                                               editing = true; selectedID = choiceID
                                                           } else {
@@ -117,7 +116,7 @@ struct ClarificationCard: View {
         Rectangle().fill(palette.divider).frame(height: 0.5)
         HStack {
             Spacer()
-            Button { clarificationHaptic(); onRespond("answer", .input(choiceId: selectedID, text: trimmed.isEmpty ? nil : trimmed)) } label: {
+            Button { onRespond("answer", .input(choiceId: selectedID, text: trimmed.isEmpty ? nil : trimmed)) } label: {
                 Group {
                     if isSubmitting {
                         ProgressView().tint(palette.onAccent)
@@ -219,7 +218,6 @@ private extension ClarificationCard {
                     .background(palette.inputFill, in: .rect(cornerRadius: 12))
                     .disabled(disabled)
                 Button {
-                    clarificationHaptic()
                     onRespond("answer", .approval("deny", guidance: denyGuidance))
                 } label: {
                     Text("拒绝").font(.caption.weight(.semibold))
@@ -335,7 +333,6 @@ private extension ClarificationCard {
             ? (destructive ? palette.danger : palette.accent).opacity(disabled ? 0.45 : 1)
             : palette.tonalFill
         return Button {
-            clarificationHaptic()
             onRespond("answer", .approval(decision, guidance: guidance))
             afterAction?()
         } label: {

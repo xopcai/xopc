@@ -612,10 +612,7 @@ internal fun VoiceCallOverlay(
               }
               val badgeCount = voiceCall.workspace.badgeCount
               Surface(
-                onClick = {
-                  XopcHaptics.selection(orbView)
-                  voiceCall.setDrawerExpanded(true)
-                },
+                onClick = { voiceCall.setDrawerExpanded(true) },
                 shape = CircleShape,
                 color = if (badgeCount > 0) scheme.secondaryContainer else scheme.surfaceContainerHigh,
                 modifier = Modifier.testTag("voice-workspace-toggle"),
@@ -759,7 +756,6 @@ internal fun VoiceCallOverlay(
               enabled = voiceCall.phase == "connected",
               tag = "voice-mute",
             ) {
-              XopcHaptics.selection(orbView)
               voiceCall.changeMuted(!voiceCall.requestedMute)
             }
             VoiceCallToggle(
@@ -769,7 +765,6 @@ internal fun VoiceCallOverlay(
               enabled = voiceCall.phase == "connected",
               tag = "voice-speaker",
             ) {
-              XopcHaptics.selection(orbView)
               voiceCall.changeSpeaker(!voiceCall.speaker)
             }
             VoiceCallToggle(
@@ -779,7 +774,6 @@ internal fun VoiceCallOverlay(
               enabled = voiceCall.phase == "connected" && !voiceCall.attachmentSending,
               tag = "voice-send-image",
             ) {
-              XopcHaptics.selection(orbView)
               voiceCall.updatePickingVisualMedia(true)
               voiceImagePicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -900,10 +894,7 @@ internal fun VoiceCallOverlay(
           )
         }
         IconButton(
-          onClick = {
-            XopcHaptics.selection(miniView)
-            voiceCall.changeMuted(!voiceCall.requestedMute)
-          },
+          onClick = { voiceCall.changeMuted(!voiceCall.requestedMute) },
           enabled = voiceCall.phase == "connected",
           modifier = Modifier
             .size(44.dp)

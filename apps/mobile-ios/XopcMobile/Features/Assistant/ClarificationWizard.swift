@@ -54,7 +54,6 @@ struct ClarificationWizard: View {
 
     private func pickChoice(_ choiceID: String) {
         guard !locked, let question else { return }
-        clarificationHaptic()
         let existingText = answer?.text
         update(choiceID: choiceID, text: existingText)
         if questions.count == 1, (existingText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, expandedCustomID != question.id {
@@ -228,7 +227,7 @@ struct ClarificationWizard: View {
                     }.buttonStyle(.plain).disabled(isSubmitting || !isAnswered(question))
                 } else {
                     let canSubmit = ready && !isSubmitting && !clarification.isExpired && (complete || draft.pendingAction != nil)
-                    Button { clarificationHaptic(); submit(draft.pendingAction ?? "answer") } label: {
+                    Button { submit(draft.pendingAction ?? "answer") } label: {
                         Group {
                             if isSubmitting {
                                 ProgressView().tint(palette.onAccent)

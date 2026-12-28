@@ -14,8 +14,6 @@ struct StorageSettingsView: View {
     @State private var pendingConfirmation: ClearTarget?
     @State private var feedbackBanner: FeedbackBanner?
     @State private var bannerDismissTask: Task<Void, Never>?
-    @State private var successFeedbackCount = 0
-    @State private var warningFeedbackCount = 0
 
     fileprivate enum ClearTarget: Equatable, Identifiable {
         case all
@@ -73,8 +71,6 @@ struct StorageSettingsView: View {
         .onDisappear {
             bannerDismissTask?.cancel()
         }
-        .sensoryFeedback(.success, trigger: successFeedbackCount)
-        .sensoryFeedback(.warning, trigger: warningFeedbackCount)
         .confirmationDialog(
             confirmationTitle(for: pendingConfirmation),
             isPresented: Binding(
@@ -260,11 +256,6 @@ private extension StorageSettingsView {
 
         let banner = makeFeedbackBanner(for: result)
         showFeedbackBanner(banner)
-        if banner.tone == .warning || banner.tone == .danger {
-            warningFeedbackCount += 1
-        } else {
-            successFeedbackCount += 1
-        }
     }
 
     @MainActor

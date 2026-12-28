@@ -24,7 +24,6 @@ struct SpaceQuickSettingsSheet: View {
     @State private var saving = false
     @State private var statusBanner: String?
     @State private var errorMessage: String?
-    @State private var selectionFeedback = 0
     @State private var showShareSheet = false
 
     private let iconChoices = ["✨", "☕️", "💧", "💳", "🔥", "📚", "✈️", "☀️", "🥗", "🌙", "🧠", "🐾"]
@@ -96,7 +95,6 @@ struct SpaceQuickSettingsSheet: View {
                             ForEach(MobileAppAccentPreset.allCases) { preset in
                                 let active = selectedAccent == preset
                                 Button {
-                                    selectionFeedback &+= 1
                                     selectedAccent = preset
                                     Task { await saveAppearance(accent: preset) }
                                 } label: {
@@ -230,7 +228,6 @@ struct SpaceQuickSettingsSheet: View {
         }
         .background(mobileTheme.panel)
         .mobileSheetPreset(.large)
-        .sensoryFeedback(.selection, trigger: selectionFeedback)
         .onAppear {
             editedName = space.name
             selectedIcon = space.icon ?? "✨"

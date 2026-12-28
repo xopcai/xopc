@@ -12,8 +12,6 @@ struct ChatStarterWelcomeView: View {
     let referenceDate: Date
     let onExpand: () -> Void
 
-    @State private var expandFeedbackTrigger = 0
-
     private var greetingTitle: String {
         ChatStarterPresentation.greetingTitle(
             callName: greeting?.callName,
@@ -59,14 +57,12 @@ struct ChatStarterWelcomeView: View {
         }
         .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: expandFeedbackTrigger)
     }
 
     private func collapsedStack(topCard: MobileChatStarterCard) -> some View {
         let radius = mobileTheme.corner(MobileDesignTokens.radiusLg)
         let extraBottomPadding: CGFloat = cards.count >= 3 ? 11 : (cards.count >= 2 ? 6 : 0)
         return Button {
-            expandFeedbackTrigger += 1
             onExpand()
         } label: {
             collapsedCardSurface(topCard: topCard, radius: radius)

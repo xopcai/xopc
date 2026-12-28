@@ -131,7 +131,6 @@ struct SpaceLibraryView: View {
 
     var body: some View {
         libraryContent
-            .sensoryFeedback(.selection, trigger: scope)
             .sheet(item: $selectedItem) { item in
                 SpaceLibraryDetail(configuration: configuration, item: item, searchHit: item.hit, onOpenSource: onOpenSource,
                                    onUseInChat: onUseInChat, onChange: { refresh += 1 }, onTrash: {

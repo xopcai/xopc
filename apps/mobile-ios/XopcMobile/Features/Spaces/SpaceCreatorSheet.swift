@@ -57,8 +57,6 @@ struct SpaceCreatorSheet: View {
 
     @State var submitting = false
     @State var errorMessage: String?
-    @State var successFeedback = 0
-    @State var selectionFeedback = 0
 
     @State var voiceRecorder = VoiceRecorder()
     @State var holdingVoice = false
@@ -149,7 +147,6 @@ struct SpaceCreatorSheet: View {
         .onChange(of: activeTrackedJob?.stage) { _, nextStage in
             guard let job = activeTrackedJob, let nextStage else { return }
             if nextStage == .ready {
-                successFeedback &+= 1
                 Task {
                     await onRefreshSpaces()
                     buildTracker.watchingJobID = nil
@@ -161,8 +158,6 @@ struct SpaceCreatorSheet: View {
                 transitionPhase(.blueprint(job))
             }
         }
-        .sensoryFeedback(.success, trigger: successFeedback)
-        .sensoryFeedback(.selection, trigger: selectionFeedback)
         .onAppear { bootstrapInitialMode() }
         .onDisappear {
             voiceTask?.cancel()

@@ -45,7 +45,6 @@ export struct XopcBrowserLiveHost {
   }
 
   private pulseWatchTakeover(): void {
-    xopcHaptic('light');
     if (this.layout.reduceMotion) return;
     if (this.takeoverPulseTimer !== -1) clearTimeout(this.takeoverPulseTimer);
     xopcWithMotion(this.getUIContext(), 180, xopcSnapSpring(), (): void => {
@@ -265,7 +264,6 @@ export struct XopcBrowserLiveHost {
             this.bottomInsetVp + 64,
             MINI_MARGIN_VP
           );
-          xopcHaptic('selection');
           xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcSnapSpring(), (): void => {
             this.pipX = snapped.x;
             this.pipY = snapped.y;

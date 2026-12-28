@@ -56,8 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -154,7 +152,6 @@ private fun PendingSecretRequestCard(
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberClarificationPalette()
-  val haptic = LocalHapticFeedback.current
   val uriHandler = LocalUriHandler.current
   val scope = rememberCoroutineScope()
 
@@ -233,10 +230,8 @@ private fun PendingSecretRequestCard(
         localError = invalidReferenceMessage
         return
       }
-      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       submit(SecretSubmission.SaveReference(SECRET_PROVIDER_ONE_PASSWORD, cleanRef))
     } else {
-      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
       submit(buildSecretValuesSubmission(request, values))
     }
   }
@@ -537,10 +532,7 @@ private fun PendingSecretRequestCard(
         )
         Spacer(Modifier.width(4.dp))
         TextButton(
-          onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            submit(SecretSubmission.Decline)
-          },
+          onClick = { submit(SecretSubmission.Decline) },
           enabled = !busy,
           modifier = Modifier.testTag("secret-request-decline"),
         ) {

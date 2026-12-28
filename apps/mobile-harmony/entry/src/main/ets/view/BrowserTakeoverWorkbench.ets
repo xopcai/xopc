@@ -632,7 +632,6 @@ export struct XopcBrowserTakeoverWorkbench {
         .enabled(this.live.busyAction === '')
         .opacity(this.live.busyAction !== '' ? 0.4 : 1)
         .onClick((): void => {
-          xopcHaptic('selection');
           void this.live.pauseTakeover('watch');
         })
       }
@@ -679,7 +678,6 @@ export struct XopcBrowserTakeoverWorkbench {
                 const evt: BrowserTextEvent = { kind: 'text', text: code };
                 this.live.sendInteractiveInput(evt);
                 this.otpDraft = '';
-                xopcHaptic('medium');
               }
             })
         }
@@ -1108,7 +1106,6 @@ export struct XopcBrowserTakeoverWorkbench {
           .transition(xopcPopTransition(this.layout.reduceMotion))
           .position({ x: Math.max(12, this.stageWidth - 68), y: 10 })
           .onClick((): void => {
-            xopcHaptic('selection');
             xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcSnapSpring(), (): void => {
               this.live.resetZoom();
             }, undefined, this.layout.reduceMotion);

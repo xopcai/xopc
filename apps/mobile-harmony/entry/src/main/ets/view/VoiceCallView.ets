@@ -594,12 +594,12 @@ export struct XopcVoiceCallView {
       .enabled(this.call.phase === 'connected')
       .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
       .accessibilityText($r('app.string.voice_call_mute')).accessibilitySelected(this.call.muted)
-      .onClick((): void => { xopcHaptic('selection'); this.call.setMuted(!this.call.muted); })
+      .onClick((): void => { this.call.setMuted(!this.call.muted); })
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.phone')).fontSize(17).fontColor([Color.White]).rotate({ angle: 135 })
     }.id('voice-call-mini-end').width(32).height(32).padding(0).backgroundColor(this.colors.danger)
       .margin({ right: 6 }).responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-      .accessibilityText($r('app.string.voice_call_end')).onClick((): void => { this.call.end(); })
+      .accessibilityText($r('app.string.voice_call_end')).onClick((): void => { xopcHaptic('medium'); this.call.end(); })
   }
 
   build() {
@@ -610,7 +610,7 @@ export struct XopcVoiceCallView {
             Button() { SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(22).fontColor([this.colors.foreground]) }
               .width(42).height(42).padding(0).backgroundColor(this.colors.input).borderRadius(21)
               .clickEffect(xopcClickEffect())
-              .onClick((): void => { xopcHaptic('selection'); this.call.expanded = false; })
+              .onClick((): void => { this.call.expanded = false; })
             Blank()
             Row({ space: 6 }) {
               Row({ space: 4 }) {
@@ -638,7 +638,7 @@ export struct XopcVoiceCallView {
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .backgroundColor(this.colors.input)
                 .borderRadius(this.colors.corner(14))
-                .onClick((): void => { xopcHaptic('selection'); this.drawerOpen = true; })
+                .onClick((): void => { this.drawerOpen = true; })
             }
           }.width('100%')
           if (this.call.phase === 'connected' && this.call.networkQuality !== 'good') {
@@ -733,7 +733,7 @@ export struct XopcVoiceCallView {
               .borderRadius(this.colors.corner(19))
               .margin({ bottom: 20 })
               .clickEffect(xopcClickEffect())
-              .onClick((): void => { xopcHaptic('selection'); this.call.setHeld(false); })
+              .onClick((): void => { this.call.setHeld(false); })
           } else if (this.call.responseId || this.call.taskId) {
             Button(this.call.taskId
               ? (this.call.taskCancelling ? $r('app.string.voice_call_cancelling_task') : $r('app.string.voice_call_cancel_task'))
@@ -750,7 +750,7 @@ export struct XopcVoiceCallView {
               symbol: this.call.muted ? $r('sys.symbol.mic_slash_fill') : $r('sys.symbol.mic'),
               active: this.call.muted,
               available: this.call.phase === 'connected',
-              action: (): void => { xopcHaptic('selection'); this.call.setMuted(!this.call.muted); },
+              action: (): void => { this.call.setMuted(!this.call.muted); },
             })
             this.control({
               label: $r('app.string.voice_call_speaker'),
@@ -758,7 +758,7 @@ export struct XopcVoiceCallView {
               symbol: $r('sys.symbol.speaker_wave_2'),
               active: this.call.speaker,
               available: this.call.phase === 'connected',
-              action: (): void => { xopcHaptic('selection'); this.call.setSpeaker(!this.call.speaker); },
+              action: (): void => { this.call.setSpeaker(!this.call.speaker); },
             })
             this.control({
               label: $r('app.string.voice_call_send_image'),
@@ -766,7 +766,7 @@ export struct XopcVoiceCallView {
               symbol: $r('sys.symbol.picture'),
               active: this.pickingImage,
               available: this.call.phase === 'connected' && !this.pickingImage,
-              action: (): void => { xopcHaptic('selection'); void this.pickAndSendImage(); },
+              action: (): void => { void this.pickAndSendImage(); },
             })
             if (this.call.phase === 'paused') {
               this.control({
@@ -775,7 +775,7 @@ export struct XopcVoiceCallView {
                 symbol: $r('sys.symbol.arrow_clockwise'),
                 active: false,
                 available: true,
-                action: (): void => { xopcHaptic('light'); this.call.resume(); },
+                action: (): void => { this.call.resume(); },
               })
             } else {
               this.control({
@@ -784,7 +784,7 @@ export struct XopcVoiceCallView {
                 symbol: $r('sys.symbol.square_grid_2x2'),
                 active: this.drawerOpen,
                 available: this.call.phase !== 'idle',
-                action: (): void => { xopcHaptic('selection'); this.drawerOpen = !this.drawerOpen; },
+                action: (): void => { this.drawerOpen = !this.drawerOpen; },
               })
             }
             Column({ space: 7 }) {

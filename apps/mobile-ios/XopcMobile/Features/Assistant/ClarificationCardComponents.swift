@@ -24,10 +24,6 @@ struct ClarificationPalette {
     }
 }
 
-func clarificationHaptic() {
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-}
-
 struct ClarificationCardShell<Content: View>: View {
     let palette: ClarificationPalette; let cornerRadius: CGFloat; @ViewBuilder let content: Content
     var body: some View {

@@ -373,7 +373,6 @@ private extension SecretRequestCard {
         referenceText = ""
         localError = nil
         localSubmitting = true
-        clarificationHaptic()
 
         Task { @MainActor in
             let accepted = await onSubmit(payload)

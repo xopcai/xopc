@@ -43,7 +43,6 @@ struct SpaceContainerView: View {
     @State var undoRollbackReleaseID: String?
     @State var undoRollbackMessage: String?
     @State var undoDismissTask: Task<Void, Never>?
-    @State var swapFeedback = 0
     @State var pendingApproval: SpacePendingApproval?
     @State var approvalCallback: (@MainActor (Bool) -> Void)?
     @State var shareText: String?
@@ -184,7 +183,6 @@ struct SpaceContainerView: View {
                 )
             }
         }
-        .sensoryFeedback(.success, trigger: swapFeedback)
         .sheet(item: $pendingApproval) { approval in
             SpaceApprovalSheet(approval: approval) { decision in
                 let callback = approvalCallback

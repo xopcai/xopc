@@ -575,9 +575,9 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
     }
     if (voicePhase == "ready" && !voiceBusy) Row(modifier = Modifier.fillMaxWidth().height(48.dp),
       verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = { XopcHaptics.click(view); onVoiceCancel() }, modifier = Modifier.weight(1f)
+      TextButton(onClick = { onVoiceCancel() }, modifier = Modifier.weight(1f)
         .testTag("assistant-voice-cancel")) { Text(stringResource(R.string.progress_cancel)) }
-      TextButton(onClick = { XopcHaptics.click(view); onVoiceRetry() }, modifier = Modifier.weight(1f)
+      TextButton(onClick = { onVoiceRetry() }, modifier = Modifier.weight(1f)
         .testTag("assistant-voice-retry")) { Text(stringResource(R.string.voice_input_retry)) }
     } else Box(modifier = Modifier.fillMaxWidth().height(48.dp)
       .pointerInput(voiceBusy) {
@@ -602,7 +602,7 @@ internal fun VoiceInputPad(modifier: Modifier, voiceHeld: Boolean, voiceBusy: Bo
             released = !change.pressed
           } while (!released)
           if (released) {
-            if (destination == "cancel") XopcHaptics.reject(view) else XopcHaptics.click(view)
+            if (destination == "cancel") XopcHaptics.reject(view)
             currentVoiceFinish(destination)
           } else {
             XopcHaptics.reject(view)
@@ -713,8 +713,7 @@ internal fun VoiceCallToggle(label: Int, icon: Int, active: Boolean, enabled: Bo
 internal fun VoiceInputToggle(active: Boolean, disabled: Boolean, onClick: () -> Unit,
   tag: String = "assistant-voice-toggle") {
   val label = stringResource(if (active) R.string.voice_input_keyboard else R.string.assistant_action_voice)
-  val view = LocalView.current
-  IconButton(onClick = { XopcHaptics.selection(view); onClick() }, enabled = !disabled,
+  IconButton(onClick = onClick, enabled = !disabled,
     modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).semantics {
       contentDescription = label
     }.testTag(tag)) {
@@ -795,7 +794,7 @@ internal fun AssistantAddAction(connection: ConnectionUiState, open: Boolean, on
     animationSpec = if (motionAllowed) XopcMotionTokens.composerSpring() else snap(),
     label = "composer-add-rotation",
   )
-  IconButton(onClick = { XopcHaptics.selection(view); onClick() },
+  IconButton(onClick = onClick,
     enabled = !voiceBusy && !connection.sending && !connection.attachmentLoading &&
       !connection.isConversationDeleting(connection.selectedConversationId),
     modifier = Modifier.size(COMPOSER_ACTION_TOUCH_HEIGHT).testTag("assistant-actions-toggle")) {
@@ -872,7 +871,7 @@ internal fun AssistantComposerButtons(connection: ConnectionUiState,
           !connection.isConversationDeleting(connection.selectedConversationId)
         ComposerSendButton(
           enabled = sendEnabled,
-          onClick = { XopcHaptics.click(view); onSendMessage() },
+          onClick = onSendMessage,
           contentDescription = stringResource(R.string.assistant_send),
           buttonTag = "assistant-send",
           circleTag = "assistant-send-circle",

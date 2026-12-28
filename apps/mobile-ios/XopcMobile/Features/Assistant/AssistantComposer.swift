@@ -413,7 +413,6 @@ struct AssistantComposer: View {
 
     private var voiceToggle: some View {
         Button {
-            MobileHaptics.selection()
             isComposerFocused = false
             isActionPanelExpanded = false
             MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
@@ -448,7 +447,6 @@ struct AssistantComposer: View {
 
     private var addAction: some View {
         Button {
-            MobileHaptics.selection()
             isComposerFocused = false
             withAnimation(panelAnimation) {
                 isActionPanelExpanded.toggle()
@@ -472,7 +470,6 @@ struct AssistantComposer: View {
             enabled: sendEnabled,
             accessibilityID: isActive ? "assistant-chat-send" : "inactive-assistant-chat-send",
             action: {
-                MobileHaptics.light()
                 onSend()
             }
         )
@@ -507,7 +504,6 @@ struct AssistantComposer: View {
             .submitLabel(.send)
             .onSubmit {
                 if sendEnabled {
-                    MobileHaptics.light()
                     onSend()
                 }
             }

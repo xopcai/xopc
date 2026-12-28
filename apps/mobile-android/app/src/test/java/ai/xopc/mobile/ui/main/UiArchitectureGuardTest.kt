@@ -253,7 +253,7 @@ class UiArchitectureGuardTest {
   @Test
   fun listSkeletonsSheetHeadersHapticsAndExpandMotionAdopted() {
     val segmentedTabs = File(uiMainDir(), "SegmentedTabs.kt").readText()
-    assertTrue("SegmentedTabs must trigger haptic feedback on tab switch", segmentedTabs.contains("LocalHapticFeedback"))
+    assertTrue("SegmentedTabs must stay haptic-free on routine tab switches", !segmentedTabs.contains("LocalHapticFeedback"))
 
     for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt", "AboutYouScreen.kt", "AutomationScreens.kt", "ProgressScreen.kt")) {
       val text = File(uiMainDir(), file).readText()

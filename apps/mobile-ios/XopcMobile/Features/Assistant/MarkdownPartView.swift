@@ -88,8 +88,6 @@ struct MarkdownPartView: View {
                 if isChecklist {
                     if let taskIndex = entry.taskIndex, let onToggleTask {
                         Button {
-                            let generator = UIImpactFeedbackGenerator(style: .light)
-                            generator.impactOccurred()
                             onToggleTask(taskIndex, !isChecked)
                         } label: {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
@@ -412,7 +410,6 @@ private extension MarkdownPartView {
             .buttonStyle(.plain)
             .accessibilityIdentifier("markdown-table-csv")
             Button {
-                MobileHaptics.selection()
                 showingFullScreenTable = true
             } label: {
                 Label(isZh ? "全屏" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -731,7 +728,6 @@ private struct MarkdownTableDetailView: View {
     private var detailToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button {
-                MobileHaptics.selection()
                 rotated.toggle()
             } label: {
                 Label(rotated ? (isZh ? "竖排" : "Portrait") : (isZh ? "横看" : "Rotate"),

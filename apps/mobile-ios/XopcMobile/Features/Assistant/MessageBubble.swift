@@ -905,7 +905,6 @@ struct ChatAudioAttachmentView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Button {
-                    MobileHaptics.light()
                     playback.toggle(attachment: attachment, conversationID: conversationID, configuration: configuration)
                 } label: {
                     Image(systemName: playback.isPlaying ? "pause.circle.fill" : "speaker.wave.2.fill")
@@ -1012,7 +1011,6 @@ private struct ChatVoiceWaveformStrip: View {
                         guard proxy.size.width > 0,
                               abs(value.translation.width) >= abs(value.translation.height)
                         else { return }
-                        MobileHaptics.selection()
                         let fraction = min(1, max(0, Double(value.location.x / proxy.size.width)))
                         onScrubEnded(fraction)
                     }

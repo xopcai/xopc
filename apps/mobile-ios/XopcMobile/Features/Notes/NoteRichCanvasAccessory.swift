@@ -50,8 +50,6 @@ extension NoteRichCanvasView {
 
             // Slot 2: ☑ Checklist toggle
             Button {
-                let generator = UIImpactFeedbackGenerator(style: .light)
-                generator.impactOccurred()
                 toggleTodoOnActiveBlock()
             } label: {
                 Image(systemName: activeBlock?.kind == .todo ? "checkmark.circle.fill" : "checkmark.circle")

@@ -76,9 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -382,7 +380,6 @@ internal fun ChatStarterWelcomeView(
   modifier: Modifier = Modifier,
 ) {
   val motionAllowed = rememberMotionAllowed()
-  val haptics = LocalHapticFeedback.current
   val greetingPair = remember(state.greeting.callName, state.greeting.timezone, isZh) {
     formatStarterGreeting(state.greeting.callName, state.greeting.timezone, isZh)
   }
@@ -488,10 +485,7 @@ internal fun ChatStarterWelcomeView(
         StarterCollapsedStack(
           leadCard = lead,
           totalCount = state.cards.size,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onExpandDeck()
-          },
+          onClick = onExpandDeck,
           modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 520.dp)
@@ -902,7 +896,6 @@ private fun StarterDeckCard(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val haptics = LocalHapticFeedback.current
   var menuOpen by remember(card.id) { mutableStateOf(false) }
 
   Surface(
@@ -959,7 +952,6 @@ private fun StarterDeckCard(
                   text = { Text(bg.label, color = scheme.primary, fontWeight = FontWeight.Medium) },
                   onClick = {
                     menuOpen = false
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onBackgroundAction(bg)
                   },
                 )
@@ -1044,10 +1036,7 @@ private fun StarterDeckCard(
 
       if (showCta) {
         Button(
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onTapCta()
-          },
+          onClick = onTapCta,
           enabled = !busy,
           shape = CircleShape,
           colors = ButtonDefaults.buttonColors(

@@ -20,7 +20,7 @@
 | **Sheet 与 Dialog** | **已落地**：业务 `.sheet` 收口 `MobileSheetPreset` 4 档预设（`0.72 / 0.88 / 0.94` 对齐规范、消除冲突 detent），核心预览/详情/选项收敛 `MobileSheetHeader` / `MobileCloseButton` | **已落地**：100% `XopcBottomSheet`（4 档高度上限 + `Immersive` 隐藏拖拽条）、核心高频 Sheet 收敛 `XopcSheetHeader`、确认弹窗收敛 `XopcConfirmDialog` | **已落地**：27/27 `bindSheet` 全走 `xopcSheetOptions`、核心高频 Sheet 收敛 `XopcSheetHeader`、`xopcConfirmDialog` 全收敛，`showAlertDialog` / `showActionSheet` 已归零 |
 | **搜索与刷新** | **已落地**：`CapabilitiesView` 搜索移至顶部 + 技能市场换 `square.grid.2x2` 图标，消除放大镜双义与残留 `Picker(.segmented)` | **已落地**：`CapabilitiesScreen` 搜索移至顶部 + 技能市场换 `action_capabilities`，6 大核心列表页接入 `XopcPageSearchField` + `xopcExpandPanelEnter/Exit`；100% `XopcPullToRefreshBox` | **已落地**：`CapabilitiesView` / `FilesView` 顶部展开搜索 + 技能市场 `square_grid_2x2`，10 页接入 `Refresh` |
 | **状态、反馈与 Toast** | **已落地**：`ProgressListSkeleton` / `ProfileSkeleton` / `ConversationLoadingSkeleton` / `librarySkeleton` / `SpaceLibraryView` 全量委托 `MobileListSkeleton`，`SpaceLibraryView` 接入 `MobileUndoBar` / `MobileErrorView` / `MobileEmptyState` | **已落地**：6 大核心列表页加载态全收敛 `XopcListSkeleton`；`XopcErrorState` / `XopcEmptyState` / `XopcInlineBanner` / `XopcUndoBar` / `XopcBatchActionBar` 全线接入；0 处裸 `Toast.makeText` | **已落地**：`XopcErrorState` / `XopcEmptyHint` / `XopcInlineBanner` / `XopcUndoBar` / `XopcBatchActionBar` / 呼吸骨架屏；0 处直调 `showToast` |
-| **动效、触觉与守卫** | **已落地**：`MobileMotion` + `reduceMotion` 全守卫 + `SegmentedTabs`/`CapabilitiesView`/`SpaceLibraryView`/`MessageBubble` `.sensoryFeedback` + 核心视图 Dynamic Type 收敛 + `UIArchitectureGuardTests` | **已落地**：`rememberMotionAllowed()` / `xopcPagerAnimated` / `xopcExpandPanelEnter` + `SegmentedTabs` 切页触觉 + `UiArchitectureGuardTest` | **已落地**：`motionTokens` 全接入、`clickEffect` + 长按触觉 + `uiInteractionConsistency.test.ts` |
+| **动效、触觉与守卫** | **已落地**：`MobileMotion` + `reduceMotion` 全守卫 + 克制触觉白名单 + 核心视图 Dynamic Type 收敛 + `UIArchitectureGuardTests` | **已落地**：`rememberMotionAllowed()` / `xopcPagerAnimated` / `xopcExpandPanelEnter` + 克制触觉白名单 + `UiArchitectureGuardTest` | **已落地**：`motionTokens` 全接入、`clickEffect` + 克制触觉白名单 + `uiInteractionConsistency.test.ts` |
 
 ---
 
@@ -124,6 +124,18 @@
 | `Pager` | **230ms** | EaseOut / Standard | `.easeOut(duration: 0.23)` | `PagerMs = 230` | `XOPC_MOTION_PAGER_MS` |
 | `Emphasis` | **280ms** | 轻阻尼弹簧 | `.spring(response: 0.28, dampingFraction: 0.86)` | `EmphasisMs = 280` | `XOPC_MOTION_EMPHASIS_MS` |
 | `Skeleton` | **1200ms** | 往复呼吸 | `repeatForever(autoreverses: true)` | `SkeletonMs = 1200` | `XOPC_MOTION_SKELETON_MS` |
+
+### 5.1 触觉反馈克制白名单（三端统一）
+
+遵循 **Calm Intelligence（克制智能）** 原则：仅在**非视觉可替代、物理阈值/拖拽、长按菜单、高权重中断/接管、剪贴板复制确认**五类场景触发震动，**禁止**为普通点击、高频导航与常规展开/切换添加触觉反馈。
+
+- **允许触发（白名单）**：
+  1. **手势阈值与拖拽**：消息滑动引用过阈值、未读红点滑动清除（仅过阈值 + 消除两段）、按住说话手势（按下开录 / 切换目标区 / 取消或过短警告）、底栏/应用拖拽排序（抓起 / 换位 / 放下）、下拉刷新过阈值。
+  2. **长按上下文菜单**：消息、会话、功能卡片、底栏 Tab 长按呼出菜单。
+  3. **高权重中断、接管与危险确认**：停止 AI 生成、挂断语音通话 / 停止回复、浏览器接管 / 交还 / 停止远程任务、破坏性确认弹窗、通话中工具审批（允许 / 拒绝）。
+  4. **无页面跳转的结果确认**：复制到剪贴板成功（消息 / 代码块 / 表格 / 产物）。
+  5. **扩展桥接与系统通知**：Space 原生桥接 `device.haptics`（由子应用按需调用）、系统推送通知震动。
+- **禁止触发（常规交互）**：底栏 Tab 点击、SegmentedTabs / Scope / 设置项点选、Switch 开关、发送消息、语音/键盘与「+」面板切换、思考步骤展开、回到底部/搜索跳转、图片切图/缩放/下拉关闭、语音气泡播放/拖拽、起始卡片、澄清/密钥表单普通点击、语音通话静音/扬声器/收起/抽屉、浏览器浮窗普通点按与脉冲提示。
 
 ---
 

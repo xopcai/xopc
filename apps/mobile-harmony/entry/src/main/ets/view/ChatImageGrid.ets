@@ -6,7 +6,6 @@ import {
   XopcChatImageSize,
   XopcChatImageStackLayer,
 } from '../common/chatImageViewport';
-import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_STANDARD_MS, xopcComposerSpring, xopcWithMotion } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcHistoryMedia } from '../model/chat';
@@ -60,7 +59,6 @@ export struct XopcChatImageGrid {
 
   private step(direction: number): void {
     if (this.files.length < 2) return;
-    xopcHaptic('selection');
     xopcWithMotion(this.getUIContext(), XOPC_MOTION_STANDARD_MS, xopcComposerSpring(), (): void => {
       this.activeIndex = wrapChatImageStackIndex(this.safeActiveIndex + direction, this.files.length);
       this.dragOffsetX = 0;

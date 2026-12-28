@@ -170,7 +170,7 @@ struct UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/SegmentedTabs.swift"),
             encoding: .utf8
         )
-        #expect(segmentedTabs.contains(".sensoryFeedback("), "SegmentedTabs must provide sensoryFeedback on tab selection")
+        #expect(!segmentedTabs.contains(".sensoryFeedback("), "SegmentedTabs must stay haptic-free on routine tab switches")
 
         let files = Self.swiftFiles(under: "Features") + Self.swiftFiles(under: "App")
         let presetCalls = try files.reduce(0) { count, url in
@@ -235,7 +235,7 @@ struct UIArchitectureGuardTests {
         #expect(spaceLibrary.contains("MobileErrorView("), "SpaceLibraryView must use MobileErrorView")
         #expect(spaceLibrary.contains("MobileEmptyState("), "SpaceLibraryView must use MobileEmptyState")
         #expect(spaceLibrary.contains("MobileListSkeleton("), "SpaceLibraryView must use MobileListSkeleton")
-        #expect(spaceLibrary.contains(".sensoryFeedback("), "SpaceLibraryView must trigger haptic feedback on scope change")
+        #expect(!spaceLibrary.contains(".sensoryFeedback("), "SpaceLibraryView must stay haptic-free on routine scope switches")
     }
 
     @Test func auxiliaryViewsAdoptSkeletonsSheetHeadersDynamicTypeAndHaptics() throws {

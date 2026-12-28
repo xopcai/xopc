@@ -78,7 +78,6 @@ struct FloatingTabBar: View {
         .animation(MobileMotion.spring(reduceMotion: reduceMotion), value: selectedTab)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: assistantUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
-        .sensoryFeedback(.selection, trigger: selectedTab)
         .sensoryFeedback(.impact(weight: .medium), trigger: longPressRevision)
         .onChange(of: conversationsUnread) { _, count in
             swipeClearController?.syncLiveUnreadCount(for: .conversations, count: count)

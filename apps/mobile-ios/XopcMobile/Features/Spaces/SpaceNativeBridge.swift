@@ -283,11 +283,6 @@ extension SpaceNativeBridge {
             let type = (params["type"] as? String) ?? "info"
             let rawMessage = (params["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let message = rawMessage?.isEmpty == false ? rawMessage : nil
-            if type == "success" {
-                triggerHaptics(style: "success")
-            } else if type == "error" {
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
-            }
             onShowNotification?(SpaceToastNotification(type: type, title: title, message: message))
         }
         sendSuccess(requestId: requestId, result: NSNull())

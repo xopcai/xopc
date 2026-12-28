@@ -395,7 +395,7 @@ export struct XopcMarkdownView {
           : (appSettings.effectiveLanguage().startsWith('zh') ? '横看 90°' : 'Rotate 90°'))
           .id('markdown-table-rotate')
           .height(36).backgroundColor(this.colors.grouped).fontColor(this.colors.foreground).fontSize(13)
-          .onClick((): void => { xopcHaptic('selection'); this.tableSheetRotated = !this.tableSheetRotated; })
+          .onClick((): void => { this.tableSheetRotated = !this.tableSheetRotated; })
         Blank().layoutWeight(1)
         Button(this.copiedTableBlockId === 'sheet' ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
           .height(36).backgroundColor(this.colors.grouped)
@@ -581,7 +581,6 @@ export struct XopcMarkdownView {
                   .fontColor(this.colors.secondary)
                   .clickEffect(xopcClickEffect())
                   .onClick((): void => {
-                    xopcHaptic('selection');
                     this.tableSheetRows = item.item.rows || [];
                     this.tableSheetRotated = false;
                     this.tableSheetOpen = true;

@@ -56,7 +56,6 @@ struct ChatImageGalleryView: View {
                         configuration: configuration,
                         conversationID: conversationID
                     ) { target in
-                        MobileHaptics.selection()
                         zoom = 1
                         MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) {
                             scrollIndex = target
@@ -184,7 +183,6 @@ struct ChatImageGalleryView: View {
                 guard wasLocked else { return }
                 if value.translation.height > 110 || value.predictedEndTranslation.height > 200 {
                     dismissDragY = 0
-                    MobileHaptics.light()
                     dismiss()
                 } else {
                     MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
@@ -439,7 +437,6 @@ private struct ChatGalleryImagePage: View {
     }
 
     private func handleDoubleTap(at location: CGPoint, image: UIImage, viewport: CGSize) {
-        MobileHaptics.selection()
         MobileMotion.performSpring(MobileMotion.composerSpring(reduceMotion: reduceMotion)) {
             if zoom > 1 {
                 zoom = 1

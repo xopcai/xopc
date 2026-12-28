@@ -37,7 +37,6 @@ struct ChatImageStackView: View {
 
     private func step(_ direction: Int) {
         guard count > 1 else { return }
-        MobileHaptics.selection()
         MobileMotion.performSpring(MobileMotion.spring(reduceMotion: reduceMotion)) {
             activeIndex = ChatImageStackLayout.wrappedIndex(safeActiveIndex + direction, count: count)
             dragOffsetX = 0

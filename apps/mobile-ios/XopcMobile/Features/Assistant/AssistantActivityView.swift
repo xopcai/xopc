@@ -195,7 +195,6 @@ struct LiveExecutionStatusBar: View {
 
     private func toggleDetails() {
         guard canExpandDetails else { return }
-        MobileHaptics.selection()
         detailsExpanded.toggle()
     }
 
