@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl } from '@/lib/url';
 import { apiFetch } from '@/lib/fetch';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
+import { useGatewayStore } from '@/stores/gateway-store';
 import type { ElectronUpdateState, ElectronUpdateStatus } from '@/types/electron';
 
 export type { ElectronUpdateState, ElectronUpdateStatus };
@@ -134,8 +135,10 @@ export function useUpdateStatus(): UpdateStatus & {
     isElectronEnv ? { state: 'idle' } : readDevMockState(),
   );
   const mockCheckTimeoutRef = useRef<number | null>(null);
+  const hasSession = useGatewayStore((s) => Boolean(s.conversationId));
+  const cloudMode = useGatewayStore((s) => s.cloudMode);
   const isEffectiveElectron = isElectronEnv || devMockElectron !== null;
-  const disableNpmUpdates = isEffectiveElectron || isCloudModeEnabled();
+  const disableNpmUpdates = isEffectiveElectron || cloudMode || isCloudModeEnabled() || !hasSession;
 
   useEffect(() => {
     if (disableNpmUpdates) return;

@@ -122,7 +122,23 @@ export function isCloudModeEnabled(): boolean {
   if (typeof window !== 'undefined' && typeof window.__XOPC_CLOUD_MODE__ === 'boolean') {
     return window.__XOPC_CLOUD_MODE__;
   }
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector('meta[name="xopc-cloud-mode"]');
+    if (meta?.getAttribute('content') === 'true') {
+      return true;
+    }
+  }
   return import.meta.env.VITE_XOPC_CLOUD_MODE === 'true';
+}
+
+/**
+ * Enables Cloud Mode at runtime when a static bundle built without
+ * `VITE_XOPC_CLOUD_MODE=true` discovers it is being served by `xopc-cloud-edge`.
+ */
+export function enableRuntimeCloudMode(): void {
+  if (typeof window !== 'undefined') {
+    window.__XOPC_CLOUD_MODE__ = true;
+  }
 }
 
 /** Micro-credits per 1 Credit, aligned with `@xopcai/gateway-contract` (`creditUnitSchema.microPerCredit`). */

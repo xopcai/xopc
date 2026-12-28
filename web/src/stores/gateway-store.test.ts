@@ -58,4 +58,14 @@ describe('HttpOnly browser session bootstrap', () => {
     expect((await establishBrowserSession('owner-value')).status).toBe(503);
     expect(fetch).toHaveBeenCalledOnce();
   });
+  it('only marks tokenExpired on unauthorized when a session was previously active', () => {
+    useGatewayStore.setState({ conversationId: undefined, tokenExpired: false });
+    useGatewayStore.getState().onUnauthorized();
+    expect(useGatewayStore.getState().tokenExpired).toBe(false);
+
+    useGatewayStore.setState({ conversationId: 'gw:browser:1', tokenExpired: false });
+    useGatewayStore.getState().onUnauthorized();
+    expect(useGatewayStore.getState().conversationId).toBeUndefined();
+    expect(useGatewayStore.getState().tokenExpired).toBe(true);
+  });
 });

@@ -61,7 +61,12 @@ export function registerBrowserSessionRoutes(app: Hono, deps: AuthenticatedRoute
   app.get('/api/browser-session', (c) => {
     c.header('Cache-Control', 'no-store');
     const principal = getGatewayPrincipal(c);
-    return c.json({ conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`, realtimeCursors: realtimeCursors(deps.service), ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}) });
+    return c.json({
+      conversationId: `${getOrCreateGatewayIdentity().id}:${principal.principalId}`,
+      realtimeCursors: realtimeCursors(deps.service),
+      ...(isTunnelIngress(c) && principal.browserSessionId ? { tunnel: true } : {}),
+      ...(isCloudCellMode() ? { cloud: true } : {}),
+    });
   });
   app.post('/api/browser-session', deps.strictRateLimitMiddleware, (c) => {
     if (isRemoteIngress(c) || isCloudCellMode()) return c.notFound();
