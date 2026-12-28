@@ -86,7 +86,8 @@ For the optional Huawei tools cache, set a separate `HARMONY_TOOLS_CACHE_KEY` se
 
 1. Retry a run cancelled before a runner acquired it. Use its existing candidate lane and SHA so successful artifacts remain reusable.
 2. If GitHub has provisioned the organization with `macos-26-xlarge` capacity, set `IOS_RELEASE_MACOS_RUNNER` or `ELECTRON_RELEASE_MACOS_RUNNER` to that label and verify a single candidate lane before using it for a batch. Clear the variable to return to the standard runner. [GitHub larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners)
-3. For HarmonyOS, verify the official Linux SDK and signing flow before moving candidate jobs to Ubuntu. [HarmonyOS CI setup](../apps/mobile-harmony/docs/ci.md)
+3. If the pinned iOS runner repeatedly times out in the queue, check whether `macos-latest` currently provides the workflow's pinned Xcode and iOS SDK on Apple Silicon. Set `IOS_RELEASE_MACOS_RUNNER` to `macos-latest` and run the iOS candidate. Clear the variable to return to `macos-26`.
+4. For HarmonyOS, verify the official Linux SDK and signing flow before moving candidate jobs to Ubuntu. [HarmonyOS CI setup](../apps/mobile-harmony/docs/ci.md)
 
 Use a local Apple Silicon Mac for independent builds and diagnostics. A local Mac with 15 logical cores and Xcode 26.4.1 completed an unsigned Release archive in 3 minutes 57 seconds using prebuilt native dependencies and fresh Xcode DerivedData. The GitHub build uses Xcode 26.5, and its signed archive and export include work beyond this local measurement.
 
