@@ -342,9 +342,6 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect((await signed(actions + '/skills', 'POST', { selection })).status).toBe(200);
     expect(installSkill).toHaveBeenCalledExactlyOnceWith({ name: 'safe-test-skill', provider: 'store', target: 'global', overwrite: false });
     expect((await signed(actions + '/skills', 'POST', { selection })).status).toBe(409);
-    for (const url of ['https://127.0.0.1/mcp', 'https://example.com/mcp?token=secret']) {
-      expect((await signed(actions + '/mcp', 'POST', { serverId: 'test', url })).status).toBe(400);
-    }
     expect((await signed('/api/mcp/servers')).status).toBe(403);
     const editAgent = actions + '/agent/coder';
     const editable = await signed(editAgent);

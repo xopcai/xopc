@@ -306,7 +306,7 @@ Gateway defaults to loopback. External access layers:
 | Layer | Config / CLI | Docs |
 |-------|----------------|------|
 | Tailscale Serve | `gateway.tailscale.mode=serve`, `xopc gateway --tailscale serve` | [docs/gateway/tailscale.md](./docs/gateway/tailscale.md) |
-| SSH tunnel | `xopc gateway ssh-tunnel --target user@host` | [docs/gateway/remote.md](./docs/gateway/remote.md) |
+| SSH tunnel | `ssh -N -L 18790:127.0.0.1:18790 user@host` | [docs/gateway/remote.md](./docs/gateway/remote.md) |
 | FRP public tunnel | `tunnel.*`, `#/settings/remote-access` | [docs/remote-access.md](./docs/remote-access.md) · [tunnel-security](./docs/tunnel-security.md) |
 | CLI remote mode | `gateway.mode=remote`, `gateway.remote.*` | [docs/network.md](./docs/network.md) |
 

@@ -13,7 +13,6 @@ import { TaskMainUpdateDelivery } from '../task-main-update-delivery.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { TaskRunRepository } from '../task-run-repository.js';
-import { TaskMainAgentRepository } from '../task-main-agent-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { insertSessionInput, listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
@@ -298,12 +297,15 @@ describe('TaskCollaborationRepository', () => {
       priority: 'normal', contract, dependencies: [], context: [], authorityGrants: [],
       originConversationId: main.key, activation: { mode: 'capture', phase: 'backlog' } });
     if (!created.ok) throw new Error('Expected Task');
-    const owner = new TaskMainAgentRepository();
-    expect(owner.get(created.model.task.id)).toMatchObject({
+    const readOwner = (taskId: string) => getSqliteDatabase().prepare(
+      `SELECT task_id AS taskId, agent_id AS agentId, origin_conversation_id AS originConversationId, created_at AS createdAt
+       FROM task_main_agent_links WHERE task_id = ?`,
+    ).get(taskId) as { taskId: string; agentId: string; originConversationId: string | null; createdAt: number } | undefined;
+    expect(readOwner(created.model.task.id)).toMatchObject({
       agentId: 'main', originConversationId: main.key,
     });
     getSqliteDatabase().prepare('DELETE FROM sessions WHERE conversation_id = ?').run(main.key);
-    expect(owner.get(created.model.task.id)).toMatchObject({
+    expect(readOwner(created.model.task.id)).toMatchObject({
       agentId: 'main', originConversationId: main.key,
     });
   });

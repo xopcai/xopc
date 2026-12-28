@@ -28,12 +28,6 @@ SSH 隧道把远程主机上的本地 Gateway 端口安全转发到当前电脑�
 ssh -N -L 18790:127.0.0.1:18790 user@gateway-host
 ```
 
-也可以使用 xopc 命令：
-
-```bash
-xopc gateway ssh-tunnel --target user@gateway-host
-```
-
 保持该终端运行，然后在本地打开 `http://127.0.0.1:18790`，并使用远程 Gateway 的 Token。
 
 ## 安全建议

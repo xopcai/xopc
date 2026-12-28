@@ -120,34 +120,6 @@ function projectSortExpression(sortBy: ProjectListQuery['sortBy']): string {
   return column === 'LOWER(name)' ? 'LOWER(p.name)' : `p.${column}`;
 }
 
-function projectFtsContent(project: Project): string {
-  return [
-    project.name,
-    project.slug,
-    project.description,
-    project.workspaceRoot,
-    project.brief,
-    project.instructions,
-    project.outcome,
-    ...project.successCriteria,
-    ...project.nonGoals,
-    project.defaultAgentId,
-  ]
-    .filter((value): value is string => Boolean(value?.trim()))
-    .join('\n');
-}
-
-function syncProjectFts(
-  db: ReturnType<typeof getSqliteDatabase>,
-  project: Project,
-): void {
-  db.prepare(`DELETE FROM projects_fts WHERE project_id = ?`).run(project.id);
-  db.prepare(`INSERT INTO projects_fts (content, project_id) VALUES (?, ?)`).run(
-    projectFtsContent(project),
-    project.id,
-  );
-}
-
 export class ProjectStore {
   listMilestones(projectId: string): ProjectMilestone[] {
     const rows = getSqliteDatabase().prepare(
@@ -322,7 +294,6 @@ export class ProjectStore {
         project.lastActiveAt ?? null,
         project.pinnedAt ?? null,
       );
-      syncProjectFts(db, project);
     });
     return project;
   }
@@ -525,7 +496,6 @@ export class ProjectStore {
         before.version,
       );
       if (updated.changes !== 1) throw new Error(`Project update conflict: ${id}`);
-      syncProjectFts(db, next);
     });
     return this.get(id)!;
   }
@@ -537,7 +507,6 @@ export class ProjectStore {
       db.prepare(`UPDATE automations SET project_id = NULL WHERE project_id = ?`).run(id);
       db.prepare(`UPDATE knowledge_items SET status = 'archived', updated_at = ?
         WHERE scope_type = 'project' AND scope_id = ?`).run(Date.now(), id);
-      db.prepare(`DELETE FROM projects_fts WHERE project_id = ?`).run(id);
       db.prepare(`DELETE FROM projects WHERE project_id = ?`).run(id);
     });
   }

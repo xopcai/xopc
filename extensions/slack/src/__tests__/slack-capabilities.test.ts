@@ -3,10 +3,8 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 
 import { ConfigSchema, type Config } from '@xopcai/xopc/config/schema.js';
 import { MessageBus, type InboundMessage } from '@xopcai/xopc/infra/bus/index.js';
-import {
-  dispatchSlackWebhookViaBridge,
-  setSlackRealtimeEventPublisher,
-} from '@xopcai/xopc/channels/slack-runtime-bridge.js';
+import { setChannelRealtimeEventPublisher } from '@xopcai/xopc/channels/channel-event-bridge.js';
+import { dispatchChannelWebhook } from '@xopcai/xopc/channels/channel-webhook-bridge.js';
 
 import { buildSlackAppManifest, SLACK_FULL_BOT_SCOPES, SLACK_FULL_BOT_EVENTS } from '../manifest.js';
 import { parseSlackTarget, parseSlackTimestampBound } from '../state/targets.js';
@@ -68,7 +66,7 @@ function signSlackRequest(secret: string, timestamp: string, rawBody: string): s
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  setSlackRealtimeEventPublisher(undefined);
+  setChannelRealtimeEventPublisher(undefined);
 });
 
 describe('Slack full-featured channel capabilities', () => {
@@ -169,12 +167,16 @@ describe('Slack full-featured channel capabilities', () => {
       },
     });
     try {
-      const viaBridge = await dispatchSlackWebhookViaBridge({
+      const viaBridge = await dispatchChannelWebhook({
+        method: 'POST',
         path: '/slack/events',
         rawBody: body,
-        contentType: 'application/json',
-        signature: sig,
-        timestamp: String(nowSec),
+        headers: {
+          'content-type': 'application/json',
+          'x-slack-signature': sig,
+          'x-slack-request-timestamp': String(nowSec),
+        },
+        query: {},
       });
       expect(viaBridge).toEqual({ status: 200, body: { challenge: 'abc-123' } });
       const direct = await dispatchSlackWebhookRequest({
@@ -270,7 +272,9 @@ describe('Slack full-featured channel capabilities', () => {
     const observed: SlackObservedEvent[] = [];
     const realtimeEvents: Array<Record<string, unknown>> = [];
     const unsub = subscribeSlackObservedEvents((ev) => observed.push(ev));
-    setSlackRealtimeEventPublisher((ev) => realtimeEvents.push(ev));
+    setChannelRealtimeEventPublisher((eventName, ev) => {
+      if (eventName === 'slack.event') realtimeEvents.push(ev);
+    });
 
     try {
       const cfg = makeSlackConfig();
@@ -550,12 +554,16 @@ describe('Slack full-featured channel capabilities', () => {
         },
       });
       const ts = String(Math.floor(Date.now() / 1000));
-      const res = await dispatchSlackWebhookViaBridge({
+      const res = await dispatchChannelWebhook({
+        method: 'POST',
         path: '/slack/test-events',
         rawBody,
-        contentType: 'application/json',
-        signature: signSlackRequest('http-secret-1', ts, rawBody),
-        timestamp: ts,
+        headers: {
+          'content-type': 'application/json',
+          'x-slack-signature': signSlackRequest('http-secret-1', ts, rawBody),
+          'x-slack-request-timestamp': ts,
+        },
+        query: {},
       });
       expect(res?.status).toBe(200);
       await expect.poll(() => admitted.length).toBe(1);
@@ -564,12 +572,16 @@ describe('Slack full-featured channel capabilities', () => {
         .replace('Hello via HTTP webhook', '<@UOWNER> review')
         .replace('1700000999.01', '1700000999.02');
       const deliver = () =>
-        dispatchSlackWebhookViaBridge({
+        dispatchChannelWebhook({
+          method: 'POST',
           path: '/slack/test-events',
           rawBody: privateRequest,
-          contentType: 'application/json',
-          signature: signSlackRequest('http-secret-1', ts, privateRequest),
-          timestamp: ts,
+          headers: {
+            'content-type': 'application/json',
+            'x-slack-signature': signSlackRequest('http-secret-1', ts, privateRequest),
+            'x-slack-request-timestamp': ts,
+          },
+          query: {},
         });
       privateAdmission.mockImplementationOnce(() => {
         throw new Error('storage unavailable');

@@ -260,8 +260,6 @@ function insertAssertion(
       JSON.stringify(candidate.allowedUses ?? ['answer', 'rank', 'recommend']),
       candidate.allowedAgentIds ? JSON.stringify(candidate.allowedAgentIds) : null,
       candidate.consentReceiptId ?? null, candidate.deleteAfter ?? null);
-  db.prepare(`INSERT INTO user_assertions_fts(statement, assertion_id, slot_id) VALUES (?, ?, ?)`)
-    .run(candidate.statement.trim(), id, slotId);
   recordStatusEvent(db, id, null, status, candidate.createdBy === 'connector' ? 'runtime' : candidate.createdBy,
     'Assertion admitted.', now);
   if (candidate.evidenceId) {
@@ -377,7 +375,6 @@ export function reconcileAssertion(candidate: AssertionCandidate, now = Date.now
       if (target.normalizedValue === candidate.normalizedValue.trim()) {
         db.prepare("UPDATE user_assertions SET statement = ?, authority = 'user_explicit', confidence = 1, status = 'active', observed_at = ?, review_at = ? WHERE assertion_id = ?")
           .run(candidate.statement.trim(), candidate.observedAt, defaultReviewAt(candidate.volatility, candidate.observedAt) ?? null, target.id);
-        db.prepare('UPDATE user_assertions_fts SET statement = ? WHERE assertion_id = ?').run(candidate.statement.trim(), target.id);
         attachEvidence(db, target.id, candidate, now);
         return { action: 'deduplicated', assertion: getUserAssertion(target.id)! };
       }
@@ -757,7 +754,6 @@ export function deleteUserAssertion(id: string, now = Date.now()): boolean {
       const assertion = assertionFromRow(row);
       suppressMemory(db, assertionFingerprints({ ...assertion, ...slot, principalId: slot.principalId }), now);
       clearMemoryAudit(db, 'assertion', assertion.id);
-      db.prepare('DELETE FROM user_assertions_fts WHERE assertion_id = ?').run(assertion.id);
     }
     for (const row of rows) db.prepare('DELETE FROM user_assertions WHERE assertion_id = ?').run(row.assertion_id);
     for (const evidenceId of evidenceIds) {

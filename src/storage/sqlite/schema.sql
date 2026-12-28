@@ -166,12 +166,6 @@ CREATE TABLE projects (
   CHECK (health IN ('unknown', 'on_track', 'at_risk', 'off_track')), owner_id TEXT, target_at INTEGER, version INTEGER NOT NULL DEFAULT 1, execution_mode TEXT NOT NULL DEFAULT 'local_checkout'
   CHECK (execution_mode IN ('local_checkout', 'managed_worktree')));
 
-CREATE VIRTUAL TABLE projects_fts USING fts5(
-  content,
-  project_id UNINDEXED,
-  tokenize='unicode61'
-);
-
 CREATE TABLE knowledge_sync_runs (
   run_id              TEXT PRIMARY KEY,
   source_instance_id  TEXT NOT NULL,
@@ -992,13 +986,6 @@ CREATE TABLE user_assertions (
   CHECK(json_valid(purpose_ids_json)), allowed_uses_json TEXT NOT NULL DEFAULT '["answer","rank","recommend"]'
   CHECK(json_valid(allowed_uses_json)), allowed_agent_ids_json TEXT CHECK(allowed_agent_ids_json IS NULL OR json_valid(allowed_agent_ids_json)), consent_receipt_id TEXT, support_count INTEGER NOT NULL DEFAULT 0 CHECK(support_count >= 0), independent_source_count INTEGER NOT NULL DEFAULT 0 CHECK(independent_source_count >= 0), last_supported_at INTEGER, delete_after INTEGER,
   CHECK(valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from)
-);
-
-CREATE VIRTUAL TABLE user_assertions_fts USING fts5(
-  statement,
-  assertion_id UNINDEXED,
-  slot_id UNINDEXED,
-  tokenize='unicode61'
 );
 
 CREATE TABLE user_assertion_evidence (
@@ -3378,10 +3365,6 @@ CREATE TABLE image_generation_jobs (
 CREATE INDEX image_generation_due ON image_generation_jobs(next_attempt_at)
   WHERE state IN ('queued', 'running', 'saving');
 CREATE INDEX image_generation_transcript ON image_generation_jobs(conversation_id, transcript_id, created_at DESC);
-CREATE TABLE image_generation_daily_usage (
-  day INTEGER PRIMARY KEY,
-  count INTEGER NOT NULL
-);
 
 CREATE TABLE conversation_read_cursors (
   conversation_id TEXT PRIMARY KEY REFERENCES sessions(conversation_id) ON DELETE CASCADE,

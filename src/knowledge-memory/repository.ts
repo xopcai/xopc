@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 
 import { memoryFingerprint, isMemorySuppressed, suppressMemory, restoreMemory, clearMemoryAudit } from '../user-context/memory-suppression.js';
-import { memorySearchQuery } from './search-text.js';
+import { memorySearchQuery } from '../memory-store/search-text.js';
 import { canUseKnowledge, knowledgeContentSources } from './usage-policy.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { USER_MODEL_PRINCIPAL_ID, validateScope, type UserModelScope } from '../user-model/domain.js';

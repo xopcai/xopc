@@ -173,7 +173,6 @@ describe('user model foundation', () => {
     expect(getUserAssertion(first.id)).toBeUndefined();
     expect(getUserAssertion(corrected.id)).toBeUndefined();
     expect(reconcileAssertion(candidate({ authority: 'system_inferred' }), 5_000).action).toBe('suppressed');
-    expect(getSqliteDatabase().prepare('SELECT COUNT(*) AS n FROM user_assertions_fts').get()).toMatchObject({ n: 0 });
     expect(reconcileAssertion(candidate(), 6_000, { restoreDeleted: true }).action).toBe('created');
   });
 

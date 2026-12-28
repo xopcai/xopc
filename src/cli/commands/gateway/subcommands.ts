@@ -21,12 +21,10 @@ const GATEWAY_SUBCOMMAND_LOADERS: Record<string, GatewaySubcommandLoader> = {
   service: async () => (await import('./service.js')).createServiceCommand(),
 };
 
-async function attachAllGatewaySubcommands(cmd: Command, ctx: CLIContext): Promise<void> {
+async function attachAllGatewaySubcommands(cmd: Command): Promise<void> {
   for (const loader of Object.values(GATEWAY_SUBCOMMAND_LOADERS)) {
     cmd.addCommand(await loader());
   }
-  const { registerGatewaySshTunnelCommand } = await import('../gateway-ssh-tunnel.js');
-  registerGatewaySshTunnelCommand(cmd, ctx);
 }
 
 function shouldEagerLoadGatewaySubcommands(argv: string[]): boolean {
@@ -40,11 +38,6 @@ function shouldEagerLoadGatewaySubcommands(argv: string[]): boolean {
 
 export async function prepareGatewayCommandForArgv(cmd: Command, ctx: CLIContext): Promise<void> {
   const subcommand = resolveGatewaySubcommandName(ctx.argv);
-  if (subcommand === 'ssh-tunnel') {
-    const { registerGatewaySshTunnelCommand } = await import('../gateway-ssh-tunnel.js');
-    registerGatewaySshTunnelCommand(cmd, ctx);
-    return;
-  }
   if (subcommand && isKnownGatewaySubcommand(subcommand)) {
     const loader = GATEWAY_SUBCOMMAND_LOADERS[subcommand];
     if (loader) {
@@ -53,6 +46,6 @@ export async function prepareGatewayCommandForArgv(cmd: Command, ctx: CLIContext
     return;
   }
   if (shouldEagerLoadGatewaySubcommands(ctx.argv)) {
-    await attachAllGatewaySubcommands(cmd, ctx);
+    await attachAllGatewaySubcommands(cmd);
   }
 }

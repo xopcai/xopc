@@ -24,7 +24,6 @@ const allowed = new Set([
   'src/gateway/workspace-ripgrep.ts',
   'src/infra/gateway-processes.ts',
   'src/infra/ports.ts',
-  'src/infra/ssh-tunnel.ts',
   'src/infra/tailscale.ts',
   'src/projects/workspace-project.ts',
   'src/review/review-git.ts',

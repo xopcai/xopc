@@ -16,7 +16,6 @@
 
 import { getApiKeyFromEnv } from '../env-keys.js';
 import { resolveProviderApiKeyForAgentSync } from '../../auth/sync-provider-auth.js';
-import { getDefaultAuthProfileStore } from './auth-profile-store.js';
 import type { AuthProfile, AuthProfileStore, ProviderAuthMode, ResolveApiKeyOptions } from './types.js';
 
 export interface ProviderAuthResolution {
@@ -37,9 +36,8 @@ export function resolveAuthProfileForProvider(
     return { apiKey: undefined, mode: 'api-key', source: 'none' };
   }
 
-  // 1. Profile store
-  const store = options.store ?? getDefaultAuthProfileStore();
-  const profile = pickProfile(store, providerId, options.profileName);
+  // 1. Optional injected profile store
+  const profile = options.store ? pickProfile(options.store, providerId, options.profileName) : undefined;
   if (profile) {
     const key =
       (typeof profile.apiKey === 'string' && profile.apiKey.length > 0 ? profile.apiKey : undefined) ??

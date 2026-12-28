@@ -19,7 +19,7 @@ export function SshCliSection({ embedded = false }: { embedded?: boolean }) {
   const { data: listener, isLoading } = useSWR(GATEWAY_LISTENER_KEY, fetchGatewayListener);
   const localPort = 18790;
   const remotePort = listener?.port ?? localPort;
-  const command = `xopc gateway ssh-tunnel --target user@your-host --local-port ${localPort} --remote-port ${remotePort}`;
+  const command = `ssh -N -L ${localPort}:127.0.0.1:${remotePort} user@your-host`;
 
   return (
     <>

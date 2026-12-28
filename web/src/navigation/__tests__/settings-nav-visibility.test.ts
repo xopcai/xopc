@@ -6,9 +6,6 @@ import { buildSettingsFieldHits } from '@/features/search/global-command-palette
 import { getVisibleProviderPresetOptions } from '@/features/settings/models-hub/models-settings-lib';
 import { buildSetupStatusSnapshot } from '@/features/settings/setup-checklist/setup-checklist-state';
 import {
-  isGatewaySettingsTabVisibleInMode,
-} from '@/navigation/settings-field-visibility';
-import {
   isAppPathBlockedByCloudMode,
   isSettingsPathBlockedByCloudMode,
   isSettingsPathVisibleInMode,
@@ -53,13 +50,6 @@ describe('settings-nav-visibility', () => {
     expect(isSettingsPathVisibleInMode('/settings/tracing', 'simple')).toBe(false);
     expect(isSettingsPathVisibleInMode('/settings/tracing-more', 'simple')).toBe(true);
     expect(isSettingsPathVisibleInMode('/settings/runtimes', 'advanced')).toBe(true);
-  });
-
-  it('keeps both core gateway tabs visible in simple mode', () => {
-    expect(isGatewaySettingsTabVisibleInMode('network', 'simple')).toBe(true);
-    expect(isGatewaySettingsTabVisibleInMode('security', 'simple')).toBe(true);
-    expect(isGatewaySettingsTabVisibleInMode('network', 'advanced')).toBe(true);
-    expect(isGatewaySettingsTabVisibleInMode('security', 'advanced')).toBe(true);
   });
 
   it('hides local/self-hosted tabs and diagnostics in cloud mode while keeping security/notifications reachable', () => {

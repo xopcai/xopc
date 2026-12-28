@@ -50,7 +50,6 @@ import {
   SettingsPageHeader,
   SettingsTabPanel,
 } from '@/features/settings/settings-page-layout';
-import { useGatewaySettingsTabGuard } from '@/features/settings/use-settings-tab-guard';
 import { restartGatewayAfterConfigChange } from '@/features/remote-access/gateway-restart';
 import { messages, type GatewaySettingsMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -59,10 +58,6 @@ import { interaction } from '@/lib/interaction';
 import { secretInputLabelsFromGateway } from '@/lib/secret-input-labels';
 import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { docsGuidePageUrl } from '@/navigation';
-import {
-  type GatewaySettingsTabId,
-  visibleGatewaySettingsTabs,
-} from '@/navigation/settings-field-visibility';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';
@@ -75,6 +70,8 @@ function inputClassName(): string {
     'dark:border-edge',
   );
 }
+
+type GatewaySettingsTabId = 'network' | 'security';
 
 const GATEWAY_SETTINGS_TABS: readonly GatewaySettingsTabId[] = [
   'network',
@@ -274,10 +271,6 @@ function GatewayServerSettingsPanel() {
   const activeTab = parseGatewaySettingsTab(searchParams.get('tab'));
   const editingListener = activeTab === 'network' && searchParams.get('edit') === 'listener';
   const showListenerFields = showAdvanced || editingListener;
-  const visibleTabs = useMemo(
-    () => visibleGatewaySettingsTabs(GATEWAY_SETTINGS_TABS, settingsMode),
-    [settingsMode],
-  );
 
   const setActiveTab = useCallback(
     (tab: GatewaySettingsTabId) => {
@@ -293,7 +286,6 @@ function GatewayServerSettingsPanel() {
     },
     [setSearchParams],
   );
-  useGatewaySettingsTabGuard(activeTab, setActiveTab);
 
   const token = useGatewayStore((st) => st.conversationId);
   const tokenExpired = useGatewayStore((st) => st.tokenExpired);
@@ -540,7 +532,7 @@ function GatewayServerSettingsPanel() {
       {connectionSummary}
       <section className="space-y-4" aria-label={serverHeading}>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          <GatewaySettingsTabNav g={g} activeTab={activeTab} visibleTabs={visibleTabs} onChange={setActiveTab} />
+          <GatewaySettingsTabNav g={g} activeTab={activeTab} visibleTabs={GATEWAY_SETTINGS_TABS} onChange={setActiveTab} />
           <p className="text-xs leading-relaxed text-fg-muted">{serverSubtitle}</p>
         </div>
 

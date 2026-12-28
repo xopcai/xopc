@@ -7,7 +7,6 @@ import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../../agent-catalog/service.js';
 import { McpConnectionDrafts, McpDraftError } from '../../../agent/mcp/connection-drafts.js';
 import { searchSkillMarketplaces } from '../../../agent/skills/marketplace/search.js';
-import { checkUrlSafety } from '../../../agent/tools/url-safety.js';
 import { evictAllEmbeddedSessionRunners } from '../../../agent/embedded/session-runner.js';
 import { getWorkspacePath } from '../../../config/workspace-path-helpers.js';
 import { AgentPluginStore } from '../../../extensions/agent-plugins/store.js';
@@ -15,7 +14,6 @@ import { pluginAuthorizations } from '../../../extensions/agent-plugins/setup-co
 import { PluginSetupService, setupActionSchema } from '../../../extensions/agent-plugins/setup.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
 import { getGatewayPrincipal, getAssistantOwnerId } from '../../security/gateway-principal.js';
-import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { registerMobileCapabilityPanels } from './mobile-capability-panels.js';
 
@@ -23,14 +21,6 @@ const prefix = '/api/capabilities/mobile-actions';
 const install = z.strictObject({
   selection: z.uuid(),
 });
-const httpMcp = z.strictObject({
-  serverId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).refine(id => !['__proto__', 'constructor', 'prototype'].includes(id.toLowerCase())),
-  url: z.url().max(2048),
-});
-const mcpAction = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.enum(['probe', 'authorize', 'status', 'save', 'remove']) }),
-  z.strictObject({ action: z.literal('redirect'), url: z.url().max(8192) }),
-]);
 const pluginAction = z.union([
   z.strictObject({ action: z.literal('start') }),
   z.strictObject({ action: z.literal('status'), server: z.string().min(1).max(120) }),
@@ -101,39 +91,6 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     return installSkill(c, body.selection);
   }));
   registerMobileCapabilityPanels(app, deps, drafts, { search: searchSkills, install: installSkill });
-
-  /** @deprecated Superseded by the SDUI panel route `/api/capabilities/mobile-actions/panel/connections?id=mcp:setup`. Kept for older mobile clients. */
-  app.post(prefix + '/mcp', strictRateLimitMiddleware, guard(async c => {
-    const input = httpMcp.parse(await c.req.json());
-    const url = new URL(input.url);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !checkUrlSafety(url.href).safe) {
-      throw new McpDraftError(400, 'Use a public HTTPS MCP endpoint without credentials or query parameters.');
-    }
-    return drafts.create(getGatewayPrincipal(c).principalId, { serverId: input.serverId,
-      server: { type: 'http', url: url.href, xopcPublicOnly: true } });
-  }));
-  app.post(prefix + '/mcp/:id', strictRateLimitMiddleware, guard(async c => {
-    const id = z.uuid().parse(c.req.param('id'));
-    const principal = getGatewayPrincipal(c).principalId;
-    const body = mcpAction.parse(await c.req.json());
-    switch (body.action) {
-      case 'probe': {
-        const { state, toolCount, errorCode } = await drafts.probe(principal, id);
-        return { state, toolCount, errorCode };
-      }
-      case 'authorize': {
-        const { state, authorizationUrl } = drafts.authorize(principal, id);
-        return { state, authorizationUrl };
-      }
-      case 'status': {
-        const { state, authorizationUrl, toolCount } = drafts.authorization(principal, id);
-        return { state, authorizationUrl, toolCount };
-      }
-      case 'redirect': drafts.redirect(principal, id, body.url); return { state: 'authorizing' };
-      case 'save': return withGatewayConfigWriteLock(service, () => drafts.commit(principal, id, true));
-      case 'remove': drafts.remove(principal, id); return { state: 'cancelled' };
-    }
-  }));
 
   function editableAgent(c: Context) {
     const id = c.req.param('id') ?? '';

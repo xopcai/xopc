@@ -21,10 +21,6 @@ import {
   completeConnectorWebhookDelivery,
   releaseConnectorWebhookDelivery,
 } from '../../../storage/sqlite/index.js';
-import {
-  dispatchSlackWebhookViaBridge,
-  setSlackRealtimeEventPublisher,
-} from '../../../channels/slack-runtime-bridge.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
 import { ensureCloudCellCatalogWarm } from '../../cloud-cell-catalog-warm.js';
@@ -66,9 +62,6 @@ function secretsEqual(actual: string, expected: string): boolean {
 }
 
 export function registerPublicGatewayRoutes(app: Hono, service: GatewayService): void {
-  setSlackRealtimeEventPublisher((event) => {
-    service.emit('slack.event', event);
-  });
   setChannelRealtimeEventPublisher((eventName, event) => {
     service.emit(eventName, event);
   });
@@ -142,40 +135,9 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
   // Public Slack HTTP Request URLs ingress (Events API, Interactivity, Slash Commands).
   // Verified via Slack HMAC-SHA256 signingSecret inside the registered Slack webhook handler.
   app.post('/slack/*', async (c) => {
-    await ingestVerifiedCloudWebhookModelToken(c);
-    const rawBody = await c.req.text();
-    const headers: Record<string, string> = {};
-    c.req.raw.headers.forEach((value, key) => {
-      if (key === 'cookie' && isTunnelIngress(c)) return;
-      headers[key.toLowerCase()] = value;
-    });
-    const query: Record<string, string> = {};
-    new URL(c.req.url).searchParams.forEach((value, key) => {
-      query[key] = value;
-    });
-    const genericResult = await dispatchChannelWebhook({
-      method: c.req.method,
-      path: c.req.path,
-      rawBody,
-      headers,
-      query,
-    });
-    const result =
-      genericResult ??
-      (await dispatchSlackWebhookViaBridge({
-        path: c.req.path,
-        rawBody,
-        contentType: c.req.header('content-type') ?? '',
-        signature: c.req.header('x-slack-signature') ?? '',
-        timestamp: c.req.header('x-slack-request-timestamp') ?? '',
-      }));
-    if (!result) {
-      return c.json({ ok: false, error: 'Slack HTTP webhook route is not active.' }, 404);
-    }
-    if (result.body !== undefined) {
-      return c.json(result.body, result.status as 200 | 400 | 401 | 404 | 500);
-    }
-    return c.text(result.text ?? '', result.status as 200 | 400 | 401 | 404 | 500);
+    const res = await handlePluginWebhook(c);
+    if (res) return res;
+    return c.json({ ok: false, error: 'Slack HTTP webhook route is not active.' }, 404);
   });
 
   app.get('/mcp-setup/callback/mobile/:token', c => {

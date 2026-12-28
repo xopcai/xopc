@@ -171,7 +171,7 @@
       "hint": "在目标电脑运行下方命令，将 user@your-host 替换为网关主机的 SSH 地址。",
       "copy": "复制命令",
       "copied": "已复制",
-      "portFallback": "未读取到网关实际端口，如需调整请修改 --remote-port。"
+      "portFallback": "未读取到网关实际端口，如需调整请修改 -L 中的远程端口。"
     },
     "reverseProxy": {
       "title": "反向代理（自部署 HTTPS）",
