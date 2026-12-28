@@ -10,8 +10,6 @@ import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import type { OutboundMessage } from '../../channels/transport-types.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { NextTurnSuggestionService } from '../../gateway/next-turn-suggestions/service.js';
-import { saveImageArtifact } from '../../image-generation/artifact.js';
-import { claimImageJob, enqueueImageJob, updateImageJob } from '../../image-generation/repository.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import { musicArtifactPath } from '../../music-generation/artifact.js';
 import { claimMusicJob, enqueueMusicJob, updateMusicJob } from '../../music-generation/repository.js';
@@ -145,7 +143,7 @@ describe('unified media generation across channels', () => {
     service.start();
 
     try {
-      // 1) External channel (telegram): completed music + failed image
+      // 1) External channel (telegram): completed music
       const tg = createConversation({
         agentId: 'main',
         sourceChannel: 'telegram',
@@ -174,35 +172,23 @@ describe('unified media generation across channels', () => {
       writeFileSync(mp3Path, Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]));
       updateMusicJob(musicRes.job!.id, musicClaimed!.token, 'completed', { durationMs: 92_000 });
 
-      const imgRes = enqueueImageJob(tg.key, tgTranscript, 'tool-img-1', {
-        title: '星空下的猫',
-        prompt: 'A cat looking at the milky way',
-        model: 'openai/gpt-image-1',
-      });
-      const imgClaimed = claimImageJob();
-      updateImageJob(imgRes.job!.id, imgClaimed!.token, 'failed', {
-        error: 'Rate limit exceeded',
-        errorCode: 'provider_rate_limited',
-      });
-
-      // 2) Webchat: completed image triggers realtime refresh, never deliverOutbound
+      // 2) Webchat: completed music triggers realtime refresh, never deliverOutbound
       const web = createConversation({ agentId: 'main', sourceChannel: 'webchat' }, dir);
-      const webImg = enqueueImageJob(web.key, web.transcriptId!, 'tool-web-img', {
+      const webMusic = await enqueueMusicJob(web.key, web.transcriptId!, 'tool-web-music', {
         title: 'Morning Coffee',
-        prompt: 'Minimalist ceramic cup on oak table',
-        model: 'openai/gpt-image-1',
+        mode: 'instrumental',
+        prompt: 'soft piano melody',
       });
-      const webClaimed = claimImageJob();
-      const uri = await saveImageArtifact(webImg.job!.id, 0, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]), 'image/png');
-      updateImageJob(webImg.job!.id, webClaimed!.token, 'completed', {
-        artifacts: [{ index: 0, mediaUri: uri, mimeType: 'image/png' }],
-      });
+      const webClaimed = claimMusicJob();
+      const webMp3Path = musicArtifactPath(webMusic.job!.id);
+      mkdirSync(dirname(webMp3Path), { recursive: true });
+      writeFileSync(webMp3Path, Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]));
+      updateMusicJob(webMusic.job!.id, webClaimed!.token, 'completed', { durationMs: 60_000 });
 
       await service.stop();
 
-      expect(delivered).toHaveLength(2);
-      const audioMsg = delivered.find(m => m.mediaType === 'audio');
-      const errorMsg = delivered.find(m => !m.mediaType);
+      expect(delivered).toHaveLength(1);
+      const audioMsg = delivered[0];
       expect(audioMsg).toMatchObject({
         channel: 'telegram',
         chat_id: 'tg-chat-9',
@@ -211,13 +197,6 @@ describe('unified media generation across channels', () => {
         metadata: expect.objectContaining({ accountId: 'personal', conversationId: tg.key }),
       });
       expect(audioMsg?.mediaUrl).toMatch(/^data:audio\/mpeg;base64,/);
-
-      expect(errorMsg).toMatchObject({
-        channel: 'telegram',
-        chat_id: 'tg-chat-9',
-      });
-      expect(errorMsg?.content).toContain('星空下的猫');
-      expect(errorMsg?.content).toContain('Rate limit exceeded');
 
       expect(realtimeEvents.some(e => e.event === 'session.updated' && e.data.conversationId === web.key)).toBe(true);
     } finally {
@@ -232,13 +211,13 @@ describe('unified media generation across channels', () => {
 
     expect(buildMediaGenerationContextPrompt(conv.key)).toBe('');
 
-    const imgRes = enqueueImageJob(conv.key, transcriptId, 'ctx-img-1', {
-      title: 'Cyberpunk Alley',
-      prompt: 'Neon rainy alley at midnight',
-      model: 'openai/gpt-image-1',
+    const musicRes = await enqueueMusicJob(conv.key, transcriptId, 'ctx-music-1', {
+      title: 'Midnight Rain',
+      mode: 'instrumental',
+      prompt: 'rainy lo-fi ambient',
     });
-    const claimed = claimImageJob();
-    updateImageJob(imgRes.job!.id, claimed!.token, 'failed', {
+    const claimed = claimMusicJob();
+    updateMusicJob(musicRes.job!.id, claimed!.token, 'failed', {
       error: 'Content safety policy blocked this prompt',
       errorCode: 'provider_rejected',
     });
@@ -251,14 +230,15 @@ describe('unified media generation across channels', () => {
 
     const contextPrompt = buildMediaGenerationContextPrompt(conv.key);
     expect(contextPrompt).toContain('## Recent Media Generation Status');
-    expect(contextPrompt).toContain('[image] v1 "Cyberpunk Alley"');
+    expect(contextPrompt).toContain('[music] v1 "Midnight Rain"');
     expect(contextPrompt).toContain('failed');
     expect(contextPrompt).toContain('errorCode=provider_rejected');
     expect(contextPrompt).toContain('[video draft]');
     expect(contextPrompt).toContain('awaiting user confirmation');
   });
 
-  it('recomputes next-turn suggestions when an image_generation job transitions from pending to failed/completed', async () => {
+  it('recomputes next-turn suggestions when a music_generation job transitions from pending to failed/completed', async () => {
+    vi.stubEnv('MUREKA_CN_API_KEY', 'mureka-test-key');
     const conv = createConversation({ agentId: 'main', sourceChannel: 'webchat' }, dir);
     const transcriptId = getCurrentTranscriptId(conv.key)!;
     const runId = randomUUID();
@@ -270,19 +250,19 @@ describe('unified media generation across channels', () => {
       requestedDelivery: 'next',
       effectiveDelivery: 'next',
       expectedTranscriptId: transcriptId,
-      content: '画一张日落下的小猫',
+      content: '写一首轻松的吉他曲',
       origin: { type: 'endpoint', endpointId: 'web-1' },
       status: 'queued',
     });
     claimNextSessionInput(conv.key, runId);
-    appendTranscriptEntry(conv.key, { role: 'user', content: '画一张日落下的小猫', timestamp: Date.now() - 2000 }, { transcriptId });
-    appendTranscriptEntry(conv.key, { role: 'assistant', content: [{ type: 'text', text: '好的，正在帮你生成这张图片。' }] } as never, { transcriptId });
+    appendTranscriptEntry(conv.key, { role: 'user', content: '写一首轻松的吉他曲', timestamp: Date.now() - 2000 }, { transcriptId });
+    appendTranscriptEntry(conv.key, { role: 'assistant', content: [{ type: 'text', text: '好的，正在帮你生成这首曲子。' }] } as never, { transcriptId });
     finishSessionInputRun(conv.key, runId, 'completed');
 
-    const img = enqueueImageJob(conv.key, transcriptId, 'nts-img-1', {
-      title: '日落小猫',
-      prompt: 'Cute cat at sunset',
-      model: 'openai/gpt-image-1',
+    const music = await enqueueMusicJob(conv.key, transcriptId, 'nts-music-1', {
+      title: '午后吉他',
+      mode: 'instrumental',
+      prompt: 'Warm acoustic guitar',
     });
 
     const emitted: string[] = [];
@@ -294,35 +274,35 @@ describe('unified media generation across channels', () => {
       resolveModel: () => 'openai/gpt-4o-mini',
       generate: async (snapshot) => {
         seenSnapshots.push({ media: snapshot.media });
-        const imgMedia = snapshot.media.find(m => m.kind === 'image');
-        if (imgMedia?.phase === 'pending') return '帮我再准备一个竖屏构图方案';
-        if (imgMedia?.phase === 'failed') return '看看这张图为什么生成失败了';
-        return '把这张图的色调再调暖一点';
+        const musicMedia = snapshot.media.find(m => m.kind === 'music');
+        if (musicMedia?.phase === 'pending') return '帮我再准备一个舒缓版编曲';
+        if (musicMedia?.phase === 'failed') return '看看这首歌为什么生成失败了';
+        return '把节奏再放慢一点';
       },
     });
 
     try {
       expect(svc.get(conv.key, 'zh')).toEqual({ status: 'pending' });
       await vi.waitFor(() => {
-        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '帮我再准备一个竖屏构图方案' } });
+        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '帮我再准备一个舒缓版编曲' } });
       });
 
-      const claimed = claimImageJob();
-      updateImageJob(img.job!.id, claimed!.token, 'failed', {
+      const claimed = claimMusicJob();
+      updateMusicJob(music.job!.id, claimed!.token, 'failed', {
         error: 'Rate limited',
         errorCode: 'provider_rate_limited',
       });
 
       expect(emitted).toContain(conv.key);
-      // Cache invalidated because image phase & errorCode changed
+      // Cache invalidated because music phase & errorCode changed
       expect(svc.get(conv.key, 'zh')).toEqual({ status: 'pending' });
       await vi.waitFor(() => {
-        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '看看这张图为什么生成失败了' } });
+        expect(svc.get(conv.key, 'zh')).toMatchObject({ status: 'ready', suggestion: { prompt: '看看这首歌为什么生成失败了' } });
       });
       expect(seenSnapshots.at(-1)?.media).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            kind: 'image',
+            kind: 'music',
             phase: 'failed',
             errorCode: 'provider_rate_limited',
           }),

@@ -161,4 +161,82 @@ describe('generateImage runtime', () => {
       ),
     ).rejects.toThrow(/image-generation/);
   });
+
+  it('omits unsupported quality values for models without quality support instead of failing', async () => {
+    const generate = vi.fn(async (request) => {
+      expect(request.quality).toBeUndefined();
+      expect(request.aspectRatio).toBe('16:9');
+      return { images: [{ buffer: Buffer.from('img'), mimeType: 'image/png' }] };
+    });
+    const provider = buildProviderMock({
+      id: 'xopc-cloud',
+      defaultModel: 'gemini-nano-banana-2.1',
+      models: ['gemini-nano-banana-2.1'],
+      capabilities: {
+        generate: { maxCount: 1, supportsAspectRatio: true, supportsResolution: true },
+        geometry: { aspectRatios: ['1:1', '16:9'], resolutions: ['1K', '2K', '4K'] },
+        output: { formats: ['png', 'jpeg'] },
+      },
+      generateImage: generate,
+    });
+
+    for (const quality of ['high', 'auto'] as const) {
+      const result = await generateImage(
+        {
+          modelConfig: { primary: 'xopc-cloud/gemini-nano-banana-2.1' },
+          prompt: 'minimalist workbench',
+          aspectRatio: '16:9',
+          quality,
+        },
+        { getProvider: () => provider, listProviders: () => [provider] },
+      );
+      expect(result.images).toHaveLength(1);
+    }
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps quality on primary provider and adapts it when falling back to a provider without quality support', async () => {
+    const primary = buildProviderMock({
+      id: 'primary-oa',
+      capabilities: {
+        generate: { maxCount: 4, supportsSize: true },
+        geometry: { sizes: ['1024x1024'] },
+        output: { qualities: ['low', 'medium', 'high', 'auto'], formats: ['png'] },
+      },
+      generateImage: vi.fn(async (request) => {
+        expect(request.quality).toBe('high');
+        throw new ImageProviderError('rate limited', 429, true);
+      }),
+    });
+    const fallback = buildProviderMock({
+      id: 'fallback-gem',
+      capabilities: {
+        generate: { maxCount: 1, supportsAspectRatio: true },
+        geometry: { aspectRatios: ['1:1', '16:9'] },
+        output: { formats: ['png'] },
+      },
+      generateImage: vi.fn(async (request) => {
+        expect(request.quality).toBeUndefined();
+        return { images: [{ buffer: Buffer.from('ok'), mimeType: 'image/png' }] };
+      }),
+    });
+
+    const result = await generateImage(
+      {
+        modelConfig: {
+          primary: 'primary-oa/primary-oa-default',
+          fallbacks: ['fallback-gem/fallback-gem-default'],
+        },
+        prompt: 'workbench',
+        aspectRatio: '1:1',
+        quality: 'high',
+      },
+      {
+        getProvider: (id) => (id === 'primary-oa' ? primary : fallback),
+        listProviders: () => [primary, fallback],
+      },
+    );
+
+    expect(result.provider).toBe('fallback-gem');
+  });
 });

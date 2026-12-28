@@ -1,9 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 
-import { imageFileExtensionForMimeType } from '../agent/image/generation/image-assets.js';
 import { isExternalMessagingChannel } from '../channels/internal-outbound.js';
 import type { OutboundMessage } from '../channels/transport-types.js';
-import { getImageJob, parseImageJobArtifacts } from '../image-generation/repository.js';
 import { musicArtifactPath } from '../music-generation/artifact.js';
 import { getMusicJob } from '../music-generation/repository.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
@@ -18,14 +16,11 @@ import {
   type MediaGenerationChangeEvent,
   type MediaGenerationKind,
 } from './generation-changes.js';
-import { readMediaBuffer } from './store.js';
-import { tryParseMediaUri } from './uri.js';
 
 const log = createLogger('MediaGenerationDelivery');
 const deliveredJobs = new DurableState<Record<string, number>>('media-generation-delivered');
 
 const MAX_EXTERNAL_AUDIO_BYTES = 24 * 1024 * 1024;
-const MAX_EXTERNAL_IMAGE_BYTES = 24 * 1024 * 1024;
 const MAX_EXTERNAL_VIDEO_BYTES = 45 * 1024 * 1024;
 const MAX_STORED_RECEIPTS_PER_SESSION = 200;
 
@@ -66,8 +61,8 @@ function formatFailureMessage(
   error: string | null | undefined,
 ): string {
   const zh = Boolean(title && /[\u4e00-\u9fff]/.test(title)) || Boolean(error && /[\u4e00-\u9fff]/.test(error));
-  const kindZh = kind === 'music' ? '音乐' : kind === 'video' ? '视频' : '图片';
-  const kindEn = kind === 'music' ? 'Music' : kind === 'video' ? 'Video' : 'Image';
+  const kindZh = kind === 'music' ? '音乐' : '视频';
+  const kindEn = kind === 'music' ? 'Music' : 'Video';
   const label = title ? `「${title}」` : '';
   const enLabel = title ? ` "${title}"` : '';
   if (phase === 'submission_unknown') {
@@ -261,42 +256,6 @@ export class MediaGenerationDeliveryService {
       }];
     }
 
-    const job = getImageJob(conversationId, event.jobId);
-    if (!job) return [];
-    if (event.phase !== 'completed') {
-      return [{
-        channel,
-        chat_id: chatId,
-        content: formatFailureMessage('image', event.phase, job.title, job.error),
-        metadata: baseMetadata,
-      }];
-    }
-    const artifacts = parseImageJobArtifacts(job.artifacts_json);
-    const messages: OutboundMessage[] = [];
-    for (let i = 0; i < artifacts.length; i++) {
-      const artifact = artifacts[i]!;
-      const parsed = tryParseMediaUri(artifact.mediaUri);
-      if (!parsed) continue;
-      const loaded = await readMediaBuffer(parsed.id, parsed.bucket).catch(() => null);
-      if (!loaded || loaded.buffer.length === 0 || loaded.buffer.length > MAX_EXTERNAL_IMAGE_BYTES) continue;
-      const ext = imageFileExtensionForMimeType(artifact.mimeType);
-      messages.push({
-        channel,
-        chat_id: chatId,
-        content: i === 0 ? job.title : '',
-        mediaUrl: `data:${artifact.mimeType};base64,${loaded.buffer.toString('base64')}`,
-        mediaType: 'photo',
-        metadata: { ...baseMetadata, fileName: sanitizeFileName(job.title, `image-${i + 1}`, ext) },
-      });
-    }
-    if (messages.length === 0) {
-      return [{
-        channel,
-        chat_id: chatId,
-        content: `图片「${job.title}」已生成完成，但未能直接发送附件，请在 xopc Web 或桌面端查看。`,
-        metadata: baseMetadata,
-      }];
-    }
-    return messages;
+    return [];
   }
 }

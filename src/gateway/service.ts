@@ -53,7 +53,6 @@ import {
   type ArtifactBroker,
 } from '../endpoint-tools/index.js';
 import type { ExtensionLoader } from '../extensions/index.js';
-import { ImageGenerationWorker } from '../image-generation/worker.js';
 import { MediaGenerationDeliveryService } from '../media/generation-delivery.js';
 import { MessageBus } from '../infra/bus/index.js';
 import { DomainOutboxDispatcher } from '../infra/domain-outbox-dispatcher.js';
@@ -357,7 +356,6 @@ export class GatewayService {
 
   private readonly spaceWorker = new SpaceWorker();
   private readonly musicGenerationWorker = new MusicGenerationWorker(() => this.currentConfig);
-  private readonly imageGenerationWorker = new ImageGenerationWorker(() => this.currentConfig);
   private readonly videoGenerationWorker = new VideoGenerationWorker(() => this.currentConfig);
   private readonly mediaGenerationDelivery = new MediaGenerationDeliveryService({
     publishRealtime: (topic, event, data) => {
@@ -1260,7 +1258,6 @@ export class GatewayService {
     await this.notesService.initialize();
     this.videoGenerationWorker.start();
     this.musicGenerationWorker.start();
-    this.imageGenerationWorker.start();
     this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
 
@@ -1493,7 +1490,6 @@ export class GatewayService {
     await Promise.all([
       this.videoGenerationWorker.stop(),
       this.musicGenerationWorker.stop(),
-      this.imageGenerationWorker.stop(),
       this.mediaGenerationDelivery.stop(),
       this.spaceWorker.stop(),
     ]);

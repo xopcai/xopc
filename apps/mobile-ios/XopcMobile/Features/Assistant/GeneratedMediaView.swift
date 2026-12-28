@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct GeneratedImageArtifact: Decodable, Equatable, Sendable {
-    let index: Int
-    let mediaUri: String
-    let mimeType: String
-    let width: Int?
-    let height: Int?
-}
-
 struct GeneratedMediaPayload: Decodable, Equatable, Sendable {
     let id: String
     let transcriptId: String?
@@ -20,9 +12,6 @@ struct GeneratedMediaPayload: Decodable, Equatable, Sendable {
     let duration: Int?
     let resolution: String?
     let ratio: String?
-    let aspectRatio: String?
-    let count: Int?
-    let images: [GeneratedImageArtifact]?
     let revision: Int?
     let estimatedCostFen: Int?
     let estimatedCreditMicro: Int?
@@ -35,7 +24,7 @@ struct GeneratedMediaPayload: Decodable, Equatable, Sendable {
 }
 
 struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
-    enum Kind: String, Sendable { case music, video, image }
+    enum Kind: String, Sendable { case music, video }
     let kind: Kind
     let item: GeneratedMediaPayload
     var id: String {
@@ -44,7 +33,7 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
 
     var title: String {
         item.title ?? item.summary ?? AppLocalization.resolve(
-            kind == .music ? "音乐" : kind == .image ? "图片" : (isDraft ? "视频草稿" : "视频")
+            kind == .music ? "音乐" : (isDraft ? "视频草稿" : "视频")
         )
     }
 
@@ -75,7 +64,7 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
         case "running", "saving": AppLocalization.resolve("生成中")
         case "failed": AppLocalization.resolve("生成失败")
         case "submission_unknown": AppLocalization.resolve("提交结果待确认")
-        case "completed": AppLocalization.resolve(kind == .image ? "已完成" : "可播放")
+        case "completed": AppLocalization.resolve("可播放")
         default: AppLocalization.resolve("待确认")
         }
     }
@@ -84,18 +73,10 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
         switch kind {
         case .music: "music.note"
         case .video: "film"
-        case .image: "photo"
         }
     }
 
     var cardSubtitle: String {
-        if kind == .image {
-            let version = item.versionNumber.map { AppLocalization.resolve("第 \($0) 版") }
-            let parts: [String?] = completed
-                ? [AppLocalization.resolve("图片"), version]
-                : [AppLocalization.resolve("图片"), version, status]
-            return parts.compactMap(\.self).joined(separator: " · ")
-        }
         guard kind == .music else { return status }
         let version = item.versionNumber.map { AppLocalization.resolve("第 \($0) 版") }
         let length = item.durationMs.map { formatGeneratedMediaTime(Double($0) / 1000) }
@@ -107,11 +88,7 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
     }
 
     func artifactPath(_ conversationID: String) -> String {
-        jobsPath(conversationID) + "/\(id)/" + (kind == .music ? "audio" : kind == .image ? "images/0" : "video")
-    }
-
-    func imagePath(_ conversationID: String, index: Int) -> String {
-        jobsPath(conversationID) + "/\(id)/images/\(index)"
+        jobsPath(conversationID) + "/\(id)/" + (kind == .music ? "audio" : "video")
     }
 }
 
@@ -169,8 +146,7 @@ final class GeneratedMediaState {
             let request = videoRequest
             async let music: Void = refreshMusic(next, client: client)
             async let video: Void = refreshVideo(next, client: client, request: request)
-            async let image: Void = refreshImage(next, client: client)
-            _ = await (music, video, image)
+            _ = await (music, video)
             try? await Task.sleep(for: .seconds(busy || cards.contains(where: \.active) ? 3 : 20))
         }
     }
@@ -186,12 +162,6 @@ final class GeneratedMediaState {
               !Task.isCancelled, self.scope == scope, scope.accepts(result.transcriptId),
               request == videoRequest, !submitting else { return }
         applyVideo(result)
-    }
-
-    private func refreshImage(_ scope: Scope, client: GatewayClient) async {
-        guard let result = await fetch(.image, id: scope.id, client: client),
-              !Task.isCancelled, self.scope == scope, scope.accepts(result.transcriptId) else { return }
-        replace(.image, with: result.jobs)
     }
 
     private func fetch(_ kind: GeneratedMediaCard.Kind, id: String, client: GatewayClient) async -> GeneratedMediaResponse? {
@@ -277,8 +247,6 @@ struct GeneratedMediaRow: View {
     let submitting: Bool
     let error: String?
     let isMusicPlaying: Bool
-    var configuration: GatewayConfiguration?
-    var conversationID: String?
     let onPlay: () -> Void
     let onOpen: () -> Void
     let onConfirm: () -> Void
@@ -286,14 +254,14 @@ struct GeneratedMediaRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                if card.completed, card.kind != .image {
+                if card.completed {
                     Button(action: onOpen) { cardLabel }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("generated-\(card.kind.rawValue)-open-\(card.id)")
                 } else {
                     cardLabel
                 }
-                if card.completed, card.kind != .image {
+                if card.completed {
                     Button(action: onPlay) {
                         Image(systemName: isMusicPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
                             .background(.tint.opacity(0.12), in: .circle)
@@ -306,14 +274,6 @@ struct GeneratedMediaRow: View {
                                            waiting: card.item.state == "queued" || card.item.state == "submitted",
                                            paused: card.item.error != nil)
                 }
-            }
-            if card.kind == .image, card.completed,
-               let configuration, let conversationID,
-               let assets = card.item.images, !assets.isEmpty
-            {
-                generatedImageGrid(assets: Array(assets.prefix(4)),
-                                   configuration: configuration,
-                                   conversationID: conversationID)
             }
             if card.isDraft {
                 if let summary = card.item.summary, !summary.isEmpty {
@@ -375,48 +335,6 @@ struct GeneratedMediaRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(.rect)
-    }
-
-    @ViewBuilder
-    private func generatedImageGrid(assets: [GeneratedImageArtifact],
-                                    configuration: GatewayConfiguration,
-                                    conversationID: String) -> some View
-    {
-        let gallery = assets.enumerated().map { position, asset in
-            let path = card.imagePath(conversationID, index: asset.index)
-            let name = assets.count > 1 ? "\(card.title) (\(position + 1)/\(assets.count))" : card.title
-            return HistoryAttachment(
-                mediaID: "\(card.id)-\(asset.index)",
-                type: "image",
-                name: name,
-                mimeType: asset.mimeType,
-                size: nil,
-                uri: path,
-                duration: nil,
-                workspaceRelativePath: nil,
-                extractedText: nil
-            )
-        }
-        if assets.count == 1, let first = gallery.first, let src = first.uri {
-            MarkdownImageView(
-                alt: card.title,
-                source: src,
-                configuration: configuration,
-                conversationID: conversationID,
-                gallery: gallery
-            )
-        } else {
-            let stackItems = gallery.compactMap { attachment in
-                attachment.uri.map { ChatImageGalleryItem(title: attachment.name ?? card.title, source: $0, attachment: attachment) }
-            }
-            ChatImageStackView(
-                items: stackItems,
-                availableWidth: 288,
-                compact: false,
-                configuration: configuration,
-                conversationID: conversationID
-            )
-        }
     }
 }
 

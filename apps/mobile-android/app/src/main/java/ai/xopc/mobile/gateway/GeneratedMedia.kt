@@ -11,16 +11,7 @@ import org.json.JSONObject
 internal enum class GeneratedMediaKind(val path: String, val extension: String) {
   Music("music", ".mp3"),
   Video("video", ".mp4"),
-  Image("image", ".png"),
 }
-
-internal data class GeneratedImageArtifact(
-  val index: Int,
-  val mediaUri: String,
-  val mimeType: String,
-  val width: Int? = null,
-  val height: Int? = null,
-)
 
 internal data class GeneratedMediaItem(
   val id: String,
@@ -39,9 +30,6 @@ internal data class GeneratedMediaItem(
   val canConfirm: Boolean,
   val costFen: Int?,
   val creditMicro: Long?,
-  val aspectRatio: String? = null,
-  val count: Int? = null,
-  val images: List<GeneratedImageArtifact> = emptyList(),
   val errorCode: String? = null,
 ) {
   val isDraft get() = draftRevision != null
@@ -140,23 +128,6 @@ internal fun parseGeneratedMedia(response: JSONObject, kind: GeneratedMediaKind)
 }
 
 private fun parseItem(item: JSONObject, kind: GeneratedMediaKind, canConfirm: Boolean = false): GeneratedMediaItem {
-  val rawImages = item.optJSONArray("images")
-  val images = buildList {
-    for (i in 0 until (rawImages?.length() ?: 0)) {
-      val entry = rawImages?.optJSONObject(i) ?: continue
-      val mediaUri = entry.string("mediaUri") ?: continue
-      val mimeType = entry.string("mimeType") ?: "image/png"
-      add(
-        GeneratedImageArtifact(
-          index = entry.int("index") ?: i,
-          mediaUri = mediaUri,
-          mimeType = mimeType,
-          width = entry.int("width"),
-          height = entry.int("height"),
-        ),
-      )
-    }
-  }
   return GeneratedMediaItem(
     id = item.getString("id"), kind = kind, order = item.optLong("draftCreatedAt", item.optLong("createdAt")),
     title = item.string("title") ?: item.string("summary"), prompt = item.string("prompt"), lyrics = item.string("lyrics"),
@@ -165,7 +136,6 @@ private fun parseItem(item: JSONObject, kind: GeneratedMediaKind, canConfirm: Bo
     resolution = item.string("resolution"), ratio = item.string("ratio"), version = item.int("versionNumber"),
     draftRevision = item.int("revision"), canConfirm = canConfirm, costFen = item.int("estimatedCostFen"),
     creditMicro = item.optLong("estimatedCreditMicro", -1).takeIf { it >= 0 },
-    aspectRatio = item.string("aspectRatio"), count = item.int("count"), images = images,
     errorCode = item.string("errorCode"),
   )
 }

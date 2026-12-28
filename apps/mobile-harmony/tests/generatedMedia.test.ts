@@ -232,34 +232,6 @@ describe('generated media in chat', () => {
     } finally { model.stop(); }
   });
 
-  it('loads generated image jobs and anchors completed images to their assistant reply', async () => {
-    const jobId = 'c'.repeat(64);
-    const imageJob = {
-      id: jobId,
-      title: 'Sunset Cat',
-      versionNumber: 1,
-      state: 'completed',
-      count: 1,
-      images: [{ index: 0, mediaUri: `media://outbound/image-${jobId}-0.png`, mimeType: 'image/png' }],
-      createdAt: 10,
-    };
-    request.mockImplementation(async (path: string) => JSON.stringify({
-      transcriptId: 'active',
-      jobs: path === '/api/image-generation/sessions/img-chat/jobs' ? [imageJob] : [],
-    }));
-    const model = new XopcGeneratedMediaViewModel();
-    try {
-      model.observe('img-chat', 'gateway:device:img-chat:active', 'active', true, false);
-      await vi.waitFor(() => expect(model.cards).toEqual([
-        { kind: 'image', item: imageJob, draft: false, canConfirm: false },
-      ]));
-      const grouped = generatedMediaByReply(model.cards, [
-        { id: 'img-reply', role: 'assistant', text: 'Generated image', generatedMediaIds: [jobId] },
-      ]);
-      expect(grouped.get('img-reply')).toEqual(model.cards);
-    } finally { model.stop(); }
-  });
-
   it('formats generated media credit estimates using 10,000 micro-credits per credit', () => {
     expect(formatGeneratedMediaCreditEstimate(300_000, true)).toBe('预估 30.00 积分');
     expect(formatGeneratedMediaCreditEstimate(300_000, false)).toBe('Estimated 30.00 credits');

@@ -88,7 +88,6 @@ import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
 import type { GatewaySecretRequestFn } from './request-secret-tool.js';
 import { createMusicGenerationTool } from './music-generation-tool.js';
-import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
@@ -397,19 +396,19 @@ export class AgentToolsFactory {
       return isAsyncMediaChatSession(sessionMeta) ? id : undefined;
     };
     const registerAsyncMediaTools = Boolean(isAsyncMediaSession(executionConversationId)) && !executionToolPolicy.taskExecution;
-    const imageGenerateTool = registerAsyncMediaTools
-      ? null
-      : createImageGenerateTool({
-          config: cfg,
-          workspace,
-          agentId: options?.agentId ?? (cfg ? resolveDefaultAgentId() : 'main'),
-          bus,
-          getContext: () =>
-            executionToolPolicy.taskExecution
-              || (currentConversationId() && getSessionMetadata(currentConversationId()!)?.sessionType === 'heartbeat')
-              ? null
-              : this.deps.getCurrentContext(),
-        });
+    const imageGenerateTool = createImageGenerateTool({
+      config: cfg,
+      getConfig: () => this.deps.getConfig?.(),
+      workspace,
+      agentId: options?.agentId ?? (cfg ? resolveDefaultAgentId() : 'main'),
+      bus,
+      allowUnconfigured: registerAsyncMediaTools,
+      getContext: () =>
+        executionToolPolicy.taskExecution
+          || (currentConversationId() && getSessionMetadata(currentConversationId()!)?.sessionType === 'heartbeat')
+          ? null
+          : this.deps.getCurrentContext(),
+    });
     const agentId = options?.agentId;
     const resolvedAgentId = agentId
       ?? (executionConversationId ? getSessionMetadata(executionConversationId)?.agentId : undefined)
@@ -463,11 +462,6 @@ export class AgentToolsFactory {
       ? [
           createVideoDraftTool(asyncMediaConversation),
           createMusicGenerationTool(asyncMediaConversation),
-          createImageGenerationTool({
-            getConversationId: asyncMediaConversation,
-            getConfig: () => this.deps.getConfig?.(),
-            getAgentId: () => resolvedAgentId,
-          }),
         ]
       : [];
     const optionalTools = [imageGenerateTool, ...asyncMediaTools].filter((t) => t != null) as any[];

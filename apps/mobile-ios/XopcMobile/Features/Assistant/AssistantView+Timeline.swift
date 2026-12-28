@@ -716,8 +716,6 @@ extension AssistantView {
                                       submitting: generatedMedia.submitting, error: card.isDraft ? generatedMedia.error : nil,
                                       isMusicPlaying: card.kind == .music && music.track?.id == card.id
                                           && music.track?.conversationID == id && music.phase == .playing,
-                                      configuration: configuration,
-                                      conversationID: id,
                                       onPlay: { playGeneratedMedia(card, conversationID: id) },
                                       onOpen: {
                                           if card.kind == .video {

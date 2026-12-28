@@ -774,21 +774,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'image-generation-jobs',
-    samplePaths: [
-      '/api/image-generation/sessions/session-1/jobs',
-      `/api/image-generation/sessions/session-1/jobs/${'b'.repeat(64)}/images/0`,
-    ],
-    match: anyOfMatchers(
-      resourceSubpaths('/api/image-generation/sessions', ['jobs']),
-      (path) => /^\/api\/image-generation\/sessions\/[^/]+\/jobs\/[0-9a-f]{64}\/images\/[0-9]+$/.test(path),
-    ),
-    load: async () => {
-      const { registerImageGenerationRoutes } = await import('./image-generation.js');
-      return { register: registerImageGenerationRoutes };
-    },
-  },
-  {
     id: 'video-generation',
     samplePaths: [
       '/api/video-generation/settings',

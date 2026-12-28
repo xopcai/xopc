@@ -1556,8 +1556,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               GeneratedMediaRows(
                 cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
                 playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
-                loadMedia = loadConversationMedia,
-                onOpenImage = openConversationPreview,
               ) { if (trackMusicBounds) musicCardBounds = it }
             }
           }
@@ -1567,8 +1565,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             GeneratedMediaRows(
               cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
               playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia,
-              loadMedia = loadConversationMedia,
-              onOpenImage = openConversationPreview,
             ) { if (trackMusicBounds) musicCardBounds = it }
           }
         }

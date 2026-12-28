@@ -1,7 +1,6 @@
 import { useMemo, type ComponentProps } from 'react';
 import type { SecretRequestView } from '@xopcai/gateway-contract';
 
-import { useChatImageGeneration } from '@/features/chat/image/chat-image-generation';
 import { previousVideoTranscriptsId } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
@@ -46,7 +45,6 @@ export function useChatMediaTimeline({
   const sourceMusicJobId = mediaSourceId?.startsWith('music-generation:')
     ? mediaSourceId.slice('music-generation:'.length) : undefined;
   const musicTimeline = useChatMusicGeneration(videoConversationId, language, chatBusy, messages, sourceMusicJobId);
-  const imageTimeline = useChatImageGeneration(videoConversationId, language, chatBusy, messages);
 
   const secretTimelineEntries = useMemo<ChatTimelineEntry[]>(() => {
     if (!answeredSecretRequests.length) return [];
@@ -71,7 +69,7 @@ export function useChatMediaTimeline({
   }, [answeredSecretRequests, messages, secretRequestLabels]);
 
   const { chatTimelineEntries, mediaSourceIndex, mediaSourceKnown } = useMemo(() => {
-    const mediaEntries = [...videoGeneration.timelineEntries, ...musicTimeline, ...imageTimeline];
+    const mediaEntries = [...videoGeneration.timelineEntries, ...musicTimeline];
     const liveTurnStart = chatBusy
       ? messages.findLast(message => message.role === 'user' && !message.pendingSteer)?.timestamp ?? 0
       : Infinity;
@@ -92,7 +90,7 @@ export function useChatMediaTimeline({
       mediaSourceKnown: Boolean(mediaSourceId && mediaEntries.some(entry => entry.id === mediaSourceId)),
     };
   }, [
-    automationTimelineEntries, chatBusy, hasMoreHistory, historyReady, imageTimeline, mediaSourceId, messages,
+    automationTimelineEntries, chatBusy, hasMoreHistory, historyReady, mediaSourceId, messages,
     musicTimeline, secretTimelineEntries, videoGeneration.archivedSourceId, videoGeneration.timelineEntries,
   ]);
 

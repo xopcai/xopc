@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { SEEDANCE_VIDEO_MODEL_REF, type ImageGenerationSession, type MusicGenerationSession, type VideoGenerationDraft, type VideoGenerationJob, type VideoGenerationSession } from '@xopcai/gateway-contract';
+import { SEEDANCE_VIDEO_MODEL_REF, type MusicGenerationSession, type VideoGenerationDraft, type VideoGenerationJob, type VideoGenerationSession } from '@xopcai/gateway-contract';
 import { act, useRef, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -8,13 +8,11 @@ import { useChatMediaTimeline } from '../../use-chat-media-timeline';
 import { useChatTimelineScrollSync } from '../../use-chat-timeline-scroll-sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../messages.types';
-import { sessionWireToUiMessages } from '../agent-messages';
-import { useChatImageGeneration } from '../../image/chat-image-generation';
 import { useChatMusicGeneration } from '../../music/chat-music-generation';
 import { useChatVideoGeneration } from '../../video/chat-video-generation';
 
 const mediaCache = vi.hoisted(() => ({
-  data: undefined as ImageGenerationSession | MusicGenerationSession | VideoGenerationSession | undefined,
+  data: undefined as MusicGenerationSession | VideoGenerationSession | undefined,
   byKind: undefined as Record<string, unknown> | undefined,
   mutate: vi.fn(),
 }));
@@ -100,52 +98,6 @@ describe('conversation timeline', () => {
       .toEqual(['0', '1', 'music-generation:song', '2', '3']);
     expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
   });
-
-  it.each(['live', 'history', 'compact', 'stripped-wire'])('puts an image card after its originating %s reply', (source) => {
-    const imageId = 'e5a68f14618a99ab15460805fa291506cff3eec0268507b74ee7e483b28eda10';
-    const receipt = { id: imageId, workId: imageId, versionNumber: 1, state: 'queued' };
-    const toolResult = source === 'compact'
-      ? undefined
-      : JSON.stringify(source === 'live' ? { details: receipt } : receipt);
-    const list: Message[] = source === 'stripped-wire'
-      ? sessionWireToUiMessages([
-          { id: 'u1', role: 'user', turnId: 'turn-1', timestamp: 10, content: '画一张图' },
-          { id: 'a1', role: 'assistant', turnId: 'turn-1', timestamp: 15, content: '',
-            toolCalls: [{ id: 'tc1', name: 'skills_list', hasResult: true, isError: false }] },
-          { id: 'a2', role: 'assistant', turnId: 'turn-1', timestamp: 19, content: '',
-            generatedMediaIds: [imageId],
-            toolCalls: [{ id: 'tc2', name: 'image_generation', hasResult: true, isError: false }] },
-          { id: 'a3', role: 'assistant', turnId: 'turn-1', timestamp: 30, content: '已提交生成' },
-          { id: 'a4', role: 'assistant', turnId: 'turn-1', timestamp: 35, content: '' },
-        ])
-      : [
-          { role: 'user', timestamp: 10, content: [{ type: 'text', text: 'Draw a portrait' }] },
-          { role: 'assistant', startedAt: 15, timestamp: 30,
-            ...(source === 'compact' ? { generatedMediaIds: [imageId] } : {}),
-            content: [
-              { type: 'tool_use', id: 'create', name: 'image_generation',
-                status: 'done',
-                ...(toolResult ? { result: toolResult } : {}) },
-              { type: 'text', text: 'Image is queued' },
-            ] },
-        ];
-    mediaCache.data = { configured: true, jobs: [{
-      id: imageId, workId: imageId, parentId: null, versionNumber: 1, modelRef: 'image/model',
-      title: 'Portrait', prompt: 'Cinematic portrait', aspectRatio: '4:5', resolution: null, quality: null, count: 1,
-      state: 'running', error: null, createdAt: 20, images: [],
-    }] };
-    function ImageConversation() {
-      const entries = useChatImageGeneration('conversation', 'zh', false, list);
-      return <MessageList messages={list} timelineEntries={entries}
-        streaming={false} progress={null} reasoningLevel="off" registerListContentRef={() => {}} />;
-    }
-    renderTimeline(<ImageConversation />);
-    expect([...container.querySelectorAll('[data-chat-message-index], [data-chat-timeline-entry]')]
-      .map(node => node.getAttribute('data-chat-message-index') ?? node.getAttribute('data-chat-timeline-entry')))
-      .toEqual(['0', '1', `image-generation:${imageId}`]);
-    expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
-  });
-
 
   it('pages exact media with its reply and keeps unrelated jobs off a running tool reply', async () => {
     const id = 'a'.repeat(64);
@@ -266,41 +218,6 @@ describe('conversation timeline', () => {
     expect(videoPreview.querySelector('a[download]')?.getAttribute('aria-label')).toBe('下载视频');
     act(() => videoPreview.querySelector<HTMLButtonElement>('button[aria-label="关闭预览"]')!.click());
     expect(order()).toEqual(updatedOrder);
-  });
-
-  it('opens the original images in a gallery without embedding the full images in the timeline', async () => {
-    const fetchImage = vi.fn(async () => new Response(new Blob(['image'], { type: 'image/png' })));
-    const createObjectURL = vi.fn()
-      .mockReturnValueOnce('blob:cover')
-      .mockReturnValueOnce('blob:second-image')
-      .mockReturnValueOnce('blob:gallery-second-image');
-    vi.stubGlobal('fetch', fetchImage);
-    vi.stubGlobal('URL', class extends URL {
-      static createObjectURL = createObjectURL;
-      static revokeObjectURL = vi.fn();
-    });
-    mediaCache.data = { configured: true, jobs: [{
-      id: 'image', workId: 'image', parentId: null, versionNumber: 1, title: 'Coast', prompt: 'Sunset',
-      modelRef: null, aspectRatio: null, resolution: null, quality: null, count: 2, state: 'completed', error: null, createdAt: 20,
-      images: [0, 1].map(index => ({ index, mediaUri: `media://outbound/image-${index}.png`, mimeType: 'image/png' })),
-    }] };
-    const list: Message[] = [];
-    function ImageConversation() {
-      const entries = useChatImageGeneration('conversation', 'en', false, list);
-      return <MessageList messages={list} timelineEntries={entries}
-        streaming={false} progress={null} reasoningLevel="off" registerListContentRef={() => {}} />;
-    }
-    await act(async () => { renderTimeline(<ImageConversation />); });
-    expect(container.querySelector('article img')?.getAttribute('src')).toBe('blob:cover');
-    expect(fetchImage).toHaveBeenCalledTimes(2);
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Preview Coast · 1 / 2"]')!.click());
-    const gallery = document.querySelector('[role="dialog"]')!;
-    expect(gallery.querySelector('img')?.getAttribute('src')).toBe('blob:cover');
-    const next = gallery.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
-    await act(async () => { next.click(); });
-    expect(gallery.querySelector('[role="status"]')?.textContent).toBe('2 / 2');
-    expect(gallery.querySelector('img')?.getAttribute('src')).toBe('blob:gallery-second-image');
-    expect(gallery.querySelector('a[download]')?.getAttribute('href')).toContain('/images/1?download=1');
   });
 
   it('keeps music playback and download visible while showing lyrics and creation details on demand', () => {
