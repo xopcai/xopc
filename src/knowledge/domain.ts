@@ -1,4 +1,15 @@
+import type {
+  KnowledgeContentSource,
+  KnowledgeReadPolicy,
+  KnowledgeVisibilityScope,
+} from '../user-context/domain.js';
 import type { UserModelScope } from '../user-model/domain.js';
+
+export type {
+  KnowledgeContentSource,
+  KnowledgeReadPolicy,
+  KnowledgeVisibilityScope,
+};
 
 export type KnowledgeKind =
   | 'work_thread'
@@ -15,13 +26,6 @@ export type KnowledgeReviewAction = 'approve' | 'edit_and_approve' | 'reject' | 
 export type KnowledgeStatusActor = 'user' | 'agent' | 'runtime' | 'maintenance' | 'migration';
 export type KnowledgeOriginClass = 'owner' | 'agent' | 'system' | 'untrusted';
 export type KnowledgeRecordClass = 'memory' | 'source_index';
-export type KnowledgeVisibilityScope = UserModelScope['type'];
-export type KnowledgeContentSource = 'memory' | 'local_import' | 'connector';
-
-export interface KnowledgeReadPolicy {
-  scopes: readonly KnowledgeVisibilityScope[];
-  contentSources: readonly KnowledgeContentSource[];
-}
 
 export interface KnowledgeItem {
   retrievalSnippet?: string;

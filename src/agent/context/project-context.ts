@@ -13,7 +13,7 @@ import {
   listKnowledgeItems,
   searchKnowledgeItems,
   type KnowledgeReadPolicy,
-} from '../../knowledge-memory/index.js';
+} from '../../knowledge/index.js';
 import { sanitizeForPromptLiteral } from '../prompt/sanitize-for-prompt.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';

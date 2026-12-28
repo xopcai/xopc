@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { appendTranscriptEntry, closeXopcDatabase, createContextEvidence, ensureSessionRecord,
   openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../../storage/sqlite/index.js';
-import { writeKnowledgeItem } from '../../../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../../../knowledge/index.js';
 import { auth } from '../../middleware/auth.js';
 import { registerAuthenticatedLazyRouteFallback, resetLazyRouteBundlesForTests, getLoadedLazyRouteBundleIdsForTests } from '../lazy-fallback.js';
 

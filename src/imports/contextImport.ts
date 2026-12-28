@@ -1,4 +1,4 @@
-import { listKnowledgeItems, writeKnowledgeItem } from '../knowledge-memory/index.js';
+import { listKnowledgeItems, writeKnowledgeItem } from '../knowledge/index.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { digest } from './files.js';
 import type { ImportCandidate } from './types.js';

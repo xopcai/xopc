@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 
 import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
-import { reconcileAssertion, type UserAssertion } from '../user-model/index.js';
+import type { UserAssertion } from './domain.js';
+import { reconcileAssertion } from './repository.js';
 
 export interface RelationshipFollowUpRequest {
   subject: string;

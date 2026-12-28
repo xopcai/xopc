@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectTaskContext } from '../project-context.js';
 import { ProjectService } from '../../../projects/index.js';
 import type { Project } from '../../../projects/types.js';
-import { writeKnowledgeItem } from '../../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../../knowledge/index.js';
 import { resolveRoutedConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { deleteSessionRecord } from '../../../storage/sqlite/session-repository.js';
 import { buildExecutionScopeContextForPrompt } from '../execution-scope.js';

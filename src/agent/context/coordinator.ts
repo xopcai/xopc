@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
-import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
+import type { KnowledgeReadPolicy } from '../../knowledge/index.js';
 import {
   DEFAULT_SIDECAR_FIRST_REQUEST_WAIT_MS,
   getMemoryFileStore,

@@ -7,7 +7,7 @@ import {
   canUseKnowledge,
   getKnowledgeItem,
   type KnowledgeReadPolicy,
-} from '../../knowledge-memory/index.js';
+} from '../../knowledge/index.js';
 import {
   getIndexedMemoryEntryUpdatedAt,
   listIndexedMemoryEntries,

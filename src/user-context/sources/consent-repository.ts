@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
-import { PERSONAL_DOMAINS } from '../../user-model/domain.js';
+import { PERSONAL_DOMAINS } from '../domain.js';
 import type { UnderstandingConsentReceipt } from './types.js';
 
 const CONSENT_FIELDS = new Set([

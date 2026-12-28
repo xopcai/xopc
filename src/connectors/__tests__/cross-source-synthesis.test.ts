@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
-import { listKnowledgeItems } from '../../knowledge-memory/index.js';
+import { listKnowledgeItems } from '../../knowledge/index.js';
 import {
   closeXopcDatabase,
   openXopcDatabase,

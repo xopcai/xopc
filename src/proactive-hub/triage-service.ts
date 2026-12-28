@@ -5,7 +5,7 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
-import { listKnowledgeItems } from '../knowledge-memory/index.js';
+import { listKnowledgeItems } from '../knowledge/index.js';
 import { assistantConversationState } from '../assistant/conversation-state.js';
 import {
   buildEventDeliveryDedupeKey,

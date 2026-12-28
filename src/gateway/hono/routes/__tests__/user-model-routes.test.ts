@@ -14,7 +14,7 @@ import {
 } from '../../../../storage/sqlite/index.js';
 import { upsertUnderstandingSourceGrant } from '../../../../user-context/sources/repository.js';
 import { linkAssertionEvidence, reconcileAssertion } from '../../../../user-model/index.js';
-import { writeKnowledgeItem } from '../../../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../../../knowledge/index.js';
 import { registerUserModelRoutes } from '../user-model.js';
 
 describe('user model routes', () => {

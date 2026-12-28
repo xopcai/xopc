@@ -4,7 +4,7 @@ import {
   searchKnowledgeItems,
   listKnowledgeItems,
   canUseKnowledge,
-} from '../../knowledge-memory/index.js';
+} from '../../knowledge/index.js';
 import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';

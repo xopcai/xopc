@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ResponseLanguageSchema } from '../i18n/response-language.js';
-import type { KnowledgeReadPolicy } from '../knowledge-memory/domain.js';
+import type { KnowledgeReadPolicy } from './domain.js';
 
 export const DEFAULT_ASSISTANT_IDLE_COMPACTION = {
   enabled: true,

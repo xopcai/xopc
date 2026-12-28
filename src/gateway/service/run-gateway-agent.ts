@@ -28,7 +28,7 @@ import {
   updateAsyncLogContext,
 } from '../../utils/logger.js';
 import { getConversationRouting } from '../../routing/session-key.js';
-import { recordExplicitRelationshipFollowUp } from '../../user-context/relationship-continuity.js';
+import { recordExplicitRelationshipFollowUp } from '../../user-model/relationship-continuity.js';
 import { markdownNotificationPreview } from '../../notifications/plain-text.js';
 import { resolveExecutionContext } from '../../tasks/execution-context.js';
 import { TaskRunCoordinator } from '../../tasks/task-run-coordinator.js';

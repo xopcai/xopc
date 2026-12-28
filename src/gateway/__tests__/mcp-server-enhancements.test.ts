@@ -16,7 +16,7 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { fileResourceId } from '../../files/file-service.js';
-import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../knowledge/index.js';
 import { createMcpConnection, listMcpConnections, MCP_BRIDGE_PATH } from '../../mcp/connection-grants.js';
 import { MCP_TOOLSETS, resolveMcpToolsetCapabilities } from '../../mcp/product-tools.js';
 import { grantRemoteMcpConnection } from '../../mcp/remote-grants.js';

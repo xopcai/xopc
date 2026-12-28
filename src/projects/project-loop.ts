@@ -1,6 +1,6 @@
 import type { TaskOperationalState } from '@xopcai/gateway-contract';
 
-import type { KnowledgeItem } from '../knowledge-memory/index.js';
+import type { KnowledgeItem } from '../knowledge/index.js';
 import type { ProjectWithDetails } from './types.js';
 
 export type ProjectAttentionItem = {

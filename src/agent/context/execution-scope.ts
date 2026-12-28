@@ -7,7 +7,7 @@ import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js
 import { getTaskExecutionBrief } from '../../tasks/task-context-assembler.js';
 
 import { buildActiveProjectContextForPrompt } from './project-context.js';
-import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
+import type { KnowledgeReadPolicy } from '../../knowledge/index.js';
 
 const MAX_OBJECTIVE_TEXT = 1200;
 const MAX_CRITERIA = 12;

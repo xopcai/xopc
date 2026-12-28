@@ -1,7 +1,7 @@
 import { isOwnerIdentity } from './identity-bindings.js';
 
 import type { Config } from '../config/schema.js';
-import type { KnowledgeReadPolicy } from '../knowledge-memory/index.js';
+import type { KnowledgeReadPolicy } from './domain.js';
 import { resolveKnowledgeReadPolicy } from './config.js';
 import { getConversationRouting } from '../routing/session-key.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';

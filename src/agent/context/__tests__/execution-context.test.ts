@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 
 import { getMemoryFileStore, resetMemoryFileStoreForTest } from '../../../memory-store/index.js';
-import { writeKnowledgeItem } from '../../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../../knowledge/index.js';
 import {
   closeXopcDatabase,
   createCollaborationRule,

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import type { Config } from '../../config/schema.js';
-import { getKnowledgeItem } from '../../knowledge-memory/index.js';
+import { getKnowledgeItem } from '../../knowledge/index.js';
 import {
   closeXopcDatabase,
   getKnowledgeSourceCursor,

@@ -13,7 +13,7 @@ import { ExecutionContextCoordinator } from '../coordinator.js';
 import { resolveUserContextSessionAccess } from '../../../user-context/access-policy.js';
 import { AgentManager } from '../../agent-manager.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { writeKnowledgeItem } from '../../../knowledge-memory/index.js';
+import { writeKnowledgeItem } from '../../../knowledge/index.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, createCollaborationRule } from '../../../storage/sqlite/index.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { appendTranscriptEntry, searchSessionTranscript } from '../../../storage/sqlite/transcript-repository.js';
