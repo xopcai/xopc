@@ -907,8 +907,7 @@ describe('stripToolDetailsFromClientHistory and tool call detail lookups', () =>
     expect(findToolCallDetailInTranscriptRows(rows, 'missing')).toBeNull();
   });
 
-  it('preserves generatedMediaIds for image, music, and video tools when stripping tool details', () => {
-    const imageId = 'a'.repeat(64);
+  it('preserves generatedMediaIds for music and video tools when stripping tool details', () => {
     const musicId = 'b'.repeat(64);
     const videoId = '7c3ed84c-9a9b-4ac8-8479-738197a2816a';
     const rows = [
@@ -916,17 +915,9 @@ describe('stripToolDetailsFromClientHistory and tool call detail lookups', () =>
         role: 'assistant',
         turnId: 'turn-1',
         content: [
-          { type: 'toolCall', id: 'tc-img', name: 'image_generation', arguments: { action: 'generate', title: 'Portrait' } },
           { type: 'toolCall', id: 'tc-mus', name: 'music_generation', arguments: { action: 'generate', title: 'Morning' } },
           { type: 'toolCall', id: 'tc-vid', name: 'video_draft', arguments: { action: 'create' } },
         ],
-      },
-      {
-        role: 'toolResult',
-        turnId: 'turn-1',
-        toolCallId: 'tc-img',
-        content: [{ type: 'text', text: JSON.stringify({ id: imageId, state: 'queued' }) }],
-        details: { id: imageId, state: 'queued' },
       },
       {
         role: 'toolResult',
@@ -946,11 +937,11 @@ describe('stripToolDetailsFromClientHistory and tool call detail lookups', () =>
 
     const full = transcriptRowsToClientHistory(rows);
     const stripped = stripToolDetailsFromClientHistory(full);
-    expect(stripped[0]!.generatedMediaIds).toEqual([imageId, musicId, videoId]);
+    expect(stripped[0]!.generatedMediaIds).toEqual([musicId, videoId]);
     expect(stripped[0]!.toolCalls?.every((call) => call.result === undefined && call.details === undefined && call.hasResult === true)).toBe(true);
 
     const viaOpt = transcriptRowsToClientHistory(rows, { includeToolDetails: false });
-    expect(viaOpt[0]!.generatedMediaIds).toEqual([imageId, musicId, videoId]);
+    expect(viaOpt[0]!.generatedMediaIds).toEqual([musicId, videoId]);
     expect(viaOpt[0]!.toolCalls?.every((call) => call.result === undefined && call.details === undefined && call.hasResult === true)).toBe(true);
   });
 

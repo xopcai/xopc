@@ -1,11 +1,11 @@
-import type { ImageJobState, MusicJobState, VideoGenerationState } from '@xopcai/gateway-contract';
+import type { MusicJobState, VideoGenerationState } from '@xopcai/gateway-contract';
 
 import { afterSqliteCommit } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('MediaGeneration');
 
-export type MediaGenerationKind = 'music' | 'video' | 'image';
+export type MediaGenerationKind = 'music' | 'video';
 export type MediaGenerationPhase = 'pending' | 'completed' | 'failed' | 'submission_unknown';
 
 export interface MediaGenerationChangeEvent {
@@ -22,7 +22,7 @@ type MediaGenerationListener = (
 
 const listeners = new Set<MediaGenerationListener>();
 
-export function mediaGenerationPhase(state: ImageJobState | MusicJobState | VideoGenerationState): MediaGenerationPhase {
+export function mediaGenerationPhase(state: MusicJobState | VideoGenerationState): MediaGenerationPhase {
   switch (state) {
     case 'completed':
     case 'failed':

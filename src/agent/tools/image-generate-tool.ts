@@ -5,6 +5,8 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import type { Config } from '../../config/schema.js';
 import { getAgentDefaultImageGenerationModelConfig } from '../../config/schema.js';
+import { applyAigcComplianceToMediaBuffer } from '../../compliance/aigc-metadata.js';
+import { resolveCompliancePolicy } from '../../compliance/profiles.js';
 import { isFailoverError } from '../failover-error.js';
 import { buildSetupRecoveryHint } from '../../self-config/recovery.js';
 import {
@@ -14,6 +16,10 @@ import {
   parseImageDataUrl,
   sniffImageMimeType,
 } from '../image/generation/image-assets.js';
+import {
+  formatImageCapabilitiesSummary,
+  resolveImageModelCapabilities,
+} from '../image/generation/option-adapter.js';
 import {
   generateImage,
   listImageGenerationProvidersSummary,
@@ -29,6 +35,8 @@ import type {
 } from '../image/generation/types.js';
 import { applyImageGenerationModelConfigDefaults } from '../image/image-helpers.js';
 import type { ToolModelConfig } from '../image/tool-model-config.js';
+import { readMediaBuffer } from '../../media/store.js';
+import { tryParseMediaUri } from '../../media/uri.js';
 import { buildOutboundMediaMetadata, persistToolMedia } from './tool-media.js';
 import {
   buildSharedImageGenerationProperties,
@@ -55,11 +63,11 @@ const ImageGenerateToolSchema = Type.Object({
   model: Type.Optional(Type.String({ description: 'Optional provider/model override.' })),
   filename: Type.Optional(Type.String({ description: 'Optional basename hint for saved files.' })),
   size: Type.Optional(Type.String({ description: 'Optional pixel size (e.g. 1024x1024).' })),
-  imageUri: Type.Optional(Type.String({ description: 'Reference workspace path or data:image/... URL for editing.' })),
+  imageUri: Type.Optional(Type.String({ description: 'Reference media:// URI, workspace path, or data:image/... URL for editing.' })),
   inputImages: Type.Optional(
     Type.Array(
       Type.Object({
-        source: Type.String({ description: 'Workspace-relative path or data:image/... URL.' }),
+        source: Type.String({ description: 'media:// URI, workspace-relative path, or data:image/... URL.' }),
       }),
       { description: 'Reference images for edit mode.' },
     ),
@@ -144,6 +152,20 @@ async function loadInputImages(params: {
       const parsed = imageAssetFromDataUrl(trimmed);
       if (!parsed) throw new ToolInputError('Invalid data URL in inputImages[].source.');
       out.push(parsed);
+      continue;
+    }
+    if (/^media:\/\//i.test(trimmed)) {
+      const parsed = tryParseMediaUri(trimmed);
+      if (!parsed) throw new ToolInputError('Invalid media:// URI in inputImages[].source.');
+      let loaded: { buffer: Buffer; path: string };
+      try {
+        loaded = await readMediaBuffer(parsed.id, parsed.bucket);
+      } catch (e) {
+        const em = e instanceof Error ? e.message : String(e);
+        throw new ToolInputError(`inputImages[].source media not readable: ${em}`);
+      }
+      const mimeType = mimeTypeFromFileName(loaded.path) ?? sniffImageMimeType(loaded.buffer).mimeType;
+      out.push({ buffer: loaded.buffer, mimeType, fileName: path.basename(loaded.path) });
       continue;
     }
     if (/^https?:\/\//i.test(trimmed)) {
@@ -253,33 +275,34 @@ async function saveGeneratedImages(params: {
 
 export function createImageGenerateTool(options: {
   config?: Config;
+  getConfig?: () => Config | undefined;
   workspace: string;
   agentId: string;
   bus?: MessageBus;
+  allowUnconfigured?: boolean;
   getContext?: () => { channel: string; chatId: string; metadata?: Record<string, unknown> } | null;
 }): AgentTool<any, Record<string, unknown>> | null {
-  const imageGenerationModelConfig = resolveImageGenerationModelConfigForTool({
-    cfg: options.config,
+  const resolveCfg = () => options.getConfig?.() ?? options.config;
+  const initialModelConfig = resolveImageGenerationModelConfigForTool({
+    cfg: resolveCfg(),
     agentId: options.agentId,
   });
-  if (!imageGenerationModelConfig) {
+  if (!initialModelConfig && !options.allowUnconfigured) {
     return null;
   }
 
-  const effectiveCfg =
-    applyImageGenerationModelConfigDefaults(options.config, imageGenerationModelConfig) ??
-    options.config;
-
-  const primaryRef = imageGenerationModelConfig.primary;
-  const primaryProvider = primaryRef ? getImageGenerationProvider(primaryRef.slice(0, primaryRef.indexOf('/'))) : undefined;
-  const primaryModel = primaryRef?.slice(primaryRef.indexOf('/') + 1);
-  const capabilities = primaryModel ? primaryProvider?.modelCapabilities?.[primaryModel] ?? primaryProvider?.capabilities : undefined;
+  const primaryRef = initialModelConfig?.primary;
+  const capabilities = resolveImageModelCapabilities(primaryRef);
+  const capabilitySummary = capabilities ? formatImageCapabilitiesSummary(capabilities) : '';
+  const modelHint = primaryRef
+    ? ` with ${primaryRef}${capabilitySummary ? ` (${capabilitySummary})` : ''}`
+    : '';
 
   return {
     name: 'image_generation',
     label: 'Image Generation',
     description:
-      `Generate/edit images with ${primaryRef}${capabilities ? ` (${JSON.stringify(capabilities)})` : ''}. Omit optional params unless needed; use action="list" to inspect providers. Saves under workspace/media/generated/ and attaches automatically—do not call send_media.`,
+      `Generate or edit images${modelHint}. Omit optional params (quality, resolution, outputFormat, background, aspectRatio) unless requested and supported; use action="list" to inspect providers. Saves under workspace/media/generated/ and attaches images directly to the reply—do not call send_media.`,
     parameters: ImageGenerateToolSchema,
     async execute(
       _toolCallId: string,
@@ -287,15 +310,27 @@ export function createImageGenerateTool(options: {
     ): Promise<AgentToolResult<Record<string, unknown>>> {
       const params = args as Record<string, unknown>;
       const action = (readStringParam(params, 'action') || 'generate').toLowerCase();
+      const currentCfg = resolveCfg();
+      const currentModelConfig = resolveImageGenerationModelConfigForTool({
+        cfg: currentCfg,
+        agentId: options.agentId,
+      }) ?? initialModelConfig;
       if (action === 'list' || action === 'inspect') {
         const providers = listImageGenerationProvidersSummary();
+        const activeRef = currentModelConfig?.primary ?? null;
+        const activeCapabilities = resolveImageModelCapabilities(activeRef);
         const lines = providers.flatMap((p) => [
           `${p.id}${p.defaultModel ? ` (default ${p.defaultModel})` : ''}`,
           `  models: ${p.models.join(', ')}`,
         ]);
         return {
           content: [{ type: 'text', text: lines.join('\n') }],
-          details: { providers },
+          details: {
+            configured: Boolean(activeRef),
+            modelRef: activeRef,
+            ...(activeCapabilities ? { capabilities: activeCapabilities } : {}),
+            providers,
+          },
         };
       }
       if (action !== 'generate') {
@@ -314,6 +349,27 @@ export function createImageGenerateTool(options: {
       }
 
       const modelOverride = readStringParam(params, 'model');
+      if (!currentModelConfig && !modelOverride) {
+        const msg = 'No image generation model is configured.';
+        const setupRecovery = buildSetupRecoveryHint({
+          scene: 'models',
+          capability: 'image-generation',
+          reason: msg,
+          resumeObjective: prompt,
+        });
+        return {
+          content: [{
+            type: 'text',
+            text: `Image generation failed: ${msg}\n${setupRecovery.nextAction}`,
+          }],
+          details: { error: 'generation_failed', reason: 'config', setupRecovery },
+        };
+      }
+
+      const effectiveCfg = currentModelConfig
+        ? (applyImageGenerationModelConfigDefaults(currentCfg, currentModelConfig) ?? currentCfg)
+        : currentCfg;
+
       const filename = readStringParam(params, 'filename') ?? readStringParam(params, 'title');
       const size = readStringParam(params, 'size');
       const aspectRatio = readStringParam(params, 'aspectRatio');
@@ -354,7 +410,7 @@ export function createImageGenerateTool(options: {
         const result = await generateImage({
           cfg: effectiveCfg,
           agentId: options.agentId,
-          modelConfig: imageGenerationModelConfig,
+          ...(currentModelConfig ? { modelConfig: currentModelConfig } : {}),
           prompt,
           ...(modelOverride ? { modelOverride } : {}),
           count,
@@ -366,15 +422,27 @@ export function createImageGenerateTool(options: {
           ...(background ? { background } : {}),
           ...(inputImages.length > 0 ? { inputImages } : {}),
           ...(providerOptions ? { providerOptions } : {}),
-          ...(imageGenerationModelConfig.timeoutMs ? { timeoutMs: imageGenerationModelConfig.timeoutMs } : {}),
-          ...(imageGenerationModelConfig.autoProviderFallback
+          ...(currentModelConfig?.timeoutMs ? { timeoutMs: currentModelConfig.timeoutMs } : {}),
+          ...(currentModelConfig?.autoProviderFallback
             ? { autoProviderFallback: true }
             : {}),
         });
 
+        const compliancePolicy = resolveCompliancePolicy(effectiveCfg);
+        const batchId = randomBytes(8).toString('hex');
+        const labeledImages = result.images.map((image, index) => ({
+          ...image,
+          buffer: applyAigcComplianceToMediaBuffer(image.buffer, image.mimeType, {
+            policy: compliancePolicy,
+            produceId: `image:${batchId}:${index}`,
+            isCloudOrigin: result.provider === 'xopc-cloud',
+            contentProducerOverride: result.provider,
+          }).buffer,
+        }));
+
         const paths = await saveGeneratedImages({
           workspace: options.workspace,
-          images: result.images,
+          images: labeledImages,
           ...(filename ? { filenameHint: filename } : {}),
         });
 
@@ -382,7 +450,7 @@ export function createImageGenerateTool(options: {
           path.relative(options.workspace, p).split(path.sep).join('/'),
         );
         const media = await Promise.all(
-          result.images.map((image, index) =>
+          labeledImages.map((image, index) =>
             persistToolMedia({
               buffer: image.buffer,
               filePath: paths[index]!,
@@ -394,8 +462,8 @@ export function createImageGenerateTool(options: {
         const deliveryCtx = options.getContext?.();
         let deliveredToChannel: string | undefined;
         if (options.bus && deliveryCtx && isExternalMessagingChannel(deliveryCtx.channel)) {
-          for (let index = 0; index < result.images.length; index += 1) {
-            const image = result.images[index]!;
+          for (let index = 0; index < labeledImages.length; index += 1) {
+            const image = labeledImages[index]!;
             const item = media[index]!;
             const outboundMetadata = buildOutboundMediaMetadata(deliveryCtx.metadata, item.name);
             await options.bus.publishOutbound({
@@ -413,7 +481,7 @@ export function createImageGenerateTool(options: {
         const lines: string[] = [
           `Generated and published ${paths.length} image(s) with ${result.provider}/${result.model}.`,
           ...(deliveredToChannel ? [`Delivered ${paths.length} image(s) directly to ${deliveredToChannel}.`] : []),
-          'In a Task, published artifacts are attached automatically when the run completes.',
+          'Generated images are attached directly to the reply automatically.',
           ...paths.map((p) => `Saved: ${p}`),
         ];
 

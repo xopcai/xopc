@@ -1,5 +1,5 @@
 import { assertProviderUsage } from '../../../providers/model-usage.js';
-import { ImageProviderError, normalizeImageGeometry } from '@xopcai/image-providers';
+import { ImageProviderError } from '@xopcai/image-providers';
 
 import type { Config } from '../../../config/schema.js';
 import { PROVIDER_ENV_MAP } from '../../../providers/env-keys.js';
@@ -13,6 +13,7 @@ import {
 } from '../../media-generation/index.js';
 import { describeFailoverError, isFailoverError, type FallbackAttempt } from '../../failover-error.js';
 import { parseImageGenerationModelRef } from './model-ref.js';
+import { adaptImageOptionsForCapabilities } from './option-adapter.js';
 import { validateImageGenerationRequest } from './validation.js';
 import {
   getImageGenerationProvider,
@@ -99,7 +100,11 @@ export async function generateImage(
       const capabilityProvider = modelCapabilities
         ? { ...provider, capabilities: modelCapabilities }
         : provider;
-      const candidateParams = normalizeImageGeometry(params, capabilityProvider.capabilities, Boolean(params.inputImages?.length));
+      const candidateParams = adaptImageOptionsForCapabilities(
+        params,
+        capabilityProvider.capabilities,
+        Boolean(params.inputImages?.length),
+      );
       validateImageGenerationRequest({
         provider: capabilityProvider,
         ...candidateParams,

@@ -1,4 +1,3 @@
-import { parseImageJobArtifacts } from '../image-generation/repository.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getCurrentTranscriptId } from '../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -21,16 +20,6 @@ interface VideoStatusRow {
   duration: number;
   ratio: string;
   resolution: string;
-  error: string | null;
-}
-
-interface ImageStatusRow {
-  id: string;
-  title: string;
-  version_number: number;
-  state: string;
-  artifacts_json: string;
-  error_code: string | null;
   error: string | null;
 }
 
@@ -78,18 +67,6 @@ export function buildMediaGenerationContextPrompt(conversationId: string): strin
         ? formatErrorSuffix(row.error_code, row.error)
         : '';
       lines.push(`- [music] v${row.version_number} ${JSON.stringify(row.title)} (id=${row.id}, mode=${row.mode}) — ${row.state}${duration}${err}`);
-    }
-
-    const imageRows = db.prepare(`SELECT id, title, version_number, state, artifacts_json, error_code, error
-      FROM image_generation_jobs
-      WHERE conversation_id = ? AND transcript_id = ?
-      ORDER BY created_at DESC, rowid DESC LIMIT 4`)
-      .all(conversationId, transcriptId) as unknown as ImageStatusRow[];
-    for (const row of imageRows) {
-      const count = row.state === 'completed' ? parseImageJobArtifacts(row.artifacts_json).length : 0;
-      const countLabel = count > 0 ? ` (${count} image${count > 1 ? 's' : ''})` : '';
-      const err = row.state === 'failed' ? formatErrorSuffix(row.error_code, row.error) : '';
-      lines.push(`- [image] v${row.version_number} ${JSON.stringify(row.title)} (id=${row.id}) — ${row.state}${countLabel}${err}`);
     }
 
     const videoRows = db.prepare(`SELECT id, state, duration, ratio, resolution, error

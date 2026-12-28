@@ -16,7 +16,7 @@ function generationId(block: ToolUseContent): string | undefined {
   }
 }
 
-export type MediaGenerationToolName = 'music_generation' | 'video_draft' | 'image_generation';
+export type MediaGenerationToolName = 'music_generation' | 'video_draft';
 
 export function findMediaGenerationReplyIndexes(messages: readonly Message[], toolName: MediaGenerationToolName) {
   const indexes = new Map<string, number>();
@@ -37,11 +37,11 @@ export function findMediaGenerationReplyIndexes(messages: readonly Message[], to
 
 export const previousVideoTranscriptsId = 'video-generation:previous-transcripts';
 
-export function mediaTimelineId(kind: 'music' | 'video' | 'image', jobId: string): string {
+export function mediaTimelineId(kind: 'music' | 'video', jobId: string): string {
   return `${kind}-generation:${jobId}`;
 }
 
 export function isMediaTimelineId(value: string | null | undefined): value is string {
-  return value != null && /^(music|video|image)-generation:[a-z0-9-]+$/i.test(value)
+  return value != null && /^(music|video)-generation:[a-z0-9-]+$/i.test(value)
     && value !== previousVideoTranscriptsId;
 }

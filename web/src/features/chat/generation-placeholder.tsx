@@ -1,4 +1,4 @@
-import { ImageIcon, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
 import { cn } from '@/lib/cn';
@@ -9,7 +9,7 @@ const waveform = [5, 8, 11, 7, 13, 21, 11, 19, 29, 17, 24, 32, 20, 13, 23, 29, 1
 const frames = ['before', 'current', 'after'] as const;
 
 export function GenerationPlaceholder({ kind, waiting = false, paused = false, className, style }: {
-  kind: 'image' | 'music' | 'video' | 'preview';
+  kind: 'music' | 'video' | 'preview';
   waiting?: boolean;
   paused?: boolean;
   className?: string;
@@ -18,11 +18,6 @@ export function GenerationPlaceholder({ kind, waiting = false, paused = false, c
   return (
     <div aria-hidden="true" data-generation-placeholder={kind} data-waiting={waiting || undefined}
       data-paused={paused || undefined} className={cn('generation-placeholder relative rounded-lg', className)} style={style}>
-      {kind === 'image' && (
-        <div className="generation-image-focus">
-          <span className="generation-image-frame"><ImageIcon className="size-6" strokeWidth={1.4} /></span>
-        </div>
-      )}
       {kind === 'music' && (
         <div className="generation-waveform">
           {waveform.map((height, index) => (

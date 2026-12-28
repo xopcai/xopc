@@ -12,12 +12,14 @@ const PNG_BASE64 = PNG_HEADER.toString('base64');
 
 const generateImageMock = vi.fn();
 const saveMediaBufferMock = vi.fn();
+const readMediaBufferMock = vi.fn();
 
 vi.mock('../../../media/store.js', () => ({
   MEDIA_MAX_BYTES: 5 * 1024 * 1024,
   MEDIA_ARTIFACT_MAX_BYTES: 50 * 1024 * 1024,
   mimeTypeFromMediaPath: () => 'image/png',
   saveMediaBuffer: (...args: unknown[]) => saveMediaBufferMock(...args),
+  readMediaBuffer: (...args: unknown[]) => readMediaBufferMock(...args),
 }));
 
 vi.mock('../../image/generation/runtime.js', () => ({
@@ -52,6 +54,7 @@ beforeEach(async () => {
   workspace = await mkdtemp(path.join(os.tmpdir(), 'xopc-img-tool-'));
   generateImageMock.mockReset();
   saveMediaBufferMock.mockReset();
+  readMediaBufferMock.mockReset();
   saveMediaBufferMock.mockResolvedValue({
     id: 'generated---id.png',
     bucket: 'outbound',
@@ -349,4 +352,56 @@ it('does not publish generated images to bus for webchat sessions', async () => 
   await tool.execute('tc-webchat', { prompt: 'portrait' } as any, {} as any, () => {});
 
   expect(publishOutbound).not.toHaveBeenCalled();
+});
+
+it('loads media:// reference images for interactive chat editing', async () => {
+  readMediaBufferMock.mockResolvedValueOnce({
+    buffer: PNG_HEADER,
+    path: '/state/media/inbound/upload-1.png',
+  });
+  generateImageMock.mockResolvedValueOnce({
+    images: [{ buffer: PNG_HEADER, mimeType: 'image/png' }],
+    provider: 'mock',
+    model: 'mock-default',
+    attempts: [],
+  });
+  const tool = makeTool();
+
+  await tool.execute('tc-media-uri', { prompt: 'make it warmer', imageUri: 'media://inbound/upload-1.png' } as any, {} as any, () => {});
+
+  expect(readMediaBufferMock).toHaveBeenCalledWith('upload-1.png', 'inbound');
+  const call = generateImageMock.mock.calls[0]?.[0];
+  expect(call.inputImages).toHaveLength(1);
+  expect(call.inputImages[0].fileName).toBe('upload-1.png');
+  expect(call.inputImages[0].mimeType).toBe('image/png');
+});
+
+it('embeds GB 45438 AIGC metadata in saved generated PNGs when compliance profile is active', async () => {
+  const { readAigcMetadata } = await import('../../../compliance/aigc-metadata.js');
+  const validPng = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
+      + '0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex',
+  );
+  generateImageMock.mockResolvedValueOnce({
+    images: [{ buffer: validPng, mimeType: 'image/png' }],
+    provider: 'mock',
+    model: 'mock-default',
+    attempts: [],
+  });
+  const cfg = ConfigSchema.parse({
+    compliance: {
+      profile: 'cn-gb45438',
+      identity: { contentProducer: 'xopc-cn-test' },
+    },
+  });
+  const tool = makeTool(cfg);
+
+  await tool.execute('tc-aigc', { prompt: 'sunset' } as any, {} as any, () => {});
+
+  const persistedBuffer = saveMediaBufferMock.mock.calls[0]?.[0] as Buffer;
+  expect(readAigcMetadata(persistedBuffer, 'image/png')).toMatchObject({
+    Label: '1',
+    ContentProducer: 'mock',
+  });
 });

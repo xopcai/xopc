@@ -388,7 +388,7 @@ function toolCallsWithResults(
 export function extractGeneratedMediaId(
   call: { name: string; isError?: boolean; details?: unknown; result?: string },
 ): string | undefined {
-  if (call.isError || (call.name !== 'music_generation' && call.name !== 'image_generation' && call.name !== 'video_draft')) {
+  if (call.isError || (call.name !== 'music_generation' && call.name !== 'video_draft')) {
     return undefined;
   }
   const pattern = call.name === 'video_draft'

@@ -502,7 +502,7 @@ describe('React chat Markdown', () => {
   });
 
   it('loads authenticated media://, xopc-file:, and gateway /api image sources in Markdown without breaking', async () => {
-    const urls = ['blob:media-1', 'blob:file-1', 'blob:gen-1', 'blob:read-1'];
+    const urls = ['blob:media-1', 'blob:file-1', 'blob:note-1', 'blob:read-1'];
     let urlIdx = 0;
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => urls[urlIdx++] ?? 'blob:extra');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -512,7 +512,7 @@ describe('React chat Markdown', () => {
     const md = [
       `![Generated](media://outbound/image-${jobId}-0.png)`,
       '![Uploaded](xopc-file:doc-1)',
-      `![JobImage](/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0)`,
+      '![NoteImage](/api/notes/note-1/media/att-1)',
       '![ReadApi](/api/media/read?uri=media://outbound/photo.png&conversationId=chat-1)',
     ].join('\n\n');
 
@@ -527,7 +527,7 @@ describe('React chat Markdown', () => {
     expect(loadMedia).toHaveBeenCalledTimes(3);
     expect(loadMedia).toHaveBeenNthCalledWith(1, `media://outbound/image-${jobId}-0.png`);
     expect(loadMedia).toHaveBeenNthCalledWith(2, 'xopc-file:doc-1');
-    expect(loadMedia).toHaveBeenNthCalledWith(3, `/api/image-generation/sessions/chat-1/jobs/${jobId}/images/0`);
+    expect(loadMedia).toHaveBeenNthCalledWith(3, '/api/notes/note-1/media/att-1');
     const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Next image"]')!;
     await act(async () => nextBtn.click());
     expect(loadMedia).toHaveBeenCalledTimes(4);

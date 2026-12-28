@@ -36,27 +36,6 @@
   --generation-cycle: 5.4s;
 }
 
-.generation-image-focus {
-  display: grid;
-  width: min(60%, 4.75rem);
-  aspect-ratio: 1;
-  place-items: center;
-  border-radius: 32%;
-  border: 1px solid var(--generation-line);
-}
-
-.generation-image-frame {
-  display: grid;
-  width: 68%;
-  aspect-ratio: 1;
-  place-items: center;
-  border: 1px solid var(--generation-line);
-  border-radius: 28%;
-  background: var(--generation-tile);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--generation-tint) 9%, transparent);
-  animation: generation-breathe var(--generation-cycle) ease-in-out infinite;
-}
-
 .generation-waveform {
   display: flex;
   align-items: center;

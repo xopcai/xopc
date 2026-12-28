@@ -39,9 +39,6 @@ export function isGatewayImageApiPath(raw: string): boolean {
   if (pathname === '/api/media/read') {
     return Boolean(url.searchParams.get('uri')?.trim().startsWith('media://'));
   }
-  if (/^\/api\/image-generation\/sessions\/[^/]+\/jobs\/[a-f0-9]{64}\/images\/[0-9]+$/i.test(pathname)) {
-    return true;
-  }
   if (/^\/api\/files\/[^/]+\/content$/i.test(pathname)) {
     return true;
   }

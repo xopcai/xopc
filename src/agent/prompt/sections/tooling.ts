@@ -164,7 +164,7 @@ export function buildToolingSection(params: {
   const hasPublishArtifacts = availableTools.has('publish_artifacts');
   const hasSendMedia = availableTools.has('send_media');
   const hasImageGeneration = availableTools.has('image_generation');
-  const mediaCardTools = (['image_generation', 'music_generation', 'video_draft'] as const)
+  const mediaCardTools = (['music_generation', 'video_draft'] as const)
     .filter((name) => availableTools.has(name));
   const hasXopcUse = availableTools.has('xopc_use');
   const hasDeviceUse = availableTools.has('device_use');

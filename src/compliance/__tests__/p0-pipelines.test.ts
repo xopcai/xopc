@@ -6,9 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { renderAssistantReportHtml } from '../../assistant/reply-report-html.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { readImageArtifact, saveImageArtifact } from '../../image-generation/artifact.js';
-import { resolveMediaBufferPath } from '../../media/store.js';
-import { tryParseMediaUri } from '../../media/uri.js';
 import {
   renderFolderLandingPage,
   renderShareLandingPage,
@@ -19,6 +16,7 @@ import { readVideoArtifact, storeVideoArtifact, videoArtifactPath } from '../../
 import { submitSeedanceVideo } from '../../video-generation/seedance.js';
 import { submitWanVideo } from '../../video-generation/wan.js';
 import {
+  applyAigcComplianceToMediaBuffer,
   buildAigcMetadataPayload,
   readAigcMetadata,
   resolveCompliancePolicy,
@@ -60,7 +58,7 @@ describe('P0 compliance media & share pipelines', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('embeds GB 45438 metadata in saved image artifacts and emits X-XOPC-AIGC-Kind header', async () => {
+  it('embeds GB 45438 metadata in generated PNG buffers', () => {
     const policy = resolveCompliancePolicy(
       ConfigSchema.parse({
         compliance: {
@@ -71,22 +69,16 @@ describe('P0 compliance media & share pipelines', () => {
       { env: {} },
     );
 
-    const uri = await saveImageArtifact('job-img-1', 0, SAMPLE_PNG, 'image/png', {
+    const labeled = applyAigcComplianceToMediaBuffer(SAMPLE_PNG, 'image/png', {
       policy,
+      produceId: 'image:job-img-1:0',
       isCloudOrigin: false,
     });
-    const parsed = tryParseMediaUri(uri);
-    expect(parsed).not.toBeNull();
-    const bytes = await readFile(resolveMediaBufferPath(parsed!.id, 'outbound'));
-    expect(readAigcMetadata(bytes, 'image/png')).toEqual({
+    expect(readAigcMetadata(labeled.buffer, 'image/png')).toEqual({
       Label: '1',
       ContentProducer: 'xopc-cn-img',
       ProduceID: 'image:job-img-1:0',
     });
-
-    const resp = await readImageArtifact(uri, 'image/png', undefined, false, false, { aigcKind: 'synthesize' });
-    expect(resp.status).toBe(200);
-    expect(resp.headers.get('X-XOPC-AIGC-Kind')).toBe('synthesize');
   });
 
   it('appends MP4 XMP uuid box via FileHandle during storeVideoArtifact and exposes AIGC header', async () => {

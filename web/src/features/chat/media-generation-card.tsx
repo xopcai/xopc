@@ -14,7 +14,7 @@ export function MediaGenerationCard({ children, className }: { children: ReactNo
 }
 
 export function MediaGenerationPreview({ kind, language, title, trigger, aigcKind = 'generate', children }: {
-  kind: 'image' | 'music' | 'video';
+  kind: 'music' | 'video';
   language: 'zh' | 'en';
   title: string;
   trigger: ReactElement;

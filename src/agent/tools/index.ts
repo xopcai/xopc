@@ -126,7 +126,6 @@ export { createWaitAsyncTool, type CreateWaitAsyncToolOptions, type WaitAsyncInp
 
 export { resolveImageModelConfigForTool } from '../image/tool-model-config.js';
 export { createImageGenerateTool, resolveImageGenerationModelConfigForTool } from './image-generate-tool.js';
-export { createImageGenerationTool, type ImageGenerationToolDeps } from './image-generation-tool.js';
 
 // Utility exports
 export {

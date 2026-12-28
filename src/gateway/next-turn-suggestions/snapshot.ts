@@ -26,7 +26,7 @@ import { resolveTimeZone, type PreviousPhaseSummary } from './schedule.js';
 type MediaJob = { id: string; state: Parameters<typeof mediaGenerationPhase>[0] };
 type SuggestionMedia = {
   id: string;
-  kind: 'music' | 'video' | 'image';
+  kind: 'music' | 'video';
   phase: ReturnType<typeof mediaGenerationPhase> | 'draft';
   title?: string;
   version?: number;
@@ -199,9 +199,6 @@ function readSuggestionMedia(conversationId: string, transcriptId: string): Sugg
   const music = db.prepare(`SELECT id, state, title, version_number, error_code FROM music_generation_jobs
     WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
     .all(conversationId, transcriptId) as Array<MediaJob & { title: string; version_number: number; error_code: string | null }>;
-  const images = db.prepare(`SELECT id, state, title, version_number, error_code FROM image_generation_jobs
-    WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
-    .all(conversationId, transcriptId) as Array<MediaJob & { title: string; version_number: number; error_code: string | null }>;
   const videos = db.prepare(`SELECT id, state FROM video_generation_jobs
     WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
     .all(conversationId, transcriptId) as MediaJob[];
@@ -209,14 +206,6 @@ function readSuggestionMedia(conversationId: string, transcriptId: string): Sugg
     ...music.map((job): SuggestionMedia => ({
       id: job.id,
       kind: 'music',
-      phase: mediaGenerationPhase(job.state),
-      title: job.title,
-      version: job.version_number,
-      ...(job.error_code && mediaGenerationPhase(job.state) === 'failed' ? { errorCode: job.error_code } : {}),
-    })),
-    ...images.map((job): SuggestionMedia => ({
-      id: job.id,
-      kind: 'image',
       phase: mediaGenerationPhase(job.state),
       title: job.title,
       version: job.version_number,
