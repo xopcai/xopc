@@ -1,20 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { buildSettingsFieldHits } from '@/features/search/global-command-palette/settings-fields-provider';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 describe('settings-fields browser palette entries', () => {
   it('opens the selected panel and reveals advanced fields only when requested', () => {
-    useSettingsModeStore.setState({ mode: 'simple' });
+    useUiPreferencesStore.setState({ settingsMode: 'simple' });
     const navigate = vi.fn();
     const hits = buildSettingsFieldHits('en', navigate, vi.fn(), 'Settings');
     hits.find((hit) => hit.id === 'field:agent-defaults:tools')!.run();
     expect(navigate).toHaveBeenLastCalledWith('/settings/agent-defaults?panel=tools');
-    expect(useSettingsModeStore.getState().mode).toBe('simple');
+    expect(useUiPreferencesStore.getState().settingsMode).toBe('simple');
     hits.find((hit) => hit.id === 'field:agent-defaults:runtime')!.run();
     expect(navigate).toHaveBeenLastCalledWith('/settings/agent-defaults?panel=runtime');
-    expect(useSettingsModeStore.getState().mode).toBe('advanced');
-    useSettingsModeStore.setState({ mode: 'simple' });
+    expect(useUiPreferencesStore.getState().settingsMode).toBe('advanced');
+    useUiPreferencesStore.setState({ settingsMode: 'simple' });
   });
   it('includes focus deep-links for extension, playwright, and security', () => {
     const navigate = vi.fn();

@@ -60,7 +60,7 @@ import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { docsGuidePageUrl } from '@/navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 function inputClassName(): string {
   return cn(
@@ -265,8 +265,8 @@ function GatewayServerSettingsPanel() {
   const m = messages(language);
   const g = m.gatewaySettings;
   const [searchParams, setSearchParams] = useSearchParams();
-  const settingsMode = useSettingsModeStore((s) => s.mode);
-  const setSettingsMode = useSettingsModeStore((s) => s.setMode);
+  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
+  const setSettingsMode = useUiPreferencesStore((s) => s.setSettingsMode);
   const showAdvanced = settingsMode === 'advanced';
   const activeTab = parseGatewaySettingsTab(searchParams.get('tab'));
   const editingListener = activeTab === 'network' && searchParams.get('edit') === 'listener';

@@ -15,7 +15,7 @@ import { CHANNELS_HUB_PATH } from '@/features/channels/channels-routes';
 import { isAppPathBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import type { StoredLanguage } from '@/lib/storage';
 import type { NavigateFunction } from 'react-router-dom';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 interface FieldSeed {
   id: string;
@@ -273,7 +273,7 @@ export function buildSettingsFieldHits(
     groupLabel,
     keywords: seed.keywords,
     run: () => {
-      if (seed.advanced) useSettingsModeStore.getState().setMode("advanced");
+      if (seed.advanced) useUiPreferencesStore.getState().setSettingsMode("advanced");
       closePalette();
       navigate(seed.path);
     },

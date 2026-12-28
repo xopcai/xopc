@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ModelRoute } from '@/features/settings/types/agent-gateway';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const fixture = vi.hoisted(() => ({
   loading: false,
@@ -37,7 +37,7 @@ const option = (id: string) => document.querySelector<HTMLButtonElement>(`button
 const button = (text: string) => [...document.querySelectorAll('button')].find((node) => node.textContent === text)!;
 
 beforeEach(() => {
-  useSettingsModeStore.setState({ mode: 'advanced' });
+  useUiPreferencesStore.setState({ settingsMode: 'advanced' });
   fixture.loading = false;
   container = document.createElement('div');
   document.body.append(container);
@@ -46,7 +46,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
 it('changes the primary in simple mode without losing hidden fallbacks', async () => {
-  useSettingsModeStore.setState({ mode: 'simple' });
+  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   await render({ primary: 'test/one', fallbacks: ['removed/fallback', 'test/two'] });
   expect(named('添加回退模型')).toBeNull();
   await click(named('对话主模型'));
@@ -55,7 +55,7 @@ it('changes the primary in simple mode without losing hidden fallbacks', async (
   await click(button('Show advanced settings'));
   expect(named('添加回退模型')).not.toBeNull();
   expect(current?.fallbacks).toEqual(['removed/fallback', 'test/two']);
-  await act(async () => useSettingsModeStore.getState().setMode('simple'));
+  await act(async () => useUiPreferencesStore.getState().setSettingsMode('simple'));
   expect(named('添加回退模型')).toBeNull();
   expect(current?.fallbacks).toEqual(['removed/fallback', 'test/two']);
 });

@@ -11,7 +11,7 @@ import { buildAssistantTurnViewModel } from '@/features/chat/messages/assistant-
 import type { AssistantTurnWorkLogPresentation } from '@/features/chat/messages/assistant-turn-view-model';
 import type { MessageContent } from '@/features/chat/messages/messages.types';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { messages } from '@/i18n/messages';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import * as workspaceApi from '@/features/workspace/workspace-api';
@@ -72,14 +72,14 @@ describe('streaming assistant Markdown rendering', () => {
     root = createRoot(container);
     useRightWorkspaceStore.getState().setPreviewPath(null);
     useRightWorkspaceStore.getState().reset();
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
   });
 
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
     useRightWorkspaceStore.getState().setPreviewPath(null);
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -202,7 +202,7 @@ describe('streaming assistant Markdown rendering', () => {
     render([], true, false, workLog);
     expect(container.textContent).not.toContain('Private reasoning');
     expect(container.querySelector('button[aria-expanded]')).toBeNull();
-    act(() => useDevViewStore.setState({ showRawToolData: true }));
+    act(() => useUiPreferencesStore.setState({ showRawToolData: true }));
     expect(container.querySelector('details')?.textContent).toContain('Private reasoning');
   });
 
@@ -219,7 +219,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it.each([false, true])('resets live expansion on completion: %s', (manual) => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const workLog: AssistantTurnWorkLogPresentation = {
       items: [{ type: 'tool_use', id: 'r', name: 'read_file', status: 'running' }],
       active: true, status: 'running', expandedByDefault: true, compact: false,
@@ -268,7 +268,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('keeps tool errors inside the normal work-log disclosure', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     render([], false, false, {
       items: [{ type: 'tool_use', id: 'r', name: 'read_file', status: 'error', result: 'Permission denied' }],
       active: false, status: 'failed', expandedByDefault: false, compact: false,
@@ -281,7 +281,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('keeps completed file paths hidden until the work log is explicitly expanded', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const tool = {
       type: 'tool_use', id: 'w', name: 'write_file', status: 'done',
       input: { path: '/Users/example/.xopc/workspace/main/proposal.md', content: 'Proposal' },
@@ -568,7 +568,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('renders tool groups at their original positions between narration updates', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const firstTool = { type: 'tool_use', id: 'read-1', name: 'read_file', status: 'done' } as const;
     const secondTool = { type: 'tool_use', id: 'command-1', name: 'run_command', status: 'done' } as const;
     const content: MessageContent[] = [
@@ -624,7 +624,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('keeps technical failure data in on-demand details', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const failedTool = {
       type: 'tool_use',
       id: 'command-1',
@@ -653,7 +653,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('uses input-aware wording for xopc_use inside the expanded work log', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const xopcTool = {
       type: 'tool_use',
       id: 'xopc-1',
@@ -676,7 +676,7 @@ describe('streaming assistant Markdown rendering', () => {
   });
 
   it('bounds the expanded process with a viewport-aware internal scroll area', () => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     const thinking = { type: 'thinking', text: 'Long reasoning', streaming: false } as const;
 
     render([thinking], false, false, {
@@ -710,7 +710,7 @@ describe('streaming assistant Markdown rendering', () => {
     { innerTop: 20, deltaY: -60, expectedInner: 0, expectedOuter: 160 },
     { innerTop: 0, deltaY: -40, expectedInner: 0, expectedOuter: 160 },
   ])('hands remaining wheel distance to chat at process boundaries: %j', ({ innerTop, deltaY, expectedInner, expectedOuter }) => {
-    useDevViewStore.setState({ showRawToolData: true });
+    useUiPreferencesStore.setState({ showRawToolData: true });
     container.classList.add('chat-messages');
     Object.defineProperties(container, {
       clientHeight: { configurable: true, value: 500 },

@@ -8,7 +8,6 @@ import { SidebarNav } from '@/components/shell/sidebar';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
-import { useAppShellStore } from '@/stores/app-shell-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { clampExpandedWidthPx, useSidebarStore } from '@/stores/sidebar-store';
 
@@ -28,8 +27,8 @@ export const SidebarColumn = memo(function SidebarColumn() {
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
   const expandedWidthPx = useSidebarStore((s) => s.expandedWidthPx);
   const setExpandedWidthPx = useSidebarStore((s) => s.setExpandedWidthPx);
-  const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
-  const setMobileNavOpen = useAppShellStore((s) => s.setMobileNavOpen);
+  const mobileNavOpen = useSidebarStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useSidebarStore((s) => s.setMobileNavOpen);
   const handleSidebarNavigate = useCallback(() => setMobileNavOpen(false), [setMobileNavOpen]);
   const [widthResizing, setWidthResizing] = useState(false);
   const runtime = getShellChromeRuntime();

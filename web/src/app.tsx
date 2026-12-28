@@ -36,7 +36,6 @@ import {
 } from '@/lib/route-preload';
 import { isAppPathBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import { SwrProvider } from '@/providers/swr-provider';
-import { syncFontScaleAfterHydration, useFontScaleStore } from '@/stores/font-scale-store';
 import { syncElectronLocaleAfterHydration, useLocaleStore } from '@/stores/locale-store';
 import { subscribeSystemTheme, syncThemeAfterHydration, useThemeStore } from '@/stores/theme-store';
 
@@ -254,14 +253,10 @@ function ThemeEffects() {
     const offTheme = useThemeStore.persist.onFinishHydration(() => {
       syncThemeAfterHydration();
     });
-    const offFont = useFontScaleStore.persist.onFinishHydration(() => {
-      syncFontScaleAfterHydration();
-    });
     const offLocale = syncElectronLocaleAfterHydration();
     const offSystem = subscribeSystemTheme();
     return () => {
       offTheme?.();
-      offFont?.();
       offLocale();
       offSystem();
     };

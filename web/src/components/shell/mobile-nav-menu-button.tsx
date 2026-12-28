@@ -5,15 +5,15 @@ import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
-import { useAppShellStore } from '@/stores/app-shell-store';
+import { useSidebarStore } from '@/stores/sidebar-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 /** `max-md` only — opens the sidebar drawer (same control as chat). */
 export const MobileNavMenuButton = memo(function MobileNavMenuButton() {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
-  const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
-  const setMobileNavOpen = useAppShellStore((s) => s.setMobileNavOpen);
+  const mobileNavOpen = useSidebarStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useSidebarStore((s) => s.setMobileNavOpen);
 
   return (
     <Button

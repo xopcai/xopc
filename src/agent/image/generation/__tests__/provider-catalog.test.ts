@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModelsJsonConfig } from '../../../../config/models-json.js';
-import type { AuthProfileStore } from '../../../../providers/auth-runtime/index.js';
+import type { AuthProfileStore } from '../../../../providers/auth-runtime.js';
 import * as providerHttp from '../../../../media-shared/http/index.js';
 import {
   getModelCatalogStore,
@@ -82,9 +82,8 @@ describe('built-in image generation provider catalog', () => {
     const store: AuthProfileStore = {
       get: (id) => {
         lookups.push(id);
-        return id === providerId ? { provider: id, profileId: 'default', mode: 'api-key', apiKey: 'sk-sp-fixture' } : undefined;
+        return id === providerId ? { apiKey: 'sk-sp-fixture' } : undefined;
       },
-      list: () => [], getApiKeySync: () => undefined, hasCredentialSync: () => false,
     };
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJYQAAAAASUVORK5CYII=', 'base64');
     const transport = vi.spyOn(providerHttp, 'fetchWithTimeoutGuarded').mockImplementation(async (url, options) => {

@@ -3,7 +3,7 @@ import { selectTriggerClass } from '@/lib/form-field-width';
 import { cn } from '@/lib/cn';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
-import { type FontScalePreference, useFontScaleStore } from '@/stores/font-scale-store';
+import { type FontScalePreference, useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { type ThemePreference, useThemeStore } from '@/stores/theme-store';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 
@@ -24,8 +24,8 @@ export function PreferenceSelectFields({
   const setLanguage = useLocaleStore((s) => s.setLanguage);
   const themePref = useThemeStore((s) => s.preference);
   const setThemePref = useThemeStore((s) => s.setPreference);
-  const fontPref = useFontScaleStore((s) => s.preference);
-  const setFontPref = useFontScaleStore((s) => s.setPreference);
+  const fontPref = useUiPreferencesStore((s) => s.fontScale);
+  const setFontPref = useUiPreferencesStore((s) => s.setFontScale);
 
   const m = messages(language);
   const a = m.appearanceSettings;

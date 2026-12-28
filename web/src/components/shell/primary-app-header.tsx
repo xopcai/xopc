@@ -7,7 +7,6 @@ import { MainRailExpandWhenCollapsed } from '@/components/shell/main-rail-expand
 import { MobileNavMenuButton } from '@/components/shell/mobile-nav-menu-button';
 import { ShellQuickActions } from '@/components/shell/shell-quick-actions';
 import { cn } from '@/lib/cn';
-import { useAppShellStore } from '@/stores/app-shell-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useSidebarStore } from '@/stores/sidebar-store';
 
@@ -20,7 +19,7 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
   const headerClassName = usePageHeaderStore((s) => s.className);
   const assistantChat = usePageHeaderStore((s) => s.assistantChat);
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
-  const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
+  const mobileNavOpen = useSidebarStore((s) => s.mobileNavOpen);
   const showMobileNav = !pathname.startsWith('/settings');
   const personal = pathname === '/assistant';
   const chatOverlay = personal ? assistantChat : /^\/chat(?:\/|$)/.test(pathname) ? 'controls' : undefined;

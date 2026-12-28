@@ -9,14 +9,6 @@ export {
 export { acquireGatewayLock, GatewayLockError, type GatewayLockHandle } from './lock.js';
 export { runGatewayLoop, type RunGatewayLoopOptions } from './run-loop.js';
 export { restartGatewayProcessWithFreshPid, type GatewayRespawnResult } from './respawn.js';
-export {
-  listPortListeners,
-  forceFreePortAndWait,
-  checkPortAvailable,
-  parseLsofOutput,
-  type PortProcess,
-  type ForceFreePortResult,
-} from '../infra/ports.js';
 
 export * from './protocol.js';
 export * from './hono/index.js';

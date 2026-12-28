@@ -57,6 +57,10 @@ type SidebarState = {
   toggleCollapsed: () => void;
   expandedWidthPx: number;
   setExpandedWidthPx: (px: number) => void;
+  /** Mobile drawer open state (fixed overlay + backdrop). */
+  mobileNavOpen: boolean;
+  setMobileNavOpen: (open: boolean) => void;
+  toggleMobileNav: () => void;
 };
 
 export const useSidebarStore = create<SidebarState>((set, get) => ({
@@ -75,4 +79,7 @@ export const useSidebarStore = create<SidebarState>((set, get) => ({
     set({ expandedWidthPx });
     queueMicrotask(() => writeExpandedWidthPx(expandedWidthPx));
   },
+  mobileNavOpen: false,
+  setMobileNavOpen: (mobileNavOpen) => set({ mobileNavOpen }),
+  toggleMobileNav: () => set((s) => ({ mobileNavOpen: !s.mobileNavOpen })),
 }));

@@ -1,6 +1,6 @@
 import type { Tab } from '@/i18n/messages';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
-import type { SettingsMode } from '@/stores/settings-mode-store';
+import type { SettingsMode } from '@/stores/ui-preferences-store';
 
 /** Local/self-hosted settings tabs that do not apply inside hosted XOPC Cloud Cells. */
 export const CLOUD_MODE_HIDDEN_SETTINGS_TABS = new Set<Tab>([

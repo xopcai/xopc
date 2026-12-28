@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useSettingsModeStore } from '@/stores/settings-mode-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 /** Keep advanced configuration discoverable without changing its saved values. */
 export function SettingsAdvancedSection({ title, summary, children }: {
@@ -10,8 +10,8 @@ export function SettingsAdvancedSection({ title, summary, children }: {
   summary: ReactNode;
   children: ReactNode;
 }) {
-  const advanced = useSettingsModeStore((state) => state.mode === 'advanced');
-  const setMode = useSettingsModeStore((state) => state.setMode);
+  const advanced = useUiPreferencesStore((state) => state.settingsMode === 'advanced');
+  const setMode = useUiPreferencesStore((state) => state.setSettingsMode);
   const zh = useLocaleStore((state) => state.language) === 'zh';
 
   if (advanced) return children;

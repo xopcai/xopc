@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { useShowAdvancedSettings } from '@/stores/settings-mode-store';
+import { useShowAdvancedSettings } from '@/stores/ui-preferences-store';
 
 type Props = {
   children: ReactNode;

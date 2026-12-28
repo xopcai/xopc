@@ -13,7 +13,7 @@ import type {
   ToolPolicy,
 } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
-import { useShowAdvancedSettings } from '@/stores/settings-mode-store';
+import { useShowAdvancedSettings } from '@/stores/ui-preferences-store';
 
 type ToolFilter = 'all' | ToolPolicy['mode'];
 

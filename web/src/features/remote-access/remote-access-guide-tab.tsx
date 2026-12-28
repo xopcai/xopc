@@ -14,7 +14,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useShowAdvancedSettings } from '@/stores/settings-mode-store';
+import { useShowAdvancedSettings } from '@/stores/ui-preferences-store';
 
 import type { RemoteAccessTabId } from './remote-access-tabs';
 

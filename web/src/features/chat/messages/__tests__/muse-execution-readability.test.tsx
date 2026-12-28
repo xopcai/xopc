@@ -17,7 +17,7 @@ import {
 } from '../tool-public-target';
 import { FetchUrlCard, ReadFileCard } from '@/features/chat/tool-results/tool-result-cards';
 import { messages } from '@/i18n/messages';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import type { Message } from '../messages.types';
 
@@ -62,7 +62,7 @@ describe('Muse 3-layer progressive disclosure UI', () => {
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     useLocaleStore.setState({ language: 'zh' });
-    useDevViewStore.setState({ showRawToolData: false });
+    useUiPreferencesStore.setState({ showRawToolData: false });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);

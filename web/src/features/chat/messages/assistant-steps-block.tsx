@@ -44,7 +44,7 @@ import {
 } from '@/features/chat/tool-results/tool-result-cards';
 import { SearchDetailsCard } from '@/features/chat/tool-results/search-details-card';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
-import { useDevViewStore } from '@/stores/dev-view-store';
+import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 import { formatStepRoundDuration } from '@/features/chat/time/step-round-duration';
 import { ExtensionChatWidget } from '@/features/extensions/extension-chat-widget';
 import { useUiExtensions } from '@/features/extensions/extension-provider';
@@ -200,7 +200,7 @@ function StepsDisclosure({
     return () => window.clearTimeout(id);
   }, [pendingStatus]);
   const chatLabels = messages(language).chat;
-  const showRawToolData = useDevViewStore((s) => s.showRawToolData);
+  const showRawToolData = useUiPreferencesStore((s) => s.showRawToolData);
   const visibleItems = useMemo(() => workLog.items.filter((item) => (
     item.type !== 'thinking' || showRawToolData || showThinking
   )), [workLog.items, showRawToolData, showThinking]);
@@ -536,7 +536,7 @@ export function AssistantStepsTimeline({
   conversationId?: string | null;
 }) {
   const initialKeys = useRef(new Set(blocks.map(activityItemKey)));
-  const showRawToolData = useDevViewStore(state => state.showRawToolData);
+  const showRawToolData = useUiPreferencesStore(state => state.showRawToolData);
   const language = useLocaleStore(state => state.language);
   const allToolsInTimeline = useMemo(
     () => blocks.filter((b): b is ToolUseContent => b.type === 'tool_use'),
@@ -892,7 +892,7 @@ function StepRow({
   conversationId?: string | null;
 }) {
   const { rawBlock, toolCallId, isToolStreaming, hasInlineToolData } = useStepData(snapshotBlock, conversationId, runActive);
-  const showRawToolData = useDevViewStore((s) => s.showRawToolData);
+  const showRawToolData = useUiPreferencesStore((s) => s.showRawToolData);
   const outputLanguage = useLocaleStore(state => state.language);
 
   const [cardDetailsOpen, setCardDetailsOpen] = useState(false);
