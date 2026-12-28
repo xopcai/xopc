@@ -169,8 +169,11 @@ describe('ChatTimelineRail', () => {
       }
 
       const initialBars = ticks.map((tick) => tick.querySelector('span')!);
-      expect(initialBars[0].classList.contains('w-3.5')).toBe(true);
-      expect(initialBars[1].classList.contains('w-2')).toBe(true);
+      for (const bar of initialBars) {
+        expect(bar.classList.contains('w-2')).toBe(true);
+        expect(bar.classList.contains('w-3.5')).toBe(false);
+        expect(bar.classList.contains('bg-accent')).toBe(false);
+      }
 
       const railInner = list.parentElement?.parentElement as HTMLElement;
       vi.spyOn(railInner, 'getBoundingClientRect').mockReturnValue({
@@ -224,6 +227,11 @@ describe('ChatTimelineRail', () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       });
       expect(container.querySelector('[data-timeline-preview-card]')).toBeNull();
+      for (const tick of ticks) {
+        const bar = tick.querySelector('span')!;
+        expect(bar.classList.contains('w-2')).toBe(true);
+        expect(bar.classList.contains('bg-accent')).toBe(false);
+      }
     } finally {
       await act(async () => root.unmount());
       container.remove();

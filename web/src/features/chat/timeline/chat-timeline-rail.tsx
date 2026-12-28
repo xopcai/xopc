@@ -76,19 +76,16 @@ function scrollRailTickIntoView(
 }
 
 function tickClass(opts: {
-  active: boolean;
   scrubbing: boolean;
   distance: number;
 }): string {
-  const { active, scrubbing, distance } = opts;
-  if (!scrubbing) {
-    return active ? 'w-3.5 bg-accent' : 'w-2 bg-edge-strong/45';
-  }
+  const { scrubbing, distance } = opts;
+  if (!scrubbing) return 'w-2 bg-edge-strong/45';
   if (distance === 0) return 'w-7 bg-fg';
   if (distance === 1) return 'w-5 bg-fg-muted';
   if (distance === 2) return 'w-4 bg-edge-strong/70';
   if (distance === 3) return 'w-3 bg-edge-strong/55';
-  return active ? 'w-3.5 bg-accent' : 'w-2 bg-edge-strong/45';
+  return 'w-2 bg-edge-strong/45';
 }
 
 function TimelinePreviewCard({
@@ -315,15 +312,12 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
 
   const activeTurnId = turns[activeIndex].id;
   const previewTurn = turns[previewIndex];
-  const selectedTurnIndex = scrubbing ? previewIndex : activeIndex;
-  const selectedTurnId = turns[selectedTurnIndex].id;
   const Tick = windowed ? 'div' : 'li';
   const initialVirtuosoLocation = activeIndex >= turns.length - RAIL_BOTTOM_SNAP_TURNS
     ? { index: turns.length - 1, align: 'end' as const }
     : { index: activeIndex, align: 'center' as const };
   const renderTick = (index: number, turn: TimelineTurn) => {
-    const active = turn.id === selectedTurnId;
-    const distance = Math.abs(index - selectedTurnIndex);
+    const distance = scrubbing ? Math.abs(index - previewIndex) : Infinity;
     return (
       <Tick
         key={turn.id}
@@ -344,7 +338,7 @@ export const ChatTimelineRail = memo(function ChatTimelineRail({
           <span
             className={cn(
               'block h-0.5 rounded-full transition-[width,background-color] duration-150 ease-out',
-              tickClass({ active, scrubbing, distance }),
+              tickClass({ scrubbing, distance }),
               'group-hover:bg-fg',
             )}
             aria-hidden
