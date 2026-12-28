@@ -18,6 +18,7 @@ import { XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
 
 @ComponentV2
 export struct XopcSpaceRemixImportSheet {
+  @Param initialUrl: string = '';
   @Event onImported: (imported: XopcSpaceBlueprintImportResponse) => void = (_imported: XopcSpaceBlueprintImportResponse): void => {};
   @Event onClose: () => void = (): void => {};
 
@@ -29,6 +30,14 @@ export struct XopcSpaceRemixImportSheet {
   @Local customName: string = '';
   @Local seedSampleRecords: boolean = true;
   @Local errorMessage: string = '';
+
+  aboutToAppear(): void {
+    const preset = this.initialUrl.trim();
+    if (preset.length > 0) {
+      this.urlInput = preset;
+      void this.fetchBlueprint(preset);
+    }
+  }
 
   private async pasteFromClipboard(): Promise<void> {
     try {

@@ -65,11 +65,30 @@ class ExternalFileIntake private constructor(context: Context) {
     if (intent.action == Intent.ACTION_SEND) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(uris::add)
     if (intent.action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(uris::addAll)
     intent.clipData?.let { clip -> for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(uris::add) }
-    if (uris.isEmpty()) return
+    val sharedText = if (intent.action == Intent.ACTION_SEND) {
+      intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf(String::isNotEmpty)
+        ?: intent.clipData?.let { clip ->
+          (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+            .joinToString("\n").takeIf(String::isNotEmpty)
+        }
+    } else null
+    if (uris.isEmpty() && sharedText == null) return
     val id = UUID.randomUUID().toString()
     val errors = mutableListOf<String>()
     val createdAt = System.currentTimeMillis()
     save(ExternalFileBatch(id, createdAt, emptyList(), listOf(INTERRUPTED_ERROR), state = STATE_STAGING))
+    if (sharedText != null && uris.isEmpty()) {
+      try {
+        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.trim()
+          ?.replace(Regex("[^A-Za-z0-9._\\-\\u4E00-\\u9FFF ]+"), "_")
+          ?.take(64)
+          ?.ifBlank { null }
+        val fileName = (subject ?: "shared-text") + ".txt"
+        attachments.addBytes(STAGING_GATEWAY, id, fileName, "text/plain", sharedText.toByteArray(Charsets.UTF_8))
+      } catch (error: Exception) {
+        errors += "Shared text: ${error.message}"
+      }
+    }
     uris.forEach { uri ->
       try {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { UNSUPPORTED_CONTENT_URI }

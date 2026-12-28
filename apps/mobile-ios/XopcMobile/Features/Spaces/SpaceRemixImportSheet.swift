@@ -5,6 +5,7 @@ struct SpaceRemixImportSheet: View {
     @Environment(\.mobileTheme) private var mobileTheme
 
     let configuration: GatewayConfiguration
+    var initialURL = ""
     let onImported: (SpaceBlueprintImportResponse) -> Void
     let onClose: () -> Void
 
@@ -47,6 +48,13 @@ struct SpaceRemixImportSheet: View {
         }
         .background(mobileTheme.panel)
         .mobileSheetPreset(.large)
+        .task {
+            let preset = initialURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !preset.isEmpty, urlInput.isEmpty {
+                urlInput = preset
+                await loadRemoteBlueprint()
+            }
+        }
     }
 }
 

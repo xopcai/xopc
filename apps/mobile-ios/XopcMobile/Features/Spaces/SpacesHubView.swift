@@ -19,6 +19,7 @@ struct SpacesHubView: View {
 
     @State private var creatorMode: SpaceCreatorInitialMode?
     @State private var showRemixImport = false
+    @State private var remixInitialURL = ""
     @State private var inlineVoiceRecorder = VoiceRecorder()
     @State private var holdingInlineVoice = false
     @State private var cancellingInlineVoice = false
@@ -177,16 +178,26 @@ struct SpacesHubView: View {
                 .accessibilityLabel("新建应用")
             }
         }
+        .onChange(of: XopcSpaceRemixInbox.shared.pendingURL, initial: true) { _, _ in
+            if let incoming = XopcSpaceRemixInbox.shared.consume() {
+                remixInitialURL = incoming
+                showRemixImport = true
+            }
+        }
         .sheet(isPresented: $showRemixImport) {
             SpaceRemixImportSheet(
                 configuration: configuration,
+                initialURL: remixInitialURL,
                 onImported: { imported in
                     Task {
                         await onRefresh()
                         onOpenSpaceByExtensionID(imported.extensionId)
                     }
                 },
-                onClose: { showRemixImport = false }
+                onClose: {
+                    showRemixImport = false
+                    remixInitialURL = ""
+                }
             )
         }
         .sheet(item: $creatorMode) { mode in

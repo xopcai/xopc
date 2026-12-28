@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ import kotlinx.coroutines.launch
 internal fun SpaceRemixImportSheet(
   profile: GatewayProfile,
   spacesAccess: SpacesAccess,
+  initialUrl: String = "",
   onImported: (SpaceBlueprintImportResponse) -> Unit,
   onClose: () -> Unit,
 ) {
@@ -60,7 +62,7 @@ internal fun SpaceRemixImportSheet(
   val statusColors = LocalStatusColors.current
   val scope = rememberCoroutineScope()
 
-  var urlInput by remember { mutableStateOf("") }
+  var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
   var fetching by remember { mutableStateOf(false) }
   var importing by remember { mutableStateOf(false) }
   var preview by remember { mutableStateOf<SpaceRemoteBlueprintPreview?>(null) }
@@ -88,6 +90,11 @@ internal fun SpaceRemixImportSheet(
         }
       fetching = false
     }
+  }
+
+  LaunchedEffect(initialUrl) {
+    val preset = initialUrl.trim()
+    if (preset.isNotEmpty()) fetchBlueprint(preset)
   }
 
   XopcBottomSheet(

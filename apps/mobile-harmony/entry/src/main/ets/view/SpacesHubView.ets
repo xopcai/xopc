@@ -75,6 +75,7 @@ const FALLBACK_TONES: string[] = ['blue', 'mint', 'purple', 'coral', 'amber'];
 export struct XopcSpacesHubView {
   @Param spaces: XopcSpaceSummary[] = [];
   @Param spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
+  @Param initialRemixUrl: string = '';
   @Event onBack: () => void = (): void => {};
   @Event onRefresh: () => void = (): void => {};
   @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
@@ -85,6 +86,7 @@ export struct XopcSpacesHubView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local busy: boolean = false;
   @Local showRemixImport: boolean = false;
+  @Local remixInitialUrl: string = '';
   @Local statusMessage: string = '';
   @Local storeApps: XopcStoreAppItem[] = [];
   @Local storeLoading: boolean = false;
@@ -121,6 +123,10 @@ export struct XopcSpacesHubView {
 
   aboutToAppear(): void {
     void this.loadStoreApps();
+    if (this.initialRemixUrl.trim().length > 0) {
+      this.remixInitialUrl = this.initialRemixUrl.trim();
+      this.showRemixImport = true;
+    }
   }
 
   private createAppChatPrompt(): string {
@@ -925,6 +931,7 @@ export struct XopcSpacesHubView {
   @Builder
   private remixImportSheetBuilder() {
     XopcSpaceRemixImportSheet({
+      initialUrl: this.remixInitialUrl || this.initialRemixUrl,
       onImported: (imported: XopcSpaceBlueprintImportResponse): void => {
         this.onRefresh();
         void spacesRepository.listSpaces()
@@ -935,7 +942,10 @@ export struct XopcSpacesHubView {
           })
           .catch((): void => {});
       },
-      onClose: (): void => { this.showRemixImport = false; },
+      onClose: (): void => {
+        this.showRemixImport = false;
+        this.remixInitialUrl = '';
+      },
     })
   }
 

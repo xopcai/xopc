@@ -4323,6 +4323,12 @@ private fun MainShortcutEffect(
   onOpenNewChat: () -> Unit,
 ) {
   val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
+  val pendingSpaceRemixUrl by ai.xopc.mobile.XopcSpaceRemixInbox.url.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingSpaceRemixUrl, isPaired) {
+    if (!isPaired || pendingSpaceRemixUrl == null) return@LaunchedEffect
+    onDismissOverlays()
+    navState.openSidebarTool(MobileRoute.SpacesHub)
+  }
   LaunchedEffect(pendingShortcut, isPaired) {
     if (!isPaired || pendingShortcut == null) return@LaunchedEffect
     val target = ai.xopc.mobile.XopcShortcutInbox.consume() ?: return@LaunchedEffect

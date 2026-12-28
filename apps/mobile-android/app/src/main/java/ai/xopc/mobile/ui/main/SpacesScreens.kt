@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -636,6 +637,13 @@ internal fun SpacesHubScreen(
   val accountScope = remember(profile.gatewayId, profile.deviceId) { "${profile.gatewayId}_${profile.deviceId}" }
   var busy by remember { mutableStateOf(false) }
   var showRemixImport by remember { mutableStateOf(false) }
+  var remixInitialUrl by remember { mutableStateOf("") }
+  val pendingRemixUrl by ai.xopc.mobile.XopcSpaceRemixInbox.url.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingRemixUrl) {
+    val incoming = ai.xopc.mobile.XopcSpaceRemixInbox.consume() ?: return@LaunchedEffect
+    remixInitialUrl = incoming
+    showRemixImport = true
+  }
   var errorText by remember { mutableStateOf<String?>(null) }
   var storeApps by remember { mutableStateOf<List<StoreAppItem>>(emptyList()) }
   var selectedCategory by remember { mutableStateOf("all") }
@@ -1222,6 +1230,7 @@ internal fun SpacesHubScreen(
     SpaceRemixImportSheet(
       profile = profile,
       spacesAccess = spacesAccess,
+      initialUrl = remixInitialUrl,
       onImported = { imported ->
         scope.launch {
           onRefresh()
@@ -1230,7 +1239,10 @@ internal fun SpacesHubScreen(
             ?.let { onOpenSpace(it) }
         }
       },
-      onClose = { showRemixImport = false },
+      onClose = {
+        showRemixImport = false
+        remixInitialUrl = ""
+      },
     )
   }
 
