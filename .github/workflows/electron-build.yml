@@ -100,8 +100,29 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:ci
+      - name: Build platform-independent Electron JS bundles
+        run: |
+          pnpm run electron:vite:build:package
+          pnpm run electron:server:build
+          pnpm run electron:extensions:build
+          if find out/main/chunks -name '*validate-channel-configs*' 2>/dev/null | grep -q .; then
+            echo "❌ Electron main bundle still includes validate-channel-configs chunk"
+            exit 1
+          fi
+          if grep -E 'from["'\''](zod|pino|dotenv|electron-updater)["'\'']' out/main/index.js out/main/chunks/*.js 2>/dev/null; then
+            echo "❌ Electron main bundle externalizes runtime npm deps (set main.build.externalizeDeps=false)"
+            exit 1
+          fi
+          if [ ! -f out/server/schema.sql ]; then
+            echo "❌ out/server/schema.sql missing (build-electron-server must copy SQLite DDL beside index.js)"
+            exit 1
+          fi
+          if [ ! -d dist/electron/extensions ]; then
+            echo "❌ dist/electron/extensions missing (electron:extensions:build must run before packaging)"
+            exit 1
+          fi
       - name: Pack the compiled JavaScript and static assets
-        run: tar -cf "$RUNNER_TEMP/electron-shared.tar" dist
+        run: tar -cf "$RUNNER_TEMP/electron-shared.tar" dist out
       - uses: actions/upload-artifact@v7
         with:
           name: electron-shared-build
@@ -247,13 +268,9 @@ jobs:
           fi
           unset _EB_CSC_LINK _EB_CSC_KEY_PASSWORD _EB_WIN_CSC_LINK _EB_WIN_CSC_KEY_PASSWORD
 
-          pnpm run electron:build:artifacts
-          if find out/main/chunks -name '*validate-channel-configs*' 2>/dev/null | grep -q .; then
-            echo "❌ Electron main bundle still includes validate-channel-configs chunk"
-            exit 1
-          fi
-          if grep -E 'from["'\''](zod|pino|dotenv|electron-updater)["'\'']' out/main/index.js out/main/chunks/*.js 2>/dev/null; then
-            echo "❌ Electron main bundle externalizes runtime npm deps (set main.build.externalizeDeps=false)"
+          pnpm run electron:native:build
+          if [ ! -f out/main/index.js ]; then
+            echo "❌ out/main/index.js missing from shared build artifact"
             exit 1
           fi
           if [ ! -f out/server/schema.sql ]; then
