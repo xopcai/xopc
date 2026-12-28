@@ -424,6 +424,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     viewModelScope.launch(Dispatchers.Main.immediate) {
       unfilteredNotes = null
       cachedChatSnapshots.clear()
+      mutableState.update { it.copy(assistantChatSnapshot = null, ordinaryChatSnapshot = null) }
     }
   }
 
@@ -2833,6 +2834,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
           openAssistant(remember = false)
         } else {
           cachedChatSnapshots.remove(id)
+          if (mutableState.value.ordinaryChatSnapshot?.conversationId == id) {
+            mutableState.update { it.copy(ordinaryChatSnapshot = null) }
+          }
         }
         mutableState.update { it.copy(discardingDraftId = null) }
         loadConversations()
@@ -3232,6 +3236,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
     val wasSelected = current.selectedConversationId == id
     knownLocalDraftIds -= id
     cachedChatSnapshots.remove(id)
+    if (current.ordinaryChatSnapshot?.conversationId == id) {
+      mutableState.update { it.copy(ordinaryChatSnapshot = null) }
+    }
     clearLastOrdinaryConversation(id)
     // Offset pagination can overlap after a deletion. The next page deduplicates rows by ID.
     if (remoteConversationCursor == null && current.conversations.any { it.id == id }) {

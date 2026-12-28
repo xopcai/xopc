@@ -91,7 +91,7 @@ export class XopcNoteViewModel {
   }
 
   async list(more: boolean = false, replace: boolean = false, silent: boolean = false): Promise<void> {
-    if ((this.loading || this.loadingMore) && !(replace && this.listInFlight)) return;
+    if ((this.loading || this.loadingMore || this.listInFlight) && !(replace && this.listInFlight)) return;
     if (more && !this.hasMore) return;
     this.listInFlight = true;
     const generation = ++this.generation;
