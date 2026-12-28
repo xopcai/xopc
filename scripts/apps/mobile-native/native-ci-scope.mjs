@@ -101,6 +101,7 @@ export function canReuseIosTests(base, head) {
     '.github/workflows/mobile-android-release.yml', '.github/workflows/mobile-harmony-ci.yml',
     '.github/workflows/mobile-harmony-agc-check.yml', '.github/workflows/npm-publish.yml',
     '.github/workflows/npm-publish-extension-ui-sdk.yml', '.github/workflows/release-candidate.yml',
+    '.github/workflows/release-candidate-recover.yml',
     '.github/workflows/skills-test.yml', '.github/workflows/test-suite.yml',
     '.github/workflows/cloud-cell-image.yml', '.github/workflows/coder-evals.yml',
     '.github/workflows/coder-evals-live.yml', '.github/workflows/windows-signpath-readiness.yml',

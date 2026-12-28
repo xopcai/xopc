@@ -48,17 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ inputs.prepare_only && 64 || 1 }}
+          fetch-depth: ${{ inputs.recovery_tag != '' && 1 || 64 }}
       - uses: actions/setup-node@v6
-        if: inputs.prepare_only
         with:
           node-version: 26.12.1
-      - name: Look up matching iOS simulator test evidence
-        id: tests
-        if: inputs.prepare_only
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/apps/mobile-native/find-ios-test-evidence.mjs
       - name: Resolve release version
         id: release
         env:
@@ -112,11 +105,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-candidate.mjs
 
+      - name: Look up matching iOS simulator test evidence
+        id: tests
+        if: steps.candidate.outputs.run_id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/apps/mobile-native/find-ios-test-evidence.mjs
+
   build:
     needs: prepare
     if: needs.prepare.outputs.candidate == ''
     runs-on: >-
-      ${{ contains(fromJSON('["macos-26-xlarge", "macos-latest"]'), vars.IOS_RELEASE_MACOS_RUNNER)
+      ${{ contains(fromJSON('["macos-26-xlarge", "macos-26", "macos-latest", "macos-15"]'), vars.IOS_RELEASE_MACOS_RUNNER)
           && vars.IOS_RELEASE_MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 90
     env:
