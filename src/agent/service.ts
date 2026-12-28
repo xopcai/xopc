@@ -724,6 +724,10 @@ export class AgentService {
     return this.agentManager.getBrowserRuntime();
   }
 
+  getEndpointTools() {
+    return this.agentManager.getEndpointTools?.();
+  }
+
   checkBrowserReadiness(
     preferredTarget?: import('../browser/index.js').BrowserPreferredTarget,
     conversationId?: string,

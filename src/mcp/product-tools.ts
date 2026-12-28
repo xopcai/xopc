@@ -20,6 +20,7 @@ import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
 import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
+import { mcpMediaDeliveryTools, registerMediaDeliveryTools } from './media-delivery-tools.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
 import { mcpUiSurfaceTools, registerUiSurfaceTools } from './ui-surface-tools.js';
 import { mcpUserContextTools, registerUserContextTools } from './user-context-tools.js';
@@ -98,6 +99,7 @@ const productTools = {
   ...mcpChatScheduleTools,
   ...mcpDelegationTools,
   ...mcpFileTools,
+  ...mcpMediaDeliveryTools,
   ...mcpSessionTools,
   ...mcpUiSurfaceTools,
   ...mcpUserContextTools,
@@ -526,6 +528,16 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.mcp_apps.list_tools', 'xopc.mcp_apps.call',
     ],
   },
+  {
+    id: 'media-delivery',
+    label: 'Media Generation & Deliverables',
+    description: 'Generate images/speech/music/video drafts, deliver workspace media inline, publish deliverables, and create share links.',
+    includesWrite: true,
+    capabilityIds: [
+      'xopc.media.generate_image', 'xopc.media.send', 'xopc.artifacts.publish', 'xopc.share.create',
+      'xopc.media.tts', 'xopc.media.music_generation', 'xopc.media.video_draft',
+    ],
+  },
 ];
 
 export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?: boolean): string[] | undefined {
@@ -550,6 +562,11 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
   registerCalendarTools(dispatcher, delegation.getCalendar);
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
   registerMcpDelegation(dispatcher, delegation);
+  registerMediaDeliveryTools(dispatcher, {
+    getConfig: delegation.getConfig,
+    getMessageBus: delegation.getMessageBus,
+    resolveEndpointFile: delegation.resolveEndpointFile,
+  });
   registerWorkspaceFiles(dispatcher, delegation.getFiles);
   registerSessionTools(dispatcher, {
     getConfig: delegation.getConfig,

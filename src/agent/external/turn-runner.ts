@@ -20,12 +20,25 @@ import { getSessionInteractionPolicy } from '../session/interaction-policy-state
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
-import { activeRuns, PendingMcpBrowserActivities, PendingMcpSurfaces, type SteerExternalTurnOptions } from './active-turns.js';
+import {
+  activeRuns,
+  extractMcpMediaDeliverableDetailsFromToolResult,
+  PendingMcpBrowserActivities,
+  PendingMcpDeliverables,
+  PendingMcpSurfaces,
+  type SteerExternalTurnOptions,
+} from './active-turns.js';
 import { clearExternalSessionApprovals } from './approval-memory.js';
 import { resolveExternalPermissionMode } from './permission-mode.js';
 import { prepareExternalAttachments } from './attachments.js';
-import { captureTurnCheckpoint, computeTurnCheckpointDiff } from './checkpoint.js';
+import { captureTurnCheckpoint, computeTurnCheckpointDiff, type TurnCheckpointDiff } from './checkpoint.js';
 import { buildExternalWarmContextBrief } from './context-brief.js';
+import {
+  captureNonGitWorkspaceSnapshot,
+  collectFallbackExternalMediaDeliverables,
+  diffNonGitWorkspaceSnapshots,
+  type NonGitWorkspaceSnapshot,
+} from './fallback-deliverables.js';
 import {
   resolveExternalContextAccess,
   resolveExternalTurnMcpContext,
@@ -252,8 +265,12 @@ export async function* runExternalProjectTurn(
   const messages = new Map<string, string>();
   const thoughts = new Map<string, string>();
   const tools = new Map<string, { toolCallId: string; tool: ExternalRuntimeToolCall }>();
+  const assistantTexts: string[] = [];
   let pendingMcpSurfaces = new PendingMcpSurfaces();
   let pendingMcpBrowser = new PendingMcpBrowserActivities();
+  let pendingMcpDeliverables = new PendingMcpDeliverables();
+  let latestCheckpointDiff: TurnCheckpointDiff | null = null;
+  let beforeNonGitSnapshot: NonGitWorkspaceSnapshot | null = null;
   const finishedTools = new Set<string>();
   const finishedMessages = new Set<string>();
   const finishedThoughts = new Set<string>();
@@ -366,6 +383,7 @@ export async function* runExternalProjectTurn(
     const value = final || partial;
     if (value) {
       attemptProducedOutput = true;
+      assistantTexts.push(value);
       const write = safePersist ? tryPersist : persist;
       write(`message:${id}`, assistant([{ type: 'text', text: value }], stopReason));
     }
@@ -432,6 +450,13 @@ export async function* runExternalProjectTurn(
     if (browserDetails) {
       Object.assign(baseDetails, browserDetails);
     }
+    if (!isError) {
+      const deliverableDetails = pendingMcpDeliverables.take(capabilityId, tracked.tool.args)
+        ?? extractMcpMediaDeliverableDetailsFromToolResult(capabilityId, content, baseDetails);
+      if (deliverableDetails) {
+        Object.assign(baseDetails, deliverableDetails);
+      }
+    }
     const normalized = { content, details: baseDetails };
 
     // Enrich persisted toolCall args with primary path when patch targets only became known on completion.
@@ -450,7 +475,11 @@ export async function* runExternalProjectTurn(
     }
 
     if (result) {
-      outcomeAggregator.recordToolResult(tracked.tool.toolName, result);
+      outcomeAggregator.recordToolResult(tracked.tool.toolName, {
+        ...result,
+        content: normalized.content,
+        details: normalized.details,
+      });
     }
 
     const write = safePersist ? tryPersist : persist;
@@ -767,6 +796,9 @@ export async function* runExternalProjectTurn(
         stage: 'before',
         signal,
       });
+      if (!beforeCheckpoint && !signal.aborted) {
+        beforeNonGitSnapshot = await captureNonGitWorkspaceSnapshot(cwd, signal).catch(() => null);
+      }
       signal.throwIfAborted();
 
       while (!signal.aborted) {
@@ -871,6 +903,8 @@ export async function* runExternalProjectTurn(
           tools.clear();
           pendingMcpSurfaces = new PendingMcpSurfaces();
           pendingMcpBrowser = new PendingMcpBrowserActivities();
+          pendingMcpDeliverables = new PendingMcpDeliverables();
+          assistantTexts.length = 0;
           finishedTools.clear();
           finishedMessages.clear();
           finishedThoughts.clear();
@@ -924,6 +958,7 @@ export async function* runExternalProjectTurn(
             turnId: runId,
           }).catch(() => null);
           if (checkpointDiff && checkpointDiff.files.length > 0) {
+            latestCheckpointDiff = checkpointDiff;
             outcomeAggregator.applyGitCheckpointDiff(checkpointDiff);
           }
         }
@@ -944,6 +979,24 @@ export async function* runExternalProjectTurn(
     for (const id of messages.keys()) finishMessage(id, undefined, stopReason, true);
     for (const id of tools.keys()) finishTool(id, undefined, true);
     closeActiveBubble(stopReason);
+    let fallbackDeliverables: import('@xopcai/gateway-contract').TurnOutcomeDeliverable[] = [];
+    if (!interrupted && !failure && !outcomeAggregator.hasDeliverables()) {
+      let fallbackFiles = latestCheckpointDiff?.files;
+      if (!fallbackFiles && beforeNonGitSnapshot) {
+        const afterNonGitSnapshot = await captureNonGitWorkspaceSnapshot(cwd).catch(() => null);
+        if (afterNonGitSnapshot) {
+          fallbackFiles = diffNonGitWorkspaceSnapshots(beforeNonGitSnapshot, afterNonGitSnapshot);
+        }
+      }
+      fallbackDeliverables = await collectFallbackExternalMediaDeliverables({
+        cwd,
+        assistantTexts,
+        checkpointFiles: fallbackFiles,
+      }).catch(() => []);
+      if (fallbackDeliverables.length > 0) {
+        outcomeAggregator.addDeliverables(fallbackDeliverables);
+      }
+    }
     const outcome = outcomeAggregator.buildOutcome({
       outcomeId: runEntry('outcome'),
       runId,
@@ -951,7 +1004,10 @@ export async function* runExternalProjectTurn(
       summary: interrupted ? 'aborted' : failure,
     });
     tryPersist('outcome', { type: 'custom', customType: 'turn_outcome', data: outcome, timestamp: outcome.createdAt });
-    emit('turn_outcome', { outcome });
+    emit('turn_outcome', {
+      outcome,
+      ...(fallbackDeliverables.length > 0 ? { fallbackDeliverables } : {}),
+    });
     if (failure) emit('error', { content: failure });
   };
 
@@ -960,6 +1016,7 @@ export async function* runExternalProjectTurn(
     runId, stop, finished: runPromise, steer: handleSteerRequest,
     get pendingMcpSurfaces() { return pendingMcpSurfaces; },
     get pendingMcpBrowser() { return pendingMcpBrowser; },
+    get pendingMcpDeliverables() { return pendingMcpDeliverables; },
   });
   void runPromise.catch(() => {});
   try {

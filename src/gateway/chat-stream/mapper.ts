@@ -3,6 +3,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity, toDisplayMessageReplyTo } from '@xopcai/gateway-contract';
 
 import type { EmbeddedStreamEvent } from '../../agent/embedded/types.js';
+import { normalizeXopcCapabilityId } from '../../mcp/product-delivery.js';
 import { LeadingAssistantReasoningFilter } from '../../session/assistant-reasoning-text.js';
 import { productDeliveries } from '../../session/compact-history.js';
 import { stripRuntimeContextFromUserContent } from '../../session/user-message-display.js';
@@ -582,7 +583,7 @@ export class ChatStreamMapper {
     ];
     // Derived semantic events still use the complete in-process result. Only the
     // realtime `tool_end` copy above is bounded.
-    if (toolName === 'text_to_speech' && !event.isError && details) {
+    if ((toolName === 'text_to_speech' || normalizeXopcCapabilityId(toolName) === 'xopc.media.tts') && !event.isError && details) {
       const media = Array.isArray(details.media) ? details.media : [];
       const audio = media
         .map(asRecord)

@@ -21,6 +21,15 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
     getChatSchedules: () => service.chatScheduleServiceInstance,
     getChatPreviews: () => service.chatPreviews,
     getMcpAppBridge: () => mcpAppBridge,
+    getMessageBus: () => service.messageBusInstance,
+    resolveEndpointFile: (fileId, scope) => {
+      const endpointTools = service.agentService.getEndpointTools?.();
+      if (!endpointTools) return undefined;
+      const file = endpointTools.uploads.getScopedFile(fileId, scope);
+      if (!file) return undefined;
+      const bytes = endpointTools.uploads.readFile(file.fileId);
+      return bytes ? { file, bytes } : undefined;
+    },
     onUiSurfaceEvent: (payload) => {
       const latest = getUiSurface(payload.surfaceId);
       if (latest) {

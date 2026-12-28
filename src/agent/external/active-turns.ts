@@ -1,8 +1,10 @@
 import {
   projectBrowserActivityDetails,
   readRichUiDelivery,
+  TurnOutcomeDeliverableSchema,
   type ProductDeliveryEnvelope,
   type ResolvedMessageReplyTo,
+  type TurnOutcomeDeliverable,
   type UserTurnDocument,
 } from '@xopcai/gateway-contract';
 
@@ -82,10 +84,117 @@ export class PendingMcpBrowserActivities {
   }
 }
 
+const MCP_DELIVERABLE_CAPABILITIES = new Set([
+  'xopc.media.generate_image',
+  'xopc.media.send',
+  'xopc.artifacts.publish',
+  'xopc.share.create',
+  'xopc.media.tts',
+  'xopc.media.music_generation',
+  'xopc.media.video_draft',
+]);
+
+function asObj(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+export function extractMcpMediaDeliverableDetails(
+  capabilityId: string | null | undefined,
+  raw: unknown,
+): Record<string, unknown> | undefined {
+  if (!capabilityId || !MCP_DELIVERABLE_CAPABILITIES.has(capabilityId)) return undefined;
+  const obj = asObj(raw);
+  if (!obj || obj.ok === false) return undefined;
+
+  const out: Record<string, unknown> = {};
+  if (Array.isArray(obj.media) && obj.media.length > 0) {
+    out.media = obj.media;
+  }
+  if (Array.isArray(obj.artifacts) && obj.artifacts.length > 0) {
+    const valid: TurnOutcomeDeliverable[] = [];
+    for (const item of obj.artifacts) {
+      const parsed = TurnOutcomeDeliverableSchema.safeParse(item);
+      if (parsed.success) valid.push(parsed.data);
+    }
+    if (valid.length > 0) out.artifacts = valid;
+  }
+  for (const key of ['id', 'workId', 'state', 'shareUrl', 'thumbnailUrl', 'provider', 'model', 'format', 'caption', 'workspaceRelativePaths'] as const) {
+    if (obj[key] !== undefined) out[key] = obj[key];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function tryUnwrapJsonPayload(text: string): Record<string, unknown> | undefined {
+  const candidate = text.split('\nOpen in xopc:')[0]!.split('\nxopc-product-delivery:')[0]!.trim();
+  if (!candidate.startsWith('{')) return undefined;
+  try {
+    const parsed = asObj(JSON.parse(candidate));
+    if (!parsed) return undefined;
+    const structured = asObj(parsed.structuredContent);
+    if (structured) return structured;
+    if (Array.isArray(parsed.content)) {
+      for (const block of parsed.content) {
+        const blockRec = asObj(block);
+        if (blockRec?.type === 'text' && typeof blockRec.text === 'string') {
+          const inner = tryUnwrapJsonPayload(blockRec.text);
+          if (inner) return inner;
+        }
+      }
+    }
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+export function extractMcpMediaDeliverableDetailsFromToolResult(
+  capabilityId: string | null | undefined,
+  content: ReadonlyArray<{ type: string; text?: string }>,
+  details?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (!capabilityId || !MCP_DELIVERABLE_CAPABILITIES.has(capabilityId)) return undefined;
+  const fromDetails = extractMcpMediaDeliverableDetails(capabilityId, details);
+  if (fromDetails) return fromDetails;
+  for (const block of content) {
+    if (block.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
+    const payload = tryUnwrapJsonPayload(block.text);
+    const extracted = extractMcpMediaDeliverableDetails(capabilityId, payload);
+    if (extracted) return extracted;
+  }
+  return undefined;
+}
+
+type PendingMcpDeliverable = {
+  capabilityId: string;
+  idempotencyKey?: string;
+  details: Record<string, unknown>;
+};
+
+/** Keeps Gateway-side media/artifact/generation metadata when external runtimes stringify or truncate MCP results. */
+export class PendingMcpDeliverables {
+  private readonly pending: PendingMcpDeliverable[] = [];
+
+  record(capabilityId: string, idempotencyKey: string | undefined, result: unknown): void {
+    const details = extractMcpMediaDeliverableDetails(capabilityId, result);
+    if (details) this.pending.push({ capabilityId, idempotencyKey, details });
+  }
+
+  take(capabilityId: string | null, args: ExternalRuntimeToolCall['args']) {
+    if (!capabilityId || !this.pending.length) return undefined;
+    const index = this.pending.findIndex(item => item.capabilityId === capabilityId
+      && (!args.idempotencyKey || item.idempotencyKey === args.idempotencyKey));
+    if (index >= 0) return this.pending.splice(index, 1)[0]!.details;
+    return undefined;
+  }
+}
+
 type ActiveExternalRun = {
   runId: string;
   readonly pendingMcpSurfaces: PendingMcpSurfaces;
   readonly pendingMcpBrowser: PendingMcpBrowserActivities;
+  readonly pendingMcpDeliverables: PendingMcpDeliverables;
   stop: AbortController;
   finished: Promise<void>;
   steer: (content: string, options?: SteerExternalTurnOptions) => Promise<boolean>;

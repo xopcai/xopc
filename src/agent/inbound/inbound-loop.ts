@@ -48,6 +48,10 @@ import {
   resolveExternalSlashCommandDispositionAsync,
   runExternalDirectTurn,
 } from '../external/index.js';
+import { isExternalMessagingChannel } from '../../channels/internal-outbound.js';
+import { readMediaBuffer } from '../../media/store.js';
+import { tryParseMediaUri } from '../../media/uri.js';
+import { buildOutboundMediaMetadata, detectToolMediaMimeType, mediaTypeFromMimeType } from '../tools/tool-media.js';
 import { verifiedChannelInbound } from '../../channels/verified-inbound.js';
 import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
 import {
@@ -376,7 +380,33 @@ export class InboundLoop {
                 });
                 if (extResult) {
                   this.cfg.sessionState.setLastAssistantText(sessionContext.conversationId, extResult.text);
-                  if (extResult.status !== 'succeeded') busProcessFailed = extResult.error.message;
+                  if (extResult.status !== 'succeeded') {
+                    busProcessFailed = extResult.error.message;
+                  } else if (extResult.fallbackDeliverables?.length && isExternalMessagingChannel(sessionContext.channel)) {
+                    for (const item of extResult.fallbackDeliverables) {
+                      const parsedUri = item.uri ? tryParseMediaUri(item.uri) : null;
+                      if (!parsedUri) continue;
+                      try {
+                        const loaded = await readMediaBuffer(parsedUri.id, parsedUri.bucket);
+                        const mimeType = item.mimeType || detectToolMediaMimeType(loaded.buffer, loaded.path);
+                        const mediaType = mediaTypeFromMimeType(mimeType);
+                        const outboundMetadata = buildOutboundMediaMetadata(msg.metadata, item.title);
+                        await this.cfg.bus.publishOutbound({
+                          channel: sessionContext.channel,
+                          chat_id: sessionContext.chatId,
+                          content: '',
+                          mediaUrl: `data:${mimeType};base64,${loaded.buffer.toString('base64')}`,
+                          mediaType,
+                          ...(outboundMetadata ? { metadata: outboundMetadata } : {}),
+                        });
+                      } catch (mediaErr) {
+                        this.log.warn(
+                          { err: mediaErr, conversationId: sessionContext.conversationId, uri: item.uri },
+                          'Failed to deliver fallback external media to channel',
+                        );
+                      }
+                    }
+                  }
                 }
               } finally {
                 this.cfg.enqueueMaybeAutoTitleAfterPersist(sessionContext.conversationId);

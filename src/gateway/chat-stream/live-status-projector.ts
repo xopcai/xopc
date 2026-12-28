@@ -1780,6 +1780,31 @@ export class LiveStatusProjector {
         ? { phase: isWrite ? 'editing' : 'reading', text: '正在整理定时日程安排', ambientText: '正在核对日程安排' }
         : { phase: isWrite ? 'editing' : 'reading', text: 'Updating schedule settings', ambientText: 'Checking your schedule' };
     }
+    if (normalized.includes('generate_image')) {
+      return zh
+        ? { phase: 'creating', text: '正在生成图片', ambientText: '正在绘制图片' }
+        : { phase: 'creating', text: 'Generating an image', ambientText: 'Creating an image' };
+    }
+    if (normalized.includes('music_generation')) {
+      return zh
+        ? { phase: 'creating', text: '正在创作音乐', ambientText: '正在创作音乐' }
+        : { phase: 'creating', text: 'Composing music', ambientText: 'Creating music' };
+    }
+    if (normalized.includes('video_draft')) {
+      return zh
+        ? { phase: 'creating', text: '正在制作视频', ambientText: '正在制作视频' }
+        : { phase: 'creating', text: 'Generating video', ambientText: 'Creating a video' };
+    }
+    if (normalized.includes('media_tts') || normalized.endsWith('.tts') || normalized.endsWith('_tts')) {
+      return zh
+        ? { phase: 'creating', text: '正在合成语音回复', ambientText: '正在生成语音' }
+        : { phase: 'creating', text: 'Synthesizing voice audio', ambientText: 'Generating audio' };
+    }
+    if (normalized.includes('media_send') || normalized.includes('artifacts_publish') || normalized.includes('share_create')) {
+      return zh
+        ? { phase: 'editing', text: '正在准备输出结果与文件', ambientText: '正在整理输出内容' }
+        : { phase: 'editing', text: 'Preparing output files', ambientText: 'Preparing your result' };
+    }
     if (normalized.includes('ui_surface') || normalized.includes('chat_preview')) {
       return zh
         ? { phase: 'creating', text: '正在生成交互视图', ambientText: '正在整理展示内容' }

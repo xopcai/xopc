@@ -177,6 +177,43 @@ function isExternalAgentBrowserAllowed(agentId: string | undefined, cfg: Config 
   }
 }
 
+const EXTERNAL_MEDIA_TOOL_ALLOWLIST_MAP: ReadonlyArray<readonly [string, string]> = [
+  ['xopc.media.generate_image', 'image_generation'],
+  ['xopc.media.send', 'send_media'],
+  ['xopc.artifacts.publish', 'publish_artifacts'],
+  ['xopc.share.create', 'create_share'],
+  ['xopc.media.tts', 'text_to_speech'],
+  ['xopc.media.music_generation', 'music_generation'],
+  ['xopc.media.video_draft', 'video_draft'],
+];
+
+function filterAgentDisallowedMediaCapabilities(
+  ids: Set<string>,
+  agentId: string | undefined,
+  cfg: Config | undefined,
+): void {
+  const gw = cfg?.gateway as Record<string, unknown> | undefined;
+  const shareExplicitlyDisabled = gw !== undefined
+    && (gw.share as { enabled?: boolean } | undefined)?.enabled === false
+    && (gw.siteShare as { enabled?: boolean } | undefined)?.enabled === false;
+  if (shareExplicitlyDisabled) {
+    ids.delete('xopc.share.create');
+  }
+  if (!agentId) return;
+  try {
+    const effective = resolveEffectiveAgentConfigForAgent(agentId);
+    const allowlist = effective.config.toolAllowlist;
+    if (!allowlist) return;
+    for (const [capabilityId, builtinTool] of EXTERNAL_MEDIA_TOOL_ALLOWLIST_MAP) {
+      if (!allowlist.includes(builtinTool)) {
+        ids.delete(capabilityId);
+      }
+    }
+  } catch {
+    // Keep default grants when agent profile lookup is unavailable.
+  }
+}
+
 function resolveBuiltInCapabilityIds(params: {
   contextAccess: 'read_only' | 'read_write';
   agentId?: string;
@@ -193,6 +230,7 @@ function resolveBuiltInCapabilityIds(params: {
       if (id.startsWith('xopc.browser.')) ids.delete(id);
     }
   }
+  filterAgentDisallowedMediaCapabilities(ids, params.agentId, params.cfg);
 
   const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
   if (!access.userModel) {
