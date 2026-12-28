@@ -39,9 +39,7 @@ import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { isElectron } from '@/lib/electron-env';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
-import { clampWorkspacePanelWidthPx, useWorkspacePanelStore } from '@/stores/workspace-panel-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { clampWorkspacePanelWidthPx, useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 /** Right-hand workspace file browser (project files only). Preview uses `WorkspacePreviewDialog`. */
 export const WorkspaceColumn = memo(function WorkspaceColumn({ elevated = false, embedded = false, scope, onCloseTree }: {
@@ -57,14 +55,14 @@ export const WorkspaceColumn = memo(function WorkspaceColumn({ elevated = false,
     pathname.startsWith('/chat') && conversationIdParam && conversationIdParam !== 'new'
       ? decodeURIComponent(conversationIdParam)
       : null;
-  const panelOpen = useWorkspacePanelStore((s) => s.open);
+  const panelOpen = useRightWorkspaceStore((s) => s.panelOpen);
   const open = embedded || panelOpen;
   const wasOpenRef = useRef(open);
-  const setPanelOpen = useWorkspacePanelStore((s) => s.setOpen);
+  const setPanelOpen = useRightWorkspaceStore((s) => s.setPanelOpen);
   const setOpen = useCallback((value: boolean) => { if (embedded) { if (!value) onCloseTree?.(); } else setPanelOpen(value); }, [embedded, onCloseTree, setPanelOpen]);
-  const conversationIdOverride = useWorkspacePanelStore((s) => s.conversationIdOverride);
-  const widthPx = useWorkspacePanelStore((s) => s.widthPx);
-  const setWidthPx = useWorkspacePanelStore((s) => s.setWidthPx);
+  const conversationIdOverride = useRightWorkspaceStore((s) => s.conversationIdOverride);
+  const widthPx = useRightWorkspaceStore((s) => s.panelWidthPx);
+  const setWidthPx = useRightWorkspaceStore((s) => s.setPanelWidthPx);
   const chatConversationId = scope ? scope.conversationId ?? null : conversationIdOverride ?? routeChatConversationId;
   const projectId = scope ? scope.projectId ?? null : !chatConversationId && pathname.startsWith('/chat')
     ? new URLSearchParams(search).get('projectId') : null;
@@ -76,12 +74,12 @@ export const WorkspaceColumn = memo(function WorkspaceColumn({ elevated = false,
   const [fileSearchError, setFileSearchError] = useState<string | null>(null);
   const [pendingTrash, setPendingTrash] = useState<TreeEntry | null>(null);
   const [pendingDelete, setPendingDelete] = useState<TreeEntry | null>(null);
-  const previewPath = useWorkspacePreviewStore((s) => s.path);
-  const setWorkspacePreviewPath = useWorkspacePreviewStore((s) => s.setPath);
+  const previewPath = useRightWorkspaceStore((s) => s.preview.path);
+  const setWorkspacePreviewPath = useRightWorkspaceStore((s) => s.setPreviewPath);
   const setPreviewPath = useCallback((path: string | null) => {
     setWorkspacePreviewPath(path, null, projectId, chatConversationId);
   }, [chatConversationId, setWorkspacePreviewPath, projectId]);
-  const selectedAgentId = useWorkspaceEditorAgentStore((s) => s.agentId);
+  const selectedAgentId = useRightWorkspaceStore((s) => s.editorAgentId);
   const workspaceAgentId = scope?.agentId ?? selectedAgentId;
 
   const { tree, rootResource, loading, error, loadRoot, loadChildren, refreshDirectory, reset } = useWorkspaceTree(
@@ -135,7 +133,7 @@ export const WorkspaceColumn = memo(function WorkspaceColumn({ elevated = false,
       el.setPointerCapture(e.pointerId);
       setWidthResizing(true);
       const startX = e.clientX;
-      const startW = useWorkspacePanelStore.getState().widthPx;
+      const startW = useRightWorkspaceStore.getState().panelWidthPx;
       const pid = e.pointerId;
       let rafId = 0;
       let nextWidth = startW;
@@ -204,7 +202,7 @@ export const WorkspaceColumn = memo(function WorkspaceColumn({ elevated = false,
         setFileSearchOpen(false);
         return;
       }
-      if (useWorkspacePreviewStore.getState().path) return;
+      if (useRightWorkspaceStore.getState().preview.path) return;
       setOpen(false);
     };
     window.addEventListener('keydown', onKey, true);

@@ -74,3 +74,28 @@ describe('right-workspace-store living report page sync', () => {
     }
   });
 });
+
+describe('right-workspace-store panel session scope', () => {
+  beforeEach(() => {
+    useRightWorkspaceStore.setState({ panelOpen: false, conversationIdOverride: null });
+  });
+
+  it('opens for the requested embedded chat session', () => {
+    useRightWorkspaceStore.getState().openPanelForSession('  agent:main:webchat:task-1  ');
+
+    expect(useRightWorkspaceStore.getState()).toMatchObject({
+      panelOpen: true,
+      conversationIdOverride: 'agent:main:webchat:task-1',
+    });
+  });
+
+  it('clears the session override when the panel closes', () => {
+    useRightWorkspaceStore.getState().openPanelForSession('agent:main:webchat:task-1');
+    useRightWorkspaceStore.getState().setPanelOpen(false);
+
+    expect(useRightWorkspaceStore.getState()).toMatchObject({
+      panelOpen: false,
+      conversationIdOverride: null,
+    });
+  });
+});

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 export function useAttachmentPreview({
   layout,
@@ -15,7 +15,7 @@ export function useAttachmentPreview({
   projectId?: string | null;
 }) {
   const [active, setActive] = useState<MessageAttachment | null>(null);
-  const setPreviewPath = useWorkspacePreviewStore((state) => state.setPath);
+  const setPreviewPath = useRightWorkspaceStore((state) => state.setPreviewPath);
 
   const openAttachment = useCallback((attachment: MessageAttachment, resultRevision?: number) => {
     const fileConversationId = workspaceConversationId ?? conversationId;

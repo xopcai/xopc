@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fsSync from 'node:fs';
-import { listPortListeners } from '../gateway/ports.js';
+import { listPortListeners } from './ports.js';
 import { isGatewayArgv, parseProcCmdline } from './gateway-process-argv.js';
 
 export function readGatewayProcessArgsSync(pid: number): string[] | null {

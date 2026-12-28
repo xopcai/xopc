@@ -86,8 +86,7 @@ import { apiUrl } from '@/lib/url';
 import { messages } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
-import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 const REMOTE_SEARCH_DEBOUNCE_MS = 60;
 
@@ -489,8 +488,8 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
   const uiExtensions = useUiExtensions();
   const chatConversationId = useCurrentChatConversationId();
   const currentProjectId = useCurrentProjectId();
-  const editorAgentId = useWorkspaceEditorAgentStore((s) => s.agentId);
-  const setPreviewPath = useWorkspacePreviewStore((s) => s.setPath);
+  const editorAgentId = useRightWorkspaceStore((s) => s.editorAgentId);
+  const setPreviewPath = useRightWorkspaceStore((s) => s.setPreviewPath);
 
   const [ui, dispatchUi] = useReducer(paletteUiReducer, initialPaletteUi);
   const [skillsVersion, setSkillsVersion] = useState(0);

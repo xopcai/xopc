@@ -54,7 +54,6 @@ import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { EMPTY_WORKSPACE_PANE, useRightWorkspaceStore, type FileTab, type TerminalTab } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { useWorkspaceMotion } from './use-workspace-motion';
 import { useWorkspaceTabDrag } from './use-workspace-tab-drag';
@@ -260,7 +259,13 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [available, expanded, pane.activeId]);
   useEffect(() => {
-    useWorkspacePreviewStore.setState({ path: file?.path ?? null, projectId: file?.projectId ?? null, conversationId: file?.conversationId ?? null, line: file?.line ?? null });
+    useRightWorkspaceStore.getState().syncPreview({
+      path: file?.path ?? null,
+      projectId: file?.projectId ?? null,
+      conversationId: file?.conversationId ?? null,
+      line: file?.line ?? null,
+      resultRevision: file?.resultRevision,
+    });
   }, [file]);
   useEffect(() => {
     const closeMenu = (event: KeyboardEvent) => {

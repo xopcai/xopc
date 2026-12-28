@@ -20,7 +20,6 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 vi.mock('@/features/tasks/home-api', () => ({ fetchTask: vi.fn(), ensureTaskConversation: vi.fn() }));
 vi.mock('@/features/tasks/task-detail-view', () => ({
@@ -104,7 +103,7 @@ describe('AppShell task Sidechat', () => {
     useGatewayStore.setState({ conversationId: 'gateway-token' });
     useLocaleStore.setState({ language: 'en' });
     useSideChatStore.getState().reset();
-    useWorkspacePreviewStore.setState({ path: null });
+    useRightWorkspaceStore.getState().setPreviewPath(null);
     usePageHeaderStore.getState().clearPageHeader();
     vi.mocked(fetchTask).mockImplementation(async (taskId) => detail(`conversation-${taskId}`));
     container = document.createElement('div');

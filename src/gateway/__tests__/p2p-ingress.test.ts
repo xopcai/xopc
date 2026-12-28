@@ -88,7 +88,9 @@ describe('Gateway P2P remote-ingress listener', () => {
     if (!primary.listening) await once(primary, 'listening');
     const address = primary.address();
     if (!address || typeof address === 'string') throw new Error('Gateway test listener is unavailable');
-    const p2pPort = setP2pPort.mock.lastCall?.[0];
+    expect(setP2pPort).not.toHaveBeenCalled();
+    const p2pPort = await p2pService.ensureIngressPort();
+    expect(setP2pPort).toHaveBeenCalledWith(p2pPort);
     expect(p2pPort).toBeTypeOf('number');
     expect(p2pPort).not.toBe(address.port);
 

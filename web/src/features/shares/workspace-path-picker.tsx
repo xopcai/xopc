@@ -11,7 +11,7 @@ import { fetchGatewayAgents } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { useWorkspaceTree } from '@/features/workspace/use-workspace-tree';
 import { useGatewayStore } from '@/stores/gateway-store';
-import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { cn } from '@/lib/cn';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -21,7 +21,7 @@ import { Select, SelectOption } from '@/components/ui/popover-select';
  * Modal that browses the workspace file tree and returns the picked path.
  *
  * Workspace scoping mirrors the chat sidebar: defaults to the active
- * `useWorkspaceEditorAgentStore` agent (so what you see in chat matches what
+ * right-workspace `editorAgentId` (so what you see in chat matches what
  * the picker shows). The user can switch agents via a top-of-modal dropdown,
  * and the resolved `agentId` is returned alongside the picked path so the
  * caller can attach it to subsequent gateway requests.
@@ -51,7 +51,7 @@ export function WorkspacePathPickerDialog({
   const sharesT = m.sharesSettings;
 
   // Active "chat editor" agent — match the chat sidebar by default.
-  const chatEditorAgentId = useWorkspaceEditorAgentStore((s) => s.agentId);
+  const chatEditorAgentId = useRightWorkspaceStore((s) => s.editorAgentId);
   const token = useGatewayStore((s) => s.conversationId);
   const hasToken = Boolean(token);
 

@@ -2,12 +2,12 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { resolveWorkspaceFileReference } from '@/features/workspace/workspace-api';
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 export function CodemodeOutputLink({ path, conversationId, label }: { path: string; conversationId?: string | null; label: string }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const setPreview = useWorkspacePreviewStore(state => state.setPath);
+  const setPreview = useRightWorkspaceStore((state) => state.setPreviewPath);
   const open = async () => {
     setPending(true);
     setError(undefined);

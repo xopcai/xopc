@@ -47,7 +47,8 @@ export async function maybeAutoStartP2pLinkFromConfig(
   const targetPort = service.getIngressPort() ?? port;
   try {
     await service.start(targetPort);
-    log.info({ port: targetPort, phase: 'p2p_link_autostart' }, 'xopc-link auto-started after gateway HTTP listen');
+    const boundPort = service.getIngressPort() ?? targetPort;
+    log.info({ port: boundPort, phase: 'p2p_link_autostart' }, 'xopc-link auto-started after gateway HTTP listen');
   } catch (err) {
     const em = err instanceof Error ? err.message : String(err);
     log.warn({ err, port: targetPort, errorMessage: em, phase: 'p2p_link_autostart' }, `xopc-link auto-start skipped: ${em}`);

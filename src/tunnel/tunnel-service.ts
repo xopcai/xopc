@@ -110,6 +110,7 @@ export class TunnelService extends EventEmitter {
   private lifecycle = 0;
   private stopping = false;
   private ingressPort?: number;
+  private ingressPortProvider?: () => Promise<number>;
   private frpcDownload: FrpcDownloadProgress | null = null;
   private startProgress: TunnelStartProgress | null = null;
 
@@ -126,8 +127,24 @@ export class TunnelService extends EventEmitter {
     this.ingressPort = port;
   }
 
+  /** Register a lazy provider that binds the isolated FRP loopback ingress listener on first use. */
+  setIngressPortProvider(provider: (() => Promise<number>) | undefined): void {
+    this.ingressPortProvider = provider;
+  }
+
+  async ensureIngressPort(): Promise<number | undefined> {
+    if (this.ingressPort !== undefined) return this.ingressPort;
+    const provider = this.ingressPortProvider;
+    if (!provider) return undefined;
+    const port = await provider();
+    if (this.ingressPortProvider !== provider) return undefined;
+    if (this.ingressPort === undefined) this.setIngressPort(port);
+    return this.ingressPort;
+  }
+
   async shutdown(): Promise<void> {
     this.ingressPort = undefined;
+    this.ingressPortProvider = undefined;
     if (this.startTask || this.frpcHandle || this.reconnectTask) await this.stop();
   }
 
@@ -178,7 +195,8 @@ export class TunnelService extends EventEmitter {
   private startTask: Promise<void> | null = null;
 
   async start(gatewayToken: string, options?: { recoverActiveLease?: boolean }): Promise<void> {
-    const port = this.ingressPort;
+    if (this.startTask) return this.startTask;
+    const port = await this.ensureIngressPort();
     if (port === undefined) throw new Error('Gateway tunnel ingress is unavailable');
     if (this.startTask) return this.startTask;
     const task = this.startOnce(port, gatewayToken, options).finally(() => {

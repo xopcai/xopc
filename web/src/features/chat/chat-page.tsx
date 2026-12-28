@@ -110,8 +110,7 @@ import { cn } from '@/lib/cn';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useWorkspaceEditorAgentStore } from '@/stores/workspace-editor-agent-store';
-import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 export function ChatPage({
   beforeSend,
@@ -215,10 +214,10 @@ export function ChatPage({
   useLayoutEffect(() => {
     if ((!automationWorkspace && !automationExecution) || !session.conversationId) return;
     const id = session.conversationId;
-    useWorkspacePanelStore.setState({ conversationIdOverride: id });
+    useRightWorkspaceStore.getState().setConversationIdOverride(id);
     return () => {
-      if (useWorkspacePanelStore.getState().conversationIdOverride === id) {
-        useWorkspacePanelStore.setState({ conversationIdOverride: null });
+      if (useRightWorkspaceStore.getState().conversationIdOverride === id) {
+        useRightWorkspaceStore.getState().setConversationIdOverride(null);
       }
     };
   }, [automationWorkspace, automationExecution, session.conversationId]);
@@ -496,7 +495,7 @@ export function ChatPage({
     && msgSlice.items.length === 0,
   );
 
-  const setWorkspaceEditorAgentId = useWorkspaceEditorAgentStore((s) => s.setAgentId);
+  const setWorkspaceEditorAgentId = useRightWorkspaceStore((s) => s.setEditorAgentId);
   useEffect(() => {
     if (!auth.hasToken) return;
     setWorkspaceEditorAgentId(agents.displayAgentId);

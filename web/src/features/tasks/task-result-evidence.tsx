@@ -4,14 +4,14 @@ import { taskTextForDisplay } from './task-result-presentation';
 import type { TaskEvidence } from '@xopcai/gateway-contract';
 import { ExternalLink, FileText } from 'lucide-react';
 
-import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 export function TaskResultEvidence({ evidence, projectId, conversationId, language, onOpenFile, compact = false }: {
   evidence: TaskEvidence[]; projectId?: string; conversationId?: string; language: 'zh' | 'en';
   onOpenFile?: (path: string) => void;
   compact?: boolean;
 }) {
-  const setPath = useWorkspacePreviewStore((state) => state.setPath);
+  const setPath = useRightWorkspaceStore((state) => state.setPreviewPath);
   if (!evidence.length) return null;
   return <div className="mt-4 grid gap-2 sm:grid-cols-2" aria-label={language === 'zh' ? '交付物与验证依据' : 'Deliverables and evidence'}>
     {evidence.map((item, index) => {

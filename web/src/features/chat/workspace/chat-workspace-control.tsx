@@ -16,7 +16,6 @@ import {
   getParentSideChatRunState,
   useSideChatStore,
 } from '@/stores/side-chat-store';
-import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
 export function ChatWorkspaceControl({
   conversationId,
@@ -37,7 +36,7 @@ export function ChatWorkspaceControl({
 }) {
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
-  const openWorkspacePanelForSession = useWorkspacePanelStore((state) => state.openForSession);
+  const openWorkspacePanelForSession = useRightWorkspaceStore((state) => state.openPanelForSession);
   const workspacePanelOpen = useRightWorkspaceStore((state) => state.panes[conversationId ?? 'new']?.open === true);
   const sideChatRunState = useSideChatStore((state) => getParentSideChatRunState(state.tabs, conversationId));
   const showSideChatRunningDot = !workspacePanelOpen && sideChatRunState !== 'idle';
