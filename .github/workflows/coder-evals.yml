@@ -10,9 +10,6 @@ on:
       - 'evals/control/**'
       - 'evals/personal/style/**'
       - 'src/gateway/hono/routes/status.ts'
-      - 'package.json'
-      - 'pnpm-workspace.yaml'
-      - 'pnpm-lock.yaml'
       - '.github/workflows/coder-evals.yml'
       - '.github/workflows/coder-evals-live.yml'
   push:
@@ -22,18 +19,20 @@ on:
       - 'evals/control/**'
       - 'evals/personal/style/**'
       - 'src/gateway/hono/routes/status.ts'
-      - 'package.json'
-      - 'pnpm-workspace.yaml'
-      - 'pnpm-lock.yaml'
       - '.github/workflows/coder-evals.yml'
       - '.github/workflows/coder-evals-live.yml'
 
 permissions:
   contents: read
 
+concurrency:
+  group: coder-evals-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
 jobs:
   control-plane:
     name: Control plane (${{ matrix.os }})
+    timeout-minutes: 25
     strategy:
       matrix:
         # Keep macOS coverage on the weekly schedule and manual runs.
@@ -55,6 +54,7 @@ jobs:
   smoke:
     name: Deterministic smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v5

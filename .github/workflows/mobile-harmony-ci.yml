@@ -320,6 +320,16 @@ jobs:
           "$HARMONY_TOOLS_DIR/bin/ohpm" --version
           "$HARMONY_TOOLS_DIR/bin/hvigorw" --version
           echo "HARMONY_TOOLS_DIR=$HARMONY_TOOLS_DIR" >> "$GITHUB_ENV"
+      - name: Cache HarmonyOS ohpm and hvigor state
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: |
+            ~/.ohpm
+            ~/.hvigor
+          key: harmony-ohpm-hvigor-${{ runner.os }}-${{ env.HARMONY_TOOLS_SHA256 }}-${{ hashFiles('apps/mobile-harmony/oh-package-lock.json5', 'apps/mobile-harmony/hvigor/hvigor-config.json5') }}
+          restore-keys: |
+            harmony-ohpm-hvigor-${{ runner.os }}-${{ env.HARMONY_TOOLS_SHA256 }}-
       - name: Install HarmonyOS dependencies
         working-directory: apps/mobile-harmony
         run: |
