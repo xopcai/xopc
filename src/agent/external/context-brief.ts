@@ -5,6 +5,7 @@ import { isExternalMessagingChannel } from '../../channels/internal-outbound.js'
 import { DEFAULT_EXTERNAL_CONTEXT_ACCESS } from './mcp-bridge.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
+import { buildMediaGenerationContextPrompt } from '../../media/generation-prompt-context.js';
 import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';
@@ -139,6 +140,15 @@ export function buildExternalWarmContextBrief(params: {
     }
   }
 
+  try {
+    const mediaGenPrompt = buildMediaGenerationContextPrompt(params.conversationId);
+    if (mediaGenPrompt) {
+      contextSections.push(mediaGenPrompt);
+    }
+  } catch (error) {
+    log.debug({ err: error, conversationId: params.conversationId }, 'Skipped media generation section in external brief');
+  }
+
   let mcpSection: string | undefined;
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
     const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
@@ -165,6 +175,7 @@ export function buildExternalWarmContextBrief(params: {
         '- Notes, Calendar & Memory (笔记 / 日历 / 记忆): `xopc_notes_create` / `capture` / `append` / `update` / `delete`, `xopc_calendar_create` / `agenda` / `list` / `update` / `delete`, `xopc_knowledge_write` / `xopc_knowledge_search` / `xopc_user_context_profile`, and `xopc_workspace_search` / `xopc_files_*`.',
         '- Agents, Delegation & Spaces: `xopc_agents_*`, `xopc_agent_runs_*`, and `xopc_local_apps_*`.',
         '- Rich Interactive UI (交互卡片 / 预览 / MCP Apps): default to plain Markdown (or ```chart blocks for standalone charts); use `xopc_ui_surface_emit` / `xopc_ui_surface_update` (read `xopc://ui/a2ui-guide` for schema) for interactive A2UI forms, comparison cards, progress boards, or KPI dashboards; use `xopc_chat_preview_create` / `revise` / `get` for custom interactive HTML/CSS/JS previews; use `xopc_mcp_apps_list_tools` + `xopc_mcp_apps_call` when invoking third-party MCP tools that expose `_meta.ui` MCP Apps so xopc renders them inline.',
+        '- Media, Image Generation & Deliverables (生图 / 媒体与文件交付): prefer `xopc_media_generate_image` when asked to draw or generate/edit images (uses xopc’s configured image model and attaches results directly inline). Whenever you create images, charts, audio, video, or final user-facing files via scripts/commands (e.g. PNG/SVG/MP4/MP3/PDF/HTML/PPTX/DOCX), call `xopc_media_send` or `xopc_artifacts_publish` so xopc renders them inline with preview/lightbox and delivers them on messaging channels. Use `xopc_share_create` for share links, `xopc_media_tts` for voice replies, `xopc_media_music_generation` for songs/instrumentals, and `xopc_media_video_draft` for video drafts.',
       );
       if (browserEnabled) {
         lines.push(
@@ -174,7 +185,7 @@ export function buildExternalWarmContextBrief(params: {
       lines.push(
         isExternalChannel
           ? `- External Messaging Channel (\`${sourceChannel}\`): do NOT output \`xopc://\` or \`file://\` links.`
-          : '- Clickable Links (可点击内部链接): when citing or delivering xopc objects (notes, projects, tasks, automations, sessions, calendar events, agents, apps), reuse the Markdown `Open in xopc:` link returned by `xopc_*` tools (format `[Title](xopc://open?kind=<note|project|task|automation|session|calendar_event|agent|local_app>&id=<id>)`). Link delivered or modified workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`); never invent HTTP or `file://` URLs.',
+          : '- Clickable Links & Inline Images (可点击内部链接与内联图片): when citing or delivering xopc objects (notes, projects, tasks, automations, sessions, calendar events, agents, apps), reuse the Markdown `Open in xopc:` link returned by `xopc_*` tools (format `[Title](xopc://open?kind=<note|project|task|automation|session|calendar_event|agent|local_app>&id=<id>)`). Link delivered or modified workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), and embed workspace images inline with `![caption](xopc://workspace/file?path=<url-encoded-relative-path>)`; never invent HTTP or `file://` URLs.',
       );
     } else {
       lines.push(
@@ -191,7 +202,7 @@ export function buildExternalWarmContextBrief(params: {
       lines.push(
         isExternalChannel
           ? `You are replying in an external messaging channel (\`${sourceChannel}\`). Do not output \`xopc://\` or \`file://\` links.`
-          : 'When referencing xopc objects returned by `xopc_*` tools, reuse their Markdown `Open in xopc:` link (`[Title](xopc://open?kind=...&id=...)`). Link workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`); never invent HTTP or `file://` URLs.',
+          : 'When referencing xopc objects returned by `xopc_*` tools, reuse their Markdown `Open in xopc:` link (`[Title](xopc://open?kind=...&id=...)`). Link workspace files with `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), and embed workspace images inline with `![caption](xopc://workspace/file?path=<url-encoded-relative-path>)`; never invent HTTP or `file://` URLs.',
       );
     }
 

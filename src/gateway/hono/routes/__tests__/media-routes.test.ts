@@ -4,10 +4,16 @@ import { dirname } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { imageGenerationReferencesMediaUri, messagesReferenceMediaUri, saveMediaBuffer } = vi.hoisted(() => ({
+const {
+  imageGenerationReferencesMediaUri,
+  messagesReferenceMediaUri,
+  saveMediaBuffer,
+  turnOutcomeReferencesMediaUri,
+} = vi.hoisted(() => ({
   imageGenerationReferencesMediaUri: vi.fn(),
   messagesReferenceMediaUri: vi.fn(),
   saveMediaBuffer: vi.fn(),
+  turnOutcomeReferencesMediaUri: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('../../../../media/session-references.js', () => ({
@@ -15,6 +21,7 @@ vi.mock('../../../../media/session-references.js', () => ({
   messagesReferenceMediaUri,
   taskOutcomeReferencesMediaUri: vi.fn().mockReturnValue(false),
   taskResultReferencesMediaUri: vi.fn().mockReturnValue(false),
+  turnOutcomeReferencesMediaUri,
 }));
 
 vi.mock('../../../../media/store.js', async (importOriginal) => {
@@ -46,6 +53,8 @@ describe('media routes', () => {
     await writeFile(mediaPath, '0123456789');
     imageGenerationReferencesMediaUri.mockReset();
     imageGenerationReferencesMediaUri.mockReturnValue(false);
+    turnOutcomeReferencesMediaUri.mockReset();
+    turnOutcomeReferencesMediaUri.mockReturnValue(false);
     messagesReferenceMediaUri.mockReset();
     messagesReferenceMediaUri.mockReturnValue(true);
     saveMediaBuffer.mockReset();
@@ -165,6 +174,26 @@ describe('media routes', () => {
       expect(imageGenerationReferencesMediaUri).toHaveBeenCalledWith('chat-1', uri);
     } finally {
       await rm(imagePath, { force: true });
+    }
+  });
+
+  it('serves media URIs referenced by a conversation turn_outcome deliverable', async () => {
+    const uri = 'media://outbound/fallback-cat-1.png';
+    const deliverablePath = resolveMediaBufferPath('fallback-cat-1.png', 'outbound');
+    await mkdir(dirname(deliverablePath), { recursive: true });
+    await writeFile(deliverablePath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    messagesReferenceMediaUri.mockReturnValue(false);
+    turnOutcomeReferencesMediaUri.mockReturnValue(true);
+
+    try {
+      const response = await createApp().request(
+        `/api/media/read?uri=${encodeURIComponent(uri)}&conversationId=chat-1`,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('image/png');
+      expect(turnOutcomeReferencesMediaUri).toHaveBeenCalledWith('chat-1', uri);
+    } finally {
+      await rm(deliverablePath, { force: true });
     }
   });
 });

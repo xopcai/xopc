@@ -245,6 +245,59 @@ function outcomeFileReferenceKeys(outcome: TurnOutcome | undefined): ReadonlySet
   return keys;
 }
 
+const MARKDOWN_INLINE_IMAGE_RE = /!\[[^\]]*\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\)/g;
+
+function safeDecodeImagePath(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function normalizeWorkspaceImagePath(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^<|>$/g, '').trim();
+  if (!cleaned) return null;
+  if (/^xopc:\/\/workspace\/file\?/i.test(cleaned)) {
+    try {
+      const url = new URL(cleaned);
+      const path = url.searchParams.get('path')?.trim();
+      return path ? path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '') : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(cleaned)) {
+    return safeDecodeImagePath(cleaned.split(/[?#]/, 1)[0])
+      .replace(/\\/g, '/')
+      .replace(/^\.\//, '')
+      .replace(/^\/+/, '') || null;
+  }
+  return null;
+}
+
+function inlineMarkdownImageKeys(answerContent: AssistantTurnViewModel['answerContent']): {
+  uris: ReadonlySet<string>;
+  workspacePaths: ReadonlySet<string>;
+} {
+  const uris = new Set<string>();
+  const workspacePaths = new Set<string>();
+  for (const block of answerContent) {
+    if (block.type !== 'text' || !block.text) continue;
+    for (const match of block.text.matchAll(MARKDOWN_INLINE_IMAGE_RE)) {
+      const src = (match[1] ?? match[2] ?? '').trim().replace(/^<|>$/g, '').trim();
+      if (!src) continue;
+      if (src.startsWith('media://') || src.startsWith('xopc-file:')) {
+        uris.add(src);
+        continue;
+      }
+      const wsPath = normalizeWorkspaceImagePath(src);
+      if (wsPath) workspacePaths.add(wsPath);
+    }
+  }
+  return { uris, workspacePaths };
+}
+
 export function AssistantResultTail({
   view,
   authToken,
@@ -285,10 +338,18 @@ export function AssistantResultTail({
   const openResult = (attachment: MessageAttachment) => {
     preview.openAttachment(attachment, isVersionedResult(attachment) ? view.resultRevision : undefined);
   };
-  const images = allAttachments.filter(
+  const inlineImages = inlineMarkdownImageKeys(view.answerContent);
+  const allImageItems = allAttachments.filter(
     item => !item.failed && (item.attachment.type === 'image' || item.attachment.mimeType?.startsWith('image/')),
   );
-  const attachments = allAttachments.filter(item => !images.includes(item));
+  const images = allImageItems.filter((item) => {
+    const uri = item.attachment.uri?.trim();
+    if (uri && inlineImages.uris.has(uri)) return false;
+    const wsPath = item.attachment.workspaceRelativePath?.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').trim();
+    if (wsPath && inlineImages.workspacePaths.has(wsPath)) return false;
+    return true;
+  });
+  const attachments = allAttachments.filter(item => !allImageItems.includes(item));
   const hasTail = productCount > 0 || attachments.length > 0;
 
   if (

@@ -2,7 +2,12 @@ import { rmSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { TASK_RESULT_DELIVERY_TYPE, TurnOutcomeDeliverableSchema, parseTaskResultDelivery } from '@xopcai/gateway-contract';
+import {
+  TASK_RESULT_DELIVERY_TYPE,
+  TurnOutcomeDeliverableSchema,
+  parseTaskResultDelivery,
+  parseTurnOutcome,
+} from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase, isXopcDatabaseOpen, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
 import { isAvailableDeliverable } from '../tasks/task-deliverables.js';
@@ -60,6 +65,28 @@ export function taskResultReferencesMediaUri(conversationId: string, uri: string
     const delivery = parseTaskResultDelivery(value.details);
     return delivery?.conversationId === conversationId && delivery.outcome.deliverables.some(item =>
       item.availability === 'available' && item.uri === uri.trim());
+  });
+}
+
+/** External/fallback turn outcomes persist deliverables in `customType: 'turn_outcome'` rows. */
+export function turnOutcomeReferencesMediaUri(conversationId: string, uri: string): boolean {
+  const normalized = uri.trim();
+  if (!normalized || !isXopcDatabaseOpen()) return false;
+  const escaped = JSON.stringify(normalized).replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
+  const rows = getSqliteDatabase().prepare(`SELECT e.payload_json FROM transcript_entries e
+    JOIN transcripts t ON t.transcript_id = e.transcript_id
+    JOIN sessions s ON s.conversation_id = t.conversation_id
+    WHERE s.conversation_id = ? AND e.payload_json LIKE ? ESCAPE '\\'`)
+    .all(conversationId, `%${escaped}%`) as Array<{ payload_json: string }>;
+  return rows.some((row) => {
+    try {
+      const value = JSON.parse(row.payload_json) as { type?: string; customType?: string; data?: unknown };
+      if (value.type !== 'custom' || value.customType !== 'turn_outcome') return false;
+      const outcome = parseTurnOutcome(value.data);
+      return Boolean(outcome?.deliverables.some((item) => item.availability === 'available' && item.uri === normalized));
+    } catch {
+      return false;
+    }
   });
 }
 

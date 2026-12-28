@@ -1,6 +1,12 @@
 import { isAbsolute, relative, sep } from 'node:path';
 
-import type { TurnOutcome } from '@xopcai/gateway-contract';
+import {
+  mergeTurnOutcomeDeliverables,
+  TurnOutcomeDeliverableSchema,
+  turnOutcomeKindFromFileName,
+  type TurnOutcome,
+  type TurnOutcomeDeliverable,
+} from '@xopcai/gateway-contract';
 
 type TurnChangeSet = NonNullable<TurnOutcome['changeSet']>;
 type TurnEvidence = TurnOutcome['evidence'][number];
@@ -206,15 +212,78 @@ export function normalizeExternalPlanSteps(rawSteps: ReadonlyArray<{ id?: string
 const VERIFICATION_COMMAND_RE =
   /\b(?:vitest|jest|pytest|mocha|ava|cargo\s+test|go\s+test|tsc|typecheck|type-check|eslint|lint|build|npm\s+test|pnpm\s+(?:run\s+)?(?:test|lint|build|typecheck)|yarn\s+(?:test|lint|build))\b/i;
 
+function extractDeliverablesFromToolDetails(details: Record<string, unknown>): TurnOutcomeDeliverable[] {
+  const out: TurnOutcomeDeliverable[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(details.artifacts)) {
+    for (const raw of details.artifacts) {
+      const parsed = TurnOutcomeDeliverableSchema.safeParse(raw);
+      if (parsed.success && !seen.has(parsed.data.artifactId)) {
+        seen.add(parsed.data.artifactId);
+        out.push(parsed.data);
+      }
+    }
+  }
+  if (Array.isArray(details.media)) {
+    for (const raw of details.media) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const media = raw as Record<string, unknown>;
+      const uri = typeof media.uri === 'string' && media.uri.trim() ? media.uri.trim() : '';
+      if (!uri) continue;
+      const artifactId = typeof media.id === 'string' && media.id.trim() ? media.id.trim() : uri;
+      if (seen.has(artifactId)) continue;
+      const title = typeof media.name === 'string' && media.name.trim() ? media.name.trim() : 'Generated file';
+      const rawType = typeof media.type === 'string' ? media.type.trim() : '';
+      const kind = rawType === 'photo' || rawType === 'image'
+        ? 'image'
+        : rawType === 'video'
+          ? 'video'
+          : rawType === 'audio' || rawType === 'voice'
+            ? 'audio'
+            : turnOutcomeKindFromFileName(title);
+      seen.add(artifactId);
+      out.push({
+        artifactId,
+        title,
+        kind,
+        ...(typeof media.mimeType === 'string' && media.mimeType.trim() ? { mimeType: media.mimeType.trim() } : {}),
+        ...(typeof media.size === 'number' && media.size >= 0 ? { sizeBytes: media.size } : {}),
+        availability: 'available',
+        location: 'artifact_store',
+        capabilities: kind === 'archive' || kind === 'file' ? ['download'] : ['preview', 'download'],
+        uri,
+      });
+    }
+  }
+  return out;
+}
+
 export class ExternalTurnOutcomeAggregator {
   private readonly filesByPath = new Map<string, 'added' | 'modified' | 'deleted' | 'renamed'>();
   private readonly diffs: string[] = [];
   private totalAdded = 0;
   private totalRemoved = 0;
   private readonly evidence: TurnEvidence[] = [];
+  private readonly deliverablesById = new Map<string, TurnOutcomeDeliverable>();
+
+  addDeliverables(items: readonly TurnOutcomeDeliverable[]): void {
+    for (const item of items) {
+      this.deliverablesById.set(item.artifactId, item);
+    }
+  }
+
+  hasDeliverables(): boolean {
+    return this.deliverablesById.size > 0;
+  }
 
   recordToolResult(toolName: string, result: ExternalRuntimeToolResult): void {
     const details = result.details;
+    if (!result.isError) {
+      const deliverables = extractDeliverablesFromToolDetails(details);
+      if (deliverables.length > 0) {
+        this.addDeliverables(deliverables);
+      }
+    }
     if (toolName === 'apply_patch' && !result.isError) {
       const changes = Array.isArray(details.changes) ? details.changes : [];
       for (const raw of changes) {
@@ -286,14 +355,20 @@ export class ExternalTurnOutcomeAggregator {
         }
       : undefined;
 
+    const deliverables = mergeTurnOutcomeDeliverables([...this.deliverablesById.values()]);
+    const effectiveStatus: TurnOutcome['status'] =
+      input.status === 'succeeded' && deliverables.some((item) => item.availability !== 'available')
+        ? 'partial'
+        : input.status;
+
     return {
       version: 1,
       outcomeId: input.outcomeId,
       runId: input.runId,
       turnId: input.runId,
-      status: input.status,
+      status: effectiveStatus,
       ...(input.summary ? { summary: input.summary } : {}),
-      deliverables: [],
+      deliverables,
       evidence: this.evidence.slice(0, 20),
       ...(changeSet ? { changeSet } : {}),
       createdAt: new Date().toISOString(),

@@ -113,6 +113,7 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       const activeRun = context.conversationId ? activeRuns.get(context.conversationId) : undefined;
       const surfaces = activeRun?.pendingMcpSurfaces;
       const browserActivities = activeRun?.pendingMcpBrowser;
+      const deliverables = activeRun?.pendingMcpDeliverables;
       const rawResult = await dispatcher.call(capabilityId, input, context, {
         ...contract, idempotencyKey: scopedMcpIdempotencyKey(principalId, capabilityId, idempotencyKey),
       });
@@ -120,6 +121,7 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       const result = filterMcpOutputForProjects(capabilityId, rawResult, projectIds);
       surfaces?.record(capabilityId, idempotencyKey, result);
       browserActivities?.record(capabilityId, idempotencyKey, result);
+      deliverables?.record(capabilityId, idempotencyKey, result);
       status = 'succeeded';
       return c.json({ data: result });
     } catch (error) {

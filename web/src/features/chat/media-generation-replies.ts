@@ -1,15 +1,27 @@
 import type { Message, ToolUseContent } from '@/features/chat/messages/messages.types';
 import { parseToolResult } from '@/features/chat/tool-results/parse-tool-result';
 
+function extractIdFromPayload(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.id === 'string' && record.id) return record.id;
+  if (record.structuredContent && typeof record.structuredContent === 'object' && !Array.isArray(record.structuredContent)) {
+    const inner = record.structuredContent as Record<string, unknown>;
+    if (typeof inner.id === 'string' && inner.id) return inner.id;
+  }
+  return undefined;
+}
+
 function generationId(block: ToolUseContent): string | undefined {
   const { details, text } = parseToolResult(block.result);
-  if (typeof details?.id === 'string') return details.id;
-  const storedDetails = block.details as { id?: unknown } | undefined;
-  if (typeof storedDetails?.id === 'string') return storedDetails.id;
+  const fromParsedDetails = extractIdFromPayload(details);
+  if (fromParsedDetails) return fromParsedDetails;
+  const fromStoredDetails = extractIdFromPayload(block.details);
+  if (fromStoredDetails) return fromStoredDetails;
   if (text.trimStart().startsWith('{')) {
     try {
       const receipt = JSON.parse(text);
-      if (typeof receipt?.id === 'string') return receipt.id;
+      return extractIdFromPayload(receipt);
     } catch {
       // A stored tool result may be truncated.
     }
@@ -18,12 +30,22 @@ function generationId(block: ToolUseContent): string | undefined {
 
 export type MediaGenerationToolName = 'music_generation' | 'video_draft';
 
+function matchesMediaGenerationTool(name: string, expected: MediaGenerationToolName): boolean {
+  if (name === expected) return true;
+  const normalized = name.trim().toLowerCase().replace(/-/g, '_');
+  const tail = normalized.split('__').at(-1) ?? normalized;
+  if (expected === 'music_generation') {
+    return tail === 'music_generation' || tail === 'xopc_media_music_generation' || tail === 'xopc.media.music_generation';
+  }
+  return tail === 'video_draft' || tail === 'xopc_media_video_draft' || tail === 'xopc.media.video_draft';
+}
+
 export function findMediaGenerationReplyIndexes(messages: readonly Message[], toolName: MediaGenerationToolName) {
   const indexes = new Map<string, number>();
   messages.forEach((message, index) => {
     if (message.role !== 'assistant') return;
     for (const block of message.content) {
-      if (block.type !== 'tool_use' || block.name !== toolName || block.status === 'error') continue;
+      if (block.type !== 'tool_use' || !matchesMediaGenerationTool(block.name, toolName) || block.status === 'error') continue;
       const id = generationId(block);
       // Video draft updates reuse the ID and move the card to the reply that updated it.
       if (id && (toolName === 'video_draft' || !indexes.has(id))) indexes.set(id, index);

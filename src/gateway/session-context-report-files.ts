@@ -51,6 +51,12 @@ const PATCH_TOOL_NAMES = new Set([
 const ARTIFACT_TOOL_NAMES = new Set([
   'publish_artifacts',
   'send_media',
+  'xopc_artifacts_publish',
+  'xopc_media_send',
+  'xopc_media_generate_image',
+  'xopc.artifacts.publish',
+  'xopc.media.send',
+  'xopc.media.generate_image',
 ]);
 
 const MARKDOWN_WORKSPACE_LINK_RE = /\[([^\]\n]+)\]\(([^)\n]+)\)/g;
@@ -327,7 +333,8 @@ function extractToolResultCandidates(
     }
   }
 
-  if (ARTIFACT_TOOL_NAMES.has(toolName) && details && Array.isArray(details.artifacts)) {
+  const baseToolName = toolName.split('__').at(-1) ?? toolName;
+  if ((ARTIFACT_TOOL_NAMES.has(toolName) || ARTIFACT_TOOL_NAMES.has(baseToolName)) && details && Array.isArray(details.artifacts)) {
     for (const item of details.artifacts) {
       const artifact = asRecord(item);
       if (!artifact || artifact.availability !== 'available') continue;

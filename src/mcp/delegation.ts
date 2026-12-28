@@ -21,6 +21,8 @@ import type { Config } from '../config/schema.js';
 import type { ChatScheduleService } from '../chat-schedules/index.js';
 import type { ChatPreviewService } from '../chat-previews/index.js';
 import type { FileSpaceService } from '../files/file-service.js';
+import type { MessageBus } from '../infra/bus/index.js';
+import type { SendMediaToolOptions } from '../agent/tools/send-media.js';
 import type { McpAppRuntimeBridge } from '../gateway/hono/routes/mcp-apps.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { NotesStore } from '../notes/store.js';
@@ -55,6 +57,8 @@ export interface McpDelegationDeps {
   getChatSchedules?: () => ChatScheduleService | undefined;
   getChatPreviews?: () => ChatPreviewService | undefined;
   getMcpAppBridge?: () => McpAppRuntimeBridge | undefined;
+  getMessageBus?: () => MessageBus | undefined;
+  resolveEndpointFile?: SendMediaToolOptions['resolveEndpointFile'];
   onUiSurfaceEvent?: (payload: import('@xopcai/gateway-contract').AgentStreamUiSurfacePayload, conversationId: string) => void;
   getBrowserRuntime?: () => BrowserSessionManager | undefined;
   checkBrowserReadiness?: (

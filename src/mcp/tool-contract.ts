@@ -15,7 +15,8 @@ export const MCP_SERVER_INSTRUCTIONS = [
   '4. For tasks and delegation: use xopc_tasks_create (capture or activation.mode="start") and xopc_tasks_command for durable workspace tasks, or xopc_agent_runs_agents -> xopc_agent_runs_start -> list/get/events/respond/result/artifact_read for specialist delegation.',
   '5. When browser tools are granted, use `xopc_browser_read({})` for a snapshot of the current tab and `xopc_browser_act({code, idempotencyKey})` for Playwright scripts (pass a fresh unique `idempotencyKey` per distinct action). For login, CAPTCHA, MFA or payment, request user takeover with `await user.takeover({category, reason})`. Never bypass these checks.',
   '6. Rich Interactive UI: default to plain Markdown or fenced ```chart blocks. Escalate to xopc_ui_surface_emit / xopc_ui_surface_update (A2UI v1.0; read resource xopc://ui/a2ui-guide for component schemas) for multi-field forms, side-by-side option comparisons, progress boards, or KPI + XopcChart dashboards. Use xopc_chat_preview_create / revise for custom interactive HTML/CSS/JS prototypes. For third-party MCP servers that return _meta.ui MCP Apps, call them via xopc_mcp_apps_call (after inspecting with xopc_mcp_apps_list_tools) so xopc renders the MCP App inline.',
-  '7. Clickable xopc links: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), unless replying in an external messaging channel.',
+  '7. Media, Image Generation & Deliverables: prefer xopc_media_generate_image when asked to draw or generate/edit images so images are created with xopc’s configured model and attached directly inline. Whenever you create images, diagrams, audio, video, or final user-facing files in the workspace via scripts or local tools, call xopc_media_send (for images/audio/video/media) or xopc_artifacts_publish (for PDFs, HTML reports, Office docs, archives, or batches) so xopc renders inline previews, lightbox, Space saving, and delivers media on external messaging channels. Use xopc_share_create for shareable links, xopc_media_tts for spoken voice replies, xopc_media_music_generation for songs/instrumentals, and xopc_media_video_draft for video drafts.',
+  '8. Clickable xopc links & inline images: When an xopc_* tool returns an `Open in xopc:` link (e.g. `[Title](xopc://open?kind=note&id=...)`), reuse that Markdown link directly in your response so the user can jump straight to the created or referenced item. For workspace files, use `[filename](xopc://workspace/file?path=<url-encoded-relative-path>)` (optional `&line=<n>`), and to embed a workspace image directly inline in Markdown prose use `![caption](xopc://workspace/file?path=<url-encoded-relative-path>)`, unless replying in an external messaging channel.',
 ].join('\n');
 
 export const MCP_STANDALONE_INSTRUCTIONS = [
@@ -32,6 +33,9 @@ const CONVERSATION_SCOPED_PREFIXES = [
   'xopc.ui_surface.',
   'xopc.chat_preview.',
   'xopc.mcp_apps.',
+  'xopc.media.',
+  'xopc.artifacts.',
+  'xopc.share.',
   'xopc.events.',
 ] as const;
 
@@ -76,6 +80,13 @@ const NON_DESTRUCTIVE_WRITES = new Set([
   'xopc.ui_surface.update',
   'xopc.chat_preview.create',
   'xopc.chat_preview.revise',
+  'xopc.media.generate_image',
+  'xopc.media.send',
+  'xopc.artifacts.publish',
+  'xopc.share.create',
+  'xopc.media.tts',
+  'xopc.media.music_generation',
+  'xopc.media.video_draft',
   'xopc.agent_runs.start',
   'xopc.agent_runs.steer',
   'xopc.agent_runs.respond',
@@ -86,6 +97,11 @@ const OPEN_WORLD_TOOLS = new Set([
   'xopc.browser.read',
   'xopc.browser.act',
   'xopc.mcp_apps.call',
+  'xopc.media.generate_image',
+  'xopc.media.send',
+  'xopc.share.create',
+  'xopc.media.tts',
+  'xopc.media.music_generation',
 ]);
 
 export function toolName(id: string): string {

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+
 import type { Config } from '../../config/schema.js';
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
 import { getProjectForSession } from '../../projects/workspace.js';
@@ -33,7 +35,7 @@ export interface RunExternalDirectTurnInput {
 }
 
 export type ExternalDirectTurnResult =
-  | { status: 'succeeded'; text: string }
+  | { status: 'succeeded'; text: string; fallbackDeliverables?: TurnOutcomeDeliverable[] }
   | { status: 'failed' | 'interrupted'; text: string; error: Error };
 
 /**
@@ -79,6 +81,7 @@ export async function runExternalDirectTurn(
   const runId = input.runId?.trim() || `ext-direct-${randomUUID()}`;
   let accumulatedText = '';
   let lastFinishedText = '';
+  let fallbackDeliverables: TurnOutcomeDeliverable[] | undefined;
   let turnError: string | undefined;
   let interrupted = false;
 
@@ -131,6 +134,9 @@ export async function runExternalDirectTurn(
         const outcome = event.outcome as { status?: string; summary?: string } | undefined;
         interrupted = outcome?.status === 'partial' && outcome.summary === 'aborted';
         if (outcome?.status === 'failed') turnError = outcome.summary || `${driver.label} turn failed.`;
+        if (Array.isArray(event.fallbackDeliverables) && event.fallbackDeliverables.length > 0) {
+          fallbackDeliverables = event.fallbackDeliverables as TurnOutcomeDeliverable[];
+        }
       } else if (event.type === 'error' && typeof event.content === 'string') {
         turnError = event.content;
       }
@@ -142,7 +148,11 @@ export async function runExternalDirectTurn(
       return { text, status: 'interrupted', error };
     }
     if (turnError) return { text, status: 'failed', error: new Error(turnError) };
-    return { text, status: 'succeeded' };
+    return {
+      text,
+      status: 'succeeded',
+      ...(fallbackDeliverables?.length ? { fallbackDeliverables } : {}),
+    };
   } finally {
     if (deadlineTimer) clearTimeout(deadlineTimer);
   }
