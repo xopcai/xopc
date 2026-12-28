@@ -1,6 +1,3 @@
-export * from './domain.js';
-export * from './repository.js';
-export * from './usage-policy.js';
 export * from './types.js';
 export * from './ingestion-service.js';
 export * from './connected-knowledge-pipeline.js';

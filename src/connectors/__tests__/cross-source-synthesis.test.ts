@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
-import { listKnowledgeItems } from '../../knowledge/index.js';
+import { listIndexedMemoryEntries, resetMemoryFileStoreForTest } from '../../memory-store/index.js';
 import {
   closeXopcDatabase,
   openXopcDatabase,
@@ -14,11 +14,7 @@ import {
 } from '../../storage/sqlite/index.js';
 import { grantUnderstandingConsent } from '../../user-context/sources/consent-repository.js';
 import { upsertUnderstandingSourceGrant } from '../../user-context/sources/repository.js';
-import {
-  listUserAssertions,
-  listUserAssertionSources,
-  recordUserModelObservation,
-} from '../../user-model/index.js';
+import { recordUserModelObservation } from '../../user-model/index.js';
 import { synthesizeConnectedSources } from '../cross-source-synthesis.js';
 
 function seedConnectorGrant(input: {
@@ -59,13 +55,17 @@ describe('cross-source connector synthesis', () => {
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-cross-source-synthesis-'));
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    resetMemoryFileStoreForTest();
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
   });
 
   afterEach(() => {
+    resetMemoryFileStoreForTest();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
   });
 
@@ -246,19 +246,15 @@ describe('cross-source connector synthesis', () => {
     expect(result.writingPreferencesPersisted).toBe(1);
     expect(result.calibrationQuestions).toHaveLength(1);
 
-    const assertions = listUserAssertions();
-    const statements = assertions.map((item) => item.statement);
+    const memoryEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 30 });
+    const statements = memoryEntries.map((item) => item.cleanText);
     expect(statements).toContain('主导 Atlas 架构设计与周度技术评审。');
     expect(statements).toContain('在 Atlas 架构项目上与 Alice 保持高频周度协作。');
     expect(statements).toContain('习惯用中文撰写工作沟通，保留英文技术术语。');
     expect(statements).not.toContain('Alice 是用户的妻子。');
 
-    const roleAssertion = assertions.find((item) => item.statement === '主导 Atlas 架构设计与周度技术评审。')!;
-    const sourceLabels = (listUserAssertionSources([roleAssertion.id]).get(roleAssertion.id) ?? []).map((s) => s.label);
-    expect(sourceLabels).toEqual(expect.arrayContaining(['Google Calendar', 'Gmail']));
-
-    expect(listKnowledgeItems().filter((item) => item.kind === 'work_thread')).toContainEqual(expect.objectContaining({
-      content: 'Atlas 架构升级: 每周同步并推进 TypeScript API 架构评审与落地。',
+    expect(memoryEntries.filter((item) => item.relPath === 'topics/work-threads.md')).toContainEqual(expect.objectContaining({
+      cleanText: 'Atlas 架构升级: 每周同步并推进 TypeScript API 架构评审与落地。',
     }));
 
     // Idempotent second run with unchanged content hash should skip without calling LLM again.

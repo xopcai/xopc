@@ -1274,13 +1274,12 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   {
     id: 'user-model',
     samplePaths: [
-      '/api/user-model/assertions',
-      '/api/knowledge-memory/item-1',
+      '/api/user-model/profile',
+      '/api/user-model/goals',
       '/api/memory-learning/status',
     ],
     match: prefixPaths(
       '/api/user-model',
-      '/api/knowledge-memory',
       '/api/memory-learning',
       '/api/turns',
     ),

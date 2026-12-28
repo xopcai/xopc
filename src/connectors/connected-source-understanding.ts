@@ -2,16 +2,14 @@ import { createHash } from 'node:crypto';
 
 import { consentFilteredText } from '../user-context/sources/consent-fields.js';
 import type { Config } from '../config/schema.js';
-import { writeKnowledgeItem } from '../knowledge/index.js';
 import type { KnowledgeSourceItem } from '../knowledge/types.js';
+import { getMemoryFileStore } from '../memory-store/index.js';
 import {
   finishContextExtractionRun,
   getKnowledgeSourceItem,
   listKnowledgeSourceItems,
   type ContextExtractionOutput,
 } from '../storage/sqlite/index.js';
-import { createContextEvidence } from '../storage/sqlite/context-evidence-repository.js';
-import { reconcileAssertion } from '../user-model/index.js';
 import { getActiveUnderstandingConsent } from '../user-context/sources/consent-repository.js';
 import { getUnderstandingSourceRun } from '../user-context/sources/repository.js';
 import type { UnderstandingConsentReceipt, UnderstandingSourceItem } from '../user-context/sources/types.js';
@@ -219,68 +217,116 @@ function candidatePolicy(candidate: PortraitCandidate): {
   };
 }
 
-export function persistConnectedWritingPreference(input: {
+export function connectedProfileSection(category: PortraitCandidate['category']): string {
+  switch (category) {
+    case 'role': return 'Role';
+    case 'responsibility': return 'Responsibilities';
+    case 'capability': return 'Capabilities';
+    case 'preference': return 'Preferences';
+    case 'routine': return 'Routines';
+    case 'communication': return 'Communication';
+    case 'relationship': return 'Collaborators';
+  }
+}
+
+export async function upsertConnectedMemoryEntry(input: {
+  target: string;
+  section: string;
+  content: string;
+  sourceRef: string;
+  reason: string;
+  pinned?: boolean;
+  date?: string;
+}): Promise<{ entryId?: string; created: boolean; updated: boolean; suppressed: boolean }> {
+  const store = getMemoryFileStore();
+  const normalizedContent = input.content.trim();
+  if (!normalizedContent) {
+    return { created: false, updated: false, suppressed: false };
+  }
+  const resolved = store.resolveTargetDocPath(input.target);
+  const existingDoc = store.readDocByPath(resolved.relPath);
+  const existing = existingDoc?.entries.find((entry) => entry.sourceRef === input.sourceRef);
+
+  if (existing && existingDoc) {
+    if (existing.origin === 'explicit' || existing.origin === 'manual') {
+      return { entryId: existing.entryKey, created: false, updated: false, suppressed: false };
+    }
+    if (existing.cleanText.trim() === normalizedContent) {
+      return { entryId: existing.entryKey, created: false, updated: false, suppressed: false };
+    }
+    const receipt = await store.patchDoc(
+      existingDoc.docId,
+      {
+        action: 'replace',
+        entryKey: existing.entryKey,
+        content: normalizedContent,
+        origin: 'learned',
+        sourceRef: input.sourceRef,
+        ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+        ...(input.date ? { date: input.date } : {}),
+      },
+      { actor: 'background_learn', reason: input.reason },
+    );
+    if (receipt.status === 'suppressed') {
+      return { created: false, updated: false, suppressed: true };
+    }
+    const refreshed = store.readDocByPath(resolved.relPath)?.entries.find((entry) => entry.sourceRef === input.sourceRef);
+    return {
+      entryId: refreshed?.entryKey ?? existing.entryKey,
+      created: false,
+      updated: receipt.status === 'updated' || receipt.status === 'saved',
+      suppressed: false,
+    };
+  }
+
+  const receipt = await store.patchTarget(
+    input.target,
+    {
+      action: 'add',
+      section: input.section,
+      content: normalizedContent,
+      origin: 'learned',
+      sourceRef: input.sourceRef,
+      ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
+      ...(input.date ? { date: input.date } : {}),
+    },
+    { actor: 'background_learn', reason: input.reason },
+  );
+  if (receipt.status === 'suppressed') {
+    return { created: false, updated: false, suppressed: true };
+  }
+  const inserted = store.readDocByPath(resolved.relPath)?.entries.find((entry) => entry.sourceRef === input.sourceRef);
+  return {
+    entryId: inserted?.entryKey ?? receipt.docId,
+    created: receipt.status === 'saved',
+    updated: receipt.status === 'saved' || receipt.status === 'updated',
+    suppressed: false,
+  };
+}
+
+export async function persistConnectedWritingPreference(input: {
   pref: WritingStyleCandidate;
   evidenceItems: UnderstandingSourceItem[];
   sourceItemsByRef: ReadonlyMap<string, KnowledgeSourceItem>;
   sourceInstanceId: string;
   consentReceipt: UnderstandingConsentReceipt;
-}): { assertionId?: string; created: boolean; updated: boolean } {
+}): Promise<{ entryId?: string; created: boolean; updated: boolean }> {
   const ownerEvidence = input.evidenceItems.filter((item) => item.ownerAttribution === 'user');
   if (!ownerEvidence.length || containsSensitivePii(input.pref.statement)) {
     return { created: false, updated: false };
   }
-  const confidence = input.pref.confidence === 'high' ? 0.9 : input.pref.confidence === 'medium' ? 0.75 : 0.6;
-  let assertionId: string | undefined;
-  let created = false;
-  let updated = false;
-  for (const [index, evidenceItem] of ownerEvidence.slice(0, 6).entries()) {
-    const sourceItem = input.sourceItemsByRef.get(evidenceItem.evidenceRef);
-    const evidence = createContextEvidence({
-      sourceType: 'connector',
-      sourceInstanceId: sourceItem?.sourceInstanceId ?? input.sourceInstanceId,
-      sourceItemId: sourceItem?.id,
-      contentHash: sourceItem?.contentHash,
-      sourceRef: evidenceItem.evidenceRef,
-      redactedExcerpt: evidenceItem.title.slice(0, 600),
-      trustLevel: 'owner',
-      observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? Date.now(),
-    });
-    const result = reconcileAssertion({
-      subject: { type: 'user', id: 'self' },
-      predicate: `preference.writing.${input.pref.dimension}`,
-      cardinality: 'single',
-      scope: { type: 'global' },
-      kind: 'preference',
-      value: input.pref.statement,
-      normalizedValue: input.pref.statement.toLocaleLowerCase(),
-      statement: input.pref.statement,
-      authority: 'user_observed',
-      confidence,
-      inferredImportance: 0.75,
-      consequence: 'low',
-      actionability: 0.8,
-      volatility: 'slow',
-      sensitivity: 'normal',
-      domain: 'preferences',
-      layer: 'pattern',
-      sensitivityCategories: [],
-      purposeIds: ['personalization', 'work_assistance'],
-      allowedUses: ['answer', 'rank', 'recommend'],
-      allowedAgentIds: input.consentReceipt.allowedAgentIds,
-      consentReceiptId: input.consentReceipt.id,
-      disclosurePolicy: 'referenceable',
-      applicability: { operation: ['response'] },
-      observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? Date.now(),
-      createdBy: 'connector',
-      evidenceId: evidence.id,
-      evidenceConfidence: confidence,
-    });
-    assertionId = result.assertion?.id ?? assertionId;
-    updated ||= result.action === 'created' || result.action === 'superseded';
-    if (index === 0 && result.action === 'created') created = true;
-  }
-  return { assertionId, created, updated };
+  const persisted = await upsertConnectedMemoryEntry({
+    target: 'topic:writing-preferences',
+    section: 'Writing Style',
+    content: input.pref.statement,
+    sourceRef: `connector://writing/${input.pref.dimension}`,
+    reason: `Connected writing preference (${input.sourceInstanceId})`,
+  });
+  return {
+    entryId: persisted.entryId,
+    created: persisted.created,
+    updated: persisted.updated,
+  };
 }
 
 export async function deriveConnectedSourceUnderstanding(input: {
@@ -413,63 +459,25 @@ export async function deriveConnectedSourceUnderstanding(input: {
       if (!evidenceItems.length || !consentReceipt
         || containsSensitivePii(candidate.statement)
         || blockedRelationship
+        || policy.sensitivity !== 'normal'
+        || policy.sensitivityCategories.length > 0
         || !consentReceipt.allowedDomains.includes(policy.domain)
         || consentReceipt.deniedDomains.includes(policy.domain)) {
         outputs.push({ candidateKey, outcome: 'rejected' });
         continue;
       }
-      let assertionId: string | undefined;
-      let candidateCreated = false;
-      for (const [index, evidenceItem] of evidenceItems.entries()) {
-        const sourceItem = retainedByRef.get(evidenceItem.evidenceRef);
-        const evidence = createContextEvidence({
-          sourceType: 'connector',
-          sourceInstanceId: input.sourceInstanceId,
-          sourceItemId: sourceItem?.id, contentHash: sourceItem?.contentHash,
-          sourceRef: evidenceItem.evidenceRef,
-          redactedExcerpt: evidenceItem.title.slice(0, 600),
-          trustLevel: 'owner',
-          observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? Date.now(),
-        });
-        const result = reconcileAssertion({
-          subject: { type: 'user', id: 'self' },
-          predicate: `${candidate.category}.connected.${candidate.factKey}`,
-          cardinality: 'single',
-          scope: { type: 'global' },
-          kind: candidate.category === 'role' ? 'identity'
-            : candidate.category === 'responsibility' ? 'derived_insight'
-              : candidate.category === 'communication' ? 'preference' : candidate.category,
-          value: candidate.statement,
-          normalizedValue: candidate.statement.toLocaleLowerCase(),
-          statement: candidate.statement,
-          authority: 'user_observed',
-          confidence: candidate.confidence === 'high' ? 0.9 : 0.7,
-          inferredImportance: 0.65,
-          consequence: 'medium',
-          actionability: 0.6,
-          volatility: candidate.category === 'routine' || candidate.category === 'communication' ? 'slow' : 'stable',
-          sensitivity: policy.sensitivity,
-          domain: policy.domain,
-          layer: 'pattern',
-          sensitivityCategories: policy.sensitivityCategories,
-          purposeIds: ['personalization', 'work_assistance'],
-          allowedUses: ['answer', 'rank', 'recommend'],
-          allowedAgentIds: consentReceipt.allowedAgentIds,
-          consentReceiptId: consentReceipt.id,
-          disclosurePolicy: 'referenceable',
-          observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? Date.now(),
-          createdBy: 'connector',
-          evidenceId: evidence.id,
-          evidenceConfidence: 0.9,
-        });
-        assertionId = result.assertion?.id ?? assertionId;
-        candidateCreated ||= result.action === 'created' || result.action === 'superseded';
-        if (index === 0 && result.action === 'created') created += 1;
-      }
+      const persisted = await upsertConnectedMemoryEntry({
+        target: 'topic:connected-profile',
+        section: connectedProfileSection(candidate.category),
+        content: candidate.statement,
+        sourceRef: `connector://profile/${candidate.category}/${encodeURIComponent(candidate.factKey)}`,
+        reason: `Connected source insight (${input.sourceInstanceId})`,
+      });
+      if (persisted.created) created += 1;
       outputs.push({
         candidateKey,
-        ...(assertionId ? { objectType: 'assertion', objectId: assertionId } : {}),
-        outcome: assertionId ? (candidateCreated ? 'created' : 'deduplicated') : 'rejected',
+        ...(persisted.entryId ? { objectType: 'assertion', objectId: persisted.entryId } : {}),
+        outcome: persisted.entryId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
       });
     }
     if (allowPersonal && consentReceipt
@@ -478,7 +486,7 @@ export async function deriveConnectedSourceUnderstanding(input: {
       for (const pref of analysis.writingPreferences ?? []) {
         const candidateKey = `connected-writing:${pref.dimension}:${pref.factKey}`;
         const evidenceItems = expandEvidenceRefs(pref.evidenceRefs, byRef, summaryRefExpansions);
-        const persisted = persistConnectedWritingPreference({
+        const persisted = await persistConnectedWritingPreference({
           pref,
           evidenceItems,
           sourceItemsByRef: retainedByRef,
@@ -488,8 +496,8 @@ export async function deriveConnectedSourceUnderstanding(input: {
         if (persisted.created) created += 1;
         outputs.push({
           candidateKey,
-          ...(persisted.assertionId ? { objectType: 'assertion', objectId: persisted.assertionId } : {}),
-          outcome: persisted.assertionId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
+          ...(persisted.entryId ? { objectType: 'assertion', objectId: persisted.entryId } : {}),
+          outcome: persisted.entryId ? (persisted.updated ? 'created' : 'deduplicated') : 'rejected',
         });
       }
     }
@@ -498,7 +506,7 @@ export async function deriveConnectedSourceUnderstanding(input: {
       const expandedEvidence = expandEvidenceRefs(thread.evidenceRefs, byRef, summaryRefExpansions);
       const evidenceRefs = expandedEvidence.map((item) => item.evidenceRef);
       const candidateKey = evidenceKey(input.sourceInstanceId, evidenceRefs);
-      if (!evidenceRefs.length) {
+      if (!evidenceRefs.length || containsSensitivePii(thread.title) || containsSensitivePii(thread.summary)) {
         outputs.push({ candidateKey, outcome: 'rejected' });
         continue;
       }
@@ -506,73 +514,28 @@ export async function deriveConnectedSourceUnderstanding(input: {
       if (allowPersonal && consentReceipt?.allowedDomains.includes('goals')
         && !consentReceipt.deniedDomains.includes('goals')
         && thread.confidence !== 'low' && goalEvidence.length) {
-        const observedAt = Math.max(...goalEvidence.map((item) => item.occurredAt ?? item.modifiedAt ?? Date.now()));
-        const validityDays = thread.horizon === 'current' ? 30 : thread.horizon === 'ongoing' ? 90 : 365;
-        let goalCreated = false;
-        for (const evidenceItem of goalEvidence) {
-          const sourceItem = retainedByRef.get(evidenceItem.evidenceRef);
-          const evidence = createContextEvidence({
-            sourceType: 'connector', sourceInstanceId: input.sourceInstanceId,
-            sourceItemId: sourceItem?.id, contentHash: sourceItem?.contentHash,
-            sourceRef: evidenceItem.evidenceRef, redactedExcerpt: evidenceItem.title.slice(0, 600),
-            trustLevel: 'owner', observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? observedAt,
-          });
-          const result = reconcileAssertion({
-            subject: { type: 'goal', id: thread.topicKey },
-            predicate: 'goal.connected.current_state', cardinality: 'single', scope: { type: 'global' },
-            kind: 'current_state', value: { title: thread.title, summary: thread.summary, status: thread.status },
-            normalizedValue: `${thread.status}:${thread.title}:${thread.summary}`.toLocaleLowerCase(),
-            statement: `${thread.title}: ${thread.summary}`,
-            authority: 'user_observed', confidence: thread.confidence === 'high' ? 0.9 : 0.72,
-            inferredImportance: thread.horizon === 'current' ? 0.8 : 0.65,
-            consequence: 'medium', actionability: 0.85, volatility: 'event', sensitivity: 'normal',
-            domain: 'goals', layer: 'fact', sensitivityCategories: [],
-            purposeIds: ['personalization', 'work_assistance'],
-            allowedUses: ['answer', 'rank', 'recommend', 'remind'],
-            allowedAgentIds: consentReceipt.allowedAgentIds, consentReceiptId: consentReceipt.id,
-            disclosurePolicy: 'referenceable', observedAt, validFrom: observedAt,
-            validTo: observedAt + validityDays * 86_400_000,
-            reviewAt: observedAt + Math.min(validityDays, 14) * 86_400_000,
-            createdBy: 'connector', evidenceId: evidence.id,
-            evidenceConfidence: thread.confidence === 'high' ? 0.9 : 0.72,
-          });
-          goalCreated ||= result.action === 'created' || result.action === 'superseded';
-        }
-        if (goalCreated) created += 1;
+        const goalPersisted = await upsertConnectedMemoryEntry({
+          target: 'topic:connected-goals',
+          section: 'Active Goals',
+          content: `${thread.title}: ${thread.summary}`,
+          sourceRef: `connector://goal/${encodeURIComponent(thread.topicKey)}`,
+          reason: `Connected goal state (${input.sourceInstanceId})`,
+        });
+        if (goalPersisted.created) created += 1;
       }
       if (!allowWork) continue;
-      const evidence = expandedEvidence.flatMap((evidenceItem) => {
-        const sourceItem = retainedByRef.get(evidenceItem.evidenceRef);
-        if (!sourceItem || !consentReceipt) return [];
-        const record = createContextEvidence({
-          sourceType: 'connector', sourceInstanceId: input.sourceInstanceId,
-          sourceRef: evidenceItem.evidenceRef, sourceItemId: sourceItem.id, sourceRunId: input.sourceRunId,
-          contentHash: sourceItem.contentHash, processingPolicy: effectiveProcessingPolicy,
-          redactedExcerpt: evidenceItem.title.slice(0, 600), trustLevel: 'untrusted',
-          observedAt: evidenceItem.occurredAt ?? evidenceItem.modifiedAt ?? Date.now(),
-        });
-        return [{ id: record.id, contentHash: sourceItem.contentHash, consentReceiptId: consentReceipt.id }];
-      });
-      const result = writeKnowledgeItem({
-        kind: 'work_thread',
-        claimMode: 'reported', verification: evidence.length === evidenceRefs.length ? 'supported' : 'tentative',
-        evidence,
-        reviewAt: Date.now() + (thread.horizon === 'current' ? 14 : 90) * 86_400_000,
-        scope: { type: 'global' },
+      const workPersisted = await upsertConnectedMemoryEntry({
+        target: 'topic:work-threads',
+        section: 'Work Threads',
         content: `${thread.title}: ${thread.summary}`,
-        canonicalKey: candidateKey,
-        confidence: thread.confidence === 'high' ? 0.9 : thread.confidence === 'medium' ? 0.72 : 0.55,
-        importance: thread.horizon === 'current' ? 0.75 : 0.5,
-        originClass: 'untrusted',
-        sourceAgentId: input.agentId,
-        source: { sourceRunId: input.sourceRunId, sourceInstanceId: input.sourceInstanceId, consentReceiptId: consentReceipt?.id, evidenceRefs },
-        replaceExisting: true,
+        sourceRef: `connector://work-thread/${encodeURIComponent(candidateKey)}`,
+        reason: `Connected work thread (${input.sourceInstanceId})`,
       });
-      if (result.created) knowledgeCount += 1;
+      if (workPersisted.created) knowledgeCount += 1;
       outputs.push({
         candidateKey,
-        ...(result.item ? { objectType: 'knowledge', objectId: result.item.id } : {}),
-        outcome: result.created ? 'created' : result.item ? 'deduplicated' : 'rejected',
+        ...(workPersisted.entryId ? { objectType: 'knowledge', objectId: workPersisted.entryId } : {}),
+        outcome: workPersisted.created ? 'created' : workPersisted.entryId ? 'deduplicated' : 'rejected',
       });
     }
     finishContextExtractionRun({ runId: extraction.run.id, status: 'completed', outputs });

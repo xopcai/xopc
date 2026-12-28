@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { listIndexedMemoryEntries, resetMemoryFileStoreForTest } from '../../memory-store/index.js';
 import {
-  closeXopcDatabase, getSqliteDatabase, openXopcDatabase,
+  closeXopcDatabase, openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../storage/sqlite/index.js';
 import {
@@ -18,13 +19,17 @@ describe('relationship continuity', () => {
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-relationship-continuity-'));
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    resetMemoryFileStoreForTest();
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
   });
 
   afterEach(() => {
+    resetMemoryFileStoreForTest();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
     rmSync(stateDir, { recursive: true, force: true });
   });
 
@@ -36,18 +41,27 @@ describe('relationship continuity', () => {
     expect(extractExplicitRelationshipFollowUp('跟进的线索。')).toBeNull();
   });
 
-  it('stores explicit follow-up in structured user understanding with evidence', () => {
-    const assertion = recordExplicitRelationshipFollowUp({
+  it('stores explicit follow-up in memory-store with chat source reference', async () => {
+    const record = await recordExplicitRelationshipFollowUp({
       conversationId: 'session-1', message: '明天问问我面试怎么样', nowMs: 0,
     });
-    expect(assertion).toMatchObject({
-      kind: 'relationship', status: 'active', authority: 'user_explicit',
-      statement: '面试怎么样', validFrom: 86_400_000,
+    expect(record).toMatchObject({
+      subject: '面试怎么样',
+      validFrom: 86_400_000,
+      sourceRef: 'xopc://chat/session-1',
+      receipt: {
+        status: 'saved',
+        relPath: 'topics/follow-ups.md',
+        section: 'Follow-ups',
+      },
     });
-    expect(getSqliteDatabase().prepare(`SELECT e.source_type AS sourceType, e.trust_level AS trustLevel
-      FROM user_assertion_evidence ae JOIN context_evidence e ON e.evidence_id = ae.evidence_id
-      WHERE ae.assertion_id = ?`).all(assertion!.id)).toEqual([
-      { sourceType: 'conversation', trustLevel: 'owner' },
-    ]);
+    const entries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 10 });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      relPath: 'topics/follow-ups.md',
+      sectionTitle: 'Follow-ups',
+      sourceRef: 'xopc://chat/session-1',
+    });
+    expect(entries[0]?.cleanText).toContain('面试怎么样');
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { writeKnowledgeItem } from '../../knowledge/index.js';
+import { parseMemoryDocument, upsertDocIndex } from '../../memory-store/index.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, setSessionConfig } from '../../storage/sqlite/index.js';
@@ -60,9 +60,13 @@ describe('personal prompt snapshot', () => {
     const project = new ProjectStore().create({ name: 'Atlas', outcome: 'Ship Atlas' });
     const scopedId = createConversation({ agentId: assistantAgentId('local-owner'), projectId: project.id, customData: { assistant: true },
       routing: { agentId: assistantAgentId('local-owner'), source: 'webchat', accountId: 'default', peerKind: 'direct', peerId: 'owner' } }).key;
-    for (const [scope, content] of [[{ type: 'project', id: project.id }, 'Ship on Monday'], [{ type: 'project', id: 'other' }, 'Other project secret']] as const) {
-      writeKnowledgeItem({ kind: 'decision', scope, content, canonicalKey: content,
-        confidence: 1, importance: 0.9, originClass: 'owner', status: 'active' });
+    for (const [id, content] of [[project.id, 'Ship on Monday'], ['other', 'Other project secret']] as const) {
+      const doc = parseMemoryDocument(
+        `projects/${id}.md`,
+        `---\nid: project-${id}\ntitle: ${id}\nkind: project\nscope: project:${id}\nprojectId: ${id}\nsummary: Project decisions\n---\n\n## Decisions\n- ${content}\n`,
+        Date.now(),
+      );
+      upsertDocIndex(doc, Date.now());
     }
     const builder = new AssistantPromptContext();
     expect(builder.build(config, scopedId)).toContain('Ship on Monday');

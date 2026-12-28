@@ -65,7 +65,7 @@ function expectPreserved(db: DatabaseSync): void {
   expect(db.prepare('SELECT payload_json FROM transcript_entries').get()?.payload_json).toBe('{"text":"keep my history"}');
   expect(db.prepare('SELECT title FROM notes').get()?.title).toBe('Keep my note');
   expect(db.prepare('SELECT title FROM tasks').get()?.title).toBe('Keep my task');
-  expect(db.prepare('SELECT content FROM knowledge_items').get()?.content).toBe('保留我的记忆');
+  expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('user_assertions', 'user_assertion_slots', 'knowledge_items', 'knowledge_search_fts')").all()).toEqual([]);
   expect(db.prepare('SELECT thinking_level FROM session_config').get()?.thinking_level).toBe('high');
   expect(db.prepare('SELECT name FROM automations').get()?.name).toBe('Keep my automation');
   expect(db.prepare('SELECT identity_json FROM connector_accounts').get()?.identity_json).toBe('{"email":"test@example.com"}');
@@ -661,5 +661,44 @@ it('upgrades v329 to v330 backfilling unified global_search and transcript_searc
     db.exec(`DELETE FROM calendar_events WHERE event_id = 'evt-1'`);
     expect(() => db.exec(`INSERT INTO global_search_fts(global_search_fts) VALUES ('integrity-check')`)).not.toThrow();
     expect(() => db.exec(`INSERT INTO global_search_trigram(global_search_trigram) VALUES ('integrity-check')`)).not.toThrow();
+  } finally { db.close(); }
+});
+
+it('upgrades v338 to v339 and backfills only active explicit global profile assertions into user_profile_fields', () => {
+  const db = historicalDatabase(338);
+  try {
+    db.exec(`
+      INSERT INTO user_assertion_slots(slot_id, principal_id, subject_type, subject_id, predicate, cardinality, scope_type, scope_id, created_at)
+        VALUES
+          ('slot-name', 'local-owner', 'user', 'self', 'identity.call_name', 'single', 'global', NULL, 10),
+          ('slot-tz', 'local-owner', 'user', 'self', 'preference.timezone', 'single', 'global', NULL, 10),
+          ('slot-role-project', 'local-owner', 'user', 'self', 'identity.role', 'single', 'project', 'proj-1', 10),
+          ('slot-locale-inferred', 'local-owner', 'user', 'self', 'preference.locale', 'single', 'global', NULL, 10);
+      INSERT INTO user_assertions(
+        assertion_id, slot_id, kind, value_json, normalized_value, statement, authority, status,
+        confidence, inferred_importance, consequence, actionability, volatility, sensitivity,
+        disclosure_policy, observed_at, recorded_at, created_by, created_at
+      ) VALUES
+        ('a-name', 'slot-name', 'identity', '"Mic"', 'mic', 'Prefers Mic', 'user_explicit', 'active', 1, 0.9, 'medium', 0.9, 'stable', 'normal', 'referenceable', 100, 200, 'user', 100),
+        ('a-tz', 'slot-tz', 'preference', '"Asia/Shanghai"', 'asia/shanghai', 'Timezone', 'user_explicit', 'active', 1, 0.85, 'medium', 0.9, 'slow', 'normal', 'referenceable', 110, 210, 'user', 110),
+        ('a-role-project', 'slot-role-project', 'identity', '"Lead"', 'lead', 'Project lead', 'user_explicit', 'active', 1, 0.8, 'medium', 0.9, 'slow', 'normal', 'referenceable', 120, 220, 'user', 120),
+        ('a-locale-inferred', 'slot-locale-inferred', 'preference', '"en-US"', 'en-us', 'Inferred', 'system_inferred', 'active', 0.8, 0.8, 'low', 0.5, 'slow', 'normal', 'referenceable', 130, 230, 'runtime', 130);
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const rows = db.prepare('SELECT field, value, observed_at, updated_at FROM user_profile_fields ORDER BY field').all();
+    expect(rows).toEqual([
+      { field: 'callName', value: 'Mic', observed_at: 100, updated_at: 200 },
+      { field: 'timezone', value: 'Asia/Shanghai', observed_at: 110, updated_at: 210 },
+    ]);
+    const retired = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('table', 'trigger') AND name IN (
+      'user_assertion_slots', 'user_assertions', 'user_assertion_evidence', 'user_assertion_status_events', 'user_assertion_edges',
+      'knowledge_items', 'knowledge_item_status_events', 'knowledge_revisions', 'knowledge_evidence_links', 'knowledge_search_fts',
+      'assertion_evidence_snapshot_insert', 'assertion_evidence_snapshot_update',
+      'knowledge_search_insert', 'knowledge_search_update', 'knowledge_search_delete'
+    )`).all();
+    expect(retired).toEqual([]);
   } finally { db.close(); }
 });

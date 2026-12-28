@@ -57,18 +57,23 @@ describe('session input command references', () => {
     origin: { type: 'endpoint', endpointId: 'android-test', token: 'claim' },
   };
 
-  it('accepts a versioned user assertion without display-only fields', () => {
+  it('accepts a versioned context reference without display-only fields', () => {
     expect(sessionInputCommandSchema.safeParse({ ...base,
-      input: { content: 'Update this understanding', contextRefs: [
-        { kind: 'user_assertion', sourceId: 'assertion-1', expectedVersion: '123' },
+      input: { content: 'Update this note', contextRefs: [
+        { kind: 'note', sourceId: 'note-1', expectedVersion: '123' },
       ] },
     }).success).toBe(true);
   });
 
-  it('rejects display-only fields in the transmitted reference', () => {
+  it('rejects display-only fields and retired context reference kinds', () => {
     expect(sessionInputCommandSchema.safeParse({ ...base,
-      input: { content: 'Update this understanding', contextRefs: [
-        { kind: 'user_assertion', sourceId: 'assertion-1', expectedVersion: '123', title: 'Private text' },
+      input: { content: 'Update this note', contextRefs: [
+        { kind: 'note', sourceId: 'note-1', expectedVersion: '123', title: 'Private text' },
+      ] },
+    }).success).toBe(false);
+    expect(sessionInputCommandSchema.safeParse({ ...base,
+      input: { content: 'Retired ref', contextRefs: [
+        { kind: 'user_assertion', sourceId: 'assertion-1', expectedVersion: '123' },
       ] },
     }).success).toBe(false);
   });

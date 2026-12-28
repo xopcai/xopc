@@ -3,7 +3,8 @@ import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig } from '../agent-config/index.js';
 import type { Config } from '../config/schema.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
-import { isKnowledgeCurrent, knowledgeItemAllowed, listKnowledgeItems } from '../knowledge/index.js';
+import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import { getProjectForSession } from '../projects/workspace.js';
 import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import { getSessionMetadata, isXopcDatabaseOpen } from '../storage/sqlite/index.js';
@@ -37,18 +38,18 @@ export class AssistantPromptContext {
     if (!isXopcDatabaseOpen() || !isAssistantConversation(conversationId)) return undefined;
     const agentId = getSessionMetadata(conversationId)?.agentId ?? '';
     const access = resolveUserContextSessionAccess(config, conversationId);
-    const profile = access.userModel ? getUserProfileContext(agentId) : [];
+    const profile = access.userModel ? getUserProfileContext() : [];
     const user = ['identity.call_name', 'preference.locale', 'preference.timezone'].flatMap(predicate =>
       profile.filter(item => item.predicate === predicate).map(item => ({
-        id: item.assertion.id, field: item.predicate, value: clip(item.value, 48),
+        id: `profile:${item.field}`, field: item.predicate, value: clip(item.value, 48),
       })));
     const project = getProjectForSession(conversationId);
     const projectRows: unknown[] = project ? [{ id: project.id, name: clip(project.name, 60), status: project.status,
       goal: clip(project.outcome || project.brief || project.description, 140), version: project.version }] : [];
     if (project && access.knowledge) {
-      projectRows.push(...listKnowledgeItems({ scope: { type: 'project', id: project.id }, statuses: ['active'], limit: 8 })
-        .filter(item => item.kind === 'decision' && isKnowledgeCurrent(item) && knowledgeItemAllowed(item, access.knowledgePolicy))
-        .slice(0, 2).map(item => ({ id: item.id, decision: clip(item.content, 70), sourceConversationId: item.sourceConversationId })));
+      projectRows.push(...listIndexedMemoryEntries({ projectId: project.id, onlyMatchingProject: true, limit: 8 })
+        .filter(entry => inferMemorySensitivity(entry.cleanText) === 'normal')
+        .slice(0, 2).map(entry => ({ id: entry.entryKey, decision: clip(entry.cleanText, 70) })));
     }
     const catalogRepo = new AgentCatalogRepository();
     const defaults = catalogRepo.getSettings().defaults;

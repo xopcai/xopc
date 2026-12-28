@@ -24,14 +24,22 @@ import {
   saveNextTurnSuggestion,
   SUGGESTION_DISPLAY_MS,
 } from '../../../storage/sqlite/next-turn-suggestion-repository.js';
-import { canUseAssertion, deleteUserAssertion, listUserAssertions, reconcileAssertion } from '../../../user-model/index.js';
+import {
+  getMemoryFileStore,
+  listIndexedMemoryEntries,
+  resetMemoryFileStoreForTest,
+} from '../../../memory-store/index.js';
 import { inferStyleFromPrompt, isCjkDominant, parseSuggestionCandidates } from '../generator.js';
 import { recordSuggestionOutcomeFromFollowUp } from '../outcomes-repository.js';
 import { decayFactor, readAgentSuggestionPriors, recordPriorSignal } from '../priors-repository.js';
 import { rankSuggestionCandidates, type SuggestionCandidate } from '../ranker.js';
 import { NextTurnSuggestionService } from '../service.js';
 import { readSuggestionSnapshot } from '../snapshot.js';
-import { synthesizeNextTurnTendencies, TENDENCY_SLOTS } from '../tendency-learner.js';
+import {
+  NEXT_TURN_TENDENCY_DOC_TARGET,
+  nextTurnTendencySourceRef,
+  synthesizeNextTurnTendencies,
+} from '../tendency-learner.js';
 
 describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
   let dir: string;
@@ -79,13 +87,17 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'xopc-next-turn-adapt-'));
+    vi.stubEnv('XOPC_STATE_DIR', dir);
+    resetMemoryFileStoreForTest();
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(dir, 'xopc.db') });
   });
 
   afterEach(() => {
+    resetMemoryFileStoreForTest();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -207,32 +219,19 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
     expect(decayFactor(14 * 86_400_000)).toBeCloseTo(0.5, 4);
   });
 
-  it('isolates user tendencies by session access policy and injects authorized recommend-use assertions', () => {
+  it('isolates user tendencies by session access policy and injects authorized recommend-use tendencies', async () => {
     const config = ConfigSchema.parse({ userContext: { enabled: true } });
-    reconcileAssertion({
-      subject: { type: 'user', id: 'self' },
-      predicate: TENDENCY_SLOTS.pacing.predicate,
-      cardinality: 'single',
-      scope: { type: 'agent', id: 'main' },
-      kind: 'preference',
-      value: { statement: '喜欢先质疑边界风险再做决定' },
-      normalizedValue: '喜欢先质疑边界风险再做决定',
-      statement: '喜欢先质疑边界风险再做决定',
-      authority: 'system_inferred',
-      confidence: 0.78,
-      inferredImportance: 0.7,
-      consequence: 'low',
-      actionability: 0.7,
-      volatility: 'slow',
-      sensitivity: 'normal',
-      disclosurePolicy: 'silent',
-      domain: 'preferences',
-      layer: 'pattern',
-      allowedUses: ['recommend', 'rank'],
-      observedAt: Date.now(),
-      reviewAt: Date.now() + 86_400_000,
-      createdBy: 'maintenance',
-    });
+    await getMemoryFileStore().patchTarget(
+      NEXT_TURN_TENDENCY_DOC_TARGET,
+      {
+        action: 'add',
+        section: 'Next-Turn Tendencies',
+        content: '喜欢先质疑边界风险再做决定',
+        origin: 'learned',
+        sourceRef: nextTurnTendencySourceRef('pacing', 'main'),
+      },
+      { actor: 'background_learn', reason: 'test tendency seed' },
+    );
 
     const directConv = randomUUID();
     seedCompletedTurn(directConv, '帮我看下迁移方案', '迁移方案如下。', { peerKind: 'direct' });
@@ -375,14 +374,15 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
     });
     expect(complete).toHaveBeenCalledOnce();
 
-    // Assertions must be usable for recommend/rank, NEVER for main chat 'answer'.
-    const assertions = listUserAssertions({ statuses: ['active', 'candidate'] });
-    expect(assertions).toHaveLength(3);
-    for (const assertion of assertions) {
-      expect(canUseAssertion(assertion, now + 60_000, { use: 'recommend', agentId: 'main' })).toBe(true);
-      expect(canUseAssertion(assertion, now + 60_000, { use: 'rank', agentId: 'main' })).toBe(true);
-      expect(canUseAssertion(assertion, now + 60_000, { use: 'answer', agentId: 'main' })).toBe(false);
-    }
+    // Tendencies are stored in memory-store and isolated from main chat Tier 1 recall.
+    const tendencyEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+      .filter((entry) => entry.sourceRef?.startsWith('next-turn://'));
+    expect(tendencyEntries).toHaveLength(3);
+    const tier1Recall = getMemoryFileStore().buildTier1RecallContext({
+      query: '边界风险 15 字以内 修改代码',
+      agentId: 'main',
+    });
+    expect(tier1Recall.items.some((item) => item.sourceRef?.startsWith('next-turn://'))).toBe(false);
 
     // Next snapshot immediately sees the synthesized tendencies.
     const nextConv = randomUUID();
@@ -404,9 +404,13 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
     });
     expect(secondRun.skipped).toBe(true);
 
-    // If user deletes a synthesized assertion, subsequent synthesis must respect suppression and not recreate it.
-    const voiceAssertion = assertions.find(a => a.statement.includes('15 字以内'))!;
-    deleteUserAssertion(voiceAssertion.id, now + 130_000);
+    // If user deletes a synthesized tendency, subsequent synthesis must respect suppression and not recreate it.
+    const voiceEntry = tendencyEntries.find(e => e.cleanText.includes('15 字以内'))!;
+    await getMemoryFileStore().patchDoc(
+      voiceEntry.docId,
+      { action: 'remove', entryKey: voiceEntry.entryKey },
+      { actor: 'user', reason: 'user removed tendency' },
+    );
     // Add one fresh outcome and force re-synthesis.
     const extraConv = conversations[0]!;
     const extraRun = seedCompletedTurn(extraConv, '再看一个边界', '好的。');
@@ -446,7 +450,10 @@ describe('next turn suggestion adaptation (M1 + M2 + M3)', () => {
       complete,
     });
     expect(thirdRun.assertionsSuppressed).toBe(1);
-    expect(listUserAssertions({ statuses: ['active', 'candidate'] }).some(a => a.statement.includes('15 字以内'))).toBe(false);
+    expect(
+      listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+        .some(e => e.cleanText.includes('15 字以内')),
+    ).toBe(false);
   });
 
   it('ranks multi-candidate output inside NextTurnSuggestionService end-to-end', async () => {

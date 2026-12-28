@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { listKnowledgeItems } from '../../knowledge/index.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import {
   closeXopcDatabase,
   getKnowledgeSourceItem,
@@ -101,8 +101,10 @@ describe('connected content enrichment', () => {
     expect(contentItem.metadata).toMatchObject({ explicitContentRead: true, sourceMetadataItemId: sourceItem.id });
     expect(contentItem.normalizedText).toContain('Atlas launches in September');
     expect(contentItem.normalizedText).not.toContain('sk-secretvalue123');
-    expect(listKnowledgeItems().find((item) => item.source.sourceItemId === contentItem.id)?.content)
-      .toContain('Atlas launches in September');
+    const chunk = getSqliteDatabase()
+      .prepare('SELECT text FROM knowledge_source_chunks WHERE source_item_id = ? LIMIT 1')
+      .get(contentItem.id) as { text?: string } | undefined;
+    expect(chunk?.text).toContain('Atlas launches in September');
     expect(listConnectedContentCandidates({ agentId: 'main' })).toEqual([]);
   });
 

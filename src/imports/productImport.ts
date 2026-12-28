@@ -95,10 +95,10 @@ async function execute(service: ImportService, repo: ImportSelectionRepository, 
           persist();
         });
       } else if (item.kind === 'context') {
+        if (parent && projects.get(parent.targetId!)?.workspaceRoot !== inventory.candidates.find(c => c.id === item.parentId)!.location) stale();
+        const status = await importContextDocument(item.candidate!, parent?.targetId);
+        if (status === 'kept') throw new ImportError('conflict', 'Existing context was kept. Refresh before importing.');
         runSqliteWriteTransaction(() => {
-          if (parent && projects.get(parent.targetId!)?.workspaceRoot !== inventory.candidates.find(c => c.id === item.parentId)!.location) stale();
-          const status = importContextDocument(item.candidate!, parent?.targetId);
-          if (status === 'kept') throw new ImportError('conflict', 'Existing context was kept. Refresh before importing.');
           entry.targetId = existingContext(item.candidate!, parent?.targetId)?.id;
           entry.status = status === 'created' ? 'imported' : 'existing';
           persist();

@@ -1,101 +1,98 @@
-import { getActiveAssertionForSlot, reconcileAssertion, setAssertionStatus } from './repository.js';
-import type { AssertionCandidate } from './domain.js';
-import { canUseAssertion } from './usage-policy.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { USER_MODEL_PRINCIPAL_ID } from './domain.js';
 
 export type UserProfileField = 'callName' | 'role' | 'pronouns' | 'timezone' | 'locale';
 export type UserProfilePatch = Partial<Record<UserProfileField, string>>;
 export type UserProfileSnapshot = Partial<Record<UserProfileField, string>>;
 
+export interface UserProfileContextEntry {
+  field: UserProfileField;
+  predicate: string;
+  value: string;
+  observedAt: number;
+  updatedAt: number;
+}
+
 export const USER_PROFILE_IDENTITY_RULE = 'Use confirmed profile data or explicit user self-identification for identity. A preferred callName is not necessarily a legal name. Current explicit corrections take priority. Assistant guesses, examples and user questions about a name are not confirmation. Missing details are unknown: consult permitted memory/history before answering, preserve uncertainty and never invent an identity.';
 
-const PROFILE_FIELDS = {
-  callName: {
-    predicate: 'identity.call_name', kind: 'identity', volatility: 'stable', importance: 0.95,
-    statement: (value: string) => `Prefers to be called ${value}.`,
-  },
-  role: {
-    predicate: 'identity.role', kind: 'identity', volatility: 'slow', importance: 0.9,
-    statement: (value: string) => `Role: ${value}.`,
-  },
-  pronouns: {
-    predicate: 'identity.pronouns', kind: 'identity', volatility: 'stable', importance: 0.75,
-    statement: (value: string) => `Pronouns: ${value}.`,
-  },
-  timezone: {
-    predicate: 'preference.timezone', kind: 'preference', volatility: 'slow', importance: 0.85,
-    statement: (value: string) => `Timezone: ${value}.`,
-  },
-  locale: {
-    predicate: 'preference.locale', kind: 'preference', volatility: 'slow', importance: 0.85,
-    statement: (value: string) => `Language and locale: ${value}.`,
-  },
-} as const satisfies Record<UserProfileField, {
-  predicate: string;
-  kind: AssertionCandidate['kind'];
-  volatility: AssertionCandidate['volatility'];
-  importance: number;
-  statement: (value: string) => string;
-}>;
+const PROFILE_FIELD_ORDER: readonly UserProfileField[] = ['callName', 'role', 'pronouns', 'timezone', 'locale'];
 
-function activeProfileAssertion(field: UserProfileField) {
-  return getActiveAssertionForSlot({
-    subject: { type: 'user', id: 'self' },
-    predicate: PROFILE_FIELDS[field].predicate,
-    scope: { type: 'global' },
-  });
+const PROFILE_PREDICATES: Record<UserProfileField, string> = {
+  callName: 'identity.call_name',
+  role: 'identity.role',
+  pronouns: 'identity.pronouns',
+  timezone: 'preference.timezone',
+  locale: 'preference.locale',
+};
+
+type ProfileFieldRow = {
+  field: UserProfileField;
+  value: string;
+  observed_at: number;
+  updated_at: number;
+};
+
+function listProfileRows(principalId = USER_MODEL_PRINCIPAL_ID): ProfileFieldRow[] {
+  return getSqliteDatabase()
+    .prepare('SELECT field, value, observed_at, updated_at FROM user_profile_fields WHERE principal_id = ?')
+    .all(principalId) as ProfileFieldRow[];
 }
 
-export function getUserProfileSnapshot(): UserProfileSnapshot {
-  return Object.fromEntries(Object.keys(PROFILE_FIELDS).flatMap((key) => {
-    const value = activeProfileAssertion(key as UserProfileField)?.value;
-    return typeof value === 'string' ? [[key, value]] : [];
-  }));
-}
-
-/** Confirmed profile data shared by text and voice; UI snapshots are not model authorization. */
-export function getUserProfileContext(agentId: string, now = Date.now()) {
-  return Object.keys(PROFILE_FIELDS).flatMap(key => {
-    const field = key as UserProfileField;
-    const assertion = activeProfileAssertion(field);
-    return assertion?.authority === 'user_explicit' && typeof assertion.value === 'string'
-      && canUseAssertion(assertion, now, { use: 'answer', agentId })
-      ? [{ field, predicate: PROFILE_FIELDS[field].predicate, assertion, value: assertion.value }] : [];
-  });
-}
-
-export function applyUserProfilePatch(input: UserProfilePatch, now = Date.now()): UserProfileSnapshot {
-  for (const [key, rawValue] of Object.entries(input) as Array<[UserProfileField, string]>) {
-    const field = PROFILE_FIELDS[key];
-    const value = rawValue.trim();
-    const current = activeProfileAssertion(key);
-    if (!value) {
-      if (current) setAssertionStatus(current.id, 'archived', {
-        actor: 'user', reason: 'Profile field cleared by user.', now,
-      });
-      continue;
-    }
-    reconcileAssertion({
-      subject: { type: 'user', id: 'self' },
-      predicate: field.predicate,
-      cardinality: 'single',
-      scope: { type: 'global' },
-      kind: field.kind,
-      value,
-      normalizedValue: value.toLocaleLowerCase(),
-      statement: field.statement(value),
-      authority: 'user_explicit',
-      confidence: 1,
-      declaredImportance: field.importance,
-      inferredImportance: field.importance,
-      consequence: 'medium',
-      actionability: 0.9,
-      volatility: field.volatility,
-      sensitivity: 'normal',
-      disclosurePolicy: 'referenceable',
-      observedAt: now,
-      createdBy: 'user',
-      ...(current ? { correctionOfAssertionId: current.id } : {}),
-    }, now, { restoreDeleted: true });
+export function getUserProfileSnapshot(principalId = USER_MODEL_PRINCIPAL_ID): UserProfileSnapshot {
+  const byField = new Map(listProfileRows(principalId).map((row) => [row.field, row.value]));
+  const snapshot: UserProfileSnapshot = {};
+  for (const field of PROFILE_FIELD_ORDER) {
+    const value = byField.get(field);
+    if (value) snapshot[field] = value;
   }
-  return getUserProfileSnapshot();
+  return snapshot;
+}
+
+export function getUserTimezone(principalId = USER_MODEL_PRINCIPAL_ID): string | undefined {
+  const row = getSqliteDatabase()
+    .prepare("SELECT value FROM user_profile_fields WHERE principal_id = ? AND field = 'timezone'")
+    .get(principalId) as { value: string } | undefined;
+  const value = row?.value.trim();
+  return value ? value : undefined;
+}
+
+/** Confirmed owner profile data shared by text and voice; UI snapshots are not model authorization. */
+export function getUserProfileContext(principalId = USER_MODEL_PRINCIPAL_ID): UserProfileContextEntry[] {
+  const byField = new Map(listProfileRows(principalId).map((row) => [row.field, row]));
+  return PROFILE_FIELD_ORDER.flatMap((field) => {
+    const row = byField.get(field);
+    if (!row?.value) return [];
+    return [{
+      field,
+      predicate: PROFILE_PREDICATES[field],
+      value: row.value,
+      observedAt: row.observed_at,
+      updatedAt: row.updated_at,
+    }];
+  });
+}
+
+export function applyUserProfilePatch(
+  input: UserProfilePatch,
+  now = Date.now(),
+  principalId = USER_MODEL_PRINCIPAL_ID,
+): UserProfileSnapshot {
+  runSqliteWriteTransaction((db) => {
+    for (const [key, rawValue] of Object.entries(input) as Array<[UserProfileField, string]>) {
+      if (!(key in PROFILE_PREDICATES)) continue;
+      const value = rawValue.trim();
+      if (!value) {
+        db.prepare('DELETE FROM user_profile_fields WHERE principal_id = ? AND field = ?')
+          .run(principalId, key);
+        continue;
+      }
+      db.prepare(`INSERT INTO user_profile_fields (principal_id, field, value, observed_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(principal_id, field) DO UPDATE SET
+          value = excluded.value,
+          observed_at = excluded.observed_at,
+          updated_at = excluded.updated_at`).run(principalId, key, value, now, now);
+    }
+  });
+  return getUserProfileSnapshot(principalId);
 }

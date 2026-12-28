@@ -13,7 +13,7 @@ import { ExecutionContextCoordinator } from '../coordinator.js';
 import { resolveUserContextSessionAccess } from '../../../user-context/access-policy.js';
 import { AgentManager } from '../../agent-manager.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { writeKnowledgeItem } from '../../../knowledge/index.js';
+import { parseMemoryDocument, upsertDocIndex } from '../../../memory-store/index.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, createCollaborationRule } from '../../../storage/sqlite/index.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { appendTranscriptEntry, searchSessionTranscript } from '../../../storage/sqlite/transcript-repository.js';
@@ -65,7 +65,23 @@ describe('bounded on-demand recall', () => {
       expect((await recall(query, [], { planQueries: plan })).recall).toBeUndefined();
     }
     expect(plan).not.toHaveBeenCalled();
-    writeKnowledgeItem({ kind: 'workspace_fact', scope: { type: 'workspace', id: '/recall' }, content: '发布分支是什么 stable', canonicalKey: 'branch', originClass: 'owner', confidence: 1, importance: 0.8 });
+    upsertDocIndex(parseMemoryDocument(
+      'topics/branch.md',
+      [
+        '---',
+        'id: topic-branch',
+        'title: Branch',
+        'kind: topic',
+        'scope: global',
+        'summary: Release branch',
+        'updated: 2026-07-06',
+        '---',
+        '',
+        '## Rules',
+        '- 发布分支是什么 stable',
+        '',
+      ].join('\n'),
+    ));
     const context = buildExecutionContext({ ...request, query: '发布分支是什么' });
     expect(deepRecallReason('发布分支是什么', context)).toBeUndefined();
   });
@@ -140,7 +156,7 @@ describe('bounded on-demand recall', () => {
     const result = await recall('之前发布分支是什么？', [], { planQueries: async () => {
       setSessionConfig('query', { userContextMode: 'temporary' }, '/recall'); return ['发布 分支'];
     } });
-    expect(result.recall).toBeUndefined(); expect(result.knowledge).toEqual([]); expect(result.assertions).toEqual([]);
+    expect(result.recall).toBeUndefined(); expect(result.rules).toEqual([]); expect(result.goals).toEqual([]);
   });
 
   it('also withholds forgotten recent queries before task context assembly', async () => {

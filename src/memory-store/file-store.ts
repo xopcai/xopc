@@ -252,7 +252,7 @@ export class MemoryFileStore {
   regenerateIndex(): string {
     const docs = listIndexedDocs({ includeArchive: false });
     const projects = docs.filter((d) => d.kind === 'project');
-    const topics = docs.filter((d) => d.kind === 'topic');
+    const topics = docs.filter((d) => d.kind === 'topic' && d.docId !== 'topic-next-turn-tendencies');
     const agents = docs.filter((d) => d.kind === 'agent');
     const journals = docs.filter((d) => d.kind === 'journal').slice(0, 3);
 
@@ -1154,7 +1154,8 @@ export class MemoryFileStore {
     this.ensureInitialized();
     const maxChars = options.maxChars ?? 3_200;
     const items: Tier1RecallItem[] = [];
-    const loadedDocIds = new Set<string>(['profile']);
+    // Next-turn suggestion tendencies are isolated to recommend/rank and must never enter main chat answer recall.
+    const loadedDocIds = new Set<string>(['profile', 'topic-next-turn-tendencies']);
     const docs = listIndexedDocs({ includeArchive: false });
     const docHashById = new Map(docs.map((d) => [d.docId, d.contentHash]));
 
@@ -1238,6 +1239,7 @@ export class MemoryFileStore {
       : [];
 
     for (const hit of searchHits) {
+      if (hit.sourceRef?.startsWith('next-turn://')) continue;
       items.push({
         id: `M:${hit.entryKey}`,
         entryKey: hit.entryKey,

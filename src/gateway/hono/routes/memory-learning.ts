@@ -2,12 +2,10 @@ import type { Hono } from 'hono';
 
 import { resolveEffectiveAgentProfileForSession } from '../../../config/agent-profile.js';
 import { getSessionConfig } from '../../../storage/sqlite/config-repository.js';
-import { getKnowledgeItem, canUseKnowledge, knowledgeExclusion } from '../../../knowledge/index.js';
 import { enqueueConversationLearning, learningStatus } from '../../../memory-learning/repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { getSessionMetadata } from '../../../storage/sqlite/session-repository.js';
 import { bindOwnerIdentity } from '../../../user-context/identity-bindings.js';
-import { resolveKnowledgeReadPolicy } from '../../../user-context/config.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 export function registerMemoryLearningRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
@@ -45,21 +43,5 @@ export function registerMemoryLearningRoutes(app: Hono, deps: AuthenticatedRoute
     getSqliteDatabase().prepare('UPDATE owner_identity_bindings SET revoked_at = ? WHERE channel = ? AND account_id = ? AND peer_id = ?')
       .run(Date.now(), input.channel, input.accountId, input.peerId);
     return c.json({ ok: true });
-  });
-  app.get('/api/knowledge-memory/:id/evidence', c => {
-    const item = getKnowledgeItem(c.req.param('id'));
-    const context = { agentId: c.req.query('agentId') ?? item?.sourceAgentId ?? 'main',
-      workspaceId: c.req.query('workspaceId') ?? (item?.scope.type === 'workspace' ? item.scope.id! : ''),
-      conversationId: c.req.query('conversationId') ?? item?.sourceConversationId ?? '',
-      projectId: c.req.query('projectId') ?? (item?.scope.type === 'project' ? item.scope.id : undefined) };
-    if (!item) return c.json({ error: 'Knowledge evidence not available', reason: 'not_found' }, 404);
-    const policy = resolveKnowledgeReadPolicy(deps.service.currentConfig.userContext.knowledgeMemory);
-    if (!canUseKnowledge(item, context, policy)) {
-      return c.json({ error: 'Knowledge evidence not available', reason: knowledgeExclusion(item, context, policy) }, 404);
-    }
-    const evidence = getSqliteDatabase().prepare(`SELECT e.source_type AS sourceType, e.source_ref AS sourceRef,
-      e.observed_at AS observedAt, e.redacted_excerpt AS excerpt FROM knowledge_evidence_links l
-      JOIN context_evidence e ON e.evidence_id = l.evidence_id WHERE l.knowledge_id = ?`).all(item.id);
-    return c.json({ evidence });
   });
 }

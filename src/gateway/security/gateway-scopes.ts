@@ -152,9 +152,6 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/user-model' || path.startsWith('/api/user-model/')) {
     return methodScope(method, 'workspace.read', 'workspace.write');
   }
-  if (path === '/api/knowledge-memory' || path.startsWith('/api/knowledge-memory/')) {
-    return methodScope(method, 'workspace.read', 'workspace.write');
-  }
   if (method === 'GET' && (
     path === '/api/memory/tree'
     || path === '/api/memory/search'

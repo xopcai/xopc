@@ -17,11 +17,13 @@ import { getActiveConnectionWait } from '../../storage/sqlite/connection-wait-re
 import { getActiveClarification } from '../../storage/sqlite/clarification-wait-repository.js';
 import { readRecentSessionSuggestions } from '../../storage/sqlite/next-turn-suggestion-repository.js';
 import { buildSessionContextForLlm, buildSessionDisplayMessages, isTranscriptCustomMessageEntry, type TranscriptStoredRow } from '../../session/session-context-for-llm.js';
+import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
+import { listIndexedMemoryEntries } from '../../memory-store/index.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { inferInteractionState, type RelationshipRepairStatus, type SupportNeed } from '../../user-context/interaction-state.js';
-import { canUseAssertion, getAssertionSlot, listUserAssertions } from '../../user-model/index.js';
 import { getVideoDraft } from '../../video-generation/drafts.js';
 import { resolveTimeZone, type PreviousPhaseSummary } from './schedule.js';
+import { parseNextTurnTendencySourceRef } from './tendency-learner.js';
 
 type MediaJob = { id: string; state: Parameters<typeof mediaGenerationPhase>[0] };
 type SuggestionMedia = {
@@ -79,7 +81,6 @@ export type SuggestionSnapshot = {
   previousPhases?: PreviousPhaseSummary[];
 };
 
-const TENDENCY_KINDS = new Set(['preference', 'value', 'routine', 'derived_insight']);
 const MAX_TENDENCY_HINTS = 5;
 const MAX_TENDENCY_TOTAL_CHARS = 600;
 const MAX_SINGLE_TENDENCY_CHARS = 120;
@@ -143,40 +144,53 @@ function readAuthorizedUserTendencies(
   const access = resolveUserContextSessionAccess(config, conversationId);
   if (!access.userModel) return { enabled: false, hints: [] };
 
-  const now = Date.now();
-  const assertions = listUserAssertions({ statuses: ['active', 'candidate'], limit: 200 });
+  const entries = listIndexedMemoryEntries({
+    agentId,
+    kinds: ['profile', 'agent', 'topic'],
+    limit: 100,
+  });
   const scored: Array<{ hint: SuggestionTendencyHint; rank: number }> = [];
 
-  for (const item of assertions) {
-    if (!TENDENCY_KINDS.has(item.kind)) continue;
-    if (item.authority === 'external_untrusted') continue;
-    if (!canUseAssertion(item, now, { use: 'recommend', agentId })) continue;
-    const slot = getAssertionSlot(item.slotId);
-    if (!slot) continue;
-    const scopeOk = slot.scope.type === 'global'
-      || (slot.scope.type === 'agent' && slot.scope.id === agentId)
-      || (slot.scope.type === 'session' && slot.scope.id === conversationId);
-    if (!scopeOk) continue;
+  for (const entry of entries) {
+    if (entry.entryKey.endsWith(':narrative')) continue;
+    if (inferMemorySensitivity(entry.cleanText) !== 'normal') continue;
+    const parsedTendency = parseNextTurnTendencySourceRef(entry.sourceRef);
+    let predicate: string;
+    let isNextTurnPredicate = false;
+    let scopeType: 'global' | 'agent' = entry.scopeType === 'agent' ? 'agent' : 'global';
 
-    const isNextTurnPredicate = slot.predicate.startsWith('preference.next_turn.');
-    const lexical = queryText ? retrievalLexicalSimilarity(queryText, item.statement) : 0;
-    if (!isNextTurnPredicate && item.authority !== 'user_explicit' && lexical < 0.08 && item.confidence < 0.8) {
+    if (parsedTendency) {
+      if (parsedTendency.scopeType === 'agent' && parsedTendency.scopeId !== agentId) continue;
+      isNextTurnPredicate = true;
+      predicate = parsedTendency.predicate;
+      scopeType = parsedTendency.scopeType;
+    } else if (entry.docKind === 'profile' || entry.docKind === 'agent') {
+      predicate = `memory.${entry.docKind}.${entry.sectionTitle.toLowerCase().replace(/\s+/g, '_')}`;
+    } else {
       continue;
     }
-    const statement = item.statement.trim().slice(0, MAX_SINGLE_TENDENCY_CHARS);
+
+    const authority: SuggestionTendencyHint['authority'] =
+      entry.origin === 'explicit' || entry.origin === 'manual' ? 'user_explicit' : 'system_inferred';
+    const confidence = authority === 'user_explicit' || entry.pinned || entry.isHardRule ? 0.92 : 0.78;
+    const lexical = queryText ? retrievalLexicalSimilarity(queryText, entry.cleanText) : 0;
+    if (!isNextTurnPredicate && authority !== 'user_explicit' && lexical < 0.08 && confidence < 0.8) {
+      continue;
+    }
+    const statement = entry.cleanText.trim().slice(0, MAX_SINGLE_TENDENCY_CHARS);
     if (!statement) continue;
     const rank = (isNextTurnPredicate ? 2.0 : 0)
-      + (slot.scope.type === 'agent' ? 0.35 : 0)
-      + (item.authority === 'user_explicit' ? 0.5 : 0.15)
-      + item.confidence * 0.4
+      + (scopeType === 'agent' ? 0.35 : 0)
+      + (authority === 'user_explicit' ? 0.5 : 0.15)
+      + confidence * 0.4
       + lexical * 0.6;
     scored.push({
       hint: {
-        assertionId: item.id,
-        predicate: slot.predicate,
+        assertionId: entry.entryKey,
+        predicate,
         statement,
-        authority: item.authority,
-        confidence: Math.round(item.confidence * 100) / 100,
+        authority,
+        confidence,
       },
       rank,
     });

@@ -5,11 +5,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../config/schema.js';
-import { listKnowledgeItems } from '../../knowledge/index.js';
 import type { KnowledgeSourceItem } from '../../knowledge/types.js';
+import { listIndexedMemoryEntries, resetMemoryFileStoreForTest } from '../../memory-store/index.js';
 import {
   closeXopcDatabase,
-  getSqliteDatabase,
   listContextExtractionOutputs,
   listContextExtractionRuns,
   openXopcDatabase,
@@ -21,7 +20,7 @@ import {
   upsertUnderstandingSourceGrant,
 } from '../../user-context/sources/repository.js';
 import { grantUnderstandingConsent } from '../../user-context/sources/consent-repository.js';
-import { listUserAssertions, listUserAssertionSources, listUserModelObservations } from '../../user-model/index.js';
+import { listUserModelObservations } from '../../user-model/index.js';
 import {
   connectedItemsForUnderstanding,
   deriveConnectedSourceUnderstanding,
@@ -45,13 +44,17 @@ describe('connected source understanding', () => {
 
   beforeEach(() => {
     stateDirectory = mkdtempSync(join(tmpdir(), 'xopc-connected-understanding-'));
+    vi.stubEnv('XOPC_STATE_DIR', stateDirectory);
+    resetMemoryFileStoreForTest();
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDirectory, 'xopc.db') });
   });
 
   afterEach(() => {
+    resetMemoryFileStoreForTest();
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
+    vi.unstubAllEnvs();
     rmSync(stateDirectory, { recursive: true, force: true });
   });
 
@@ -101,16 +104,16 @@ describe('connected source understanding', () => {
       })),
     });
     expect(result).toEqual({ created: 0, knowledgeCount: 1, status: 'completed' });
-    expect(listUserAssertions()).toEqual([]);
-    expect(listKnowledgeItems()).toEqual([expect.objectContaining({
-      kind: 'work_thread',
-      scope: { type: 'global' },
-      content: 'Atlas launch: Review in progress.',
+    const workEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+      .filter((entry) => entry.relPath === 'topics/work-threads.md');
+    expect(workEntries).toEqual([expect.objectContaining({
+      sectionTitle: 'Work Threads',
+      cleanText: 'Atlas launch: Review in progress.',
     })]);
     const [extraction] = listContextExtractionRuns({ sourceRef: `understanding-source-run:${sourceRunId}` });
     expect(listContextExtractionOutputs(extraction!.id)).toEqual(expect.arrayContaining([
       expect.objectContaining({ candidateKey: 'connected-profile:responsibility:atlas', outcome: 'rejected' }),
-      expect.objectContaining({ objectType: 'knowledge', objectId: listKnowledgeItems()[0]!.id, outcome: 'created' }),
+      expect.objectContaining({ objectType: 'knowledge', objectId: workEntries[0]!.entryKey, outcome: 'created' }),
     ]));
   });
 
@@ -125,7 +128,7 @@ describe('connected source understanding', () => {
       }], sourceStatuses: [] })),
     });
     expect(result.created).toBe(0); expect(result.knowledgeCount).toBe(1);
-    expect(listUserAssertions()).toEqual([]); expect(listUserModelObservations()).toEqual([]);
+    expect(listUserModelObservations()).toEqual([]);
   });
 
   it('creates only repeated owner-backed durable assertions with separate evidence', async () => {
@@ -146,24 +149,16 @@ describe('connected source understanding', () => {
       })),
     });
     expect(result).toEqual({ created: 1, knowledgeCount: 0, status: 'completed' });
-    const [assertion] = listUserAssertions();
-    expect(assertion).toMatchObject({
-      statement: 'Plans work weekly.',
-      authority: 'user_observed',
-    });
-    expect(getSqliteDatabase().prepare(`SELECT scope_type FROM user_assertion_slots
-      WHERE slot_id = ?`).get(assertion!.slotId)).toEqual({ scope_type: 'global' });
-    expect(listUserAssertionSources([assertion!.id]).get(assertion!.id)).toEqual([expect.objectContaining({
-      id: 'connector:slack',
-      kind: 'connector',
-      label: 'slack',
+    const profileEntries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+      .filter((entry) => entry.relPath === 'topics/connected-profile.md');
+    expect(profileEntries).toEqual([expect.objectContaining({
+      sectionTitle: 'Routines',
+      cleanText: 'Plans work weekly.',
+      sourceRef: 'connector://profile/routine/weekly-planning',
     })]);
-    expect(getSqliteDatabase().prepare(
-      'SELECT COUNT(*) AS count FROM user_assertion_evidence WHERE assertion_id = ?',
-    ).get(assertion!.id)).toEqual({ count: 3 });
     const [extraction] = listContextExtractionRuns({ sourceRef: `understanding-source-run:${sourceRunId}` });
     expect(listContextExtractionOutputs(extraction!.id)).toEqual([
-      expect.objectContaining({ objectType: 'assertion', objectId: assertion!.id, outcome: 'created' }),
+      expect.objectContaining({ objectType: 'assertion', objectId: profileEntries[0]!.entryKey, outcome: 'created' }),
     ]);
   });
 
@@ -193,9 +188,11 @@ describe('connected source understanding', () => {
       })),
     });
     expect(result).toEqual({ created: 2, knowledgeCount: 1, status: 'completed' });
-    expect(listUserAssertions()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ domain: 'capabilities', kind: 'capability', layer: 'pattern' }),
-      expect.objectContaining({ domain: 'goals', kind: 'current_state', layer: 'fact', allowedUses: expect.arrayContaining(['remind']) }),
+    const entries = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 });
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ relPath: 'topics/connected-profile.md', sectionTitle: 'Capabilities', cleanText: 'Regularly reviews TypeScript changes.' }),
+      expect.objectContaining({ relPath: 'topics/connected-goals.md', sectionTitle: 'Active Goals', cleanText: 'Atlas launch: Preparing the release review.' }),
+      expect.objectContaining({ relPath: 'topics/work-threads.md', sectionTitle: 'Work Threads', cleanText: 'Atlas launch: Preparing the release review.' }),
     ]));
     expect(listUserModelObservations({ domain: 'capabilities' })).toEqual([
       expect.objectContaining({ type: 'authored_code_activity', value: expect.not.objectContaining({ content: expect.anything() }) }),
@@ -218,7 +215,7 @@ describe('connected source understanding', () => {
       })),
     });
     expect(result).toEqual({ created: 0, knowledgeCount: 0, status: 'completed' });
-    expect(listUserAssertions()).toEqual([]);
+    expect(listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })).toEqual([]);
   });
 
   it('does not send local-only source content to semantic analysis', async () => {
@@ -258,7 +255,8 @@ describe('connected source understanding', () => {
       config: ConfigSchema.parse({}), agentId: 'main', sourceInstanceId,
       sourceItemIds: firstIds, sourceRunId, processingPolicy, analyze: analysis('Atlas launch', 'atlas'),
     });
-    const [first] = listKnowledgeItems();
+    const [first] = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+      .filter((entry) => entry.relPath === 'topics/work-threads.md');
 
     const changedIds = upsertKnowledgeSourceItems([{
       ...sourceRow(sourceInstanceId, 1, false),
@@ -272,10 +270,11 @@ describe('connected source understanding', () => {
       analyze: analysis('Renamed launch review', 'different-model-key'),
     });
 
-    expect(listKnowledgeItems()).toEqual([expect.objectContaining({
-      id: first!.id,
-      canonicalKey: first!.canonicalKey,
-      content: 'Renamed launch review: Review in progress.',
+    const updatedWorkThreads = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 })
+      .filter((entry) => entry.relPath === 'topics/work-threads.md');
+    expect(updatedWorkThreads).toEqual([expect.objectContaining({
+      sourceRef: first!.sourceRef,
+      cleanText: 'Renamed launch review: Review in progress.',
     })]);
   });
 
@@ -326,7 +325,7 @@ describe('connected source understanding', () => {
     });
 
     expect(result).toEqual({ created: 2, knowledgeCount: 0, status: 'completed' });
-    const statements = listUserAssertions().map((assertion) => assertion.statement);
+    const statements = listIndexedMemoryEntries({ kinds: ['topic'], limit: 20 }).map((entry) => entry.cleanText);
     expect(statements).toContain('负责 Atlas 项目跨团队协调。');
     expect(statements).toContain('工作邮件偏好直接给结论并附行动项。');
   });

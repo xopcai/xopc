@@ -181,11 +181,11 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('PATCH', '/api/config')).toBe('gateway.admin');
   });
 
-  it('allows phones to inspect and correct understanding', () => {
+  it('allows phones to inspect and update user-model settings and profile', () => {
     expect(requiredGatewayScope('GET', '/api/user-model')).toBe('workspace.read');
-    expect(requiredGatewayScope('PATCH', '/api/user-model/assertions/a')).toBe('workspace.write');
+    expect(requiredGatewayScope('PATCH', '/api/user-model/profile')).toBe('workspace.write');
     expect(requiredGatewayScope('PATCH', '/api/user-model/settings')).toBe('workspace.write');
-    expect(requiredGatewayScope('DELETE', '/api/user-model/assertions/a')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/user-model/priorities')).toBe('workspace.write');
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.read')).toBe(true);
     expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
   });

@@ -6,7 +6,6 @@ import { AssistantPromptContext } from '../../../assistant/prompt-context.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest, setSessionConfig } from '../../../storage/sqlite/index.js';
-import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { applyUserProfilePatch } from '../../../user-model/profile.js';
 import { voiceConversationInstructions, voicePersonaBudget } from '../conversation-context.js';
 import { buildVoiceUserContext } from '../user-context.js';
@@ -77,23 +76,14 @@ describe('pinned voice user context', () => {
     expect(buildVoiceUserContext({ getConfig: () => current, conversationId, history })!.preferredCallName).toBeUndefined();
   });
 
-  it('honors disabled personalization and per-agent restrictions', () => {
+  it('honors disabled personalization at session and global levels', () => {
     applyUserProfilePatch({ callName: 'Alice' });
     const user = build()!;
     setSessionConfig(conversationId, { userContextMode: 'off' });
     expect(user.isCurrent()).toBe(false); expect(build()).toBeUndefined();
     setSessionConfig(conversationId, { userContextMode: 'enabled' });
-    getSqliteDatabase().prepare("UPDATE user_assertions SET allowed_agent_ids_json = '[\"other\"]' WHERE kind = 'identity'").run();
-    expect(JSON.parse(build()!.block).currentUser.nameKnown).toBe(false);
+    expect(JSON.parse(build()!.block).currentUser.nameKnown).toBe(true);
     current.userContext.userModel.enabled = false; expect(build()).toBeUndefined();
-  });
-
-  it('does not promote inferred or expired profile values to confirmed identity', () => {
-    applyUserProfilePatch({ callName: 'Guessed' });
-    getSqliteDatabase().prepare("UPDATE user_assertions SET authority='system_inferred' WHERE kind='identity'").run();
-    expect(JSON.parse(build()!.block).currentUser.nameKnown).toBe(false);
-    getSqliteDatabase().prepare("UPDATE user_assertions SET authority='user_explicit', valid_to=1 WHERE kind='identity'").run();
-    expect(JSON.parse(build()!.block).currentUser.nameKnown).toBe(false);
   });
 
   it('never reveals owner profile in group or unverified channel calls', () => {

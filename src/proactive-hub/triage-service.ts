@@ -5,7 +5,8 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
-import { listKnowledgeItems } from '../knowledge/index.js';
+import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import { assistantConversationState } from '../assistant/conversation-state.js';
 import {
   buildEventDeliveryDedupeKey,
@@ -428,19 +429,17 @@ export class ProactiveHubService {
     const personal = getAssistant(this.ownerId());
     if (personal && !resolveUserContextSessionAccess(config, personal.conversationId).knowledge) return [];
 
-    const items = listKnowledgeItems({
-      recordClass: 'memory',
-      statuses: ['active'],
+    const items = listIndexedMemoryEntries({
+      projectId: anchorProjectId,
       limit: 12,
     })
-      .filter(item => item.sensitivity === 'normal'
-        && (!anchorProjectId || item.scope.type !== 'project' || item.scope.id === anchorProjectId))
+      .filter(entry => inferMemorySensitivity(entry.cleanText) === 'normal')
       .slice(0, 6);
 
-    return items.map(item => ({
-      ref: `knowledge:${item.id}`,
+    return items.map(entry => ({
+      ref: `memory:${entry.entryKey}`,
       kind: 'knowledge_memory',
-      excerpt: item.content.slice(0, 600),
+      excerpt: entry.cleanText.slice(0, 600),
     }));
   }
 

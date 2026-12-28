@@ -19,8 +19,3 @@ export function suppressMemory(db: DatabaseSync, fingerprints: string[], now: nu
 export function restoreMemory(db: DatabaseSync, fingerprints: string[]): void {
   for (const key of fingerprints) db.prepare('DELETE FROM memory_suppressions WHERE fingerprint = ?').run(key);
 }
-
-/** Remove cached decisions containing deleted content; retain only unrelated audit rows. */
-export function clearMemoryAudit(db: DatabaseSync, type: 'assertion' | 'knowledge', id: string): void {
-  db.prepare('DELETE FROM execution_context_items WHERE object_type = ? AND object_id = ?').run(type, id);
-}

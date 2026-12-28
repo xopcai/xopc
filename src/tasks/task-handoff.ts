@@ -8,7 +8,6 @@ import { parseResultReferenceId, resultReferenceId, resultReferenceVersion } fro
 
 import { parseTurnContextRefs, type TurnContextRef } from '../agent/source-context/types.js';
 import type { Config } from '../config/schema.js';
-import { buildUserAssertionAgentContext } from '../agent/source-context/user-assertion-context.js';
 import { fileResourceId, fileSpaceId, parseFileResourceId } from '../files/file-service.js';
 import { createWorkspaceFileSpaceService } from '../files/workspace-file-spaces.js';
 import { resolveMediaReference } from '../media/media-reference.js';
@@ -538,8 +537,6 @@ export async function readTaskHandoffSource(taskId: string, sourceIndex: number,
   } else if (source.kind === 'session') {
     const session = getSessionMetadata(source.sourceId);
     available = Boolean(session && session.updatedAt === source.version);
-  } else if (source.kind === 'user_assertion' && handoff.kind !== 'workspace_files') {
-    available = Boolean(buildUserAssertionAgentContext(source.sourceId, source.version, getSessionMetadata(handoff.conversationId)?.agentId));
   } else if (source.kind === 'browser_tab') {
     const binding = getBrowserTabBindingById(source.sourceId);
     available = Boolean(binding && binding.expiresAt > Date.now() && binding.conversationId === handoff.conversationId && binding.documentId === source.version);

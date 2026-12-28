@@ -1,10 +1,5 @@
-import type {
-  KnowledgeItem,
-  KnowledgeReadPolicy,
-  KnowledgeVisibilityContext,
-} from '../../knowledge/index.js';
+import type { KnowledgeReadPolicy } from '../../user-context/domain.js';
 import type { DeepRecallResult } from './deep-recall.js';
-import type { UserAssertion } from '../../user-model/domain.js';
 
 export type RuleEnforcementLevel = 'prompt' | 'planner' | 'tool_gate';
 
@@ -14,13 +9,6 @@ export interface ExecutionRule {
   priority: number;
   enforcementLevel: RuleEnforcementLevel;
   conditions: Record<string, unknown>;
-}
-
-export interface RankedExecutionAssertion {
-  assertion: UserAssertion;
-  usage: 'confirmed' | 'working_assumption';
-  score: number;
-  reasons: string[];
 }
 
 export interface ExecutionGoal {
@@ -48,18 +36,19 @@ export interface ExecutionContext {
   asOf: number;
   query: string;
   rules: ExecutionRule[];
-  assertions: RankedExecutionAssertion[];
   goals: ExecutionGoal[];
   priorities: ExecutionPriority[];
-  knowledge: KnowledgeItem[];
 }
 
-export interface ExecutionContextRequest extends KnowledgeVisibilityContext {
+export interface ExecutionContextRequest {
+  agentId: string;
+  workspaceId: string;
+  projectId?: string;
+  conversationId: string;
   query: string;
   asOf?: number;
-  maxAssertions?: number;
-  maxKnowledge?: number;
   includeUserModel?: boolean;
   includeKnowledge?: boolean;
+  maxKnowledge?: number;
   knowledgePolicy?: KnowledgeReadPolicy;
 }

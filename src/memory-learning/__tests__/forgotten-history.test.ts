@@ -3,7 +3,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { createSessionSearchTool } from '../../agent/tools/session-search-tool.js';
-import { writeKnowledgeItem, deleteKnowledgeItem } from '../../knowledge/index.js';
+import { memoryFingerprint, suppressMemory } from '../../user-context/memory-suppression.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
@@ -71,11 +71,12 @@ describe('forgotten original-history boundary', () => {
     expect(forgottenHistoryEntries(context)).toContain(`${later}:*`);
     expect(String(getSqliteDatabase().prepare('SELECT payload_json FROM transcript_entries WHERE transcript_id=(SELECT active_transcript_id FROM sessions WHERE conversation_id=?)').get(cid)!.payload_json)).toContain(raw);
   });
-  it('filters a cached overwritten value through revision fingerprints without hiding keeper facts', () => {
-    const input = { kind: 'project_fact' as const, canonicalKey: 'price-revision', scope: { type: 'workspace' as const, id: '/workspace' }, originClass: 'owner' as const, confidence: 1, importance: 0.8 };
-    writeKnowledgeItem({ ...input, content: '松岭报价2360元。' });
-    const current = writeKnowledgeItem({ ...input, content: '松岭报价2480元。', replaceExisting: true }).item!;
-    deleteKnowledgeItem(current.id);
+  it('filters a cached overwritten value through suppression fingerprints without hiding keeper facts', () => {
+    suppressMemory(
+      getSqliteDatabase(),
+      [memoryFingerprint(['memory_v2', '松岭报价2360元。'])],
+      Date.now(),
+    );
     const projected = projectSuppressedMemoryBlocks('<user-context>\n- 松岭报价2360元。\n- 松岭负责人沈宁。\n</user-context>', context);
     expect(projected).not.toContain('2360'); expect(projected).toContain('松岭负责人沈宁');
   });
@@ -158,17 +159,17 @@ describe('forgotten original-history boundary', () => {
 
   it('removes suppressed facts from frozen memory blocks without changing other facts or original-source reads', () => {
     const body = '松岭将于2026年10月8日举行。';
-    const item = writeKnowledgeItem({ kind: 'project_fact', scope: { type: 'workspace', id: '/workspace' },
-      canonicalKey: 'frozen-date', content: body, status: 'active', originClass: 'owner', confidence: 1, importance: 0.7 }).item;
     const snapshot = `base\n<user-context>\nRelevant knowledge:\n- ${body}\n- 松岭主持人沈宁。\n</user-context>\nOriginal read: ${body}`;
     expect(projectSuppressedMemoryBlocks(snapshot, context)).toBe(snapshot);
-    assert.isDefined(item);
-    deleteKnowledgeItem(item.id);
+    suppressMemory(
+      getSqliteDatabase(),
+      [memoryFingerprint(['memory_v2', body])],
+      Date.now(),
+    );
     const projected = projectSuppressedMemoryBlocks(snapshot, context);
     expect(projected.split('</user-context>')[0]).not.toContain('10月8日');
     expect(projected).toContain('主持人沈宁');
     expect(projected).toContain(`Original read: ${body}`);
-    expect(projectSuppressedMemoryBlocks(snapshot, { ...context, workspaceId: '/other' })).toBe(snapshot);
   });
 
   it('announces only the current scoped original-read exception without recalling any values', () => {

@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import type { Config } from '../../config/schema.js';
-import { getKnowledgeItem } from '../../knowledge/index.js';
 import {
   closeXopcDatabase,
   getKnowledgeSourceCursor,
+  getSqliteDatabase,
   listKnowledgeSourceItems,
   listKnowledgeSyncRuns,
   openXopcDatabase,
@@ -88,16 +88,9 @@ describe('connected source ingestion', () => {
     });
     expect(executeWithPolicy).toHaveBeenCalledOnce();
     const [recordId] = result.recordIds;
-    const knowledge = getKnowledgeItem(recordId!);
-    expect(knowledge).toMatchObject({
-      kind: 'workspace_fact',
-      status: 'active',
-      originClass: 'untrusted',
-      source: { provider: 'composio-gmail' },
-    });
-    expect(knowledge?.content).not.toContain('sk-this-must-never-enter-memory');
     const [sourceItem] = listKnowledgeSourceItems();
     expect(sourceItem).toMatchObject({
+      id: recordId,
       sourceInstanceId: 'composio:composio-gmail:account:gmail-work',
       itemType: 'email',
       synthesisStatus: 'completed',
@@ -108,7 +101,11 @@ describe('connected source ingestion', () => {
         people: ['lead@example.com'],
       },
     });
-    expect(knowledge?.source.sourceItemId).toBe(sourceItem?.id);
+    const chunk = getSqliteDatabase()
+      .prepare('SELECT text FROM knowledge_source_chunks WHERE source_item_id = ? LIMIT 1')
+      .get(recordId!) as { text?: string } | undefined;
+    expect(chunk?.text).toBeTruthy();
+    expect(chunk?.text).not.toContain('sk-this-must-never-enter-memory');
     expect(listKnowledgeSyncRuns()[0]).toMatchObject({
       sourceInstanceId: 'composio:composio-gmail:account:gmail-work',
       status: 'succeeded',
@@ -133,7 +130,10 @@ describe('connected source ingestion', () => {
     expect(updated.recordIds).toEqual([recordId]);
     expect(listKnowledgeSourceItems()).toHaveLength(1);
     expect(listKnowledgeSyncRuns()[0]).toMatchObject({ itemsCreated: 0, itemsUpdated: 1 });
-    expect(getKnowledgeItem(recordId!)?.content).toContain('Quarterly plan approved');
+    const updatedChunk = getSqliteDatabase()
+      .prepare('SELECT text FROM knowledge_source_chunks WHERE source_item_id = ? LIMIT 1')
+      .get(recordId!) as { text?: string } | undefined;
+    expect(updatedChunk?.text).toContain('Quarterly plan approved');
   });
 
   it('follows opaque provider pages before committing the source cursor', async () => {
@@ -513,14 +513,16 @@ describe('connected source ingestion', () => {
 
     expect(result.recordIds).toHaveLength(1);
     expect(listKnowledgeSourceItems()).toContainEqual(expect.objectContaining({
+      id: result.recordIds[0],
       sourceInstanceId: 'local-folder:local-files',
       externalId: 'profile.md',
       itemType: 'local_file',
+      synthesisStatus: 'completed',
     }));
-    expect(getKnowledgeItem(result.recordIds[0]!)).toMatchObject({
-      status: 'active',
-      originClass: 'untrusted',
-    });
+    const chunksFor = (itemId: string) => getSqliteDatabase()
+      .prepare('SELECT text FROM knowledge_source_chunks WHERE source_item_id = ?')
+      .all(itemId) as Array<{ text: string }>;
+    expect(chunksFor(result.recordIds[0]!).length).toBeGreaterThan(0);
 
     unlinkSync(join(notesPath, 'profile.md'));
     await ingestLocalFolderSource({ config, connectorId: 'local-files', agentId: 'main' });
@@ -530,7 +532,7 @@ describe('connected source ingestion', () => {
       synthesisStatus: 'ignored',
       deletedAt: expect.any(String),
     }));
-    expect(getKnowledgeItem(result.recordIds[0]!)?.status).toBe('archived');
+    expect(chunksFor(result.recordIds[0]!)).toEqual([]);
 
     const restoredPath = join(notesPath, 'profile.md');
     writeFileSync(restoredPath, '# Preferences\nThe user prefers concise status updates and weekly summaries.');
@@ -543,6 +545,6 @@ describe('connected source ingestion', () => {
       synthesisStatus: 'completed',
     }));
     expect(listKnowledgeSourceItems()[0]?.deletedAt).toBeUndefined();
-    expect(getKnowledgeItem(result.recordIds[0]!)?.status).toBe('active');
+    expect(chunksFor(result.recordIds[0]!)[0]?.text).toContain('weekly summaries');
   });
 });

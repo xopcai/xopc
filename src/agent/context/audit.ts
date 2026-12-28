@@ -44,10 +44,8 @@ export function recordExecutionContext(
   const included = new Set<string>();
   const selected = input.includedContext ?? context;
   for (const item of selected.rules) included.add(`rule:${item.id}`);
-  for (const item of selected.assertions) included.add(`assertion:${item.assertion.id}`);
   for (const item of selected.goals) included.add(`goal:${item.id}`);
   for (const item of selected.priorities) included.add(`priority:${item.id}`);
-  for (const item of selected.knowledge) included.add(`knowledge:${item.id}`);
   for (const item of selected.recall?.evidence ?? []) included.add(`knowledge:history:${item.conversationId}:${item.entryId}`);
   const items: ExecutionContextAudit['items'] = [
     ...context.rules.map((item) => ({
@@ -55,13 +53,6 @@ export function recordExecutionContext(
       objectId: item.id,
       reasons: [`${item.enforcementLevel}_rule`],
       included: included.has(`rule:${item.id}`),
-    })),
-    ...context.assertions.map((item) => ({
-      objectType: 'assertion' as const,
-      objectId: item.assertion.id,
-      score: item.score,
-      reasons: item.reasons,
-      included: included.has(`assertion:${item.assertion.id}`),
     })),
     ...context.goals.map((item) => ({
       objectType: 'goal' as const,
@@ -75,13 +66,6 @@ export function recordExecutionContext(
       score: item.urgency,
       reasons: [`${item.rank}_priority`],
       included: included.has(`priority:${item.id}`),
-    })),
-    ...context.knowledge.map((item) => ({
-      objectType: 'knowledge' as const,
-      objectId: item.id,
-      score: item.importance,
-      reasons: ['task_relevant_knowledge'],
-      included: included.has(`knowledge:${item.id}`),
     })),
     ...(context.recall?.evidence ?? []).map(item => ({
       objectType: 'knowledge' as const,
@@ -99,15 +83,15 @@ export function recordExecutionContext(
   ];
   const metrics = {
     rules: context.rules.length,
-    assertions: context.assertions.length,
+    assertions: 0,
     goals: context.goals.length,
     priorities: context.priorities.length,
-    knowledge: context.knowledge.length + (selected.knowledge.length === 0 && context.knowledge.length === 0 ? (input.markdownItems?.length ?? 0) : 0),
+    knowledge: input.markdownItems?.length ?? 0,
     includedRules: selected.rules.length,
-    includedAssertions: selected.assertions.length,
+    includedAssertions: 0,
     includedGoals: selected.goals.length,
     includedPriorities: selected.priorities.length,
-    includedKnowledge: selected.knowledge.length + (input.markdownItems?.length ?? 0),
+    includedKnowledge: input.markdownItems?.length ?? 0,
     recallModelCalls: context.recall?.modelCalls ?? 0,
     recallQueryCount: context.recall?.queries.length ?? 0,
     recallSearchedSessions: context.recall?.searchedSessions ?? 0,
@@ -242,26 +226,4 @@ export function recordExecutionContextFeedback(input: {
     rating = excluded.rating, reason = excluded.reason, updated_at = excluded.updated_at`)
     .run(input.turnId, input.rating, input.reason ?? null, now, now, input.turnId);
   return Number(result.changes) > 0;
-}
-
-export function getExecutionContextFeedbackScores(): Map<string, number> {
-  const rows = getSqliteDatabase().prepare(`SELECT i.object_type, i.object_id,
-      COUNT(*) AS samples,
-      SUM(CASE f.rating WHEN 'helpful' THEN 1 ELSE -1 END) AS balance
-    FROM execution_context_items i
-    JOIN execution_context_runs r ON r.run_id = i.run_id
-    JOIN (
-      SELECT turn_id, rating FROM execution_context_feedback
-      ORDER BY updated_at DESC LIMIT 500
-    ) f ON f.turn_id = r.turn_id
-    WHERE i.included = 1
-    GROUP BY i.object_type, i.object_id`).all() as Array<{
-      object_type: ExecutionContextAudit['items'][number]['objectType'];
-      object_id: string;
-      samples: number;
-      balance: number;
-    }>;
-  return new Map(rows.flatMap((row) => row.samples < 2
-    ? []
-    : [[`${row.object_type}:${row.object_id}`, Math.max(-0.1, Math.min(0.1, (row.balance / row.samples) * 0.1))]]));
 }

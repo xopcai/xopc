@@ -30,7 +30,7 @@ function message(source: AgentSourceContext, timestamp = now): AgentMessage {
 const content = (message: AgentMessage) => (message.content as Array<{ text: string }>)[0].text;
 
 describe('application and browser history projection', () => {
-  it.each(['note', 'file', 'task', 'session', 'result', 'user_assertion'] as const)('shares exact versioned %s references without expiring historical content', kind => {
+  it.each(['note', 'file', 'task', 'session', 'result'] as const)('shares exact versioned %s references without expiring historical content', kind => {
     const source = { kind, sourceId: 'original', version: '1', title: 'Source', text: 'Retain factual source content.\n'.repeat(100) };
     const first = message(source);
     const second = message(source);

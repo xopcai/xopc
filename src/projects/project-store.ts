@@ -505,8 +505,6 @@ export class ProjectStore {
       db.prepare(`UPDATE sessions SET project_id = NULL WHERE project_id = ?`).run(id);
       db.prepare(`UPDATE tasks SET project_id = NULL WHERE project_id = ?`).run(id);
       db.prepare(`UPDATE automations SET project_id = NULL WHERE project_id = ?`).run(id);
-      db.prepare(`UPDATE knowledge_items SET status = 'archived', updated_at = ?
-        WHERE scope_type = 'project' AND scope_id = ?`).run(Date.now(), id);
       db.prepare(`DELETE FROM projects WHERE project_id = ?`).run(id);
     });
   }
