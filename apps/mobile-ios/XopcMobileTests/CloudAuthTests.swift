@@ -186,22 +186,22 @@ struct CloudAuthTests {
         await MainActor.run { CloudRuntimeStatus.shared.reset() }
     }
 
-    @Test func cloudAuthClientDiscoversSocialProvidersAndParsesCallbackTokens() async throws {
+    @Test func cloudAuthClientBuildsBrowserSocialStartURLWithPKCEAndExchangesCode() async throws {
         let client = try CloudAuthClient(baseURL: #require(URL(string: "https://cloud.test.invalid")), session: makeMockSession())
         CloudMockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
             if path == "/api/cloud/auth/providers" {
-                let json = #"{"ok":true,"emailOtp":true,"passkey":false,"providers":["apple","google","github"]}"#
-                return (httpResponse(request.url!, status: 200), Data(json.utf8))
-            }
-            if path == "/api/auth/sign-in/social" {
-                let body = try #require(requestBodyData(request))
-                let parsed = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-                #expect(parsed["provider"] as? String == "github")
-                let json = #"{"url":"https://github.com/login/oauth/authorize?client_id=test"}"#
+                let json = #"{"ok":true,"emailOtp":true,"passkey":false,"providers":["apple","google","github"],"accessMode":"invite_only"}"#
                 return (httpResponse(request.url!, status: 200), Data(json.utf8))
             }
             if path == "/api/cloud/mobile/auth/oauth-exchange" {
+                let body = try #require(requestBodyData(request))
+                let parsed = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                #expect(parsed["provider"] as? String == "github")
+                #expect(parsed["code"] as? String == "oauth_code_1")
+                #expect(parsed["codeVerifier"] as? String == "verifier_123")
+                #expect(parsed["redirectUri"] as? String == "xopc://auth/callback")
+                #expect(parsed["clientKind"] as? String == "ios")
                 return (httpResponse(request.url!, status: 200), Data(Self.sampleTokenJSON.utf8))
             }
             return (httpResponse(request.url!, status: 404), Data())
@@ -210,18 +210,57 @@ struct CloudAuthTests {
 
         let discovery = try #require(await client.fetchAuthProviders())
         #expect(discovery.socialProviders == [.apple, .google, .github])
+        #expect(discovery.accessMode == "invite_only")
 
-        let oauthURL = try await client.startSocialSignInURL(provider: .github)
-        #expect(oauthURL.host == "github.com")
+        let authRequest = try client.makeSocialSignInRequest(
+            provider: .github,
+            redirectURI: "xopc://auth/callback",
+            state: "state_xyz",
+            codeVerifier: "verifier_123"
+        )
+        let startComponents = try #require(URLComponents(url: authRequest.authorizeURL, resolvingAgainstBaseURL: false))
+        let startQuery = Dictionary(uniqueKeysWithValues: (startComponents.queryItems ?? []).compactMap { item in
+            item.value.map { (item.name, $0) }
+        })
+        #expect(startComponents.path == "/api/cloud/mobile/auth/social/start")
+        #expect(startQuery["provider"] == "github")
+        #expect(startQuery["codeChallenge"] == CloudAuthClient.pkceChallenge(for: "verifier_123"))
+        #expect(startQuery["codeChallengeMethod"] == "S256")
 
-        let callbackWithCode = try #require(URL(string: "xopc://auth/callback?code=oauth_code_1"))
-        let exchanged = try await client.completeSocialSignIn(provider: .github, callbackURL: callbackWithCode, deviceName: "Test iPhone")
+        let callbackWithCode = try #require(URL(string: "xopc://auth/callback?code=oauth_code_1&state=state_xyz"))
+        let exchanged = try await client.completeSocialSignIn(
+            provider: .github,
+            callbackURL: callbackWithCode,
+            expectedState: authRequest.state,
+            codeVerifier: authRequest.codeVerifier,
+            redirectURI: authRequest.redirectURI,
+            deviceName: "Test iPhone"
+        )
         #expect(exchanged.accessToken == "cm_access_123")
+    }
 
-        let directCallback = try #require(URL(string: "xopc://auth/callback?accessToken=tok_a&refreshToken=tok_r"))
-        let direct = try await client.completeSocialSignIn(provider: .google, callbackURL: directCallback, deviceName: "Test iPhone")
-        #expect(direct.accessToken == "tok_a")
-        #expect(direct.refreshToken == "tok_r")
+    @Test func cloudAuthClientRejectsMismatchedStateNormalizesCookieAndResolvesConnectorLink() async throws {
+        let client = try CloudAuthClient(baseURL: #require(URL(string: "https://cloud.test.invalid")), session: makeMockSession())
+        var seenCookieHeader: String?
+        CloudMockURLProtocol.handler = { request in
+            seenCookieHeader = request.value(forHTTPHeaderField: "Cookie")
+            return (httpResponse(request.url!, status: 200), Data(Self.sampleTokenJSON.utf8))
+        }
+        defer { CloudMockURLProtocol.handler = nil }
+
+        let mismatched = try #require(URL(string: "xopc://auth/callback?code=oauth_code_1&state=wrong_state"))
+        do {
+            _ = try await client.completeSocialSignIn(provider: .github, callbackURL: mismatched, expectedState: "expected_state")
+            Issue.record("Expected state mismatch rejection")
+        } catch is CloudAuthError {}
+
+        let appleTokens = try await client.exchangeSessionCookie("raw_session_token_value", deviceName: "Test iPhone")
+        #expect(appleTokens.accessToken == "cm_access_123")
+        #expect(seenCookieHeader == "__Secure-xopc.session_token=raw_session_token_value")
+        #expect(
+            ChatMessageLink.resolve("xopc://open?kind=settings&id=capabilities/connectors:composio-gmail")
+                == .route(page: "capabilities", itemID: "connections")
+        )
     }
 }
 

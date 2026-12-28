@@ -165,6 +165,14 @@ struct AppRootView: View {
                         showSelfHostedOption: true,
                         onOpenSettings: { pairingSettingsPresented = true }
                     )
+                } else if appState.isUsingCloudGateway, CloudRuntimeStatus.shared.inviteRequired {
+                    CloudInviteGateView(
+                        status: CloudRuntimeStatus.shared,
+                        onRedeemInvite: { code in try await appState.redeemCloudInvite(code: code) },
+                        onJoinWaitlist: { try await appState.joinCloudWaitlist() },
+                        onRefreshAccess: { _ = await appState.refreshCloudBootstrap() },
+                        onSignOut: { Task { await appState.signOutCloudProfile() } }
+                    )
                 } else {
                     homeShell
                 }

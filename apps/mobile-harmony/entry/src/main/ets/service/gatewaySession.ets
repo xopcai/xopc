@@ -364,6 +364,58 @@ export class XopcGatewaySession {
     }
   }
 
+  async startCloudSocialSignIn(
+    provider: string,
+    origin: string = DEFAULT_CLOUD_ORIGIN,
+  ): Promise<string> {
+    const state = await this.crypto.nonce(24);
+    const codeVerifier = await this.crypto.nonce(32);
+    const req = this.cloudAuth.createSocialSignInRequest(provider, state, codeVerifier, undefined, origin);
+    const pending = JSON.stringify({
+      provider: req.provider,
+      state: req.state,
+      codeVerifier: req.codeVerifier,
+      redirectUri: req.redirectUri,
+      origin: secureOrigin(origin),
+      createdAtMs: Date.now(),
+    });
+    await this.store.write('cloud.pending_social_oauth', pending);
+    return req.authorizeUrl;
+  }
+
+  async completeCloudSocialSignIn(
+    providerHint: string,
+    callbackUri: string,
+    deviceName: string = 'HarmonyOS',
+  ): Promise<XopcCloudTokens> {
+    const raw = await this.store.read('cloud.pending_social_oauth');
+    await this.store.remove('cloud.pending_social_oauth');
+    let pending: Record<string, Object> | undefined;
+    if (raw) {
+      try { pending = JSON.parse(raw) as Record<string, Object>; } catch (_) { pending = undefined; }
+    }
+    const createdAt = typeof pending?.['createdAtMs'] === 'number' ? (pending['createdAtMs'] as number) : 0;
+    const isFresh = createdAt > 0 && Date.now() - createdAt <= 10 * 60 * 1000;
+    const storedProvider = isFresh && typeof pending?.['provider'] === 'string' ? (pending['provider'] as string) : '';
+    const provider = storedProvider || providerHint.trim();
+    if (!provider) {
+      throw new XopcCloudAuthError(400, 'INVALID_CALLBACK', 'Missing OAuth provider');
+    }
+    const expectedState = isFresh && typeof pending?.['state'] === 'string' ? (pending['state'] as string) : undefined;
+    const codeVerifier = isFresh && typeof pending?.['codeVerifier'] === 'string' ? (pending['codeVerifier'] as string) : undefined;
+    const redirectUri = isFresh && typeof pending?.['redirectUri'] === 'string' ? (pending['redirectUri'] as string) : undefined;
+    const origin = isFresh && typeof pending?.['origin'] === 'string' ? (pending['origin'] as string) : DEFAULT_CLOUD_ORIGIN;
+    return this.cloudAuth.completeSocialSignIn(
+      provider,
+      callbackUri,
+      deviceName,
+      origin,
+      expectedState,
+      codeVerifier,
+      redirectUri,
+    );
+  }
+
   async activateCloudSession(
     tokens: XopcCloudTokens,
     email: string,
@@ -407,7 +459,17 @@ export class XopcGatewaySession {
       registerCloudConnectionAuth(normalizedOrigin, tokens.accessToken);
       cloudRuntimeStatus.reset();
       cloudRuntimeStatus.email = normalizedEmail;
-      void this.cloudAuth.prewarm(tokens.accessToken, normalizedOrigin);
+      let accessAllowed = true;
+      try {
+        const boot = await this.cloudAuth.bootstrap(tokens.accessToken, normalizedOrigin);
+        cloudRuntimeStatus.updateBootstrap(boot);
+        accessAllowed = boot.accessAllowed !== false;
+      } catch (_) {
+        // Non-fatal: keep going if bootstrap temporarily fails
+      }
+      if (accessAllowed) {
+        void this.cloudAuth.prewarm(tokens.accessToken, normalizedOrigin);
+      }
       return profile;
     } finally {
       this.changing = false;
@@ -467,6 +529,10 @@ export class XopcGatewaySession {
       bearer = await this.accessToken();
       await this.cloudAuth.setCompanionPaused(bearer, deviceId, paused, origin);
     }
+  }
+
+  isCloudInviteRequired(): boolean {
+    return cloudRuntimeStatus.inviteRequired;
   }
 
   async redeemCloudInvite(code: string): Promise<XopcCloudBootstrap | null> {

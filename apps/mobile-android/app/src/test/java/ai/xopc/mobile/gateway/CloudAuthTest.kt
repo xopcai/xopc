@@ -307,21 +307,21 @@ class CloudAuthTest {
 
   @Test
   fun discoversSocialProvidersAndCompletesSocialOAuthCallback() {
+    var exchangedBody: JSONObject? = null
     val client = CloudAuthClient(
-      transport = CloudHttpTransport { _, path, _, _, _ ->
+      transport = CloudHttpTransport { _, path, _, body, _ ->
         when (path) {
           "/api/cloud/auth/providers" -> CloudHttpResponse(
             200,
-            """{"ok":true,"emailOtp":true,"passkey":false,"providers":["google","github"]}""",
+            """{"ok":true,"emailOtp":true,"passkey":false,"providers":["google","github"],"accessMode":"invite_only"}""",
           )
-          "/api/auth/sign-in/social" -> CloudHttpResponse(
-            200,
-            """{"url":"https://accounts.google.com/o/oauth2/v2/auth?client_id=test"}""",
-          )
-          "/api/cloud/mobile/auth/oauth-exchange" -> CloudHttpResponse(
-            200,
-            """{"accessToken":"acc-oauth","refreshToken":"ref-oauth","expiresIn":3600,"user":{"id":"u2","email":"dev@gmail.com"}}""",
-          )
+          "/api/cloud/mobile/auth/oauth-exchange" -> {
+            exchangedBody = JSONObject(body!!)
+            CloudHttpResponse(
+              200,
+              """{"accessToken":"acc-oauth","refreshToken":"ref-oauth","expiresIn":3600,"user":{"id":"u2","email":"dev@gmail.com"}}""",
+            )
+          }
           else -> CloudHttpResponse(404, "{}")
         }
       },
@@ -329,26 +329,47 @@ class CloudAuthTest {
 
     val discovered = client.fetchAuthProviders()
     assertEquals(listOf("google", "github"), discovered?.providers)
+    assertEquals("invite_only", discovered?.accessMode)
 
-    val authUrl = client.startSocialSignInUrl(provider = "google")
-    assertTrue(authUrl.startsWith("https://accounts.google.com"))
+    val req = client.createSocialSignInRequest(
+      provider = "google",
+      redirectUri = "xopc://auth/callback",
+      state = "st_123",
+      codeVerifier = "ver_456",
+    )
+    assertTrue(req.authorizeUrl.startsWith("$DEFAULT_CLOUD_ORIGIN/api/cloud/mobile/auth/social/start?"))
+    assertTrue(req.authorizeUrl.contains("provider=google"))
+    assertTrue(req.authorizeUrl.contains("clientKind=android"))
+    assertTrue(req.authorizeUrl.contains("state=st_123"))
+    assertTrue(req.authorizeUrl.contains("codeChallengeMethod=S256"))
+    assertEquals(CloudAuthClient.pkceChallenge("ver_456"), req.codeChallenge)
 
     val exchanged = client.completeSocialSignIn(
       provider = "google",
-      callbackUri = "xopc://auth/callback?code=code_123",
+      callbackUri = "xopc://auth/callback?code=code_123&state=st_123",
+      expectedState = req.state,
+      codeVerifier = req.codeVerifier,
+      redirectUri = req.redirectUri,
       deviceName = "Pixel 9",
     )
     assertEquals("acc-oauth", exchanged.accessToken)
     assertEquals("ref-oauth", exchanged.refreshToken)
     assertEquals("dev@gmail.com", exchanged.email)
+    assertEquals("ver_456", exchangedBody?.optString("codeVerifier"))
+    assertEquals("xopc://auth/callback", exchangedBody?.optString("redirectUri"))
 
-    val direct = client.completeSocialSignIn(
-      provider = "github",
-      callbackUri = "xopc://auth/callback?accessToken=direct_a&refreshToken=direct_r&email=gh@example.com",
-    )
-    assertEquals("direct_a", direct.accessToken)
-    assertEquals("direct_r", direct.refreshToken)
-    assertEquals("gh@example.com", direct.email)
+    try {
+      client.completeSocialSignIn(
+        provider = "google",
+        callbackUri = "xopc://auth/callback?code=code_123&state=wrong",
+        expectedState = req.state,
+        codeVerifier = req.codeVerifier,
+        redirectUri = req.redirectUri,
+      )
+      fail("Expected STATE_MISMATCH")
+    } catch (expected: CloudAuthException) {
+      assertEquals("STATE_MISMATCH", expected.code)
+    }
   }
 
   @Test
@@ -575,5 +596,10 @@ class CloudAuthTest {
     assertFalse(GatewayHttpException(401).isChatConnectionError())
     assertFalse(GatewayHttpException(404).isChatConnectionError())
     assertFalse(CloudAuthException(401, "unauthorized", "Denied").isChatConnectionError())
+    val connectorTarget = ai.xopc.mobile.ui.main.messageLinkTarget(
+      "xopc://open?kind=settings&id=capabilities/connectors:composio-gmail",
+    )
+    assertEquals("capabilities", connectorTarget?.kind)
+    assertEquals("connections", connectorTarget?.id)
   }
 }

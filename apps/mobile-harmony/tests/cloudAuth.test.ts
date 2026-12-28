@@ -39,9 +39,11 @@ vi.mock('../entry/src/main/ets/service/xopcLinkNative', () => ({
 import {
   cloudRuntimeStatus,
   DEFAULT_CLOUD_ORIGIN,
+  pkceChallengeS256,
   XopcCloudAuthClient,
   type XopcCloudHttpResponse,
 } from '../entry/src/main/ets/service/cloudAuth.ets';
+import { internalMessageLink } from '../entry/src/main/ets/common/messageLink.ets';
 import { XopcGatewaySession } from '../entry/src/main/ets/service/gatewaySession.ets';
 import { connectionProof } from '../entry/src/main/ets/service/requestProof.ets';
 import { XopcHttpError, type XopcTransport } from '../entry/src/main/ets/service/transport.ets';
@@ -282,22 +284,18 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
     expect(subOne.creditsBalance).toBe(0.5);
   });
 
-  it('discovers social OAuth providers and exchanges callback tokens', async () => {
+  it('discovers social OAuth providers, builds browser-initiated PKCE start URL, and exchanges code', async () => {
+    let seenExchangeBody: Record<string, unknown> | undefined;
     const client = new XopcCloudAuthClient(
-      async (_origin, path): Promise<XopcCloudHttpResponse> => {
+      async (_origin, path, _method, body): Promise<XopcCloudHttpResponse> => {
         if (path === '/api/cloud/auth/providers') {
           return {
             status: 200,
-            body: JSON.stringify({ ok: true, emailOtp: true, passkey: false, providers: ['google', 'github'] }),
-          };
-        }
-        if (path === '/api/auth/sign-in/social') {
-          return {
-            status: 200,
-            body: JSON.stringify({ url: 'https://github.com/login/oauth/authorize?client_id=test' }),
+            body: JSON.stringify({ ok: true, emailOtp: true, passkey: false, providers: ['google', 'github'], accessMode: 'invite_only' }),
           };
         }
         if (path === '/api/cloud/mobile/auth/oauth-exchange') {
+          seenExchangeBody = JSON.parse(body ?? '{}') as Record<string, unknown>;
           return {
             status: 200,
             body: JSON.stringify({
@@ -315,18 +313,48 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
 
     const discovered = await client.fetchAuthProviders();
     expect(discovered?.providers).toEqual(['google', 'github']);
+    expect(discovered?.accessMode).toBe('invite_only');
 
-    const authUrl = await client.startSocialSignInUrl('github');
-    expect(authUrl.startsWith('https://github.com/login/oauth/authorize')).toBe(true);
+    const req = client.createSocialSignInRequest('github', 'st_harmony', 'ver_harmony_123');
+    expect(req.authorizeUrl.startsWith(`${DEFAULT_CLOUD_ORIGIN}/api/cloud/mobile/auth/social/start?`)).toBe(true);
+    expect(req.authorizeUrl).toContain('provider=github');
+    expect(req.authorizeUrl).toContain('clientKind=harmony');
+    expect(req.authorizeUrl).toContain('state=st_harmony');
+    expect(req.authorizeUrl).toContain('codeChallengeMethod=S256');
+    expect(req.codeChallenge).toBe(pkceChallengeS256('ver_harmony_123'));
 
-    const exchanged = await client.completeSocialSignIn('github', 'xopc://auth/callback?code=code_99', 'Mate 70');
+    const exchanged = await client.completeSocialSignIn(
+      'github',
+      'xopc://auth/callback?code=code_99&state=st_harmony',
+      'Mate 70',
+      DEFAULT_CLOUD_ORIGIN,
+      req.state,
+      req.codeVerifier,
+      req.redirectUri,
+    );
     expect(exchanged.accessToken).toBe('acc-social');
     expect(exchanged.refreshToken).toBe('ref-social');
     expect(exchanged.email).toBe('dev@github.com');
+    expect(seenExchangeBody?.['codeVerifier']).toBe('ver_harmony_123');
+    expect(seenExchangeBody?.['redirectUri']).toBe('xopc://auth/callback');
 
-    const direct = await client.completeSocialSignIn('google', 'xopc://auth/callback?accessToken=d_acc&refreshToken=d_ref&email=u@gmail.com');
-    expect(direct.accessToken).toBe('d_acc');
-    expect(direct.refreshToken).toBe('d_ref');
-    expect(direct.email).toBe('u@gmail.com');
+    await expect(
+      client.completeSocialSignIn(
+        'github',
+        'xopc://auth/callback?code=code_99&state=bad_state',
+        'Mate 70',
+        DEFAULT_CLOUD_ORIGIN,
+        req.state,
+        req.codeVerifier,
+        req.redirectUri,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE_MISMATCH' });
+
+    expect(internalMessageLink('xopc://open?kind=settings&id=capabilities/connectors:composio-gmail')).toEqual({
+      kind: 'route',
+      page: 'capabilities',
+      itemId: 'connections',
+      path: '',
+    });
   });
 });

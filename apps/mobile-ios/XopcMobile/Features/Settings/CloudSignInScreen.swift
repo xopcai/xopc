@@ -25,6 +25,7 @@ struct CloudSignInScreen: View {
     @State private var busyAction: BusyAction?
     @State private var errorMessage: String?
     @State private var discoveredProviders: [CloudSocialProvider]?
+    @State private var discoveredAccessMode: String?
     @State private var resendTimerTask: Task<Void, Never>?
     @State private var appleCoordinator = AppleSignInCoordinator()
     @State private var webAuthCoordinator = WebOAuthSessionCoordinator()
@@ -101,8 +102,11 @@ struct CloudSignInScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .interactiveDismissDisabled(busy)
         .task {
-            if let discovered = await cloudClient.fetchAuthProviders(), !discovered.socialProviders.isEmpty {
-                discoveredProviders = discovered.socialProviders
+            if let discovered = await cloudClient.fetchAuthProviders() {
+                if !discovered.socialProviders.isEmpty {
+                    discoveredProviders = discovered.socialProviders
+                }
+                discoveredAccessMode = discovered.accessMode
             }
         }
         .onDisappear {
@@ -174,7 +178,11 @@ private extension CloudSignInScreen {
                 .accessibilityIdentifier("cloud-auth-signin-title")
             Text(codeSent
                 ? String(format: localized("cloud_auth_otp_sent_subtitle"), trimmedEmail)
-                : localized("cloud_auth_sheet_subtitle"))
+                : (discoveredAccessMode == "invite_only"
+                    ? (locale.identifier.lowercased().hasPrefix("zh")
+                        ? "当前处于受邀内测阶段，登录后输入邀请码或白名单邮箱即可开启云端工作空间。"
+                        : "Currently in invite-only beta. Sign in with a whitelisted email or redeem an invite code after sign-in.")
+                    : localized("cloud_auth_sheet_subtitle")))
                 .font(.body)
                 .lineSpacing(5)
                 .foregroundStyle(mobileTheme.secondary)
@@ -447,11 +455,17 @@ private extension CloudSignInScreen {
         errorMessage = nil
         defer { busyAction = nil }
         do {
-            let authURL = try await cloudClient.startSocialSignInURL(provider: provider, redirectURI: "xopc://auth/callback")
-            let callbackURL = try await webAuthCoordinator.authenticate(url: authURL, callbackURLScheme: "xopc")
+            let authRequest = try cloudClient.makeSocialSignInRequest(provider: provider)
+            let callbackURL = try await webAuthCoordinator.authenticate(
+                url: authRequest.authorizeURL,
+                callbackURLScheme: CloudAuthClient.callbackURLScheme
+            )
             let tokens = try await cloudClient.completeSocialSignIn(
                 provider: provider,
                 callbackURL: callbackURL,
+                expectedState: authRequest.state,
+                codeVerifier: authRequest.codeVerifier,
+                redirectURI: authRequest.redirectURI,
                 deviceName: CloudAuthClient.currentDeviceName()
             )
             try appState.activateCloudSession(tokens: tokens)

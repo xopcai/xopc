@@ -149,6 +149,14 @@ private val messageCapabilitySections = setOf("", "plugins", "skills", "connecti
 
 private fun messageTarget(kind: String, id: String): ConversationTarget? {
   if (kind == "settings") {
+    if (id == "capabilities" || id.startsWith("capabilities/")) {
+      val sub = id.removePrefix("capabilities").removePrefix("/").substringBefore(':')
+      val normalized = if (sub == "connectors") "connections" else sub
+      if (normalized in messageCapabilitySections) {
+        return ConversationTarget("capabilities", normalized, normalized, capabilities = listOf("open"))
+      }
+      return null
+    }
     if (id !in messageSettingsSections) return null
   } else if (kind == "capabilities") {
     val normalized = if (id == "connectors") "connections" else id

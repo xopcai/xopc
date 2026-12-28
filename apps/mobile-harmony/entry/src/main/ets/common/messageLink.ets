@@ -97,6 +97,14 @@ export function internalMessageLink(raw: string): XopcMessageLink | undefined {
       const kind = query['kind'];
       if (kind === 'settings') {
         const section = (query['id'] ?? '').trim();
+        if (section === 'capabilities' || section.startsWith('capabilities/')) {
+          const sub = section.slice('capabilities'.length).replace(/^\//, '').split(':')[0] || '';
+          const normalized = sub === 'connectors' ? 'connections' : sub;
+          const validCapabilities = ['', 'plugins', 'skills', 'connections', 'devices', 'agents', 'channels'];
+          return validCapabilities.includes(normalized)
+            ? { kind: 'route', page: 'capabilities', itemId: normalized, path: '' }
+            : undefined;
+        }
         return SETTINGS_SECTIONS.includes(section) ? { kind: 'route', page: 'settings', itemId: section, path: '' } : undefined;
       }
       const page = kind === 'task' && query['view'] === 'detail' ? 'task-detail'

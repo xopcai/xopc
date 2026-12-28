@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -105,8 +106,10 @@ internal fun PairingScreen(
   var cloudError by remember { mutableStateOf<String?>(null) }
   var pendingSocialProvider by rememberSaveable { mutableStateOf<String?>(null) }
   var discoveredProviders by remember { mutableStateOf<List<String>>(listOf("google", "github")) }
+  var discoveredAccessMode by remember { mutableStateOf<String?>(null) }
   var dismissedError by remember { mutableStateOf<String?>(null) }
 
+  val context = LocalContext.current
   val uriHandler = LocalUriHandler.current
   val scope = rememberCoroutineScope()
   val oauthCallbackUri by CloudSocialAuthInbox.callbackUri.collectAsStateWithLifecycle()
@@ -124,19 +127,22 @@ internal fun PairingScreen(
   LaunchedEffect(step) {
     if (step == PairingStep.CloudSignIn && cloudActions.enabled) {
       val fetched = cloudActions.fetchAuthProviders()
-      if (fetched != null && fetched.providers.isNotEmpty()) {
-        val supported = fetched.providers.filter { it == "google" || it == "github" }
-        if (supported.isNotEmpty()) discoveredProviders = supported
+      if (fetched != null) {
+        discoveredAccessMode = fetched.accessMode
+        if (fetched.providers.isNotEmpty()) {
+          val supported = fetched.providers.filter { it == "google" || it == "github" }
+          if (supported.isNotEmpty()) discoveredProviders = supported
+        }
       }
     }
   }
 
   LaunchedEffect(oauthCallbackUri, pendingSocialProvider) {
     val uri = oauthCallbackUri ?: return@LaunchedEffect
-    val provider = pendingSocialProvider ?: return@LaunchedEffect
+    val provider = pendingSocialProvider
     CloudSocialAuthInbox.consume()
     pendingSocialProvider = null
-    cloudBusyAction = "social:$provider"
+    cloudBusyAction = "social:${provider ?: "oauth"}"
     cloudError = null
     val res = cloudActions.completeSocialSignIn(provider, uri)
     cloudBusyAction = null
@@ -279,6 +285,7 @@ internal fun PairingScreen(
           resendSeconds = cloudResendSeconds,
           error = cloudError,
           providers = discoveredProviders,
+          accessMode = discoveredAccessMode,
           onEmailChange = { cloudEmail = it; cloudError = null },
           onOtpChange = { cloudOtp = it.filter(Char::isDigit).take(6); cloudError = null },
           onChangeEmail = {
@@ -295,11 +302,28 @@ internal fun PairingScreen(
               cloudBusyAction = null
               res.onSuccess { authUrl ->
                 pendingSocialProvider = provider
-                runCatching { uriHandler.openUri(authUrl) }
-                  .onFailure {
-                    pendingSocialProvider = null
-                    cloudError = socialUnavailableText
+                val opened = runCatching {
+                  val customTabsIntent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(authUrl),
+                  ).apply {
+                    putExtras(
+                      android.os.Bundle().apply {
+                        putBinder("android.support.customtabs.extra.SESSION", null)
+                      },
+                    )
+                    putExtra("android.support.customtabs.extra.SHARE_MENU_ITEM", false)
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                   }
+                  context.startActivity(customTabsIntent)
+                }.isSuccess
+                if (!opened) {
+                  runCatching { uriHandler.openUri(authUrl) }
+                    .onFailure {
+                      pendingSocialProvider = null
+                      cloudError = socialUnavailableText
+                    }
+                }
               }.onFailure { err ->
                 cloudError = if (err.message == "SOCIAL_UNAVAILABLE") socialUnavailableText else (err.message ?: socialUnavailableText)
               }
@@ -542,6 +566,7 @@ private fun CloudSignInContent(
   resendSeconds: Int,
   error: String?,
   providers: List<String>,
+  accessMode: String? = null,
   onEmailChange: (String) -> Unit,
   onOtpChange: (String) -> Unit,
   onChangeEmail: () -> Unit,
@@ -565,9 +590,16 @@ private fun CloudSignInContent(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(top = 8.dp).testTag("pairing-title"),
       )
+      val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh"
       Text(
         text = if (otpSent) {
           stringResource(R.string.cloud_otp_sent_subtitle, email.trim())
+        } else if (accessMode == "invite_only") {
+          if (isZh) {
+            "当前处于受邀内测阶段，登录后输入邀请码或白名单邮箱即可开启云端工作空间。"
+          } else {
+            "Currently in invite-only beta. Sign in with a whitelisted email or redeem an invite code after sign-in."
+          }
         } else {
           stringResource(R.string.cloud_signin_hint)
         },

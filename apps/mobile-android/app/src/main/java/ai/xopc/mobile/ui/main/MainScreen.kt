@@ -2885,7 +2885,15 @@ private class MainContentScope(
     val tabBottomChromeInset = if (showBottomTabBar || showDockSearch) insets.calculateBottomPadding() else 0.dp
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
       topRoute is MobileRoute.UserGoals || topRoute is MobileRoute.ShareCenter
-    if (!isPaired && !allowUnpairedRoute) {
+    val rootCloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
+    val cloudInviteGateActive = isPaired && connection.profile.isCloud && rootCloudRuntime.inviteRequired && !allowUnpairedRoute
+    if (cloudInviteGateActive) {
+      CloudInviteGateScreen(
+        profile = connection.profile,
+        insets = insets,
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else if (!isPaired && !allowUnpairedRoute) {
       if (connection.restoring && connection.confirmationCode == null) {
         Box(
           modifier = Modifier

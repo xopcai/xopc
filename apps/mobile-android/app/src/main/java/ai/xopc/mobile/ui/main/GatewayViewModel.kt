@@ -1179,6 +1179,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
     if (profile == null) return
     if (profile.isCloud) {
+      if (CloudRuntimeStatus.state.value.inviteRequired) return
       viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
     }
     withContext(Dispatchers.IO) {
@@ -1394,14 +1395,14 @@ class GatewayViewModel internal constructor(application: Application, internal v
 
   suspend fun startCloudSocialSignIn(provider: String): Result<String> = runCatching {
     withContext(Dispatchers.IO) {
-      session.cloudAuth.startSocialSignInUrl(provider = provider)
+      session.startCloudSocialSignIn(provider = provider).authorizeUrl
     }
   }
 
-  suspend fun completeCloudSocialSignIn(provider: String, callbackUri: String): Result<Unit> = runCatching {
+  suspend fun completeCloudSocialSignIn(provider: String?, callbackUri: String): Result<Unit> = runCatching {
     val deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
     val tokens = withContext(Dispatchers.IO) {
-      session.cloudAuth.completeSocialSignIn(provider = provider, callbackUri = callbackUri, deviceName = deviceName)
+      session.completeCloudSocialSignIn(providerHint = provider, callbackUri = callbackUri, deviceName = deviceName)
     }
     val hadActive = mutableState.value.profile != null
     if (hadActive) quiesceGateway()
@@ -1442,8 +1443,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
 
   suspend fun redeemCloudInvite(code: String): Result<Unit> = runCatching {
     withContext(Dispatchers.IO) { session.redeemCloudInvite(code) }
-    wakeRealtimeIfAuthBlocked()
-    loadConversations()
+    adoptGateway(mutableState.value.profile)
   }
 
   suspend fun joinCloudWaitlist(): Result<Unit> = runCatching {
