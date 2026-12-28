@@ -47,12 +47,15 @@ fun GatewayViewModel.loadContext() {
         }
         loaded
       }
-      if (revision == contextRevision && mutableState.value.selectedConversationId == id) mutableState.update {
-        val expectedTask = it.taskConversationTaskId
-        if (expectedTask != null && result.task?.id != expectedTask) it.copy(
-          contextLoading = false, contextError = true, taskScopeLoading = true)
-        else it.copy(context = result, contextLoading = false, taskScopeLoading = false,
-          taskConversationTaskId = result.task?.id)
+      if (revision == contextRevision && mutableState.value.selectedConversationId == id) {
+        contextLoadConnectionError = false
+        mutableState.update {
+          val expectedTask = it.taskConversationTaskId
+          if (expectedTask != null && result.task?.id != expectedTask) it.copy(
+            contextLoading = false, contextError = true, taskScopeLoading = true)
+          else it.copy(context = result, contextLoading = false, taskScopeLoading = false,
+            taskConversationTaskId = result.task?.id)
+        }
       }
       val taskWelcome = result.task?.let { task ->
         try { runInterruptible(Dispatchers.IO) { conversations.taskWelcome(task) } }
@@ -69,9 +72,13 @@ fun GatewayViewModel.loadContext() {
       }
     } catch (error: CancellationException) {
       throw error
-    } catch (_: Exception) {
-      if (revision == contextRevision && mutableState.value.selectedConversationId == id) mutableState.update {
-        it.copy(contextLoading = false, contextError = true, taskScopeLoading = true)
+    } catch (error: Exception) {
+      android.util.Log.w("GatewayViewModel", "Failed to load conversation context (${error.javaClass.simpleName}: ${error.message})")
+      if (revision == contextRevision && mutableState.value.selectedConversationId == id) {
+        contextLoadConnectionError = error.isChatConnectionError()
+        mutableState.update {
+          it.copy(contextLoading = false, contextError = true, taskScopeLoading = true)
+        }
       }
     }
   }
@@ -628,13 +635,16 @@ internal fun GatewayViewModel.loadAgents(id: String?) {
       state.profile.deviceId == profile.deviceId
   }
   agentJob?.cancel()
-  mutableState.update { it.copy(agentsLoading = true, agentError = false, agentAvatars = emptyMap()) }
+  agentLoadConnectionError = false
+  mutableState.update { it.copy(agentsLoading = true, agentError = false) }
   agentJob = viewModelScope.launch {
     try {
       val catalog = runInterruptible(Dispatchers.IO) { conversations.agents() }
       if (!isCurrent()) return@launch
+      agentLoadConnectionError = false
       mutableState.update { it.copy(
-        agents = catalog.agents, defaultAgentId = catalog.defaultId, agentsLoading = false,
+        agents = catalog.agents, defaultAgentId = catalog.defaultId, agentsLoading = false, agentError = false,
+        agentAvatars = emptyMap(),
         selectedAgentId = if (id == null) it.selectedAgentId else it.selectedAgentId.ifBlank { catalog.defaultId }) }
       val ordered = catalog.agents.sortedBy { it.id != mutableState.value.selectedAgentId }
       for (agent in ordered) {
@@ -650,9 +660,15 @@ internal fun GatewayViewModel.loadAgents(id: String?) {
       }
     } catch (error: CancellationException) {
       throw error
-    } catch (_: Exception) {
-      if (isCurrent()) mutableState.update {
-        it.copy(agentsLoading = false, agentError = true)
+    } catch (error: Exception) {
+      android.util.Log.w("GatewayViewModel", "Failed to load agents (${error.javaClass.simpleName}: ${error.message})")
+      if (isCurrent()) {
+        val networkError = error.isChatConnectionError()
+        agentLoadConnectionError = networkError
+        mutableState.update { state ->
+          val keepLoaded = networkError && state.agents.isNotEmpty()
+          state.copy(agentsLoading = false, agentError = !keepLoaded)
+        }
       }
     }
   }
@@ -695,6 +711,7 @@ internal fun GatewayViewModel.loadInteractionPolicy(id: String) {
 internal fun GatewayViewModel.loadModels(id: String) {
   if (mutableState.value.selectedConversationId != id) return
   modelJob?.cancel()
+  modelLoadConnectionError = false
   loadInteractionPolicy(id)
   mutableState.update { it.copy(modelsLoading = true, modelError = false) }
   modelJob = viewModelScope.launch {
@@ -703,16 +720,25 @@ internal fun GatewayViewModel.loadModels(id: String) {
       val agentId = stateSnapshot.conversationSummary(id)?.agentId?.takeIf(String::isNotBlank)
         ?: stateSnapshot.selectedAgentId.takeIf(String::isNotBlank)
       val selection = runInterruptible(Dispatchers.IO) { conversations.modelSelection(id, agentId) }
-      if (mutableState.value.selectedConversationId == id) mutableState.update { it.copy(
-        models = selection.models, selectedModelId = selection.selectedId,
-        modelConfigVersion = selection.configVersion, thinkingLevel = selection.thinkingLevel,
-        serviceTier = selection.serviceTier,
-        modelsLoading = false) }
+      if (mutableState.value.selectedConversationId == id) {
+        modelLoadConnectionError = false
+        mutableState.update { it.copy(
+          models = selection.models, selectedModelId = selection.selectedId,
+          modelConfigVersion = selection.configVersion, thinkingLevel = selection.thinkingLevel,
+          serviceTier = selection.serviceTier,
+          modelsLoading = false, modelError = false) }
+      }
     } catch (error: CancellationException) {
       throw error
-    } catch (_: Exception) {
-      if (mutableState.value.selectedConversationId == id) mutableState.update {
-        it.copy(modelsLoading = false, modelError = true)
+    } catch (error: Exception) {
+      android.util.Log.w("GatewayViewModel", "Failed to load models (${error.javaClass.simpleName}: ${error.message})")
+      if (mutableState.value.selectedConversationId == id) {
+        val networkError = error.isChatConnectionError()
+        modelLoadConnectionError = networkError
+        mutableState.update { state ->
+          val keepCached = networkError && state.models.isNotEmpty() && state.selectedModelId.isNotBlank()
+          state.copy(modelsLoading = false, modelError = !keepCached)
+        }
       }
     }
   }

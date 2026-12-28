@@ -496,6 +496,7 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
     try {
       val agent = runInterruptible(Dispatchers.IO) { assistantRepository.openOrCreate() }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+      assistantOpenConnectionError = false
       mutableState.update { it.copy(restoringHomeChat = false, me = it.me.copy(agent = agent, agentAvatar = null,
         agentCreating = false, agentError = false)) }
       if (revision == historyRevision) {
@@ -514,9 +515,13 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
         }
       }
     } catch (error: CancellationException) { throw error }
-    catch (_: Exception) {
-      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(restoringHomeChat = false, me = it.me.copy(agentCreating = false, agentError = true))
+    catch (error: Exception) {
+      android.util.Log.w("GatewayViewModel", "Failed to open assistant (${error.javaClass.simpleName}: ${error.message})")
+      if (mutableState.value.profile?.gatewayId == gatewayId) {
+        assistantOpenConnectionError = error.isChatConnectionError()
+        mutableState.update {
+          it.copy(restoringHomeChat = false, me = it.me.copy(agentCreating = false, agentError = true))
+        }
       }
     }
   }

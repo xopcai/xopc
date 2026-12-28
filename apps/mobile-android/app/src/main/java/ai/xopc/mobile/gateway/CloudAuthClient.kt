@@ -1,14 +1,20 @@
 package ai.xopc.mobile.gateway
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 const val DEFAULT_CLOUD_ORIGIN = "https://app.xopc.ai"
@@ -100,7 +106,30 @@ data class CloudRuntimeSnapshot(
 
 object CloudRuntimeStatus {
   private val mutableState = MutableStateFlow(CloudRuntimeSnapshot())
+  private val activeWakeCount = AtomicInteger(0)
   val state: StateFlow<CloudRuntimeSnapshot> = mutableState.asStateFlow()
+
+  fun beginWake(nowMs: Long = System.currentTimeMillis()) {
+    activeWakeCount.incrementAndGet()
+    mutableState.update { current ->
+      current.copy(
+        isWaking = true,
+        wakeStartedAtMs = current.wakeStartedAtMs ?: nowMs,
+      )
+    }
+  }
+
+  fun endWake(succeeded: Boolean) {
+    if (succeeded) {
+      activeWakeCount.set(0)
+      clearWaking()
+      return
+    }
+    val remaining = activeWakeCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+    if (remaining == 0) {
+      clearWaking()
+    }
+  }
 
   fun markWaking(nowMs: Long = System.currentTimeMillis()) {
     mutableState.update { current ->
@@ -112,6 +141,7 @@ object CloudRuntimeStatus {
   }
 
   fun clearWaking() {
+    activeWakeCount.set(0)
     mutableState.update { current ->
       if (!current.isWaking && current.wakeStartedAtMs == null) current
       else current.copy(isWaking = false, wakeStartedAtMs = null)
@@ -119,6 +149,7 @@ object CloudRuntimeStatus {
   }
 
   fun markInsufficientCredits() {
+    activeWakeCount.set(0)
     mutableState.update { current ->
       current.copy(isWaking = false, wakeStartedAtMs = null, insufficientCredits = true)
     }
@@ -131,6 +162,7 @@ object CloudRuntimeStatus {
   }
 
   fun markInviteRequired(revoked: Boolean = false, reason: String? = null) {
+    activeWakeCount.set(0)
     mutableState.update { current ->
       current.copy(
         isWaking = false,
@@ -168,6 +200,7 @@ object CloudRuntimeStatus {
   }
 
   fun reset() {
+    activeWakeCount.set(0)
     mutableState.value = CloudRuntimeSnapshot()
   }
 }
@@ -198,12 +231,20 @@ fun cloudProfileGatewayId(origin: String = DEFAULT_CLOUD_ORIGIN): String {
   return UUID.nameUUIDFromBytes("xopc-cloud:$normalized".toByteArray(Charsets.UTF_8)).toString()
 }
 
-internal fun isCloudWakingResponse(status: Int, code: String?, body: String?): Boolean {
+internal fun isCloudWakingResponse(
+  status: Int,
+  code: String?,
+  body: String?,
+  retryAfterMs: Long? = null,
+): Boolean {
   if (status != 503) return false
   val normalizedCode = code?.lowercase().orEmpty()
   if (normalizedCode in setOf("instance_waking", "cell_waking", "cell_quiescing", "service_waking")) return true
   val lower = body?.lowercase().orEmpty()
-  return lower.contains("instance_waking") || lower.contains("cell_quiescing") || lower.contains("waking")
+  if (lower.contains("instance_waking") || lower.contains("cell_quiescing") || lower.contains("cell_waking") || lower.contains("waking")) {
+    return true
+  }
+  return retryAfterMs != null && normalizedCode.isEmpty()
 }
 
 internal fun isInsufficientCreditsResponse(status: Int, code: String?, body: String?): Boolean {
@@ -709,6 +750,22 @@ class CloudAuthClient(
 
 internal object DefaultCloudHttpTransport : CloudHttpTransport {
   private const val MAX_RESPONSE_BYTES = 1024 * 1024
+  private const val JSON_MEDIA_TYPE = "application/json; charset=utf-8"
+  private val httpClient by lazy { GatewayHttpClients.withTimeouts(10_000, 20_000) }
+
+  private fun canRetryIOException(method: String, path: String, error: IOException): Boolean {
+    if (method == "GET" || path.startsWith("/api/cloud/prewarm")) return true
+    if (path == "/api/cloud/mobile/auth/refresh") {
+      // Only retry token refresh on pre-send failures so a rotated one-shot refresh token is never replayed.
+      return error is ConnectException || error is UnknownHostException || error is SSLException
+    }
+    return false
+  }
+
+  private fun canRetryStatus(method: String, path: String, status: Int): Boolean {
+    if (status !in setOf(502, 503, 504)) return false
+    return method == "GET" || path.startsWith("/api/cloud/prewarm") || path == "/api/cloud/mobile/auth/refresh"
+  }
 
   override fun execute(
     origin: String,
@@ -717,25 +774,46 @@ internal object DefaultCloudHttpTransport : CloudHttpTransport {
     body: String?,
     headers: Map<String, String>,
   ): CloudHttpResponse {
-    val connection = URL(origin.trimEnd('/') + path).openConnection() as HttpURLConnection
-    try {
-      connection.requestMethod = method
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 10_000
-      connection.readTimeout = 20_000
-      connection.setRequestProperty("Accept", "application/json")
-      headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-      if (body != null && method != "GET" && method != "HEAD") {
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+    var attempt = 0
+    while (true) {
+      try {
+        val response = executeOnce(origin, path, method, body, headers)
+        if (attempt == 0 && canRetryStatus(method, path, response.status) && !Thread.currentThread().isInterrupted) {
+          attempt++
+          Thread.sleep(250L)
+          continue
+        }
+        return response
+      } catch (error: IOException) {
+        if (attempt == 0 && canRetryIOException(method, path, error) && !Thread.currentThread().isInterrupted) {
+          attempt++
+          Thread.sleep(250L)
+          continue
+        }
+        throw error
       }
-      val status = connection.responseCode
-      val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-      val text = stream?.use { readBounded(it) }.orEmpty()
-      return CloudHttpResponse(status, text)
-    } finally {
-      connection.disconnect()
+    }
+  }
+
+  private fun executeOnce(
+    origin: String,
+    path: String,
+    method: String,
+    body: String?,
+    headers: Map<String, String>,
+  ): CloudHttpResponse {
+    val builder = Request.Builder()
+      .url(origin.trimEnd('/') + path)
+      .header("Accept", "application/json")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    val requestBody = if (body != null && method != "GET" && method != "HEAD") {
+      builder.header("Content-Type", JSON_MEDIA_TYPE)
+      body.toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE.toMediaType())
+    } else null
+    builder.method(method, requestBody)
+    return httpClient.newCall(builder.build()).execute().use { res ->
+      val text = res.body.byteStream().use { readBounded(it) }
+      CloudHttpResponse(res.code, text)
     }
   }
 

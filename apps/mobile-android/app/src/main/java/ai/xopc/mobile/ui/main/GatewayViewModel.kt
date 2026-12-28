@@ -223,18 +223,26 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var phoneOffline = false
   @Volatile internal var returnedFromBackground = false
   internal var backgroundedAtMs: Long? = null
+  @Volatile internal var modelLoadConnectionError = false
+  @Volatile internal var agentLoadConnectionError = false
+  @Volatile internal var contextLoadConnectionError = false
+  @Volatile internal var runStateConnectionError = false
+  @Volatile internal var assistantOpenConnectionError = false
 
   init {
     viewModelScope.launch {
       mutableState.map { Triple(it.profile?.gatewayId, it.profile?.deviceId, it.realtimeStatus) }
         .distinctUntilChanged().collect { outboxWake.trySend(Unit) }
     }
-    viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
     viewModelScope.launch {
       var wasWaking = false
       CloudRuntimeStatus.state.map { it.isWaking }.distinctUntilChanged().collect { waking ->
-        if (wasWaking && !waking && realtimeEnabled && mutableState.value.realtimeStatus != "connected") {
-          realtime.retryNow()
+        if (wasWaking && !waking && realtimeEnabled) {
+          if (mutableState.value.realtimeStatus != "connected") {
+            realtime.retryNow()
+          } else {
+            recoverConnectedState()
+          }
         }
         wasWaking = waking
       }
@@ -261,6 +269,62 @@ class GatewayViewModel internal constructor(application: Application, internal v
           }
           retryMs = (retryMs * 2).coerceAtMost(15_000L)
           refreshChatAfterConnection(id)
+        }
+      }
+    }
+    // Bounded automatic recovery for transient auxiliary load errors (models, agents, context,
+    // run state, assistant open) so brief Cloud/VPN glitches heal without forcing manual refresh.
+    viewModelScope.launch {
+      mutableState.map { state ->
+        val ready = state.realtimeStatus == "connected" && !state.historyLoading && !state.draftModelLoading
+        if (!ready) return@map null
+        val id = state.selectedConversationId
+        val needsAssistantOpen = id == null && state.me.agentError && assistantOpenConnectionError && !state.me.agentCreating
+        val needsModels = id != null && state.modelError && modelLoadConnectionError && !state.modelsLoading && !state.modelSaving
+        val needsAgents = id != null && state.agentError && agentLoadConnectionError && !state.agentsLoading
+        val needsContext = id != null && !state.localChatDraft && state.contextError && contextLoadConnectionError &&
+          state.taskScopeLoading && !state.contextLoading
+        val needsRunState = id != null && state.stopError && runStateConnectionError && runStateJob?.isActive != true
+        if (needsAssistantOpen || needsModels || needsAgents || needsContext || needsRunState) {
+          Triple(
+            id,
+            state.profile?.gatewayId,
+            listOf(needsAssistantOpen, needsModels, needsAgents, needsContext, needsRunState),
+          )
+        } else null
+      }.distinctUntilChanged().collectLatest { target ->
+        if (target == null) return@collectLatest
+        for (waitMs in longArrayOf(1_500L, 3_500L, 7_000L)) {
+          delay(waitMs)
+          if (!realtimeEnabled || returnedFromBackground || phoneOffline) return@collectLatest
+          val current = mutableState.value
+          if (current.realtimeStatus != "connected" || current.profile?.gatewayId != target.second) return@collectLatest
+          val id = current.selectedConversationId
+          var triggered = false
+          if (id == null && current.me.agentError && assistantOpenConnectionError && !current.me.agentCreating) {
+            openAssistant(remember = false)
+            triggered = true
+          }
+          if (id != null && id == target.first) {
+            if (current.modelError && modelLoadConnectionError && !current.modelsLoading && !current.modelSaving) {
+              loadModels(id)
+              triggered = true
+            }
+            if (current.agentError && agentLoadConnectionError && !current.agentsLoading) {
+              loadAgents(id)
+              triggered = true
+            }
+            if (!current.localChatDraft && current.contextError && contextLoadConnectionError &&
+              current.taskScopeLoading && !current.contextLoading) {
+              loadContext()
+              triggered = true
+            }
+            if (current.stopError && runStateConnectionError && runStateJob?.isActive != true) {
+              refreshRunState(id)
+              triggered = true
+            }
+          }
+          if (!triggered) return@collectLatest
         }
       }
     }
@@ -424,13 +488,17 @@ class GatewayViewModel internal constructor(application: Application, internal v
     foregroundRouteCheckJob?.cancel()
     foregroundRouteCheckJob = null
     if (realtimeEnabled) {
-      if (session.currentProfile()?.isCloud == true) {
+      val isCloud = session.currentProfile()?.isCloud == true
+      if (backgroundDurationMs >= 5_000L && (isCloud || backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS)) {
+        ai.xopc.mobile.gateway.GatewayHttpClients.evictIdleConnections()
+      }
+      if (isCloud) {
         viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
       }
-      val reason = if (backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS) {
-        WakeupReason.APPLICATION_ACTIVE_LONG
-      } else {
-        WakeupReason.APPLICATION_ACTIVE
+      val reason = when {
+        backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS -> WakeupReason.APPLICATION_ACTIVE_LONG
+        backgroundDurationMs >= 5_000L -> WakeupReason.APPLICATION_ACTIVE_PROBE
+        else -> WakeupReason.APPLICATION_ACTIVE
       }
       val currentStatus = mutableState.value.realtimeStatus
       val framesBefore = realtime.inboundFrameCount()
@@ -566,17 +634,42 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
+  internal fun recoverConnectedState() {
+    val current = mutableState.value
+    if (current.profile == null) return
+    if (current.conversationsError && !current.conversationsLoading) {
+      loadConversations()
+    }
+    val selectedId = current.selectedConversationId
+    if (selectedId != null) {
+      refreshChatAfterConnection(selectedId)
+    } else if (current.me.agentError && !current.me.agentCreating) {
+      openAssistant(remember = false)
+    }
+    if (current.me.agent == null && current.me.agentError && !current.me.agentLoading && !current.me.agentCreating) {
+      loadAssistant()
+    }
+  }
+
   internal fun refreshChatAfterConnection(id: String) {
     val current = mutableState.value
     if (current.historyLoading || current.draftModelLoading) return
-    if (current.chatSyncError && !current.draftModelReady) {
+    if ((current.chatSyncError && !current.draftModelReady) || (current.chatError && current.messages.isEmpty())) {
       retryConversation(id)
       return
     }
     refreshSelectedHistory(id)
     refreshRunState(id)
-    if (!current.modelsLoading && (current.modelError || current.selectedModelId.isBlank())) {
+    if (!current.modelsLoading && (current.modelError || modelLoadConnectionError ||
+        current.selectedModelId.isBlank() || current.models.isEmpty())) {
       loadModels(id)
+    }
+    if (!current.agentsLoading && (current.agentError || agentLoadConnectionError || current.agents.isEmpty())) {
+      loadAgents(id)
+    }
+    if (!current.contextLoading && !current.localChatDraft &&
+      (current.contextError || contextLoadConnectionError || current.taskScopeLoading)) {
+      loadContext()
     }
     refreshClarification()
     refreshSecretRequests()
@@ -595,7 +688,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
           updateRealtimeStatus(status)
           if (status == "connected") {
             realtimeReadyRevision++
-            mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
+            recoverConnectedState()
           }
         },
         onTransportState = { snapshot ->
@@ -609,7 +702,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
           }
         },
         onConnectionVerified = {
-          mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
+          recoverConnectedState()
           mutableState.value.profile?.gatewayId?.let { gid ->
             viewModelScope.launch { refreshAssistantUnread(gid, viewedAdaConversationId, viewedAdaTranscriptId) }
           }
@@ -974,6 +1067,11 @@ class GatewayViewModel internal constructor(application: Application, internal v
     conversationHistoryScope = null
     remoteConversationOffset = 0
     remoteConversationCursor = null
+    modelLoadConnectionError = false
+    agentLoadConnectionError = false
+    contextLoadConnectionError = false
+    runStateConnectionError = false
+    assistantOpenConnectionError = false
     updateRealtimeStatus("offline")
   }
 
@@ -1080,6 +1178,9 @@ class GatewayViewModel internal constructor(application: Application, internal v
         startupChatTab = savedLastTab, rememberedLastConversation = savedLastConversation)
     }
     if (profile == null) return
+    if (profile.isCloud) {
+      viewModelScope.launch(Dispatchers.IO) { session.prewarmCloudIfNeeded() }
+    }
     withContext(Dispatchers.IO) {
       try {
         conversations.migrateQuickComposerDraft()
@@ -1341,6 +1442,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
 
   suspend fun redeemCloudInvite(code: String): Result<Unit> = runCatching {
     withContext(Dispatchers.IO) { session.redeemCloudInvite(code) }
+    wakeRealtimeIfAuthBlocked()
     loadConversations()
   }
 
@@ -1523,6 +1625,10 @@ class GatewayViewModel internal constructor(application: Application, internal v
     contextPanelRevision++
     connectionWaitJob?.cancel()
     connectionWaitRevision++
+    modelLoadConnectionError = false
+    agentLoadConnectionError = false
+    contextLoadConnectionError = false
+    runStateConnectionError = false
     clarificationJob?.cancel()
     clarificationAttempt = null
     secretRequestJob?.cancel()
@@ -1957,6 +2063,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       try {
         val previousRunId = mutableState.value.activeRunId
         val runId = fetchActiveRunAfterInterruption(id)
+        runStateConnectionError = false
         wakeRealtimeIfAuthBlocked()
         if (mutableState.value.selectedConversationId == id && mutableState.value.activeRunId == previousRunId) {
           mutableState.update {
@@ -1975,8 +2082,18 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
       } catch (error: CancellationException) {
         throw error
-      } catch (_: Exception) {
-        if (mutableState.value.selectedConversationId == id) mutableState.update { it.copy(stopError = true) }
+      } catch (error: Exception) {
+        Log.w("GatewayViewModel", "Failed to refresh run state (${error.javaClass.simpleName}: ${error.message})")
+        val current = mutableState.value
+        if (current.selectedConversationId == id) {
+          val networkError = error.isChatConnectionError()
+          runStateConnectionError = networkError
+          // While realtime is still connecting/reconnecting, refreshChatAfterConnection will re-check
+          // run state automatically once connected instead of flashing a transient error banner.
+          if (!networkError || current.realtimeStatus == "connected") {
+            mutableState.update { it.copy(stopError = true) }
+          }
+        }
       }
     }
   }

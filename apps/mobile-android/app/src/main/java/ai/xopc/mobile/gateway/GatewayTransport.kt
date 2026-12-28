@@ -2,18 +2,30 @@ package ai.xopc.mobile.gateway
 
 import java.io.File
 import java.io.InputStream
-import java.net.URL
-import java.net.URI
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.Proxy
-import org.json.JSONObject
+import java.net.URI
+import java.net.URL
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSink
+import org.json.JSONObject
 
 class GatewayHttpException(
   val status: Int,
   val code: String? = null,
   val detail: String? = null,
   val body: String? = null,
+  val retryAfterMs: Long? = null,
 ) :
   Exception("Gateway HTTP $status${code?.let { ":$it" } ?: ""}${detail?.let { ": $it" } ?: ""}")
 
@@ -26,58 +38,115 @@ interface GatewayHttp {
     headers: Map<String, String>): String = request(origin, path, method, body, bearer)
   fun requestBytes(origin: String, path: String, bearer: String = ""): ByteArray =
     request(origin, path, "GET", "", bearer).toByteArray(Charsets.UTF_8)
+  fun requestBytesWithHeaders(origin: String, path: String, bearer: String,
+    headers: Map<String, String>): ByteArray = requestBytes(origin, path, bearer)
   fun downloadMedia(origin: String, path: String, bearer: String, destination: File): Unit =
     throw UnsupportedOperationException("MEDIA_DOWNLOAD_UNAVAILABLE")
+  fun downloadMediaWithHeaders(origin: String, path: String, bearer: String, destination: File,
+    headers: Map<String, String>): Unit = downloadMedia(origin, path, bearer, destination)
   fun postBytes(origin: String, path: String, body: String, bearer: String): ByteArray =
     throw UnsupportedOperationException("BINARY_POST_UNAVAILABLE")
+  fun postBytesWithHeaders(origin: String, path: String, body: String, bearer: String,
+    headers: Map<String, String>): ByteArray = postBytes(origin, path, body, bearer)
   fun uploadMultipart(origin: String, path: String, bearer: String, name: String,
     mimeType: String, bytes: ByteArray, mutationId: String, durationSeconds: Int? = null): String =
     throw UnsupportedOperationException("MULTIPART_UNAVAILABLE")
+  fun uploadMultipartWithHeaders(origin: String, path: String, bearer: String, name: String,
+    mimeType: String, bytes: ByteArray, mutationId: String, durationSeconds: Int? = null,
+    headers: Map<String, String> = emptyMap()): String =
+    uploadMultipart(origin, path, bearer, name, mimeType, bytes, mutationId, durationSeconds)
   fun writeProductMedia(origin: String, path: String, method: String, bearer: String,
     contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String =
     throw UnsupportedOperationException("PRODUCT_MEDIA_UNAVAILABLE")
   fun transcribeAudio(origin: String, bearer: String, bytes: ByteArray, language: String): String =
     throw UnsupportedOperationException("TRANSCRIPTION_UNAVAILABLE")
+  fun transcribeAudioWithHeaders(origin: String, bearer: String, bytes: ByteArray, language: String,
+    headers: Map<String, String>): String = transcribeAudio(origin, bearer, bytes, language)
+}
+
+/**
+ * Shared OkHttp client pool for Gateway + Cloud HTTP traffic.
+ * Multiplexes concurrent Cloud requests over a single HTTP/2 TLS connection and exposes
+ * explicit pool eviction on mobile network transitions (Wi-Fi <-> cellular, VPN reconnects).
+ */
+internal object GatewayHttpClients {
+  val baseClient: OkHttpClient = OkHttpClient.Builder()
+    .withLoopbackNoProxy()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(true)
+    .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS)
+    .build()
+
+  fun withTimeouts(
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int,
+    writeTimeoutMs: Int = readTimeoutMs,
+  ): OkHttpClient = baseClient.newBuilder()
+    .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+    .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+    .writeTimeout(writeTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+    .build()
+
+  fun evictIdleConnections() {
+    runCatching { baseClient.connectionPool.evictAll() }
+  }
+}
+
+internal fun parseRetryAfterMs(header: String?): Long? {
+  val raw = header?.trim()?.takeIf(String::isNotEmpty) ?: return null
+  val seconds = raw.toDoubleOrNull() ?: return null
+  if (!seconds.isFinite() || seconds < 0.0) return null
+  return (seconds * 1_000.0).toLong().coerceIn(0L, 120_000L)
 }
 
 /** HTTPS-only transport for Gateway API calls; the caller must verify signed identity proofs. */
-class GatewayTransport : GatewayHttp {
+class GatewayTransport(
+  private val client: OkHttpClient = GatewayHttpClients.baseClient,
+) : GatewayHttp {
   override fun transcribeAudio(origin: String, bearer: String, bytes: ByteArray,
-    language: String): String {
+    language: String): String =
+    transcribeAudioWithHeaders(origin, bearer, bytes, language, emptyMap())
+
+  override fun transcribeAudioWithHeaders(origin: String, bearer: String, bytes: ByteArray,
+    language: String, headers: Map<String, String>): String {
     require(bytes.size in 1..(4 * 1024 * 1024) && language in setOf("", "zh", "en")) {
       "INVALID_RECORDING_SIZE"
     }
     val boundary = "xopc-${UUID.randomUUID()}"
+    val contentType = "multipart/form-data; boundary=$boundary"
     val prefix = ("--$boundary\r\nContent-Disposition: form-data; name=\"audio\"; " +
       "filename=\"voice.m4a\"\r\nContent-Type: audio/m4a\r\n\r\n").toByteArray(Charsets.UTF_8)
     val suffix = ("\r\n" + (if (language.isNotEmpty())
       "--$boundary\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n$language\r\n"
       else "") + "--$boundary--\r\n").toByteArray(Charsets.UTF_8)
-    val connection = openGatewayConnection(origin, "/api/voice/transcriptions")
-    try {
-      connection.requestMethod = "POST"
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 8_000
-      connection.readTimeout = 60_000
-      connection.doOutput = true
-      connection.setFixedLengthStreamingMode(prefix.size + bytes.size + suffix.size)
-      connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-      connection.setRequestProperty("Authorization", "Bearer $bearer")
-      DeviceRequestProof.apply(connection, bearer, listOf(prefix, bytes, suffix))
-      connection.outputStream.use { it.write(prefix); it.write(bytes); it.write(suffix) }
-      val status = connection.responseCode
-      if (status !in 200..299) throw GatewayHttpException(status)
-      return connection.inputStream.use { readBounded(it).toString(Charsets.UTF_8) }
-    } finally { connection.disconnect() }
+    val parts = listOf(prefix, bytes, suffix)
+    val (url, guard) = resolveGatewayUrl(origin, "/api/voice/transcriptions")
+    val builder = Request.Builder().url(url)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.apply(builder, url, "POST", bearer, parts) { name ->
+      if (name == "Content-Type") contentType else headers[name]
+    }
+    builder.post(partsRequestBody(contentType.toMediaType(), parts))
+    return executeCall(clientWithTimeouts(10_000, 60_000), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
+    }
   }
+
   override fun request(origin: String, path: String, method: String, body: String, bearer: String): String =
     requestWithHeaders(origin, path, method, body, bearer, emptyMap())
 
   override fun requestWithHeaders(origin: String, path: String, method: String, body: String,
     bearer: String, headers: Map<String, String>): String =
-    requestWithTimeouts(origin, path, method, body, bearer, headers, 8_000,
+    requestWithTimeouts(origin, path, method, body, bearer, headers, 10_000,
       when (path) {
-        "/api/realtime/tickets", "/api/health" -> 10_000
+        "/api/realtime/tickets", "/api/health" -> 12_000
         "/api/memory/consolidate", "/api/memory/quick-correct" -> 90_000
         else -> 30_000
       })
@@ -93,67 +162,59 @@ class GatewayTransport : GatewayHttp {
     val bodyBytes = body.toByteArray(Charsets.UTF_8)
     val maxRequestBytes = if (isAttachmentInputPath(path, method)) MAX_ATTACHMENT_REQUEST_BYTES else MAX_BYTES
     require(bodyBytes.size <= maxRequestBytes) { "REQUEST_TOO_LARGE" }
-    val connection = openGatewayConnection(origin, apiPath(path))
-    try {
-      connection.requestMethod = method
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = connectTimeoutMs
-      connection.readTimeout = readTimeoutMs
-      connection.setRequestProperty("Accept", "application/json")
-      if (bearer.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $bearer")
-      headers.forEach { (name, value) ->
-        require(when (name) {
-          "X-Xopc-Expected-Session-Key", "Idempotency-Key" ->
-            value.matches(Regex("[0-9a-fA-F-]{36}"))
-          "x-xopc-client-instance-id" ->
-            value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
-          "x-xopc-client-kind" ->
-            value in setOf("android", "ios", "harmony", "electron")
-          else -> false
-        }) { "INVALID_REQUEST_HEADER" }
-        connection.setRequestProperty(name, value)
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val builder = Request.Builder().url(url)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Accept", "application/json")
+    if (bearer.isNotEmpty()) builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (name, value) ->
+      require(when (name) {
+        "X-Xopc-Expected-Session-Key", "Idempotency-Key" ->
+          value.matches(Regex("[0-9a-fA-F-]{36}"))
+        "x-xopc-client-instance-id" ->
+          value.matches(Regex("[A-Za-z0-9._-]{8,128}"))
+        "x-xopc-client-kind" ->
+          value in setOf("android", "ios", "harmony", "electron")
+        else -> false
+      }) { "INVALID_REQUEST_HEADER" }
+      builder.header(name, value)
+    }
+    val jsonContentType = "application/json; charset=utf-8"
+    if (body.isNotEmpty() || method == "POST" || method == "PATCH" || method == "PUT") {
+      builder.header("Content-Type", jsonContentType)
+      DeviceRequestProof.apply(builder, url, method, bearer, listOf(bodyBytes)) { name ->
+        if (name == "Content-Type") jsonContentType else headers[name]
       }
-      if (body.isNotEmpty() || method == "POST" || method == "PATCH" || method == "PUT") {
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        DeviceRequestProof.apply(connection, bearer, listOf(body.toByteArray(Charsets.UTF_8)))
-        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      } else {
-        if (method == "DELETE") {
-          // Android's OkHttp-backed HttpURLConnectionImpl injects
-          // `Content-Type: application/x-www-form-urlencoded` for every method where
-          // `HttpMethod.permitsRequestBody` is true (including bodyless DELETE) when
-          // Content-Type is unset, which happens after DeviceRequestProof signs an empty header.
-          connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-        DeviceRequestProof.apply(connection, bearer)
+      builder.method(method, bodyBytes.toRequestBody(jsonContentType.toMediaType()))
+    } else {
+      val effectiveContentType = if (method == "DELETE") {
+        builder.header("Content-Type", jsonContentType)
+        jsonContentType
+      } else null
+      DeviceRequestProof.apply(builder, url, method, bearer, emptyList()) { name ->
+        if (name == "Content-Type") effectiveContentType else headers[name]
       }
-      val status = connection.responseCode
-      if (status !in 200..299) {
-        val rawBody = connection.errorStream?.use { input ->
-          runCatching { readBounded(input).toString(Charsets.UTF_8) }.getOrNull()
-        }
-        val parsedJson = rawBody?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val error = parsedJson?.optJSONObject("error")
-        val rawCode = error?.optString("code")?.takeIf(String::isNotBlank)
-          ?: parsedJson?.optString("code")?.takeIf(String::isNotBlank)
-          ?: (parsedJson?.opt("error") as? String)?.takeIf(String::isNotBlank)
-        val code = rawCode?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
-        val detail = error?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
-          ?: parsedJson?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
-        throw GatewayHttpException(status, code, detail, rawBody)
-      }
-      return connection.inputStream.use { input -> readBounded(input).toString(Charsets.UTF_8) }
-    } finally {
-      connection.disconnect()
+      builder.method(method, null)
+    }
+    return executeCall(clientWithTimeouts(connectTimeoutMs, readTimeoutMs), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
     }
   }
 
   override fun requestBytes(origin: String, path: String, bearer: String): ByteArray =
-    getMedia(origin, path, bearer, ::readMediaBounded)
+    getMedia(origin, path, bearer, emptyMap(), ::readMediaBounded)
 
-  override fun downloadMedia(origin: String, path: String, bearer: String, destination: File) {
-    getMedia(origin, path, bearer) { input ->
+  override fun requestBytesWithHeaders(origin: String, path: String, bearer: String,
+    headers: Map<String, String>): ByteArray =
+    getMedia(origin, path, bearer, headers, ::readMediaBounded)
+
+  override fun downloadMedia(origin: String, path: String, bearer: String, destination: File) =
+    downloadMediaWithHeaders(origin, path, bearer, destination, emptyMap())
+
+  override fun downloadMediaWithHeaders(origin: String, path: String, bearer: String,
+    destination: File, headers: Map<String, String>) {
+    getMedia(origin, path, bearer, headers) { input ->
       destination.outputStream().use { output ->
         val buffer = ByteArray(64 * 1024)
         var total = 0L
@@ -169,95 +230,159 @@ class GatewayTransport : GatewayHttp {
     }
   }
 
-  private fun <T> getMedia(origin: String, path: String, bearer: String, read: (InputStream) -> T): T {
-    val connection = openGatewayConnection(origin, apiPath(path))
-    try {
-      connection.requestMethod = "GET"
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 8_000
-      connection.readTimeout = 30_000
-      if (bearer.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $bearer")
-      DeviceRequestProof.apply(connection, bearer)
-      val status = connection.responseCode
-      if (status !in 200..299) throw GatewayHttpException(status)
-      return connection.inputStream.use(read)
-    } finally {
-      connection.disconnect()
+  private fun <T> getMedia(
+    origin: String,
+    path: String,
+    bearer: String,
+    headers: Map<String, String>,
+    read: (InputStream) -> T,
+  ): T {
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val builder = Request.Builder().url(url).get()
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    if (bearer.isNotEmpty()) builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.apply(builder, url, "GET", bearer, emptyList()) { headers[it] }
+    return executeCall(clientWithTimeouts(10_000, 30_000), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use(read)
     }
   }
 
-  override fun postBytes(origin: String, path: String, body: String, bearer: String): ByteArray {
-    require(body.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "REQUEST_TOO_LARGE" }
-    val connection = openGatewayConnection(origin, apiPath(path))
-    try {
-      connection.requestMethod = "POST"
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 8_000
-      connection.readTimeout = 60_000
-      connection.setRequestProperty("Accept", "audio/*")
-      connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-      connection.setRequestProperty("Authorization", "Bearer $bearer")
-      connection.doOutput = true
-      DeviceRequestProof.apply(connection, bearer, listOf(body.toByteArray(Charsets.UTF_8)))
-      connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      val status = connection.responseCode
-      if (status !in 200..299) throw GatewayHttpException(status)
-      return connection.inputStream.use(::readMediaBounded)
-    } finally { connection.disconnect() }
+  override fun postBytes(origin: String, path: String, body: String, bearer: String): ByteArray =
+    postBytesWithHeaders(origin, path, body, bearer, emptyMap())
+
+  override fun postBytesWithHeaders(origin: String, path: String, body: String, bearer: String,
+    headers: Map<String, String>): ByteArray {
+    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+    require(bodyBytes.size <= MAX_BYTES) { "REQUEST_TOO_LARGE" }
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val jsonContentType = "application/json; charset=utf-8"
+    val builder = Request.Builder().url(url)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Accept", "audio/*")
+    builder.header("Content-Type", jsonContentType)
+    builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.apply(builder, url, "POST", bearer, listOf(bodyBytes)) { name ->
+      if (name == "Content-Type") jsonContentType else headers[name]
+    }
+    builder.post(bodyBytes.toRequestBody(jsonContentType.toMediaType()))
+    return executeCall(clientWithTimeouts(10_000, 60_000), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use(::readMediaBounded)
+    }
   }
 
   override fun writeProductMedia(origin: String, path: String, method: String, bearer: String,
     contentType: String, parts: List<ByteArray>, headers: Map<String, String>): String {
-    val connection = openGatewayConnection(origin, apiPath(path))
-    try {
-      connection.requestMethod = method
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 8_000
-      connection.readTimeout = 60_000
-      connection.doOutput = true
-      connection.setFixedLengthStreamingMode(parts.sumOf { it.size.toLong() })
-      connection.setRequestProperty("Content-Type", contentType)
-      connection.setRequestProperty("Authorization", "Bearer $bearer")
-      headers.forEach(connection::setRequestProperty)
-      DeviceRequestProof.apply(connection, bearer, parts)
-      connection.outputStream.use { output -> parts.forEach { output.write(it) } }
-      val status = connection.responseCode
-      if (status !in 200..299) throw GatewayHttpException(status)
-      return connection.inputStream.use { readBounded(it).toString(Charsets.UTF_8) }
-    } finally { connection.disconnect() }
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val builder = Request.Builder().url(url)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Content-Type", contentType)
+    builder.header("Authorization", "Bearer $bearer")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.apply(builder, url, method, bearer, parts) { name ->
+      if (name == "Content-Type") contentType else headers[name]
+    }
+    builder.method(method, partsRequestBody(contentType.toMediaType(), parts))
+    return executeCall(clientWithTimeouts(10_000, 60_000), builder.build()) { res ->
+      if (res.code !in 200..299) throw buildHttpException(res)
+      res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
+    }
   }
 
   override fun uploadMultipart(origin: String, path: String, bearer: String, name: String,
-    mimeType: String, bytes: ByteArray, mutationId: String, durationSeconds: Int?): String {
+    mimeType: String, bytes: ByteArray, mutationId: String, durationSeconds: Int?): String =
+    uploadMultipartWithHeaders(origin, path, bearer, name, mimeType, bytes, mutationId, durationSeconds, emptyMap())
+
+  override fun uploadMultipartWithHeaders(origin: String, path: String, bearer: String, name: String,
+    mimeType: String, bytes: ByteArray, mutationId: String, durationSeconds: Int?,
+    headers: Map<String, String>): String {
     require(bytes.size in 1..(8 * 1024 * 1024) && name.length in 1..255 &&
       name.none { it.code < 32 || it == '"' || it == '\\' } &&
       mimeType.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) &&
       mutationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_MEDIA_UPLOAD" }
     val boundary = "xopc-${UUID.randomUUID()}"
+    val contentType = "multipart/form-data; boundary=$boundary"
     val prefix = ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; " +
       "filename=\"$name\"\r\nContent-Type: $mimeType\r\n\r\n").toByteArray(Charsets.UTF_8)
     val suffix = ("\r\n" + (durationSeconds?.let {
       require(it in 1..600) { "INVALID_MEDIA_DURATION" }
       "--$boundary\r\nContent-Disposition: form-data; name=\"duration\"\r\n\r\n$it\r\n"
     } ?: "") + "--$boundary--\r\n").toByteArray(Charsets.UTF_8)
-    val connection = openGatewayConnection(origin, apiPath(path))
-    try {
-      connection.requestMethod = "POST"
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 8_000
-      connection.readTimeout = 60_000
-      connection.doOutput = true
-      connection.setFixedLengthStreamingMode(prefix.size + bytes.size + suffix.size)
-      connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-      connection.setRequestProperty("Authorization", "Bearer $bearer")
-      connection.setRequestProperty("Idempotency-Key", mutationId)
-      DeviceRequestProof.apply(connection, bearer, listOf(prefix, bytes, suffix))
-      connection.outputStream.use { output ->
-        output.write(prefix); output.write(bytes); output.write(suffix)
+    val parts = listOf(prefix, bytes, suffix)
+    val (url, guard) = resolveGatewayUrl(origin, apiPath(path))
+    val builder = Request.Builder().url(url)
+    guard?.let { builder.header(XopcLinkLoopback.GUARD_HEADER, it) }
+    builder.header("Content-Type", contentType)
+    builder.header("Authorization", "Bearer $bearer")
+    builder.header("Idempotency-Key", mutationId)
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    DeviceRequestProof.apply(builder, url, "POST", bearer, parts) { headerName ->
+      when (headerName) {
+        "Content-Type" -> contentType
+        "Idempotency-Key" -> mutationId
+        else -> headers[headerName]
       }
-      if (connection.responseCode != 201) throw GatewayHttpException(connection.responseCode)
-      return connection.inputStream.use { readBounded(it).toString(Charsets.UTF_8) }
-    } finally { connection.disconnect() }
+    }
+    builder.post(partsRequestBody(contentType.toMediaType(), parts))
+    return executeCall(clientWithTimeouts(10_000, 60_000), builder.build()) { res ->
+      if (res.code != 201) throw buildHttpException(res)
+      res.body.byteStream().use { readBounded(it).toString(Charsets.UTF_8) }
+    }
+  }
+
+  private fun clientWithTimeouts(connectTimeoutMs: Int, readTimeoutMs: Int): OkHttpClient =
+    client.newBuilder()
+      .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+      .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+      .writeTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+      .build()
+
+  private inline fun <T> executeCall(http: OkHttpClient, request: Request, handle: (Response) -> T): T {
+    if (Thread.currentThread().isInterrupted) throw InterruptedIOException("CANCELLED")
+    val call = http.newCall(request)
+    try {
+      return call.execute().use(handle)
+    } finally {
+      if (Thread.currentThread().isInterrupted) call.cancel()
+    }
+  }
+
+  private fun buildHttpException(res: Response): GatewayHttpException {
+    val rawBody = res.body.byteStream().use { input ->
+      runCatching { readBounded(input).toString(Charsets.UTF_8) }.getOrNull()
+    }
+    val parsedJson = rawBody?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val error = parsedJson?.optJSONObject("error")
+    val rawCode = error?.optString("code")?.takeIf(String::isNotBlank)
+      ?: parsedJson?.optString("code")?.takeIf(String::isNotBlank)
+      ?: (parsedJson?.opt("error") as? String)?.takeIf(String::isNotBlank)
+    val code = rawCode?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
+    val detail = error?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
+      ?: parsedJson?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
+    val retryAfterMs = parseRetryAfterMs(res.header("Retry-After"))
+    return GatewayHttpException(res.code, code, detail, rawBody, retryAfterMs)
+  }
+
+  private fun partsRequestBody(mediaType: MediaType, parts: List<ByteArray>): RequestBody =
+    object : RequestBody() {
+      override fun contentType(): MediaType = mediaType
+      override fun contentLength(): Long = parts.sumOf { it.size.toLong() }
+      override fun writeTo(sink: BufferedSink) {
+        parts.forEach { sink.write(it) }
+      }
+    }
+
+  private fun resolveGatewayUrl(origin: String, path: String): Pair<String, String?> {
+    val normalized = origin.trimEnd('/')
+    val guard = XopcLinkLoopback.guard(normalized)
+    return if (guard == null) {
+      PairingProtocol.secureOrigin(origin) + path to null
+    } else {
+      normalized + path to guard
+    }
   }
 
   companion object {

@@ -3,6 +3,7 @@ package ai.xopc.mobile.gateway
 import java.security.MessageDigest
 import java.net.URI
 import java.net.HttpURLConnection
+import okhttp3.Request
 
 /** Shared byte-level proof format. Keys remain owned by DeviceIdentity. */
 object DeviceRequestProof {
@@ -47,6 +48,25 @@ object DeviceRequestProof {
     val headers = listOf("Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token")
       .map { connection.getRequestProperty(it) ?: "" }
     connection.setRequestProperty("X-Xopc-Proof", proof(binding, bearer, connection.requestMethod, target, body, headers))
+  }
+
+  @Synchronized
+  fun apply(
+    builder: Request.Builder,
+    url: String,
+    method: String,
+    bearer: String,
+    body: List<ByteArray> = emptyList(),
+    headerLookup: (String) -> String? = { null },
+  ) {
+    if (!bearer.startsWith("xopc_at_")) return
+    val binding = tokens[bearer] ?: error("DEVICE_PROOF_CONTEXT_MISSING")
+    val uri = URI(url)
+    require(origins["${uri.scheme}://${uri.rawAuthority}"]?.gatewayId == binding.gatewayId) { "GATEWAY_IDENTITY_MISMATCH" }
+    val target = uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+    val headers = listOf("Content-Type", "Idempotency-Key", "X-Xopc-Expected-Session-Key", "x-endpoint-id", "x-endpoint-upload-token")
+      .map { headerLookup(it) ?: "" }
+    builder.header("X-Xopc-Proof", proof(binding, bearer, method, target, body, headers))
   }
 
   @Synchronized

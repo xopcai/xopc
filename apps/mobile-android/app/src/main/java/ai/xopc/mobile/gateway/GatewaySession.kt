@@ -1,6 +1,8 @@
 package ai.xopc.mobile.gateway
 
 import android.content.Context
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
 import java.net.ConnectException
 import java.util.Base64
@@ -207,6 +209,7 @@ class GatewaySession internal constructor(
   private val registerAsPrimary: Boolean = true,
   internal val cloudAuth: CloudAuthClient = CloudAuthClient(),
   private val cloudWakeDelaysMs: LongArray = CLOUD_WAKE_BACKOFF_MS,
+  private val transientRetryDelaysMs: LongArray = TRANSIENT_RETRY_BACKOFF_MS,
 ) {
   init {
     if (registerAsPrimary) {
@@ -261,6 +264,7 @@ class GatewaySession internal constructor(
   fun updateNetworkEnvironment(environment: NetworkEnvironment) {
     routeEvaluations.invalidate()
     networkEnvironment = environment
+    GatewayHttpClients.evictIdleConnections()
   }
 
   fun currentNetworkEnvironment(): NetworkEnvironment = networkEnvironment
@@ -404,58 +408,76 @@ class GatewaySession internal constructor(
 
   fun uploadNoteMedia(path: String, name: String, mimeType: String, bytes: ByteArray,
     mutationId: String, durationSeconds: Int? = null): String {
-    val auth = voiceAuth()
-    return try {
-      withLoopbackHealing(profile, auth.origin) {
-        http.uploadMultipart(auth.origin, path, auth.bearer, name, mimeType, bytes,
-          mutationId, durationSeconds)
-      }
-    } catch (failure: GatewayHttpException) {
-      if (failure.status != 401) throw failure
-      synchronized(tokenLock) { if (accessToken == auth.bearer) accessToken = null }
-      val refreshed = voiceAuth()
-      withLoopbackHealing(profile, refreshed.origin) {
-        http.uploadMultipart(refreshed.origin, path, refreshed.bearer, name, mimeType, bytes,
-          mutationId, durationSeconds)
+    val active = synchronized(this) { profile ?: throw IllegalStateException("NOT_PAIRED") }
+    val reqHeaders = headersFor(active, emptyMap())
+    var auth = voiceAuth()
+    return executeWithResilience(active, retryTransient = true) {
+      try {
+        withLoopbackHealing(active, auth.origin) {
+          http.uploadMultipartWithHeaders(auth.origin, path, auth.bearer, name, mimeType, bytes,
+            mutationId, durationSeconds, reqHeaders)
+        }
+      } catch (failure: GatewayHttpException) {
+        if (failure.status != 401) throw failure
+        synchronized(tokenLock) { invalidateAccessTokenLocked(active, auth.bearer) }
+        auth = voiceAuth()
+        withLoopbackHealing(active, auth.origin) {
+          http.uploadMultipartWithHeaders(auth.origin, path, auth.bearer, name, mimeType, bytes,
+            mutationId, durationSeconds, reqHeaders)
+        }
       }
     }
   }
   internal fun writeProductMedia(path: String, method: String, contentType: String,
     parts: List<ByteArray>, headers: Map<String, String> = emptyMap()): String {
     val expected = scopedGatewayId.get()
+    val active = synchronized(this) {
+      val current = profile ?: throw IllegalStateException("NOT_PAIRED")
+      check(expected == null || current.gatewayId == expected) { "GATEWAY_CHANGED" }
+      current
+    }
+    val reqHeaders = headersFor(active, headers)
     fun auth(): VoiceGatewayAuth {
       check(expected == null || profile?.gatewayId == expected) { "GATEWAY_CHANGED" }
       return voiceAuth()
     }
-    val initial = auth()
-    return try {
-      withLoopbackHealing(profile, initial.origin) {
-        http.writeProductMedia(initial.origin, path, method, initial.bearer, contentType, parts, headers)
-      }
-    } catch (error: GatewayHttpException) {
-      if (error.status != 401) throw error
-      synchronized(tokenLock) {
-        if (accessToken == initial.bearer && (expected == null || profile?.gatewayId == expected)) accessToken = null
-      }
-      val refreshed = auth()
-      withLoopbackHealing(profile, refreshed.origin) {
-        http.writeProductMedia(refreshed.origin, path, method, refreshed.bearer, contentType, parts, headers)
+    var currentAuth = auth()
+    return executeWithResilience(active, retryTransient = false) {
+      try {
+        withLoopbackHealing(active, currentAuth.origin) {
+          http.writeProductMedia(currentAuth.origin, path, method, currentAuth.bearer, contentType, parts, reqHeaders)
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        synchronized(tokenLock) {
+          if (expected == null || profile?.gatewayId == expected) {
+            invalidateAccessTokenLocked(active, currentAuth.bearer)
+          }
+        }
+        currentAuth = auth()
+        withLoopbackHealing(active, currentAuth.origin) {
+          http.writeProductMedia(currentAuth.origin, path, method, currentAuth.bearer, contentType, parts, reqHeaders)
+        }
       }
     }
   }
 
   fun transcribeAudio(bytes: ByteArray, language: String): String {
-    val auth = voiceAuth()
-    val raw = try {
-      withLoopbackHealing(profile, auth.origin) {
-        http.transcribeAudio(auth.origin, auth.bearer, bytes, language)
-      }
-    } catch (failure: GatewayHttpException) {
-      if (failure.status != 401) throw failure
-      synchronized(tokenLock) { if (accessToken == auth.bearer) accessToken = null }
-      val refreshed = voiceAuth()
-      withLoopbackHealing(profile, refreshed.origin) {
-        http.transcribeAudio(refreshed.origin, refreshed.bearer, bytes, language)
+    val active = synchronized(this) { profile ?: throw IllegalStateException("NOT_PAIRED") }
+    val reqHeaders = headersFor(active, emptyMap())
+    var auth = voiceAuth()
+    val raw = executeWithResilience(active, retryTransient = false) {
+      try {
+        withLoopbackHealing(active, auth.origin) {
+          http.transcribeAudioWithHeaders(auth.origin, auth.bearer, bytes, language, reqHeaders)
+        }
+      } catch (failure: GatewayHttpException) {
+        if (failure.status != 401) throw failure
+        synchronized(tokenLock) { invalidateAccessTokenLocked(active, auth.bearer) }
+        auth = voiceAuth()
+        withLoopbackHealing(active, auth.origin) {
+          http.transcribeAudioWithHeaders(auth.origin, auth.bearer, bytes, language, reqHeaders)
+        }
       }
     }
     val result = JSONObject(raw)
@@ -505,7 +527,7 @@ class GatewaySession internal constructor(
         if (error.status != 401) throw error
         bearer = synchronized(tokenLock) {
           check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-          if (accessToken == bearer) accessToken = null
+          invalidateAccessTokenLocked(current, bearer)
           token()
         }
         origin = verifyRoute(current, route, bearer)
@@ -555,32 +577,115 @@ class GatewaySession internal constructor(
   private fun headersFor(target: GatewayProfile, headers: Map<String, String>): Map<String, String> =
     if (target.isCloud) headers + ("x-xopc-client-kind" to CLOUD_CLIENT_KIND) else headers
 
-  private fun <T> executeCloudAware(current: GatewayProfile, block: () -> T): T {
-    if (!current.isCloud) return block()
-    var attempt = 0
-    while (true) {
-      try {
-        val result = block()
-        CloudRuntimeStatus.clearWaking()
-        CloudRuntimeStatus.clearInsufficientCredits()
-        return result
-      } catch (error: GatewayHttpException) {
-        if (isInsufficientCreditsResponse(error.status, error.code, error.body)) {
-          CloudRuntimeStatus.markInsufficientCredits()
+  private fun invalidateAccessTokenLocked(current: GatewayProfile, failedBearer: String) {
+    val matchesMemory = accessToken == failedBearer
+    if (matchesMemory) accessToken = null
+    if (current.isCloud && (matchesMemory ||
+        (accessToken == null && store.read("access.${current.gatewayId}") == failedBearer))) {
+      store.remove("access.${current.gatewayId}")
+      store.remove("access-exp.${current.gatewayId}")
+    }
+  }
+
+  private fun isSafeToRetryTransient(method: String, path: String, headers: Map<String, String>): Boolean {
+    if (method == "GET") return true
+    if (headers.containsKey("Idempotency-Key")) return true
+    if (method == "POST") {
+      val clean = path.substringBefore('?')
+      if (clean == "/api/realtime/tickets" ||
+        clean == "/api/endpoint-tools/principals" ||
+        clean == "/api/assistant" ||
+        clean.matches(Regex("/api/files/spaces/[^/]+/upload"))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private fun isTransientHttpError(error: GatewayHttpException): Boolean {
+    if (error.status !in setOf(408, 502, 503, 504)) return false
+    val code = error.code?.lowercase() ?: return true
+    return code in TRANSIENT_HTTP_ERROR_CODES
+  }
+
+  private fun <T> executeWithResilience(
+    current: GatewayProfile,
+    retryTransient: Boolean,
+    block: () -> T,
+  ): T {
+    if (!current.isCloud && !retryTransient) return block()
+    var wakeAttempt = 0
+    var transientAttempt = 0
+    var beganWake = false
+    try {
+      while (true) {
+        try {
+          val result = block()
+          if (current.isCloud) {
+            if (beganWake) {
+              CloudRuntimeStatus.endWake(succeeded = true)
+              beganWake = false
+            } else {
+              CloudRuntimeStatus.clearWaking()
+            }
+            CloudRuntimeStatus.clearInsufficientCredits()
+          }
+          return result
+        } catch (error: GatewayHttpException) {
+          if (current.isCloud) {
+            if (isInsufficientCreditsResponse(error.status, error.code, error.body)) {
+              CloudRuntimeStatus.markInsufficientCredits()
+              beganWake = false
+              throw error
+            }
+            if (isCloudInviteRequiredResponse(error.status, error.code, error.body)) {
+              val revoked = error.code?.lowercase() == "access_revoked" ||
+                error.body?.lowercase()?.contains("access_revoked") == true
+              CloudRuntimeStatus.markInviteRequired(revoked = revoked)
+              beganWake = false
+              throw error
+            }
+            if (isCloudWakingResponse(error.status, error.code, error.body, error.retryAfterMs) &&
+              wakeAttempt < cloudWakeDelaysMs.size && !Thread.currentThread().isInterrupted) {
+              if (!beganWake) {
+                CloudRuntimeStatus.beginWake()
+                beganWake = true
+              }
+              val delayMs = if (cloudWakeDelaysMs === CLOUD_WAKE_BACKOFF_MS && error.retryAfterMs != null) {
+                error.retryAfterMs.coerceIn(400L, 4_000L)
+              } else {
+                cloudWakeDelaysMs[wakeAttempt]
+              }
+              wakeAttempt++
+              if (delayMs > 0L) Thread.sleep(delayMs)
+              continue
+            }
+          }
+          if (retryTransient && isTransientHttpError(error) &&
+            transientAttempt < transientRetryDelaysMs.size &&
+            networkEnvironment != NetworkEnvironment.OFFLINE &&
+            !Thread.currentThread().isInterrupted) {
+            val delayMs = transientRetryDelaysMs[transientAttempt++]
+            if (delayMs > 0L) Thread.sleep(delayMs)
+            continue
+          }
+          throw error
+        } catch (error: IOException) {
+          if (error is InterruptedIOException && Thread.currentThread().isInterrupted) throw error
+          if (retryTransient &&
+            transientAttempt < transientRetryDelaysMs.size &&
+            networkEnvironment != NetworkEnvironment.OFFLINE &&
+            !Thread.currentThread().isInterrupted) {
+            val delayMs = transientRetryDelaysMs[transientAttempt++]
+            if (delayMs > 0L) Thread.sleep(delayMs)
+            continue
+          }
           throw error
         }
-        if (isCloudInviteRequiredResponse(error.status, error.code, error.body)) {
-          val revoked = error.code?.lowercase() == "access_revoked" || error.body?.lowercase()?.contains("access_revoked") == true
-          CloudRuntimeStatus.markInviteRequired(revoked = revoked)
-          throw error
-        }
-        if (isCloudWakingResponse(error.status, error.code, error.body) && attempt < cloudWakeDelaysMs.size) {
-          CloudRuntimeStatus.markWaking()
-          val delayMs = cloudWakeDelaysMs[attempt++]
-          if (delayMs > 0L) Thread.sleep(delayMs)
-          continue
-        }
-        throw error
+      }
+    } finally {
+      if (beganWake) {
+        CloudRuntimeStatus.endWake(succeeded = false)
       }
     }
   }
@@ -658,9 +763,7 @@ class GatewaySession internal constructor(
     } catch (error: CloudAuthException) {
       if (error.status != 401) throw error
       val refreshed = synchronized(tokenLock) {
-        if (accessToken == bearer) accessToken = null
-        store.remove("access.${active.gatewayId}")
-        store.remove("access-exp.${active.gatewayId}")
+        invalidateAccessTokenLocked(active, bearer)
         token()
       }
       cloudAuth.bootstrap(origin, refreshed)
@@ -679,9 +782,7 @@ class GatewaySession internal constructor(
     } catch (error: CloudAuthException) {
       if (error.status != 401) throw error
       val refreshed = synchronized(tokenLock) {
-        if (accessToken == bearer) accessToken = null
-        store.remove("access.${active.gatewayId}")
-        store.remove("access-exp.${active.gatewayId}")
+        invalidateAccessTokenLocked(active, bearer)
         token()
       }
       cloudAuth.fetchCompanionDevices(origin, refreshed)
@@ -698,9 +799,7 @@ class GatewaySession internal constructor(
     } catch (error: CloudAuthException) {
       if (error.status != 401) throw error
       val refreshed = synchronized(tokenLock) {
-        if (accessToken == bearer) accessToken = null
-        store.remove("access.${active.gatewayId}")
-        store.remove("access-exp.${active.gatewayId}")
+        invalidateAccessTokenLocked(active, bearer)
         token()
       }
       cloudAuth.setCompanionPaused(origin, refreshed, deviceId, paused)
@@ -763,7 +862,7 @@ class GatewaySession internal constructor(
     }
     val reqHeaders = headersFor(current, headers)
     var bearer = token()
-    val result = executeCloudAware(current) {
+    val result = executeWithResilience(current, retryTransient = isSafeToRetryTransient(method, path, reqHeaders)) {
       try {
         withLoopbackHealing(current, origin) {
           http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
@@ -772,11 +871,7 @@ class GatewaySession internal constructor(
         if (error.status != 401) throw error
         bearer = synchronized(tokenLock) {
           check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-          if (accessToken == bearer) accessToken = null
-          if (current.isCloud) {
-            store.remove("access.${current.gatewayId}")
-            store.remove("access-exp.${current.gatewayId}")
-          }
+          invalidateAccessTokenLocked(current, bearer)
           token()
         }
         withLoopbackHealing(current, origin) {
@@ -798,10 +893,11 @@ class GatewaySession internal constructor(
     val reqHeaders = headersFor(current, headers)
     var bearer = token()
     var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    val retrySingleRouteTransient = routes.size == 1 && isSafeToRetryTransient(method, path, reqHeaders)
     for (route in routes) {
       try {
         var origin = verifyRoute(current, route, bearer)
-        val result = executeCloudAware(current) {
+        val result = executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
           try {
             withLoopbackHealing(current, origin) {
               http.requestWithHeaders(origin, path, method, body, bearer, reqHeaders)
@@ -810,11 +906,7 @@ class GatewaySession internal constructor(
             if (error.status != 401) throw error
             bearer = synchronized(tokenLock) {
               check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-              if (accessToken == bearer) accessToken = null
-              if (current.isCloud) {
-                store.remove("access.${current.gatewayId}")
-                store.remove("access-exp.${current.gatewayId}")
-              }
+              invalidateAccessTokenLocked(current, bearer)
               token()
             }
             origin = verifyRoute(current, route, bearer)
@@ -846,7 +938,9 @@ class GatewaySession internal constructor(
     throw last
   }
 
-  fun requestBytes(path: String): ByteArray = readMedia { origin, bearer -> http.requestBytes(origin, path, bearer) }
+  fun requestBytes(path: String): ByteArray = readMedia { origin, bearer, headers ->
+    http.requestBytesWithHeaders(origin, path, bearer, headers)
+  }
 
   internal fun mediaPlaybackUrl(path: String, expectedGatewayId: String? = null): String {
     val gatewayId = expectedGatewayId ?: scopedGatewayId.get() ?: synchronized(this) { checkNotNull(profile).gatewayId }
@@ -867,35 +961,46 @@ class GatewaySession internal constructor(
   }
 
   fun downloadGeneratedMedia(path: String, destination: java.io.File, expectedGatewayId: String? = null) {
-    readMedia(expectedGatewayId) { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
+    readMedia(expectedGatewayId) { origin, bearer, headers ->
+      http.downloadMediaWithHeaders(origin, path, bearer, destination, headers)
+    }
   }
 
   internal fun downloadNoteRecording(path: String, destination: java.io.File) =
-    readMedia { origin, bearer -> http.downloadMedia(origin, path, bearer, destination) }
+    readMedia { origin, bearer, headers ->
+      http.downloadMediaWithHeaders(origin, path, bearer, destination, headers)
+    }
 
-  private fun <T> readMedia(expectedGatewayId: String? = null, request: (String, String) -> T): T {
+  private fun <T> readMedia(
+    expectedGatewayId: String? = null,
+    request: (String, String, Map<String, String>) -> T,
+  ): T {
     val requiredGatewayId = expectedGatewayId ?: scopedGatewayId.get()
     val (current, routes) = synchronized(this) {
       val active = profile ?: throw IllegalStateException("NOT_PAIRED")
       check(requiredGatewayId == null || active.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
       active to active.routes.sortedBy { if (it.id == active.activeRouteId) 0 else 1 }
     }
+    val reqHeaders = headersFor(current, emptyMap())
     var access = token()
     var last: Exception = IllegalStateException("NO_VERIFIED_ROUTE")
+    val retrySingleRouteTransient = routes.size == 1
     for (route in routes) {
       try {
-        val origin = verifyRoute(current, route, access)
-        return try {
-          withLoopbackHealing(current, origin) { request(origin, access) }
-        } catch (error: GatewayHttpException) {
-          if (error.status != 401) throw error
-          access = synchronized(tokenLock) {
-            check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
-            if (accessToken == access) accessToken = null
-            token()
+        var origin = verifyRoute(current, route, access)
+        return executeWithResilience(current, retryTransient = retrySingleRouteTransient) {
+          try {
+            withLoopbackHealing(current, origin) { request(origin, access, reqHeaders) }
+          } catch (error: GatewayHttpException) {
+            if (error.status != 401) throw error
+            access = synchronized(tokenLock) {
+              check(requiredGatewayId == null || profile?.gatewayId == requiredGatewayId) { "GATEWAY_CHANGED" }
+              invalidateAccessTokenLocked(current, access)
+              token()
+            }
+            origin = verifyRoute(current, route, access)
+            withLoopbackHealing(current, origin) { request(origin, access, reqHeaders) }
           }
-          val refreshedOrigin = verifyRoute(current, route, access)
-          withLoopbackHealing(current, refreshedOrigin) { request(refreshedOrigin, access) }
         }
       } catch (error: Exception) {
         last = error
@@ -915,27 +1020,32 @@ class GatewaySession internal constructor(
         ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
       active to route
     }
-    val bearer = token()
-    val origin = verifyRoute(current, selected, bearer)
+    val reqHeaders = headersFor(current, emptyMap())
+    var bearer = token()
+    var origin = verifyRoute(current, selected, bearer)
     val body = JSONObject().put("text", text).put("language", language).toString()
-    return try {
-      withLoopbackHealing(current, origin) { http.postBytes(origin, "/api/voice/speech", body, bearer) }
-    } catch (error: GatewayHttpException) {
-      if (error.status != 401) throw error
-      val (refreshedProfile, refreshedRoute) = synchronized(this) {
-        val active = profile ?: throw IllegalStateException("NOT_PAIRED")
-        check(active.gatewayId == current.gatewayId) { "GATEWAY_CHANGED" }
-        val route = active.routes.firstOrNull { it.id == active.activeRouteId }
-          ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
-        active to route
-      }
-      val refreshedBearer = synchronized(tokenLock) {
-        if (accessToken == bearer) accessToken = null
-        token()
-      }
-      val refreshedOrigin = verifyRoute(refreshedProfile, refreshedRoute, refreshedBearer)
-      withLoopbackHealing(refreshedProfile, refreshedOrigin) {
-        http.postBytes(refreshedOrigin, "/api/voice/speech", body, refreshedBearer)
+    return executeWithResilience(current, retryTransient = false) {
+      try {
+        withLoopbackHealing(current, origin) {
+          http.postBytesWithHeaders(origin, "/api/voice/speech", body, bearer, reqHeaders)
+        }
+      } catch (error: GatewayHttpException) {
+        if (error.status != 401) throw error
+        val (refreshedProfile, refreshedRoute) = synchronized(this) {
+          val active = profile ?: throw IllegalStateException("NOT_PAIRED")
+          check(active.gatewayId == current.gatewayId) { "GATEWAY_CHANGED" }
+          val route = active.routes.firstOrNull { it.id == active.activeRouteId }
+            ?: throw IllegalStateException("NO_VERIFIED_ROUTE")
+          active to route
+        }
+        bearer = synchronized(tokenLock) {
+          invalidateAccessTokenLocked(refreshedProfile, bearer)
+          token()
+        }
+        origin = verifyRoute(refreshedProfile, refreshedRoute, bearer)
+        withLoopbackHealing(refreshedProfile, origin) {
+          http.postBytesWithHeaders(origin, "/api/voice/speech", body, bearer, reqHeaders)
+        }
       }
     }
   }
@@ -1129,6 +1239,7 @@ class GatewaySession internal constructor(
       registerAsPrimary = false,
       cloudAuth = cloudAuth,
       cloudWakeDelaysMs = cloudWakeDelaysMs,
+      transientRetryDelaysMs = transientRetryDelaysMs,
     ).also { it.profile = target }
     return candidate.statusProbe()
   }
@@ -1150,6 +1261,7 @@ class GatewaySession internal constructor(
       registerAsPrimary = false,
       cloudAuth = cloudAuth,
       cloudWakeDelaysMs = cloudWakeDelaysMs,
+      transientRetryDelaysMs = transientRetryDelaysMs,
     ).also { it.profile = target }
     candidate.statusProbe()
     if (target.isCloud) {
@@ -1256,9 +1368,7 @@ class GatewaySession internal constructor(
       } catch (error: CloudAuthException) {
         if (error.status != 401) throw error
         val refreshed = synchronized(tokenLock) {
-          if (accessToken == bearer) accessToken = null
-          store.remove("access.${current.gatewayId}")
-          store.remove("access-exp.${current.gatewayId}")
+          invalidateAccessTokenLocked(current, bearer)
           token()
         }
         cloudAuth.bootstrap(origin, refreshed)
@@ -1651,6 +1761,21 @@ class GatewaySession internal constructor(
     internal const val PROACTIVE_ROUTE_SWITCH_COOLDOWN_MS = 10_000L
     internal val CLOUD_WAKE_BACKOFF_MS = longArrayOf(
       600L, 1_000L, 1_500L, 2_000L, 2_500L, 3_000L, 3_000L, 3_500L, 4_000L, 4_000L,
+    )
+    internal val TRANSIENT_RETRY_BACKOFF_MS = longArrayOf(250L, 750L)
+    private val TRANSIENT_HTTP_ERROR_CODES = setOf(
+      "upstream_unavailable",
+      "bad_gateway",
+      "service_unavailable",
+      "gateway_timeout",
+      "temporary_unavailable",
+      "request_timeout",
+      "upstream_timeout",
+      "cell_unavailable",
+      "instance_waking",
+      "cell_waking",
+      "cell_quiescing",
+      "service_waking",
     )
     @Volatile private var primarySessionRef: WeakReference<GatewaySession>? = null
     private val refreshLocks = ConcurrentHashMap<String, Any>()
