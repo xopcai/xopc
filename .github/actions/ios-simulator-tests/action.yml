@@ -19,6 +19,8 @@ runs:
         xcodebuild \
           -showBuildTimingSummary \
           -skipPackagePluginValidation \
+          -onlyUsePackageVersionsFromResolvedFile \
+          -clonedSourcePackagesDirPath "$RUNNER_TEMP/xopc-swift-packages" \
           -project XopcMobile.xcodeproj \
           -scheme XopcMobile \
           -destination "platform=iOS Simulator,id=$simulator_id" \

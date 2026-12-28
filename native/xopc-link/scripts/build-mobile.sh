@@ -42,10 +42,16 @@ mkdir -p "$OUT_DIR"
 
 build_ios() {
   export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
-  local targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
-  if [[ "${XOPC_IOS_SIMULATOR_ONLY:-0}" == 1 ]]; then
-    targets=(aarch64-apple-ios-sim)
-  fi
+  local mode="${XOPC_IOS_XCFRAMEWORK:-universal}"
+  if [[ "${XOPC_IOS_SIMULATOR_ONLY:-0}" == 1 ]]; then mode=simulator; fi
+  local targets
+  case "$mode" in
+    universal) targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios) ;;
+    arm64) targets=(aarch64-apple-ios aarch64-apple-ios-sim) ;;
+    device) targets=(aarch64-apple-ios) ;;
+    simulator) targets=(aarch64-apple-ios-sim) ;;
+    *) echo "Invalid XOPC_IOS_XCFRAMEWORK: $mode" >&2; return 1 ;;
+  esac
   echo "==> Building iOS XCFramework (${targets[*]})..."
   local target
   rustup target add "${targets[@]}" >/dev/null
@@ -65,8 +71,8 @@ module XopcLinkFFI {
 MODULEMAP
 
   local simulator_lib="$ROOT_DIR/target/aarch64-apple-ios-sim/release/libxopc_link_mobile_ffi.a"
-  local libraries
-  if [[ ${#targets[@]} -gt 1 ]]; then
+  local libraries=()
+  if [[ "$mode" == universal ]]; then
     # XCFrameworks require one library per platform variant.
     mkdir -p "$OUT_DIR/ios-simulator"
     xcrun lipo -create "$simulator_lib" \
@@ -75,8 +81,10 @@ MODULEMAP
     simulator_lib="$OUT_DIR/ios-simulator/libxopc_link_mobile_ffi.a"
     xcrun lipo "$simulator_lib" -verify_arch arm64 x86_64
   fi
-  libraries=(-library "$simulator_lib" -headers "$headers_dir")
-  if [[ ${#targets[@]} -gt 1 ]]; then
+  if [[ "$mode" != device ]]; then
+    libraries+=(-library "$simulator_lib" -headers "$headers_dir")
+  fi
+  if [[ "$mode" != simulator ]]; then
     libraries+=(-library "$ROOT_DIR/target/aarch64-apple-ios/release/libxopc_link_mobile_ffi.a" -headers "$headers_dir")
   fi
   xcodebuild -create-xcframework \

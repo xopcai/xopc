@@ -5,6 +5,35 @@ import { pathToFileURL } from 'node:url';
 const workflowPath = '.github/workflows/release-candidate.yml';
 const marker = 'xopc-release-candidate:';
 const laneTitle = 'xopc Release Candidate lane: ';
+const releaseInputs = [
+  'package.json',
+  'apps/mobile-android/app/build.gradle.kts',
+  'apps/mobile-ios/project.yml',
+  'apps/mobile-harmony/AppScope/app.json5',
+  '.github/workflows/mobile-harmony-ci.yml',
+  'scripts/release-candidate.mjs',
+  'scripts/encrypted-release-file.mjs',
+  'apps/mobile-harmony/scripts',
+];
+
+export function verifyCandidateMain(git, sha, { allowMainAdvanced = false } = {}) {
+  const main = git('ls-remote', '--refs', 'origin', 'refs/heads/main').split('\t')[0];
+  if (!/^[0-9a-f]{40}$/.test(main)) throw new Error('Could not resolve origin/main');
+  if (main === sha) return;
+  if (!allowMainAdvanced) {
+    throw new Error('Prepare a candidate at current origin/main, or use --allow-main-advanced to release an explicitly selected ancestor');
+  }
+  git('fetch', '--no-tags', 'origin', 'refs/heads/main');
+  if (git('rev-parse', 'FETCH_HEAD') !== main) throw new Error('origin/main moved during verification. Retry the batch.');
+  try {
+    git('merge-base', '--is-ancestor', sha, main);
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    throw new Error('Candidate must be an ancestor of current origin/main');
+  }
+  const changes = git('diff', '--name-only', sha, main, '--', ...releaseInputs);
+  if (changes) throw new Error(`Release manifests or HarmonyOS submission inputs changed on main:\n${changes}`);
+}
 
 export function candidateArtifacts(sha) {
   return {
@@ -15,6 +44,16 @@ export function candidateArtifacts(sha) {
       .map((target) => `xopc-electron-${target}`),
     android: ['xopc-native-android-production', 'xopc-native-android-beta'],
   };
+}
+
+export function verifyCandidateArtifacts(artifacts, sha) {
+  const counts = new Map();
+  for (const { name, expired } of artifacts) {
+    if (!expired) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  for (const name of Object.values(candidateArtifacts(sha)).flat()) {
+    if (counts.get(name) !== 1) throw new Error(`Expected one current candidate artifact: ${name}`);
+  }
 }
 
 export function candidateMarker(runId) {

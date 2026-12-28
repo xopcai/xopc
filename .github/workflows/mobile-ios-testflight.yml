@@ -115,7 +115,7 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.candidate == ''
-    runs-on: macos-26
+    runs-on: ${{ vars.IOS_RELEASE_MACOS_RUNNER == 'macos-26-xlarge' && 'macos-26-xlarge' || 'macos-26' }}
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
@@ -141,15 +141,22 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/xopc-link
       - name: Generate local math resources and Xcode project
+        env:
+          XOPC_IOS_XCFRAMEWORK: ${{ needs.prepare.outputs.test_evidence != '' && 'device' || 'arm64' }}
         run: pnpm install --frozen-lockfile && pnpm run mobile:ios:generate
       - name: Verify generated project is committed
         run: git diff --exit-code -- apps/mobile-ios/XopcMobile.xcodeproj/project.pbxproj
+      - name: Cache Swift package repositories
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/xopc-swift-packages/repositories
+          key: swiftpm-repositories-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}
       - name: Run simulator tests
         if: needs.prepare.outputs.test_evidence == ''
         uses: ./.github/actions/ios-simulator-tests
@@ -221,6 +228,8 @@ jobs:
           options_path="$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild \
             -skipPackagePluginValidation \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/xopc-swift-packages" \
             -project XopcMobile.xcodeproj \
             -scheme XopcMobile \
             -configuration Release \

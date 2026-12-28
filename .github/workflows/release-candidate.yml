@@ -13,6 +13,9 @@ on:
       imports:
         description: JSON mapping of platform names to successful single-platform run IDs at this commit
         type: string
+      expected_sha:
+        description: Exact main commit to prepare, if already selected
+        type: string
 
 permissions:
   contents: read
@@ -37,7 +40,14 @@ jobs:
       artifacts: ${{ steps.plan.outputs.artifacts }}
     steps:
       - name: Require the release branch
-        run: test "$GITHUB_REF" = refs/heads/main
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo '::error::main moved before dispatch. Verify the intended SHA before preparing a candidate.'
+            exit 1
+          fi
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
