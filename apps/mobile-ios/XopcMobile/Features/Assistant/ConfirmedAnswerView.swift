@@ -6,6 +6,7 @@ struct ConfirmedAnswerView: View {
     let configuration: GatewayConfiguration
     let conversationID: String?
     let animate: Bool
+    var inlineSelection: InlineMarkdownSelectionConfig?
     var onDisplayedTextChange: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -55,7 +56,8 @@ struct ConfirmedAnswerView: View {
             configuration: configuration,
             conversationID: conversationID,
             markdown: usePersistedParts ? nil : renderedText,
-            streaming: streaming
+            streaming: streaming,
+            inlineSelection: streaming ? nil : inlineSelection
         )
         .onAppear {
             syncForCurrentMessage(isInitial: true)

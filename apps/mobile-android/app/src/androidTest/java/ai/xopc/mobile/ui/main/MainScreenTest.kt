@@ -3594,8 +3594,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-copy-code-action").performScrollTo().performClick()
     composeTestRule.runOnIdle { assert(copied == listOf("val x = 1\n\necho ok")) }
     composeTestRule.onNodeWithTag("message-copy-code-action").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("message-assistant-card-message-1").performTouchInput { longClick() }
-    composeTestRule.onNodeWithTag("message-copy-action").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("message-quick-copy-message-1").performClick()
     composeTestRule.runOnIdle { assert(copied == listOf("val x = 1\n\necho ok", answer)) }
   }
 
@@ -3609,7 +3608,7 @@ class MainScreenTest {
           messages = listOf(ConversationMessage("message-selection", "assistant", answer))),
         onCopyMessageText = { copied += it })
     }
-    composeTestRule.onNodeWithTag("message-assistant-card-message-selection").performTouchInput { longClick() }
+    composeTestRule.onNodeWithTag("message-more-message-selection").performClick()
     composeTestRule.onNodeWithTag("message-select-text-action").performClick()
     composeTestRule.onNodeWithTag("message-inline-selection").assertExists()
     composeTestRule.onNodeWithTag("message-detail-panel").assertDoesNotExist()
@@ -3629,7 +3628,7 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = profile, selectedConversationId = id,
           messages = listOf(ConversationMessage("message-1", "assistant", "Plain answer"))))
     }
-    composeTestRule.onNodeWithTag("message-assistant-card-message-1").performTouchInput { longClick() }
+    composeTestRule.onNodeWithTag("message-more-message-1").performClick()
     composeTestRule.onNodeWithTag("message-copy-action").assertExists()
     composeTestRule.onNodeWithTag("message-copy-code-action").assertDoesNotExist()
   }

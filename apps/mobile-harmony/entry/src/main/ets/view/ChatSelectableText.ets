@@ -5,6 +5,13 @@ import { xopcToast } from '../common/dialogActions';
 import { shareSelectedChatText } from '../service/chatMediaShare';
 import { copyChatMessage } from '../service/chatMessageActions';
 import { appSettings } from '../service/settings';
+import {
+  canExpandSelectionToParagraph,
+  computeAnchoredSelectionRange,
+  computeProseParagraphRangesFromText,
+  enclosingProseRange,
+  XopcProseRange,
+} from '../common/markdownSelection';
 
 export interface XopcChatMenuTouch {
   rowId: string;
@@ -42,21 +49,10 @@ function buildSelectionSpans(source: string): XopcSelectionSpan[] {
   return result;
 }
 
-function computeInitialSelectionRange(doc: string): [number, number] {
-  const total = doc.length;
-  if (total <= 0) return [0, 0];
-  if (total <= 160) return [0, total];
-  let start = 0;
-  while (start < total && /\s/.test(doc[start])) start++;
-  if (start >= total) return [0, total];
-  const newline = doc.indexOf('\n', start);
-  const end = newline > start ? newline : total;
-  return [start, Math.max(start, Math.min(total, end))];
-}
-
 @ComponentV2
 export struct XopcChatTextSelectionSheet {
   @Param source: string = '';
+  @Param anchorFraction: number = -1;
   @Param canAskInSideChat: boolean = false;
   @Event onAskInSideChat: (text: string) => void = (_text: string): void => {};
   @Event onClose: () => void = (): void => {};
@@ -84,6 +80,14 @@ export struct XopcChatTextSelectionSheet {
 
   @Computed get documentText(): string {
     return this.spans.map((span: XopcSelectionSpan): string => span.text).join('');
+  }
+
+  @Computed get paragraphRanges(): XopcProseRange[] {
+    return computeProseParagraphRangesFromText(this.documentText);
+  }
+
+  @Computed get canExpandParagraph(): boolean {
+    return canExpandSelectionToParagraph(this.paragraphRanges, this.selStart, this.selEnd);
   }
 
   @Computed get selectedText(): string {
@@ -117,17 +121,28 @@ export struct XopcChatTextSelectionSheet {
   private scheduleInitialSelection(): void {
     if (this.didInitSelection || !this.documentText.trim()) return;
     this.didInitSelection = true;
-    const range = computeInitialSelectionRange(this.documentText);
-    if (range[1] <= range[0]) return;
+    const anchor = this.anchorFraction >= 0 ? this.anchorFraction : undefined;
+    const range = computeAnchoredSelectionRange(this.documentText, this.paragraphRanges, anchor);
+    if (!range || range.end <= range.start) return;
     if (this.initTimer !== -1) clearTimeout(this.initTimer);
     this.initTimer = setTimeout((): void => {
       this.initTimer = -1;
       try {
-        this.controller.setTextSelection(range[0], range[1], { menuPolicy: MenuPolicy.HIDE });
-        this.selStart = range[0];
-        this.selEnd = range[1];
+        this.controller.setTextSelection(range.start, range.end, { menuPolicy: MenuPolicy.HIDE });
+        this.selStart = range.start;
+        this.selEnd = range.end;
       } catch (_) {}
     }, 120);
+  }
+
+  private expandToParagraph(): void {
+    const expanded = enclosingProseRange(this.paragraphRanges, this.selStart, this.selEnd);
+    if (!expanded) return;
+    try {
+      this.controller.setTextSelection(expanded.start, expanded.end, { menuPolicy: MenuPolicy.HIDE });
+    } catch (_) {}
+    this.selStart = expanded.start;
+    this.selEnd = expanded.end;
   }
 
   private toggleSelectAll(): void {
@@ -232,7 +247,7 @@ export struct XopcChatTextSelectionSheet {
                   : span.kind === 'link' ? TextDecorationType.Underline : TextDecorationType.None })
             }, (span: XopcSelectionSpan): string => span.id)
           }
-            .id('chat-inline-text-selection')
+            .id('chat-sheet-text-selection')
             .fontSize(16)
             .lineHeight(27)
             .fontColor(this.colors.foreground)
@@ -262,6 +277,18 @@ export struct XopcChatTextSelectionSheet {
         .backgroundColor(this.colors.surface)
 
       Row({ space: 8 }) {
+        if (this.canExpandParagraph) {
+          Button(this.isZh ? '选此段' : 'Paragraph')
+            .id('chat-select-text-paragraph')
+            .height(40)
+            .fontSize(14)
+            .fontColor(this.colors.foreground)
+            .backgroundColor(this.colors.input)
+            .borderRadius(this.colors.corner(12))
+            .padding({ left: 10, right: 10 })
+            .onClick((): void => { this.expandToParagraph(); })
+        }
+
         Button(this.isAllSelected ? (this.isZh ? '取消全选' : 'Clear') : (this.isZh ? '全选' : 'All'))
           .id('chat-select-text-toggle-all')
           .height(40)
@@ -355,7 +382,7 @@ export struct XopcChatSelectableText {
           .decoration({ type: span.kind === 'strike' ? TextDecorationType.LineThrough
             : span.kind === 'link' ? TextDecorationType.Underline : TextDecorationType.None })
       }, (span: XopcSelectionSpan): string => span.id)
-    }.id('chat-inline-text-selection').fontSize(16).lineHeight(26).fontColor(this.colors.foreground)
+    }.id('chat-legacy-inline-selection').fontSize(16).lineHeight(26).fontColor(this.colors.foreground)
       .width('100%').textAlign(TextAlign.Start).copyOption(CopyOptions.LocalDevice)
   }
 }

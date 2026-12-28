@@ -1,0 +1,50 @@
+package ai.xopc.mobile.ui.main
+
+import androidx.compose.ui.text.TextRange
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatSelectionHelperTest {
+  @Test
+  fun computesParagraphRangesAcrossBlankLines() {
+    val text = "First paragraph.\n\nSecond paragraph line.\nThird line."
+    val ranges = computeSelectionParagraphRanges(text)
+    assertEquals(3, ranges.size)
+    assertEquals("First paragraph.", text.substring(ranges[0].start, ranges[0].end))
+    assertEquals("Second paragraph line.", text.substring(ranges[1].start, ranges[1].end))
+    assertEquals("Third line.", text.substring(ranges[2].start, ranges[2].end))
+  }
+
+  @Test
+  fun expandsPartialSelectionToEnclosingParagraph() {
+    val text = "First paragraph.\nSecond paragraph with words.\nThird line."
+    val wordStart = text.indexOf("with")
+    val wordRange = TextRange(wordStart, wordStart + 4)
+    assertTrue(canExpandSelectionToParagraph(text, wordRange))
+    val expanded = expandSelectionToParagraph(text, wordRange)
+    assertEquals("Second paragraph with words.", text.substring(expanded!!.start, expanded.end))
+    assertFalse(canExpandSelectionToParagraph(text, expanded))
+  }
+
+  @Test
+  fun avoidsJumpingToFirstLineOnLongTextWithoutAnchor() {
+    val longText = buildString {
+      repeat(10) { idx ->
+        append("Paragraph $idx with plenty of words so total length exceeds 160 characters easily.\n")
+      }
+    }.trimEnd()
+    assertEquals(TextRange.Zero, initialSelectionRange(longText, anchorFraction = null))
+
+    val anchored = initialSelectionRange(longText, anchorFraction = 0.75f)
+    assertFalse(anchored.collapsed)
+    assertTrue(longText.substring(anchored.start, anchored.end).startsWith("Paragraph 7"))
+  }
+
+  @Test
+  fun selectsShortTextInFull() {
+    val shortText = "Short assistant reply."
+    assertEquals(TextRange(0, shortText.length), initialSelectionRange(shortText, anchorFraction = null))
+  }
+}

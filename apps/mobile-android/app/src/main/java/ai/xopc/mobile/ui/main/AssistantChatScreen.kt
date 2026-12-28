@@ -469,6 +469,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   }
   val externalLinkFailure = stringResource(R.string.message_open_link_failed)
   var messageActionsId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
+  var inlineSelectingMessageId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   var textSelectionRequest by remember(connection.selectedConversationId) { mutableStateOf<ChatTextSelectionRequest?>(null) }
   var messageDetailId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   val messageDetailScroll = remember(connection.selectedConversationId, messageDetailId) { ScrollState(0) }
@@ -1310,6 +1311,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
           val messageQuotable = isMessageQuotable(message, isStreaming = isStreamingMessage, isFailed = isFailedMessage)
           val swipeReplyEnabled = messageQuotable &&
             textSelectionRequest == null &&
+            inlineSelectingMessageId == null &&
             messageActionsId == null &&
             !connection.isConversationDeleting(connection.selectedConversationId)
           val timeSeparator = ChatTimeFormatter.separatorLabel(index, timestampNowMs, locale, is24Hour = is24HourFormat) {
@@ -1518,6 +1520,46 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               )
             },
             onJumpToMessage = handleJumpToMessage,
+            onInlineSelectionActiveChange = { active ->
+              if (active) {
+                inlineSelectingMessageId = message.id
+                val latest = latestConnection
+                if (latest.activeRunId != null || latest.sending) {
+                  followBottom = false
+                  userScrolledTowardLatest = false
+                }
+              } else if (inlineSelectingMessageId == message.id) {
+                inlineSelectingMessageId = null
+              }
+            },
+            onInlineAskInSideChat = if (message.role == "assistant" && message.id in historyMessageIds &&
+              onAskInSideChat != null) {
+              { snippet -> onAskInSideChat(snippet, message.id) }
+            } else null,
+            onQuickReply = if (messageQuotable) {
+              { onQuoteMessage(buildMessageReplyTo(message, activeReplyAssistantName)) }
+            } else null,
+            onQuickSideChat = if (message.role == "assistant" && message.id in historyMessageIds &&
+              message.text.isNotBlank() && onAskInSideChat != null) {
+              { onAskInSideChat(message.text, message.id) }
+            } else null,
+            onQuickReadAloud = if (message.role == "assistant" && message.id in historyMessageIds &&
+              message.text.isNotBlank() && message.media.none { it.mimeType.startsWith("audio/") }) {
+              {
+                val phase = if (reader.state.sourceId == message.id) reader.state.phase else "idle"
+                if (phase == "playing" || phase == "paused") {
+                  reader.toggle()
+                } else {
+                  speechChat?.let { chat ->
+                    generatedMedia.presentedVideo = null
+                    reader.showConversation(chat, speechReplies, speechLanguage, !voiceBusy, speechRowIds)
+                    reader.readFrom(chat, ChatSpeechReply(message.id, message.text))
+                  }
+                }
+              }
+            } else null,
+            isReadingAloud = reader.state.sourceId == message.id && reader.state.phase == "playing",
+            canReadAloud = reader.state.phase != "loading",
             highlighted = highlightedMessageRenderId == message.renderId,
             highlightRevision = highlightRevision,
             fallbackReplyAuthor = activeReplyAssistantName)
@@ -2548,6 +2590,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   textSelectionRequest?.let { request ->
     ChatTextSelectionSheet(
       sourceText = request.text,
+      initialAnchorFraction = request.initialAnchorFraction,
       onCopy = onCopyMessageText,
       onAskInSideChat = if (request.allowSideChat && onAskInSideChat != null) {
         { snippet -> onAskInSideChat(snippet, request.messageId) }

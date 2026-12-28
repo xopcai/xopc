@@ -24,6 +24,15 @@ import { markdownReadingBlocks, markdownBlockGap, markdownPreviewBlocks, markdow
 import { appSettings } from '../service/settings';
 import { markdownCodePreview } from '../common/markdownStreamParser';
 import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
+import {
+  buildMarkdownRenderSegments,
+  canExpandSelectionToParagraph,
+  enclosingProseRange,
+  XopcMarkdownRenderSegment,
+  XopcProseRange,
+  XopcProseSpan,
+} from '../common/markdownSelection';
+import { shareSelectedChatText } from '../service/chatMediaShare';
 
 @ComponentV2
 struct XopcMarkdownInline {
@@ -172,12 +181,223 @@ struct XopcMarkdownInline {
 }
 
 @ComponentV2
+struct XopcMarkdownProseGroup {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Param segmentId: string = '';
+  @Param activeSelectionSegmentId: string = '';
+  @Param spans: XopcProseSpan[] = [];
+  @Param blockRanges: XopcProseRange[] = [];
+  @Param compactReading: boolean = true;
+  @Param canAskInSideChat: boolean = false;
+  @Param canReply: boolean = false;
+  @Event onOpenLink: (href: string) => void = (_href: string): void => {};
+  @Event onReading: () => void = (): void => {};
+  @Event onSelectionChange: (segmentId: string, selectedText: string) => void =
+    (_segmentId: string, _selectedText: string): void => {};
+  @Event onAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
+  @Event onReply: () => void = (): void => {};
+  @Event onMoreActions: () => void = (): void => {};
+  @Local selStart: number = 0;
+  @Local selEnd: number = 0;
+  private controller: TextController = new TextController();
+
+  @Monitor('activeSelectionSegmentId')
+  onActiveSegmentChanged(): void {
+    if (this.activeSelectionSegmentId && this.activeSelectionSegmentId !== this.segmentId && this.selEnd > this.selStart) {
+      try {
+        this.controller.setTextSelection(0, 0, { menuPolicy: MenuPolicy.HIDE });
+      } catch (_) {}
+      this.selStart = 0;
+      this.selEnd = 0;
+    }
+  }
+
+  @Computed get isZh(): boolean {
+    return appSettings.effectiveLanguage().startsWith('zh');
+  }
+
+  @Computed get plainText(): string {
+    return this.spans.map((span: XopcProseSpan): string => span.text).join('');
+  }
+
+  private spanFontSize(span: XopcProseSpan): number {
+    if (!span.headingLevel) return 16;
+    if (this.compactReading) {
+      if (span.headingLevel === 1) return 20;
+      if (span.headingLevel === 2) return 18;
+      return 16;
+    }
+    if (span.headingLevel === 1) return 24;
+    if (span.headingLevel === 2) return 20;
+    if (span.headingLevel === 3) return 18;
+    return 16;
+  }
+
+  private spanWeight(span: XopcProseSpan): FontWeight {
+    if (span.kind === 'bold' || span.headingLevel > 0) {
+      return this.compactReading ? FontWeight.Medium : FontWeight.Bold;
+    }
+    return FontWeight.Normal;
+  }
+
+  private clearSelection(): void {
+    try {
+      this.controller.setTextSelection(0, 0, { menuPolicy: MenuPolicy.HIDE });
+    } catch (_) {}
+    this.selStart = 0;
+    this.selEnd = 0;
+    this.onSelectionChange(this.segmentId, '');
+  }
+
+  private async openTarget(href: string): Promise<void> {
+    if (internalMessageLink(href)) {
+      this.onOpenLink(href);
+      return;
+    }
+    if (!markdownLink(href)) return;
+    try {
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.chat_open_link'),
+        message: href,
+        confirmLabel: $r('app.string.open'),
+      });
+      if (confirmed) {
+        await (this.getUIContext().getHostContext() as common.UIAbilityContext).openLink(href, { appLinkingOnly: false });
+      }
+    } catch (_) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_link_failed'));
+    }
+  }
+
+  private inlineEditMenu(): EditMenuOptions {
+    const paragraphId = TextMenuItemId.of('xopc-inline-paragraph');
+    const sideChatId = TextMenuItemId.of('xopc-inline-side-chat');
+    const replyId = TextMenuItemId.of('xopc-inline-reply');
+    const shareId = TextMenuItemId.of('xopc-inline-share');
+    const moreId = TextMenuItemId.of('xopc-inline-more');
+    return {
+      onCreateMenu: (items: TextMenuItem[]): TextMenuItem[] => {
+        const actions = items.filter((item: TextMenuItem): boolean =>
+          item.id.equals(TextMenuItemId.COPY) || item.id.equals(TextMenuItemId.SELECT_ALL));
+        if (canExpandSelectionToParagraph(this.blockRanges, this.selStart, this.selEnd)) {
+          actions.push({ content: this.isZh ? '选此段' : 'Paragraph', id: paragraphId });
+        }
+        if (this.canAskInSideChat) {
+          actions.push({ content: $r('app.string.side_chat_ask_action'), id: sideChatId });
+        }
+        if (this.canReply) {
+          actions.push({ content: $r('app.string.chat_reply'), id: replyId });
+        }
+        actions.push({ content: $r('app.string.chat_share'), id: shareId });
+        actions.push({ content: this.isZh ? '更多' : 'More', id: moreId });
+        return actions;
+      },
+      onMenuItemClick: (item: TextMenuItem, range: TextRange): boolean => {
+        const start = range.start ?? this.selStart;
+        const end = range.end ?? this.selEnd;
+        const snippet = this.plainText.slice(Math.max(0, start), Math.max(0, end));
+        if (item.id.equals(TextMenuItemId.COPY)) {
+          if (snippet) {
+            void copyChatMessage(snippet).then((): void => {
+              xopcToast(this.getUIContext(), $r('app.string.chat_copied'));
+            });
+          }
+          this.clearSelection();
+          return true;
+        }
+        if (item.id.equals(paragraphId)) {
+          const expanded = enclosingProseRange(this.blockRanges, start, end);
+          if (expanded) {
+            try {
+              this.controller.setTextSelection(expanded.start, expanded.end, { menuPolicy: MenuPolicy.SHOW });
+              this.selStart = expanded.start;
+              this.selEnd = expanded.end;
+              this.onSelectionChange(this.segmentId, this.plainText.slice(expanded.start, expanded.end));
+            } catch (_) {}
+          }
+          return true;
+        }
+        if (item.id.equals(sideChatId)) {
+          const trimmed = snippet.trim();
+          this.clearSelection();
+          if (trimmed) this.onAskInSideChat(trimmed);
+          return true;
+        }
+        if (item.id.equals(replyId)) {
+          this.clearSelection();
+          this.onReply();
+          return true;
+        }
+        if (item.id.equals(shareId)) {
+          if (snippet) void shareSelectedChatText(this.getUIContext(), snippet);
+          this.clearSelection();
+          return true;
+        }
+        if (item.id.equals(moreId)) {
+          this.clearSelection();
+          this.onMoreActions();
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  build() {
+    Text(undefined, { controller: this.controller }) {
+      ForEach(this.spans, (span: XopcProseSpan) => {
+        Span(span.text)
+          .fontSize(this.spanFontSize(span))
+          .fontWeight(this.spanWeight(span))
+          .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
+          .fontFamily(span.kind === 'code' ? 'monospace' : 'sans-serif')
+          .fontColor(span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
+            : span.href ? this.colors.accent : span.muted ? this.colors.secondary : this.colors.foreground)
+          .textBackgroundStyle(span.kind === 'highlight'
+            ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
+            : span.kind === 'code'
+              ? { color: this.colors.grouped, radius: 4 }
+              : { color: Color.Transparent })
+          .decoration({
+            type: span.href ? TextDecorationType.Underline
+              : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None,
+          })
+          .onClick((): void => {
+            if (span.href) void this.openTarget(span.href);
+          })
+      }, (span: XopcProseSpan): string => span.id)
+    }
+      .fontSize(16)
+      .lineHeight(26)
+      .width('100%')
+      .textAlign(TextAlign.Start)
+      .copyOption(CopyOptions.LocalDevice)
+      .editMenuOptions(this.inlineEditMenu())
+      .onTextSelectionChange((start: number, end: number): void => {
+        if (start >= 0 && end > start) {
+          this.selStart = start;
+          this.selEnd = end;
+          this.onReading();
+          this.onSelectionChange(this.segmentId, this.plainText.slice(start, end));
+        } else if (this.selStart !== 0 || this.selEnd !== 0) {
+          this.selStart = 0;
+          this.selEnd = 0;
+          this.onSelectionChange(this.segmentId, '');
+        }
+      })
+  }
+}
+
+@ComponentV2
 export struct XopcMarkdownView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param content: string = '';
   @Param conversationId: string = '';
   @Param compactReading: boolean = false;
   @Param textSelectable: boolean = true;
+  @Param inlineSelectionEnabled: boolean = false;
+  @Param canAskInSideChat: boolean = false;
+  @Param canReply: boolean = false;
   @Param previewLineLimit: number = 0;
   @Param inlineNoteImages: boolean = false;
   @Param noteAttachments: XopcNoteAttachment[] = [];
@@ -191,6 +411,11 @@ export struct XopcMarkdownView {
   @Event onBlockTap: (blockIndex: number) => void = (_blockIndex: number): void => {};
   @Event onToggleTask: (taskIndex: number, checked: boolean) => void = (_taskIndex: number, _checked: boolean): void => {};
   @Event onReading: () => void = (): void => {};
+  @Event onInlineSelectionChange: (segmentId: string, selectedText: string) => void =
+    (_segmentId: string, _selectedText: string): void => {};
+  @Event onInlineAskInSideChat: (snippet: string) => void = (_snippet: string): void => {};
+  @Event onInlineReply: () => void = (): void => {};
+  @Event onInlineMoreActions: () => void = (): void => {};
   @Local linkedFile?: XopcHistoryMedia;
   @Local previewRequest: number = 0;
   @Local expandedBlocks: Set<string> = new Set<string>();
@@ -204,6 +429,7 @@ export struct XopcMarkdownView {
   @Local tableSheetRotated: boolean = false;
   @Local tableSheetWidth: number = 0;
   @Local tableSheetHeight: number = 0;
+  @Local activeProseSelectionId: string = '';
   private copiedCodeTimer: number = -1;
   private copiedTableTimer: number = -1;
   private mounted: boolean = false;
@@ -238,6 +464,19 @@ export struct XopcMarkdownView {
     return this.previewLineLimit > 0 ? markdownPreviewBlocks(blocks, this.previewLineLimit) : blocks;
   }
   @Computed get mathAllowed(): boolean { return mathCandidateCount(this.content) <= 256; }
+  @Computed get useInlineProseGroups(): boolean {
+    return this.inlineSelectionEnabled && !this.streaming && this.previewLineLimit <= 0
+      && !this.collapsibleHeadings && !this.inlineNoteImages;
+  }
+  @Computed get renderSegments(): XopcMarkdownRenderSegment[] {
+    if (!this.useInlineProseGroups) return [];
+    return buildMarkdownRenderSegments(this.blocks, {
+      mathAllowed: this.mathAllowed,
+      interactiveTasks: this.interactiveTasks,
+      collapsibleHeadings: this.collapsibleHeadings,
+      compactReading: this.compactReading,
+    });
+  }
   private blockGap(index: number): number {
     if (!this.inlineNoteImages && isMarkdownGroupedSecondaryImage(this.blocks, index)) return 0;
     return this.compactReading ? markdownBlockGap(this.blocks[index], this.blocks[index - 1]) : index > 0 ? 12 : 0;
@@ -461,87 +700,85 @@ export struct XopcMarkdownView {
     }
   }
 
-  build() {
-    Column() {
-      Repeat<XopcMarkdownBlock>(this.blocks).each((item: RepeatItem<XopcMarkdownBlock>) => {
-        Column() {
-        if (this.isBlockHiddenByCollapse(item.index)) {
+  @Builder
+  private renderBlockItem(block: XopcMarkdownBlock, index: number) {
+        if (this.isBlockHiddenByCollapse(index)) {
           // Hidden under a collapsed heading section.
-        } else if (item.item.kind === 'math' && this.previewLineLimit <= 0) {
-          XopcMathMarkdownView({ textSelectable: this.textSelectable, content: item.item.text, streaming: this.streaming, mathRenderingAllowed: this.mathAllowed,
+        } else if (block.kind === 'math' && this.previewLineLimit <= 0) {
+          XopcMathMarkdownView({ textSelectable: this.textSelectable, content: block.text, streaming: this.streaming, mathRenderingAllowed: this.mathAllowed,
             onOpenLink: (href: string): void => { this.openInternalLink(href); } })
-          Button($r('app.string.chat_copy_formula')).onClick((): void => { this.copyCode(item.item.text); })
+          Button($r('app.string.chat_copy_formula')).onClick((): void => { this.copyCode(block.text); })
         } else if (this.previewLineLimit > 0) {
-          XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, headingLevel: item.item.kind === 'heading' ? item.item.level : 0,
-            muted: item.item.kind === 'quote', compactReading: this.compactReading, lineLimit: this.blockLines(item.index),
+          XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text, headingLevel: block.kind === 'heading' ? block.level : 0,
+            muted: block.kind === 'quote', compactReading: this.compactReading, lineLimit: this.blockLines(index),
             onOpenLink: (href: string): void => { this.openInternalLink(href); },
             onPreviewTap: (): void => { this.onPreviewTap(); } })
-            .width('100%').padding({ left: item.item.kind === 'quote' ? 12 : item.item.kind === 'list' ? Math.min(item.item.level, 6) * 12 : 0 })
-        } else if (item.item.kind === 'image') {
-          if (!this.inlineNoteImages && isMarkdownGroupedSecondaryImage(this.blocks, item.index)) {
+            .width('100%').padding({ left: block.kind === 'quote' ? 12 : block.kind === 'list' ? Math.min(block.level, 6) * 12 : 0 })
+        } else if (block.kind === 'image') {
+          if (!this.inlineNoteImages && isMarkdownGroupedSecondaryImage(this.blocks, index)) {
             // Rendered inside the leading consecutive image stack.
-          } else if (!this.inlineNoteImages && markdownImageGroupAt(this.blocks, item.index).length > 1) {
+          } else if (!this.inlineNoteImages && markdownImageGroupAt(this.blocks, index).length > 1) {
             XopcChatImageGrid({
-              files: this.groupedImageFiles(item.index),
-              gallery: this.groupedImageFiles(item.index),
+              files: this.groupedImageFiles(index),
+              gallery: this.groupedImageFiles(index),
               conversationId: this.conversationId,
             })
           } else {
             Column() {
-              XopcChatMediaView({ file: this.imageFile(item.item), conversationId: this.conversationId,
+              XopcChatMediaView({ file: this.imageFile(block), conversationId: this.conversationId,
                 noteInlineImage: this.inlineNoteImages, readingImage: !this.inlineNoteImages })
-            }.width(this.isCompactImage(item.item) ? 168 : '100%')
+            }.width(this.isCompactImage(block) ? 168 : '100%')
           }
-        } else if (item.item.kind === 'attachment') {
-          if (this.attachmentMediaForBlock(item.item).type === 'audio') {
-            XopcChatMediaView({ file: this.attachmentMediaForBlock(item.item), conversationId: this.conversationId, inlineVoice: true })
+        } else if (block.kind === 'attachment') {
+          if (this.attachmentMediaForBlock(block).type === 'audio') {
+            XopcChatMediaView({ file: this.attachmentMediaForBlock(block), conversationId: this.conversationId, inlineVoice: true })
               .padding({ left: 8, right: 8 }).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.grouped)
           } else {
-            XopcChatMediaView({ file: this.attachmentMediaForBlock(item.item), conversationId: this.conversationId, compact: true, compactAvailable: true })
+            XopcChatMediaView({ file: this.attachmentMediaForBlock(block), conversationId: this.conversationId, compact: true, compactAvailable: true })
           }
-        } else if (item.item.kind === 'callout') {
+        } else if (block.kind === 'callout') {
           Row({ space: 10 }) {
-            Column().width(3).height('100%').borderRadius(2).backgroundColor(this.calloutTint(item.item.calloutKind || 'NOTE'))
-            SymbolGlyph(this.calloutSymbol(item.item.calloutKind || 'NOTE')).fontSize(17)
-              .fontColor([this.calloutTint(item.item.calloutKind || 'NOTE')]).margin({ top: 3 })
-            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text,
+            Column().width(3).height('100%').borderRadius(2).backgroundColor(this.calloutTint(block.calloutKind || 'NOTE'))
+            SymbolGlyph(this.calloutSymbol(block.calloutKind || 'NOTE')).fontSize(17)
+              .fontColor([this.calloutTint(block.calloutKind || 'NOTE')]).margin({ top: 3 })
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text,
               compactReading: this.compactReading,
-              streaming: this.streaming && item.index === this.blocks.length - 1,
+              streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
-              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onPreviewTap: (): void => { this.onBlockTap(index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').padding({ left: 12, right: 14, top: 12, bottom: 12 })
-            .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(item.item.calloutKind || 'NOTE'))
+            .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(block.calloutKind || 'NOTE'))
             .alignItems(VerticalAlign.Top)
         }
-        else if (item.item.kind === 'rule') {
+        else if (block.kind === 'rule') {
           Column().width('100%').height(1).backgroundColor(this.colors.border)
             .margin({ top: 8, bottom: 8 })
         }
-        else if (item.item.kind === 'code' && item.item.language === 'chart') {
-          XopcChartMarkdownView({ content: item.item.text, closed: item.item.closed === true,
+        else if (block.kind === 'code' && block.language === 'chart') {
+          XopcChartMarkdownView({ content: block.text, closed: block.closed === true,
             onCopy: (source: string): void => { this.copyCode(source); } })
         }
-        else if (item.item.kind === 'code') {
+        else if (block.kind === 'code') {
           Column() {
             Row() {
-              Text(item.item.language || '').fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
-              Button(this.copiedCodeBlockId === item.item.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
+              Text(block.language || '').fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
+              Button(this.copiedCodeBlockId === block.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
                 .height(44).backgroundColor(Color.Transparent)
-                .fontColor(this.copiedCodeBlockId === item.item.id ? this.colors.success : this.colors.accent)
+                .fontColor(this.copiedCodeBlockId === block.id ? this.colors.success : this.colors.accent)
                 .clickEffect(xopcClickEffect())
                 .onClick((): void => {
-                  void this.copyCode(item.item.text, item.item.id);
+                  void this.copyCode(block.text, block.id);
                 })
             }.width('100%')
             Scroll() {
               if (this.streaming) {
-                Text(this.codeText(item.item)).fontFamily('monospace').fontSize(14).lineHeight(22)
+                Text(this.codeText(block)).fontFamily('monospace').fontSize(14).lineHeight(22)
                   .fontColor(this.colors.foreground).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
               } else {
                 Text() {
                   ForEach(
-                    markdownCodeHighlightTokens(this.codeText(item.item)),
+                    markdownCodeHighlightTokens(this.codeText(block)),
                     (token: XopcCodeToken, tokenIndex: number) => {
                       Span(token.text)
                         .fontFamily('monospace')
@@ -549,36 +786,36 @@ export struct XopcMarkdownView {
                         .fontColor(this.codeTokenColor(token.kind))
                         .fontWeight(token.kind === 'keyword' ? FontWeight.Medium : FontWeight.Normal)
                     },
-                    (_token: XopcCodeToken, tokenIndex: number): string => item.item.id + ':' + tokenIndex.toString(),
+                    (_token: XopcCodeToken, tokenIndex: number): string => block.id + ':' + tokenIndex.toString(),
                   )
                 }.lineHeight(22).copyOption(this.textSelectable ? CopyOptions.LocalDevice : CopyOptions.None)
               }
-            }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + item.item.id)
+            }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + block.id)
               .width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
-            if (markdownCodePreview(item.item.text).length < item.item.text.length) {
-              Button(this.expandedBlocks.has(item.item.id) ? $r('app.string.chat_collapse_content') : $r('app.string.chat_view_more'))
+            if (markdownCodePreview(block.text).length < block.text.length) {
+              Button(this.expandedBlocks.has(block.id) ? $r('app.string.chat_collapse_content') : $r('app.string.chat_view_more'))
                 .height(44).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
-                .onClick((): void => { this.toggleBlock(item.item.id); })
+                .onClick((): void => { this.toggleBlock(block.id); })
             }
           }.padding(12).width('100%').borderRadius(this.colors.corner(8)).backgroundColor(this.colors.grouped)
-        } else if (item.item.kind === 'table') {
+        } else if (block.kind === 'table') {
           Column() {
-            if (!this.streaming && (item.item.rows || []).length > 0) {
+            if (!this.streaming && (block.rows || []).length > 0) {
               Row({ space: 6 }) {
                 Blank().layoutWeight(1)
-                Button(this.copiedTableBlockId === item.item.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
-                  .id('markdown-table-copy-' + item.item.id)
+                Button(this.copiedTableBlockId === block.id ? $r('app.string.chat_copied') : $r('app.string.chat_copy'))
+                  .id('markdown-table-copy-' + block.id)
                   .height(34).backgroundColor(Color.Transparent).fontSize(12)
-                  .fontColor(this.copiedTableBlockId === item.item.id ? this.colors.success : this.colors.secondary)
+                  .fontColor(this.copiedTableBlockId === block.id ? this.colors.success : this.colors.secondary)
                   .clickEffect(xopcClickEffect())
-                  .onClick((): void => { void this.copyTable(item.item.rows || [], item.item.id); })
+                  .onClick((): void => { void this.copyTable(block.rows || [], block.id); })
                 Button(appSettings.effectiveLanguage().startsWith('zh') ? '全屏' : 'Expand')
-                  .id('markdown-table-expand-' + item.item.id)
+                  .id('markdown-table-expand-' + block.id)
                   .height(34).backgroundColor(Color.Transparent).fontSize(12)
                   .fontColor(this.colors.secondary)
                   .clickEffect(xopcClickEffect())
                   .onClick((): void => {
-                    this.tableSheetRows = item.item.rows || [];
+                    this.tableSheetRows = block.rows || [];
                     this.tableSheetRotated = false;
                     this.tableSheetOpen = true;
                   })
@@ -586,95 +823,138 @@ export struct XopcMarkdownView {
             }
           Scroll() {
             Column() {
-              Repeat<XopcMarkdownTableRow>(this.tableRows(item.item)).each((row: RepeatItem<XopcMarkdownTableRow>) => {
+              Repeat<XopcMarkdownTableRow>(this.tableRows(block)).each((row: RepeatItem<XopcMarkdownTableRow>) => {
                 Row() {
                   Repeat<XopcMarkdownCell>(row.item.cells).each((cell: RepeatItem<XopcMarkdownCell>) => {
                     XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: cell.item.text, strong: row.item.header, alignment: cell.item.align,
                       compactReading: this.compactReading,
                       onReading: this.onReading,
                       onOpenLink: (href: string): void => { this.openInternalLink(href); } })
-                      .width(this.tableColumns.get(item.item.id)?.[cell.index] ?? 64)
+                      .width(this.tableColumns.get(block.id)?.[cell.index] ?? 64)
                       .padding({ left: MARKDOWN_TABLE_CELL_INSET, right: MARKDOWN_TABLE_CELL_INSET, top: 8, bottom: 8 })
                   }).key((cell: XopcMarkdownCell): string => cell.id)
                 }.width('100%').alignItems(VerticalAlign.Top)
                   .backgroundColor(row.item.header ? this.colors.grouped : this.colors.panel)
                   .margin({ bottom: 4 })
               }).key((row: XopcMarkdownTableRow): string => row.id)
-            }.width(this.tableColumns.get(item.item.id)?.reduce((total: number, width: number): number => total + width, 0))
-          }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + item.item.id)
+            }.width(this.tableColumns.get(block.id)?.reduce((total: number, width: number): number => total + width, 0))
+          }.id(MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX + block.id)
             .width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto)
-          if ((item.item.rows || []).length > 40) {
-            Button(this.expandedBlocks.has(item.item.id) ? $r('app.string.chat_collapse_content') : $r('app.string.chat_view_more'))
+          if ((block.rows || []).length > 40) {
+            Button(this.expandedBlocks.has(block.id) ? $r('app.string.chat_collapse_content') : $r('app.string.chat_view_more'))
               .height(44).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
-              .onClick((): void => { this.toggleBlock(item.item.id); })
+              .onClick((): void => { this.toggleBlock(block.id); })
           }
           }.width('100%')
-        } else if (item.item.kind === 'list' && this.interactiveTasks && this.isTaskBlock(item.item)) {
+        } else if (block.kind === 'list' && this.interactiveTasks && this.isTaskBlock(block)) {
           Row({ space: 6 }) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(item.item.text.startsWith('☑ ') ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
-                .fontSize(20).fontColor([item.item.text.startsWith('☑ ') ? this.colors.accent : this.colors.tertiary])
+              SymbolGlyph(block.text.startsWith('☑ ') ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+                .fontSize(20).fontColor([block.text.startsWith('☑ ') ? this.colors.accent : this.colors.tertiary])
             }.width(36).height(36).padding(0).backgroundColor(Color.Transparent)
-              .accessibilityText(item.item.text.startsWith('☑ ') ? $r('app.string.complete') : $r('app.string.note_checklist'))
+              .accessibilityText(block.text.startsWith('☑ ') ? $r('app.string.complete') : $r('app.string.note_checklist'))
               .onClick((): void => {
-                this.onToggleTask(this.taskIndexForBlock(item.index), !item.item.text.startsWith('☑ '));
+                this.onToggleTask(this.taskIndexForBlock(index), !block.text.startsWith('☑ '));
               })
             XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed,
-              content: item.item.text.slice(2),
-              muted: item.item.text.startsWith('☑ '),
+              content: block.text.slice(2),
+              muted: block.text.startsWith('☑ '),
               compactReading: this.compactReading,
-              streaming: this.streaming && item.index === this.blocks.length - 1,
+              streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
-              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onPreviewTap: (): void => { this.onBlockTap(index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1).margin({ top: 5 })
-          }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(item.item.level, 6) * 14 })
-        } else if (item.item.kind === 'list') {
+          }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(block.level, 6) * 14 })
+        } else if (block.kind === 'list') {
           Row() {
-            Text(this.listMarker(item.item)).fontSize(16).lineHeight(26)
+            Text(this.listMarker(block)).fontSize(16).lineHeight(26)
               .fontColor(this.colors.foreground)
-            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text.slice(this.listMarker(item.item).length),
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text.slice(this.listMarker(block).length),
               compactReading: this.compactReading,
-              streaming: this.streaming && item.index === this.blocks.length - 1,
+              streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
-              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onPreviewTap: (): void => { this.onBlockTap(index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
-          }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(item.item.level, 6) * 12 })
-        } else if (item.item.kind === 'heading' && this.collapsibleHeadings) {
+          }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(block.level, 6) * 12 })
+        } else if (block.kind === 'heading' && this.collapsibleHeadings) {
           Row({ space: 4 }) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph(this.collapsedHeadingIndices.includes(item.index) ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+              SymbolGlyph(this.collapsedHeadingIndices.includes(index) ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
                 .fontSize(13).fontColor([this.colors.tertiary])
             }.width(28).height(28).padding(0).backgroundColor(Color.Transparent)
-              .margin({ top: item.item.level === 1 ? 3 : 1 })
-              .onClick((): void => { this.toggleHeadingCollapse(item.index); })
-            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, headingLevel: item.item.level,
+              .margin({ top: block.level === 1 ? 3 : 1 })
+              .onClick((): void => { this.toggleHeadingCollapse(index); })
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text, headingLevel: block.level,
               compactReading: this.compactReading,
-              streaming: this.streaming && item.index === this.blocks.length - 1,
+              streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
-              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onPreviewTap: (): void => { this.onBlockTap(index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Top)
-        } else if (item.item.kind === 'quote') {
+        } else if (block.kind === 'quote') {
           Row({ space: 10 }) {
             Column().width(3).constraintSize({ minHeight: 22 }).borderRadius(2).backgroundColor(this.colors.border)
-            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, muted: true,
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text, muted: true,
               compactReading: this.compactReading,
-              streaming: this.streaming && item.index === this.blocks.length - 1,
+              streaming: this.streaming && index === this.blocks.length - 1,
               onReading: this.onReading,
-              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onPreviewTap: (): void => { this.onBlockTap(index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').padding({ left: 10, right: 12, top: 8, bottom: 8 })
             .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped).alignItems(VerticalAlign.Top)
-        } else { XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, headingLevel: item.item.kind === 'heading' ? item.item.level : 0, muted: item.item.kind === 'quote',
+        } else { XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: block.text, headingLevel: block.kind === 'heading' ? block.level : 0, muted: block.kind === 'quote',
           compactReading: this.compactReading,
-          streaming: this.streaming && item.index === this.blocks.length - 1,
+          streaming: this.streaming && index === this.blocks.length - 1,
           onReading: this.onReading,
-          onPreviewTap: (): void => { this.onBlockTap(item.index); },
-          onOpenLink: (href: string): void => { this.openInternalLink(href); } }).width('100%').padding({ left: item.item.kind === 'quote' ? 12 : item.item.kind === 'list' ? Math.min(item.item.level, 6) * 12 : 0 }) }
-        }.id(this.noteReaderPrefix ? this.noteReaderPrefix + item.index.toString() : '')
-          .backgroundColor(this.noteReaderTarget === item.index ? this.colors.accentSoft : Color.Transparent)
-          .width('100%').margin({ top: this.isBlockHiddenByCollapse(item.index) ? 0 : this.blockGap(item.index) }).alignItems(HorizontalAlign.Start)
-      }).key((block: XopcMarkdownBlock): string => block.id)
+          onPreviewTap: (): void => { this.onBlockTap(index); },
+          onOpenLink: (href: string): void => { this.openInternalLink(href); } }).width('100%').padding({ left: block.kind === 'quote' ? 12 : block.kind === 'list' ? Math.min(block.level, 6) * 12 : 0 }) }
+  }
+
+  build() {
+    Column() {
+      if (this.useInlineProseGroups) {
+        ForEach(this.renderSegments, (segment: XopcMarkdownRenderSegment) => {
+          Column() {
+            if (segment.kind === 'prose') {
+              XopcMarkdownProseGroup({
+                segmentId: segment.id,
+                activeSelectionSegmentId: this.activeProseSelectionId,
+                spans: segment.spans,
+                blockRanges: segment.blockRanges,
+                compactReading: this.compactReading,
+                canAskInSideChat: this.canAskInSideChat,
+                canReply: this.canReply,
+                onOpenLink: (href: string): void => { this.openInternalLink(href); },
+                onReading: this.onReading,
+                onSelectionChange: (segmentId: string, selectedText: string): void => {
+                  if (selectedText.length > 0) {
+                    this.activeProseSelectionId = segmentId;
+                  } else if (this.activeProseSelectionId === segmentId) {
+                    this.activeProseSelectionId = '';
+                  }
+                  this.onInlineSelectionChange(segmentId, selectedText);
+                },
+                onAskInSideChat: this.onInlineAskInSideChat,
+                onReply: this.onInlineReply,
+                onMoreActions: this.onInlineMoreActions,
+              })
+            } else if (segment.block) {
+              this.renderBlockItem(segment.block, segment.blockIndex)
+            }
+          }
+            .width('100%')
+            .margin({ top: segment.gap })
+            .alignItems(HorizontalAlign.Start)
+        }, (segment: XopcMarkdownRenderSegment): string => segment.id)
+      } else {
+        Repeat<XopcMarkdownBlock>(this.blocks).each((item: RepeatItem<XopcMarkdownBlock>) => {
+          Column() {
+            this.renderBlockItem(item.item, item.index)
+          }.id(this.noteReaderPrefix ? this.noteReaderPrefix + item.index.toString() : '')
+            .backgroundColor(this.noteReaderTarget === item.index ? this.colors.accentSoft : Color.Transparent)
+            .width('100%').margin({ top: this.isBlockHiddenByCollapse(item.index) ? 0 : this.blockGap(item.index) }).alignItems(HorizontalAlign.Start)
+        }).key((block: XopcMarkdownBlock): string => block.id)
+      }
       if (this.linkedFile) {
         XopcChatMediaView({ file: this.linkedFile, conversationId: this.conversationId, previewOnly: true, previewRequest: this.previewRequest })
           .height(0)

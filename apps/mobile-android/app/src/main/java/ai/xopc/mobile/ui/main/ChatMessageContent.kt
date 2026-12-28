@@ -160,7 +160,14 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   highlighted: Boolean = false,
   highlightRevision: Int = 0,
   fallbackReplyAuthor: String? = null,
-  detailMode: Boolean = false) {
+  detailMode: Boolean = false,
+  onInlineSelectionActiveChange: ((Boolean) -> Unit)? = null,
+  onInlineAskInSideChat: ((String) -> Unit)? = null,
+  onQuickReply: (() -> Unit)? = null,
+  onQuickSideChat: (() -> Unit)? = null,
+  onQuickReadAloud: (() -> Unit)? = null,
+  isReadingAloud: Boolean = false,
+  canReadAloud: Boolean = false) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
   val chat = LocalChatColors.current
@@ -313,19 +320,23 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       if (!detailMode && highlightAlpha.value > 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f * highlightAlpha.value)
       else Color.Transparent
     } else bubbleColor
-    val longPressAction = if (actionsEnabled && !selectingText) onMore else null
+    val usesDirectInlineSelection = !isUser && !showPreview && !activeStreaming && !detailMode &&
+      message.text.isNotBlank() && actionsEnabled
+    val showsAssistantFooterBar = !isUser && !showPreview && !activeStreaming && !detailMode && actionsEnabled
+    val longPressAction = if (actionsEnabled && !selectingText && !usesDirectInlineSelection) onMore else null
     Box(widthModifier.onGloballyPositioned { bubbleCoordinates = it }
       .pointerInput(message.id) {
         awaitEachGesture { pressPosition = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
       }) {
     Column(modifier = widthModifier
       .then(if (detailMode) Modifier else Modifier.clip(themedCorners(if (isUser) 18 else 20)).background(containerBackground))
-      .then(if (actionsEnabled && !selectingText) Modifier.combinedClickable(
+      .then(if (actionsEnabled && !selectingText && !usesDirectInlineSelection) Modifier.combinedClickable(
         onClick = { if (showPreview) onViewMore() },
         onLongClick = onMore,
         hapticFeedbackEnabled = true,
         onLongClickLabel = stringResource(R.string.assistant_message_more))
         .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
+        else if (showPreview) Modifier.clickable { onViewMore() }
         else Modifier)
       .then(if (hasUserImages || detailMode) Modifier else Modifier.padding(start = horizontalPadding, end = horizontalPadding,
         top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
@@ -459,9 +470,13 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             onOpenLink = onOpenLink,
             onCopyCode = onCopy,
             streaming = activeStreaming,
-            selectable = textSelectable,
+            selectable = textSelectable || usesDirectInlineSelection,
             renderImage = renderMarkdownImage,
             renderImageGroup = renderMarkdownImageGroup,
+            onSelectionActiveChange = if (usesDirectInlineSelection) onInlineSelectionActiveChange else null,
+            onInlineAskInSideChat = if (usesDirectInlineSelection) onInlineAskInSideChat else null,
+            onInlineReply = if (usesDirectInlineSelection) onQuickReply else null,
+            onInlineMoreActions = if (usesDirectInlineSelection) onMore else null,
           )
         }
       }
@@ -522,7 +537,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
 
-    if (menuContent != null) {
+    if (menuContent != null && !showsAssistantFooterBar) {
       Box(Modifier.absoluteOffset { IntOffset(pressPosition.x.roundToInt(), pressPosition.y.roundToInt()) }) {
         DropdownMenu(expanded = true, onDismissRequest = onDismissMenu,
           modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
@@ -544,6 +559,136 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
     }
+    if (showsAssistantFooterBar) {
+      ChatAssistantFooterBar(
+        messageId = message.id,
+        hasText = message.text.isNotBlank(),
+        onCopy = { onCopy(message.text) },
+        onToggleReadAloud = onQuickReadAloud,
+        isReadingAloud = isReadingAloud,
+        canReadAloud = canReadAloud,
+        onAskInSideChat = onQuickSideChat,
+        onMore = onMore,
+        onDismissMenu = onDismissMenu,
+        menuContent = menuContent,
+      )
+    }
+    }
+  }
+}
+
+@Composable
+private fun ChatAssistantFooterBar(
+  messageId: String,
+  hasText: Boolean,
+  onCopy: () -> Unit,
+  onToggleReadAloud: (() -> Unit)?,
+  isReadingAloud: Boolean,
+  canReadAloud: Boolean,
+  onAskInSideChat: (() -> Unit)?,
+  onMore: () -> Unit,
+  onDismissMenu: () -> Unit,
+  menuContent: (@Composable ColumnScope.() -> Unit)?,
+) {
+  val chat = LocalChatColors.current
+  val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+  var copiedRecently by remember(messageId) { mutableStateOf(false) }
+
+  LaunchedEffect(copiedRecently) {
+    if (copiedRecently) {
+      delay(1_500L)
+      copiedRecently = false
+    }
+  }
+
+  Row(
+    modifier = Modifier
+      .padding(start = 4.dp, top = 2.dp)
+      .height(30.dp)
+      .testTag("message-assistant-footer-$messageId"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    if (hasText) {
+      Box(
+        modifier = Modifier
+          .size(30.dp)
+          .clip(CircleShape)
+          .clickable {
+            onCopy()
+            copiedRecently = true
+          }
+          .testTag("message-quick-copy-$messageId"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          painter = painterResource(if (copiedRecently) R.drawable.action_check_circle else R.drawable.message_copy),
+          contentDescription = stringResource(R.string.assistant_copy),
+          tint = if (copiedRecently) chat.action else iconTint,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      if (onToggleReadAloud != null) {
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .clickable(enabled = canReadAloud) {
+              onToggleReadAloud()
+            }
+            .testTag("message-quick-read-$messageId"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            painter = painterResource(if (isReadingAloud) R.drawable.message_pause else R.drawable.action_speaker),
+            contentDescription = stringResource(if (isReadingAloud) R.string.assistant_pause else R.string.assistant_read_aloud),
+            tint = if (isReadingAloud) chat.action else iconTint.copy(alpha = if (canReadAloud) 1f else 0.4f),
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+      if (onAskInSideChat != null) {
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .clickable { onAskInSideChat() }
+            .testTag("message-quick-side-chat-$messageId"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.chat_dock_conversations),
+            contentDescription = stringResource(R.string.side_chat_ask_action),
+            tint = iconTint,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+    Box(
+      modifier = Modifier
+        .size(30.dp)
+        .clip(CircleShape)
+        .clickable { onMore() }
+        .testTag("message-more-$messageId"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        painter = painterResource(R.drawable.action_more_horizontal),
+        contentDescription = stringResource(R.string.assistant_message_more),
+        tint = iconTint,
+        modifier = Modifier.size(16.dp),
+      )
+      if (menuContent != null) {
+        DropdownMenu(
+          expanded = true,
+          onDismissRequest = onDismissMenu,
+          modifier = Modifier.widthIn(min = 216.dp, max = 280.dp).heightIn(max = 480.dp),
+          shape = themedCorners(18),
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+          content = menuContent,
+        )
+      }
     }
   }
 }
