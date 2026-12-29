@@ -28,6 +28,7 @@ export const STATE_OMIT_TOP_LEVEL_FILES = [
   'agent.sock',
   'update.lock',
   '.xopc-cell-initialized',
+  '.xopc-cell-last-prune',
 ] as const;
 
 export const STATE_OMIT_TOP_LEVEL_DIR_SET: ReadonlySet<string> = new Set(STATE_OMIT_TOP_LEVEL_DIRS);
@@ -45,6 +46,7 @@ export const CLOUD_STATE_SYNC_EXTRA_EXCLUDES = [
   'xopc.db-wal',
   'xopc.db-shm',
   'xopc.db-journal',
+  'xopc.db.pre-upgrade-*.bak',
   'extensions/*/node_modules',
   'extensions/*/.local-app-*',
   'skills/.tmp-*',
@@ -53,6 +55,9 @@ export const CLOUD_STATE_SYNC_EXTRA_EXCLUDES = [
 
 /** Sentinel filename written inside `XOPC_STATE_DIR` once cold-start restore or fresh init succeeds. */
 export const CLOUD_CELL_STATE_INITIALIZED_MARKER = '.xopc-cell-initialized';
+
+/** Local volume timestamp file tracking last successful `restic forget --prune` across hibernations. */
+export const CLOUD_CELL_STATE_LAST_PRUNE_MARKER = '.xopc-cell-last-prune';
 
 /**
  * Build a restic `--exclude-file` pattern list anchored to the absolute `stateDir` path.

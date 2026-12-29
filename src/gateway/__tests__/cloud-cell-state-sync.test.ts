@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -270,5 +270,36 @@ describe('CloudStateSyncService', () => {
     expect(pruneRes.ok).toBe(true);
     expect(backupRes).toMatchObject({ ok: true, snapshotId: 'snap_after_prune' });
     expect(events).toEqual(['start:forget', 'end:forget', 'start:backup', 'end:backup']);
+  });
+
+  it('persists lastPruneAtMs across hibernations and auto-prunes once pruneIntervalMs has elapsed', async () => {
+    const stateDir = createTempStateDir();
+    const t0 = 1_800_000_000_000;
+    const oldPruneMs = t0 - 25 * 60 * 60 * 1_000;
+    writeFileSync(join(stateDir, '.xopc-cell-last-prune'), `${oldPruneMs}\n`);
+
+    const cmds: string[] = [];
+    const runner = vi.fn(async (input: ResticRunInput): Promise<ResticRunOutput> => {
+      const cmd = input.args[0] ?? '';
+      cmds.push(cmd);
+      if (cmd === 'forget') {
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      return { code: 0, stdout: resticSuccessJson('snap_auto_prune'), stderr: '' };
+    });
+
+    const svc = new CloudStateSyncService({
+      env: cloudSyncEnv(),
+      stateDir,
+      runner,
+      now: () => t0,
+    });
+
+    const res = await svc.syncNow({ reason: 'skill_install' });
+    expect(res.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cmds).toEqual(['backup', 'forget']);
+    expect(svc.getStatus().lastPruneAtMs).toBe(t0);
+    expect(readFileSync(join(stateDir, '.xopc-cell-last-prune'), 'utf8').trim()).toBe(String(t0));
   });
 });

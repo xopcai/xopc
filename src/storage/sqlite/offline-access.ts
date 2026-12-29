@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, fsyncSync, openSync, readdirSync, readlinkSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 
 import { windowsDatabaseOwners } from './windows-database-owners.js';
 
@@ -67,8 +67,42 @@ function databaseOwners(databasePath: string): string[] {
   return [...new Set(owners.trim().split(/\s+/).filter(pid => pid && pid !== String(process.pid)))];
 }
 
+function isReadOnlyReplicatorProcess(pid: string): boolean {
+  if (process.platform === 'linux') {
+    try {
+      return readFileSync(`/proc/${pid}/comm`, 'utf8').trim() === 'litestream';
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform !== 'win32') {
+    try {
+      const comm = execFileSync('ps', ['-p', pid, '-o', 'comm='], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      return basename(comm) === 'litestream';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Filter database FD holders to only blocking writer processes.
+ * Read-only WAL replicators such as `litestream` hold open FDs on `xopc.db`
+ * continuously in Cloud Cell mode and must not block pre-upgrade `VACUUM INTO`.
+ */
+export function filterBlockingDatabaseOwners(
+  owners: string[],
+  isReplicator: (pid: string) => boolean = isReadOnlyReplicatorProcess,
+): string[] {
+  return owners.filter((pid) => !isReplicator(pid));
+}
+
 /** Backups require exclusive offline access to the database. */
 export function assertDatabaseOffline(databasePath: string): void {
-  const otherOwners = databaseOwners(databasePath);
+  const otherOwners = filterBlockingDatabaseOwners(databaseOwners(databasePath));
   if (otherOwners.length) throw new Error(`Stop other xopc database processes before backing up: ${otherOwners.join(', ')}`);
 }
