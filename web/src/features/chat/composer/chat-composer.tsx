@@ -114,7 +114,7 @@ export type TouchNextTurnSuggestion = {
   id: string;
   prompt: string;
   disabled: boolean;
-  onAccept: () => void;
+  onSend: () => void;
 };
 
 function isSingleDroppedDirectory(dataTransfer: DataTransfer | null | undefined): boolean {
@@ -781,8 +781,15 @@ export const ChatComposer = memo(function ChatComposer({
     [onBeginEditFollowUp],
   );
 
-  const acceptTouchSuggestionRef = useRef<() => void>(() => {});
-  acceptTouchSuggestionRef.current = acceptNextTurnSuggestion;
+  const sendTouchNextTurnSuggestionRef = useRef<() => void>(() => {});
+  sendTouchNextTurnSuggestionRef.current = () => {
+    if (!suggestionEligible || disabled || sendDisabled || editNeedsPause
+      || editor.valueRef.current.length > 0 || contextRefsRef.current.length > 0) return;
+    const text = nextTurn.accept();
+    if (!text) return;
+    editor.editorRef.current?.blur();
+    void onSend(text, [], thinkingLevelRef.current);
+  };
   const touchSuggestionDisabled = disabled || sendDisabled || editNeedsPause;
   useEffect(() => {
     if (!onTouchNextTurnSuggestionChange) return;
@@ -791,7 +798,7 @@ export const ChatComposer = memo(function ChatComposer({
         id: nextTurn.suggestion.id,
         prompt: nextTurn.suggestion.prompt,
         disabled: touchSuggestionDisabled,
-        onAccept: () => acceptTouchSuggestionRef.current(),
+        onSend: () => sendTouchNextTurnSuggestionRef.current(),
       });
     } else {
       onTouchNextTurnSuggestionChange(null);
