@@ -35,7 +35,10 @@ import { projectUnchangedBrowserReads } from '../memory/repeated-read-projection
 import { detectToolLoops, type RecentToolCall } from '../orchestration/loop-guard.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
 import { tryApplySessionTranscriptHygiene } from '../transcript/transcript-hygiene.js';
+import { projectUnavailableHistoricalTools } from '../transcript/unavailable-tool-projection.js';
 import { projectTurnContextForLlm } from '../turn-context/index.js';
+import type { ModelThinkingValue } from '@xopcai/gateway-contract';
+import { guardStreamAgainstRepeatedOutput } from './repeated-output-guard.js';
 import type { RunXopcEmbeddedTurnParams } from './types.js';
 
 const LOG_PREVIEW_MAX_CHARS = 300;
@@ -134,6 +137,11 @@ export interface TurnLatencyTracker {
   latencyReasoning?: string;
 }
 
+export interface TurnThinkingOverrideState {
+  next?: ModelThinkingValue;
+  lastUsed?: ModelThinkingValue;
+}
+
 export interface TurnStreamPreflightDeps {
   agent: Agent;
   providerStreamFn: Agent['streamFunction'];
@@ -148,6 +156,9 @@ export interface TurnStreamPreflightDeps {
   compactionPolicy: ResolvedCompactionPolicy;
   turnContextBlock: RunXopcEmbeddedTurnParams['turnContextBlock'];
   turnPolicy: RunXopcEmbeddedTurnParams['turnPolicy'];
+  /** Frozen capability tool names for the current run (active + deferred) used for read-time historical tool projection. */
+  frozenToolNames?: ReadonlySet<string>;
+  recoveryThinkingOverride?: TurnThinkingOverrideState;
   gatewayRunStartedMonotonic?: number;
   runAbortSignal: AbortSignal;
   latency: TurnLatencyTracker;
@@ -174,6 +185,8 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
     compactionPolicy,
     turnContextBlock,
     turnPolicy,
+    frozenToolNames,
+    recoveryThinkingOverride,
     gatewayRunStartedMonotonic,
     runAbortSignal,
     latency,
@@ -207,7 +220,18 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
       projectTurnContextForLlm(projectSourceContextsForLlm(sourceMessages), turnContextBlock),
       1, 3, preservePrefix,
     );
-    const hygienicMessages = tryApplySessionTranscriptHygiene(projectedMessages, streamModel) as typeof sourceMessages;
+    const availableToolSet = (() => {
+      if (!frozenToolNames || frozenToolNames.size === 0) return undefined;
+      const merged = new Set(frozenToolNames);
+      for (const tool of getCurrentTools(sourceMessages)) {
+        if (tool?.name) merged.add(tool.name);
+      }
+      return merged;
+    })();
+    const toolAlignedMessages = availableToolSet
+      ? projectUnavailableHistoricalTools(projectedMessages, availableToolSet)
+      : projectedMessages;
+    const hygienicMessages = tryApplySessionTranscriptHygiene(toolAlignedMessages, streamModel) as typeof sourceMessages;
     const recentToolCalls = extractRecentToolCalls(agent.state.messages);
     const loopGuard = detectToolLoops(recentToolCalls);
     if (loopGuard.stalledStreak >= 2 && loopGuard.toolName) {
@@ -305,11 +329,23 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
     const modelRequestStop = turnPolicy?.beforeModelRequest?.(options?.signal ?? runAbortSignal);
     if (modelRequestStop) return createContextErrorStream(streamModel, modelRequestStop);
 
+    const consumedThinkingOverride = recoveryThinkingOverride?.next;
+    if (consumedThinkingOverride !== undefined && recoveryThinkingOverride) {
+      recoveryThinkingOverride.next = undefined;
+      recoveryThinkingOverride.lastUsed = consumedThinkingOverride;
+    }
+    const effectiveOptions = consumedThinkingOverride !== undefined
+      ? {
+          ...options,
+          reasoning: consumedThinkingOverride === 'off' ? undefined : consumedThinkingOverride,
+        }
+      : { ...options };
+
     const promptCacheSnapshot = buildPromptCacheSnapshot({
       model: streamModel,
       systemPrompt: effectiveSystemPrompt,
       tools: effectiveTools,
-      reasoning: options?.reasoning,
+      reasoning: effectiveOptions?.reasoning,
     });
     const promptCacheChanges = observePromptCacheSnapshot(conversationId, promptCacheSnapshot);
 
@@ -345,7 +381,7 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
     latency.currentModelRequestAt = performance.now();
     latency.modelRequestNumber += 1;
     latency.latencyModelRef = `${streamModel.provider}/${streamModel.id}`;
-    latency.latencyReasoning = options?.reasoning;
+    latency.latencyReasoning = effectiveOptions?.reasoning;
     if (latency.firstModelRequestAt === undefined) {
       latency.firstModelRequestAt = latency.currentModelRequestAt;
       const gatewayTiming: Record<string, number> = gatewayRunStartedMonotonic === undefined ? {} : {
@@ -377,16 +413,16 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
       }, 'Embedded first model request ready');
     }
     const sanitizedRequestOptions: Record<string, unknown> = {};
-    if (options) {
+    if (effectiveOptions) {
       for (const key of ['reasoning', 'temperature', 'maxTokens', 'cacheRetention', 'transport', 'thinkingBudgets'] as const) {
-        const val = (options as Record<string, unknown>)[key];
+        const val = (effectiveOptions as Record<string, unknown>)[key];
         if (val !== undefined) sanitizedRequestOptions[key] = val;
       }
     }
     const debugAttributes = buildGenerationDebugAttributes({
       stepIndex: latency.modelRequestNumber,
       modelRef: `${streamModel.provider}/${streamModel.id}`,
-      reasoning: options?.reasoning,
+      reasoning: effectiveOptions?.reasoning,
       systemPrompt: effectiveSystemPrompt,
       tools: effectiveTools,
       messages: recordedContext.messages as unknown as Record<string, unknown>[],
@@ -409,9 +445,56 @@ export function createTurnStreamPreflight(deps: TurnStreamPreflightDeps): Agent[
       runId,
       traceId: runId,
       debugAttributes,
-    }, () => providerStreamFn(streamModel, effectiveContext, { ...options }), {
+    }, () => {
+      const upstreamSignal = effectiveOptions.signal ?? runAbortSignal;
+      const streamAbort = new AbortController();
+      const forwardAbort = () => streamAbort.abort(upstreamSignal.reason);
+      if (upstreamSignal.aborted) {
+        forwardAbort();
+      } else {
+        upstreamSignal.addEventListener('abort', forwardAbort, { once: true });
+      }
+      const detachAbort = () => upstreamSignal.removeEventListener('abort', forwardAbort);
+      const wrapStream = (stream: ReturnType<typeof guardStreamAgainstRepeatedOutput>) => {
+        if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
+          detachAbort();
+          return stream;
+        }
+        const guarded = guardStreamAgainstRepeatedOutput(stream, {
+          model: streamModel,
+          abortController: streamAbort,
+          onDetected: (match) => {
+            log.warn(
+              {
+                conversationId,
+                runId,
+                modelRef: `${streamModel.provider}/${streamModel.id}`,
+                channel: match.channel,
+                period: match.period,
+                repeats: match.repeats,
+                repeatedChars: match.repeatedChars,
+              },
+              `Aborted model stream after detecting repetitive ${match.channel} output loop`,
+            );
+          },
+        });
+        void guarded.result().finally(detachAbort);
+        return guarded;
+      };
+      const created = providerStreamFn(streamModel, effectiveContext, {
+        ...effectiveOptions,
+        signal: streamAbort.signal,
+      });
+      if (created instanceof Promise) {
+        return created.then(wrapStream, (error) => {
+          detachAbort();
+          throw error;
+        });
+      }
+      return wrapStream(created);
+    }, {
       context: recordedContext,
-      reasoning: options?.reasoning,
+      reasoning: effectiveOptions?.reasoning,
     });
   };
 }

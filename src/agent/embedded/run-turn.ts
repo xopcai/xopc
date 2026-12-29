@@ -11,6 +11,7 @@ import type {
   AgentMessage,
   AgentRequestUpdate,
   AgentTurnDecision,
+  ThinkingLevel,
 } from '@earendil-works/pi-agent-core';
 import {
   isRecoverableLength,
@@ -43,7 +44,7 @@ import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
 import { restoreCurrentTurnImages } from './current-turn-images.js';
 import { acquireEmbeddedSessionRunner, evictEmbeddedSessionRunner } from './session-runner.js';
 import { externalPolicyContext } from './tool-metadata.js';
-import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
+import { allowsExecutionTool, filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
 import { recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
 import {
@@ -72,7 +73,13 @@ import { withToolLoopBreaker } from '../tools/tool-loop-breaker.js';
 import {
   createTurnStreamPreflight,
   type TurnLatencyTracker,
+  type TurnThinkingOverrideState,
 } from './turn-stream-preflight.js';
+import {
+  isThinkingOnlyLengthTruncation,
+  stepDownThinkingLevel,
+} from './thinking-recovery.js';
+import { hasCompactedHistorySummary } from '../transcript/unavailable-tool-projection.js';
 import {
   createTurnExecutionState,
   hasTurnStopOrSuspension,
@@ -198,8 +205,10 @@ async function maybeRecoverInterruptedContext(params: {
   onEvent?: RunXopcEmbeddedTurnParams['onEvent'];
   policy: ResolvedCompactionPolicy;
   systemPrompt: string;
+  effectiveThinking: string;
+  recoveryThinkingOverride: TurnThinkingOverrideState;
   recoveryState: { interruptedAttempts: number };
-  onContextRecovered?: () => void;
+  onContextRecovered?: (info: { compacted: boolean }) => void;
 }): Promise<boolean> {
   const assistant = lastAssistantMessage(params.agent.state.messages);
   const errorMessage = getAssistantTurnErrorMessage(params.agent);
@@ -217,12 +226,39 @@ async function maybeRecoverInterruptedContext(params: {
     log.warn({ conversationId: params.conversationId }, 'Context recovery stopped because a tool outcome is unconfirmed');
     return false;
   }
-  if (recoverableLength && (!params.policy.enabled || params.recoveryState.interruptedAttempts >= 1)) {
+  const thinkingOnlyLength = recoverableLength && isThinkingOnlyLengthTruncation(assistant);
+  const currentThinking = params.recoveryThinkingOverride.lastUsed ?? params.effectiveThinking;
+  const steppedDownThinking = thinkingOnlyLength
+    ? stepDownThinkingLevel(currentThinking, getModelThinking(params.model).options)
+    : undefined;
+
+  if (recoverableLength && ((!params.policy.enabled && !steppedDownThinking) || params.recoveryState.interruptedAttempts >= 1)) {
     log.warn({ conversationId: params.conversationId, attempts: params.recoveryState.interruptedAttempts },
       'Truncated response recovery is unavailable or already exhausted');
     return false;
   }
   if (recoverableLength) params.recoveryState.interruptedAttempts += 1;
+
+  if (steppedDownThinking) {
+    params.recoveryThinkingOverride.next = steppedDownThinking;
+    log.warn(
+      {
+        conversationId: params.conversationId,
+        previousThinking: currentThinking,
+        recoveryThinking: steppedDownThinking,
+        reason: 'thinking_only_length',
+      },
+      'Assistant exhausted max tokens during thinking with no visible output; stepping down thinking for one retry',
+    );
+    if (!params.policy.enabled) {
+      params.agent.state.messages = stripTrailingErrorAssistantMessages(recoveryHistory);
+      params.onContextRecovered?.({ compacted: false });
+      params.abortSignal?.throwIfAborted();
+      await params.agent.continue();
+      await params.agent.waitForIdle();
+      return true;
+    }
+  }
 
   const messages = stripTrailingErrorAssistantMessages(params.agent.state.messages);
   log.warn(
@@ -238,7 +274,7 @@ async function maybeRecoverInterruptedContext(params: {
     discardedAttempt: recoverableLength && assistant ? discardedAttempt(assistant) : undefined,
   });
   params.agent.state.messages = stripTrailingErrorAssistantMessages(recovered.messages);
-  params.onContextRecovered?.();
+  params.onContextRecovered?.({ compacted: recovered.status === 'compacted' });
   params.abortSignal?.throwIfAborted();
   await params.agent.continue();
   await params.agent.waitForIdle();
@@ -400,6 +436,28 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     latency.preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
     const { session, reused, piSm } = runner;
     const liveTools = runner.liveTools ?? new Map(tools.map(tool => [tool.name, tool]));
+    const frozenToolNames = new Set<string>(
+      [...tools.map((tool) => tool.name), ...liveTools.keys()].filter(
+        (name) => !isToolDenied(name) && allowsExecutionTool(executionToolPolicy, name),
+      ),
+    );
+    const promoteSessionSearchIfCompacted = (messages: readonly AgentMessage[]) => {
+      if (
+        !liveTools.has('session_search')
+        || isToolDenied('session_search')
+        || !allowsExecutionTool(executionToolPolicy, 'session_search')
+        || !hasCompactedHistorySummary(messages)
+        || typeof session.setActiveToolsByName !== 'function'
+      ) {
+        return;
+      }
+      const activeNames = typeof session.getActiveToolNames === 'function'
+        ? session.getActiveToolNames()
+        : session.agent.state.tools.map((tool) => tool.name);
+      if (!activeNames.includes('session_search')) {
+        session.setActiveToolsByName([...activeNames, 'session_search']);
+      }
+    };
     await runLease.attach(session, async () => session.abort());
     ensureEmbeddedAsyncHandleWakeup();
     const turnDeadline = new AbortController();
@@ -413,10 +471,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     }
     const transcriptStartedAt = performance.now();
     session.agent.state.messages = stripTrailingErrorAssistantMessages(await transcriptRuntime.loadMessages());
+    promoteSessionSearchIfCompacted(session.agent.state.messages);
     const previousAssistant = lastAssistantMessage(session.agent.state.messages);
     latency.preparationTimings.transcriptLoadMs = performance.now() - transcriptStartedAt;
     runner.piSm.setActiveTurnId?.(runId);
     const recoveryState = { interruptedAttempts: 0 };
+    const recoveryThinkingOverride: TurnThinkingOverrideState = {};
     const requestRetryBudget = { continues: 0 };
     let useAuthoritativeProjection = false;
     const basePrepareNextTurn = session.agent.prepareNextTurnWithContext;
@@ -424,10 +484,43 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const prepared = await basePrepareNextTurn?.(turn, signal);
       const currentContext = prepared?.context ?? turn.context;
       const recoverableLength = isRecoverableLengthForModel(turn.message, resolvedModel);
-      if (recoverableLength && (!compactionPolicy.enabled || recoveryState.interruptedAttempts >= 1)) {
+      const thinkingOnlyLength = recoverableLength && isThinkingOnlyLengthTruncation(turn.message);
+      const currentThinking = recoveryThinkingOverride.lastUsed ?? effectiveThinking;
+      const steppedDownThinking = thinkingOnlyLength
+        ? stepDownThinkingLevel(currentThinking, getModelThinking(resolvedModel).options)
+        : undefined;
+      if (recoverableLength && ((!compactionPolicy.enabled && !steppedDownThinking) || recoveryState.interruptedAttempts >= 1)) {
         return prepared;
       }
       if (recoverableLength) recoveryState.interruptedAttempts += 1;
+      if (steppedDownThinking) {
+        recoveryThinkingOverride.next = steppedDownThinking;
+        log.warn(
+          {
+            conversationId,
+            runId,
+            previousThinking: currentThinking,
+            recoveryThinking: steppedDownThinking,
+            phase: 'prepare_next_turn',
+          },
+          'Thinking-only length truncation detected; stepping down thinking for next recovery attempt',
+        );
+        if (!compactionPolicy.enabled) {
+          const discardedCallIds = new Set(discardedAttempt(turn.message).toolCallIds);
+          const cleaned = currentContext.messages.filter(
+            (message) => message !== turn.message
+              && !(message.role === 'toolResult' && discardedCallIds.has(message.toolCallId)),
+          );
+          return {
+            ...prepared,
+            thinkingLevel: steppedDownThinking as ThinkingLevel,
+            context: {
+              ...currentContext,
+              messages: cleaned,
+            },
+          };
+        }
+      }
       try {
         const recovered = await recoverRunContext({
           agent: session.agent,
@@ -442,8 +535,12 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           discardedAttempt: recoverableLength ? discardedAttempt(turn.message) : undefined,
         });
         useAuthoritativeProjection ||= recovered.status === 'compacted';
+        if (recovered.status === 'compacted') {
+          promoteSessionSearchIfCompacted(recovered.messages);
+        }
         return {
           ...prepared,
+          ...(steppedDownThinking ? { thinkingLevel: steppedDownThinking as ThinkingLevel } : {}),
           context: {
             ...currentContext,
             messages: withRecoveredMessages(currentContext.messages, recovered.messages),
@@ -520,6 +617,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       compactionPolicy,
       turnContextBlock: params.turnContextBlock,
       turnPolicy: params.turnPolicy,
+      frozenToolNames,
+      recoveryThinkingOverride,
       gatewayRunStartedMonotonic: params.gatewayRunStartedMonotonic,
       runAbortSignal,
       latency,
@@ -853,10 +952,16 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               transcriptRuntime,
               policy: compactionPolicy,
               systemPrompt: effectiveTurnSystemPrompt,
+              effectiveThinking,
+              recoveryThinkingOverride,
               abortSignal: runAbortSignal,
               onEvent,
               recoveryState,
-              onContextRecovered: () => { useAuthoritativeProjection = true; state.recoveringModel = true; },
+              onContextRecovered: ({ compacted }) => {
+                if (compacted) useAuthoritativeProjection = true;
+                state.recoveringModel = true;
+                promoteSessionSearchIfCompacted(session.agent.state.messages);
+              },
             });
             if (recovered) await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
               ...retryRecoveryOptions,

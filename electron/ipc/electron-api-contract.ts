@@ -826,6 +826,30 @@ export interface ElectronScreenshotShortcutAPI {
   set(shortcut: string): Promise<'ok' | 'invalid' | 'conflict' | 'saveFailed'>;
 }
 
+export interface ElectronWindowExpandRequest {
+  /** Minimum outer window width (px) required for expanded side panels. */
+  minWidth?: number;
+  /** Minimum outer window height (px). */
+  minHeight?: number;
+  /** Optional target outer window width (px), clamped to the active display workArea. */
+  targetWidth?: number;
+  /** Optional target outer window height (px), clamped to the active display workArea. */
+  targetHeight?: number;
+}
+
+export interface ElectronWindowResizeAPI {
+  /**
+   * Expands the window bounds cleanly (clamped to the current display workArea).
+   * Invoke after two renderer animation frames so OS compositors never flash an
+   * unpainted edge when opening docked side panels.
+   */
+  ensureBounds(input: ElectronWindowExpandRequest): Promise<{
+    ok: boolean;
+    resized: boolean;
+    bounds?: BrowserBounds;
+  }>;
+}
+
 export interface ElectronAPI {
   intake?: ElectronIntakeAPI;
   browser?: EmbeddedBrowserAPI;
@@ -848,6 +872,7 @@ export interface ElectronAPI {
   locale?: ElectronLocaleAPI;
   theme?: ElectronThemeAPI;
   fullscreen?: ElectronFullscreenAPI;
+  windowResize?: ElectronWindowResizeAPI;
   spacePopout?: ElectronSpacePopoutAPI;
   sessionWindow?: ElectronSessionWindowAPI;
   system?: ElectronSystemSettingsAPI;

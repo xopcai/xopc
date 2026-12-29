@@ -36,6 +36,14 @@ import {
   type ExecutionToolPolicy,
 } from './execution-tool-policy.js';
 import { externalPolicyContext, getXopcToolMetadata } from './tool-metadata.js';
+import {
+  checkToolArgumentMarkupLeak,
+  extractDeclaredToolProperties,
+} from './tool-argument-guard.js';
+import {
+  isNormalizedToolResultError,
+  recordToolLoopResultFailure,
+} from '../tools/tool-loop-breaker.js';
 import type { RunXopcEmbeddedTurnParams } from './types.js';
 
 export interface TurnExecutionState {
@@ -61,6 +69,7 @@ export interface TurnExecutionState {
   sentVisibleMessage: boolean;
   readonly settledJournalToolCallIds: Set<string>;
   readonly executedToolCallIds: Set<string>;
+  readonly confirmedArgumentSignatures: Set<string>;
   readonly pendingClarificationTools: Map<string, { waitId?: string; kind?: string; reason: string }>;
   readonly pendingSecretTools: Set<string>;
 }
@@ -83,6 +92,7 @@ export function createTurnExecutionState(recoveringModel: boolean): TurnExecutio
     sentVisibleMessage: false,
     settledJournalToolCallIds: new Set<string>(),
     executedToolCallIds: new Set<string>(),
+    confirmedArgumentSignatures: new Set<string>(),
     pendingClarificationTools: new Map(),
     pendingSecretTools: new Set<string>(),
   };
@@ -190,6 +200,28 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     getExecutionAuthority()?.assertTool?.(policyContext.toolCall.name, policyContext.args);
     if (!allowsExecutionTool(executionToolPolicy, policyContext.toolCall.name)) {
       return { block: true, reason: 'Tool is outside this execution scope.' };
+    }
+    const targetTool = liveTools.get(context.toolCall.name)
+      ?? agent.state.tools?.find((tool) => tool.name === context.toolCall.name);
+    const argumentLeak = checkToolArgumentMarkupLeak({
+      toolName: context.toolCall.name,
+      args: context.args,
+      declaredProperties: extractDeclaredToolProperties(targetTool?.parameters),
+      confirmedSignatures: state.confirmedArgumentSignatures,
+    });
+    if (argumentLeak.block && argumentLeak.reason) {
+      log.warn(
+        {
+          conversationId,
+          runId,
+          toolName: context.toolCall.name,
+          leakKind: argumentLeak.kind,
+          field: argumentLeak.field,
+          swallowedField: argumentLeak.swallowedField,
+        },
+        `Blocked tool call due to argument markup leak (${argumentLeak.kind})`,
+      );
+      return { block: true, reason: argumentLeak.reason };
     }
     const currentInteraction = brainStorage
       ? await brainStorage.turnState.getInteractionPolicy(toolPolicyConversationId)
@@ -454,16 +486,28 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
     const scoped = effectiveSignal.aborted
       ? ''
       : context.toolCall.name === 'read_file' ? await instructions.forTool(context.toolCall.name, context.args) : '';
-    const detailsObj = context.result.details as { status?: unknown; ok?: unknown; exitCode?: unknown } | undefined;
-    const normalizedError = context.isError
-      || detailsObj?.ok === false
-      || (typeof detailsObj?.exitCode === 'number' && detailsObj.exitCode !== 0)
-      || ['failed', 'timed_out', 'blocked', 'error'].includes(String(detailsObj?.status ?? ''));
+    const normalizedError = context.isError || isNormalizedToolResultError(context.result);
     const checked = {
       result: { ...context.result, content: [...context.result.content] },
       isError: normalizedError,
     };
     if (browserBreakerNote) checked.result.content.push({ type: 'text', text: browserBreakerNote });
+    // Fallback for tools bypassing wrapToolWithProtection (e.g. native MCP/pi tools); deduplicated by toolCallId.
+    if (checked.isError) {
+      const errorText = checked.result.content
+        .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+      const loopGuardNote = recordToolLoopResultFailure(
+        context.toolCall.name,
+        context.args,
+        errorText,
+        context.toolCall.id,
+      );
+      if (loopGuardNote) {
+        checked.result.content.push({ type: 'text', text: loopGuardNote.trim() });
+      }
+    }
     if (scoped) checked.result.content.unshift({ type: 'text', text: scoped });
     const afterPolicyResult = await turnPolicy?.afterToolCall({
       ...externalPolicyContext(context, liveTools),

@@ -2,6 +2,7 @@
 
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mediaState = vi.hoisted(() => ({ mobile: true }));
@@ -138,5 +139,56 @@ describe('MobileRouteTransition', () => {
     render('/projects/p1/tasks', 'work');
     render('/projects/p1/notes', 'work');
     expect(mountCount).toBe(1);
+  });
+
+  it('freezes outgoing route context with FrozenRouter during push so the exiting view never flashes to the new route', () => {
+    let nav: ReturnType<typeof useNavigate> | null = null;
+
+    function Shell() {
+      const { pathname } = useLocation();
+      nav = useNavigate();
+      return (
+        <MobileRouteTransition pathname={pathname} transitionKey={pathname}>
+          <Outlet />
+        </MobileRouteTransition>
+      );
+    }
+
+    function HubPage() {
+      const { pathname } = useLocation();
+      return <div data-testid="hub-page">HUB:{pathname}</div>;
+    }
+
+    function DetailPage() {
+      const { pathname } = useLocation();
+      return <div data-testid="detail-page">DETAIL:{pathname}</div>;
+    }
+
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/projects']}>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route path="/projects" element={<HubPage />} />
+              <Route path="/projects/:id" element={<DetailPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="hub-page"]')?.textContent).toBe('HUB:/projects');
+
+    // Push into detail route -> frozen layer keeps HUB:/projects while live layer renders DETAIL:/projects/p1.
+    act(() => {
+      nav!('/projects/p1');
+    });
+
+    const frozenLayer = container.querySelector('[data-mobile-route-frozen="true"]');
+    expect(frozenLayer).not.toBeNull();
+    expect(frozenLayer?.textContent).toBe('HUB:/projects');
+
+    const activeLayer = container.querySelector('[data-mobile-route-depth="1"]');
+    expect(activeLayer?.textContent).toBe('DETAIL:/projects/p1');
   });
 });

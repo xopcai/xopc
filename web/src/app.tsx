@@ -2,6 +2,8 @@ import { MotionConfig } from 'motion/react';
 import { lazy, Suspense, use, useEffect, useState } from 'react';
 import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom';
 
+import { AnimationSpeedProvider } from '@/lib/animation-speed';
+
 import { AppShell } from '@/components/shell/app-shell';
 import { RouteErrorFallback } from '@/components/errors/app-error-boundary';
 import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
@@ -268,16 +270,18 @@ function ThemeEffects() {
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <SwrProvider>
-        <ExtensionProvider>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <ThemeEffects />
-            <div className="flex min-h-0 flex-1 flex-col *:min-h-0 *:flex-1">
-              <RouterProvider router={router} />
+      <AnimationSpeedProvider>
+        <SwrProvider>
+          <ExtensionProvider>
+            <div className="flex min-h-0 flex-1 flex-col">
+              <ThemeEffects />
+              <div className="flex min-h-0 flex-1 flex-col *:min-h-0 *:flex-1">
+                <RouterProvider router={router} />
+              </div>
             </div>
-          </div>
-        </ExtensionProvider>
-      </SwrProvider>
+          </ExtensionProvider>
+        </SwrProvider>
+      </AnimationSpeedProvider>
     </MotionConfig>
   );
 }

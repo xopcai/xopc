@@ -64,6 +64,7 @@ import {
   setTrustedDesktopOrigin,
 } from '../ipc/trusted-renderer.js';
 import {
+  computeExpandedWindowBounds,
   registerSessionPermissionHandlers,
   registerWindowShellIpc,
 } from '../ipc/window-shell-ipc.js';
@@ -277,6 +278,7 @@ describe('registerWindowShellIpc authorization checks', () => {
       'window:fullscreen-exit',
       'window:fullscreen-toggle',
       'window:fullscreen-is',
+      'window:ensure-bounds',
     ]) {
       expect(() => handlers.get(channel)!(untrustedEvent)).toThrow(
         'IPC denied from untrusted renderer',
@@ -294,6 +296,32 @@ describe('registerWindowShellIpc authorization checks', () => {
     handlers.get('window:fullscreen-enter')!(trustedEvent);
     handlers.get('window:fullscreen-exit')!(trustedEvent);
     expect(handlers.get('window:fullscreen-is')!(trustedEvent)).toBe(false);
+  });
+
+  it('computes clamped expanded window bounds without overflowing the display workArea', () => {
+    const workArea = { x: 0, y: 25, width: 1512, height: 900 };
+    // Already wide enough -> no resize needed.
+    expect(
+      computeExpandedWindowBounds(
+        { x: 40, y: 60, width: 1480, height: 820 },
+        workArea,
+        { minWidth: 1400 },
+      ),
+    ).toBeNull();
+
+    // Expanding near right edge shifts x left so the window stays completely inside workArea.
+    expect(
+      computeExpandedWindowBounds(
+        { x: 300, y: 60, width: 1200, height: 820 },
+        workArea,
+        { minWidth: 1440 },
+      ),
+    ).toEqual({
+      x: 72,
+      y: 60,
+      width: 1440,
+      height: 820,
+    });
   });
 });
 

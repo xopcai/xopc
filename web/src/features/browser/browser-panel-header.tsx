@@ -1,13 +1,30 @@
 import { Check, CheckCircle2, Copy, Globe, Plus, Sparkles, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { animate, motion, useMotionValue } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { ManagedBrowserTabSummary } from '@xopcai/browser-control-contract';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { useZeroRenderLayoutAnchor } from '@/lib/layout-anchor';
+import {
+  prefersReducedMotion,
+  resolveScaledSpring,
+  useAnimationSpeed,
+} from '@/lib/motion';
 
 import { resolveMuseHeaderStatus } from './browser-activity-presentation';
 import { BrowserStopButton } from './browser-stop-button';
 import { canResumeWait, type ManagedBrowserStatus } from './managed-browser-control';
+import { useBrowserTabStripMotion } from './use-browser-tab-strip-motion';
+
+/** High-elasticity impulse nudge spring (k=3600, c=24) for read-only rage-click feedback. */
+const TAKEOVER_NUDGE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 3600,
+  damping: 24,
+  mass: 1,
+};
 
 function tabDisplayLabel(tab: ManagedBrowserTabSummary, zh: boolean): string {
   if (tab.url && tab.url !== 'about:blank') {
@@ -29,6 +46,9 @@ export function MuseBrowserPanelHeader({
   fallbackNeedsUser = false,
   fallbackActionLabel,
   vaultSlot,
+  takeoverNudgeCount = 0,
+  takeoverHintVisible = false,
+  onDismissTakeoverHint,
   onTakeover,
   onHandback,
   onStop,
@@ -41,12 +61,36 @@ export function MuseBrowserPanelHeader({
   fallbackNeedsUser?: boolean;
   fallbackActionLabel?: string;
   vaultSlot?: ReactNode;
+  takeoverNudgeCount?: number;
+  takeoverHintVisible?: boolean;
+  onDismissTakeoverHint?: () => void;
   onTakeover: () => void;
   onHandback: () => void;
   onStop: () => void;
   onClose?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const speed = useAnimationSpeed();
+  const nudgeX = useMotionValue(0);
+  const lastNudgeRef = useRef(takeoverNudgeCount);
+
+  useEffect(() => {
+    if (takeoverNudgeCount <= lastNudgeRef.current) {
+      lastNudgeRef.current = takeoverNudgeCount;
+      return;
+    }
+    lastNudgeRef.current = takeoverNudgeCount;
+    if (prefersReducedMotion()) return;
+    const scaled = resolveScaledSpring(TAKEOVER_NUDGE_SPRING, speed);
+    const controls = animate(nudgeX, 0, {
+      ...scaled,
+      velocity: 260 * speed,
+    });
+    return () => {
+      controls.stop();
+      nudgeX.jump(0);
+    };
+  }, [nudgeX, speed, takeoverNudgeCount]);
 
   const effectiveStatus = status ?? (fallbackNeedsUser || fallbackActionLabel || fallbackUrl
     ? ({
@@ -137,17 +181,66 @@ export function MuseBrowserPanelHeader({
           </Button>
         ) : null}
         {!ended && !privacyPaused ? (
-          <Button
-            type="button"
-            variant={ownControl ? 'primary' : 'secondary'}
-            className="h-7 rounded-lg px-2.5 text-xs font-medium"
-            disabled={disablePrimary}
-            onClick={ownControl ? onHandback : onTakeover}
-          >
-            {ownControl
-              ? (zh ? '交给助手继续' : 'Hand back')
-              : (zh ? '我来操作' : 'Take over')}
-          </Button>
+          <div className="relative">
+            {/* Impulse spring wrapper: button shakes while detached glass hint stays rock-steady */}
+            <motion.div
+              data-takeover-nudge-button=""
+              style={{ x: nudgeX }}
+            >
+              <Button
+                type="button"
+                variant={ownControl ? 'primary' : 'secondary'}
+                className={cn(
+                  'h-7 rounded-lg px-2.5 text-xs font-medium',
+                  takeoverHintVisible && !ownControl && 'ring-2 ring-accent/55',
+                )}
+                disabled={disablePrimary}
+                onClick={() => {
+                  onDismissTakeoverHint?.();
+                  if (ownControl) onHandback();
+                  else onTakeover();
+                }}
+              >
+                {ownControl
+                  ? (zh ? '交给助手继续' : 'Hand back')
+                  : (zh ? '我来操作' : 'Take over')}
+              </Button>
+            </motion.div>
+
+            {takeoverHintVisible && !ownControl ? (
+              <div
+                role="status"
+                data-rage-click-hint
+                className="absolute right-0 top-[calc(100%+10px)] z-40 w-max max-w-64 rounded-xl border border-edge/85 bg-surface-overlay/92 px-3 py-2 text-xs text-fg shadow-elevated backdrop-blur-xl"
+              >
+                <svg
+                  width="12"
+                  height="6"
+                  viewBox="0 0 12 6"
+                  aria-hidden
+                  className="pointer-events-none absolute -top-[6px] right-4 text-surface-overlay"
+                >
+                  <path d="M0 6L6 0L12 6H0Z" fill="currentColor" />
+                </svg>
+                <div className="flex items-center gap-2">
+                  <span className="leading-snug text-fg">
+                    {zh ? '当前为只读预览，点击「我来操作」接管' : 'Preview is read-only — click Take over to interact'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={disablePrimary}
+                    onClick={() => {
+                      onDismissTakeoverHint?.();
+                      onTakeover();
+                    }}
+                    className="shrink-0 cursor-pointer rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent transition-transform active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {zh ? '接管' : 'Take control'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
         ) : null}
         {onClose ? (
           <button
@@ -186,6 +279,7 @@ export function MuseBrowserTabStrip({
   zh,
   ownControl,
   agentActive = false,
+  tabSnapshots,
   onSelectTab,
   onCloseTab,
   onNewTab,
@@ -194,73 +288,161 @@ export function MuseBrowserTabStrip({
   zh: boolean;
   ownControl: boolean;
   agentActive?: boolean;
+  tabSnapshots?: Readonly<Record<string, string>>;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab?: () => void;
 }) {
+  const {
+    stripRef,
+    tabWidth,
+    widthLocked,
+    previewAnchor,
+    handleCloseWithLock,
+    handleTabPointerEnter,
+    handleTabPointerLeave,
+    handleStripPointerLeave,
+    clearPreview,
+  } = useBrowserTabStripMotion({
+    tabs,
+    canCreateTab: Boolean(ownControl && onNewTab),
+    onCloseTab,
+  });
+
+  const activeTabAnchor = useZeroRenderLayoutAnchor({
+    containerRef: stripRef,
+    targetSelector: '[data-browser-tab-id][data-active="true"]',
+    syncKey: tabs.length > 0,
+  });
+
   if (tabs.length === 0) return null;
+
+  const previewTab = previewAnchor
+    ? tabs.find((tab) => tab.id === previewAnchor.tabId)
+    : undefined;
+  const previewSnapshot = previewTab ? tabSnapshots?.[previewTab.id] : undefined;
+
   return (
-    <div
-      role="tablist"
-      aria-label={zh ? '浏览器标签页' : 'Browser tabs'}
-      data-muse-browser-tabs
-      className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-edge-subtle bg-surface-inset px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-    >
-      {tabs.map((tab) => {
-        const label = tabDisplayLabel(tab, zh);
-        return (
-          <div
-            key={tab.id}
-            className={cn(
-              'group flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-t-md border-b-2 px-2.5 text-xs transition-colors',
-              tab.active
-                ? 'border-accent bg-surface-base font-medium text-fg'
-                : 'border-transparent text-fg-muted hover:bg-surface-hover hover:text-fg',
-            )}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab.active}
-              disabled={!ownControl && !tab.active}
-              onClick={() => { if (!tab.active && ownControl) onSelectTab(tab.id); }}
-              title={tab.url || label}
-              className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left disabled:cursor-default"
-            >
-              {agentActive && tab.active && !ownControl ? (
-                <BrowserAgentRing className="size-3.5" />
-              ) : (
-                <Globe className="size-3.5 shrink-0 opacity-75" aria-hidden />
+    <>
+      <div
+        ref={stripRef}
+        role="tablist"
+        aria-label={zh ? '浏览器标签页' : 'Browser tabs'}
+        data-muse-browser-tabs
+        data-browser-tabs-width-locked={widthLocked ? 'true' : undefined}
+        onPointerLeave={handleStripPointerLeave}
+        onPointerDown={clearPreview}
+        className="relative isolate flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-edge-subtle bg-surface-inset px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <motion.span
+          aria-hidden="true"
+          data-browser-tab-active-indicator=""
+          style={{
+            x: activeTabAnchor.x,
+            width: activeTabAnchor.width,
+            opacity: activeTabAnchor.opacity,
+          }}
+          className="pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 rounded-full bg-accent"
+        />
+        {tabs.map((tab) => {
+          const label = tabDisplayLabel(tab, zh);
+          return (
+            <div
+              key={tab.id}
+              data-browser-tab-id={tab.id}
+              data-active={tab.active ? 'true' : undefined}
+              style={tabWidth ? { width: `${tabWidth}px` } : undefined}
+              onPointerEnter={(event) => handleTabPointerEnter(tab, event.currentTarget, event.pointerType)}
+              onPointerLeave={handleTabPointerLeave}
+              className={cn(
+                'group relative z-[1] flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-xs transition-[width,background-color,color] duration-150 ease-out motion-reduce:transition-none',
+                tab.active
+                  ? 'bg-surface-base font-medium text-fg'
+                  : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
               )}
-              <span className="truncate">{label}</span>
-            </button>
-            {ownControl && tabs.length > 1 ? (
+            >
               <button
                 type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onCloseTab(tab.id);
+                role="tab"
+                aria-selected={tab.active}
+                disabled={!ownControl && !tab.active}
+                onClick={() => {
+                  clearPreview();
+                  if (!tab.active && ownControl) onSelectTab(tab.id);
                 }}
-                aria-label={`${zh ? '关闭标签页' : 'Close tab'} ${label}`}
-                className="inline-flex size-4 shrink-0 items-center justify-center rounded text-fg-subtle opacity-70 hover:bg-surface-hover hover:text-fg hover:opacity-100"
+                title={tab.url || label}
+                className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left disabled:cursor-default"
               >
-                <X className="size-3" aria-hidden />
+                {agentActive && tab.active && !ownControl ? (
+                  <BrowserAgentRing className="size-3.5" />
+                ) : (
+                  <Globe className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                )}
+                <span className="truncate">{label}</span>
               </button>
-            ) : null}
-          </div>
-        );
-      })}
-      {ownControl && onNewTab ? (
-        <button
-          type="button"
-          onClick={onNewTab}
-          aria-label={zh ? '新建标签页' : 'New tab'}
-          title={zh ? '新建标签页' : 'New tab'}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
-        >
-          <Plus className="size-3.5" aria-hidden />
-        </button>
-      ) : null}
-    </div>
+              {ownControl && tabs.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleCloseWithLock(tab.id, event.detail > 0);
+                  }}
+                  aria-label={`${zh ? '关闭标签页' : 'Close tab'} ${label}`}
+                  className="inline-flex size-4 shrink-0 items-center justify-center rounded text-fg-subtle opacity-70 transition-[opacity,background-color,transform] hover:bg-surface-hover hover:text-fg hover:opacity-100 active:scale-[0.94]"
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+        {ownControl && onNewTab ? (
+          <button
+            type="button"
+            onClick={onNewTab}
+            aria-label={zh ? '新建标签页' : 'New tab'}
+            title={zh ? '新建标签页' : 'New tab'}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg"
+          >
+            <Plus className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
+      </div>
+
+      {previewAnchor && previewTab
+        ? (() => {
+            const previewCard = (
+              <div
+                aria-hidden="true"
+                data-browser-tab-preview={previewTab.id}
+                style={{
+                  left: `${Math.max(8, Math.min(previewAnchor.left, (typeof window !== 'undefined' ? window.innerWidth : 1024) - 248))}px`,
+                  top: `${previewAnchor.bottom}px`,
+                }}
+                className="pointer-events-none fixed z-50 w-60 overflow-hidden rounded-xl border border-edge/85 bg-surface-overlay/95 shadow-elevated backdrop-blur-xl"
+              >
+                {previewSnapshot ? (
+                  <img
+                    src={previewSnapshot}
+                    alt=""
+                    className="block aspect-[16/10] w-full border-b border-edge-subtle object-cover object-top"
+                  />
+                ) : null}
+                <div className="px-2.5 py-2">
+                  <p className="truncate text-xs font-medium text-fg">
+                    {previewTab.title?.trim() || tabDisplayLabel(previewTab, zh)}
+                  </p>
+                  {previewTab.url ? (
+                    <p className="mt-0.5 truncate font-mono text-[10.5px] text-fg-subtle">
+                      {previewTab.url}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            );
+            return typeof document !== 'undefined' ? createPortal(previewCard, document.body) : previewCard;
+          })()
+        : null}
+    </>
   );
 }

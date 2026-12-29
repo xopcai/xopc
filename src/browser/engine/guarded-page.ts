@@ -41,6 +41,13 @@ import {
 } from './page-observer.js';
 import type { PlaywrightLiveHandle } from './playwright-live-handle.js';
 import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedDate, SerializedRegExp } from './sandbox-prelude.js';
+import {
+  EVAL_WRITE_GUARD_OK_KEY,
+  EVAL_WRITE_GUARD_VIOLATION_KEY,
+  sanitizeBrowserStatusText,
+  wrapEvaluateWithWriteGuard,
+  type EvaluateWriteGuardViolation,
+} from './script-diagnostics.js';
 import { PageInflightTracker, waitForPageSettled } from './smart-settle.js';
 
 const MAX_NETWORK_LOG = 100;
@@ -48,6 +55,33 @@ const MAX_BUFFERED_RESPONSE_REFS = 40;
 const MAX_NETWORK_BODY_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_CHARS = 24_000;
 const MAX_EVAL_RESULT_CHARS = 32_000;
+const STATUS_REPORT_MIN_INTERVAL_MS = 500;
+const STATUS_REPORT_MAX_EMITS_PER_SCRIPT = 20;
+const MUTATING_RPC_OPS = new Set([
+  'locator.click',
+  'locator.dblclick',
+  'locator.fill',
+  'locator.pressSequentially',
+  'locator.press',
+  'locator.selectOption',
+  'locator.check',
+  'locator.uncheck',
+  'locator.setInputFiles',
+  'ref.click',
+  'ref.dblclick',
+  'ref.fill',
+  'ref.press',
+  'ref.selectOption',
+  'ref.check',
+  'ref.uncheck',
+  'mouse.click',
+  'mouse.down',
+  'mouse.up',
+  'keyboard.press',
+  'keyboard.type',
+  'vault.fill',
+  'vault.fillTotp',
+]);
 const CONSEQUENTIAL_TEXT_RE = /\b(submit|confirm|send|publish|post|delete|remove|destroy|purchase|buy|pay|checkout|order|transfer|wire|place order|sign out|revoke|approve|reject|merge|deploy)\b|提交|确认|发送|发布|删除|移除|购买|支付|下单|结算|转账|撤销|批准|审批|合并|部署/i;
 const PAYMENT_TEXT_RE = /\b(pay now|place order|complete purchase|authorize payment|confirm payment|checkout|wire transfer)\b|立即支付|确认支付|提交订单|确认付款|立即付款|去结算/i;
 
@@ -109,7 +143,13 @@ export interface GuardedPageOptions {
 
 export class GuardedBrowserInterrupt extends Error {
   constructor(
-    readonly code: 'TAKEOVER_REQUIRED' | 'APPROVAL_WAITING' | 'BLOCKED_URL' | 'POLICY_REQUIRES_USER' | 'ABORTED',
+    readonly code:
+      | 'TAKEOVER_REQUIRED'
+      | 'APPROVAL_WAITING'
+      | 'BLOCKED_URL'
+      | 'POLICY_REQUIRES_USER'
+      | 'WRITE_GUARD_BLOCKED'
+      | 'ABORTED',
     message: string,
     readonly takeover?: BrowserTakeoverRequest,
   ) {
@@ -230,6 +270,10 @@ export class GuardedPageController {
   private pendingInterrupt?: GuardedBrowserInterrupt;
   private requestedClose = false;
   private scriptBaseline?: ActionDeltaBaseline;
+  private hadMutatingAction = false;
+  private currentOnStatus?: (activityText: string) => void;
+  private statusEmitCount = 0;
+  private lastStatusEmitAtMs = 0;
 
   private readonly onContextPage = (page: Page) => {
     this.registerPage(page);
@@ -249,6 +293,10 @@ export class GuardedPageController {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  isFormProtected(): boolean {
+    return this.getProtectedState().isActive(this.safePageUrl());
   }
 
   private getProtectedState(page: Page = this.activePage): BrowserProtectedState {
@@ -469,11 +517,18 @@ export class GuardedPageController {
     }
   }
 
-  beginScriptExecution(abortController: AbortController): void {
+  beginScriptExecution(
+    abortController: AbortController,
+    onStatus?: (activityText: string) => void,
+  ): void {
     this.currentAbort = abortController;
     this.currentStartEpoch = this.options.getControlEpoch?.() ?? 0;
     this.pendingInterrupt = undefined;
     this.requestedClose = false;
+    this.hadMutatingAction = false;
+    this.currentOnStatus = onStatus;
+    this.statusEmitCount = 0;
+    this.lastStatusEmitAtMs = 0;
     this.scriptBaseline = {
       url: this.safePageUrl(),
       tabCount: this.getTabsSummary().length,
@@ -487,9 +542,11 @@ export class GuardedPageController {
     interrupt?: GuardedBrowserInterrupt;
     requestedClose: boolean;
     delta?: BrowserActionDelta;
+    hadMutatingAction: boolean;
   } {
     const interrupt = this.pendingInterrupt;
     const requestedClose = this.requestedClose;
+    const hadMutatingAction = this.hadMutatingAction;
     const baseline = this.scriptBaseline;
     let delta: BrowserActionDelta | undefined;
     if (baseline) {
@@ -533,8 +590,10 @@ export class GuardedPageController {
     this.currentAbort = undefined;
     this.pendingInterrupt = undefined;
     this.requestedClose = false;
+    this.hadMutatingAction = false;
+    this.currentOnStatus = undefined;
     this.scriptBaseline = undefined;
-    return { interrupt, requestedClose, delta };
+    return { interrupt, requestedClose, delta, hadMutatingAction };
   }
 
   async switchTabById(tabId: string): Promise<void> {
@@ -601,6 +660,18 @@ export class GuardedPageController {
     this.assertActiveAndEpoch();
     const args = (req.args ? deserializeArgs(req.args) : {}) as Record<string, unknown>;
     const op = req.op;
+    const result = await this.dispatchRpc(op, req, args);
+    if (MUTATING_RPC_OPS.has(op)) {
+      this.hadMutatingAction = true;
+    }
+    return result;
+  }
+
+  private async dispatchRpc(
+    op: string,
+    req: BrowserRpcRequest,
+    args: Record<string, unknown>,
+  ): Promise<BrowserRpcResponse> {
     const maxTimeout = this.options.config.limits.actionTimeoutMs;
     const timeoutMs = typeof args.timeout === 'number' && Number.isFinite(args.timeout) && args.timeout > 0
       ? Math.min(args.timeout, maxTimeout)
@@ -776,7 +847,32 @@ export class GuardedPageController {
         const scriptToEval = isFunction
           ? `((__fn, __arg) => (typeof __fn === 'function' ? __fn(__arg) : __fn))((${expression}\n), ${serializeEvalArg(evalArg)})`
           : expression;
-        const result = await this.activePage.evaluate(scriptToEval);
+        const wrappedEval = wrapEvaluateWithWriteGuard(scriptToEval, {
+          paymentPattern: PAYMENT_TEXT_RE,
+          consequentialPattern: CONSEQUENTIAL_TEXT_RE,
+          blockConsequential: this.options.config.security.consequentialActions !== 'allow',
+          isExpression: isFunction,
+        });
+        const wrappedResult = await this.activePage.evaluate(wrappedEval) as Record<string, unknown> | undefined;
+        if (wrappedResult && typeof wrappedResult === 'object' && EVAL_WRITE_GUARD_VIOLATION_KEY in wrappedResult) {
+          const violation = wrappedResult[EVAL_WRITE_GUARD_VIOLATION_KEY] as EvaluateWriteGuardViolation;
+          if (violation.kind === 'payment') {
+            const reason = `Payment or purchase confirmation ("${violation.label}") requires manual user action.`;
+            this.triggerFatalInterrupt(new GuardedBrowserInterrupt('POLICY_REQUIRES_USER', reason, {
+              category: 'payment',
+              reason,
+              url: redactBrowserUrl(this.safePageUrl()),
+              title: await this.safePageTitle(),
+            }));
+            throw this.pendingInterrupt!;
+          }
+          const reason = `Programmatic form submission or consequential click ("${violation.label}") inside page.evaluate() is blocked by the write guard. Use Playwright locators or page.ref() so security and approval policies can be enforced.`;
+          this.triggerFatalInterrupt(new GuardedBrowserInterrupt('WRITE_GUARD_BLOCKED', reason));
+          throw this.pendingInterrupt!;
+        }
+        const result = wrappedResult && typeof wrappedResult === 'object' && EVAL_WRITE_GUARD_OK_KEY in wrappedResult
+          ? wrappedResult.value
+          : wrappedResult;
         await this.verifyPostActionUrl();
         const sanitized = redactEvalResult(result);
         const json = JSON.stringify(sanitized);
@@ -784,6 +880,28 @@ export class GuardedPageController {
           return this.ok(json.slice(0, MAX_EVAL_RESULT_CHARS) + '… [truncated]');
         }
         return this.ok(sanitized);
+      }
+
+      case 'page.reportStatus': {
+        if (this.getProtectedState().isActive(this.safePageUrl())) {
+          return this.ok({ emitted: false, reason: 'protected_state' });
+        }
+        if (this.statusEmitCount >= STATUS_REPORT_MAX_EMITS_PER_SCRIPT) {
+          return this.ok({ emitted: false, reason: 'limit_reached' });
+        }
+        const now = Date.now();
+        if (this.lastStatusEmitAtMs > 0 && now - this.lastStatusEmitAtMs < STATUS_REPORT_MIN_INTERVAL_MS) {
+          return this.ok({ emitted: false, reason: 'throttled' });
+        }
+        const sanitized = sanitizeBrowserStatusText(args.text);
+        if (!sanitized) {
+          return this.ok({ emitted: false, reason: 'rejected' });
+        }
+        this.statusEmitCount += 1;
+        this.lastStatusEmitAtMs = now;
+        this.options.liveHandle.emitOverlay({ phase: 'acting', label: sanitized, targetRect: null });
+        this.currentOnStatus?.(sanitized);
+        return this.ok({ emitted: true, text: sanitized });
       }
 
       case 'page.networkLog': {
@@ -1578,11 +1696,19 @@ export class GuardedPageController {
     const currentUrl = this.safePageUrl();
     const dupCheck = this.writeGuard.isDuplicateSubmit(currentUrl, meta.tag, meta.text || label);
     if (dupCheck.duplicate) {
-      throw new Error(dupCheck.reason);
+      this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+        'WRITE_GUARD_BLOCKED',
+        dupCheck.reason ?? `Duplicate consequential submit ("${meta.text || label}") blocked by write guard.`,
+      ));
+      throw this.pendingInterrupt!;
     }
     const policy = this.options.config.security.consequentialActions;
     if (policy === 'deny') {
-      throw new Error(`Consequential browser action ("${meta.text || label}") is denied by security policy.`);
+      this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+        'WRITE_GUARD_BLOCKED',
+        `Consequential browser action ("${meta.text || label}") is denied by security policy.`,
+      ));
+      throw this.pendingInterrupt!;
     }
     if (policy === 'ask' && this.options.requestApproval) {
       const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
@@ -1600,7 +1726,11 @@ export class GuardedPageController {
         throw this.pendingInterrupt!;
       }
       if (decision !== 'approved') {
-        throw new Error(`User declined browser action: "${meta.text || label}".`);
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'WRITE_GUARD_BLOCKED',
+          `User declined browser action: "${meta.text || label}".`,
+        ));
+        throw this.pendingInterrupt!;
       }
     }
     this.writeGuard.recordSubmit(currentUrl, meta.tag, meta.text || label);
@@ -1674,10 +1804,20 @@ export class GuardedPageController {
     const currentUrl = this.safePageUrl();
     const dupCheck = this.writeGuard.isDuplicateSubmit(currentUrl, info.tag || 'button', label || 'submit');
     if (dupCheck.duplicate) {
-      throw new Error(dupCheck.reason);
+      this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+        'WRITE_GUARD_BLOCKED',
+        dupCheck.reason ?? `Duplicate consequential click ("${label || 'submit'}") blocked by write guard.`,
+      ));
+      throw this.pendingInterrupt!;
     }
     const policy = this.options.config.security.consequentialActions;
-    if (policy === 'deny') throw new Error(`Consequential click ("${label || 'submit'}") is denied by policy.`);
+    if (policy === 'deny') {
+      this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+        'WRITE_GUARD_BLOCKED',
+        `Consequential click ("${label || 'submit'}") is denied by policy.`,
+      ));
+      throw this.pendingInterrupt!;
+    }
     if (policy === 'ask' && this.options.requestApproval) {
       const vp = this.options.liveHandle.getViewport();
       const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
@@ -1694,7 +1834,13 @@ export class GuardedPageController {
         ));
         throw this.pendingInterrupt!;
       }
-      if (decision !== 'approved') throw new Error(`User declined click on "${label || 'submit'}".`);
+      if (decision !== 'approved') {
+        this.triggerFatalInterrupt(new GuardedBrowserInterrupt(
+          'WRITE_GUARD_BLOCKED',
+          `User declined click on "${label || 'submit'}".`,
+        ));
+        throw this.pendingInterrupt!;
+      }
     }
     this.writeGuard.recordSubmit(currentUrl, info.tag || 'button', label || 'submit');
   }

@@ -6,6 +6,7 @@ import { ProgressiveBlur } from '@/components/ui/progressive-blur';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 import { AutomationConfigurationPanel } from '@/features/automations/automation-task-card';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
+import { AssistanceCredentialHost } from '@/features/browser/assistance-credential-host';
 import { ChatFloatingBrowserBar } from '@/features/browser/chat-floating-browser-bar';
 import { AgentHandoffDialog } from '@/features/chat/agent-selection/agent-handoff-dialog';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
@@ -52,6 +53,7 @@ import { isMediaTimelineId } from '@/features/chat/media-generation-replies';
 import { MessageList, type ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import { NextTurnSuggestionChip } from '@/features/chat/messages/next-turn-suggestion-chip';
 import { useAssistantSendTransition } from '@/features/chat/messages/use-assistant-send-transition';
+import { launchComposerDraftFlyIn } from '@/features/chat/composer/draft-fly-in';
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
@@ -414,6 +416,12 @@ export function ChatPage({
     loadingMore: session.loadingMore,
     loadMoreMessages: session.loadMoreMessages,
   });
+
+  const cancelDraftFlyInRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    cancelDraftFlyInRef.current?.();
+    cancelDraftFlyInRef.current = null;
+  }, [chatConversationId]);
 
   useEffect(() => {
     if (!automationWorkspace || !atBottom || !automationTimelineEntries?.length) return;
@@ -1535,7 +1543,20 @@ export function ChatPage({
                         void projectComposer.send(item.prompt, []);
                         return;
                       }
-                      pushWelcomeDraftSeed(item.prompt);
+                      const scopeRoot = composerDockRef.current?.closest('section, main, [data-chat-shell]') ?? document;
+                      const sourceElement = Array.from(
+                        scopeRoot.querySelectorAll<HTMLElement>('[data-welcome-idea-id]'),
+                      ).find((node) => node.dataset.welcomeIdeaId === item.id) ?? null;
+                      cancelDraftFlyInRef.current?.();
+                      cancelDraftFlyInRef.current = launchComposerDraftFlyIn({
+                        text: item.prompt,
+                        sourceElement,
+                        composerContainer: composerDockRef.current,
+                        onCommit: () => {
+                          cancelDraftFlyInRef.current = null;
+                          pushWelcomeDraftSeed(item.prompt);
+                        },
+                      });
                     }}
                     onDismiss={showCustomWelcomeIdeas ? handleDismissCustomWelcomeIdea : welcomeIdeas.dismiss}
                   />
@@ -1651,6 +1672,8 @@ export function ChatPage({
           onClose={closeSourceNoteSaveDialog}
           onConfirm={() => void handleConfirmSourceNoteSave()}
         />
+
+        <AssistanceCredentialHost conversationId={chatConversationId ?? null} />
 
         <AgentHandoffDialog
           open={agents.pendingHandoffTargetAgentId !== null}

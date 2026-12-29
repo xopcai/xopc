@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
-import { memo, useMemo, useRef } from 'react';
-import type { KeyboardEvent, PointerEvent } from 'react';
+import { motion } from 'motion/react';
+import { memo, useMemo, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { SidebarFooter } from '@/components/shell/sidebar-footer';
 import { DEFAULT_VISIBLE_NAV_ITEMS, SidebarNavItems } from '@/components/shell/sidebar-nav-items';
@@ -8,6 +8,7 @@ import { SidebarTaskList } from '@/components/shell/sidebar-task-list';
 import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useZeroRenderLayoutAnchor } from '@/lib/layout-anchor';
 import { useLocaleStore } from '@/stores/locale-store';
 import {
   clampVisibleAppCount,
@@ -17,6 +18,49 @@ import {
 } from '@/stores/nav-order-store';
 
 const NAV_ITEM_PITCH_PX = 38;
+
+/**
+ * Zero-re-render sliding active pill for primary sidebar navigation using pure
+ * `offsetParent` coordinates wired directly to MotionValues.
+ */
+function SidebarAnchoredNavTrack({
+  collapsed = false,
+  children,
+}: {
+  collapsed?: boolean;
+  children: ReactNode;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const anchor = useZeroRenderLayoutAnchor({
+    containerRef: trackRef,
+    targetSelector: 'a[aria-current="page"]',
+  });
+
+  return (
+    <div
+      ref={trackRef}
+      data-sidebar-anchored-nav="true"
+      className="relative isolate flex flex-col gap-0.5"
+    >
+      <motion.span
+        aria-hidden="true"
+        data-sidebar-nav-anchor=""
+        style={{
+          x: anchor.x,
+          y: anchor.y,
+          width: anchor.width,
+          height: anchor.height,
+          opacity: anchor.opacity,
+        }}
+        className={cn(
+          'pointer-events-none absolute left-0 top-0 z-0 bg-surface-active',
+          collapsed ? 'rounded-xl' : 'rounded-lg',
+        )}
+      />
+      {children}
+    </div>
+  );
+}
 
 /**
  * Isolated top-of-sidebar header: owns the `visibleAppCount` subscription and
@@ -101,9 +145,9 @@ const SidebarScrollHeader = memo(function SidebarScrollHeader({
       </div>
 
       <nav className="px-4" aria-label="Main">
-        <div className="flex flex-col gap-0.5">
+        <SidebarAnchoredNavTrack>
           <SidebarNavItems onNavigate={onNavigate} visibleLimit={visibleAppCount} />
-        </div>
+        </SidebarAnchoredNavTrack>
       </nav>
 
       <div
@@ -156,9 +200,9 @@ export const SidebarNav = memo(function SidebarNav({
 
       {collapsed ? (
         <nav className="app-sidebar-nav-scroll app-sidebar-scroll-fade min-h-0 flex-1 overflow-y-auto px-1.5 pb-8 pt-4" aria-label="Main">
-          <div className="flex flex-col gap-0.5">
+          <SidebarAnchoredNavTrack collapsed>
             <SidebarNavItems collapsed onNavigate={onNavigate} visibleLimit={DEFAULT_VISIBLE_NAV_ITEMS} />
-          </div>
+          </SidebarAnchoredNavTrack>
         </nav>
       ) : null}
 

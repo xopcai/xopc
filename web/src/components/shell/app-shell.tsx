@@ -2,7 +2,7 @@ import { ExternalIntakeHost } from '@/features/chat/external-intake-host';
 import { GlobalScreenshotHost } from '@/features/screenshot/global-screenshot-host';
 import { MobilePrimaryNav } from '@/components/shell/mobile-primary-nav';
 import { MobileRouteTransition } from '@/components/shell/mobile-route-transition';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
 
@@ -48,6 +48,7 @@ import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { NavDragHost } from '@/features/navigation/nav-drag-overlay';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
 import { subscribeAppEvent } from '@/lib/app-events';
+import { ensureDesktopWindowBoundsLockstep } from '@/lib/electron-window-lockstep';
 import {
   APP_CLOSE_ACTIVE_EVENT,
   installActiveRegionTracker,
@@ -156,6 +157,28 @@ function AppShellContent() {
   const updateReminder = useUpdateReminder();
   const workspaceOverride = useRightWorkspaceStore((s) => s.conversationIdOverride);
   const [workspaceDockedWidth, setWorkspaceDockedWidth] = useState(0);
+  const prevWorkspaceDockedWidthRef = useRef(0);
+  const pendingWorkspaceExpandRef = useRef(false);
+
+  // Two-frame pre-paint lockstep: when a docked side workspace opens on desktop,
+  // let Chromium paint the expanded layout before requesting wider Electron bounds.
+  useEffect(() => {
+    const prev = prevWorkspaceDockedWidthRef.current;
+    prevWorkspaceDockedWidthRef.current = workspaceDockedWidth;
+    if (workspaceDockedWidth <= 0) {
+      pendingWorkspaceExpandRef.current = false;
+      return undefined;
+    }
+    if (prev === 0) {
+      pendingWorkspaceExpandRef.current = true;
+    }
+    if (!pendingWorkspaceExpandRef.current) return undefined;
+    const targetMinWidth = Math.min(1480, Math.round(820 + workspaceDockedWidth));
+    return ensureDesktopWindowBoundsLockstep(
+      { minWidth: targetMinWidth },
+      () => { pendingWorkspaceExpandRef.current = false; },
+    );
+  }, [workspaceDockedWidth]);
   const parentConversationId = useChatRouteConversationId(pathname);
   const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');
   const isAutomationsPath = pathname === '/tasks/automations' || pathname === '/automations';

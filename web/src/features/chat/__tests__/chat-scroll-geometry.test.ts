@@ -6,6 +6,7 @@ import {
   chatTimelineAnchorIndex,
   fastScrollChatTo,
   isNearChatBottom,
+  scrollChatToBottomWithMomentum,
   scrollChatToEnd,
 } from '@/features/chat/scroll/chat-scroll-geometry';
 
@@ -148,6 +149,93 @@ describe('fastScrollChatTo', () => {
       expect(onFinish).toHaveBeenCalledOnce();
     } finally {
       nowSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('scrollChatToBottomWithMomentum', () => {
+  it('teleports to 3000px above bottom when distance exceeds 5000px, then springs smoothly to tail', () => {
+    let now = 1000;
+    const frames: Array<(t: number) => void> = [];
+    const scrollTo = vi.fn(({ top }: { top: number }) => { el.scrollTop = top; });
+    const el = {
+      scrollTop: 500,
+      scrollHeight: 12_600,
+      clientHeight: 600,
+      scrollTo,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLElement;
+
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: (cb: (t: number) => void) => {
+        frames.push(cb);
+        return frames.length;
+      },
+      cancelAnimationFrame: vi.fn(),
+    });
+
+    try {
+      const onFinish = vi.fn();
+      scrollChatToBottomWithMomentum(el, { onFinish });
+      // maxTop = 12000, rawDistance = 11500 > 5000 -> teleports to 12000 - 3000 = 9000.
+      expect(el.scrollTop).toBe(9000);
+      expect(onFinish).not.toHaveBeenCalled();
+
+      // Advance 60ms: should advance monotonically toward 12000.
+      now = 1060;
+      frames.shift()!(now);
+      expect(el.scrollTop).toBeGreaterThan(9000);
+      expect(el.scrollTop).toBeLessThan(12_000);
+
+      // Advance to settle (~800ms).
+      now = 1800;
+      frames.shift()!(now);
+      expect(el.scrollTop).toBe(12_000);
+      expect(scrollTo).toHaveBeenCalledWith({ top: 12_000, behavior: 'auto' });
+      expect(onFinish).toHaveBeenCalledOnce();
+    } finally {
+      nowSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('cancels immediately on user wheel interaction', () => {
+    const cancelAnimationFrame = vi.fn();
+    const listeners = new Map<string, Set<EventListener>>();
+    const el = {
+      scrollTop: 0,
+      scrollHeight: 4000,
+      clientHeight: 600,
+      scrollTo: vi.fn(),
+      addEventListener: (name: string, fn: EventListener) => {
+        const set = listeners.get(name) ?? new Set();
+        set.add(fn);
+        listeners.set(name, set);
+      },
+      removeEventListener: (name: string, fn: EventListener) => {
+        listeners.get(name)?.delete(fn);
+      },
+    } as unknown as HTMLElement;
+
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: () => 99,
+      cancelAnimationFrame,
+    });
+
+    try {
+      const onFinish = vi.fn();
+      scrollChatToBottomWithMomentum(el, { onFinish });
+      for (const handler of listeners.get('wheel') ?? []) {
+        handler(new Event('wheel'));
+      }
+      expect(cancelAnimationFrame).toHaveBeenCalledWith(99);
+      expect(onFinish).toHaveBeenCalledOnce();
+    } finally {
       vi.unstubAllGlobals();
     }
   });

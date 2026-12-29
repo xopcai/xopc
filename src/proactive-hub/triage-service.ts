@@ -9,10 +9,12 @@ import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
 import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import { assistantConversationState } from '../assistant/conversation-state.js';
 import {
+  acknowledgeProactiveDeliveryReceipt,
   buildEventDeliveryDedupeKey,
   buildTaskDeliveryDedupeKey,
   buildTaskSubjectKey,
   getUsedInferredDailyMessages,
+  isProactiveItemUrgent,
   proactiveDeliveryGovernor,
 } from './proactivity/delivery-governor.js';
 import { getProactivitySettings, hasModelCallBudget, isQuiet, reserveModelCall } from './proactivity/settings.js';
@@ -849,6 +851,20 @@ export class ProactiveHubService {
     const personal = getAssistant(ownerId);
     if (!personal || personal.state !== 'ready') return;
 
+    const dueItems = listProactiveInboxItems(ownerId, { now })
+      .filter(item => item.tier === 'tier_s_chat' && item.state === 'ready' && !item.conversationEntryId)
+      .sort((a, b) => {
+        const aUrgent = isProactiveItemUrgent(a, now) ? 1 : 0;
+        const bUrgent = isProactiveItemUrgent(b, now) ? 1 : 0;
+        if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+        if (aUrgent === 1) return a.validUntil - b.validUntil;
+        const urgencyDiff = (b.provenance.score?.urgency ?? 0) - (a.provenance.score?.urgency ?? 0);
+        if (urgencyDiff !== 0) return urgencyDiff;
+        return a.createdAt - b.createdAt;
+      });
+    if (dueItems.length === 0) return;
+
+    const hasAnyUrgent = isProactiveItemUrgent(dueItems[0]!, now);
     const preflight = proactiveDeliveryGovernor.check({
       ownerId,
       conversationId: personal.conversationId,
@@ -857,11 +873,9 @@ export class ProactiveHubService {
       isAvailable: this.deps.isConversationAvailable,
       now,
       stopped: this.stopped,
+      urgent: hasAnyUrgent,
     });
     if (!preflight.allowed) return;
-
-    const dueItems = listProactiveInboxItems(ownerId, { now })
-      .filter(item => item.tier === 'tier_s_chat' && item.state === 'ready' && !item.conversationEntryId);
 
     for (const item of dueItems) {
       if (item.validUntil <= now) {
@@ -898,6 +912,7 @@ export class ProactiveHubService {
         continue;
       }
 
+      const urgent = isProactiveItemUrgent(item, now);
       const dedupeKey = item.provenance.matchedTaskId
         ? buildTaskDeliveryDedupeKey(item.provenance.matchedTaskId, item.provenance.matchedWaitId ?? item.id)
         : buildEventDeliveryDedupeKey(item.id);
@@ -917,14 +932,15 @@ export class ProactiveHubService {
           dedupeKey,
           subjectKey,
           surface: 'proactive_hub',
+          urgent,
         });
         if (!reserved.allowed) {
           const perItemSkip = reserved.reason === 'duplicate_delivery' || reserved.reason === 'subject_stopped';
-          return { entryId: null, stopBatch: !perItemSkip };
+          return { entryId: null, deliveryId: undefined, stopBatch: !perItemSkip };
         }
         const transcriptId = readCurrentTranscriptId(db, personal.conversationId);
         if (!transcriptId) {
-          return { entryId: null, stopBatch: true };
+          return { entryId: null, deliveryId: undefined, stopBatch: true };
         }
         const textLines = [
           `**${item.title}**`,
@@ -957,7 +973,7 @@ export class ProactiveHubService {
           display: true,
           timestamp: now,
         });
-        return { entryId: entry.entry_id, stopBatch: false };
+        return { entryId: entry.entry_id, deliveryId: reserved.deliveryId, stopBatch: false };
       });
 
       if (txResult.stopBatch) {
@@ -965,7 +981,11 @@ export class ProactiveHubService {
       }
 
       if (txResult.entryId) {
-        markProactiveConversationDelivered(ownerId, item.id, txResult.entryId, now);
+        try {
+          markProactiveConversationDelivered(ownerId, item.id, txResult.entryId, now);
+        } finally {
+          acknowledgeProactiveDeliveryReceipt(ownerId, txResult.deliveryId, now);
+        }
         emitSessionTranscriptUpdate({ conversationId: personal.conversationId });
         this.deps.onConversationEscalated?.(personal.conversationId, item.id, item);
       }

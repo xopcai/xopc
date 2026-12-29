@@ -15,6 +15,10 @@ export interface SessionApprovalGrant {
   label: string;
   grantedAt: number;
   toolName?: string;
+  /** Optional schema/contract digest bound to permissive session grants; drift forces re-confirmation. */
+  contractDigest?: string;
+  /** Optional subject/connector revision bound to permissive session grants; re-auth/upgrade forces re-confirmation. */
+  subjectRevision?: string;
 }
 
 export interface ApprovalRememberScope {
@@ -268,11 +272,39 @@ export function isSessionApprovalRemembered(params: {
   transcriptId?: string;
   signature: string;
   principalId?: string;
+  contractDigest?: string;
+  subjectRevision?: string;
 }): boolean {
   const principal = params.principalId ?? 'local-owner';
-  return listSessionApprovalGrants(params.conversationId, params.transcriptId).some(
-    (grant) => grant.signature === params.signature && grant.principalId === principal,
-  );
+  const transcriptId = resolveTranscriptId(params.conversationId, params.transcriptId);
+  const allGrants = readRawGrants(params.conversationId);
+  let drifted = false;
+  let matched = false;
+
+  const remaining = allGrants.filter((grant) => {
+    if (grant.transcriptId !== transcriptId) return true;
+    if (grant.signature !== params.signature || grant.principalId !== principal) return true;
+
+    const digestDrifted =
+      (params.contractDigest !== undefined || grant.contractDigest !== undefined)
+      && grant.contractDigest !== params.contractDigest;
+    const revisionDrifted =
+      (params.subjectRevision !== undefined || grant.subjectRevision !== undefined)
+      && grant.subjectRevision !== params.subjectRevision;
+
+    if (digestDrifted || revisionDrifted) {
+      drifted = true;
+      return false;
+    }
+    matched = true;
+    return true;
+  });
+
+  // Auto-evict stale permissive grants whose tool contract or subject revision drifted.
+  if (drifted) {
+    writeRawGrants(params.conversationId, remaining);
+  }
+  return matched;
 }
 
 export function rememberSessionApproval(params: {
@@ -282,12 +314,19 @@ export function rememberSessionApproval(params: {
   label: string;
   principalId?: string;
   toolName?: string;
+  contractDigest?: string;
+  subjectRevision?: string;
 }): SessionApprovalGrant {
   const transcriptId = resolveTranscriptId(params.conversationId, params.transcriptId);
   const principalId = params.principalId ?? 'local-owner';
-  const current = listSessionApprovalGrants(params.conversationId, transcriptId);
-  const existing = current.find(
-    (grant) => grant.signature === params.signature && grant.principalId === principalId,
+  const allGrants = readRawGrants(params.conversationId);
+  const existing = allGrants.find(
+    (grant) =>
+      grant.transcriptId === transcriptId
+      && grant.signature === params.signature
+      && grant.principalId === principalId
+      && grant.contractDigest === params.contractDigest
+      && grant.subjectRevision === params.subjectRevision,
   );
   if (existing) return existing;
   const created: SessionApprovalGrant = {
@@ -299,8 +338,13 @@ export function rememberSessionApproval(params: {
     label: params.label,
     grantedAt: Date.now(),
     ...(params.toolName ? { toolName: params.toolName } : {}),
+    ...(params.contractDigest ? { contractDigest: params.contractDigest } : {}),
+    ...(params.subjectRevision ? { subjectRevision: params.subjectRevision } : {}),
   };
-  writeRawGrants(params.conversationId, [...current, created]);
+  const deduped = allGrants.filter(
+    (grant) => !(grant.transcriptId === transcriptId && grant.signature === params.signature && grant.principalId === principalId),
+  );
+  writeRawGrants(params.conversationId, [...deduped, created]);
   return created;
 }
 

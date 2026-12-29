@@ -46,7 +46,9 @@ import { ToolConcurrencyController, resolveToolLockMode } from './concurrency.js
 import type { ToolConcurrencyController as ToolConcurrencyControllerType } from './concurrency.js';
 import {
   checkToolLoopBeforeExecute,
+  isNormalizedToolResultError,
   recordToolLoopFailure,
+  recordToolLoopResultFailure,
   recordToolLoopSuccess,
   ToolLoopCircuitOpenError,
 } from './tool-loop-breaker.js';
@@ -609,7 +611,7 @@ export async function executeToolWithProtection<TDetails>(
   const toolName = tool.name;
   const hints = readToolHints(tool);
 
-  checkToolLoopBeforeExecute(toolName, params);
+  checkToolLoopBeforeExecute(toolName, params, toolCallId);
 
   const startTime = Date.now();
   try {
@@ -675,7 +677,20 @@ export async function executeToolWithProtection<TDetails>(
         getSecretConversationId: fullConfig.getSecretConversationId,
       },
     );
-    recordToolLoopSuccess(toolName, params);
+    if (isNormalizedToolResultError(result)) {
+      const errorText = Array.isArray(result.content)
+        ? result.content
+            .filter((part): part is { type: 'text'; text: string } => part?.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text)
+            .join('\n')
+        : '';
+      const loopHint = recordToolLoopResultFailure(toolName, params, errorText, toolCallId);
+      if (loopHint && Array.isArray(result.content)) {
+        result.content = [...result.content, { type: 'text', text: loopHint.trim() }];
+      }
+    } else {
+      recordToolLoopSuccess(toolName, params);
+    }
     notifyToolStateMutation(tool, fullConfig.onToolMutatedState);
     log.debug(
       { tool: toolName, durationMs: Date.now() - startTime, success: true },
@@ -700,7 +715,7 @@ export async function executeToolWithProtection<TDetails>(
         'Tool execution timed out',
       );
       const timeoutErr = new Error(`Tool '${toolName}' timed out after ${error.timeoutMs}ms`, { cause: error });
-      throw recordToolLoopFailure(toolName, params, timeoutErr);
+      throw recordToolLoopFailure(toolName, params, timeoutErr, toolCallId);
     }
 
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -709,7 +724,7 @@ export async function executeToolWithProtection<TDetails>(
       'Tool execution failed',
     );
     const wrappedErr = error instanceof Error ? error : new Error(errorMessage);
-    throw recordToolLoopFailure(toolName, params, wrappedErr);
+    throw recordToolLoopFailure(toolName, params, wrappedErr, toolCallId);
   }
 }
 

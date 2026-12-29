@@ -98,6 +98,8 @@ html[data-nav-more-open="true"] iframe {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    font-kerning: normal;
+    text-autospace: normal;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     font-size: 100%;
@@ -122,6 +124,52 @@ html[data-nav-more-open="true"] iframe {
     font-size: 0.9375rem;
     line-height: 1.47059;
     letter-spacing: -0.006em;
+    /* Desktop-native inverted selection policy: app chrome stays non-selectable by default,
+     * while content, message bodies, editors, code blocks, and inputs opt into text selection. */
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Relax tight Latin negative tracking for CJK scripts so ideographs breathe cleanly. */
+  :lang(zh),
+  :lang(ja),
+  :lang(ko) {
+    letter-spacing: 0;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  [contenteditable=""],
+  [role="textbox"],
+  [role="log"],
+  [role="alert"],
+  pre,
+  code,
+  kbd,
+  samp,
+  blockquote,
+  dd,
+  table td,
+  table th,
+  .select-text,
+  [data-selectable="true"],
+  .prose,
+  .markdown-body,
+  .markdown-content,
+  .markdown-render-boundary,
+  [data-streamdown],
+  .chat-user-message,
+  [data-chat-message-row] article,
+  [data-chat-find-text],
+  .ProseMirror,
+  .tiptap,
+  .cm-editor,
+  .cm-content,
+  .xterm,
+  .xterm-screen {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   #root {
@@ -145,9 +193,13 @@ html[data-nav-more-open="true"] iframe {
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Pause offscreen or background-tab ambient loops to protect mobile battery and frame rate. */
+  /* Pause offscreen or background-tab ambient loops (including pseudo-elements) to protect battery and frame rate. */
   [data-ambient-paused="true"],
-  [data-ambient-paused="true"] * {
+  [data-ambient-paused="true"]::before,
+  [data-ambient-paused="true"]::after,
+  [data-ambient-paused="true"] *,
+  [data-ambient-paused="true"] *::before,
+  [data-ambient-paused="true"] *::after {
     animation-play-state: paused !important;
   }
 
@@ -257,6 +309,12 @@ html[data-nav-more-open="true"] iframe {
     cursor: not-allowed;
     opacity: 0.5;
   }
+}
+
+/* Sidebar active links delegate their background fill to the gliding layout-anchor pill
+ * (unlayered so it overrides Tailwind utility bg-surface-active on descendant nav links). */
+[data-sidebar-anchored-nav="true"] a[aria-current="page"] {
+  background-color: transparent;
 }
 
 @layer components {
@@ -1468,13 +1526,38 @@ body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialo
 }
 
 .xopc-personal-thinking {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 84px;
-  height: 54px;
+  height: 50px;
   border-radius: 999px;
   background: var(--color-surface-hover);
+  transform-origin: left bottom;
+}
+
+.xopc-personal-thinking::before,
+.xopc-personal-thinking::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  background: var(--color-surface-hover);
+  pointer-events: none;
+}
+
+.xopc-personal-thinking::before {
+  left: -3px;
+  bottom: -4px;
+  width: 14px;
+  height: 14px;
+}
+
+.xopc-personal-thinking::after {
+  left: -10px;
+  bottom: -9px;
+  width: 7px;
+  height: 7px;
 }
 
 .xopc-personal-thinking-dots {
@@ -1485,11 +1568,42 @@ body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialo
 }
 
 .xopc-personal-thinking-dots i {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--color-fg-subtle);
   opacity: 0.65;
+}
+
+@keyframes xopc-personal-thinking-body {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes xopc-personal-thinking-tail-lg {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes xopc-personal-thinking-tail-sm {
+  0%, 100% {
+    transform: scale(0.86);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
 }
 
 @keyframes xopc-personal-thinking-dot {
@@ -1498,18 +1612,48 @@ body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialo
     transform: translateY(0) scale(0.96);
   }
   30% {
-    opacity: 0.85;
-    transform: translateY(-2px) scale(1.04);
+    opacity: 0.88;
+    transform: translateY(-2px) scale(1.06);
+  }
+}
+
+@keyframes xopc-reply-unfurl {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 18% 0 0 round 14px);
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0 round 0px);
+    transform: translateY(0);
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Staggered prime-like breathing periods (1900ms / 900ms / 700ms) avoid mechanical sync. */
+  .xopc-personal-thinking {
+    animation: xopc-personal-thinking-body 1900ms ease-in-out infinite;
+  }
+
+  .xopc-personal-thinking::before {
+    animation: xopc-personal-thinking-tail-lg 900ms ease-in-out infinite;
+  }
+
+  .xopc-personal-thinking::after {
+    animation: xopc-personal-thinking-tail-sm 700ms ease-in-out infinite;
+  }
+
   .xopc-personal-thinking-dots i {
     animation: xopc-personal-thinking-dot 1.2s ease-in-out infinite;
   }
 
   .xopc-personal-thinking-dots i:nth-child(2) { animation-delay: 150ms; }
   .xopc-personal-thinking-dots i:nth-child(3) { animation-delay: 300ms; }
+
+  .xopc-reply-unfurl {
+    animation: xopc-reply-unfurl 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 /**
@@ -2167,21 +2311,6 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
 .assistant-activity-enter {
   animation: assistant-activity-enter 180ms ease-out both;
 }
-.assistant-activity-disclosure {
-  display: grid;
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  transition: grid-template-rows 200ms ease-out, visibility 200ms;
-}
-.assistant-activity-disclosure[data-chat-height-motion] {
-  display: block;
-  grid-template-rows: none;
-  transition: none;
-}
-.assistant-activity-disclosure[data-open='true'] {
-  grid-template-rows: 1fr;
-  visibility: visible;
-}
 .assistant-activity-disclosure[data-open='false'] .assistant-activity-busy {
   animation: none;
 }
@@ -2197,14 +2326,73 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes xopc-step-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+@keyframes xopc-step-text-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+    filter: blur(2px);
+  }
+}
+@keyframes xopc-step-shimmer-sweep {
+  0% {
+    -webkit-mask-position: -60% 0;
+    mask-position: -60% 0;
+    opacity: 0;
+  }
+  12%, 82% {
+    opacity: 1;
+  }
+  100% {
+    -webkit-mask-position: 160% 0;
+    mask-position: 160% 0;
+    opacity: 0;
+  }
+}
+.xopc-step-text-in {
+  animation: xopc-step-text-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.xopc-step-text-out {
+  animation: xopc-step-text-out 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.xopc-step-shimmer-band {
+  color: color-mix(in srgb, var(--color-fg) 82%, white);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 44%, #000 56%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 44%, #000 56%, transparent 100%);
+  -webkit-mask-size: 38% 100%;
+  mask-size: 38% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  opacity: 0;
+  animation: xopc-step-shimmer-sweep 1800ms linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .assistant-activity-busy, .assistant-activity-enter { animation: none; }
+  .assistant-activity-busy,
+  .assistant-activity-enter,
+  .xopc-step-text-in,
+  .xopc-step-text-out { animation: none; }
+  .xopc-step-shimmer-band { display: none; }
   .assistant-activity-shimmer {
     animation: none;
     background: none;
     color: var(--color-fg-muted);
   }
-  .assistant-activity-disclosure { transition: none; }
 }
 
 .workspace-menu {

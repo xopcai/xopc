@@ -1,6 +1,6 @@
 import { renderUserTurnDocument } from '@xopcai/gateway-contract';
 import { ChevronDown, ChevronUp, Clock, CornerUpLeft } from 'lucide-react';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AttachmentPreviewDialog } from '@/features/chat/attachments/attachment-preview-dialog';
@@ -61,6 +61,7 @@ import { useChatSessionStore } from '@/features/chat/session/chat-session-store'
 import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useAmbientAnimationActive } from '@/lib/use-ambient-animation-active';
 import { useLocaleStore } from '@/stores/locale-store';
 
 /** Isolated so ordinary message bubbles do not subscribe to React Router location updates. */
@@ -487,6 +488,30 @@ export const MessageBubble = memo(function MessageBubble({
   const swipeContainerRef = useRef<HTMLElement | null>(null);
   const swipeContentRef = useRef<HTMLDivElement | null>(null);
   const swipeBadgeRef = useRef<HTMLDivElement | null>(null);
+  const thinkingBubbleRef = useRef<HTMLDivElement | null>(null);
+  const thinkingAmbientActive = useAmbientAnimationActive(thinkingBubbleRef, {
+    enabled: showPersonalThinkingBubble,
+  });
+  const wasPersonalThinkingRef = useRef(false);
+  const [unfurlFromThinking, setUnfurlFromThinking] = useState(false);
+
+  useEffect(() => {
+    if (showPersonalThinkingBubble) {
+      wasPersonalThinkingRef.current = true;
+      setUnfurlFromThinking(false);
+      return;
+    }
+    if (wasPersonalThinkingRef.current && (displayForFlow?.length ?? 0) > 0) {
+      wasPersonalThinkingRef.current = false;
+      setUnfurlFromThinking(true);
+    }
+  }, [displayForFlow?.length, showPersonalThinkingBubble]);
+
+  useEffect(() => {
+    if (!unfurlFromThinking) return;
+    const timer = window.setTimeout(() => setUnfurlFromThinking(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [unfurlFromThinking]);
   const canReplyToThisMessage = Boolean(
     onReplyMessage
     && !readonly
@@ -623,7 +648,7 @@ export const MessageBubble = memo(function MessageBubble({
               </span>
             ) : null}
 
-            <div className="flex min-w-0 flex-col gap-2">
+            <div data-user-bubble-content={isUser ? '' : undefined} className="flex min-w-0 flex-col gap-2">
               {isUser && message.replyTo ? (
                 <MessageReplyQuote
                   replyTo={message.replyTo}
@@ -633,7 +658,13 @@ export const MessageBubble = memo(function MessageBubble({
               ) : null}
 
               {showPersonalThinkingBubble ? (
-                <div className="xopc-personal-thinking" role="status" aria-label={m.chat.thinkingLabel}>
+                <div
+                  ref={thinkingBubbleRef}
+                  data-ambient-paused={!thinkingAmbientActive ? 'true' : undefined}
+                  className="xopc-personal-thinking"
+                  role="status"
+                  aria-label={m.chat.thinkingLabel}
+                >
                   <span className="xopc-personal-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
                 </div>
               ) : null}
@@ -656,6 +687,7 @@ export const MessageBubble = memo(function MessageBubble({
                       'relative min-w-0',
                       'flex flex-col gap-3',
                       isUser && !userMessageExpanded && 'overflow-hidden',
+                      unfurlFromThinking && 'xopc-reply-unfurl',
                     )}
                     style={isUser && !userMessageExpanded ? { maxHeight: `calc(${userMaxCollapsedLines}lh)` } : undefined}
                   >

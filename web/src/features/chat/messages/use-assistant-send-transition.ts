@@ -3,58 +3,28 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 import type { ComposerDispatchReceipt, ComposerDraft } from '@/features/chat/composer/composer.types';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
+  getGlobalAnimationSpeed,
   prefersReducedMotion,
-  SEND_FLIGHT_SPRING,
+  resolveScaledDuration,
   SEND_FLIGHT_TOTAL_MS,
-  SEND_FLIGHT_VERTICAL_LAG_MS,
 } from '@/lib/motion';
+
+import {
+  buildSendFlightKeyframes,
+  buildSendFlightMorphKeyframes,
+  readSendFlightRadii,
+  sampleSendFlightSpring,
+  toSendFlightBox,
+} from './send-flight-geometry';
+
+export { buildSendFlightKeyframes, sampleSendFlightSpring };
 
 type Point = { left: number; top: number; right: number; bottom: number };
 type PendingSend = { id: string; source: Point; timeout: number };
 
-const KEYFRAME_STEPS = 24;
-
 function visibleWithin(rect: Point, viewport: Point): boolean {
   return rect.bottom > viewport.top && rect.top < viewport.bottom
     && rect.right > viewport.left && rect.left < viewport.right;
-}
-
-/**
- * Closed-form unit step response for an underdamped spring (ζ < 1) starting
- * from rest at 0 and settling to 1 with natural subtle overshoot.
- */
-export function sampleSendFlightSpring(timeSec: number): number {
-  if (timeSec <= 0) return 0;
-  const { stiffness: k, damping: c, mass: m } = SEND_FLIGHT_SPRING;
-  const omega0 = Math.sqrt(k / m);
-  const zeta = c / (2 * Math.sqrt(k * m));
-  const sqrtOneMinusZetaSq = Math.sqrt(Math.max(1e-6, 1 - zeta * zeta));
-  const omegaD = omega0 * sqrtOneMinusZetaSq;
-  const decay = Math.exp(-zeta * omega0 * timeSec);
-  return 1 - decay * (Math.cos(omegaD * timeSec) + (zeta / sqrtOneMinusZetaSq) * Math.sin(omegaD * timeSec));
-}
-
-/**
- * Pre-samples a two-channel L-shaped trajectory onto compositor keyframes:
- * horizontal motion leads immediately while vertical rise lags by 95ms,
- * producing a crisp "sweep into column, then lift and settle" physical feel.
- */
-export function buildSendFlightKeyframes(dx: number, dy: number): Keyframe[] {
-  const frames: Keyframe[] = [];
-  for (let i = 0; i <= KEYFRAME_STEPS; i++) {
-    const progress = i / KEYFRAME_STEPS;
-    const elapsedMs = progress * SEND_FLIGHT_TOTAL_MS;
-    const isFinal = i === KEYFRAME_STEPS;
-    const hx = isFinal ? 1 : sampleSendFlightSpring(elapsedMs / 1000);
-    const hy = isFinal ? 1 : sampleSendFlightSpring(Math.max(0, elapsedMs - SEND_FLIGHT_VERTICAL_LAG_MS) / 1000);
-    const x = isFinal ? 0 : Number((dx * (1 - hx)).toFixed(2));
-    const y = isFinal ? 0 : Number((dy * (1 - hy)).toFixed(2));
-    frames.push({
-      offset: Number(progress.toFixed(4)),
-      transform: `translate3d(${x}px, ${y}px, 0)`,
-    });
-  }
-  return frames;
 }
 
 function animateSend(source: Point, bubble: HTMLElement, viewport: HTMLElement): () => void {
@@ -66,23 +36,93 @@ function animateSend(source: Point, bubble: HTMLElement, viewport: HTMLElement):
   if (typeof bubble.animate !== 'function') return () => {};
   const article = bubble.closest<HTMLElement>('article');
   if (article) article.style.animation = 'none';
-  // Keep the real bubble in the transcript so reconciliation cannot strand a
-  // hidden row. The two-channel spring preserves physical continuity from composer.
+
+  // Keep the real bubble mounted in the transcript so reconciliation cannot strand
+  // a hidden row. When an inner content container is present and both boxes have
+  // non-zero area, run full box-morphing FLIP with inverse content scale and
+  // elliptical border-radius compensation; otherwise fall back to dual-channel translate.
   const settledTarget = bubble.getBoundingClientRect();
+  const sourceWidth = Math.max(0, source.right - source.left);
+  const sourceHeight = Math.max(0, source.bottom - source.top);
+  const targetWidth = Math.max(0, settledTarget.right - settledTarget.left);
+  const targetHeight = Math.max(0, settledTarget.bottom - settledTarget.top);
   const dx = source.left - settledTarget.left;
   const dy = source.top - settledTarget.top;
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return () => {};
-
-  const keyframes = buildSendFlightKeyframes(dx, dy);
-  let animation: Animation;
-  try {
-    animation = bubble.animate(keyframes, {
-      duration: SEND_FLIGHT_TOTAL_MS,
-      easing: 'linear',
-    });
-  } catch {
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sourceWidth - targetWidth) < 1 && Math.abs(sourceHeight - targetHeight) < 1) {
     return () => {};
   }
+
+  const speed = getGlobalAnimationSpeed();
+  const durationMs = Math.round(resolveScaledDuration(SEND_FLIGHT_TOTAL_MS, speed));
+  const content = bubble.querySelector<HTMLElement>('[data-user-bubble-content]');
+  const canMorphBox = Boolean(
+    content
+    && typeof content.animate === 'function'
+    && sourceWidth > 8
+    && sourceHeight > 8
+    && targetWidth > 8
+    && targetHeight > 8,
+  );
+
+  let animation: Animation | null = null;
+  let contentAnimation: Animation | null = null;
+  let prevOverflow = '';
+  let prevTransformOrigin = '';
+  let prevContentTransformOrigin = '';
+
+  try {
+    if (canMorphBox && content) {
+      const bubbleStyle = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(bubble) : null;
+      const targetRadii = readSendFlightRadii(bubbleStyle, targetWidth, targetHeight, 16);
+      const fromBox = toSendFlightBox(source);
+      const toBox = toSendFlightBox(settledTarget, targetRadii);
+      const contentRect = content.getBoundingClientRect();
+      const targetPaddingLeft = contentRect.width > 0 ? Math.max(0, contentRect.left - settledTarget.left) : 16;
+      const initialTextOffsetPx = -(fromBox.width - toBox.width) / 2 + Math.max(0, targetPaddingLeft - 16);
+
+      const { bubbleFrames, contentFrames } = buildSendFlightMorphKeyframes(
+        fromBox,
+        toBox,
+        initialTextOffsetPx,
+      );
+
+      prevOverflow = bubble.style.overflow;
+      prevTransformOrigin = bubble.style.transformOrigin;
+      prevContentTransformOrigin = content.style.transformOrigin;
+      bubble.style.overflow = 'clip';
+      bubble.style.transformOrigin = 'center';
+      content.style.transformOrigin = 'center';
+      bubble.dataset.sendFlightActive = 'true';
+
+      animation = bubble.animate(bubbleFrames, {
+        duration: durationMs,
+        easing: 'linear',
+      });
+      contentAnimation = content.animate(contentFrames, {
+        duration: durationMs,
+        easing: 'linear',
+      });
+    } else {
+      const keyframes = buildSendFlightKeyframes(dx, dy);
+      animation = bubble.animate(keyframes, {
+        duration: durationMs,
+        easing: 'linear',
+      });
+    }
+  } catch {
+    animation?.cancel();
+    contentAnimation?.cancel();
+    if (canMorphBox && content) {
+      bubble.style.overflow = prevOverflow;
+      bubble.style.transformOrigin = prevTransformOrigin;
+      content.style.transformOrigin = prevContentTransformOrigin;
+      delete bubble.dataset.sendFlightActive;
+    }
+    return () => {};
+  }
+
+  if (!animation) return () => {};
+  const activeAnimation = animation;
 
   let finished = false;
   let restoreTimer: number | undefined;
@@ -94,11 +134,18 @@ function animateSend(source: Point, bubble: HTMLElement, viewport: HTMLElement):
     viewport.removeEventListener('wheel', finish);
     viewport.removeEventListener('touchstart', finish);
     window.removeEventListener('resize', finish);
-    animation.cancel();
+    activeAnimation.cancel();
+    contentAnimation?.cancel();
+    if (canMorphBox && content) {
+      bubble.style.overflow = prevOverflow;
+      bubble.style.transformOrigin = prevTransformOrigin;
+      content.style.transformOrigin = prevContentTransformOrigin;
+      delete bubble.dataset.sendFlightActive;
+    }
   };
   const onScroll = () => {
-    // The bubble's own animated rect moves every frame. Check its layout row
-    // instead, allowing automatic tail scrolling to accompany the flight.
+    // Check the layout row rather than the animated bubble rect so automatic
+    // tail scrolling accompanies the flight cleanly without false cancellation.
     const row = bubble.closest<HTMLElement>('[data-chat-message-row]');
     if (!bubble.isConnected || (row && !visibleWithin(row.getBoundingClientRect(), viewport.getBoundingClientRect()))) finish();
   };
@@ -107,8 +154,8 @@ function animateSend(source: Point, bubble: HTMLElement, viewport: HTMLElement):
   viewport.addEventListener('touchstart', finish, { passive: true });
   window.addEventListener('resize', finish);
   // Settle interrupted animations promptly, including background tabs.
-  restoreTimer = window.setTimeout(finish, SEND_FLIGHT_TOTAL_MS + 150);
-  void animation.finished.then(finish, finish);
+  restoreTimer = window.setTimeout(finish, durationMs + 150);
+  void activeAnimation.finished.then(finish, finish);
   return finish;
 }
 
@@ -137,8 +184,11 @@ export function useAssistantSendTransition({
 
   const onDispatched = useCallback((receipt: ComposerDispatchReceipt, source: DOMRect, draft: ComposerDraft) => {
     clear();
-    if (!enabled || draft.attachments.length > 0 || draft.contextRefs.length > 0
-      || !draft.text.trim()
+    const hasContent = Boolean(
+      draft.text.trim() || draft.attachments.length > 0 || draft.contextRefs.length > 0,
+    );
+    if (!enabled
+      || !hasContent
       || document.visibilityState === 'hidden'
       || prefersReducedMotion()) return;
 

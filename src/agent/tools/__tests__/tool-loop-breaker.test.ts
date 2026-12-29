@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { executeToolWithProtection } from '../executor.js';
-import { ToolLoopCircuitOpenError, withToolLoopBreaker } from '../tool-loop-breaker.js';
+import {
+  isNormalizedToolResultError,
+  recordToolLoopResultFailure,
+  ToolLoopCircuitOpenError,
+  withToolLoopBreaker,
+} from '../tool-loop-breaker.js';
 
 function createFailingTool(name = 'web_fetch', failTimes = 10): {
   tool: AgentTool<any, any>;
@@ -109,9 +114,105 @@ describe('ToolLoopBreaker (L1 circuit breaker)', () => {
         expect.unreachable('expected error');
       } catch (err) {
         expect((err as Error).message).toContain('[Loop Guard]');
+        expect((err as Error).message).toContain('Received arguments:');
+        expect((err as Error).message).toContain('"mode":"err"');
         expect((err as { status?: number }).status).toBe(502);
         expect((err as { code?: string }).code).toBe('bad_gateway');
       }
+    });
+  });
+
+  it('tracks non-throwing structured error results and echoes redacted received arguments', async () => {
+    const executeMock = vi.fn(async (_id: string, _params: { cmd: string; apiKey: string }) => ({
+      content: [{ type: 'text' as const, text: 'Command exited with status 1: missing flag' }],
+      details: { ok: false, exitCode: 1 },
+    }));
+    const tool: AgentTool<any, any> = {
+      name: 'exec_command',
+      label: 'exec_command',
+      description: 'shell',
+      parameters: Type.Object({ cmd: Type.String(), apiKey: Type.String() }),
+      execute: executeMock,
+    };
+
+    await withToolLoopBreaker(async () => {
+      const r1 = await executeToolWithProtection(tool, 'r1', { cmd: 'ls --bad', apiKey: 'sk-secret-123' });
+      expect(r1.content).toHaveLength(1);
+      const r2 = await executeToolWithProtection(tool, 'r2', { cmd: 'ls --bad', apiKey: 'sk-secret-123' });
+      expect(r2.content).toHaveLength(1);
+
+      // 3rd identical structured failure appends [Loop Guard] echoing exact received args with secret redacted
+      const r3 = await executeToolWithProtection(tool, 'r3', { cmd: 'ls --bad', apiKey: 'sk-secret-123' });
+      const joined = r3.content.map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+      expect(joined).toContain('[Loop Guard]');
+      expect(joined).toContain('"cmd":"ls --bad"');
+      expect(joined).toContain('"apiKey":"[redacted]"');
+      expect(joined).not.toContain('sk-secret-123');
+
+      // 4th identical attempt is hard-blocked before execution
+      await expect(
+        executeToolWithProtection(tool, 'r4', { cmd: 'ls --bad', apiKey: 'sk-secret-123' }),
+      ).rejects.toBeInstanceOf(ToolLoopCircuitOpenError);
+      expect(executeMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('resets identical-failure streak when error message changes for the same arguments', async () => {
+    let attempt = 0;
+    const tool: AgentTool<any, any> = {
+      name: 'web_fetch',
+      label: 'web_fetch',
+      description: 'fetch',
+      parameters: Type.Object({ url: Type.String() }),
+      execute: async () => {
+        attempt += 1;
+        if (attempt <= 2) throw new Error('HTTP 502 Bad Gateway');
+        throw new Error('HTTP 404 Not Found');
+      },
+    };
+
+    await withToolLoopBreaker(async () => {
+      await expect(executeToolWithProtection(tool, 'm1', { url: 'https://x.test' })).rejects.toThrow('502');
+      await expect(executeToolWithProtection(tool, 'm2', { url: 'https://x.test' })).rejects.toThrow('502');
+      // Different error resets identical streak to 1 instead of triggering warning
+      await expect(executeToolWithProtection(tool, 'm3', { url: 'https://x.test' })).rejects.not.toThrow(/\[Loop Guard\]/);
+    });
+  });
+
+  it('does not treat browser assistance/approval waiting results as errors and does not self-reset circuit on circuit_open errors', async () => {
+    expect(isNormalizedToolResultError({ details: { status: 'waiting' } })).toBe(false);
+    expect(isNormalizedToolResultError({ details: { kind: 'browser_assistance_required', ok: false } })).toBe(false);
+    expect(isNormalizedToolResultError({ details: { kind: 'browser_approval_waiting', ok: false } })).toBe(false);
+    expect(isNormalizedToolResultError({ details: { ok: false, exitCode: 1 } })).toBe(true);
+
+    const { tool, executeMock } = createFailingTool('web_fetch', 10);
+    await withToolLoopBreaker(async () => {
+      await expect(executeToolWithProtection(tool, 'c1', { url: 'https://dup.test' })).rejects.toThrow('HTTP 500');
+      await expect(executeToolWithProtection(tool, 'c2', { url: 'https://dup.test' })).rejects.toThrow('HTTP 500');
+      await expect(executeToolWithProtection(tool, 'c3', { url: 'https://dup.test' })).rejects.toThrow(/\[Loop Guard\]/);
+      await expect(executeToolWithProtection(tool, 'c4', { url: 'https://dup.test' })).rejects.toBeInstanceOf(
+        ToolLoopCircuitOpenError,
+      );
+
+      // Simulate afterToolCall receiving the circuit-open error for c4 (or another call): must NOT reset streak to 1
+      recordToolLoopResultFailure(
+        'web_fetch',
+        { url: 'https://dup.test' },
+        'tool_loop_circuit_open: Tool "web_fetch" failed 3 consecutive times',
+        'c4',
+      );
+      recordToolLoopResultFailure(
+        'web_fetch',
+        { url: 'https://dup.test' },
+        'tool_loop_circuit_open: Tool "web_fetch" failed 3 consecutive times',
+        'c4-other',
+      );
+
+      // 5th identical attempt must remain hard-blocked without executing the tool
+      await expect(executeToolWithProtection(tool, 'c5', { url: 'https://dup.test' })).rejects.toBeInstanceOf(
+        ToolLoopCircuitOpenError,
+      );
+      expect(executeMock).toHaveBeenCalledTimes(3);
     });
   });
 });

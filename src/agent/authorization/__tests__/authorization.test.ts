@@ -371,4 +371,86 @@ describe('risk classifier and authorization decision matrix', () => {
       label: 'Allow sharing `reports/q4.pdf` this session',
     });
   });
+
+  it('enforces asymmetric override semantics: explicit ask ignores session grants and disallows remember', () => {
+    const sendMsg = classifyToolAction({
+      toolName: 'message',
+      args: { channel: 'telegram', chatId: '12345', text: 'hi' },
+      workspaceRoot: workspace,
+    });
+    const evalRes = evaluateAuthorizationDecision({
+      approvalTier: 'auto',
+      mode: 'default',
+      classification: sendMsg,
+      explicitToolMode: 'ask',
+      remembered: true,
+    });
+    expect(evalRes.outcome).toBe('ask');
+    expect(evalRes.allowedDecisions).toEqual(['approve', 'deny']);
+  });
+
+  it('invalidates permissive session grants when contractDigest or subjectRevision drifts', () => {
+    const conv = 'conv-contract-drift';
+    rememberSessionApproval({
+      conversationId: conv,
+      signature: 'mcp:mcp__github__create_issue',
+      label: 'Allow create_issue this session',
+      toolName: 'mcp__github__create_issue',
+      contractDigest: 'digest-v1',
+      subjectRevision: 'rev-1',
+    });
+
+    // Exact contract and revision match
+    expect(isSessionApprovalRemembered({
+      conversationId: conv,
+      signature: 'mcp:mcp__github__create_issue',
+      contractDigest: 'digest-v1',
+      subjectRevision: 'rev-1',
+    })).toBe(true);
+
+    // Contract schema digest drift invalidates and evicts the permissive grant
+    expect(isSessionApprovalRemembered({
+      conversationId: conv,
+      signature: 'mcp:mcp__github__create_issue',
+      contractDigest: 'digest-v2',
+      subjectRevision: 'rev-1',
+    })).toBe(false);
+    expect(listSessionApprovalGrants(conv)).toHaveLength(0);
+
+    // Subject/connector re-auth revision drift also invalidates permissive grants
+    rememberSessionApproval({
+      conversationId: conv,
+      signature: 'tool:connector:gmail:send',
+      label: 'Allow gmail send',
+      contractDigest: 'digest-a',
+      subjectRevision: 'oauth-rev-1',
+    });
+    expect(isSessionApprovalRemembered({
+      conversationId: conv,
+      signature: 'tool:connector:gmail:send',
+      contractDigest: 'digest-a',
+      subjectRevision: 'oauth-rev-2',
+    })).toBe(false);
+    expect(listSessionApprovalGrants(conv)).toHaveLength(0);
+  });
+
+  it('preserves session grants across different transcriptIds within the same conversation', () => {
+    const conv = 'conv-multi-transcript';
+    rememberSessionApproval({
+      conversationId: conv,
+      transcriptId: 'tx-1',
+      signature: 'tool:message',
+      label: 'Allow message in tx-1',
+    });
+    rememberSessionApproval({
+      conversationId: conv,
+      transcriptId: 'tx-2',
+      signature: 'tool:send_media',
+      label: 'Allow send_media in tx-2',
+    });
+    expect(listSessionApprovalGrants(conv, 'tx-1')).toHaveLength(1);
+    expect(listSessionApprovalGrants(conv, 'tx-2')).toHaveLength(1);
+    expect(isSessionApprovalRemembered({ conversationId: conv, transcriptId: 'tx-1', signature: 'tool:message' })).toBe(true);
+    expect(isSessionApprovalRemembered({ conversationId: conv, transcriptId: 'tx-2', signature: 'tool:send_media' })).toBe(true);
+  });
 });

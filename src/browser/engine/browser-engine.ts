@@ -13,6 +13,10 @@ import {
   type GuardedPageController,
 } from './guarded-page.js';
 import { buildBrowserSandboxSource, type BrowserRpcRequest } from './sandbox-prelude.js';
+import {
+  classifyBrowserScriptError,
+  type BrowserScriptErrorMeta,
+} from './script-diagnostics.js';
 
 const SANDBOX_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024;
 const DEFAULT_SCRIPT_TIMEOUT_MS = 30_000;
@@ -33,6 +37,7 @@ export interface BrowserScriptRunOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   driverLabel?: string;
+  onStatus?: (activityText: string) => void;
 }
 
 export interface BrowserScriptOutcome {
@@ -44,7 +49,8 @@ export interface BrowserScriptOutcome {
   url?: string;
   title?: string;
   takeover?: BrowserTakeoverRequest;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; errorMeta?: BrowserScriptErrorMeta };
+  effectUncertain?: boolean;
   requestedClose?: boolean;
 }
 
@@ -74,7 +80,7 @@ export class BrowserCodeEngine {
       }
     }
 
-    controller.beginScriptExecution(abortController);
+    controller.beginScriptExecution(abortController, options.onStatus);
 
     const capturedImages: Array<{ data: string; mimeType: string }> = [];
     const sandbox = new CodemodeSandbox({
@@ -106,21 +112,27 @@ export class BrowserCodeEngine {
         store: initialStore,
       });
 
-      const { interrupt, requestedClose, delta } = controller.endScriptExecution();
+      const { interrupt, requestedClose, delta, hadMutatingAction } = controller.endScriptExecution();
       const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
 
       const allImages = [...capturedImages, ...extractImages(result.output)];
 
       if (interrupt) {
+        const diag = classifyBrowserScriptError(interrupt.message, {
+          code: interrupt.code,
+          formProtected: controller.isFormProtected(),
+        });
+        const hintLine = diag.hint ? `\n[Hint: ${diag.hint}]` : '';
         return {
           ok: false,
-          text: `${factsHeader}\n${interrupt.message}`,
+          text: `${factsHeader}\n${interrupt.message}${hintLine}`,
           images: allImages,
           factsHeader,
           url: finalUrl,
           title: finalTitle,
           takeover: interrupt.takeover,
-          error: { code: interrupt.code, message: interrupt.message },
+          error: { code: interrupt.code, message: interrupt.message, errorMeta: diag.errorMeta },
+          ...(hadMutatingAction && interrupt.code === 'ABORTED' ? { effectUncertain: true } : {}),
           requestedClose,
         };
       }
@@ -146,10 +158,17 @@ export class BrowserCodeEngine {
         : result.error.kind === 'aborted'
           ? 'ABORTED'
           : 'SCRIPT_ERROR';
+      const diag = classifyBrowserScriptError(errMsg, {
+        code,
+        formProtected: controller.isFormProtected(),
+      });
+      const effectUncertain = hadMutatingAction && (code === 'TIMEOUT' || code === 'ABORTED' || diag.errorMeta.reason === 'target_closed');
       const consoleLogs = formatConsoleLines(result.output);
       const text = [
         factsHeader,
         `Error (${code}): ${errMsg}`,
+        diag.hint ? `[Hint: ${diag.hint}]` : '',
+        effectUncertain ? '[Effect Uncertain: A mutating browser action was already dispatched before this error. Inspect current page state via page.observe() before retrying.]' : '',
         consoleLogs ? `Console:\n${consoleLogs}` : '',
       ].filter(Boolean).join('\n');
 
@@ -160,35 +179,52 @@ export class BrowserCodeEngine {
         factsHeader,
         url: finalUrl,
         title: finalTitle,
-        error: { code, message: errMsg },
+        error: { code, message: errMsg, errorMeta: diag.errorMeta },
+        ...(effectUncertain ? { effectUncertain: true } : {}),
         requestedClose,
       };
     } catch (err) {
-      const { interrupt, requestedClose, delta } = controller.endScriptExecution();
+      const { interrupt, requestedClose, delta, hadMutatingAction } = controller.endScriptExecution();
       const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
       const activeInterrupt = interrupt ?? (err instanceof GuardedBrowserInterrupt ? err : undefined);
       if (activeInterrupt) {
+        const diag = classifyBrowserScriptError(activeInterrupt.message, {
+          code: activeInterrupt.code,
+          formProtected: controller.isFormProtected(),
+        });
+        const hintLine = diag.hint ? `\n[Hint: ${diag.hint}]` : '';
         return {
           ok: false,
-          text: `${factsHeader}\n${activeInterrupt.message}`,
+          text: `${factsHeader}\n${activeInterrupt.message}${hintLine}`,
           images: [],
           factsHeader,
           url: finalUrl,
           title: finalTitle,
           takeover: activeInterrupt.takeover,
-          error: { code: activeInterrupt.code, message: activeInterrupt.message },
+          error: { code: activeInterrupt.code, message: activeInterrupt.message, errorMeta: diag.errorMeta },
+          ...(hadMutatingAction && activeInterrupt.code === 'ABORTED' ? { effectUncertain: true } : {}),
           requestedClose,
         };
       }
       const message = err instanceof Error ? err.message : String(err);
+      const diag = classifyBrowserScriptError(message, {
+        code: 'SANDBOX_ERROR',
+        formProtected: controller.isFormProtected(),
+      });
+      const effectUncertain = hadMutatingAction;
+      const hintLine = diag.hint ? `\n[Hint: ${diag.hint}]` : '';
+      const uncertainLine = effectUncertain
+        ? '\n[Effect Uncertain: A mutating browser action was already dispatched before this error. Inspect current page state via page.observe() before retrying.]'
+        : '';
       return {
         ok: false,
-        text: `${factsHeader}\nError (SANDBOX_ERROR): ${message}`,
+        text: `${factsHeader}\nError (SANDBOX_ERROR): ${message}${hintLine}${uncertainLine}`,
         images: [],
         factsHeader,
         url: finalUrl,
         title: finalTitle,
-        error: { code: 'SANDBOX_ERROR', message },
+        error: { code: 'SANDBOX_ERROR', message, errorMeta: diag.errorMeta },
+        ...(effectUncertain ? { effectUncertain: true } : {}),
         requestedClose,
       };
     } finally {

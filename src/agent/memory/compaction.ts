@@ -26,6 +26,10 @@ import { buildBrowserFactLedgerFromMessages } from '../../browser/host-facts.js'
 import { MEMORY_SIDECAR_CUSTOM_TYPE } from '../../memory-store/sidecar-cache.js';
 import { createLogger } from '../../utils/logger.js';
 import { readAgentMessageContent } from './agent-message-access.js';
+import {
+  buildCompactedArtifactIndex,
+  stripCompactedArtifactIndex,
+} from './artifact-ledger.js';
 import { estimateMessagesTokens, estimateTextTokens } from './context-budget.js';
 import {
   applyCompactionHandoverDelta,
@@ -577,11 +581,12 @@ function serializeSource(entry: TranscriptSourceEntry): string {
 function findPreviousBoundary(entries: readonly TranscriptSourceEntry[]): {
   entryId: string;
   handover: CompactionHandover;
+  summary?: string;
 } | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (!isTranscriptCompactionEntry(entry.row)) continue;
-    return { entryId: entry.entryId, handover: entry.row.handover };
+    return { entryId: entry.entryId, handover: entry.row.handover, summary: entry.row.summary };
   }
   return undefined;
 }
@@ -718,12 +723,18 @@ export class SessionCompactor {
       options.checkpoint,
     );
     options.signal?.throwIfAborted();
-    const baseSummary = renderCompactionHandover(generated.handover);
+    const baseSummary = stripCompactedArtifactIndex(renderCompactionHandover(generated.handover));
     const compactedMessages = buildSessionContextForLlm(plan.sourceEntries.map((entry) => entry.row));
     const browserFactLedger = buildBrowserFactLedgerFromMessages(compactedMessages);
-    const summary = browserFactLedger && !baseSummary.includes('<browser_fact_ledger>')
-      ? `${baseSummary}\n\n${browserFactLedger}`
-      : baseSummary;
+    const artifactIndex = buildCompactedArtifactIndex(compactedMessages, previous?.summary);
+    const summaryParts = [baseSummary];
+    if (browserFactLedger && !baseSummary.includes('<browser_fact_ledger>')) {
+      summaryParts.push(browserFactLedger);
+    }
+    if (artifactIndex) {
+      summaryParts.push(artifactIndex);
+    }
+    const summary = summaryParts.join('\n\n');
     const messages = [summaryMessage(summary), ...plan.keptMessages];
     const tokens = estimateCompactionSourceTokens(plan);
 
