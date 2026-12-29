@@ -8,6 +8,8 @@ on:
       - "apps/mobile-ios/**"
       - "scripts/apps/mobile-native/native-ci-scope.mjs"
       - "scripts/apps/mobile-native/native-ci-scope.test.mjs"
+      - "scripts/apps/mobile-native/find-ios-test-evidence.mjs"
+      - "scripts/apps/mobile-native/find-ios-test-evidence.test.mjs"
       - "native/xopc-link/**"
       - "package.json"
       - "web/package.json"
@@ -26,6 +28,8 @@ on:
       - "apps/mobile-ios/**"
       - "scripts/apps/mobile-native/native-ci-scope.mjs"
       - "scripts/apps/mobile-native/native-ci-scope.test.mjs"
+      - "scripts/apps/mobile-native/find-ios-test-evidence.mjs"
+      - "scripts/apps/mobile-native/find-ios-test-evidence.test.mjs"
       - "native/xopc-link/**"
       - "package.json"
       - "web/package.json"
@@ -52,8 +56,8 @@ jobs:
       native: ${{ steps.scope.outputs.native }}
     steps:
       - uses: actions/checkout@v6
-      - name: Test native CI scope detection
-        run: node --test scripts/apps/mobile-native/native-ci-scope.test.mjs
+      - name: Test native CI scope and evidence helpers
+        run: node --test scripts/apps/mobile-native/native-ci-scope.test.mjs scripts/apps/mobile-native/find-ios-test-evidence.test.mjs
       - name: Compare iOS inputs
         id: scope
         env:
@@ -77,8 +81,31 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
       - uses: actions/checkout@v6
+      - name: Cache native iOS CLI tools
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: |
+            /opt/homebrew/Cellar/xcodegen
+            /opt/homebrew/Cellar/swiftformat
+            /opt/homebrew/Cellar/swiftlint
+          key: ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-all
+          restore-keys: |
+            ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-
       - name: Install native iOS tools
-        run: brew install xcodegen swiftformat swiftlint
+        run: |
+          missing=()
+          for tool in xcodegen swiftformat swiftlint; do
+            if [[ -d "/opt/homebrew/Cellar/$tool" ]]; then
+              brew link --overwrite --quiet "$tool" || true
+            fi
+            if ! command -v "$tool" >/dev/null 2>&1 || ! "$tool" --version >/dev/null 2>&1; then
+              missing+=("$tool")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            brew install "${missing[@]}"
+          fi
       - name: Check formatting
         working-directory: apps/mobile-ios
         run: swiftformat XopcMobile XopcMobileTests XopcMobileUITests --lint
@@ -117,8 +144,8 @@ jobs:
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/xopc-derived-data-sim
-          key: ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-${{ hashFiles('apps/mobile-ios/**/*.swift') }}
+          key: ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-${{ hashFiles('apps/mobile-ios/project.yml', 'apps/mobile-ios/**/*.swift') }}
           restore-keys: |
-            ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-
+            ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-
       - name: Run simulator tests for release reuse
         uses: ./.github/actions/ios-simulator-tests
