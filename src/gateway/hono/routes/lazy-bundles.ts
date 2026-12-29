@@ -147,6 +147,25 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'task-orchestration-live',
+    samplePaths: [
+      '/api/tasks/task-id/live-activity',
+      '/api/tasks/task-id/worker-history',
+      '/api/tasks/task-id/worktree/merge',
+      '/api/sessions/session-id/handoff-back-to-assistant',
+    ],
+    match: routeTemplates(
+      '/api/tasks/:taskId/live-activity',
+      '/api/tasks/:taskId/worker-history',
+      '/api/tasks/:taskId/worktree/merge',
+      '/api/sessions/:conversationId/handoff-back-to-assistant',
+    ),
+    load: async () => {
+      const { registerTaskOrchestrationLiveRoutes } = await import('./task-orchestration-live.js');
+      return { register: registerTaskOrchestrationLiveRoutes };
+    },
+  },
+  {
     id: 'space',
     samplePaths: [
       '/api/spaces/items',
@@ -381,7 +400,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'proactivity',
-    samplePaths: ['/api/proactivity/settings', '/api/proactivity/following', '/api/proactivity/attention/thread-1'],
+    samplePaths: [
+      '/api/proactivity/settings',
+      '/api/proactivity/following',
+      '/api/proactivity/matters',
+      '/api/proactivity/matters/task-1',
+      '/api/proactivity/matters/task-1/lifecycle',
+      '/api/proactivity/matters/task-1/takeover',
+      '/api/proactivity/matters/task-1/triggers',
+      '/api/proactivity/attention/thread-1',
+    ],
     match: prefixPaths('/api/proactivity'),
     load: async () => {
       const [{ registerProactivityRoutes }, { getAssistantOwnerId }] = await Promise.all([

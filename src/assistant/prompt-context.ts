@@ -1,6 +1,12 @@
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig } from '../agent-config/index.js';
+import {
+  DEFAULT_EXTERNAL_PERMISSION_MODE,
+  getCachedExternalRuntimeProbe,
+  probeExternalAgentRuntimeCached,
+  type ExternalRuntimeStatus,
+} from '../agent/external/index.js';
 import type { Config } from '../config/schema.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
 import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
@@ -32,6 +38,15 @@ export function packAssistantSnapshot(rows: unknown[], budget: number): string {
 
 const STARTER_SPECIALIST_IDS = new Set(['main', 'coder']);
 
+function mapExternalProbeAuthStatus(
+  status: ExternalRuntimeStatus | undefined,
+): 'ready' | 'needs_login' | 'unavailable' | 'unknown' {
+  if (status === 'ready' || status === 'warning') return 'ready';
+  if (status === 'unauthenticated') return 'needs_login';
+  if (status === 'not_installed' || status === 'error') return 'unavailable';
+  return 'unknown';
+}
+
 /** Global situational snapshot for Personal Agent: user, project, available specialists, connected apps, active tasks, and results. */
 export class AssistantPromptContext {
   build(config: Config | undefined, conversationId: string): string | undefined {
@@ -53,13 +68,43 @@ export class AssistantPromptContext {
     }
     const catalogRepo = new AgentCatalogRepository();
     const defaults = catalogRepo.getSettings().defaults;
+    const projectDefaultAgentId = project?.defaultAgentId;
     const specialists = catalogRepo.list({ readyOnly: true })
       .filter(agent => agent.enabled !== false
         && agent.id !== agentId && !agent.id.startsWith('personal-'))
-      .sort((a, b) => Number(STARTER_SPECIALIST_IDS.has(a.id)) - Number(STARTER_SPECIALIST_IDS.has(b.id)) || a.id.localeCompare(b.id))
+      .sort((a, b) => {
+        const aProj = Number(a.id === projectDefaultAgentId);
+        const bProj = Number(b.id === projectDefaultAgentId);
+        if (aProj !== bProj) return bProj - aProj;
+        return Number(STARTER_SPECIALIST_IDS.has(a.id)) - Number(STARTER_SPECIALIST_IDS.has(b.id))
+          || a.id.localeCompare(b.id);
+      })
       .map(agent => {
         const entry = toAgentEntry(agent);
         const effective = resolveEffectiveAgentConfig({ defaults, agent: entry }).config;
+        if (agent.execution) {
+          const cached = getCachedExternalRuntimeProbe(agent.execution);
+          if (!cached) {
+            // Warm external CLI probe asynchronously without blocking prompt build.
+            void probeExternalAgentRuntimeCached(agent.execution, false).catch(() => undefined);
+          }
+          const authStatus = mapExternalProbeAuthStatus(cached?.status);
+          const permissionCeiling = agent.execution.permissionMode ?? DEFAULT_EXTERNAL_PERMISSION_MODE;
+          const caps: string[] = ['coding', 'files', 'shell'];
+          if (allowsAssistantTool(effective, 'browser') && config?.browser?.enabled !== false) caps.push('browser');
+          if (agent.execution.contextAccess !== 'off') caps.push('workspace_mcp');
+          return {
+            id: agent.id,
+            name: clip(agent.profile?.name ?? agent.id, 40),
+            runtimeKind: 'external' as const,
+            provider: agent.execution.kind,
+            authStatus,
+            permissionCeiling,
+            capabilities: caps,
+            ...(agent.specialistProfile?.domains?.length ? { domains: agent.specialistProfile.domains.slice(0, 3) } : {}),
+            role: clip(agent.specialistProfile?.specialties?.[0] ?? agent.profile?.description ?? agent.profile?.instructions, 70),
+          };
+        }
         const caps: string[] = [];
         if (allowsAssistantTool(effective, 'xopc_tool_execute')) caps.push('connected_apps');
         if (allowsAssistantTool(effective, 'exec_command')) caps.push('shell');
@@ -69,6 +114,7 @@ export class AssistantPromptContext {
         return {
           id: agent.id,
           name: clip(agent.profile?.name ?? agent.id, 40),
+          runtimeKind: 'internal' as const,
           ...(agent.specialistProfile?.domains?.length ? { domains: agent.specialistProfile.domains.slice(0, 3) } : {}),
           ...(caps.length ? { capabilities: caps } : {}),
           role: clip(agent.specialistProfile?.specialties?.[0] ?? agent.profile?.description ?? agent.profile?.instructions, 70),
@@ -95,7 +141,10 @@ export class AssistantPromptContext {
       const latest = board.latest(task.id);
       return {
         ...task,
-        ...(live ? { liveActivity: live.toolName ? `${live.summary} (${live.toolName})` : live.summary } : {}),
+        ...(live ? {
+          liveActivity: live.toolName ? `${live.summary} (${live.toolName})` : live.summary,
+          ...(live.possiblyStalled ? { possiblyStalled: true } : {}),
+        } : {}),
         ...(latest ? { latestEntry: { id: latest.id, kind: latest.kind, author: latest.authorKind, body: clip(latest.body, 200) } } : {}),
         fileDelivery: deliveries.fileDeliveryState(task.id, conversationId),
       };
@@ -105,7 +154,7 @@ export class AssistantPromptContext {
       USER_PROFILE_IDENTITY_RULE,
       `User: ${packAssistantSnapshot(user, 300)}`,
       `Project: ${packAssistantSnapshot(projectRows, 500)}`,
-      `Specialists (available teammates for background delegation): ${packAssistantSnapshot(specialists, 2000)}`,
+      `Specialists (available teammates for background delegation, including external coding runtimes): ${packAssistantSnapshot(specialists, 2600)}`,
       `Connected apps: ${packAssistantSnapshot(connections, 500)}`,
       `Delegated tasks: ${packAssistantSnapshot(delegated, 1800)}`,
       `Work results: ${packAssistantSnapshot(listTaskResults(conversationId, { limit: 3 }).items, 1000)}`,

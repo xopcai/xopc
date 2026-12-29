@@ -12,7 +12,9 @@ import {
 } from '../../mcp/capability-registry.js';
 import { createMcpConnection, revokeMcpConnection } from '../../mcp/connection-grants.js';
 import { listMcpProductTools } from '../../mcp/product-tools.js';
+import { TASK_WORKER_CAPABILITY_IDS } from '../../mcp/task-worker-tools.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
+import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { createLogger } from '../../utils/logger.js';
 import { loadMergedMcpConfig } from '../mcp/config.js';
@@ -230,6 +232,29 @@ export function resolveBuiltInCapabilityIds(params: {
     ids.delete('xopc.sessions.read');
   }
 
+  // Task-worker collaboration tools are dynamically scoped ONLY to active delegated Task worker sessions.
+  const activeTaskSession = (() => {
+    if (!params.conversationId) return undefined;
+    try {
+      return new TaskConversationRepository().resolveActiveExecutionSession(params.conversationId);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (activeTaskSession) {
+    for (const workerCap of TASK_WORKER_CAPABILITY_IDS) {
+      if (includeWrites || workerCap === 'xopc.task_worker.handoff_read') {
+        ids.add(workerCap);
+      }
+    }
+    // Prevent delegated external workers from recursively spawning new background tasks.
+    ids.delete('xopc.tasks.create');
+  } else {
+    for (const workerCap of TASK_WORKER_CAPABILITY_IDS) {
+      ids.delete(workerCap);
+    }
+  }
+
   return [...ids];
 }
 
@@ -244,11 +269,22 @@ export function resolveExternalContextAccess(
   return access === 'read_write' && (policy.mode === 'plan' || policy.access === 'read-only') ? 'read_only' : access;
 }
 
+function activeTaskScopeFingerprint(conversationId: string | undefined): string {
+  if (!conversationId) return '';
+  try {
+    const active = new TaskConversationRepository().resolveActiveExecutionSession(conversationId);
+    return active ? `${active.taskId}:${active.assignmentEpoch}` : '';
+  } catch {
+    return '';
+  }
+}
+
 function grantFingerprint(
   access: 'read_only' | 'read_write',
   capabilities: readonly string[],
+  taskScope = '',
 ): string {
-  return JSON.stringify([access, [...capabilities].sort()]);
+  return JSON.stringify([access, taskScope, [...capabilities].sort()]);
 }
 
 /** External credentials are valid only while their issuing Gateway still authorizes the active transcript. */
@@ -261,7 +297,11 @@ export function authorizeExternalMcpConnection(connectionId: string, cfg: Config
     if (agent?.enabled && !agent.deletedAt && agent.id === grant.agentId
       && session?.transcriptId === grant.transcriptId
       && (contextAccess === 'read_only' || contextAccess === 'read_write')
-      && grant.fingerprint === grantFingerprint(contextAccess, resolveBuiltInCapabilityIds({ contextAccess, agentId: agent.id, conversationId, cfg }))) {
+      && grant.fingerprint === grantFingerprint(
+        contextAccess,
+        resolveBuiltInCapabilityIds({ contextAccess, agentId: agent.id, conversationId, cfg }),
+        activeTaskScopeFingerprint(conversationId),
+      )) {
       return conversationId;
     }
     revokeExternalSessionMcpGrant(conversationId);
@@ -288,7 +328,11 @@ function getOrCreateBuiltInXopcMcpServer(params: {
   });
   const session = getSessionMetadata(params.conversationId);
   if (!session?.transcriptId) return null;
-  const fingerprint = grantFingerprint(params.contextAccess, capabilityIds);
+  const fingerprint = grantFingerprint(
+    params.contextAccess,
+    capabilityIds,
+    activeTaskScopeFingerprint(params.conversationId),
+  );
 
   const now = Date.now();
   const cached = sessionGrants.get(params.conversationId);

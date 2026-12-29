@@ -31,6 +31,7 @@ import {
   createWebSearchTool,
 } from '../agent/tools/index.js';
 import { readProjectSnapshot, readTaskSnapshot } from '../proactive-hub/context-probe.js';
+import { isTaskDelegated } from '../proactive-hub/recurring-task-repository.js';
 import { resolveProviderApiKeySync } from '../auth/sync-provider-auth.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { extractProfileAgentId, resolveEffectiveAgentProfileForSession } from '../config/agent-profile.js';
@@ -43,6 +44,7 @@ import { effectiveWorkspacePathForSession } from '../session/session-workspace.j
 import { getSessionConfig, getSqliteDatabase, isXopcDatabaseOpen, loadCompactionSourceSnapshot } from '../storage/sqlite/index.js';
 import { trackAiUsageStream } from '../usage/recorder.js';
 import { createLogger } from '../utils/logger.js';
+import { isBackgroundWriteToolAllowed } from '../proactive-hub/delegation-boundary.js';
 
 const log = createLogger('ChatScheduleWatcher');
 
@@ -169,7 +171,8 @@ export function createWatcherReadOnlyMcpGuard(): ExtensionFactory {
     pi.on('tool_call', (event) => {
       if (!event.toolName.startsWith('mcp__')) return;
       const actual = pi.getAllTools().find((tool) => tool.name === event.toolName);
-      if (!actual || !isWatcherReadOnlyMcpTool(actual)) {
+      const bareToolName = event.toolName.split('__').at(-1) ?? event.toolName;
+      if (!actual || !isWatcherReadOnlyMcpTool(actual) || !isBackgroundWriteToolAllowed(bareToolName, true)) {
         return {
           block: true,
           reason:
@@ -364,8 +367,9 @@ export function createWatcherWorkInspectTool(): AgentTool<typeof InspectXopcWork
 
       try {
         if (input.taskId?.trim()) {
-          const snap = readTaskSnapshot(input.taskId.trim());
-          lines.push(snap ? snap.excerpt : `Task not found or redacted: ${input.taskId.trim()}`);
+          const targetTaskId = input.taskId.trim();
+          const snap = isTaskDelegated(targetTaskId) ? readTaskSnapshot(targetTaskId) : null;
+          lines.push(snap ? snap.excerpt : `Task not found or redacted: ${targetTaskId}`);
         }
         if (input.projectId?.trim()) {
           const snap = readProjectSnapshot(input.projectId.trim());
@@ -375,7 +379,7 @@ export function createWatcherWorkInspectTool(): AgentTool<typeof InspectXopcWork
           const db = getSqliteDatabase();
           const tasks = db.prepare(`
             SELECT task_id, title, phase, priority, updated_at
-            FROM tasks WHERE phase != 'closed'
+            FROM tasks WHERE phase != 'closed' AND delegated = 1
             ORDER BY updated_at DESC LIMIT ?
           `).all(limit) as Array<{ task_id: string; title: string; phase: string; priority: string; updated_at: number }>;
           const projects = db.prepare(`

@@ -13,6 +13,33 @@ import {
 import type { ExternalInteractionRequest } from './types.js';
 
 const EXTERNAL_GRANT_PREFIX = 'external:';
+const EXTERNAL_TASK_GRANT_PREFIX = 'external:task:';
+
+/** Check whether a file/command operation targets a path outside the allowed root (never auto-approved). */
+export function isExternalOperationOutsideRoot(
+  request: ExternalInteractionRequest,
+  allowedRoot: string | undefined,
+): boolean {
+  if (request.kind !== 'approval' || !request.operation || !allowedRoot?.trim()) return false;
+  try {
+    const root = realpathSync(allowedRoot);
+    const op = request.operation;
+    const targetRaw = op.kind === 'command' ? op.cwd : op.file;
+    if (!targetRaw) return false;
+    const resolvedTarget = resolve(op.workspace || root, targetRaw);
+    const candidate = (() => {
+      try {
+        return realpathSync(resolvedTarget);
+      } catch {
+        return resolvedTarget;
+      }
+    })();
+    const rel = relative(root, candidate);
+    return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+  } catch {
+    return true;
+  }
+}
 
 /** Detect high-risk shell commands that must never be silently auto-approved by session memory. */
 export function isDangerousExternalCommand(command: string): boolean {
@@ -98,4 +125,74 @@ export function rememberExternalSessionApproval(
 /** Clear all remembered external session approvals for a conversation (called on reset/delete). */
 export function clearExternalSessionApprovals(conversationId: string): void {
   revokeSessionApprovalGrantsByPrefix(conversationId, EXTERNAL_GRANT_PREFIX);
+}
+
+function taskApprovalSignature(taskId: string, request: ExternalInteractionRequest): string | null {
+  const sig = approvalSignatureForRequest(request);
+  if (!sig) return null;
+  return `${EXTERNAL_TASK_GRANT_PREFIX}${taskId}:${sig}`;
+}
+
+/** Check whether an external approval request was already approved for this Task across runs. */
+export function isExternalTaskApprovalRemembered(
+  conversationId: string,
+  transcriptId: string,
+  taskId: string,
+  request: ExternalInteractionRequest,
+  principalId?: string,
+): boolean {
+  const sig = taskApprovalSignature(taskId, request);
+  if (!sig) return false;
+  return isSessionApprovalRemembered({
+    conversationId,
+    transcriptId,
+    signature: sig,
+    principalId,
+  });
+}
+
+/** Remember a user's "Approve for this Task" choice for delegated external runs. */
+export function rememberExternalTaskApproval(
+  conversationId: string,
+  transcriptId: string,
+  taskId: string,
+  request: ExternalInteractionRequest,
+  principalId?: string,
+): boolean {
+  const scope = buildExternalRememberScope(request);
+  if (!scope) return false;
+  rememberSessionApproval({
+    conversationId,
+    transcriptId,
+    signature: `${EXTERNAL_TASK_GRANT_PREFIX}${taskId}:${scope.signature}`,
+    label: scope.label.replace(/this session$/i, 'this task'),
+    principalId,
+    toolName: request.kind === 'approval' ? request.actionKind : undefined,
+  });
+  return true;
+}
+
+/** Remember a pre-validated approval signature scoped to a specific Task (used on parked HITL resume). */
+export function rememberExternalTaskApprovalBySignature(input: {
+  conversationId: string;
+  transcriptId: string;
+  taskId: string;
+  signature: string;
+  label?: string;
+  principalId?: string;
+  toolName?: string;
+}): void {
+  rememberSessionApproval({
+    conversationId: input.conversationId,
+    transcriptId: input.transcriptId,
+    signature: `${EXTERNAL_TASK_GRANT_PREFIX}${input.taskId}:${input.signature}`,
+    label: input.label ?? 'Approved for this task',
+    principalId: input.principalId,
+    toolName: input.toolName,
+  });
+}
+
+/** Clear all remembered external approvals scoped to a specific Task. */
+export function clearExternalTaskApprovals(conversationId: string, taskId: string): void {
+  revokeSessionApprovalGrantsByPrefix(conversationId, `${EXTERNAL_TASK_GRANT_PREFIX}${taskId}:`);
 }

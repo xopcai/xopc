@@ -26,10 +26,16 @@ import { onConnectionWaitChanged } from '../../storage/sqlite/connection-wait-re
 import { registerAsyncHandleHostHooks } from '../../agent/async-handles/wakeup.js';
 import {
   canAccessExternalInteraction,
+  findActiveDelegatedExternalWaitByPromptId,
+  formatParkedPromptResumeMessage,
   getActiveExternalInteractionSnapshot,
   hasExternalInteraction,
   hasActiveExternalTurn,
+  listActiveDelegatedExternalWaitsForOrigin,
+  readExternalPromptCondition,
+  rememberExternalTaskApprovalBySignature,
   resolveExternalInteraction,
+  settleDelegatedExternalTaskWait,
   steerExternalTurn,
 } from '../../agent/external/index.js';
 import {
@@ -69,6 +75,7 @@ import { fitSourceContextsToBudget } from '../../agent/source-context/budget.js'
 import { AgentRunCancelledError } from '../../agent/orchestration/run-termination.js';
 import { abortEmbeddedRun, reserveEmbeddedRunCancellation } from '../../agent/embedded/runs.js';
 import { createLogger } from '../../utils/logger.js';
+import { getSessionMetadata } from '../../storage/sqlite/session-read-repository.js';
 import { listActiveSessionInputExecutions, listActiveSessionInputRuns } from '../../storage/sqlite/index.js';
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
@@ -689,8 +696,61 @@ export class GatewayAgentRunner {
 
   getClarificationState(conversationId: string, actor?: GatewayPrincipal) {
     const external = getActiveExternalInteractionSnapshot(conversationId);
-    if (!external?.clarification) return getClarificationSnapshot(conversationId);
-    return canAccessExternalInteraction(external.clarification.id, actor) ? external : { ...external, clarification: null };
+    if (external?.clarification) {
+      return canAccessExternalInteraction(external.clarification.id, actor) ? external : { ...external, clarification: null };
+    }
+    const parked = listActiveDelegatedExternalWaitsForOrigin(conversationId)
+      .find((wait) => readExternalPromptCondition(wait)?.mode === 'parked');
+    if (parked) {
+      const cond = readExternalPromptCondition(parked)!;
+      const canAccess = !actor || (actor.kind === 'owner' && actor.scopes.includes('workspace.write'));
+      if (canAccess) {
+        const isApproval = cond.externalKind === 'approval';
+        return {
+          transcriptId: '',
+          revision: 1,
+          serverTime: Date.now(),
+          clarification: {
+            id: cond.promptId,
+            principalId: 'local-owner',
+            conversationId: cond.originConversationId,
+            transcriptId: '',
+            objectiveId: parked.taskId,
+            objectiveRevision: 1,
+            originRunId: parked.taskRunId ?? parked.id,
+            originInputId: parked.taskRunId ?? parked.id,
+            originToolCallId: `external-prompt:${cond.promptId}`,
+            kind: isApproval ? ('approval' as const) : ('input' as const),
+            question: cond.request.question,
+            ...(isApproval
+              ? {
+                  approval: {
+                    operation: cond.request.title ?? cond.request.actionKind ?? 'Approve action',
+                    ...(cond.request.detail ? { target: cond.request.detail } : {}),
+                    riskTier: cond.riskTier ?? ('tier2' as const),
+                    allowedDecisions: cond.riskTier === 'tier3'
+                      ? (['approve', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>)
+                      : (['approve', 'approve_session', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>),
+                  },
+                }
+              : {
+                  ...(cond.request.choices?.length ? { choiceDetails: cond.request.choices } : {}),
+                }),
+            checkpoint: {
+              objectiveSummary: cond.request.question,
+              completedSteps: [],
+              pendingSteps: [],
+              originalRequestAt: parked.createdAt,
+            },
+            status: 'open' as const,
+            version: 1,
+            createdAt: parked.createdAt,
+            updatedAt: parked.createdAt,
+          },
+        };
+      }
+    }
+    return getClarificationSnapshot(conversationId);
   }
 
   resolveClarificationResponse(input: ClarificationSubmission & {
@@ -712,6 +772,120 @@ export class GatewayAgentRunner {
         }
       }
       return external;
+    }
+    const parkedWait = findActiveDelegatedExternalWaitByPromptId(input.id);
+    if (parkedWait) {
+      const cond = readExternalPromptCondition(parkedWait);
+      if (cond?.mode === 'parked') {
+        if (input.responseActor && !input.responseActor.scopes.includes('workspace.write')) {
+          return { ok: false as const, code: 'NOT_FOUND' as const, clarification: undefined };
+        }
+        const rawDecision = input.decision ?? input.response?.choiceId;
+        const answerText = input.response?.text
+          ?? input.answers?.[0]?.text
+          ?? input.answers?.[0]?.choiceIds?.join(', ')
+          ?? input.response?.choiceId
+          ?? '';
+        const isCancelled = input.action === 'cancel';
+        const settled = settleDelegatedExternalTaskWait({
+          promptId: input.id,
+          status: isCancelled ? 'cancelled' : 'resolved',
+          resolution: isCancelled
+            ? { kind: 'external_parked_cancelled' }
+            : cond.externalKind === 'approval'
+              ? { kind: 'external_approval', decision: rawDecision ?? 'deny' }
+              : { kind: 'external_question', text: answerText },
+          resolvedBy: { kind: 'user', id: input.responseActor?.principalId },
+        });
+        if (settled) {
+          if (
+            !isCancelled
+            && cond.externalKind === 'approval'
+            && rawDecision === 'approve_session'
+            && cond.riskTier !== 'tier3'
+            && cond.request.rememberScope
+          ) {
+            const workerMeta = getSessionMetadata(cond.workerConversationId);
+            if (workerMeta?.transcriptId) {
+              rememberExternalTaskApprovalBySignature({
+                conversationId: cond.workerConversationId,
+                transcriptId: workerMeta.transcriptId,
+                taskId: parkedWait.taskId,
+                signature: cond.request.rememberScope,
+                label: cond.request.title ?? cond.request.actionKind ?? 'Approved for this task',
+                principalId: input.responseActor?.principalId ?? 'local-owner',
+                toolName: cond.request.actionKind,
+              });
+            }
+          }
+          if (!isCancelled) {
+            const resumePrompt = formatParkedPromptResumeMessage({
+              wait: parkedWait,
+              decision: rawDecision,
+              answer: answerText,
+            });
+            try {
+              new TaskCollaborationRepository().append({
+                taskId: parkedWait.taskId,
+                taskRunId: parkedWait.taskRunId,
+                authorKind: 'user',
+                authorId: input.responseActor?.principalId ?? 'local-owner',
+                kind: 'answer',
+                body: cond.externalKind === 'approval'
+                  ? `Approval decision: ${rawDecision ?? 'deny'}`
+                  : (answerText || 'Answered'),
+                deliverToWorker: false,
+                idempotencyKey: `external-hitl-answer:${input.id}`,
+              });
+            } catch { /* non-fatal collaboration board write */ }
+            void this.submitSessionInput({
+              conversationId: cond.workerConversationId,
+              clientMessageId: `parked-resume:${input.id}`,
+              delivery: 'next',
+              content: resumePrompt,
+              origin: { type: 'system', source: 'task' },
+            }).catch(() => undefined);
+          }
+          const now = Date.now();
+          const hitlResolvedPayload = {
+            waitId: parkedWait.id,
+            promptId: input.id,
+            taskId: parkedWait.taskId,
+            taskRunId: parkedWait.taskRunId,
+            originConversationId: cond.originConversationId,
+            decision: isCancelled ? 'cancelled' : (rawDecision ?? 'answered'),
+          };
+          this.opts.publishRealtime('sessions', 'session.task_hitl_resolved', hitlResolvedPayload);
+          this.opts.emit('task.hitl.resolved', hitlResolvedPayload);
+          const clarification = {
+            id: input.id,
+            principalId: input.responseActor?.principalId ?? 'local-owner',
+            conversationId: cond.originConversationId,
+            transcriptId: '',
+            objectiveId: parkedWait.taskId,
+            objectiveRevision: 1,
+            originRunId: parkedWait.taskRunId ?? parkedWait.id,
+            originInputId: parkedWait.taskRunId ?? parkedWait.id,
+            originToolCallId: `external-prompt:${input.id}`,
+            kind: cond.externalKind === 'approval' ? ('approval' as const) : ('input' as const),
+            question: cond.request.question,
+            checkpoint: {
+              objectiveSummary: cond.request.question,
+              completedSteps: [],
+              pendingSteps: [],
+              originalRequestAt: parkedWait.createdAt,
+            },
+            status: isCancelled ? ('cancelled' as const) : ('resolved' as const),
+            resolution: isCancelled ? ('cancelled' as const) : ('answered' as const),
+            version: input.expectedVersion + 1,
+            createdAt: parkedWait.createdAt,
+            updatedAt: now,
+            resolvedAt: now,
+          };
+          this.opts.emit('clarification.updated', clarification);
+          return { ok: true as const, clarification, idempotent: false, queued: false };
+        }
+      }
     }
     const wait = getClarification(input.id);
     if (wait?.deviceInteraction && wait.status === 'open' && input.action === 'answer' && input.responseActor

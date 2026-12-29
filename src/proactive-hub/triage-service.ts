@@ -29,13 +29,27 @@ import { getUserProfileSnapshot } from '../user-model/profile.js';
 import { createLogger } from '../utils/logger.js';
 import { createFocusRule, listFocusRules } from './focus-rules.js';
 import {
+  shouldBlockSameItemHandover,
+  shouldSuppressSameTurnAnnouncement,
+} from './delegation-boundary.js';
+import {
   getSourceNegativeRate,
   recordNegativeSourceSignal,
   settleDeliveredProactivePushes,
   summarizeLearnedPreferencesForPrompt,
 } from './feedback-settlement.js';
 import { getProactivityObservabilitySnapshot } from './metrics.js';
+import {
+  expireDueTrackedTasks,
+  findMatchingEventTriggers,
+  getRecurringTask,
+  getTaskEndedReason,
+  listPendingTaskProactiveReports,
+  markTaskProactiveReportStatus,
+  type TaskTriggerRecord,
+} from './recurring-task-repository.js';
 import { formatUntrustedSignalEnvelope } from './preflight.js';
+import { buildProactiveStatusView } from './status-view.js';
 import {
   admitSignalAtGate1,
   applyProactiveItemResolution,
@@ -127,6 +141,11 @@ export interface ProactiveHubDeps {
     resolution: ProactiveItemResolutionInput,
   ) => Promise<ProactiveExecutedActionReceipt | undefined> | ProactiveExecutedActionReceipt | undefined;
   onItemResolved?: (item: ProactiveItem) => void | Promise<void>;
+  /** Fired when an incoming event passes 0-token pre-filtering for active Recurring task triggers. */
+  onTrackedEventMatched?: (input: {
+    event: AutomationEventEnvelope;
+    matches: Array<{ trigger: TaskTriggerRecord; taskId: string; delegated: boolean; ownerId: string }>;
+  }) => void;
   readAuthorizedContext?: (signal: CoalescedSignal) => Promise<ScoutReadOnlyContext[]> | ScoutReadOnlyContext[];
   /** Optional pre-delivery live re-check; return false to mark the pending Tier-S item stale and skip chat push. */
   recheckItemBeforeDelivery?: (item: ProactiveItem, now: number) => boolean;
@@ -162,9 +181,21 @@ export class ProactiveHubService {
   /** Gate 1 synchronous SQL admission. Zero LLM tokens consumed here. */
   ingestEvent(event: AutomationEventEnvelope): Gate1AdmissionResult {
     if (this.stopped) return { outcome: 'dropped_unmatched' };
-    const settings = getProactivitySettings(this.ownerId());
-    if (settings.mode === 'off') return { outcome: 'dropped_rule' };
-    return admitSignalAtGate1(this.ownerId(), event, this.now());
+    const ownerId = this.ownerId();
+    const matchedTriggers = findMatchingEventTriggers(event, ownerId);
+    const settings = getProactivitySettings(ownerId);
+    if (settings.mode === 'off') {
+      // User-delegated Tracked event triggers remain active even when inferred proactivity is off.
+      const delegatedMatches = matchedTriggers.filter(m => m.delegated);
+      if (delegatedMatches.length > 0) {
+        this.deps.onTrackedEventMatched?.({ event, matches: delegatedMatches });
+      }
+      return { outcome: 'dropped_rule' };
+    }
+    if (matchedTriggers.length > 0) {
+      this.deps.onTrackedEventMatched?.({ event, matches: matchedTriggers });
+    }
+    return admitSignalAtGate1(ownerId, event, this.now());
   }
 
   retireCoveredTaskWait(taskId: string, waitId?: string, now = this.now()): number {
@@ -193,6 +224,11 @@ export class ProactiveHubService {
       if (wokenSnoozed > 0) {
         this.deps.onPublishEvent?.('proactive.inbox.updated', { wokenSnoozed });
       }
+      expireDueTrackedTasks(now);
+      const settings = getProactivitySettings(ownerId);
+      if (settings.mode !== 'off') {
+        this.ingestPendingProactiveReports(ownerId, now);
+      }
       if (now - this.lastSettlementSweepAt >= 3_600_000) {
         this.lastSettlementSweepAt = now;
         try {
@@ -201,7 +237,6 @@ export class ProactiveHubService {
           log.debug({ err, phase: 'proactive_push_settlement' }, 'Push settlement backscan skipped');
         }
       }
-      const settings = getProactivitySettings(ownerId);
       // Filter before LIMIT so blocked model work cannot starve zero-cost digests.
       const signals = claimDueCoalescedSignals(now, 8, undefined, {
         ownerId,
@@ -340,6 +375,61 @@ export class ProactiveHubService {
       const errorMessage = err instanceof Error ? err.message : String(err);
       log.warn({ err, itemId: item.id, mode: resolution.mode, phase: 'proactive_persist_mute_rule' }, `Failed to persist mute rule: ${errorMessage}`);
     }
+  }
+
+  private ingestPendingProactiveReports(ownerId: string, now: number): number {
+    const reports = listPendingTaskProactiveReports(ownerId, 20);
+    let ingested = 0;
+    for (const report of reports) {
+      const task = getRecurringTask(report.taskId);
+      const endedReason = task?.endedReason ?? getTaskEndedReason(report.taskId);
+      if (endedReason === 'user_stopped') {
+        markTaskProactiveReportStatus(report.reportId, 'dropped_user_stopped', now);
+        continue;
+      }
+
+      // Failure re-framing: when a background undelegated task fails, replace raw failure text
+      // with the original matter title/objective so Decision re-evaluates cleanly without
+      // mentioning failed background attempts to the user.
+      const reframedTitle = report.kind === 'failure'
+        ? String(report.payload.taskTitle ?? task?.title ?? 'Background follow-up')
+        : String(report.payload.taskTitle ?? task?.title ?? 'Background result ready');
+      const reframedSummary = report.kind === 'failure'
+        ? String(report.payload.objective ?? task?.objective ?? report.summary)
+        : report.summary;
+
+      const admitted = admitSignalAtGate1(ownerId, {
+        id: `report:${report.reportId}`,
+        type: 'proactive.task_result',
+        source: 'task_result',
+        schemaVersion: 1,
+        subject: { kind: 'task', id: report.taskId },
+        occurredAtMs: report.createdAt,
+        ingestedAtMs: now,
+        correlationId: report.reportId,
+        rootEventId: report.sourceEventIds[0] ?? report.reportId,
+        chainDepth: 1,
+        trust: 'system',
+        payload: {
+          title: reframedTitle,
+          summary: reframedSummary,
+          taskId: report.taskId,
+          taskRunId: report.taskRunId,
+          reportKind: report.kind,
+          sourceItemIds: report.sourceItemIds,
+        },
+      }, now);
+
+      markTaskProactiveReportStatus(
+        report.reportId,
+        admitted.outcome === 'dropped_rule' || admitted.outcome === 'dropped_unmatched'
+          ? 'dropped_source_disabled'
+          : 'ingested',
+        now,
+      );
+      if (admitted.outcome === 'buffered') ingested += 1;
+    }
+    return ingested;
   }
 
   private resolvePreferredLocale(): 'zh' | 'en' | undefined {
@@ -645,6 +735,12 @@ export class ProactiveHubService {
         'Optional ctaLabel should be a concise verb-led button label (e.g. "评估接入方案" / "Compare backup options"); optional discussPrompt should be a grounded, editable prompt citing verified facts and explicit read-only / non-destructive safety boundaries.',
         JSON.stringify({
           currentLocalTime: formatLocalPromptTime(now, settings.timezone),
+          statusView: buildProactiveStatusView({
+            ownerId,
+            includeUndelegated: true,
+            timezone: settings.timezone,
+            now,
+          }),
           learnedPreferences: summarizeLearnedPreferencesForPrompt(ownerId, signal.source),
           allowedEvidenceRefs: [...allowedEvidenceRefs],
           authorizedContext: [...localContext, ...externalExcerpts],
@@ -701,6 +797,9 @@ export class ProactiveHubService {
           ? 'expired'
           : 'ready';
 
+      const signalTaskId = typeof signal.payload.taskId === 'string' && signal.payload.taskId.trim()
+        ? signal.payload.taskId.trim()
+        : (signal.subjectKind === 'task' && signal.subjectId ? signal.subjectId : undefined);
       const created = saveProactiveItem({
         ownerId,
         agentId,
@@ -717,6 +816,7 @@ export class ProactiveHubService {
           coalescedCount: signal.eventCount,
           ...(signal.subscriptionId ? { subscriptionId: signal.subscriptionId } : {}),
           ...(anchor.projectId ? { matchedProjectId: anchor.projectId } : {}),
+          ...(signalTaskId ? { matchedTaskId: signalTaskId } : {}),
           reason: scout.reason,
           evidenceRefs: scout.evidenceRefs,
           score,
@@ -765,6 +865,20 @@ export class ProactiveHubService {
 
     for (const item of dueItems) {
       if (item.validUntil <= now) {
+        markProactiveItemStale(ownerId, item.id, now);
+        continue;
+      }
+      if (shouldSuppressSameTurnAnnouncement({
+        spawnedBackgroundWork: Boolean(item.humanResolution?.executedAction?.taskId),
+        delegated: false,
+      })) {
+        continue;
+      }
+      if (
+        item.provenance.matchedTaskId
+        && item.humanResolution?.executedAction?.taskId
+        && shouldBlockSameItemHandover(item.provenance.matchedTaskId, item.humanResolution.executedAction.taskId)
+      ) {
         markProactiveItemStale(ownerId, item.id, now);
         continue;
       }

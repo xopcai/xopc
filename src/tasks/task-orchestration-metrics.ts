@@ -15,6 +15,10 @@ export interface TaskOrchestrationMetrics {
   medianFirstUpdateMs?: number;
   medianStartMs?: number;
   medianMainUpdateDeliveryMs?: number;
+  stalledActiveRuns?: number;
+  activeExternalHitlWaits?: number;
+  parkedExternalHitlWaits?: number;
+  isolatedWorktreeRuns?: number;
 }
 
 function median(values: number[]): number | undefined {
@@ -62,12 +66,35 @@ export function getTaskOrchestrationMetrics(since = Date.now() - 7 * 24 * 60 * 6
     }>;
   const mainUpdateDelivery = median(mainUpdates.flatMap((row) => row.status === 'delivered' && row.decision === 'notify'
     ? [Math.max(0, row.deliveredAt - row.createdAt)] : []));
+  const liveTelemetry = db.prepare(`SELECT
+    sum(CASE WHEN possibly_stalled = 1 THEN 1 ELSE 0 END) AS stalled
+    FROM task_run_live_state`).get() as { stalled: number | null } | undefined;
+  const externalWaits = db.prepare(`SELECT
+    count(*) AS activeTotal,
+    sum(CASE WHEN json_extract(condition_json, '$.mode') = 'parked' THEN 1 ELSE 0 END) AS parkedTotal
+    FROM task_waits
+    WHERE status = 'active'
+      AND json_extract(condition_json, '$.type') = 'external_prompt'`).get() as {
+        activeTotal: number | null;
+        parkedTotal: number | null;
+      } | undefined;
+  const worktrees = db.prepare(`SELECT count(*) AS isolatedCount
+    FROM task_runs run
+    JOIN task_origin_links origin ON origin.task_id = run.task_id
+    WHERE run.queued_at >= ?
+      AND json_extract(run.executor_ref_json, '$.worktreeEnvironmentId') IS NOT NULL`).get(since) as {
+        isolatedCount: number | null;
+      } | undefined;
   return { since, delegatedTasks: counts.delegatedTasks, activeTasks: counts.activeTasks ?? 0,
     workerProgressUpdates: messages.progress ?? 0, workerQuestions: messages.questions ?? 0,
     mainInstructions: messages.instructions ?? 0, pendingDeliveries: messages.pending ?? 0,
     confirmedDeliveries: messages.confirmed ?? 0, interruptedRuns: runs.interrupted ?? 0,
     repeatedRuns: runs.repeated ?? 0,
     pendingMainUpdates: mainUpdates.filter((row) => row.status === 'pending').length,
+    stalledActiveRuns: liveTelemetry?.stalled ?? 0,
+    activeExternalHitlWaits: externalWaits?.activeTotal ?? 0,
+    parkedExternalHitlWaits: externalWaits?.parkedTotal ?? 0,
+    isolatedWorktreeRuns: worktrees?.isolatedCount ?? 0,
     ...(firstUpdate === undefined ? {} : { medianFirstUpdateMs: firstUpdate }),
     ...(firstStart === undefined ? {} : { medianStartMs: firstStart }),
     ...(mainUpdateDelivery === undefined ? {} : { medianMainUpdateDeliveryMs: mainUpdateDelivery }),

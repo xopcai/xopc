@@ -39,6 +39,9 @@ type ChatScheduleRow = {
   stopped_at_ms: number | null;
   created_at_ms: number;
   updated_at_ms: number;
+  delegated: number;
+  respect_quiet_hours: number;
+  last_tick_at_ms: number | null;
 };
 
 type ChatScheduleRunRow = {
@@ -59,6 +62,7 @@ type ChatScheduleRunRow = {
   error: string | null;
   triggered_at_ms: number;
   finished_at_ms: number | null;
+  governance_reason: ChatScheduleRun['governanceReason'] | null;
 };
 
 function rowToSchedule(row: ChatScheduleRow): ChatSchedule {
@@ -91,6 +95,9 @@ function rowToSchedule(row: ChatScheduleRow): ChatSchedule {
     stoppedAtMs: row.stopped_at_ms ?? undefined,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
+    delegated: row.delegated !== 0,
+    respectQuietHours: row.respect_quiet_hours !== 0,
+    lastTickAtMs: row.last_tick_at_ms,
   });
 }
 
@@ -113,6 +120,7 @@ function rowToRun(row: ChatScheduleRunRow): ChatScheduleRun {
     error: row.error ?? undefined,
     triggeredAtMs: row.triggered_at_ms,
     finishedAtMs: row.finished_at_ms ?? undefined,
+    governanceReason: row.governance_reason ?? undefined,
   });
 }
 
@@ -122,14 +130,14 @@ const SCHEDULE_SELECT = `
          schedule_json, stop_condition, busy_policy, max_runs, run_count, skip_count,
          consecutive_failures, max_consecutive_failures, expires_at_ms, next_run_at_ms,
          last_run_at_ms, last_run_status, stopped_reason, stopped_evidence, stopped_by,
-         stopped_at_ms, created_at_ms, updated_at_ms
+         stopped_at_ms, created_at_ms, updated_at_ms, delegated, respect_quiet_hours, last_tick_at_ms
   FROM chat_schedules
 `;
 
 const RUN_SELECT = `
   SELECT run_id, schedule_id, conversation_id, round_number, status, decision, skip_reason,
          session_input_id, agent_run_id, stopped_schedule, stop_reason, stop_evidence,
-         watcher_summary, summary, error, triggered_at_ms, finished_at_ms
+         watcher_summary, summary, error, triggered_at_ms, finished_at_ms, governance_reason
   FROM chat_schedule_runs
 `;
 
@@ -159,9 +167,12 @@ type ChatScheduleOverviewRow = ChatScheduleRow & {
   session_agent_id: string | null;
 };
 
-export function listChatSchedulesOverview(options?: { projectId?: string }): ChatScheduleOverviewItem[] {
+export function listChatSchedulesOverview(options?: { projectId?: string; includeUndelegated?: boolean }): ChatScheduleOverviewItem[] {
   const projectId = options?.projectId?.trim() || undefined;
   const whereClauses = [`cs.status != 'cancelled'`];
+  if (!options?.includeUndelegated) {
+    whereClauses.push('cs.delegated = 1');
+  }
   const params: string[] = [];
   if (projectId) {
     whereClauses.push('s.project_id = ?');
@@ -175,6 +186,7 @@ export function listChatSchedulesOverview(options?: { projectId?: string }): Cha
               cs.skip_count, cs.consecutive_failures, cs.max_consecutive_failures, cs.expires_at_ms,
               cs.next_run_at_ms, cs.last_run_at_ms, cs.last_run_status, cs.stopped_reason,
               cs.stopped_evidence, cs.stopped_by, cs.stopped_at_ms, cs.created_at_ms, cs.updated_at_ms,
+              cs.delegated, cs.respect_quiet_hours, cs.last_tick_at_ms,
               s.name AS session_name, s.project_id AS session_project_id, s.agent_id AS session_agent_id
        FROM chat_schedules cs
        LEFT JOIN sessions s ON s.conversation_id = cs.conversation_id
@@ -218,7 +230,7 @@ export function listActiveChatSchedulesByConversation(
     const rows = db.prepare(
       `SELECT schedule_id, conversation_id, mode, next_run_at_ms
        FROM chat_schedules
-       WHERE status = 'active' AND conversation_id IN (${batch.map(() => '?').join(', ')})
+       WHERE status = 'active' AND delegated = 1 AND conversation_id IN (${batch.map(() => '?').join(', ')})
        ORDER BY CASE WHEN mode = 'watch' THEN 0 ELSE 1 END,
                 COALESCE(next_run_at_ms, 9223372036854775807) ASC,
                 updated_at_ms DESC`,
@@ -256,8 +268,8 @@ export function saveChatSchedule(schedule: ChatSchedule): void {
       schedule_json, stop_condition, busy_policy, max_runs, run_count, skip_count,
       consecutive_failures, max_consecutive_failures, expires_at_ms, next_run_at_ms,
       last_run_at_ms, last_run_status, stopped_reason, stopped_evidence, stopped_by,
-      stopped_at_ms, created_at_ms, updated_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      stopped_at_ms, created_at_ms, updated_at_ms, delegated, respect_quiet_hours, last_tick_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(schedule_id) DO UPDATE SET
       conversation_id = excluded.conversation_id,
       transcript_id = excluded.transcript_id,
@@ -284,7 +296,10 @@ export function saveChatSchedule(schedule: ChatSchedule): void {
       stopped_evidence = excluded.stopped_evidence,
       stopped_by = excluded.stopped_by,
       stopped_at_ms = excluded.stopped_at_ms,
-      updated_at_ms = excluded.updated_at_ms`,
+      updated_at_ms = excluded.updated_at_ms,
+      delegated = excluded.delegated,
+      respect_quiet_hours = excluded.respect_quiet_hours,
+      last_tick_at_ms = excluded.last_tick_at_ms`,
   ).run(
     schedule.id,
     schedule.conversationId,
@@ -314,6 +329,9 @@ export function saveChatSchedule(schedule: ChatSchedule): void {
     schedule.stoppedAtMs ?? null,
     schedule.createdAtMs,
     schedule.updatedAtMs,
+    schedule.delegated === false ? 0 : 1,
+    schedule.respectQuietHours ? 1 : 0,
+    schedule.lastTickAtMs ?? null,
   );
 }
 
@@ -330,8 +348,8 @@ export function saveChatScheduleRun(run: ChatScheduleRun): void {
       `INSERT OR REPLACE INTO chat_schedule_runs (
         run_id, schedule_id, conversation_id, round_number, status, decision, skip_reason,
         session_input_id, agent_run_id, stopped_schedule, stop_reason, stop_evidence,
-        watcher_summary, summary, error, triggered_at_ms, finished_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        watcher_summary, summary, error, triggered_at_ms, finished_at_ms, governance_reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       run.id,
       run.scheduleId,
@@ -350,6 +368,7 @@ export function saveChatScheduleRun(run: ChatScheduleRun): void {
       run.error ?? null,
       run.triggeredAtMs,
       run.finishedAtMs ?? null,
+      run.governanceReason ?? null,
     );
     db.prepare(
       `DELETE FROM chat_schedule_runs

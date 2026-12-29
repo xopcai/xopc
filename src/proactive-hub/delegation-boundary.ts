@@ -6,7 +6,7 @@
 
 export type DelegationMode = 'delegated' | 'system_discovered';
 
-const BACKGROUND_BLOCKED_WRITE_TOOL_RE = /^(?:send_|post_|create_|update_|delete_|write_|edit_|apply_|exec|bash|shell|run_command|calendar_create|calendar_update|calendar_delete|email_send|slack_post|github_comment|github_merge)/iu;
+const BACKGROUND_BLOCKED_WRITE_TOOL_RE = /(?:^|[_.:-])(?:send|post|create|update|delete|remove|write|edit|apply|merge|comment|publish|submit|exec|bash|shell|run_command)(?:$|[_.:-])/iu;
 
 /**
  * "Act first, speak once": when a system-discovered proactive evaluation spawns background work
@@ -23,7 +23,7 @@ export function shouldSuppressSameTurnAnnouncement(input: {
 
 /**
  * Prevents infinite ping-pong loops where a background `task_result` or candidate is handed back
- * to the exact same Ongoing / Attention item that produced it.
+ * to the exact same Tracked Matter / Attention item that produced it.
  */
 export function shouldBlockSameItemHandover(
   sourceItemId: string | undefined,
@@ -53,7 +53,14 @@ export function isBackgroundWriteToolAllowed(
 export function resolveTwoStateLifecycle(
   status: string,
 ): 'active' | 'ended' {
-  if (status === 'completed' || status === 'expired' || status === 'ended' || status === 'stopped' || status === 'cancelled') {
+  if (
+    status === 'closed'
+    || status === 'completed'
+    || status === 'expired'
+    || status === 'ended'
+    || status === 'stopped'
+    || status === 'cancelled'
+  ) {
     return 'ended';
   }
   return 'active';

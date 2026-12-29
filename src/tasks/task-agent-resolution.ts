@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { SpecialistTaskRequirements } from '@xopcai/gateway-contract';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import type { StoredAgent } from '../agent-catalog/types.js';
+import { getCachedExternalRuntimeProbe } from '../agent/external/registry.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskContextRepository } from './task-context-repository.js';
 
@@ -35,7 +37,58 @@ export interface WorkerCapabilities {
   };
 }
 
-function missingCapability(id: string, requirements: Requirements, capabilities: WorkerCapabilities, projectId?: string) {
+const EXTERNAL_NATIVE_CODING_TOOLS = new Set([
+  'exec_command',
+  'read_file',
+  'write_file',
+  'apply_patch',
+  'grep',
+  'find',
+  'list_dir',
+]);
+
+function missingExternalCapability(
+  agent: StoredAgent,
+  requirements: Requirements,
+  capabilities: WorkerCapabilities,
+  projectId?: string,
+): string | undefined {
+  const execution = agent.execution;
+  if (!execution) return undefined;
+  const cachedProbe = getCachedExternalRuntimeProbe(execution);
+  if (cachedProbe?.status === 'not_installed' || cachedProbe?.status === 'error') {
+    return `external runtime ${execution.kind} (not installed or unavailable)`;
+  }
+  if (cachedProbe?.status === 'unauthenticated') {
+    return `external runtime ${execution.kind} sign-in (open Agents Settings to connect)`;
+  }
+  for (const tool of requirements.requiredTools ?? []) {
+    if (EXTERNAL_NATIVE_CODING_TOOLS.has(tool)) continue;
+    if (tool === 'xopc_tool_execute') {
+      if (execution.contextAccess === 'off') return `tool ${tool}`;
+      continue;
+    }
+    if (capabilities.getAgentToolAvailability?.(agent.id, tool).state !== 'verified') return `tool ${tool}`;
+  }
+  if (requirements.requiredSkills?.length) {
+    const skills = capabilities.getAgentSkillAvailability?.(agent.id, projectId).skills;
+    for (const name of requirements.requiredSkills) {
+      if (!skills?.some(skill => skill.name.toLowerCase() === name.toLowerCase() && skill.availableForCurrentAgent)) return `Skill ${name}`;
+    }
+  }
+  return undefined;
+}
+
+function missingCapability(
+  id: string,
+  requirements: Requirements,
+  capabilities: WorkerCapabilities,
+  projectId?: string,
+  agent?: StoredAgent,
+) {
+  if (agent?.execution) {
+    return missingExternalCapability(agent, requirements, capabilities, projectId);
+  }
   for (const tool of requirements.requiredTools ?? []) {
     if (capabilities.getAgentToolAvailability?.(id, tool).state !== 'verified') return `tool ${tool}`;
   }
@@ -52,10 +105,11 @@ export function resolveDelegatedAgentId(requestedAgentId?: string, projectId?: s
   requirements: Requirements = {}, capabilities?: WorkerCapabilities): string {
   const catalog = new AgentCatalogRepository();
   const agents = catalog.list();
+  const byId = new Map(agents.map(agent => [agent.id, agent]));
   const requested = requestedAgentId?.trim();
   const ready = (agent: typeof agents[number]) => agent.enabled !== false && agent.provisioningState === 'ready'
     && !isPersonalAgentId(agent.id);
-  const missing = (id: string) => capabilities && missingCapability(id, requirements, capabilities, projectId);
+  const missing = (id: string) => capabilities && missingCapability(id, requirements, capabilities, projectId, byId.get(id));
   if (requested) {
     const name = requested.toLowerCase();
     const exact = agents.find(agent => agent.id === requested);
@@ -84,6 +138,6 @@ export function validateTaskWorker(taskId: string, id: string, projectId: string
   const agent = new AgentCatalogRepository().get(id);
   if (!agent || agent.enabled === false || agent.provisioningState !== 'ready') throw new Error(`Worker is unavailable: ${id}`);
   const edge = new TaskContextRepository().list(taskId).find(item => item.metadata.kind === 'worker_requirements');
-  const gap = missingCapability(id, edge?.metadata ?? {}, capabilities, projectId);
+  const gap = missingCapability(id, edge?.metadata ?? {}, capabilities, projectId, agent);
   if (gap) throw new Error(`Worker ${id} lacks required ${gap}`);
 }

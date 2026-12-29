@@ -123,6 +123,7 @@ export const TaskDelegationPolicySchema = z.object({
   budget: TaskBudgetSpecSchema.optional(),
   scope: TaskPermissionScopeSchema.optional(),
   forbidden: z.array(TaskForbiddenActionSchema).max(20).optional(),
+  worktreeIsolation: z.enum(['auto', 'always', 'off']).optional(),
 }).strict();
 
 export const TaskContractSchema = z.object({

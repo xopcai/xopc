@@ -822,6 +822,7 @@ export class GatewayService {
     this.taskMainUpdateDispatch = createTaskMainUpdateDispatchTask({
       agentRunner: this.agentRunner,
       voiceRealtime: this.voiceRealtime,
+      getConfig: () => this.config,
     });
     this.taskResultDispatch = createTaskResultDispatchTask({
       realtime: this.realtime,
@@ -829,6 +830,7 @@ export class GatewayService {
       isStopping: () => this.stopping,
       agentRunner: this.agentRunner,
       voiceRealtime: this.voiceRealtime,
+      getConfig: () => this.config,
     });
   }
 

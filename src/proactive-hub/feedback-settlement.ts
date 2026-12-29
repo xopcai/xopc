@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { getAssistant } from '../assistant/repository.js';
+import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { createFocusRule, listFocusRules } from './focus-rules.js';
@@ -48,6 +48,7 @@ export interface LearnedSourcePreference {
   timingBad: number;
   status: 'observing' | 'established';
   recentNotes: string[];
+  recordedRefIds?: string[];
   updatedAt: number;
 }
 
@@ -124,11 +125,12 @@ export function settleDeliveredProactivePushes(
     } else if (row.conversation_entry_id && personal?.conversationId) {
       // Check whether the user followed up in the assistant conversation within 24h of the push.
       const followup = db.prepare(`
-        SELECT 1 FROM transcript_entries
-        WHERE conversation_id = ?
-          AND role = 'user'
-          AND created_at > ?
-          AND created_at <= ?
+        SELECT 1 FROM transcript_entries te
+        JOIN transcripts t ON t.transcript_id = te.transcript_id
+        WHERE t.conversation_id = ?
+          AND te.role = 'user'
+          AND te.created_at > ?
+          AND te.created_at <= ?
         LIMIT 1
       `).get(personal.conversationId, row.updated_at, row.updated_at + SETTLEMENT_WINDOW_MS);
       if (followup) {
@@ -145,6 +147,63 @@ export function settleDeliveredProactivePushes(
       settledAt: now,
     };
     settlementStore.set(row.id, record);
+    settled.push(record);
+  }
+
+  // Also settle 24h+ dispatched chat_schedule_runs scoped to this owner (their assistant conversation,
+  // plus non-assistant workspace conversations when settling the default local owner; never another owner's assistant).
+  const isDefaultOwner = ownerId === resolveAssistantOwnerId();
+  const ownedAssistantConvId = personal?.conversationId ?? '';
+  const scheduleRuns = ownedAssistantConvId || isDefaultOwner
+    ? (db.prepare(`
+        SELECT run_id, schedule_id, conversation_id, triggered_at_ms
+        FROM chat_schedule_runs
+        WHERE status = 'succeeded'
+          AND decision = 'dispatch'
+          AND triggered_at_ms <= ?
+          AND (
+            conversation_id = ?
+            OR (
+              ? = 1
+              AND conversation_id NOT IN (
+                SELECT conversation_id
+                FROM sessions
+                WHERE json_extract(custom_data_json, '$.assistant') = 1
+                  AND conversation_id <> ?
+              )
+            )
+          )
+        ORDER BY triggered_at_ms DESC
+        LIMIT 40
+      `).all(cutoff, ownedAssistantConvId, isDefaultOwner ? 1 : 0, ownedAssistantConvId) as Array<{
+        run_id: string;
+        schedule_id: string;
+        conversation_id: string;
+        triggered_at_ms: number;
+      }>)
+    : [];
+
+  for (const run of scheduleRuns) {
+    const key = `chat_schedule_run:${run.run_id}`;
+    if (settlementStore.get(key)) continue;
+    const followup = db.prepare(`
+      SELECT 1 FROM transcript_entries te
+      JOIN transcripts t ON t.transcript_id = te.transcript_id
+      WHERE t.conversation_id = ?
+        AND te.role = 'user'
+        AND te.created_at > ?
+        AND te.created_at <= ?
+      LIMIT 1
+    `).get(run.conversation_id, run.triggered_at_ms, run.triggered_at_ms + SETTLEMENT_WINDOW_MS);
+    const record: PushSettlementRecord = {
+      itemId: key,
+      source: 'chat_schedule',
+      eventType: run.schedule_id,
+      outcome: followup ? 'deep_chat' : 'ignore',
+      deliveredAt: run.triggered_at_ms,
+      settledAt: now,
+    };
+    settlementStore.set(key, record);
     settled.push(record);
   }
 
@@ -235,6 +294,15 @@ export function recordStructuredProactiveFeedback(
     recentNotes: [],
     updatedAt: now,
   };
+
+  const dedupeRefId = input.itemId ?? input.outreachId;
+  const recordedRefIds = current.recordedRefIds ?? [];
+  if (dedupeRefId && recordedRefIds.includes(dedupeRefId)) {
+    return { preference: current, autoDisabled: false };
+  }
+  if (dedupeRefId) {
+    current.recordedRefIds = [dedupeRefId, ...recordedRefIds].slice(0, 100);
+  }
 
   if (input.helpfulness === 'yes') current.helpfulYes += 1;
   else if (input.helpfulness === 'partial') current.helpfulPartial += 1;

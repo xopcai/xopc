@@ -11,6 +11,7 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { formatOneShotFollowUpStatus, OneShotFollowUpDialog } from './one-shot-follow-up';
+import { TrackedMatterDialog, type ProactiveTrackedMatterItem } from './tracked-matter-dialog';
 import {
   assistantFocusRuleCreatePrompt,
   assistantFollowUpAdjustPrompt,
@@ -33,6 +34,9 @@ export interface ProactiveRecurringFollowingItem {
 }
 
 export interface ProactiveFollowingSnapshot {
+  matters?: ProactiveTrackedMatterItem[];
+  waitingMatterCount?: number;
+  endedMatterCount?: number;
   oneShot: OneShotFollowUpDto[];
   recurring: ProactiveRecurringFollowingItem[];
   inboxPendingCount: number;
@@ -69,11 +73,17 @@ export interface AutonomyPromotionItem {
 }
 
 const FOLLOWING_PATH = '/api/proactivity/following';
+const ENDED_MATTERS_PATH = '/api/proactivity/matters?status=ended&limit=30';
 const FOCUS_RULES_PATH = '/api/proactivity/focus-rules';
 const PROMOTIONS_PATH = '/api/proactivity/autonomy-promotions?status=pending';
 
 async function fetchPersonalFollowing([url]: readonly [string, string | undefined]) {
   return (await fetchJson<{ payload: ProactiveFollowingSnapshot }>(url)).payload;
+}
+
+async function fetchEndedMatters([url]: readonly [string, string | undefined]) {
+  const res = await fetchJson<{ payload?: { items?: ProactiveTrackedMatterItem[] } }>(url);
+  return Array.isArray(res?.payload?.items) ? res.payload.items : [];
 }
 
 async function fetchFocusRules([url]: readonly [string, string | undefined]) {
@@ -136,16 +146,34 @@ export function ProactiveFollowingSection({
   onChatPrompt?: (prompt: string) => void;
 }) {
   const enabled = visible && scope !== 'new';
+  const identity = useGatewayStore(state => state.conversationId);
+  const [lifecycleTab, setLifecycleTab] = useState<'active' | 'ended'>('active');
   const { data, error, mutate } = useProactiveFollowing(enabled);
+  const endedKey = enabled && lifecycleTab === 'ended' ? [apiUrl(ENDED_MATTERS_PATH), identity] as const : null;
+  const { data: endedMatters, mutate: mutateEnded } = useSWR(
+    endedKey,
+    fetchEndedMatters,
+    { revalidateOnFocus: false, revalidateOnReconnect: false },
+  );
+  useProactiveEvents(endedKey, ['proactivity-follow-up-updated', 'gateway-realtime-connected']);
   const { data: promotions, mutate: mutatePromotions } = usePendingAutonomyPromotions(enabled);
   const [openOneShotId, setOpenOneShotId] = useState<string | null>(null);
+  const [openMatterId, setOpenMatterId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const matters = Array.isArray(data?.matters) ? data.matters : [];
   const oneShot = Array.isArray(data?.oneShot) ? data.oneShot : [];
   const recurring = Array.isArray(data?.recurring) ? data.recurring : [];
   const pendingPromotions = Array.isArray(promotions) ? promotions.filter(p => p.status === 'pending') : [];
+  const endedList = Array.isArray(endedMatters) ? endedMatters : [];
+  const endedMatterCount = typeof data?.endedMatterCount === 'number' ? data.endedMatterCount : 0;
 
-  const hasItems = oneShot.length > 0 || recurring.length > 0 || pendingPromotions.length > 0;
+  const hasItems = matters.length > 0
+    || oneShot.length > 0
+    || recurring.length > 0
+    || pendingPromotions.length > 0
+    || endedMatterCount > 0
+    || lifecycleTab === 'ended';
   if (!data && !error && visible) {
     return (
       <section className="space-y-1.5 px-2" aria-busy>
@@ -185,12 +213,43 @@ export function ProactiveFollowingSection({
   return (
     <section className="space-y-1" aria-label={zh ? '正在替你跟进' : 'Following for you'}>
       <div className="flex items-center justify-between gap-2 px-2">
-        <h3 className="text-xs font-semibold text-fg-muted">
-          {zh ? '正在替你跟进' : 'Following for you'}
-        </h3>
-        {typeof data?.activeCount === 'number' && data.activeCount > 0 ? (
-          <span className="text-xs tabular-nums text-fg-subtle">{data.activeCount}</span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          <h3 className="text-xs font-semibold text-fg-muted">
+            {zh ? '正在替你跟进' : 'Following for you'}
+          </h3>
+          {typeof data?.waitingMatterCount === 'number' && data.waitingMatterCount > 0 ? (
+            <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
+              {zh ? `${data.waitingMatterCount} 项待处理` : `${data.waitingMatterCount} needs you`}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-1 text-[11px]" role="tablist" aria-label={zh ? '跟进状态筛选' : 'Following status'}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={lifecycleTab === 'active'}
+            onClick={() => setLifecycleTab('active')}
+            className={cn(
+              'rounded-md px-1.5 py-0.5 transition-colors',
+              lifecycleTab === 'active' ? 'bg-surface-active font-medium text-fg' : 'text-fg-subtle hover:text-fg',
+            )}
+          >
+            {zh ? '跟进中' : 'Active'}
+            {typeof data?.activeCount === 'number' && data.activeCount > 0 ? ` ${data.activeCount}` : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={lifecycleTab === 'ended'}
+            onClick={() => setLifecycleTab('ended')}
+            className={cn(
+              'rounded-md px-1.5 py-0.5 transition-colors',
+              lifecycleTab === 'ended' ? 'bg-surface-active font-medium text-fg' : 'text-fg-subtle hover:text-fg',
+            )}
+          >
+            {zh ? '已结束' : 'Ended'}
+          </button>
+        </div>
       </div>
 
       {error ? (
@@ -199,7 +258,77 @@ export function ProactiveFollowingSection({
         </button>
       ) : null}
 
+      {lifecycleTab === 'ended' ? (
+        <ul className="space-y-0.5">
+          {endedMatters === undefined ? (
+            <li className="space-y-1.5 px-2 py-2" aria-busy>
+              <Skeleton className="h-11 w-full rounded-xl" />
+              <Skeleton className="h-11 w-full rounded-xl" />
+            </li>
+          ) : endedList.length === 0 ? (
+            <li className="px-2 py-3 text-xs text-fg-subtle">
+              {zh ? '暂无已结束的持续跟进事项。' : 'No ended tracked matters yet.'}
+            </li>
+          ) : endedList.map(matter => (
+            <li key={matter.id}>
+              <button
+                type="button"
+                onClick={() => setOpenMatterId(matter.id)}
+                className="flex w-full min-w-0 items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              >
+                <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-fg-subtle" aria-hidden>
+                  <Eye className="size-4" strokeWidth={1.7} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm leading-5 font-medium text-fg-muted" title={matter.title}>
+                    {matter.title}
+                  </span>
+                  <span className="block truncate text-xs leading-5 text-fg-subtle">
+                    {zh ? '已结束 · ' : 'Ended · '}
+                    {formatAssistantScheduleTime(matter.updatedAt, zh)}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
       <ul className="space-y-0.5">
+        {matters.map(matter => (
+          <li key={matter.id}>
+            <button
+              type="button"
+              onClick={() => setOpenMatterId(matter.id)}
+              className="flex w-full min-w-0 items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            >
+              <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-fg-muted" aria-hidden>
+                <Eye className="size-4" strokeWidth={1.7} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-sm leading-5 font-medium text-fg" title={matter.title}>
+                    {matter.title}
+                  </span>
+                  {matter.attentionStatus === 'needs_user' ? (
+                    <span className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
+                      {zh ? '需要你' : 'Needs you'}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="flex items-center gap-1.5 text-xs leading-5 text-fg-muted">
+                  <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+                  <span className="truncate">{matter.summary}</span>
+                  {matter.nextTriggerAtMs ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span className="shrink-0 text-fg-subtle">{formatAssistantScheduleTime(matter.nextTriggerAtMs, zh)}</span>
+                    </>
+                  ) : null}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
         {pendingPromotions.map(promo => (
           <li key={promo.id} className="rounded-xl bg-surface-hover/70 px-2.5 py-2.5">
             <div className="flex items-start gap-2.5">
@@ -325,6 +454,7 @@ export function ProactiveFollowingSection({
           </li>
         ))}
       </ul>
+      )}
 
       {openOneShotId ? (
         <OneShotFollowUpDialog
@@ -332,6 +462,19 @@ export function ProactiveFollowingSection({
           open
           onOpenChange={open => { if (!open) setOpenOneShotId(null); }}
           onChanged={() => void mutate()}
+        />
+      ) : null}
+
+      {openMatterId ? (
+        <TrackedMatterDialog
+          taskId={openMatterId}
+          open
+          zh={zh}
+          onOpenChange={open => { if (!open) setOpenMatterId(null); }}
+          onChanged={() => {
+            void mutate();
+            void mutateEnded();
+          }}
         />
       ) : null}
     </section>

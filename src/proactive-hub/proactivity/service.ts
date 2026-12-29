@@ -24,6 +24,10 @@ import {
   isScheduledTickTooLate,
   LATE_ARRIVAL_SKIP_MS,
 } from '../time-guards.js';
+import {
+  getSourceNegativeRate,
+  summarizeLearnedPreferencesForPrompt,
+} from '../feedback-settlement.js';
 import { createLogger } from '../../utils/logger.js';
 import { assistantConversationState } from '../../assistant/conversation-state.js';
 import {
@@ -443,6 +447,7 @@ export class ProactivityService {
         JSON.stringify({
           now,
           currentLocalTime: formatLocalPromptTime(now, settings.timezone),
+          learnedPreferences: summarizeLearnedPreferencesForPrompt(thread.owner_id, 'proactivity'),
           identity: { name: profile?.name },
           history,
           thread: { subject: thread.subject, summary: thread.summary, authority: thread.authority },
@@ -506,7 +511,15 @@ export class ProactivityService {
           createdAt: now,
         }, db);
         const minIntervalMs = thread.authority === 'user_explicit' ? 15 * 60_000 : 3_600_000;
-        const nextCheck = Math.max(now + minIntervalMs, Math.min(result.nextCheckAt ?? now + 86_400_000, thread.expires_at));
+        let baseNextCheck = result.nextCheckAt ?? now + 86_400_000;
+        if (thread.authority !== 'user_explicit') {
+          const negStats = getSourceNegativeRate(thread.owner_id, 'proactivity');
+          if (negStats.sampleCount >= 3 && negStats.negativeRate >= 0.3) {
+            const delta = Math.max(minIntervalMs, baseNextCheck - now);
+            baseNextCheck = now + Math.min(delta * 2, 7 * 86_400_000);
+          }
+        }
+        const nextCheck = Math.max(now + minIntervalMs, Math.min(baseNextCheck, thread.expires_at));
         updateThreadNextCheck(thread.id, nextCheck, now, db);
         markWakeupDone(wakeup.id, undefined, db);
       });

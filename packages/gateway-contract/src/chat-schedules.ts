@@ -74,6 +74,15 @@ export const ChatScheduleSkipReasonSchema = z.enum([
 
 export type ChatScheduleSkipReason = z.infer<typeof ChatScheduleSkipReasonSchema>;
 
+export const ChatScheduleGovernanceReasonSchema = z.enum([
+  'quiet_hours',
+  'late_arrival_skip',
+  'subject_stopped',
+  'mode_off',
+  'quota_exhausted',
+]);
+export type ChatScheduleGovernanceReason = z.infer<typeof ChatScheduleGovernanceReasonSchema>;
+
 export const ChatScheduleSchema = z.object({
   id: z.string().min(1),
   conversationId: z.string().min(1),
@@ -108,6 +117,9 @@ export const ChatScheduleSchema = z.object({
   stoppedAtMs: z.number().int().positive().optional(),
   createdAtMs: z.number().int().nonnegative(),
   updatedAtMs: z.number().int().nonnegative(),
+  delegated: z.boolean().optional(),
+  respectQuietHours: z.boolean().optional(),
+  lastTickAtMs: z.number().int().positive().nullable().optional(),
 });
 
 export type ChatSchedule = z.infer<typeof ChatScheduleSchema>;
@@ -130,6 +142,7 @@ export const ChatScheduleRunSchema = z.object({
   error: z.string().optional(),
   triggeredAtMs: z.number().int().nonnegative(),
   finishedAtMs: z.number().int().nonnegative().optional(),
+  governanceReason: ChatScheduleGovernanceReasonSchema.optional(),
 });
 
 export type ChatScheduleRun = z.infer<typeof ChatScheduleRunSchema>;
@@ -149,6 +162,8 @@ export const CreateChatScheduleInputSchema = z.object({
   maxConsecutiveFailures: z.number().int().positive().max(20).optional(),
   expiresAtMs: z.number().int().positive().nullable().optional(),
   expiresInHours: z.number().positive().max(24 * 30).nullable().optional(),
+  delegated: z.boolean().optional(),
+  respectQuietHours: z.boolean().optional(),
 });
 
 export type CreateChatScheduleInput = z.infer<typeof CreateChatScheduleInputSchema>;
@@ -168,6 +183,7 @@ export const UpdateChatScheduleInputSchema = z.object({
   maxConsecutiveFailures: z.number().int().positive().max(20).optional(),
   expiresAtMs: z.number().int().positive().nullable().optional(),
   expiresInHours: z.number().positive().max(24 * 30).nullable().optional(),
+  respectQuietHours: z.boolean().optional(),
   stoppedReason: z.string().trim().max(1000).optional(),
 });
 

@@ -25,6 +25,9 @@ import { TaskResultDeliveryRepository } from './task-result-delivery-repository.
 import { resolveTaskLocale } from './task-language.js';
 import { enqueueTaskChangedEvent } from './task-change-events.js';
 import { promoteEphemeralTaskToDurable } from './task-visibility.js';
+import { enqueueTaskProactiveReport, isTaskDelegated } from '../proactive-hub/recurring-task-repository.js';
+import type { AssistantResultRelayService } from '../assistant/result-relay-service.js';
+import { getExternalAgent } from '../agent/external/session-binding.js';
 
 const log = createLogger('TaskResultDelivery');
 
@@ -140,9 +143,14 @@ async function materializedArtifact(item: TurnOutcomeDeliverable): Promise<TurnO
 export class TaskResultDeliveryService {
   readonly #repository = new TaskResultDeliveryRepository();
   readonly #assistant: TaskAssistantPresentationBridge;
+  readonly #relay?: AssistantResultRelayService;
 
-  constructor(assistant: TaskAssistantPresentationBridge = defaultTaskAssistantPresentationBridge) {
+  constructor(
+    assistant: TaskAssistantPresentationBridge = defaultTaskAssistantPresentationBridge,
+    options?: { relay?: AssistantResultRelayService },
+  ) {
     this.#assistant = assistant;
+    this.#relay = options?.relay;
   }
 
   async drain(notify: (conversationId: string, deliveryId: string) => void | Promise<void>, limit = 20): Promise<number> {
@@ -152,18 +160,78 @@ export class TaskResultDeliveryService {
       try {
         const delivery = TaskResultDeliverySchema.parse(JSON.parse(row.payload_json));
         if (row.status === 'pending') {
+          // Short-circuit Report Mode BEFORE expensive artifact materialization, report staging, or relay LLM calls.
+          if (!isTaskDelegated(delivery.taskId)) {
+            runSqliteWriteTransaction((db) => {
+              const currentStatus = this.#repository.getStatus(row.delivery_id, db);
+              if (currentStatus !== 'pending') return;
+              const task = new TaskRepository().get(delivery.taskId);
+              const run = new TaskRunRepository().get(delivery.taskRunId);
+              const summaryText = delivery.text?.trim() || delivery.outcome.summary?.trim() || delivery.taskTitle;
+              enqueueTaskProactiveReport({
+                taskId: delivery.taskId,
+                taskRunId: delivery.taskRunId,
+                ownerId: task?.ownerId ?? 'local-owner',
+                kind: run?.status === 'failed' || delivery.outcome.status === 'failed' ? 'failure' : 'result',
+                summary: summaryText.slice(0, 4_000),
+                payload: {
+                  taskTitle: delivery.taskTitle,
+                  objective: task?.contract?.objective,
+                  outcomeStatus: delivery.outcome.status,
+                },
+                now: Date.now(),
+                db,
+              });
+              this.#repository.markStale(row.delivery_id, db);
+            });
+            continue;
+          }
           const deliverables = await Promise.all(delivery.outcome.deliverables.map(materializedArtifact));
           const personal = this.#assistant.isAssistantConversation(delivery.conversationId);
           const taskSnapshot = new TaskRepository().get(delivery.taskId);
           const objective = taskSnapshot?.contract?.objective ?? delivery.taskTitle;
           const reportText = delivery.text?.trim() || delivery.outcome.summary?.trim() || '';
-          if (personal && reportText && !shouldPreserveInlineText(objective, reportText, deliverables.some((d) => d.availability === 'available'))) {
+          const preserveInline = shouldPreserveInlineText(
+            objective,
+            reportText,
+            deliverables.some((d) => d.availability === 'available'),
+          );
+          if (personal && reportText && !preserveInline) {
             stagedReport = await this.#assistant.prepareReplyResult({
               delivery: { ...delivery, outcome: { ...delivery.outcome, deliverables } },
               report: reportText,
               objective,
               taskVersion: taskSnapshot?.version ?? 0,
             });
+          }
+
+          let voiceRelayText: string | undefined;
+          let suppressedByRelay = false;
+          if (personal && this.#relay && reportText && !preserveInline) {
+            const zh = taskSnapshot ? resolveTaskLocale(taskSnapshot) === 'zh' : /[\u3400-\u9fff]/u.test(reportText);
+            const extAgent = taskSnapshot?.delegateAgentId ? getExternalAgent(taskSnapshot.delegateAgentId) : undefined;
+            const executorKind = extAgent ? `external:${extAgent.execution.kind}` : 'internal';
+            const receipt = new TaskRunRepository().getReceipt(delivery.taskRunId);
+            const codeChangesSummary = receipt?.changes?.length
+              ? receipt.changes.map((c) => `${c.title}: ${c.summary}`).join('; ').slice(0, 800)
+              : undefined;
+            const hasArtifactCard = Boolean(stagedReport)
+              || this.#assistant.hasAvailableReportDeliverable(deliverables);
+            const relayOutcome = await this.#relay.compose({
+              delivery: { ...delivery, outcome: { ...delivery.outcome, deliverables } },
+              reportText,
+              objective,
+              originalUserRequest: taskSnapshot?.body?.slice(0, 1_500),
+              executorKind,
+              hasArtifactCard,
+              codeChangesSummary,
+              zh,
+            });
+            if (relayOutcome.mode === 'suppressed') {
+              suppressedByRelay = true;
+            } else if (relayOutcome.mode === 'voice_relay') {
+              voiceRelayText = relayOutcome.text;
+            }
           }
 
           const persisted = runSqliteWriteTransaction((db) => {
@@ -192,6 +260,25 @@ export class TaskResultDeliveryService {
               return false;
             }
             const currentTask = tasks.require(delivery.taskId);
+            // Secondary atomic Report Mode guard inside the commit transaction in case delegation changed concurrently.
+            if (!isTaskDelegated(delivery.taskId, db)) {
+              enqueueTaskProactiveReport({
+                taskId: delivery.taskId,
+                taskRunId: delivery.taskRunId,
+                ownerId: currentTask.ownerId ?? 'local-owner',
+                kind: run.status === 'failed' ? 'failure' : 'result',
+                summary: (reportText || delivery.outcome.summary || delivery.taskTitle).slice(0, 4_000),
+                payload: {
+                  taskTitle: delivery.taskTitle,
+                  objective: currentTask.contract?.objective,
+                  outcomeStatus: delivery.outcome.status,
+                },
+                now: Date.now(),
+                db,
+              });
+              this.#repository.markStale(row.delivery_id, db);
+              return false;
+            }
             const zh = resolveTaskLocale(currentTask) === 'zh';
             const combinedDeliverables = stagedReport?.attachment
               ? [...deliverables, stagedReport.attachment]
@@ -233,9 +320,13 @@ export class TaskResultDeliveryService {
               : `${delivery.taskTitle}: ${outcome.status === 'failed' ? 'Request incomplete' : outcome.status === 'partial' ? 'Partial results ready'
                 : normalizedDeliverables.length ? 'Results ready' : 'Result returned'}.`;
 
+            if (suppressedByRelay) {
+              this.#repository.markStale(row.delivery_id, db);
+              return false;
+            }
             const updatedDelivery: TaskResultDelivery = { ...delivery, outcome };
             const personalReplyText = personal
-              ? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh, this.#assistant)
+              ? (voiceRelayText ?? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh, this.#assistant))
               : undefined;
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();
             const content = personal

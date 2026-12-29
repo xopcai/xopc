@@ -17,9 +17,20 @@ import {
   buildExternalRememberScope,
   isDangerousExternalCommand,
   isExternalApprovalRemembered,
+  isExternalOperationOutsideRoot,
+  isExternalTaskApprovalRemembered,
   rememberExternalSessionApproval,
+  rememberExternalTaskApproval,
 } from './approval-memory.js';
-import type { ExternalInteractionRequest, ExternalInteractionResponse } from './types.js';
+import {
+  createDelegatedExternalTaskWait,
+  settleDelegatedExternalTaskWait,
+} from './delegated-hitl.js';
+import type {
+  ExternalDelegatedTaskContext,
+  ExternalInteractionRequest,
+  ExternalInteractionResponse,
+} from './types.js';
 
 const APPROVAL_TTL_MS = 10 * 60_000;
 
@@ -30,20 +41,27 @@ interface PendingExternalInteraction {
   conversationId: string;
   wait: ClarificationWait;
   actor?: GatewayPrincipal;
+  delegatedTask?: ExternalDelegatedTaskContext;
+  waitRecordId?: string;
   request: ExternalInteractionRequest;
   normalizedQuestion: ReturnType<typeof normalizeClarificationQuestion>;
   streamEvent: ExternalClarifyStreamEvent;
   emitClarifyEvent: (event: ExternalClarifyStreamEvent) => void;
   resolve: (response: ExternalInteractionResponse) => void;
   onAbort: () => void;
+  onPark?: () => boolean;
   signal: AbortSignal;
   timer?: NodeJS.Timeout;
+  softSuspendTimer?: NodeJS.Timeout;
+  softSuspendMs?: number;
   activated: boolean;
   settled: boolean;
+  parked: boolean;
 }
 
 const pendingById = new Map<string, PendingExternalInteraction>();
 const queueByConversation = new Map<string, PendingExternalInteraction[]>();
+const queueByOriginConversation = new Map<string, PendingExternalInteraction[]>();
 
 function buildClarificationWait(input: {
   id: string;
@@ -51,25 +69,39 @@ function buildClarificationWait(input: {
   transcriptId: string;
   runId: string;
   actor?: GatewayPrincipal;
+  delegatedTask?: ExternalDelegatedTaskContext;
   request: ExternalInteractionRequest;
 }): {
   wait: ClarificationWait;
   normalizedQuestion: ReturnType<typeof normalizeClarificationQuestion>;
   streamEvent: ExternalClarifyStreamEvent;
+  riskTier?: 'tier2' | 'tier3';
+  rememberScopeSignature?: string;
 } {
   const now = Date.now();
   const req = input.request;
+  const outsideRoot = input.delegatedTask?.worktreeRoot
+    ? isExternalOperationOutsideRoot(req, input.delegatedTask.worktreeRoot)
+    : false;
   const dangerousCommand = req.kind === 'approval' && req.actionKind === 'command'
     && (isDangerousExternalCommand(req.question)
       || (req.operation?.kind === 'command' && isDangerousExternalCommand(req.operation.command)));
-  const rememberScope = req.kind === 'approval' && !dangerousCommand
+  const highRisk = dangerousCommand || outsideRoot;
+  const rememberScope = req.kind === 'approval' && !highRisk
     ? buildExternalRememberScope(req)
     : undefined;
   const approvalDetail = req.kind === 'approval'
-    ? [dangerousCommand ? '⚠️ High-risk command — review carefully before approving' : '', req.detail ?? '']
+    ? [
+        dangerousCommand ? '⚠️ High-risk command — review carefully before approving' : '',
+        outsideRoot ? '⚠️ Target path is outside the task worktree root — review carefully before approving' : '',
+        req.detail ?? '',
+      ]
         .filter(Boolean)
         .join('\n')
     : '';
+  const riskTier: 'tier2' | 'tier3' | undefined = req.kind === 'approval'
+    ? (highRisk ? 'tier3' : 'tier2')
+    : undefined;
   const rawPayload = req.kind === 'approval'
     ? {
         kind: 'approval' as const,
@@ -82,11 +114,17 @@ function buildClarificationWait(input: {
                 ? 'Modify files'
                 : 'Approve action'),
           ...(approvalDetail ? { target: approvalDetail.slice(0, 2_000) } : {}),
-          riskTier: (dangerousCommand ? 'tier3' : 'tier2') as 'tier2' | 'tier3',
+          riskTier: riskTier!,
           allowedDecisions: rememberScope
             ? (['approve', 'approve_session', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>)
             : (['approve', 'deny'] as Array<'approve' | 'approve_session' | 'deny'>),
-          ...(rememberScope ? { rememberScope } : {}),
+          ...(rememberScope
+            ? {
+                rememberScope: input.delegatedTask
+                  ? { ...rememberScope, label: rememberScope.label.replace(/this session$/i, 'this task') }
+                  : rememberScope,
+              }
+            : {}),
         },
       }
     : {
@@ -110,14 +148,14 @@ function buildClarificationWait(input: {
 
   const wait: ClarificationWait = {
     id: input.id,
-    principalId: input.actor?.principalId ?? 'external-runtime',
-    conversationId: input.conversationId,
+    principalId: input.delegatedTask?.principalId ?? input.actor?.principalId ?? 'external-runtime',
+    conversationId: input.delegatedTask?.originConversationId ?? input.conversationId,
     transcriptId: input.transcriptId,
-    objectiveId: input.runId,
+    objectiveId: input.delegatedTask?.taskId ?? input.runId,
     objectiveRevision: 1,
     originRunId: input.runId,
     originInputId: input.runId,
-    originToolCallId: `external-interaction:${input.id}`,
+    originToolCallId: `external-prompt:${input.id}`,
     kind: req.kind === 'approval' ? 'approval' : 'input',
     question: normalizedQuestion.question,
     checkpoint: {
@@ -143,9 +181,17 @@ function buildClarificationWait(input: {
     version: wait.version,
     createdAt: wait.createdAt,
     ...(expiresAt ? { expiresAt } : {}),
+    ...(input.delegatedTask
+      ? {
+          delegatedTaskId: input.delegatedTask.taskId,
+          delegatedTaskRunId: input.delegatedTask.taskRunId,
+          originConversationId: input.delegatedTask.originConversationId,
+          workerConversationId: input.conversationId,
+        }
+      : {}),
   };
 
-  return { wait, normalizedQuestion, streamEvent };
+  return { wait, normalizedQuestion, streamEvent, riskTier, rememberScopeSignature: rememberScope?.signature };
 }
 
 function defaultCancelledResponse(request: ExternalInteractionRequest): ExternalInteractionResponse {
@@ -163,6 +209,19 @@ function activateHead(conversationId: string): void {
   const head = queue[0];
   if (head.activated || head.settled) return;
   head.activated = true;
+  if (head.softSuspendMs && head.softSuspendMs > 0 && head.onPark) {
+    head.softSuspendTimer = setTimeout(() => {
+      if (head.settled) return;
+      head.parked = true;
+      const parkedOk = head.onPark?.() === true;
+      if (!parkedOk) {
+        head.parked = false;
+        return;
+      }
+      settleEntry(head, defaultCancelledResponse(head.request), { preserveTaskWait: true });
+    }, head.softSuspendMs);
+    head.softSuspendTimer.unref?.();
+  }
   if (head.wait.expiresAt) {
     const remainingMs = Math.max(1, head.wait.expiresAt - Date.now());
     head.timer = setTimeout(() => {
@@ -173,10 +232,15 @@ function activateHead(conversationId: string): void {
   head.emitClarifyEvent(head.streamEvent);
 }
 
-function settleEntry(entry: PendingExternalInteraction, response: ExternalInteractionResponse): void {
+function settleEntry(
+  entry: PendingExternalInteraction,
+  response: ExternalInteractionResponse,
+  options?: { preserveTaskWait?: boolean; resolvedBy?: { kind: 'user' | 'agent' | 'system'; id?: string }; resolutionLabel?: string },
+): void {
   if (entry.settled) return;
   entry.settled = true;
   if (entry.timer) clearTimeout(entry.timer);
+  if (entry.softSuspendTimer) clearTimeout(entry.softSuspendTimer);
   entry.signal.removeEventListener('abort', entry.onAbort);
   pendingById.delete(entry.id);
 
@@ -191,6 +255,37 @@ function settleEntry(entry: PendingExternalInteraction, response: ExternalIntera
     }
   }
 
+  if (entry.delegatedTask) {
+    const originQueue = queueByOriginConversation.get(entry.delegatedTask.originConversationId);
+    if (originQueue) {
+      const oidx = originQueue.indexOf(entry);
+      if (oidx !== -1) originQueue.splice(oidx, 1);
+      if (originQueue.length === 0) {
+        queueByOriginConversation.delete(entry.delegatedTask.originConversationId);
+      }
+    }
+    if (!options?.preserveTaskWait) {
+      const isCancelled = response.kind === 'question' ? Boolean(response.cancelled) : false;
+      const status = isCancelled ? 'cancelled' : 'resolved';
+      settleDelegatedExternalTaskWait({
+        promptId: entry.id,
+        status,
+        resolution: response.kind === 'approval'
+          ? { kind: 'external_approval', decision: options?.resolutionLabel ?? response.decision }
+          : { kind: 'external_question', text: response.text, choiceId: response.choiceId, cancelled: response.cancelled },
+        resolvedBy: options?.resolvedBy,
+      });
+      entry.delegatedTask.onHitlResolved?.({
+        waitId: entry.waitRecordId,
+        promptId: entry.id,
+        taskId: entry.delegatedTask.taskId,
+        taskRunId: entry.delegatedTask.taskRunId,
+        originConversationId: entry.delegatedTask.originConversationId,
+        resolution: options?.resolutionLabel ?? (response.kind === 'approval' ? response.decision : isCancelled ? 'cancelled' : 'answered'),
+      });
+    }
+  }
+
   entry.resolve(response);
 }
 
@@ -200,10 +295,15 @@ function settleEntry(entry: PendingExternalInteraction, response: ExternalIntera
  * xopc's standard `clarify_request` stream event.
  */
 export function waitForExternalInteraction(input: {
+  id?: string;
   conversationId: string;
   transcriptId: string;
   runId: string;
   actor?: GatewayPrincipal;
+  delegatedTask?: ExternalDelegatedTaskContext;
+  cwd?: string;
+  softSuspendMs?: number;
+  onPark?: (promptId: string) => boolean;
   request: ExternalInteractionRequest;
   signal: AbortSignal;
   emitClarifyEvent: (event: ExternalClarifyStreamEvent) => void;
@@ -211,22 +311,55 @@ export function waitForExternalInteraction(input: {
   if (input.signal.aborted) {
     return Promise.resolve(defaultCancelledResponse(input.request));
   }
+  const principalId = input.delegatedTask?.principalId ?? input.actor?.principalId;
+  const outsideRoot = input.delegatedTask?.worktreeRoot
+    ? isExternalOperationOutsideRoot(input.request, input.delegatedTask.worktreeRoot)
+    : false;
+  const dangerous = input.request.kind === 'approval' && input.request.actionKind === 'command'
+    && (isDangerousExternalCommand(input.request.question)
+      || (input.request.operation?.kind === 'command' && isDangerousExternalCommand(input.request.operation.command)));
   if (
     input.request.kind === 'approval'
-    && isExternalApprovalRemembered(input.conversationId, input.transcriptId, input.request, input.actor?.principalId)
+    && !outsideRoot
+    && !dangerous
+    && (
+      isExternalApprovalRemembered(input.conversationId, input.transcriptId, input.request, principalId)
+      || (input.delegatedTask
+        && isExternalTaskApprovalRemembered(
+          input.conversationId,
+          input.transcriptId,
+          input.delegatedTask.taskId,
+          input.request,
+          principalId,
+        ))
+    )
   ) {
     return Promise.resolve({ kind: 'approval', decision: 'approve' });
   }
 
-  const id = randomUUID();
-  const { wait, normalizedQuestion, streamEvent } = buildClarificationWait({
+  const id = input.id ?? randomUUID();
+  const { wait, normalizedQuestion, streamEvent, riskTier, rememberScopeSignature } = buildClarificationWait({
     id,
     conversationId: input.conversationId,
     transcriptId: input.transcriptId,
     runId: input.runId,
     actor: input.actor,
+    delegatedTask: input.delegatedTask,
     request: input.request,
   });
+
+  const persistedWait = input.delegatedTask
+    ? createDelegatedExternalTaskWait({
+        promptId: id,
+        workerConversationId: input.conversationId,
+        delegatedTask: input.delegatedTask,
+        request: input.request,
+        riskTier,
+        rememberScope: rememberScopeSignature,
+        expiresAt: wait.expiresAt,
+        cwd: input.cwd,
+      })
+    : undefined;
 
   return new Promise<ExternalInteractionResponse>((resolve) => {
     const entry: PendingExternalInteraction = {
@@ -234,15 +367,24 @@ export function waitForExternalInteraction(input: {
       conversationId: input.conversationId,
       wait,
       actor: input.actor,
+      delegatedTask: input.delegatedTask,
+      waitRecordId: persistedWait?.id,
       request: input.request,
       normalizedQuestion,
       streamEvent,
       emitClarifyEvent: input.emitClarifyEvent,
       resolve,
-      onAbort: () => settleEntry(entry, defaultCancelledResponse(input.request)),
+      onAbort: () => settleEntry(entry, defaultCancelledResponse(input.request), {
+        preserveTaskWait: entry.parked,
+        resolvedBy: { kind: 'system', id: 'abort' },
+        resolutionLabel: 'aborted',
+      }),
+      onPark: input.onPark ? () => input.onPark!(id) : undefined,
+      softSuspendMs: input.softSuspendMs,
       signal: input.signal,
       activated: false,
       settled: false,
+      parked: false,
     };
 
     input.signal.addEventListener('abort', entry.onAbort, { once: true });
@@ -251,12 +393,18 @@ export function waitForExternalInteraction(input: {
     const queue = queueByConversation.get(input.conversationId) ?? [];
     queue.push(entry);
     queueByConversation.set(input.conversationId, queue);
+    if (input.delegatedTask) {
+      const originQueue = queueByOriginConversation.get(input.delegatedTask.originConversationId) ?? [];
+      originQueue.push(entry);
+      queueByOriginConversation.set(input.delegatedTask.originConversationId, originQueue);
+    }
     activateHead(input.conversationId);
   });
 }
 
 export function getActiveExternalInteractionSnapshot(conversationId: string): ClarificationWaitSnapshot | undefined {
-  const head = queueByConversation.get(conversationId)?.[0];
+  const head = queueByConversation.get(conversationId)?.[0]
+    ?? queueByOriginConversation.get(conversationId)?.[0];
   if (!head || head.settled) return undefined;
   return {
     transcriptId: head.wait.transcriptId,
@@ -272,7 +420,12 @@ export function hasExternalInteraction(id: string): boolean {
 
 export function canAccessExternalInteraction(id: string, actor: GatewayPrincipal | undefined): boolean {
   const pending = pendingById.get(id);
-  if (!pending?.actor || !actor || !hasGatewayScope(actor.scopes, 'workspace.write')) return false;
+  if (!pending || !actor || !hasGatewayScope(actor.scopes, 'workspace.write')) return false;
+  if (pending.delegatedTask) {
+    if (actor.kind === 'owner' && hasGatewayScope(actor.scopes, 'gateway.admin')) return true;
+    return deviceExecutionPrincipalId(actor) === pending.delegatedTask.principalId;
+  }
+  if (!pending.actor) return false;
   const current = currentDeviceExecutionActor(pending.conversationId, pending.wait.originRunId);
   return current?.principalId === pending.actor.principalId
     && current.principalId === deviceExecutionPrincipalId(actor)
@@ -330,13 +483,22 @@ export function resolveExternalInteraction(
     }
     const driverDecision: 'approve' | 'deny' = rawDecision === 'deny' ? 'deny' : 'approve';
     let remembered = false;
+    const principalId = pending.delegatedTask?.principalId ?? pending.actor?.principalId;
     if (driverDecision === 'approve' && rememberForSession) {
-      remembered = rememberExternalSessionApproval(
-        pending.conversationId,
-        pending.wait.transcriptId,
-        pending.request,
-        pending.actor?.principalId,
-      );
+      remembered = pending.delegatedTask
+        ? rememberExternalTaskApproval(
+            pending.conversationId,
+            pending.wait.transcriptId,
+            pending.delegatedTask.taskId,
+            pending.request,
+            principalId,
+          )
+        : rememberExternalSessionApproval(
+            pending.conversationId,
+            pending.wait.transcriptId,
+            pending.request,
+            principalId,
+          );
     }
     const recordedDecision: 'approve' | 'approve_session' | 'deny' =
       driverDecision === 'deny'
@@ -353,7 +515,14 @@ export function resolveExternalInteraction(
       updatedAt: Date.now(),
       resolvedAt: Date.now(),
     };
-    settleEntry(pending, { kind: 'approval', decision: driverDecision });
+    settleEntry(
+      pending,
+      { kind: 'approval', decision: driverDecision },
+      {
+        resolvedBy: { kind: 'user', id: principalId },
+        resolutionLabel: pending.delegatedTask && recordedDecision === 'approve_session' ? 'approve_task' : recordedDecision,
+      },
+    );
     return { ok: true, clarification: answeredWait, idempotent: false, queued: false };
   }
 
@@ -387,10 +556,17 @@ export function resolveExternalInteraction(
   return { ok: true, clarification: answeredWait, idempotent: false, queued: false };
 }
 
-export function cancelExternalInteractionsForConversation(conversationId: string): void {
+export function cancelExternalInteractionsForConversation(
+  conversationId: string,
+  options?: { preserveParked?: boolean },
+): void {
   const queue = queueByConversation.get(conversationId);
   if (!queue) return;
   for (const entry of [...queue]) {
-    settleEntry(entry, defaultCancelledResponse(entry.request));
+    settleEntry(entry, defaultCancelledResponse(entry.request), {
+      preserveTaskWait: Boolean(options?.preserveParked && entry.parked),
+      resolvedBy: { kind: 'system', id: 'conversation_cleanup' },
+      resolutionLabel: 'cancelled',
+    });
   }
 }

@@ -31,9 +31,13 @@ import { getConversationRouting } from '../../routing/session-key.js';
 import { recordExplicitRelationshipFollowUp } from '../../user-model/relationship-continuity.js';
 import { markdownNotificationPreview } from '../../notifications/plain-text.js';
 import { resolveExecutionContext } from '../../tasks/execution-context.js';
+import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
+import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskRunCoordinator } from '../../tasks/task-run-coordinator.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import { resolveAssistantOrchestrationConfig } from '../../config/schema/assistant.js';
 import {
+  appendTranscriptEntry,
   deleteRunStreamCheckpoint,
   getUiSurface,
   isXopcDatabaseOpen,
@@ -51,11 +55,15 @@ import type {
 
 import { formatAgentRunErrorForClient } from '../../agent/client-error-format.js';
 import {
+  DEFAULT_EXTERNAL_PERMISSION_MODE,
   getExternalAgent,
   getExternalAgentDriver,
   resolveExternalSlashCommandDispositionAsync,
   runExternalHostCompactTurn,
   runExternalProjectTurn,
+  type ExternalDelegatedTaskContext,
+  type ExternalPromptMode,
+  type TurnCheckpointDiff,
 } from '../../agent/external/index.js';
 
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
@@ -69,6 +77,11 @@ import type { AgentSourceContext } from '../../agent/source-context/types.js';
 import { describeActiveExecution, type ActiveExecution } from './active-execution.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
+import {
+  buildEngineeredDelegateOpening,
+  shouldEmitEngineeredOpening,
+  type EngineeredDelegateReceipt,
+} from '../../assistant/engineered-opening.js';
 import { recordAssistantPerformance } from '../../assistant/performance.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
 import { resolveAgentTurnTimeoutMs } from '../../agent/orchestration/run-agent-turn-with-timeout.js';
@@ -471,6 +484,44 @@ export async function *runGatewayAgent(
             || externalSlash.action === 'abort'
             || (externalSlash.action === 'reset' && !externalSlash.args)
           );
+        const orchestrationCfg = resolveAssistantOrchestrationConfig(deps.getConfig());
+        const delegatedTaskContext: ExternalDelegatedTaskContext | undefined = (() => {
+          if (!externalAgent || !taskRun || !webchatConversationId) return undefined;
+          if (!orchestrationCfg.externalDelegatedHitlEnabled) return undefined;
+          const originConversationId = new TaskOriginRepository().getConversationId(taskRun.taskId);
+          if (!originConversationId) return undefined;
+          const convState = new TaskConversationRepository().getState(taskRun.taskId);
+          const runRecord = new TaskRunRepository().get(taskRun.runId);
+          const worktreeEnvironmentId = typeof runRecord?.executorRef?.worktreeEnvironmentId === 'string'
+            ? runRecord.executorRef.worktreeEnvironmentId
+            : undefined;
+          const worktreeRoot = typeof runRecord?.executorRef?.worktreeRoot === 'string'
+            ? runRecord.executorRef.worktreeRoot
+            : undefined;
+          return {
+            taskId: taskRun.taskId,
+            taskRunId: taskRun.runId,
+            originConversationId,
+            assignmentEpoch: convState?.assignmentEpoch ?? 0,
+            principalId: interactionActor?.principalId ?? 'local-owner',
+            permissionCeiling: externalAgent.execution.permissionMode ?? DEFAULT_EXTERNAL_PERMISSION_MODE,
+            ...(worktreeRoot ? { worktreeRoot } : {}),
+            ...(worktreeEnvironmentId ? { worktreeEnvironmentId } : {}),
+            onHitlRequested: (payload) => {
+              publishRealtime('sessions', 'session.task_hitl_requested', payload);
+              emit('task.hitl.requested', payload);
+            },
+            onHitlResolved: (payload) => {
+              publishRealtime('sessions', 'session.task_hitl_resolved', payload);
+              emit('task.hitl.resolved', payload);
+            },
+          };
+        })();
+        const externalPromptMode: ExternalPromptMode = delegatedTaskContext
+          ? 'delegated_task'
+          : interactionActor && hasGatewayScope(interactionActor.scopes, 'workspace.write')
+            ? 'interactive_direct'
+            : 'headless_unattended';
         const eventStream = externalAgent && effectiveTranscriptId && !routeExternalHostToDirect
           ? externalSlash?.owner === 'host' && externalSlash.action === 'compact'
             ? runExternalHostCompactTurn({
@@ -501,7 +552,11 @@ export async function *runGatewayAgent(
                 clientMessageId: runOptions?.inputIdentity?.clientMessageId,
                 signal: mergedSignal,
                 interactionActor,
-                headless: !interactionActor || !hasGatewayScope(interactionActor.scopes, 'workspace.write'),
+                promptMode: externalPromptMode,
+                delegatedTask: delegatedTaskContext,
+                softSuspendMs: orchestrationCfg.externalSoftSuspendMs,
+                parkedResumeEnabled: orchestrationCfg.externalParkedResumeEnabled,
+                headless: externalPromptMode === 'headless_unattended',
               })
           : agentService.turnDispatcher.processDirectStreaming(
           stampedMessage,
@@ -521,10 +576,41 @@ export async function *runGatewayAgent(
 
         let externalBrowserUsed = false;
         let externalBrowserClosed = false;
+        let externalHitlParked = false;
         let lastExternalAssistantText = '';
+        let engineeredDelegateReceipt: EngineeredDelegateReceipt | undefined;
         const mappedEvents = (async function* (): AsyncGenerator<ChatStreamEvent> {
           for await (const event of eventStream) {
+            if (personalTurn && event.type === 'tool_execution_end' && event.toolName === 'delegate_task' && !event.isError) {
+              try {
+                const parts = (event.result as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [];
+                const rawText = parts.find((p) => p.type === 'text' && typeof p.text === 'string')?.text ?? '';
+                const jsonSlice = rawText.trim().split('\n\n<!--')[0]?.trim() ?? '';
+                if (jsonSlice.startsWith('{')) {
+                  const parsed = JSON.parse(jsonSlice) as {
+                    ok?: boolean;
+                    task?: { id?: string; title?: string };
+                    taskId?: string;
+                    action?: string;
+                  };
+                  if (parsed.ok === true) {
+                    if (parsed.task?.id) {
+                      engineeredDelegateReceipt = { taskId: parsed.task.id, title: parsed.task.title, action: 'submit' };
+                    } else if (parsed.taskId && parsed.action) {
+                      engineeredDelegateReceipt = { taskId: parsed.taskId, action: 'follow_up' };
+                    }
+                  }
+                }
+              } catch { /* Ignore non-JSON delegate_task tool outputs. */ }
+            }
             if (externalAgent) {
+              if (event.type === 'external_hitl_parked') {
+                externalHitlParked = true;
+                continue;
+              }
+              if (event.type === 'turn_outcome' && event.checkpointDiff && taskRun) {
+                taskRun.captureExternalCheckpointDiff(event.checkpointDiff as TurnCheckpointDiff);
+              }
               if (event.type === 'tool_execution_start' && typeof event.toolName === 'string' && isBrowserToolActivityId(event.toolName)) {
                 externalBrowserUsed = true;
                 const args = event.args as { action?: unknown; code?: unknown } | undefined;
@@ -557,6 +643,71 @@ export async function *runGatewayAgent(
         })();
         for await (const event of coalesceThinkingDeltas(mappedEvents)) {
           yield* emitAndYield([event]);
+        }
+
+        if (
+          personalTurn
+          && !streamError
+          && !mergedSignal.aborted
+          && !embeddedAborted
+          && shouldEmitEngineeredOpening({
+            enabled: orchestrationCfg.engineeredOpeningEnabled,
+            firstTextSeen,
+            receipt: engineeredDelegateReceipt,
+            conversationId,
+          })
+        ) {
+          const zh = /[\u4e00-\u9fff]/.test(message) || /[\u4e00-\u9fff]/.test(engineeredDelegateReceipt?.title ?? '');
+          const openingText = buildEngineeredDelegateOpening({ receipt: engineeredDelegateReceipt!, zh });
+          const openingMessageId = `msg_${runId.replace(/[^a-zA-Z0-9_-]/g, '_')}_opening`;
+          const openingTs = Date.now();
+          if (webchatConversationId && isXopcDatabaseOpen()) {
+            try {
+              appendTranscriptEntry(webchatConversationId, {
+                role: 'assistant',
+                content: [{ type: 'text', text: openingText }],
+                api: 'openai-completions',
+                provider: 'xopc-engineered',
+                model: 'engineered-opening',
+                usage: {
+                  input: 0,
+                  output: 0,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  totalTokens: 0,
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                },
+                stopReason: 'stop',
+                timestamp: openingTs,
+              } as never);
+              emit('session.transcript_updated', { key: webchatConversationId });
+            } catch (err) {
+              log.warn({ err, conversationId: webchatConversationId, runId }, 'Failed to persist engineered delegate opening');
+            }
+          }
+          yield* emitAndYield([
+            {
+              type: 'assistant_message_start',
+              runId,
+              conversationId: streamConversationId,
+              timestamp: openingTs,
+              payload: { messageId: openingMessageId },
+            },
+            {
+              type: 'assistant_delta',
+              runId,
+              conversationId: streamConversationId,
+              timestamp: openingTs,
+              payload: { messageId: openingMessageId, delta: openingText },
+            },
+            {
+              type: 'assistant_message_end',
+              runId,
+              conversationId: streamConversationId,
+              timestamp: openingTs,
+              payload: { messageId: openingMessageId, presentation: 'answer' },
+            },
+          ]);
         }
 
         if (
@@ -616,7 +767,7 @@ export async function *runGatewayAgent(
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
-        const assistanceSuspended = browserSuspended;
+        const assistanceSuspended = browserSuspended || externalHitlParked;
         const suspended = connectionSuspended || clarificationSuspended || secretSuspended || assistanceSuspended;
         const cancelled = !assistanceSuspended && (mergedSignal.aborted || embeddedAborted);
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';

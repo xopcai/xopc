@@ -190,6 +190,11 @@ export function buildExternalWarmContextBrief(params: {
           : 'Browser (read-only): `xopc_browser_read` to inspect the active tab.',
       );
     }
+    if (granted.has('xopc.task_worker.handoff_read')) {
+      directOutlets.push(
+        'Delegated Task Mode: treat `<original-user-request>` as authoritative for intent and external side-effect boundaries; use `xopc_task_handoff_read` for pinned sources, `xopc_task_report_progress` for major milestones, `xopc_task_ask_owner` (then end turn) when genuinely blocked on a user decision, and `xopc_task_ack_instruction` when receiving owner follow-ups.',
+      );
+    }
     for (const outlet of directOutlets) lines.push(`- ${outlet}`);
 
     const deferredDomains = summarizeDeferredDomains(grantedIds);

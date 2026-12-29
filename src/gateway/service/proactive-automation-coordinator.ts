@@ -30,7 +30,9 @@ import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repositor
 import {
   collectReadOnlyInvestigationContext,
   collectSignalReadOnlyContext,
+  dispatchDelegatedTrackedEventMatches,
   ProactiveHubService,
+  TaskTriggerRunner,
   type ProactiveItem,
 } from '../../proactive-hub/index.js';
 import type { ProjectService } from '../../projects/index.js';
@@ -93,6 +95,7 @@ export interface GatewayProactiveAutomationDeps {
 export class GatewayProactiveAutomationCoordinator {
   readonly personalProactivity: ProactivityService;
   readonly proactiveHub: ProactiveHubService;
+  readonly taskTriggerRunner: TaskTriggerRunner;
 
   private connectorSupervisor: ConnectorSupervisor | null = null;
   private connectorLearningCoordinator: ConnectorLearningCoordinator | null = null;
@@ -129,6 +132,7 @@ export class GatewayProactiveAutomationCoordinator {
         }
       },
       onFollowUpUpdated: (change) => {
+        this.taskTriggerRunner.arm();
         this.deps.emit('proactivity.follow_up.updated', change);
         this.deps.emit('task.changed', { taskId: change.taskId });
       },
@@ -148,6 +152,19 @@ export class GatewayProactiveAutomationCoordinator {
       getConfig: () => this.deps.getConfig(),
       isConversationAvailable,
       onPublishEvent: (type, payload) => this.deps.emit(type, payload),
+      onTrackedEventMatched: ({ event, matches }) => {
+        void dispatchDelegatedTrackedEventMatches({
+          event,
+          matches,
+          onWakeDelegatedTask: (match, matchedEvent) => this.wakeTrackedTaskRun({
+            taskId: match.taskId,
+            idempotencyKey: `matter-event:${match.trigger.triggerId}:${matchedEvent.id}`,
+            reason: `Matched event trigger (${matchedEvent.source}/${matchedEvent.type}): ${match.trigger.conditionText ?? ''}`,
+          }),
+        }).catch((err) => {
+          log.warn({ err, eventId: event.id, phase: 'matter_event_wake' }, 'Failed to dispatch delegated Tracked event match');
+        });
+      },
       onConversationEscalated: (conversationId, itemId, item) => {
         this.deps.emit('session.transcript_updated', { key: conversationId, outreachId: itemId });
         this.deps.emit('assistant.reply.delivered', {
@@ -228,6 +245,43 @@ export class GatewayProactiveAutomationCoordinator {
         };
       },
     });
+
+    this.taskTriggerRunner = new TaskTriggerRunner({
+      onTriggerFired: ({ trigger, matter, now }) => {
+        const res = this.wakeTrackedTaskRun({
+          taskId: matter.taskId,
+          idempotencyKey: `matter-schedule:${trigger.triggerId}:${Math.floor(now / 60_000)}`,
+          reason: trigger.watcherPrompt?.trim() || `Scheduled check for tracked matter: ${matter.title}`,
+        });
+        return { met: res.started };
+      },
+    });
+  }
+
+  private wakeTrackedTaskRun(input: { taskId: string; idempotencyKey: string; reason: string }): { started: boolean; reason?: string } {
+    const task = new TaskRepository().get(input.taskId);
+    if (!task || task.phase === 'closed') return { started: false, reason: 'closed_or_missing' };
+    const res = new TaskApplicationService().execute({
+      taskId: input.taskId,
+      idempotencyKey: input.idempotencyKey,
+      expectedVersion: task.version,
+      command: {
+        type: 'start',
+        executor: { kind: 'agent', agentId: task.delegateAgentId ?? getDefaultAgentId() },
+      },
+      actor: { kind: 'system', id: 'matter-trigger' },
+      triggerContext: {
+        automationTrigger: {
+          reason: input.reason.slice(0, 1_000),
+        },
+      },
+    });
+    if (res.ok && res.runId) {
+      this.deps.dispatchTaskRuns();
+      this.deps.emit('task.changed', { taskId: input.taskId });
+      return { started: true };
+    }
+    return { started: false, reason: res.ok ? 'no_run_id' : res.reason };
   }
 
   wireAutomationDeps(agentService: AgentService, includeEventProjection: boolean): void {
@@ -307,6 +361,7 @@ export class GatewayProactiveAutomationCoordinator {
     await trace.measure('automations.initialize', () => this.deps.automationService.initialize());
     this.personalProactivity.start();
     this.proactiveHub.start();
+    this.taskTriggerRunner.start();
     await trace.measure('personalProactivity.reconcile', () =>
       reconcileProactivityAutomation(this.deps.automationService));
     this.personalProactivity.tick();
@@ -351,6 +406,7 @@ export class GatewayProactiveAutomationCoordinator {
   }
 
   async stopAutomationsAndProactivity(): Promise<void> {
+    this.taskTriggerRunner.stop();
     this.proactiveHub.stop();
     await this.personalProactivity.stop();
     await this.deps.automationService.stop();
@@ -380,6 +436,7 @@ export class GatewayProactiveAutomationCoordinator {
     if (input.capability === 'proactivity.tick') {
       this.personalProactivity.tick();
       this.proactiveHub.tick();
+      this.taskTriggerRunner.arm();
       return { summary: 'Personal attention and proactive hub checks queued' };
     }
     if (input.capability === 'proactive.pulse.flush') {

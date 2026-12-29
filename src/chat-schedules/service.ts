@@ -6,6 +6,7 @@ import {
   DEFAULT_CHAT_SCHEDULE_MAX_RUNS,
   UpdateChatScheduleInputSchema,
   type ChatSchedule,
+  type ChatScheduleGovernanceReason,
   type ChatScheduleRule,
   type ChatScheduleRun,
   type ChatScheduleSkipReason,
@@ -15,12 +16,19 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext } from '../agent/source-context/types.js';
+import { resolveAssistantOwnerId } from '../assistant/repository.js';
 import {
   computeNextScheduleRunAtMs,
   normalizeAndValidateScheduleRule,
   ScheduleValidationError,
 } from '../infra/schedule-rule.js';
 import { ScheduleTimerLoop } from '../infra/schedule-timer.js';
+import {
+  getUsedInferredDailyMessages,
+  isProactiveSubjectStopped,
+} from '../proactive-hub/proactivity/delivery-governor.js';
+import { getProactivitySettings, isQuiet } from '../proactive-hub/proactivity/settings.js';
+import { isScheduledTickTooLate, LATE_ARRIVAL_SKIP_MS } from '../proactive-hub/time-guards.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -152,6 +160,7 @@ export class ChatScheduleService {
     },
   });
   private readonly inflightTriggers = new Set<string>();
+  private lastLoopTickAtMs?: number;
 
   setDeps(deps: ChatScheduleServiceDeps): void {
     this.deps = deps;
@@ -170,6 +179,7 @@ export class ChatScheduleService {
 
   initialize(): void {
     const nowMs = this.now();
+    this.lastLoopTickAtMs = nowMs;
     for (const run of listRunningChatScheduleRuns()) {
       saveChatScheduleRun({
         ...run,
@@ -202,7 +212,7 @@ export class ChatScheduleService {
   }
 
   getState(conversationId: string, runLimit = 50): ChatScheduleStatePayload {
-    const all = listChatSchedulesForConversation(conversationId);
+    const all = listChatSchedulesForConversation(conversationId).filter((s) => s.delegated !== false);
     const drafts = all.filter((s) => s.status === 'draft');
     const nonDrafts = all.filter((s) => s.status !== 'draft' && s.status !== 'cancelled');
     const rankStatus = (status: ChatSchedule['status']): number => {
@@ -277,6 +287,9 @@ export class ChatScheduleService {
       lastRunStatus: null,
       createdAtMs: nowMs,
       updatedAtMs: nowMs,
+      delegated: input.delegated ?? true,
+      respectQuietHours: input.respectQuietHours ?? false,
+      lastTickAtMs: null,
     };
   }
 
@@ -499,6 +512,7 @@ export class ChatScheduleService {
           : nextStatus === 'completed' || nextStatus === 'cancelled'
             ? nowMs
             : current.stoppedAtMs,
+        respectQuietHours: patch.respectQuietHours ?? current.respectQuietHours,
         updatedAtMs: nowMs,
       };
       saveChatSchedule(next);
@@ -730,11 +744,14 @@ export class ChatScheduleService {
 
   private async runDueSchedules(): Promise<void> {
     const nowMs = this.now();
+    const wokeFromSleep = this.lastLoopTickAtMs !== undefined
+      && nowMs - this.lastLoopTickAtMs > LATE_ARRIVAL_SKIP_MS;
+    this.lastLoopTickAtMs = nowMs;
     const due = listDueChatSchedules(nowMs);
     for (const schedule of due) {
       if (this.schedulerTimer.isStopped()) break;
       if (this.inflightTriggers.has(schedule.id)) continue;
-      await this.executeTrigger(schedule.id, { manual: false });
+      await this.executeTrigger(schedule.id, { manual: false, wokeFromSleep });
     }
   }
 
@@ -745,7 +762,7 @@ export class ChatScheduleService {
     skipReason: ChatScheduleSkipReason,
     nextRunAtMs: number | null,
     nowMs: number,
-    extra?: { decision?: 'dispatch'; watcherSummary?: string },
+    extra?: { decision?: 'dispatch'; watcherSummary?: string; governanceReason?: ChatScheduleGovernanceReason },
   ): ChatScheduleRun {
     const skippedRun: ChatScheduleRun = {
       id: runId,
@@ -755,6 +772,7 @@ export class ChatScheduleService {
       status: 'skipped',
       decision: extra?.decision,
       skipReason,
+      governanceReason: extra?.governanceReason,
       watcherSummary: extra?.watcherSummary,
       stoppedSchedule: false,
       triggeredAtMs: nowMs,
@@ -765,6 +783,7 @@ export class ChatScheduleService {
       skipCount: current.skipCount + 1,
       nextRunAtMs,
       lastRunAtMs: nowMs,
+      lastTickAtMs: nowMs,
       lastRunStatus: 'skipped',
       updatedAtMs: nowMs,
     };
@@ -807,6 +826,7 @@ export class ChatScheduleService {
       status: shouldPause ? 'paused' : current.status,
       nextRunAtMs: shouldPause ? null : nextRunAtMs,
       lastRunAtMs: nowMs,
+      lastTickAtMs: nowMs,
       lastRunStatus: 'failed',
       stoppedBy: shouldPause ? 'consecutive_failures' : current.stoppedBy,
       stoppedReason: shouldPause
@@ -825,7 +845,7 @@ export class ChatScheduleService {
 
   private async executeTrigger(
     scheduleId: string,
-    options: { manual: boolean },
+    options: { manual: boolean; wokeFromSleep?: boolean },
   ): Promise<{ triggered: boolean; run: ChatScheduleRun; skipReason?: ChatScheduleSkipReason } | null> {
     const deps = this.requireDeps();
     if (this.inflightTriggers.has(scheduleId)) return null;
@@ -887,6 +907,48 @@ export class ChatScheduleService {
 
       const roundNumber = current.runCount + 1;
       const runId = `csr_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+
+      // Unified proactive governance gate for non-manual scheduled triggers:
+      // 1) Sleep-wake late-arrival skip (>5m past due after sleep gap) prevents burst wakeups.
+      // 2) Subject stop & quiet hours / mode_off checks when opted in or undelegated.
+      if (!options.manual) {
+        if (options.wokeFromSleep
+          && current.nextRunAtMs != null
+          && isScheduledTickTooLate(current.nextRunAtMs, nowMs)) {
+          const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
+            governanceReason: 'late_arrival_skip',
+          });
+          return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
+        }
+        const ownerId = resolveAssistantOwnerId();
+        if (isProactiveSubjectStopped(ownerId, `chat_schedule:${current.id}`)) {
+          const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
+            governanceReason: 'subject_stopped',
+          });
+          return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
+        }
+        if (current.respectQuietHours || current.delegated === false) {
+          const settings = getProactivitySettings(ownerId);
+          if (current.delegated === false && settings.mode === 'off') {
+            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
+              governanceReason: 'mode_off',
+            });
+            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
+          }
+          if (isQuiet(nowMs, settings)) {
+            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
+              governanceReason: 'quiet_hours',
+            });
+            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
+          }
+          if (current.delegated === false && getUsedInferredDailyMessages(ownerId, nowMs, settings) >= settings.dailyMessages) {
+            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
+              governanceReason: 'quota_exhausted',
+            });
+            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
+          }
+        }
+      }
 
       // In queue mode, never stack multiple pending/running executions from the same schedule in the queue.
       if (current.busyPolicy === 'queue') {
@@ -962,6 +1024,7 @@ export class ChatScheduleService {
             status: reachedMax ? 'completed' : expired ? 'expired' : refreshed.status,
             nextRunAtMs: reachedMax || expired ? null : postNextRunAtMs,
             lastRunAtMs: settledNowMs,
+            lastTickAtMs: settledNowMs,
             lastRunStatus: 'noop',
             stoppedBy: reachedMax ? 'max_runs' : expired ? 'expired' : refreshed.stoppedBy,
             stoppedReason: reachedMax
@@ -1005,6 +1068,7 @@ export class ChatScheduleService {
             status: 'completed',
             nextRunAtMs: null,
             lastRunAtMs: settledNowMs,
+            lastTickAtMs: settledNowMs,
             lastRunStatus: 'succeeded',
             stoppedBy: 'watcher',
             stoppedReason: stopReason.slice(0, 1000),
@@ -1147,6 +1211,7 @@ export class ChatScheduleService {
       ...(resetConsecutiveFailures ? { consecutiveFailures: 0 } : {}),
       nextRunAtMs,
       lastRunAtMs: settledAtMs,
+      lastTickAtMs: settledAtMs,
       lastRunStatus: 'running',
       updatedAtMs: settledAtMs,
     };

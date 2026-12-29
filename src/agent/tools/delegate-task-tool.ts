@@ -18,8 +18,16 @@ import {
 import { resolvePersonalSubmitVisibility } from '../../tasks/task-visibility.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
+import { getTaskLiveActivityWithTelemetry } from '../../tasks/task-live-activity.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskResultDeliveryRepository } from '../../tasks/task-result-delivery-repository.js';
+import { TaskRunRepository } from '../../tasks/task-run-repository.js';
+import { readTaskWorkerHistory } from '../../tasks/task-worker-history.js';
+import {
+  formatParkedPromptResumeMessage,
+  readExternalPromptCondition,
+  settleDelegatedExternalTaskWait,
+} from '../external/delegated-hitl.js';
 import { readTaskResult, retryTaskResultDelivery, type TaskResultInput } from '../../tasks/result-reader/result-reader.js';
 import { buildHostPowerGuidance } from '../../gateway/desktop-power-state.js';
 import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';
@@ -40,6 +48,7 @@ const RESULT_ACTIONS = ['list', 'get', 'read', 'search', 'retry_delivery'] as co
 const TASK_SECTIONS = [
   'status', 'revision', 'task', 'waits', 'runs', 'receipts', 'context',
   'conversation', 'sessions', 'authorityGrants', 'dependencies', 'dependents', 'criterionReviews',
+  'activity', 'history',
 ] as const;
 const SOURCE_REF_KINDS = ['result', 'note', 'task', 'file'] as const;
 
@@ -335,12 +344,35 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         }
         const activeInputId = getSessionInputState(conversationId).activeInputId ?? toolCallId;
         const requestedAgentId = input.requirements?.requestedAgentId?.trim() || undefined;
+        // P2: If a parked external question wait is active on this task, supersede it cleanly
+        // with the user's follow-up direction (never auto-approve tier3 approval waits via prose).
+        let effectiveInstruction = rawInstruction;
+        if (rawInstruction) {
+          const runsRepo = new TaskRunRepository();
+          const parkedQuestionWait = runsRepo.listActiveWaits(targetTaskId).find((wait) => {
+            const cond = readExternalPromptCondition(wait);
+            return cond?.mode === 'parked' && cond.externalKind === 'question';
+          });
+          if (parkedQuestionWait) {
+            const cond = readExternalPromptCondition(parkedQuestionWait)!;
+            settleDelegatedExternalTaskWait({
+              promptId: cond.promptId,
+              status: 'resolved',
+              resolution: { kind: 'superseded_by_follow_up', instruction: rawInstruction },
+              resolvedBy: { kind: 'user', id: ownAgentId },
+            });
+            effectiveInstruction = formatParkedPromptResumeMessage({
+              wait: parkedQuestionWait,
+              supersededInstruction: rawInstruction,
+            });
+          }
+        }
         const followUpKey = input.idempotencyKey?.trim()
           || `personal-follow-up:${conversationId}:${selectionRequestHash({ activeInputId, taskId: targetTaskId, instruction: rawInstruction, sourceRefs: followUpRefs, requestedAgentId })}`;
         const outcome = new TaskApplicationService().followUp({
           taskId: targetTaskId,
           conversationId,
-          instruction: rawInstruction,
+          instruction: effectiveInstruction,
           idempotencyKey: followUpKey,
           sourceRefs: followUpRefs,
           requestedAgentId,
@@ -475,6 +507,26 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
       if (input.section === 'status') {
         const summary = taskConversationSummary(taskId, conversationId);
         return { content: [{ type: 'text', text: JSON.stringify({ ok: Boolean(summary), summary }) }], details: {} };
+      }
+      if (input.section === 'activity') {
+        const latestRun = new TaskRunRepository().getLatestRoot(taskId);
+        const activity = getTaskLiveActivityWithTelemetry(taskId, Date.now(), latestRun?.startedAt);
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              taskId,
+              runStatus: latestRun?.status,
+              activity: activity ?? null,
+            }),
+          }],
+          details: {},
+        };
+      }
+      if (input.section === 'history') {
+        const page = readTaskWorkerHistory(taskId, { cursor: input.cursor, limit: input.limit });
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...page }) }], details: {} };
       }
       if (input.section === 'revision') {
         const model = new TaskReadModelProjector().get(taskId)!;

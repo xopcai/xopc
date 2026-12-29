@@ -148,6 +148,13 @@ const SYSTEM_DEFAULT_SUBSCRIPTIONS: ReadonlyArray<{
     defaultRoute: 'triage',
     coalesceWindowMs: 120_000,
   },
+  {
+    idSuffix: 'proactive-task-result',
+    sourcePattern: 'task_result',
+    eventTypePattern: 'proactive.task_result',
+    defaultRoute: 'force_scout',
+    coalesceWindowMs: 0,
+  },
 ];
 
 function mapSubscription(row: SubscriptionRow): ProactiveSubscription {

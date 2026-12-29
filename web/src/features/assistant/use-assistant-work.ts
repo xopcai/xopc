@@ -108,6 +108,8 @@ export function useRefreshAssistantWork(conversationId: string | undefined, refr
     const events = [
       'task-changed-v2',
       'task-updated',
+      'session-task-hitl-requested',
+      'session-task-hitl-resolved',
       'clarification-created',
       'clarification-updated',
       'proactivity-follow-up-updated',

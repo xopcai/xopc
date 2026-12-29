@@ -9,6 +9,12 @@ export interface UserTurnSource {
   payloadJson: string;
   sessionInputId?: string;
   contextTaskIds: string[];
+  /** True when matched via historical transcript fallback rather than the active live user input. */
+  isFallback: boolean;
+  /** True when the active running session input has `origin.type === 'system'` (e.g., automation/watch). */
+  isSystemActiveTurn: boolean;
+  /** True when the latest visible transcript message is the matched user message (no newer assistant/proactive turn). */
+  isLatestTurnUser: boolean;
 }
 
 export function resolveCurrentUserTurnSource(conversationId: string): UserTurnSource | undefined {
@@ -18,9 +24,11 @@ export function resolveCurrentUserTurnSource(conversationId: string): UserTurnSo
 
   const activeInputId = getSessionInputState(conversationId).activeInputId ?? undefined;
   const activeInput = activeInputId ? getSessionInputById(conversationId, activeInputId) : null;
+  const isSystemActiveTurn = activeInput?.origin?.type === 'system';
   let row: { entry_id: string; payload_json: string } | undefined;
+  let isFallback = false;
 
-  if (activeInput) {
+  if (activeInput && !isSystemActiveTurn) {
     row = db.prepare(`
       SELECT entry_id, payload_json
       FROM transcript_entries
@@ -41,6 +49,7 @@ export function resolveCurrentUserTurnSource(conversationId: string): UserTurnSo
   }
 
   if (!row) {
+    isFallback = true;
     row = db.prepare(`
       SELECT entry_id, payload_json
       FROM transcript_entries
@@ -51,6 +60,17 @@ export function resolveCurrentUserTurnSource(conversationId: string): UserTurnSo
     `).get(transcriptId) as { entry_id: string; payload_json: string } | undefined;
   }
   if (!row) return undefined;
+
+  const latestVisible = db.prepare(`
+    SELECT entry_id, role
+    FROM transcript_entries
+    WHERE transcript_id = ?
+      AND role IN ('user', 'assistant', 'custom')
+      AND COALESCE(json_extract(payload_json, '$.metadata.hiddenFromClient'), 0) = 0
+    ORDER BY seq DESC
+    LIMIT 1
+  `).get(transcriptId) as { entry_id: string; role: string } | undefined;
+  const isLatestTurnUser = latestVisible?.entry_id === row.entry_id && latestVisible?.role === 'user';
 
   const parsedPayload = JSON.parse(row.payload_json) as {
     metadata?: { sourceContexts?: Array<{ kind?: unknown; sourceId?: unknown }> };
@@ -68,6 +88,9 @@ export function resolveCurrentUserTurnSource(conversationId: string): UserTurnSo
     payloadJson: row.payload_json,
     ...(activeInput?.id ? { sessionInputId: activeInput.id } : {}),
     contextTaskIds,
+    isFallback,
+    isSystemActiveTurn,
+    isLatestTurnUser,
   };
 }
 

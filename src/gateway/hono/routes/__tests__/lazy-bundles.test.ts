@@ -77,6 +77,26 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('routes task-orchestration-live endpoints without capturing neighboring task or session routes', () => {
+    for (const path of [
+      '/api/tasks/t1/live-activity',
+      '/api/tasks/t1/worker-history',
+      '/api/tasks/t1/worktree/merge',
+      '/api/sessions/s1/handoff-back-to-assistant',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('task-orchestration-live');
+    }
+    for (const path of [
+      '/api/tasks/t1',
+      '/api/tasks/t1/retry',
+      '/api/tasks/t1/worktree/other',
+      '/api/sessions/s1',
+      '/api/sessions/s1/handoff',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('task-orchestration-live');
+    }
+  });
+
   it('loads unread session endpoints without capturing neighboring session routes', () => {
     for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read', '/api/sessions/session-1/unread']) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('session-unread');
@@ -1047,6 +1067,12 @@ it('maps the screenshot AI analysis endpoint without matching neighboring routes
 
 it('maps personal one-shot follow-up detail and stop routes without neighboring overlap', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/following')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/task-1')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/task-1/lifecycle')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/task-1/takeover')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/task-1/triggers')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity-other/matters')).toBeUndefined();
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/focus-rules/rule-1')?.id).toBe('proactivity');
   expect(findAuthenticatedLazyRouteBundle('/api/proactivity/metrics')?.id).toBe('proactivity');

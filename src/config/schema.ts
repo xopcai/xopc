@@ -5,6 +5,7 @@ import { TracingConfigSchema } from '../observability/config.js';
 import { PlatformConfigSchema } from '../platform/contracts.js';
 import { UserContextConfigSchema } from '../user-context/config.js';
 
+import { AssistantConfigSchema } from './schema/assistant.js';
 import { BrowserConfigSchema } from './schema/browser.js';
 import {
   GatewayConfigSchema,
@@ -46,6 +47,7 @@ export type { WeixinConfig } from '../../extensions/weixin/src/config-schema.js'
 
 export * from '../compliance/config.js';
 export * from './agent-default-models.js';
+export * from './schema/assistant.js';
 export * from './schema/browser.js';
 export * from './schema/gateway-and-tunnel.js';
 export * from './schema/providers-mcp-extensions.js';
@@ -62,6 +64,7 @@ function stripRetiredConfigKeys(value: unknown): unknown {
 }
 
 const BaseConfigSchema = z.object({
+  assistant: AssistantConfigSchema.prefault({}),
   compliance: ComplianceConfigSchema.prefault({}),
   observability: z.object({ tracing: TracingConfigSchema.prefault({}) }).optional(),
   userContext: UserContextConfigSchema.prefault({}),

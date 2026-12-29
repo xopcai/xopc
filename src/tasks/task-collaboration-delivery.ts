@@ -1,3 +1,4 @@
+import { isExternalConversation } from '../agent/external/session-binding.js';
 import { TaskApplicationService } from './task-application-service.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { isLightweightDefaultContract } from './task-contract-definition.js';
@@ -59,10 +60,15 @@ export class TaskCollaborationDelivery {
         continue;
       }
       const lightweight = isLightweightDefaultContract(task.contract);
-      const postTool = 'xopc_use task collaboration_post';
+      const externalWorker = isExternalConversation(active.conversationId);
+      const postTool = externalWorker
+        ? 'xopc_task_ack_instruction'
+        : 'xopc_use task collaboration_post';
       const content = lightweight
-        ? `Task follow-up direction (${entry.id}) from ${entry.authorKind}:\n${JSON.stringify(entry.body)}\nIncorporate this updated direction directly into your ongoing execution and final deliverable.`
-        : `Task collaboration message ${entry.id} (${entry.kind}) from ${entry.authorKind}:\n${JSON.stringify(entry.body)}\nBefore continuing, acknowledge receipt and explain how the output will incorporate this direction through ${postTool} with kind ack and causationId ${entry.id}. Confirmation records receipt and intent, not verified completion.`;
+        ? `Task follow-up direction (${entry.id}) from ${entry.authorKind}:\n${JSON.stringify(entry.body)}\nIncorporate this updated direction directly into your current task run and final deliverable.`
+        : externalWorker
+          ? `Task collaboration message ${entry.id} (${entry.kind}) from ${entry.authorKind}:\n${JSON.stringify(entry.body)}\nBefore continuing, call \`${postTool}\` with causationId "${entry.id}" and a brief summary explaining how you will incorporate this direction. Confirmation records receipt and intent, not verified completion.`
+          : `Task collaboration message ${entry.id} (${entry.kind}) from ${entry.authorKind}:\n${JSON.stringify(entry.body)}\nBefore continuing, acknowledge receipt and explain how the output will incorporate this direction through ${postTool} with kind ack and causationId ${entry.id}. Confirmation records receipt and intent, not verified completion.`;
       let accepted = false;
       try {
         accepted = await submit({ conversationId: active.conversationId, clientMessageId, content, delivery: 'steer' });

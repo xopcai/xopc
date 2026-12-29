@@ -5,6 +5,10 @@ import type { Config } from '../../config/schema.js';
 import { createBackgroundTask } from '../../infra/background-task.js';
 import type { NotesService } from '../../notes/index.js';
 import { assistantReplyNotification } from '../../assistant/notifications.js';
+import {
+  AssistantResultRelayService,
+  createDefaultAssistantRelayExecutor,
+} from '../../assistant/result-relay-service.js';
 import { shouldSuppressTaskMainUpdate } from '../../proactive-hub/delivery-policy.js';
 import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
@@ -17,7 +21,11 @@ import {
   insertSessionInput,
 } from '../../storage/sqlite/session-input-repository.js';
 import { getSessionMetadata, patchSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
+import { effectiveWorkspacePathForSession } from '../../session/session-workspace.js';
+import { updateSessionConfig } from '../../storage/sqlite/config-repository.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
+import { resolveAssistantOrchestrationConfig } from '../../config/schema/assistant.js';
+import { maybeProvisionTaskWorktree } from '../../tasks/task-worktree-isolation.js';
 import { TaskRepository } from '../../tasks/index.js';
 import { TaskCollaborationDelivery } from '../../tasks/task-collaboration-delivery.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
@@ -37,7 +45,7 @@ import type { GatewayAgentRunner } from './agent-runner.js';
 
 const log = createLogger('Gateway:TaskDispatch');
 
-export function ensureGatewayTaskConversation(
+export async function ensureGatewayTaskConversation(
   host: { config: Config; projects?: ProjectService },
   taskId: string,
   options: { runId?: string; requestedAgentId?: string } = {},
@@ -47,7 +55,7 @@ export function ensureGatewayTaskConversation(
   created: boolean;
   conversation: ReturnType<TaskConversationRepository['requireState']>;
 }> {
-  return Promise.resolve(runSqliteWriteTransaction(() => {
+  const ensured = runSqliteWriteTransaction(() => {
     const task = new TaskRepository().require(taskId);
     const conversations = new TaskConversationRepository();
     const active = conversations.getActiveSession(task.id);
@@ -136,7 +144,47 @@ export function ensureGatewayTaskConversation(
     if (task.projectId && host.projects) host.projects.attachSession(conversationId, task.projectId);
     const conversation = conversations.activateExecutionSession({ taskId, conversationId, agentId, runId });
     return { conversationId, agentId, created: true, conversation };
-  }));
+  });
+
+  // P1: Provision isolated Git worktree for concurrent/overnight external coding runs when needed.
+  if (options.runId) {
+    const task = new TaskRepository().get(taskId);
+    const run = new TaskRunRepository().get(options.runId);
+    if (task && run && typeof run.executorRef.worktreeEnvironmentId !== 'string') {
+      const orchestrationCfg = resolveAssistantOrchestrationConfig(host.config);
+      const project = task.projectId ? (host.projects ?? new ProjectService()).get(task.projectId) : undefined;
+      const repoPath = project?.workspaceRoot
+        ?? effectiveWorkspacePathForSession(host.config, ensured.conversationId, undefined);
+      const worktree = await maybeProvisionTaskWorktree({
+        taskId,
+        runId: options.runId,
+        agentId: ensured.agentId,
+        projectId: task.projectId,
+        repositoryPath: repoPath,
+        policy: task.contract?.delegationPolicy?.worktreeIsolation ?? orchestrationCfg.worktreeIsolation,
+        executionMode: task.contract?.delegationPolicy?.executionMode,
+      });
+      if (worktree) {
+        updateSessionConfig(
+          ensured.conversationId,
+          { workingDirectoryOverride: worktree.rootPath },
+          worktree.rootPath,
+        );
+        const nextRef = {
+          ...run.executorRef,
+          worktreeEnvironmentId: worktree.environmentId,
+          worktreeRoot: worktree.rootPath,
+          worktreeBranchRef: worktree.branchRef,
+          gitCommonDir: worktree.repositoryRoot,
+        };
+        getSqliteDatabase().prepare(
+          'UPDATE task_runs SET executor_ref_json = ? WHERE run_id = ?',
+        ).run(JSON.stringify(nextRef), options.runId);
+      }
+    }
+  }
+
+  return ensured;
 }
 
 export interface GatewayTaskRunDispatcherDeps {
@@ -223,6 +271,7 @@ export function createTaskRunDispatchTask(deps: TaskRunBackgroundDeps): () => vo
 export interface TaskMainUpdateBackgroundDeps {
   agentRunner: GatewayAgentRunner;
   voiceRealtime: VoiceRealtimeRuntime;
+  getConfig?: () => Config;
 }
 
 export function createTaskMainUpdateDispatchTask(deps: TaskMainUpdateBackgroundDeps): () => void {
@@ -230,7 +279,8 @@ export function createTaskMainUpdateDispatchTask(deps: TaskMainUpdateBackgroundD
   return createBackgroundTask(async () => {
     const now = Date.now();
     if (now >= nextTaskDelayScanAt) {
-      enqueueTaskDelayNotices(now);
+      const orchestrationCfg = resolveAssistantOrchestrationConfig(deps.getConfig?.());
+      enqueueTaskDelayNotices(now, orchestrationCfg.stallProgressIdleMs);
       nextTaskDelayScanAt = now + 30_000;
     }
     await new TaskMainUpdateDelivery().drain({
@@ -270,9 +320,11 @@ export interface TaskResultBackgroundDeps {
   isStopping: () => boolean;
   agentRunner: GatewayAgentRunner;
   voiceRealtime: VoiceRealtimeRuntime;
+  getConfig?: () => Config;
 }
 
 export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): () => void {
+  const defaultRelayExecutor = createDefaultAssistantRelayExecutor();
   return createBackgroundTask(async () => {
     const notify = async (conversationId: string, deliveryId: string) => {
       deps.realtime.broker.publish('sessions', 'session.task-result', { conversationId, deliveryId });
@@ -287,7 +339,14 @@ export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): ()
         }
       }
     };
-    await new TaskResultDeliveryService().drain(notify);
+    const orchestration = resolveAssistantOrchestrationConfig(deps.getConfig?.());
+    const relay = orchestration.resultVoiceRelayEnabled
+      ? new AssistantResultRelayService(defaultRelayExecutor, {
+          enabled: true,
+          timeoutMs: orchestration.resultVoiceRelayTimeoutMs,
+        })
+      : undefined;
+    await new TaskResultDeliveryService(undefined, { relay }).drain(notify);
   }, (err) => {
     log.error({ err, phase: 'task_result_dispatch' }, 'Task result dispatch failed');
   });

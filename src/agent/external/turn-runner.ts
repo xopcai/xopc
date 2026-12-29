@@ -50,6 +50,7 @@ import {
   cancelExternalInteractionsForConversation,
   waitForExternalInteraction,
 } from './interaction.js';
+import { parkDelegatedExternalTaskWait } from './delegated-hitl.js';
 import {
   ExternalTurnOutcomeAggregator,
   normalizeExternalPlanSteps,
@@ -313,6 +314,10 @@ export async function* runExternalProjectTurn(
   let attemptProducedOutput = false;
   let failure: string | undefined;
   let interrupted = false;
+  let parkedForHitl = false;
+  let parkedPromptId: string | undefined;
+  const effectivePromptMode = input.promptMode
+    ?? (input.headless ? 'headless_unattended' : 'interactive_direct');
 
   const mergeRestartPromptContent = (existing: string, incoming: string): string => {
     if (!existing) return incoming;
@@ -858,7 +863,7 @@ export async function* runExternalProjectTurn(
             existingBinding,
             signal: attemptSignal,
             emit: handleEvent,
-            requestInteraction: (request) => input.headless
+            requestInteraction: (request) => effectivePromptMode === 'headless_unattended'
               ? Promise.resolve(request.kind === 'approval'
                 ? { kind: 'approval', decision: 'deny' }
                 : { kind: 'question', cancelled: true })
@@ -867,6 +872,40 @@ export async function* runExternalProjectTurn(
                 transcriptId,
                 runId,
                 actor: input.interactionActor,
+                delegatedTask: effectivePromptMode === 'delegated_task' ? input.delegatedTask : undefined,
+                cwd,
+                softSuspendMs: effectivePromptMode === 'delegated_task' && input.parkedResumeEnabled !== false
+                  ? input.softSuspendMs
+                  : undefined,
+                onPark: effectivePromptMode === 'delegated_task' && input.delegatedTask
+                  ? (promptId) => {
+                      const latestBinding = readExternalSessionBinding(identity);
+                      if (!latestBinding?.nativeSessionId) return false;
+                      const parked = parkDelegatedExternalTaskWait({
+                        promptId,
+                        binding: latestBinding,
+                        worktreeEnvironmentId: input.delegatedTask?.worktreeEnvironmentId,
+                      });
+                      if (parked) {
+                        parkedForHitl = true;
+                        parkedPromptId = promptId;
+                        input.delegatedTask?.onHitlRequested?.({
+                          waitId: parked.id,
+                          promptId,
+                          taskId: input.delegatedTask.taskId,
+                          taskRunId: input.delegatedTask.taskRunId,
+                          originConversationId: input.delegatedTask.originConversationId,
+                          workerConversationId: conversationId,
+                          kind: request.kind === 'approval' ? 'approval' : 'input',
+                          question: request.question,
+                          mode: 'parked',
+                        });
+                        currentAttemptAbort?.abort();
+                        return true;
+                      }
+                      return false;
+                    }
+                  : undefined,
                 request,
                 signal: attemptSignal,
                 emitClarifyEvent: (clarifyEvent) => {
@@ -885,7 +924,11 @@ export async function* runExternalProjectTurn(
         } finally {
           nativeSteerHandler = null;
           currentAttemptAbort = null;
-          cancelExternalInteractionsForConversation(conversationId);
+          cancelExternalInteractionsForConversation(conversationId, { preserveParked: parkedForHitl });
+        }
+
+        if (parkedForHitl) {
+          break;
         }
 
         // If an interrupt_restart steer arrived while this attempt was running, flush the cancelled
@@ -943,7 +986,7 @@ export async function* runExternalProjectTurn(
         notifyNativeSteerState();
         if (attemptFailure) {
           failure = attemptFailure;
-        } else if (interrupted && !signal.aborted) {
+        } else if (interrupted && !signal.aborted && !parkedForHitl) {
           interrupted = false;
           failure = `${driver.label} cancelled the turn unexpectedly.`;
         }
@@ -976,8 +1019,17 @@ export async function* runExternalProjectTurn(
       acceptingSteers = false;
       nativeSteerHandler = null;
       notifyNativeSteerState();
-      cancelExternalInteractionsForConversation(conversationId);
+      cancelExternalInteractionsForConversation(conversationId, { preserveParked: parkedForHitl });
       await cleanupAttachments();
+    }
+
+    if (parkedForHitl) {
+      flushAllThinking(true);
+      for (const id of messages.keys()) finishMessage(id, undefined, 'stop', true);
+      for (const id of tools.keys()) finishTool(id, undefined, true);
+      closeActiveBubble('stop');
+      emit('external_hitl_parked', { promptId: parkedPromptId });
+      return;
     }
 
     interrupted ||= signal.aborted;
@@ -1014,6 +1066,7 @@ export async function* runExternalProjectTurn(
     emit('turn_outcome', {
       outcome,
       ...(fallbackDeliverables.length > 0 ? { fallbackDeliverables } : {}),
+      ...(latestCheckpointDiff && latestCheckpointDiff.files.length > 0 ? { checkpointDiff: latestCheckpointDiff } : {}),
     });
     if (failure) emit('error', { content: failure });
   };
