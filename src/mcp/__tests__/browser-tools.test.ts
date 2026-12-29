@@ -100,6 +100,61 @@ describe('MCP browser tools (CodeAct)', () => {
     });
   });
 
+  it('exposes savedScreenshots in xopc.browser.act output for MCP callers', async () => {
+    const executeScript = vi.fn(async () => ({
+      ok: true,
+      sessionId: 'sess-mcp-shot',
+      backendKind: 'playwright' as const,
+      factsHeader: '[Browser | playwright | https://example.com/report]',
+      text: '[Browser | playwright | https://example.com/report]\nResult: {"saved":true}',
+      images: [{ data: 'ZmFrZQ==', mimeType: 'image/jpeg' }],
+      savedScreenshots: [{
+        id: 'browser-shot-report---1.jpg',
+        uri: 'media://outbound/browser-shot-report---1.jpg',
+        path: '/tmp/browser-shot-report---1.jpg',
+        name: 'Report.jpg',
+        label: 'Report',
+        mimeType: 'image/jpeg' as const,
+        size: 1024,
+        sha256: 'b'.repeat(64),
+        url: 'https://example.com/report',
+        title: 'Report',
+        fullPage: false,
+        savedAt: 1_700_000_000_000,
+      }],
+    }));
+    const dispatcher = createDispatcher({
+      sessionManager: { executeScript } as unknown as BrowserSessionManager,
+    });
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-1',
+      conversationId: 'conv-mcp-shot',
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+    const desc = dispatcher.describe('xopc.browser.act', ctx);
+    const out = await dispatcher.call(
+      'xopc.browser.act',
+      { code: 'return await page.screenshot({ save: true, label: "Report" });' },
+      ctx,
+      { majorVersion: 1, descriptorDigest: desc.descriptorDigest, idempotencyKey: 'idem-mcp-shot' },
+    );
+
+    expect(out).toMatchObject({
+      ok: true,
+      savedScreenshots: [{
+        uri: 'media://outbound/browser-shot-report---1.jpg',
+        label: 'Report',
+        mimeType: 'image/jpeg',
+        bytes: 1024,
+        url: 'https://example.com/report',
+        title: 'Report',
+        fullPage: false,
+      }],
+    });
+  });
+
   it('surfaces browser_assistance_required when user.takeover() is triggered', async () => {
     const executeScript = vi.fn(async () => ({
       ok: false,

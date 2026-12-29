@@ -48,7 +48,7 @@ export function projectBrowserActivityDetails(value: unknown) {
     const parsed = BrowserArtifactSchema.safeParse(artifact);
     return parsed.success ? [parsed.data] : [];
   }) : [];
-  if (!activity && !assistance) return undefined;
+  if (!activity && !assistance && artifacts.length === 0) return undefined;
   return {
     ...assistance,
     ...(activity ? { browserActivity: activity } : {}),

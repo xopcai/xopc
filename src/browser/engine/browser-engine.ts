@@ -13,6 +13,7 @@ import {
   type GuardedPageController,
 } from './guarded-page.js';
 import { buildBrowserSandboxSource, type BrowserRpcRequest } from './sandbox-prelude.js';
+import type { SavedBrowserScreenshot } from './screenshot-guard.js';
 import {
   classifyBrowserScriptError,
   type BrowserScriptErrorMeta,
@@ -45,6 +46,7 @@ export interface BrowserScriptOutcome {
   value?: unknown;
   text: string;
   images: Array<{ data: string; mimeType: string }>;
+  savedScreenshots?: SavedBrowserScreenshot[];
   factsHeader: string;
   url?: string;
   title?: string;
@@ -83,6 +85,7 @@ export class BrowserCodeEngine {
     controller.beginScriptExecution(abortController, options.onStatus);
 
     const capturedImages: Array<{ data: string; mimeType: string }> = [];
+    const savedScreenshots: SavedBrowserScreenshot[] = [];
     const sandbox = new CodemodeSandbox({
       wasm: getQuickJsWasm(),
       timeoutMs,
@@ -93,8 +96,11 @@ export class BrowserCodeEngine {
           execute: async (rawArgs) => {
             const req = rawArgs as BrowserRpcRequest;
             const res = await controller.handleRpc(req);
-            if (res.image) {
-              if (capturedImages.length < 4) capturedImages.push(res.image);
+            if (res.savedScreenshot) {
+              savedScreenshots.push(res.savedScreenshot);
+            }
+            if (res.image || res.savedScreenshot) {
+              if (res.image && capturedImages.length < 4) capturedImages.push(res.image);
               return { value: res.value, url: res.url };
             }
             return res;
@@ -127,6 +133,7 @@ export class BrowserCodeEngine {
           ok: false,
           text: `${factsHeader}\n${interrupt.message}${hintLine}`,
           images: allImages,
+          ...(savedScreenshots.length > 0 ? { savedScreenshots } : {}),
           factsHeader,
           url: finalUrl,
           title: finalTitle,
@@ -145,6 +152,7 @@ export class BrowserCodeEngine {
           value: result.value,
           text,
           images: allImages,
+          ...(savedScreenshots.length > 0 ? { savedScreenshots } : {}),
           factsHeader,
           url: finalUrl,
           title: finalTitle,
@@ -176,6 +184,7 @@ export class BrowserCodeEngine {
         ok: false,
         text,
         images: allImages,
+        ...(savedScreenshots.length > 0 ? { savedScreenshots } : {}),
         factsHeader,
         url: finalUrl,
         title: finalTitle,
@@ -196,7 +205,8 @@ export class BrowserCodeEngine {
         return {
           ok: false,
           text: `${factsHeader}\n${activeInterrupt.message}${hintLine}`,
-          images: [],
+          images: capturedImages,
+          ...(savedScreenshots.length > 0 ? { savedScreenshots } : {}),
           factsHeader,
           url: finalUrl,
           title: finalTitle,
@@ -219,7 +229,8 @@ export class BrowserCodeEngine {
       return {
         ok: false,
         text: `${factsHeader}\nError (SANDBOX_ERROR): ${message}${hintLine}${uncertainLine}`,
-        images: [],
+        images: capturedImages,
+        ...(savedScreenshots.length > 0 ? { savedScreenshots } : {}),
         factsHeader,
         url: finalUrl,
         title: finalTitle,

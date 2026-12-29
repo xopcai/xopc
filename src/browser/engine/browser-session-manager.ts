@@ -125,6 +125,7 @@ export class BrowserSessionManager {
 
   beginHostAudit(conversationId: string): void {
     this.hostFacts.beginAudit(conversationId);
+    this.sessions.get(conversationId)?.controller.resetSavedScreenshotQuota();
   }
 
   async setOverlayStatus(

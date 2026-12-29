@@ -8,6 +8,12 @@ import { issueMediaPlaybackTicket } from '../../security/media-playback-ticket.j
 import { resolveScopedMediaReference } from '../../media-access.js';
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../../chat-limits.js';
 import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
+import {
+  createS3PresignedGetUrl,
+  getS3MediaObject,
+  headS3MediaObject,
+  resolveS3MediaStorageConfig,
+} from '../../../media/blob-storage.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, mimeTypeFromMediaPath, saveMediaBuffer } from '../../../media/store.js';
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -67,23 +73,107 @@ export function registerMediaRoutes(authenticated: Hono, deps: AuthenticatedRout
     }
     try {
       const parsed = await resolveScopedMediaReference(deps.service, uriRaw.trim(), { conversationId, taskId });
-      const { path, bucket } = parsed;
-      const file = await stat(path);
+      const { path, bucket, id } = parsed;
       const maxBytes = bucket === 'outbound' ? MEDIA_ARTIFACT_MAX_BYTES : MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
-      if (!file.isFile() || file.size > maxBytes) throw new Error('Media unavailable');
       const contentType = mimeTypeFromMediaPath(path);
       if (c.req.query('playbackTicket') && !isAudioVideoMime(contentType)) throw new Error('Media unavailable');
       const isHtml = contentType === 'text/html';
-      return fileRangeResponse(path, file.size, c.req.header('Range'), {
+      const s3Config = resolveS3MediaStorageConfig();
+
+      if (c.req.query('presign') === '1' && s3Config) {
+        const signed = createS3PresignedGetUrl(bucket, id, {
+          config: s3Config,
+          contentType: isHtml ? 'text/html; charset=utf-8' : contentType,
+          ...(isHtml ? { contentDisposition: 'attachment' } : {}),
+        });
+        return c.json({ ok: true, url: signed.url, expiresInSeconds: signed.expiresInSeconds }, 200, {
+          'Cache-Control': 'private, no-store',
+        });
+      }
+
+      const headers: Record<string, string> = {
         'Cache-Control': c.req.query('playbackTicket') ? 'private, no-store' : 'private, max-age=3600',
         'Content-Type': isHtml ? 'text/html; charset=utf-8' : contentType,
-        ...(c.req.query('playbackTicket') ? { 'X-Content-Type-Options': 'nosniff' } : {}),
+        'X-Content-Type-Options': 'nosniff',
         ...(isHtml ? {
           'Content-Disposition': 'attachment',
           'Content-Security-Policy': "default-src 'none'; sandbox",
-          'X-Content-Type-Options': 'nosniff',
         } : {}),
-      }, c.req.method === 'HEAD');
+      };
+
+      try {
+        const file = await stat(path);
+        if (!file.isFile() || file.size > maxBytes) throw new Error('Media unavailable');
+        return fileRangeResponse(path, file.size, c.req.header('Range'), headers, c.req.method === 'HEAD');
+      } catch (fsErr) {
+        const code = (fsErr as NodeJS.ErrnoException | undefined)?.code;
+        if (code !== 'ENOENT' || !s3Config) throw fsErr;
+        if (c.req.method === 'HEAD') {
+          const head = await headS3MediaObject({ bucket, id, maxBytes, config: s3Config });
+          return new Response(null, {
+            status: 200,
+            headers: {
+              ...headers,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(head.size),
+            },
+          });
+        }
+        const remote = await getS3MediaObject({ bucket, id, maxBytes, config: s3Config });
+        const rangeHeader = c.req.header('Range');
+        if (rangeHeader) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+          if (!match || (!match[1] && !match[2])) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                'Accept-Ranges': 'bytes',
+                'Content-Range': `bytes */${remote.size}`,
+              },
+            });
+          }
+          let start: number;
+          let end: number;
+          if (!match[1]) {
+            const suffixLen = Number.parseInt(match[2]!, 10);
+            if (!Number.isFinite(suffixLen) || suffixLen <= 0 || remote.size === 0) {
+              return new Response(null, {
+                status: 416,
+                headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${remote.size}` },
+              });
+            }
+            start = Math.max(0, remote.size - suffixLen);
+            end = remote.size - 1;
+          } else {
+            start = Number.parseInt(match[1], 10);
+            end = match[2] ? Math.min(remote.size - 1, Number.parseInt(match[2], 10)) : remote.size - 1;
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= remote.size) {
+            return new Response(null, {
+              status: 416,
+              headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${remote.size}` },
+            });
+          }
+          const slice = remote.buffer.subarray(start, end + 1);
+          return new Response(new Uint8Array(slice), {
+            status: 206,
+            headers: {
+              ...headers,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${start}-${end}/${remote.size}`,
+              'Content-Length': String(slice.byteLength),
+            },
+          });
+        }
+        return new Response(new Uint8Array(remote.buffer), {
+          status: 200,
+          headers: {
+            ...headers,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(remote.size),
+          },
+        });
+      }
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);
       log.warn({ err, uri: uriRaw, errorMessage: em }, `Media read failed: ${em}`);

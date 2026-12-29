@@ -5,11 +5,13 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
+  browserScreenshotReferencesMediaUri,
   imageGenerationReferencesMediaUri,
   messagesReferenceMediaUri,
   saveMediaBuffer,
   turnOutcomeReferencesMediaUri,
 } = vi.hoisted(() => ({
+  browserScreenshotReferencesMediaUri: vi.fn(),
   imageGenerationReferencesMediaUri: vi.fn(),
   messagesReferenceMediaUri: vi.fn(),
   saveMediaBuffer: vi.fn(),
@@ -17,6 +19,7 @@ const {
 }));
 
 vi.mock('../../../../media/session-references.js', () => ({
+  browserScreenshotReferencesMediaUri,
   imageGenerationReferencesMediaUri,
   messagesReferenceMediaUri,
   taskOutcomeReferencesMediaUri: vi.fn().mockReturnValue(false),
@@ -51,6 +54,8 @@ describe('media routes', () => {
   beforeEach(async () => {
     await mkdir(dirname(mediaPath), { recursive: true });
     await writeFile(mediaPath, '0123456789');
+    browserScreenshotReferencesMediaUri.mockReset();
+    browserScreenshotReferencesMediaUri.mockReturnValue(false);
     imageGenerationReferencesMediaUri.mockReset();
     imageGenerationReferencesMediaUri.mockReturnValue(false);
     turnOutcomeReferencesMediaUri.mockReset();
@@ -194,6 +199,83 @@ describe('media routes', () => {
       expect(turnOutcomeReferencesMediaUri).toHaveBeenCalledWith('chat-1', uri);
     } finally {
       await rm(deliverablePath, { force: true });
+    }
+  });
+
+  it('serves conversation-scoped browser screenshots and supports S3 streaming fallback + presign', async () => {
+    const uri = 'media://outbound/browser-shot-order---99.jpg';
+    messagesReferenceMediaUri.mockReturnValue(false);
+    browserScreenshotReferencesMediaUri.mockReturnValue(true);
+
+    const prevStorage = process.env.XOPC_MEDIA_STORAGE;
+    const prevBucket = process.env.XOPC_MEDIA_S3_BUCKET;
+    const prevEndpoint = process.env.XOPC_MEDIA_S3_ENDPOINT;
+    const prevKey = process.env.XOPC_MEDIA_S3_ACCESS_KEY_ID;
+    const prevSecret = process.env.XOPC_MEDIA_S3_SECRET_ACCESS_KEY;
+
+    process.env.XOPC_MEDIA_STORAGE = 's3';
+    process.env.XOPC_MEDIA_S3_BUCKET = 'xopc-cloud';
+    process.env.XOPC_MEDIA_S3_ENDPOINT = 'https://s3.test.local';
+    process.env.XOPC_MEDIA_S3_ACCESS_KEY_ID = 'AKIA_TEST';
+    process.env.XOPC_MEDIA_S3_SECRET_ACCESS_KEY = 'SECRET_TEST';
+
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x11, 0x22]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg', 'content-length': String(jpegBytes.byteLength) },
+        });
+      }
+      return new Response(new Uint8Array(jpegBytes), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg', 'content-length': String(jpegBytes.byteLength) },
+      });
+    });
+
+    try {
+      const headRes = await createApp().request(
+        `/api/media/read?uri=${encodeURIComponent(uri)}&conversationId=chat-1`,
+        { method: 'HEAD' },
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('Content-Length')).toBe(String(jpegBytes.byteLength));
+      expect(fetchSpy).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ method: 'HEAD' }));
+
+      const rangeRes = await createApp().request(
+        `/api/media/read?uri=${encodeURIComponent(uri)}&conversationId=chat-1`,
+        { headers: { Range: 'bytes=1-3' } },
+      );
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get('Content-Range')).toBe(`bytes 1-3/${jpegBytes.byteLength}`);
+      expect(Buffer.from(await rangeRes.arrayBuffer()).equals(jpegBytes.subarray(1, 4))).toBe(true);
+
+      const streamRes = await createApp().request(
+        `/api/media/read?uri=${encodeURIComponent(uri)}&conversationId=chat-1`,
+      );
+      expect(streamRes.status).toBe(200);
+      expect(streamRes.headers.get('Content-Type')).toBe('image/jpeg');
+      expect(streamRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(Buffer.from(await streamRes.arrayBuffer()).equals(jpegBytes)).toBe(true);
+
+      const presignRes = await createApp().request(
+        `/api/media/read?uri=${encodeURIComponent(uri)}&conversationId=chat-1&presign=1`,
+      );
+      expect(presignRes.status).toBe(200);
+      expect(presignRes.headers.get('Cache-Control')).toBe('private, no-store');
+      const body = await presignRes.json() as { ok: boolean; url: string; expiresInSeconds: number };
+      expect(body.ok).toBe(true);
+      expect(body.url).toContain('https://s3.test.local/xopc-cloud/media/outbound/browser-shot-order---99.jpg');
+      expect(body.url).toContain('X-Amz-Signature=');
+      expect(body.expiresInSeconds).toBe(300);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevStorage === undefined) delete process.env.XOPC_MEDIA_STORAGE; else process.env.XOPC_MEDIA_STORAGE = prevStorage;
+      if (prevBucket === undefined) delete process.env.XOPC_MEDIA_S3_BUCKET; else process.env.XOPC_MEDIA_S3_BUCKET = prevBucket;
+      if (prevEndpoint === undefined) delete process.env.XOPC_MEDIA_S3_ENDPOINT; else process.env.XOPC_MEDIA_S3_ENDPOINT = prevEndpoint;
+      if (prevKey === undefined) delete process.env.XOPC_MEDIA_S3_ACCESS_KEY_ID; else process.env.XOPC_MEDIA_S3_ACCESS_KEY_ID = prevKey;
+      if (prevSecret === undefined) delete process.env.XOPC_MEDIA_S3_SECRET_ACCESS_KEY; else process.env.XOPC_MEDIA_S3_SECRET_ACCESS_KEY = prevSecret;
     }
   });
 });

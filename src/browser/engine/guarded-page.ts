@@ -52,6 +52,17 @@ import {
   wrapEvaluateWithWriteGuard,
   type EvaluateWriteGuardViolation,
 } from './script-diagnostics.js';
+import {
+  captureBoundedJpegScreenshot,
+  checkSensitiveScreenshotUrl,
+  DEFAULT_SAVED_SCREENSHOT_TIMEOUT_MS,
+  inspectSensitiveDomForScreenshot,
+  MAX_SAVED_SCREENSHOTS_PER_RUN,
+  MAX_SAVED_SCREENSHOTS_PER_SCRIPT,
+  persistSavedBrowserScreenshot,
+  sanitizeScreenshotLabel,
+  withTemporaryScreenshotRedactionMask,
+} from './screenshot-guard.js';
 import { PageInflightTracker, waitForPageSettled } from './smart-settle.js';
 
 const MAX_NETWORK_LOG = 100;
@@ -287,6 +298,8 @@ export class GuardedPageController {
   private currentOnStatus?: (activityText: string) => void;
   private statusEmitCount = 0;
   private lastStatusEmitAtMs = 0;
+  private savedScreenshotsInScript = 0;
+  private savedScreenshotsInRun = 0;
 
   private readonly onContextPage = (page: Page) => {
     this.registerPage(page);
@@ -550,6 +563,11 @@ export class GuardedPageController {
     }
   }
 
+  /** Reset per-turn saved screenshot budget when a new agent turn starts. */
+  resetSavedScreenshotQuota(): void {
+    this.savedScreenshotsInRun = 0;
+  }
+
   beginScriptExecution(
     abortController: AbortController,
     onStatus?: (activityText: string) => void,
@@ -562,6 +580,7 @@ export class GuardedPageController {
     this.currentOnStatus = onStatus;
     this.statusEmitCount = 0;
     this.lastStatusEmitAtMs = 0;
+    this.savedScreenshotsInScript = 0;
     this.scriptBaseline = {
       url: this.safePageUrl(),
       tabCount: this.getTabsSummary().length,
@@ -895,10 +914,165 @@ export class GuardedPageController {
       }
 
       case 'page.screenshot': {
-        this.getProtectedState().assertCommandAllowed('page.screenshot', this.safePageUrl());
+        const rawUrl = this.safePageUrl();
+        this.getProtectedState().assertCommandAllowed('page.screenshot', rawUrl);
+        if ('path' in args && args.path !== undefined) {
+          throw new Error('page.screenshot() does not accept a file path. Use page.screenshot({ save: true, label: "..." }) to persist a keyframe screenshot safely.');
+        }
+
+        const shouldSave = args.save === true;
         const fullPage = Boolean(args.fullPage);
         // Extension relay shares a 256 KiB Realtime WS frame ceiling; use lower JPEG quality there.
         const quality = this.options.driverKind === 'extension' ? 60 : 75;
+        const currentUrl = redactBrowserUrl(rawUrl);
+
+        if (shouldSave) {
+          if (this.savedScreenshotsInScript >= MAX_SAVED_SCREENSHOTS_PER_SCRIPT) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: 'SCREENSHOT_SCRIPT_QUOTA_EXCEEDED',
+                reason: `At most ${MAX_SAVED_SCREENSHOTS_PER_SCRIPT} saved screenshots are allowed per browser call.`,
+                url: currentUrl,
+              },
+              url: currentUrl,
+            };
+          }
+          if (this.savedScreenshotsInRun >= MAX_SAVED_SCREENSHOTS_PER_RUN) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: 'SCREENSHOT_RUN_QUOTA_EXCEEDED',
+                reason: `At most ${MAX_SAVED_SCREENSHOTS_PER_RUN} saved screenshots are allowed per browser run.`,
+                url: currentUrl,
+              },
+              url: currentUrl,
+            };
+          }
+
+          const urlCheck = checkSensitiveScreenshotUrl(rawUrl);
+          if (!urlCheck.allowed) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: urlCheck.code,
+                reason: urlCheck.reason,
+                url: currentUrl,
+              },
+              url: currentUrl,
+            };
+          }
+
+          const domCheck = await inspectSensitiveDomForScreenshot(this.activePage);
+          if (!domCheck.allowed) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: domCheck.code,
+                reason: domCheck.reason,
+                url: currentUrl,
+              },
+              url: currentUrl,
+            };
+          }
+
+          const captureTimeoutMs = Math.min(timeoutMs, DEFAULT_SAVED_SCREENSHOT_TIMEOUT_MS);
+          const { buffer, fullPageApplied } = await withTemporaryScreenshotRedactionMask(
+            this.activePage,
+            () => captureBoundedJpegScreenshot(this.activePage, {
+              quality,
+              fullPage,
+              timeoutMs: captureTimeoutMs,
+            }),
+          );
+
+          // Post-capture TOCTOU verification: if the page navigated or entered ProtectedState
+          // while the screenshot was being captured, discard the buffer and fail closed.
+          const postUrl = this.safePageUrl();
+          if (this.getProtectedState().isActive(postUrl)) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: 'PROTECTED_STATE_ACTIVE',
+                reason: 'Blocked saving screenshot because the page entered Protected State during capture.',
+                url: redactBrowserUrl(postUrl),
+              },
+              url: redactBrowserUrl(postUrl),
+            };
+          }
+          const postUrlCheck = checkSensitiveScreenshotUrl(postUrl);
+          if (!postUrlCheck.allowed) {
+            return {
+              value: {
+                ok: false,
+                saved: false,
+                blocked: true,
+                code: postUrlCheck.code,
+                reason: postUrlCheck.reason,
+                url: redactBrowserUrl(postUrl),
+              },
+              url: redactBrowserUrl(postUrl),
+            };
+          }
+          if (postUrl !== rawUrl) {
+            const postDomCheck = await inspectSensitiveDomForScreenshot(this.activePage);
+            if (!postDomCheck.allowed) {
+              return {
+                value: {
+                  ok: false,
+                  saved: false,
+                  blocked: true,
+                  code: postDomCheck.code,
+                  reason: postDomCheck.reason,
+                  url: redactBrowserUrl(postUrl),
+                },
+                url: redactBrowserUrl(postUrl),
+              };
+            }
+          }
+
+          const finalCurrentUrl = redactBrowserUrl(postUrl);
+          const rawTitle = await this.safePageTitle();
+          const label = sanitizeScreenshotLabel(args.label, this.getProtectedState(), postUrl, rawTitle);
+          const savedScreenshot = await persistSavedBrowserScreenshot({
+            buffer,
+            label,
+            rawUrl: postUrl,
+            title: rawTitle || undefined,
+            fullPage: fullPageApplied,
+            conversationId: this.options.taskKey,
+          });
+          this.savedScreenshotsInScript += 1;
+          this.savedScreenshotsInRun += 1;
+          this.recordSuccess('observe', 'read', finalCurrentUrl, rawTitle || undefined);
+
+          return {
+            value: {
+              ok: true,
+              saved: true,
+              uri: savedScreenshot.uri,
+              id: savedScreenshot.id,
+              label: savedScreenshot.label,
+              bytes: savedScreenshot.size,
+              url: finalCurrentUrl,
+              fullPage: fullPageApplied,
+            },
+            url: finalCurrentUrl,
+            image: { data: buffer.toString('base64'), mimeType: 'image/jpeg' },
+            savedScreenshot,
+          };
+        }
+
         let buf: Buffer;
         if (args.som === true) {
           const obs = await observePage(this.activePage, {
@@ -912,7 +1086,6 @@ export class GuardedPageController {
           buf = await this.activePage.screenshot({ type: 'jpeg', quality, fullPage, timeout: timeoutMs });
         }
         const b64 = buf.toString('base64');
-        const currentUrl = redactBrowserUrl(this.safePageUrl());
         this.recordSuccess('observe', 'read', currentUrl);
         return {
           value: { ok: true, bytes: buf.byteLength, url: currentUrl, ...(args.som === true ? { som: true, marks: this.lastObservedElements.length } : {}) },

@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
 import { readWorkspaceFile } from '../sandbox/fileAccess.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, MEDIA_MAX_BYTES, readMediaBuffer } from '../../media/store.js';
-import { imageGenerationReferencesMediaUri } from '../../media/session-references.js';
+import {
+  browserScreenshotReferencesMediaUri,
+  imageGenerationReferencesMediaUri,
+} from '../../media/session-references.js';
 import { tryParseMediaUri } from '../../media/uri.js';
 import { basename } from 'node:path';
 import { AgentTool, type AgentToolResult } from '@earendil-works/pi-agent-core';
@@ -204,7 +207,11 @@ export function createSendMediaTool(
           const endpointResult = guessedId ? await sendEndpointFile(guessedId) : null;
           if (endpointResult) return endpointResult;
         }
-        if (!parsed || !conversationId || !imageGenerationReferencesMediaUri(conversationId, trimmedInput)) {
+        const allowedMediaUri = Boolean(conversationId) && (
+          imageGenerationReferencesMediaUri(conversationId!, trimmedInput)
+          || browserScreenshotReferencesMediaUri(conversationId!, trimmedInput)
+        );
+        if (!parsed || !allowedMediaUri) {
           return {
             content: [{ type: 'text', text: 'Error sending media: Media URI is not available in this conversation' }],
             details: { error: 'Media URI is not available in this conversation' },
