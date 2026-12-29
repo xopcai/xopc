@@ -1,5 +1,6 @@
 package ai.xopc.mobile.ui.main
 
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.TextRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,5 +47,22 @@ class ChatSelectionHelperTest {
   fun selectsShortTextInFull() {
     val shortText = "Short assistant reply."
     assertEquals(TextRange(0, shortText.length), initialSelectionRange(shortText, anchorFraction = null))
+  }
+
+  @Test
+  fun scrollFriendlySelectionViewConfigurationDisablesDoubleTapWhilePreservingLongPressAndSlop() {
+    val base = object : ViewConfiguration {
+      override val longPressTimeoutMillis: Long = 400L
+      override val doubleTapTimeoutMillis: Long = 300L
+      override val doubleTapMinTimeMillis: Long = 40L
+      override val touchSlop: Float = 18f
+      override val maximumFlingVelocity: Float = 8000f
+    }
+    val wrapped = ScrollFriendlySelectionViewConfiguration(base)
+    assertEquals(0L, wrapped.doubleTapTimeoutMillis)
+    assertEquals(400L, wrapped.longPressTimeoutMillis)
+    assertEquals(40L, wrapped.doubleTapMinTimeMillis)
+    assertEquals(18f, wrapped.touchSlop, 0f)
+    assertEquals(8000f, wrapped.maximumFlingVelocity, 0f)
   }
 }

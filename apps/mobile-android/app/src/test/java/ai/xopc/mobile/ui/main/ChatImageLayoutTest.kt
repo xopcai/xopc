@@ -1,6 +1,8 @@
 package ai.xopc.mobile.ui.main
 
+import androidx.compose.animation.core.Spring
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +84,55 @@ class ChatImageLayoutTest {
     val compact = computeChatImageStackCardSize(264f, compact = true)
     assertTrue(standard.width > compact.width)
     assertEquals(CHAT_IMAGE_STACK_ASPECT_RATIO, standard.width / standard.height, 0.02f)
+  }
+
+  @Test fun galleryPagerSnapSpecIsCriticallyDampedWithoutBounce() {
+    val spec = galleryPagerSnapSpec()
+    assertTrue("Gallery pager snap must not bounce", spec.dampingRatio >= Spring.DampingRatioNoBouncy)
+    assertTrue("Gallery pager snap stiffness should settle briskly", spec.stiffness >= 500f)
+  }
+
+  @Test fun galleryThumbnailVisibilityCheckAvoidsRedundantScroll() {
+    // Viewport width 400, 16px padding on each side -> content area 0..368.
+    assertTrue(
+      isGalleryThumbnailFullyVisible(
+        itemOffset = 0,
+        itemSize = 48,
+        viewportStartOffset = -16,
+        viewportEndOffset = 384,
+        beforeContentPadding = 16,
+        afterContentPadding = 16,
+      ),
+    )
+    assertTrue(
+      isGalleryThumbnailFullyVisible(
+        itemOffset = 168,
+        itemSize = 48,
+        viewportStartOffset = -16,
+        viewportEndOffset = 384,
+        beforeContentPadding = 16,
+        afterContentPadding = 16,
+      ),
+    )
+    assertFalse(
+      isGalleryThumbnailFullyVisible(
+        itemOffset = -12,
+        itemSize = 48,
+        viewportStartOffset = -16,
+        viewportEndOffset = 384,
+        beforeContentPadding = 16,
+        afterContentPadding = 16,
+      ),
+    )
+    assertFalse(
+      isGalleryThumbnailFullyVisible(
+        itemOffset = 340,
+        itemSize = 48,
+        viewportStartOffset = -16,
+        viewportEndOffset = 384,
+        beforeContentPadding = 16,
+        afterContentPadding = 16,
+      ),
+    )
   }
 }

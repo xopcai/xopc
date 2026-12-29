@@ -113,7 +113,7 @@ internal fun MessageImageStack(
             val item = images[itemIndex]
             val layer = chatImageStackLayer(offset, compact)
             val isActive = offset == 0
-            val animSpec = if (motionAllowed) XopcMotionTokens.composerSpring<Float>() else snap()
+            val animSpec = if (motionAllowed) XopcMotionTokens.standardSpring<Float>() else snap()
 
             key(item.id.ifBlank { item.uri } + "#$itemIndex") {
               val animatedOffsetX by animateFloatAsState(

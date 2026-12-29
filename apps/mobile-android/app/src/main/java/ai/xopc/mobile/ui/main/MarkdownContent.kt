@@ -38,8 +38,10 @@ import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMe
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -396,6 +398,17 @@ private data class MarkdownInlineSelectionCallbacks(
 
 private val LocalMarkdownSelectionCallbacks = compositionLocalOf { MarkdownInlineSelectionCallbacks() }
 
+internal class ScrollFriendlySelectionViewConfiguration(
+  private val delegate: ViewConfiguration,
+) : ViewConfiguration by delegate {
+  // Disables SelectionContainer's double-tap-and-drag (touchSelectionSubsequentPress) path,
+  // which otherwise consumes vertical drag deltas on PointerEventPass.Main before a parent
+  // LazyColumn can scroll whenever two touches land within doubleTapTimeoutMillis (e.g.
+  // tapping to stop a fling and immediately swiping, or rapid consecutive scroll swipes).
+  // Long-press text selection and handle dragging still use longPressTimeoutMillis unchanged.
+  override val doubleTapTimeoutMillis: Long = 0L
+}
+
 @Composable
 internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit) {
   if (!enabled) {
@@ -404,15 +417,22 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
   }
   val context = LocalContext.current
   val callbacks = LocalMarkdownSelectionCallbacks.current
+  val latestCallbacks by rememberUpdatedState(callbacks)
   val baseToolbar = LocalTextToolbar.current
+  val baseViewConfiguration = LocalViewConfiguration.current
+  val scrollFriendlyViewConfiguration = remember(baseViewConfiguration) {
+    ScrollFriendlySelectionViewConfiguration(baseViewConfiguration)
+  }
   val sideChatLabel = stringResource(R.string.side_chat_ask_action)
   val replyLabel = stringResource(R.string.assistant_reply)
   val moreLabel = stringResource(R.string.assistant_message_more)
   var selectionActive by remember { mutableStateOf(false) }
   var latestCopyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+  val hasToolbarHooks = callbacks.onSelectionActiveChange != null || callbacks.onAskInSideChat != null
+  val hasContextMenuActions = callbacks.onAskInSideChat != null || callbacks.onReply != null || callbacks.onMoreActions != null
 
-  val wrappedToolbar = remember(baseToolbar, callbacks.onSelectionActiveChange, callbacks.onAskInSideChat) {
-    if (callbacks.onSelectionActiveChange == null && callbacks.onAskInSideChat == null) {
+  val wrappedToolbar = remember(baseToolbar, hasToolbarHooks) {
+    if (!hasToolbarHooks) {
       baseToolbar
     } else {
       object : TextToolbar {
@@ -429,7 +449,7 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
           latestCopyAction = onCopyRequested
           if (!selectionActive) {
             selectionActive = true
-            callbacks.onSelectionActiveChange?.invoke(true)
+            latestCallbacks.onSelectionActiveChange?.invoke(true)
           }
           baseToolbar.showMenu(
             rect,
@@ -444,7 +464,7 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
           latestCopyAction = null
           if (selectionActive) {
             selectionActive = false
-            callbacks.onSelectionActiveChange?.invoke(false)
+            latestCallbacks.onSelectionActiveChange?.invoke(false)
           }
           baseToolbar.hide()
         }
@@ -452,23 +472,26 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
     }
   }
 
-  androidx.compose.runtime.DisposableEffect(callbacks.onSelectionActiveChange) {
+  androidx.compose.runtime.DisposableEffect(hasToolbarHooks) {
     onDispose {
       latestCopyAction = null
       if (selectionActive) {
         selectionActive = false
-        callbacks.onSelectionActiveChange?.invoke(false)
+        latestCallbacks.onSelectionActiveChange?.invoke(false)
       }
     }
   }
 
-  CompositionLocalProvider(LocalTextToolbar provides wrappedToolbar) {
+  CompositionLocalProvider(
+    LocalTextToolbar provides wrappedToolbar,
+    LocalViewConfiguration provides scrollFriendlyViewConfiguration,
+  ) {
     val selectionModifier = Modifier
       .claimSidebarRightSwipe(selectionActive)
       .then(
-        if (callbacks.onAskInSideChat != null || callbacks.onReply != null || callbacks.onMoreActions != null) {
+        if (hasContextMenuActions) {
           Modifier.appendTextContextMenuComponents {
-            callbacks.onAskInSideChat?.let { askSideChat ->
+            latestCallbacks.onAskInSideChat?.let { askSideChat ->
               item("xopc-inline-side-chat", sideChatLabel, R.drawable.chat_dock_conversations) {
                 val copyAction = latestCopyAction
                 if (copyAction != null) {
@@ -483,13 +506,13 @@ internal fun ChatTextSelection(enabled: Boolean, content: @Composable () -> Unit
                 close()
               }
             }
-            callbacks.onReply?.let { reply ->
+            latestCallbacks.onReply?.let { reply ->
               item("xopc-inline-reply", replyLabel, R.drawable.message_reply) {
                 reply()
                 close()
               }
             }
-            callbacks.onMoreActions?.let { more ->
+            latestCallbacks.onMoreActions?.let { more ->
               item("xopc-inline-more", moreLabel, R.drawable.action_more_horizontal) {
                 more()
                 close()

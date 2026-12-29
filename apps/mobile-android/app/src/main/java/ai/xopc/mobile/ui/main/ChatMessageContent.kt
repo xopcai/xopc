@@ -18,7 +18,9 @@ import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +43,7 @@ import com.caverock.androidsvg.RenderOptions
 import com.caverock.androidsvg.SVG
 import kotlin.math.roundToInt
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -1303,6 +1306,27 @@ internal data class MessageMediaStreaming(
 
 private data class MessagePreviewContent(val source: Uri? = null, val bytes: ByteArray? = null)
 
+private const val GALLERY_BITMAP_MAX_EXTENT = 2560
+private const val GALLERY_THUMBNAIL_MAX_EXTENT = 160
+
+internal fun galleryPagerSnapSpec() = spring<Float>(
+  dampingRatio = Spring.DampingRatioNoBouncy,
+  stiffness = 700f,
+)
+
+internal fun isGalleryThumbnailFullyVisible(
+  itemOffset: Int,
+  itemSize: Int,
+  viewportStartOffset: Int,
+  viewportEndOffset: Int,
+  beforeContentPadding: Int,
+  afterContentPadding: Int,
+): Boolean {
+  val contentStart = viewportStartOffset + beforeContentPadding
+  val contentEnd = viewportEndOffset - afterContentPadding
+  return itemOffset >= contentStart && itemOffset + itemSize <= contentEnd
+}
+
 @Composable
 private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
   load: suspend (String, ConversationMedia) -> ByteArray, onClose: () -> Unit) {
@@ -1311,8 +1335,29 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
     pageCount = { gallery.size })
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  val sheetGestureController = LocalBottomSheetGestureController.current
   var zoomed by remember(request) { mutableStateOf(false) }
+  val blockSheetGestures = gallery.size > 1 || zoomed
+  DisposableEffect(sheetGestureController, blockSheetGestures) {
+    if (blockSheetGestures) {
+      sheetGestureController?.acquireBlock?.invoke()
+    }
+    onDispose {
+      if (blockSheetGestures) {
+        sheetGestureController?.releaseBlock?.invoke()
+      }
+    }
+  }
   LaunchedEffect(pager.currentPage) { zoomed = false }
+  val galleryCache = remember(request.conversationId, gallery) {
+    val maxCacheKib = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
+      .toInt()
+      .coerceIn(16 * 1024, 48 * 1024)
+    BoundedMemoryLruCache<String, Bitmap>(
+      maxCost = maxCacheKib,
+      costOf = { bmp -> (bmp.allocationByteCount / 1024).coerceAtLeast(1) },
+    )
+  }
   val selectedImage = gallery[pager.currentPage.coerceIn(0, gallery.lastIndex)]
   val export = rememberPreviewExport(selectedImage.mimeType.ifBlank { "image/*" })
   val unavailableText = stringResource(R.string.message_preview_unavailable)
@@ -1344,17 +1389,43 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
       export(selectedImage.name) { it.write(load(request.conversationId, selectedImage)) }
     })
   }
+  val flingBehavior = PagerDefaults.flingBehavior(
+    state = pager,
+    snapPositionalThreshold = 0.28f,
+    snapAnimationSpec = remember { galleryPagerSnapSpec() },
+  )
   Column(Modifier.fillMaxWidth().weight(1f)
     .testTag("message-media-preview")) {
-    HorizontalPager(pager, modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
-      beyondViewportPageCount = 1, userScrollEnabled = !zoomed,
-      key = { index -> "${gallery[index].id.ifBlank { gallery[index].uri }}#$index" }) { page ->
+    HorizontalPager(
+      state = pager,
+      modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
+      beyondViewportPageCount = 1,
+      userScrollEnabled = !zoomed,
+      flingBehavior = flingBehavior,
+      overscrollEffect = null,
+      key = { index -> "${gallery[index].id.ifBlank { gallery[index].uri }}#$index" },
+    ) { page ->
       val media = gallery[page]
-      val bitmap by produceState<Result<android.graphics.Bitmap>?>(null, media, request.conversationId) {
+      val cacheKey = remember(media) { ChatThumbnailCache.bitmapKey(media, GALLERY_BITMAP_MAX_EXTENT) }
+      val cached = remember(galleryCache, cacheKey) { galleryCache.get(cacheKey)?.takeUnless { it.isRecycled } }
+      val bitmap by produceState<Result<android.graphics.Bitmap>?>(
+        initialValue = cached?.let { Result.success(it) },
+        cacheKey,
+        request.conversationId,
+      ) {
+        val hit = galleryCache.get(cacheKey)?.takeUnless { it.isRecycled }
+        if (hit != null) {
+          value = Result.success(hit)
+          return@produceState
+        }
         value = null
         value = runCatching {
           val bytes = load(request.conversationId, media)
-          withContext(Dispatchers.Default) { requireNotNull(decodeChatThumbnail(bytes, 2560)) }
+          withContext(Dispatchers.Default) {
+            requireNotNull(decodeChatThumbnail(bytes, GALLERY_BITMAP_MAX_EXTENT))
+          }.also { decoded ->
+            galleryCache.put(cacheKey, decoded)
+          }
         }.onFailure { if (it is CancellationException) throw it }
       }
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1365,7 +1436,7 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
           identity = media.id,
           active = page == pager.currentPage,
           modifier = Modifier.fillMaxSize(),
-          onDismiss = onClose,
+          onDismiss = null,
           onZoomChanged = { zoomed = it },
         )
         else if (bitmap == null) BrandLoadingPanel(modifier = Modifier.testTag("message-image-decoding"))
@@ -1379,7 +1450,7 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
         conversationId = request.conversationId,
         load = load,
         onSelect = { target ->
-          scope.launch { pager.animateScrollToPage(target) }
+          scope.launch { pager.scrollToPage(target.coerceIn(0, gallery.lastIndex)) }
         },
       )
     }
@@ -1388,7 +1459,7 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      OutlinedButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+      OutlinedButton(onClick = { scope.launch { pager.scrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } },
         enabled = pager.currentPage > 0, modifier = Modifier.testTag("message-image-previous")) {
         Text(stringResource(R.string.message_previous_image))
       }
@@ -1396,7 +1467,7 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
         "${pager.currentPage + 1} / ${gallery.size}",
         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
       )
-      OutlinedButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+      OutlinedButton(onClick = { scope.launch { pager.scrollToPage((pager.currentPage + 1).coerceAtMost(gallery.lastIndex)) } },
         enabled = pager.currentPage < gallery.lastIndex, modifier = Modifier.testTag("message-image-next")) {
         Text(stringResource(R.string.message_next_image))
       }
@@ -1416,7 +1487,20 @@ private fun MessageGalleryThumbnailStrip(
   val listState = rememberLazyListState()
   val activeColor = LocalChatColors.current.action
   LaunchedEffect(currentPage) {
-    runCatching { listState.animateScrollToItem(currentPage.coerceIn(0, gallery.lastIndex)) }
+    val target = currentPage.coerceIn(0, gallery.lastIndex)
+    val layoutInfo = listState.layoutInfo
+    val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+    val fullyVisible = visible != null && isGalleryThumbnailFullyVisible(
+      itemOffset = visible.offset,
+      itemSize = visible.size,
+      viewportStartOffset = layoutInfo.viewportStartOffset,
+      viewportEndOffset = layoutInfo.viewportEndOffset,
+      beforeContentPadding = layoutInfo.beforeContentPadding,
+      afterContentPadding = layoutInfo.afterContentPadding,
+    )
+    if (!fullyVisible) {
+      runCatching { listState.scrollToItem(target) }
+    }
   }
   LazyRow(
     state = listState,
@@ -1424,12 +1508,28 @@ private fun MessageGalleryThumbnailStrip(
     contentPadding = PaddingValues(horizontal = XopcDesignTokens.PagePaddingX),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
+    overscrollEffect = null,
   ) {
     itemsIndexed(gallery, key = { index, item -> "thumb-${item.id.ifBlank { item.uri }}#$index" }) { index, media ->
-      val thumb by produceState<android.graphics.Bitmap?>(null, media, conversationId) {
+      val thumbCacheKey = remember(media) { ChatThumbnailCache.bitmapKey(media, GALLERY_THUMBNAIL_MAX_EXTENT) }
+      val cachedThumb = remember(thumbCacheKey) { ChatThumbnailCache.getBitmap(media, GALLERY_THUMBNAIL_MAX_EXTENT) }
+      val thumb by produceState<android.graphics.Bitmap?>(
+        initialValue = cachedThumb,
+        thumbCacheKey,
+        conversationId,
+      ) {
+        val hit = ChatThumbnailCache.getBitmap(media, GALLERY_THUMBNAIL_MAX_EXTENT)
+        if (hit != null) {
+          value = hit
+          return@produceState
+        }
         value = runCatching {
           val bytes = load(conversationId, media)
-          withContext(Dispatchers.Default) { decodeChatThumbnail(bytes, 160) }
+          withContext(Dispatchers.Default) {
+            decodeChatThumbnail(bytes, GALLERY_THUMBNAIL_MAX_EXTENT)
+          }?.also { decoded ->
+            ChatThumbnailCache.putBitmap(media, GALLERY_THUMBNAIL_MAX_EXTENT, decoded)
+          }
         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
       }
       val selected = index == currentPage
@@ -1438,16 +1538,18 @@ private fun MessageGalleryThumbnailStrip(
           .size(48.dp)
           .clip(themedCorners(10))
           .background(if (selected) activeColor else Color.Transparent)
-          .padding(if (selected) 2.dp else 0.dp)
+          .padding(2.dp)
           .clip(themedCorners(8))
           .background(MaterialTheme.colorScheme.surfaceContainerHigh)
           .clickable { onSelect(index) }
           .testTag("message-image-thumb-$index"),
         contentAlignment = Alignment.Center,
       ) {
-        if (thumb != null) {
+        val loadedThumb = thumb
+        if (loadedThumb != null) {
+          val thumbBitmap = remember(loadedThumb) { loadedThumb.asImageBitmap() }
           androidx.compose.foundation.Image(
-            bitmap = thumb!!.asImageBitmap(),
+            bitmap = thumbBitmap,
             contentDescription = media.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -1468,6 +1570,7 @@ internal fun ZoomableMessageImage(
   onDismiss: (() -> Unit)? = null,
   onZoomChanged: (Boolean) -> Unit,
 ) {
+  val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
   var zoom by remember(identity) { mutableFloatStateOf(1f) }
   var offsetX by remember(identity) { mutableFloatStateOf(0f) }
   var offsetY by remember(identity) { mutableFloatStateOf(0f) }
@@ -1475,21 +1578,26 @@ internal fun ZoomableMessageImage(
   var animJob by remember(identity) { mutableStateOf<Job?>(null) }
   val scope = rememberCoroutineScope()
   val motionAllowed = rememberMotionAllowed()
+  val latestActive by rememberUpdatedState(active)
+  val latestBitmap by rememberUpdatedState(bitmap)
+  val latestMotionAllowed by rememberUpdatedState(motionAllowed)
   val zoomChanged by rememberUpdatedState(onZoomChanged)
   val latestOnDismiss by rememberUpdatedState(onDismiss)
   val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
   LaunchedEffect(active) {
-    animJob?.cancel()
-    animJob = null
-    zoom = 1f
-    offsetX = 0f
-    offsetY = 0f
-    dismissY = 0f
-    zoomChanged(false)
+    if (!active && (animJob != null || zoom != 1f || offsetX != 0f || offsetY != 0f || dismissY != 0f)) {
+      animJob?.cancel()
+      animJob = null
+      zoom = 1f
+      offsetX = 0f
+      offsetY = 0f
+      dismissY = 0f
+      zoomChanged(false)
+    }
   }
   val dismissFraction = (abs(dismissY) / (dismissThresholdPx * 2f)).coerceIn(0f, 0.35f)
   Box(modifier.clipToBounds()) {
-    androidx.compose.foundation.Image(bitmap.asImageBitmap(), label,
+    androidx.compose.foundation.Image(imageBitmap, label,
       modifier = Modifier.fillMaxSize()
         .graphicsLayer {
           val scale = zoom * (1f - dismissFraction * 0.25f)
@@ -1503,16 +1611,17 @@ internal fun ZoomableMessageImage(
       contentScale = ContentScale.Fit)
     Box(
       Modifier.matchParentSize()
-        .pointerInput(identity, bitmap, active, motionAllowed) {
+        .pointerInput(identity) {
           fun clamp(candidate: Offset, scale: Float): Offset {
-            val fit = minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
-            val limitX = ((bitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
-            val limitY = ((bitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
+            val currentBitmap = latestBitmap
+            val fit = minOf(size.width.toFloat() / currentBitmap.width, size.height.toFloat() / currentBitmap.height)
+            val limitX = ((currentBitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
+            val limitY = ((currentBitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
             return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
           }
           detectTapGestures(
             onDoubleTap = { tap ->
-              if (!active) return@detectTapGestures
+              if (!latestActive) return@detectTapGestures
               animJob?.cancel()
               val startZoom = zoom
               val startX = offsetX
@@ -1527,14 +1636,14 @@ internal fun ZoomableMessageImage(
                 )
               }
               zoomChanged(targetScale > 1.01f)
-              if (!motionAllowed) {
+              if (!latestMotionAllowed) {
                 zoom = targetScale
                 offsetX = targetOffset.x
                 offsetY = targetOffset.y
               } else {
                 animJob = scope.launch {
                   val progress = Animatable(0f)
-                  progress.animateTo(1f, XopcMotionTokens.composerSpring()) {
+                  progress.animateTo(1f, tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing)) {
                     val t = value
                     zoom = startZoom + (targetScale - startZoom) * t
                     offsetX = startX + (targetOffset.x - startX) * t
@@ -1545,11 +1654,12 @@ internal fun ZoomableMessageImage(
             },
           )
         }
-        .pointerInput(identity, bitmap, active, dismissThresholdPx, motionAllowed) {
+        .pointerInput(identity, dismissThresholdPx) {
           fun clamp(candidate: Offset, scale: Float): Offset {
-            val fit = minOf(size.width.toFloat() / bitmap.width, size.height.toFloat() / bitmap.height)
-            val limitX = ((bitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
-            val limitY = ((bitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
+            val currentBitmap = latestBitmap
+            val fit = minOf(size.width.toFloat() / currentBitmap.width, size.height.toFloat() / currentBitmap.height)
+            val limitX = ((currentBitmap.width * fit * scale - size.width) / 2).coerceAtLeast(0f)
+            val limitY = ((currentBitmap.height * fit * scale - size.height) / 2).coerceAtLeast(0f)
             return Offset(candidate.x.coerceIn(-limitX, limitX), candidate.y.coerceIn(-limitY, limitY))
           }
           awaitEachGesture {
@@ -1562,7 +1672,7 @@ internal fun ZoomableMessageImage(
             do {
               val event = awaitPointerEvent()
               val pressedCount = event.changes.count { it.pressed }
-              if (active && pressedCount > 1) {
+              if (latestActive && pressedCount > 1) {
                 animJob?.cancel()
                 verticalDismissLocked = false
                 dismissY = 0f
@@ -1577,7 +1687,7 @@ internal fun ZoomableMessageImage(
                 zoom = next
                 zoomChanged(next > 1.01f)
                 event.changes.forEach { it.consume() }
-              } else if (active && pressedCount == 1) {
+              } else if (latestActive && pressedCount == 1) {
                 val pan = event.calculatePan()
                 totalDragX += pan.x
                 totalDragY += pan.y
@@ -1615,12 +1725,12 @@ internal fun ZoomableMessageImage(
                 latestOnDismiss?.invoke()
               } else if (dismissY > 0f) {
                 val startDismiss = dismissY
-                if (!motionAllowed) {
+                if (!latestMotionAllowed) {
                   dismissY = 0f
                 } else {
                   animJob = scope.launch {
                     val anim = Animatable(startDismiss)
-                    anim.animateTo(0f, XopcMotionTokens.composerSpring()) {
+                    anim.animateTo(0f, tween(XopcMotionTokens.MicroMs, easing = XopcMotionTokens.StandardEasing)) {
                       dismissY = value
                     }
                   }
