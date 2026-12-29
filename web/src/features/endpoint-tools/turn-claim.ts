@@ -1,12 +1,26 @@
 import type { EndpointTurnClaim } from '@xopcai/endpoint-tools-protocol';
 
 const WAIT_TIMEOUT_MS = 10_000;
+const CLOUD_WAKING_WAIT_TIMEOUT_MS = 30_000;
+
+export interface EndpointTurnClaimRecovery {
+  recover(): void;
+  isWaking?: () => boolean;
+}
 
 let activeClaim: EndpointTurnClaim | undefined;
 const waiters = new Set<(claim: EndpointTurnClaim) => void>();
+const recoveryHandlers = new Set<EndpointTurnClaimRecovery>();
 
 export function getActiveEndpointId(): string | undefined {
   return activeClaim?.endpointId;
+}
+
+export function registerEndpointTurnClaimRecovery(handler: EndpointTurnClaimRecovery): () => void {
+  recoveryHandlers.add(handler);
+  return () => {
+    recoveryHandlers.delete(handler);
+  };
 }
 
 export function publishEndpointTurnClaim(endpointId: string, token: string): void {
@@ -24,6 +38,19 @@ export function waitForEndpointTurnClaim(signal?: AbortSignal): Promise<Endpoint
   if (activeClaim) return Promise.resolve(activeClaim);
   if (signal?.aborted) return Promise.reject(signal.reason);
 
+  let waking = false;
+  for (const handler of recoveryHandlers) {
+    if (handler.isWaking?.()) waking = true;
+    try {
+      handler.recover();
+    } catch {
+      // Recovery triggers are best-effort; waiting continues until claim or timeout.
+    }
+  }
+  if (activeClaim) return Promise.resolve(activeClaim);
+
+  const timeoutMs = waking ? CLOUD_WAKING_WAIT_TIMEOUT_MS : WAIT_TIMEOUT_MS;
+
   return new Promise((resolve, reject) => {
     const onClaim = (claim: EndpointTurnClaim) => {
       cleanup();
@@ -36,7 +63,7 @@ export function waitForEndpointTurnClaim(signal?: AbortSignal): Promise<Endpoint
     const timeout = globalThis.setTimeout(() => {
       cleanup();
       reject(new Error('Endpoint connection is not ready'));
-    }, WAIT_TIMEOUT_MS);
+    }, timeoutMs);
     const cleanup = () => {
       globalThis.clearTimeout(timeout);
       waiters.delete(onClaim);

@@ -14,6 +14,11 @@ import type { ClientEndpointMessage } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage, type RealtimeEventPayload } from '@xopcai/realtime-protocol';
 
 import { dispatchGatewayRealtimeEvent } from '@/features/gateway/dispatch-realtime-event';
+import {
+  WEB_BUILD_HEADER,
+  observeWebBuildHeader,
+  reportWebClientUpdateRequired,
+} from '@/features/gateway/web-update-monitor';
 import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { apiUrl } from '@/lib/url';
@@ -95,6 +100,7 @@ export function startGatewayRealtime(): () => void {
           headers: getWebClientMetadataHeaders(),
           signal,
         });
+        observeWebBuildHeader(response.headers.get(WEB_BUILD_HEADER));
         if (cloudMode && response.status === 503) {
           const payload = (await response.json().catch(() => null)) as {
             error?: { code?: string; retryAfterMs?: number };
@@ -137,11 +143,20 @@ export function startGatewayRealtime(): () => void {
         body: JSON.stringify({ clientId: id, protocolVersion: REALTIME_PROTOCOL_VERSION }),
         signal,
       });
+      observeWebBuildHeader(response.headers.get(WEB_BUILD_HEADER));
       const body = await response.json().catch(() => null) as {
         payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } };
         error?: { code?: string; message?: string; retryable?: boolean; retryAfterMs?: number };
         code?: string;
       } | null;
+      const errorCode = body?.error?.code ?? body?.code;
+      if (
+        response.status === 426
+        || errorCode === 'CLIENT_UPDATE_REQUIRED'
+        || errorCode === 'INVALID_CLIENT_METADATA'
+      ) {
+        reportWebClientUpdateRequired('protocol');
+      }
       if (cloudMode && response.status === 503) {
         const code = body?.error?.code ?? body?.code;
         if (!code || code === 'instance_waking' || code === 'cell_quiescing') {
@@ -157,10 +172,17 @@ export function startGatewayRealtime(): () => void {
         );
       }
       if (!response.ok || !body?.payload?.ticket || !body.payload.realtime) {
-        const retryable = ![401, 403, 426].includes(response.status) && body?.error?.retryable !== false;
+        const isUnsupportedClient = response.status === 426
+          || errorCode === 'CLIENT_UPDATE_REQUIRED'
+          || errorCode === 'INVALID_CLIENT_METADATA';
+        const retryable = !isUnsupportedClient
+          && ![401, 403].includes(response.status)
+          && body?.error?.retryable !== false;
         const blockedReason = retryable
           ? undefined
-          : (blockedReasonForTicketStatus(response.status, body?.error?.message) ?? 'configuration');
+          : isUnsupportedClient
+            ? 'unsupported'
+            : (blockedReasonForTicketStatus(response.status, body?.error?.message) ?? 'configuration');
         throw new RealtimeConnectionError(
           body?.error?.message ?? `Realtime ticket failed (${response.status})`,
           retryable,

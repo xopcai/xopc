@@ -114,4 +114,17 @@ describe('parseAgentRunError', () => {
       workspacePath: '/Users/joyce/develop/today/today-cloud',
     });
   });
+
+  it('classifies endpoint connection readiness errors as send_failed', () => {
+    expect(parseAgentRunError('Endpoint connection is not ready')).toEqual({
+      kind: 'send_failed',
+      code: 'send_failed',
+      message: 'Endpoint connection is not ready',
+    });
+    expect(parseAgentRunError('Endpoint connection is not active')).toEqual({
+      kind: 'send_failed',
+      code: 'send_failed',
+      message: 'Endpoint connection is not active',
+    });
+  });
 });

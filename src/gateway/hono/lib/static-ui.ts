@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -73,6 +73,28 @@ const stats: StaticUiCacheStats = {
   notModified: 0,
 };
 
+let cachedIndexBuild: { mtimeMs: number; buildId: string } | null = null;
+
+/**
+ * Fingerprint of the currently deployed Web SPA `index.html` (16-char SHA-256 hex).
+ * Automatically rotates whenever the web bundle is rebuilt, without requiring `.git`.
+ */
+export function getStaticUiBuildId(): string | undefined {
+  const indexPath = resolve(UI_STATIC_ROOT, 'index.html');
+  try {
+    const mtimeMs = statSync(indexPath).mtimeMs;
+    if (cachedIndexBuild && cachedIndexBuild.mtimeMs === mtimeMs) {
+      return cachedIndexBuild.buildId;
+    }
+    const content = readFileSync(indexPath);
+    const buildId = createHash('sha256').update(content).digest('hex').slice(0, 16);
+    cachedIndexBuild = { mtimeMs, buildId };
+    return buildId;
+  } catch {
+    return undefined;
+  }
+}
+
 function computeEtag(content: Buffer): string {
   return `"${createHash('sha256').update(content).digest('hex').slice(0, 16)}"`;
 }
@@ -132,6 +154,7 @@ export function getStaticUiCacheStats(): StaticUiCacheStats {
 
 export function clearStaticUiCacheForTests(): void {
   fileCache.clear();
+  cachedIndexBuild = null;
   stats.hits = 0;
   stats.misses = 0;
   stats.entries = 0;

@@ -19,11 +19,14 @@ import type { RealtimeEndpointBinding } from '@xopcai/realtime-client';
 
 import {
   attachGatewayRealtimeEndpoint,
+  getGatewayTransportState,
+  retryGatewayRealtime,
   sendGatewayEndpointHeartbeat,
   sendGatewayEndpointMessage,
 } from '@/features/gateway/gateway-realtime';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 import {
   getEndpointId,
   getOrCreateEndpointIdentity,
@@ -35,9 +38,15 @@ import {
   requestEndpointConfirmation,
   settleEndpointConfirmation,
 } from './confirmation-store';
-import { clearEndpointTurnClaim, publishEndpointTurnClaim } from './turn-claim';
+import {
+  clearEndpointTurnClaim,
+  publishEndpointTurnClaim,
+  registerEndpointTurnClaimRecovery,
+} from './turn-claim';
 
 const RECONNECT_DELAY_MS = 2_000;
+const MAX_RECONNECT_DELAY_MS = 30_000;
+const MAX_AUTH_RECOVERY_ATTEMPTS = 2;
 
 function availability(): EndpointAvailability {
   return document.visibilityState === 'visible' && document.hasFocus()
@@ -83,8 +92,11 @@ export class EndpointToolHost {
   private reconnectTimer?: number;
   private connectPromise?: Promise<void>;
   private detachRealtime?: () => void;
+  private unregisterRecovery?: () => void;
   private stopped = false;
   private registrationBlocked = false;
+  private reconnectFailures = 0;
+  private authRecoveryAttempts = 0;
   private endpointId?: string;
   private capabilityScope?: string;
   private supportsDeviceState = false;
@@ -111,6 +123,13 @@ export class EndpointToolHost {
   async start(): Promise<void> {
     this.stopped = false;
     this.registrationBlocked = false;
+    this.reconnectFailures = 0;
+    this.authRecoveryAttempts = 0;
+    this.unregisterRecovery?.();
+    this.unregisterRecovery = registerEndpointTurnClaimRecovery({
+      recover: () => this.recoverConnection(),
+      isWaking: () => useGatewayStore.getState().cloudWaking,
+    });
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('languagechange', this.onVisibilityChange);
     window.addEventListener('focus', this.onVisibilityChange);
@@ -121,12 +140,15 @@ export class EndpointToolHost {
 
   stop(): void {
     this.stopped = true;
+    this.unregisterRecovery?.();
+    this.unregisterRecovery = undefined;
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('languagechange', this.onVisibilityChange);
     window.removeEventListener('focus', this.onVisibilityChange);
     window.removeEventListener('blur', this.onVisibilityChange);
     window.removeEventListener('gateway-authenticated', this.onTokenSaved);
     window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.detachRealtime?.();
     this.detachRealtime = undefined;
     this.controller.disconnect();
@@ -134,11 +156,49 @@ export class EndpointToolHost {
     this.turnToken = undefined;
     this.endpointId = undefined;
     this.capabilityScope = undefined;
+    this.reconnectFailures = 0;
+    this.authRecoveryAttempts = 0;
     cancelAllEndpointConfirmations();
+  }
+
+  recoverConnection(): void {
+    if (this.stopped) return;
+    if (!this.detachRealtime) {
+      if (!this.registrationBlocked) {
+        window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+        void this.connect();
+      }
+      return;
+    }
+    const transport = getGatewayTransportState();
+    if (!transport || transport.phase === 'connecting') return;
+    if (
+      (transport.phase === 'blocked' && transport.blockedReason === 'authentication')
+      || (transport.phase === 'connected' && !this.turnToken)
+    ) {
+      this.authRecoveryAttempts = 0;
+      this.detachRealtime();
+      this.detachRealtime = undefined;
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+      void this.connect();
+      return;
+    }
+    if (
+      transport.phase === 'backoff'
+      || transport.phase === 'offline'
+      || transport.phase === 'available'
+      || transport.phase === 'blocked'
+    ) {
+      retryGatewayRealtime();
+    }
   }
 
   private readonly onTokenSaved = () => {
     this.registrationBlocked = false;
+    this.reconnectFailures = 0;
+    this.authRecoveryAttempts = 0;
     void this.connect();
   };
 
@@ -198,13 +258,22 @@ export class EndpointToolHost {
           if (!this.stopped) await this.connectOnce(false);
           return;
         }
+        if (registration.status === 402) {
+          console.warn('[endpoint-tools] Endpoint registration deferred due to insufficient credits');
+          return;
+        }
+        if (registration.status === 401 || registration.status === 408 || registration.status === 429) {
+          throw new Error(`Endpoint registration temporarily failed: ${registration.status}`);
+        }
         if (registration.status >= 400 && registration.status < 500) {
+          console.warn('[endpoint-tools] Endpoint registration rejected:', registration.status, body?.error?.code);
           this.registrationBlocked = true;
           return;
         }
         throw new Error(`Endpoint registration failed: ${registration.status}`);
       }
       if (this.stopped) return;
+      this.reconnectFailures = 0;
 
       const binding: RealtimeEndpointBinding = {
         createHello: () => this.createHello(identity),
@@ -214,6 +283,7 @@ export class EndpointToolHost {
           return this.config.kind === 'desktop' ? { availability: state, contextAvailability: state } : { availability: state };
         },
         onReady: ({ endpointId, turnToken }) => {
+          this.authRecoveryAttempts = 0;
           this.capabilityScope = typeof gatewayId === 'string' && gatewayId
             ? `${gatewayId}.${identity.principalId}` : undefined;
           this.endpointId = endpointId;
@@ -231,20 +301,38 @@ export class EndpointToolHost {
           this.capabilityScope = undefined;
           cancelAllEndpointConfirmations();
         },
+        onAuthenticationFailed: (reason) => {
+          console.warn('[endpoint-tools] Endpoint authentication failed on realtime socket:', reason);
+          if (this.stopped || this.authRecoveryAttempts >= MAX_AUTH_RECOVERY_ATTEMPTS) return;
+          this.authRecoveryAttempts += 1;
+          queueMicrotask(() => {
+            if (this.stopped) return;
+            this.detachRealtime?.();
+            this.detachRealtime = undefined;
+            void this.connect();
+          });
+        },
       };
       this.detachRealtime?.();
       this.detachRealtime = attachGatewayRealtimeEndpoint(binding);
-    } catch {
+      const transport = getGatewayTransportState();
+      if (transport?.phase === 'blocked' && transport.blockedReason === 'authentication') {
+        retryGatewayRealtime();
+      }
+    } catch (error) {
+      console.warn('[endpoint-tools] Endpoint connection setup failed, scheduling reconnect:', error);
       this.scheduleReconnect();
     }
   }
 
   private scheduleReconnect(): void {
     if (this.stopped || this.reconnectTimer !== undefined) return;
+    const delay = Math.min(MAX_RECONNECT_DELAY_MS, RECONNECT_DELAY_MS * 2 ** this.reconnectFailures);
+    this.reconnectFailures += 1;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = undefined;
       void this.connect();
-    }, RECONNECT_DELAY_MS);
+    }, delay);
   }
 
   private async createHello(
