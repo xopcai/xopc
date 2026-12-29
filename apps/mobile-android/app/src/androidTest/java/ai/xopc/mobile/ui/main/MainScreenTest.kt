@@ -3634,6 +3634,50 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("message-copy-code-action").assertDoesNotExist()
   }
 
+  @Test fun rapidTapThenVerticalDragOverSelectableAssistantMarkdownStillScrollsLazyColumn() {
+    val listState = androidx.compose.foundation.lazy.LazyListState()
+    val longAnswer = buildString {
+      repeat(40) { idx ->
+        append("- Line $idx with `inline-code-$idx` and enough prose to keep scrolling smoothly across screens.\n")
+      }
+    }
+    composeTestRule.setContent {
+      XopcTheme {
+        androidx.compose.foundation.lazy.LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxWidth().height(360.dp).testTag("selectable-scroll-list"),
+        ) {
+          item(key = "msg-1") {
+            ChatMessageCard(
+              message = ConversationMessage("msg-1", "assistant", longAnswer),
+              onMore = {},
+              onOpenTarget = {},
+              onOpenPreview = { _, _ -> },
+              onOpenLink = {},
+              onCopy = {},
+            )
+          }
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    val beforeOffset = listState.firstVisibleItemScrollOffset
+    composeTestRule.onNodeWithTag("selectable-scroll-list").performTouchInput {
+      val anchor = center
+      // Simulate stopping a fling / tapping and immediately dragging vertically within doubleTapTimeoutMillis.
+      down(anchor)
+      advanceEventTime(40L)
+      up()
+      advanceEventTime(80L)
+      swipe(start = anchor, end = Offset(anchor.x, anchor.y - 240f), durationMillis = 120L)
+    }
+    composeTestRule.waitForIdle()
+    assertTrue(
+      "Expected LazyColumn to scroll vertically after rapid tap-then-drag over selectable markdown",
+      listState.firstVisibleItemScrollOffset > beforeOffset,
+    )
+  }
+
   @Test fun shortAssistantReplyHugsItsTextWhileRevealing() {
     composeTestRule.setContent {
       XopcTheme {
