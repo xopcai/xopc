@@ -18,6 +18,7 @@ export function LogsPage() {
     hasToken,
     logs,
     loading,
+    loadingMore,
     error,
     hasMore,
     searchInput,
@@ -114,6 +115,7 @@ export function LogsPage() {
         L={L}
         logs={logs}
         loading={loading}
+        loadingMore={loadingMore}
         hasMore={hasMore}
         onSelectLog={setSelectedLog}
         onLoadMore={handleLoadMore}

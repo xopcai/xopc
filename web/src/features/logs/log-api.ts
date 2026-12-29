@@ -20,27 +20,46 @@ function buildQueryString(query?: LogQuery): string {
   return qs ? `?${qs}` : '';
 }
 
-export async function queryLogs(query?: LogQuery): Promise<{ logs: LogEntry[]; count: number }> {
-  return fetchJson<{ logs: LogEntry[]; count: number }>(apiUrl(`/api/logs${buildQueryString(query)}`));
+export async function queryLogs(
+  query?: LogQuery,
+  options?: { signal?: AbortSignal },
+): Promise<{ logs: LogEntry[]; count: number }> {
+  return fetchJson<{ logs: LogEntry[]; count: number }>(
+    apiUrl(`/api/logs${buildQueryString(query)}`),
+    options?.signal ? { signal: options.signal } : undefined,
+  );
 }
 
-export async function getLogFiles(): Promise<LogFile[]> {
-  const result = await fetchJson<{ files: LogFile[] }>(apiUrl('/api/logs/files'));
+export async function getLogFiles(options?: { signal?: AbortSignal }): Promise<LogFile[]> {
+  const result = await fetchJson<{ files: LogFile[] }>(
+    apiUrl('/api/logs/files'),
+    options?.signal ? { signal: options.signal } : undefined,
+  );
   return result.files ?? [];
 }
 
-export async function getLogModules(): Promise<string[]> {
-  const result = await fetchJson<{ modules: string[] }>(apiUrl('/api/logs/modules'));
+export async function getLogModules(options?: { signal?: AbortSignal }): Promise<string[]> {
+  const result = await fetchJson<{ modules: string[] }>(
+    apiUrl('/api/logs/modules'),
+    options?.signal ? { signal: options.signal } : undefined,
+  );
   return result.modules ?? [];
 }
 
-export async function getLogStats(): Promise<LogStats> {
-  const raw = await fetchJson<Partial<LogStats>>(apiUrl('/api/logs/stats'));
+export async function getLogStats(options?: { runtimeOnly?: boolean; signal?: AbortSignal }): Promise<LogStats> {
+  const qs = options?.runtimeOnly ? '?runtimeOnly=1' : '';
+  const raw = await fetchJson<Partial<LogStats>>(
+    apiUrl(`/api/logs/stats${qs}`),
+    options?.signal ? { signal: options.signal } : undefined,
+  );
   return { byLevel: raw.byLevel ?? {}, runtime: raw.runtime };
 }
 
-export async function getLogDir(): Promise<string> {
-  const result = await fetchJson<{ dir: string }>(apiUrl('/api/logs/dir'));
+export async function getLogDir(options?: { signal?: AbortSignal }): Promise<string> {
+  const result = await fetchJson<{ dir: string }>(
+    apiUrl('/api/logs/dir'),
+    options?.signal ? { signal: options.signal } : undefined,
+  );
   return result.dir ?? '';
 }
 
@@ -63,7 +82,10 @@ export async function setLogLevel(
   });
 }
 
-export async function getLogErrorSummary(query?: Pick<LogQuery, 'from' | 'to'> & { limit?: number }): Promise<LogErrorSummaryItem[]> {
+export async function getLogErrorSummary(
+  query?: Pick<LogQuery, 'from' | 'to'> & { limit?: number },
+  options?: { signal?: AbortSignal },
+): Promise<LogErrorSummaryItem[]> {
   const params = new URLSearchParams();
   if (query?.from) params.set('from', query.from);
   if (query?.to) params.set('to', query.to);
@@ -71,6 +93,7 @@ export async function getLogErrorSummary(query?: Pick<LogQuery, 'from' | 'to'> &
   const qs = params.toString();
   const result = await fetchJson<{ items: LogErrorSummaryItem[] }>(
     apiUrl(`/api/logs/errors/summary${qs ? `?${qs}` : ''}`),
+    options?.signal ? { signal: options.signal } : undefined,
   );
   return result.items ?? [];
 }

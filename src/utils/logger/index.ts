@@ -18,7 +18,7 @@ import { config, getLogDir, getLoggerConfig } from './config.js';
 import { initializeStreams } from './streams.js';
 import { incrementStats, getRuntimeLogStats } from './stats.js';
 import { isLoggerShuttingDown, flushAndClose, setShuttingDown } from './shutdown.js';
-import { rotateLogs, cleanOldLogs } from './rotation.js';
+import { rotateLogs, cleanOldLogs, runLogMaintenance } from './rotation.js';
 import { getAsyncLogContext, getAsyncLogCorrelationKeys, mergeContext } from './context.js';
 import {
   isLogRedactionEnabled,
@@ -284,6 +284,7 @@ export {
   // Rotation
   rotateLogs,
   cleanOldLogs,
+  runLogMaintenance,
 };
 
 //  Exporters

@@ -123,4 +123,35 @@ describe('RealtimeBroker', () => {
     expect(frames.at(-1)?.running).toBe(false);
     hub.close();
   });
+
+  it('notifies topic activity watchers only on 0->1 and 1->0 listener transitions', () => {
+    const broker = new RealtimeBroker();
+    const transitions: boolean[] = [];
+    const unwatch = broker.watchTopicActive('logs', (active) => transitions.push(active));
+
+    expect(transitions).toEqual([]);
+
+    const sub1 = broker.subscribe('logs', undefined, vi.fn());
+    const sub2 = broker.subscribe('logs', undefined, vi.fn());
+    expect(transitions).toEqual([true]);
+
+    sub1.unsubscribe();
+    expect(transitions).toEqual([true]);
+
+    sub2.unsubscribe();
+    expect(transitions).toEqual([true, false]);
+
+    // Watching an already-active topic fires true immediately
+    const sub3 = broker.subscribe('logs', undefined, vi.fn());
+    const lateTransitions: boolean[] = [];
+    const unwatchLate = broker.watchTopicActive('logs', (active) => lateTransitions.push(active));
+    expect(lateTransitions).toEqual([true]);
+
+    broker.removeTopic('logs');
+    expect(lateTransitions).toEqual([true, false]);
+
+    sub3.unsubscribe();
+    unwatch();
+    unwatchLate();
+  });
 });

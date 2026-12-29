@@ -6,6 +6,23 @@ import type { LogEntry, LogLevel } from './types.js';
 
 const VALID_LEVELS = new Set<LogLevel>(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
 
+const RESERVED_KEYS = new Set([
+  'time',
+  'level',
+  'msg',
+  'pid',
+  'host',
+  'service',
+  'version',
+  'module',
+  'extension',
+  'requestId',
+  'conversationId',
+  'transcriptId',
+  'userId',
+  'correlationId',
+]);
+
 function resolveLevel(parsed: Record<string, unknown>): LogLevel {
   if (typeof parsed.level !== 'string') {
     return 'info';
@@ -16,27 +33,12 @@ function resolveLevel(parsed: Record<string, unknown>): LogLevel {
 
 /** Convert a parsed Pino JSON object into a normalized LogEntry. */
 export function pinoRecordToLogEntry(parsed: Record<string, unknown>): LogEntry {
-  const reserved = new Set([
-    'time',
-    'level',
-    'msg',
-    'pid',
-    'host',
-    'service',
-    'version',
-    'module',
-    'extension',
-    'requestId',
-    'conversationId',
-    'transcriptId',
-    'userId',
-    'correlationId',
-  ]);
-
   const meta: Record<string, unknown> = {};
+  let hasMeta = false;
   for (const [key, value] of Object.entries(parsed)) {
-    if (!reserved.has(key)) {
+    if (!RESERVED_KEYS.has(key)) {
       meta[key] = value;
+      hasMeta = true;
     }
   }
 
@@ -54,7 +56,7 @@ export function pinoRecordToLogEntry(parsed: Record<string, unknown>): LogEntry 
     correlationId: typeof parsed.correlationId === 'string' ? parsed.correlationId : undefined,
   };
 
-  if (Object.keys(meta).length > 0) {
+  if (hasMeta) {
     entry.meta = meta;
   }
 

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ChevronDown, FileText, RefreshCw } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ type Props = {
   L: LogsMessages;
   logs: LogEntry[];
   loading: boolean;
+  loadingMore?: boolean;
   hasMore: boolean;
   onSelectLog: (log: LogEntry) => void;
   onLoadMore: () => void;
@@ -26,16 +28,111 @@ type Props = {
   onFilterByRequestId?: (requestId: string) => void;
 };
 
-export function LogsListSection({
+type LogRowProps = {
+  log: LogEntry;
+  requestIdLabel: string;
+  onSelectLog: (log: LogEntry) => void;
+  onFilterByRequestId?: (requestId: string) => void;
+};
+
+const LogRow = memo(function LogRow({
+  log,
+  requestIdLabel,
+  onSelectLog,
+  onFilterByRequestId,
+}: LogRowProps) {
+  const lv = log.level ?? 'info';
+  const rid = typeof log.requestId === 'string' ? log.requestId.trim() : '';
+  const phase = phaseLabel(log);
+  const isError = lv === 'error' || lv === 'fatal';
+
+  return (
+    <li className="rounded-lg bg-surface-base/45">
+      <button
+        type="button"
+        onClick={() => onSelectLog(log)}
+        className={cn(
+          'flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left transition-colors duration-150 ease-out',
+          'hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-panel',
+          isError && 'bg-red-500/5',
+        )}
+      >
+        <span className="w-[4.75rem] shrink-0 font-mono text-xs tabular-nums text-fg-subtle sm:w-[5.25rem] sm:text-sm">
+          {formatTimeCompact(log.timestamp)}
+        </span>
+        <span
+          className={cn(
+            'w-[4.5rem] shrink-0 truncate',
+            isError ? 'font-medium text-red-600 dark:text-red-400' : 'text-fg-muted',
+          )}
+          title={lv}
+        >
+          {levelLabel(lv)}
+        </span>
+        <span className="hidden w-[4.5rem] shrink-0 truncate font-mono sm:block sm:w-[5.25rem]">
+          {rid ? (
+            onFilterByRequestId ? (
+              <span
+                role="link"
+                tabIndex={0}
+                className="cursor-pointer text-accent hover:underline"
+                title={`${requestIdLabel}: ${rid}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFilterByRequestId(rid);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onFilterByRequestId(rid);
+                  }
+                }}
+              >
+                {requestIdPreview(rid)}
+              </span>
+            ) : (
+              <span className="text-fg-subtle" title={`${requestIdLabel}: ${rid}`}>
+                {requestIdPreview(rid)}
+              </span>
+            )
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </span>
+        <span
+          className="hidden max-w-[6rem] shrink-0 truncate text-fg-subtle xl:inline"
+          title={phase !== '—' ? phase : undefined}
+        >
+          {phase !== '—' ? phase : '—'}
+        </span>
+        <span
+          className="hidden max-w-[7rem] shrink-0 truncate text-fg-muted lg:inline"
+          title={moduleLabel(log)}
+        >
+          {moduleLabel(log)}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-fg">
+          {messagePreview(log)}
+        </span>
+      </button>
+    </li>
+  );
+});
+
+export const LogsListSection = memo(function LogsListSection({
   L,
   logs,
   loading,
+  loadingMore = false,
   hasMore,
   onSelectLog,
   onLoadMore,
   onRefreshAll,
   onFilterByRequestId,
 }: Props) {
+  const seenKeyCounts = new Map<string, number>();
+
   return (
     <>
       {loading && logs.length === 0 ? (
@@ -83,89 +180,32 @@ export function LogsListSection({
             </div>
             <ul className="flex flex-col gap-0.5">
               {logs.map((log) => {
-                const lv = log.level ?? 'info';
-                const rid = typeof log.requestId === 'string' ? log.requestId.trim() : '';
-                const phase = phaseLabel(log);
-                const isError = lv === 'error' || lv === 'fatal';
+                const baseKey = logEntryKey(log);
+                const occurrence = seenKeyCounts.get(baseKey) ?? 0;
+                seenKeyCounts.set(baseKey, occurrence + 1);
+                const rowKey = occurrence === 0 ? baseKey : `${baseKey}#${occurrence}`;
                 return (
-                  <li key={logEntryKey(log)} className="rounded-lg bg-surface-base/45">
-                    <button
-                      type="button"
-                      onClick={() => onSelectLog(log)}
-                      className={cn(
-                        'flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left transition-colors duration-150 ease-out',
-                        'hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-panel',
-                        isError && 'bg-red-500/5',
-                      )}
-                    >
-                      <span className="w-[4.75rem] shrink-0 font-mono text-xs tabular-nums text-fg-subtle sm:w-[5.25rem] sm:text-sm">
-                        {formatTimeCompact(log.timestamp)}
-                      </span>
-                      <span
-                        className={cn(
-                          'w-[4.5rem] shrink-0 truncate',
-                          isError ? 'font-medium text-red-600 dark:text-red-400' : 'text-fg-muted',
-                        )}
-                        title={lv}
-                      >
-                        {levelLabel(lv)}
-                      </span>
-                      <span className="hidden w-[4.5rem] shrink-0 truncate font-mono sm:block sm:w-[5.25rem]">
-                        {rid ? (
-                          onFilterByRequestId ? (
-                            <span
-                              role="link"
-                              tabIndex={0}
-                              className="cursor-pointer text-accent hover:underline"
-                              title={`${L.requestId}: ${rid}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onFilterByRequestId(rid);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  onFilterByRequestId(rid);
-                                }
-                              }}
-                            >
-                              {requestIdPreview(rid)}
-                            </span>
-                          ) : (
-                            <span className="text-fg-subtle" title={`${L.requestId}: ${rid}`}>
-                              {requestIdPreview(rid)}
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-fg-subtle">—</span>
-                        )}
-                      </span>
-                      <span
-                        className="hidden max-w-[6rem] shrink-0 truncate text-fg-subtle xl:inline"
-                        title={phase !== '—' ? phase : undefined}
-                      >
-                        {phase !== '—' ? phase : '—'}
-                      </span>
-                      <span
-                        className="hidden max-w-[7rem] shrink-0 truncate text-fg-muted lg:inline"
-                        title={moduleLabel(log)}
-                      >
-                        {moduleLabel(log)}
-                      </span>
-                      <span className={cn('min-w-0 flex-1 truncate', isError ? 'text-fg' : 'text-fg')}>
-                        {messagePreview(log)}
-                      </span>
-                    </button>
-                  </li>
+                  <LogRow
+                    key={rowKey}
+                    log={log}
+                    requestIdLabel={L.requestId}
+                    onSelectLog={onSelectLog}
+                    onFilterByRequestId={onFilterByRequestId}
+                  />
                 );
               })}
             </ul>
           </div>
           {hasMore ? (
             <div className="flex justify-center pt-1">
-              <Button type="button" variant="secondary" className="gap-2" disabled={loading} onClick={onLoadMore}>
-                {loading ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="gap-2"
+                disabled={loading || loadingMore}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? (
                   <RefreshCw className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.75} />
                 ) : (
                   <ChevronDown className="size-4" strokeWidth={1.75} />
@@ -178,4 +218,4 @@ export function LogsListSection({
       ) : null}
     </>
   );
-}
+});

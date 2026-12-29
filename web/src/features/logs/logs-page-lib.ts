@@ -1,13 +1,16 @@
 import { LOG_LEVELS, type LogEntry, type LogLevel } from '@/features/logs/log.types';
 
 function logEntryTimeMs(entry: LogEntry): number {
-  const t = new Date(String(entry.timestamp)).getTime();
+  const t = Date.parse(String(entry.timestamp));
   return Number.isFinite(t) ? t : 0;
 }
 
-/** Newest first (descending by timestamp). */
+/** Newest first (descending by timestamp) with O(N) timestamp pre-parsing. */
 export function sortLogsByTimeDesc(entries: readonly LogEntry[]): LogEntry[] {
-  return entries.toSorted((a, b) => logEntryTimeMs(b) - logEntryTimeMs(a));
+  if (entries.length <= 1) return [...entries];
+  const decorated = entries.map((entry, index) => ({ entry, ts: logEntryTimeMs(entry), index }));
+  decorated.sort((a, b) => b.ts - a.ts || a.index - b.index);
+  return decorated.map((item) => item.entry);
 }
 
 export const PAGE_LIMIT = 50;
@@ -90,15 +93,28 @@ export function messagePreview(log: LogEntry): string {
   }
 }
 
+const compactTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const fullTimestampFormatter = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
 export function formatTimeCompact(timestamp: string): string {
   try {
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
+    const ms = Date.parse(timestamp);
+    if (!Number.isFinite(ms)) return timestamp;
+    return compactTimeFormatter.format(ms);
   } catch {
     return timestamp;
   }
@@ -106,10 +122,18 @@ export function formatTimeCompact(timestamp: string): string {
 
 export function formatTimestampFull(timestamp: string): string {
   try {
-    return new Date(timestamp).toLocaleString();
+    const ms = Date.parse(timestamp);
+    if (!Number.isFinite(ms)) return timestamp;
+    return fullTimestampFormatter.format(ms);
   } catch {
     return timestamp;
   }
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
 }
 
 export function formatFileSize(bytes: number): string {

@@ -31,8 +31,9 @@ export function registerLogsRoutes(authenticated: Hono, _deps: AuthenticatedRout
       requestId: query.requestId,
       conversationId: query.conversationId,
       transcriptId: query.transcriptId,
-      limit: query.limit ? parseInt(query.limit) : 100,
-      offset: query.offset ? parseInt(query.offset) : 0,
+      limit: query.limit ? parseInt(query.limit, 10) : 100,
+      offset: query.offset ? parseInt(query.offset, 10) : 0,
+      signal: c.req.raw.signal,
     });
     return c.json({ logs, count: logs.length });
   });
@@ -46,18 +47,24 @@ export function registerLogsRoutes(authenticated: Hono, _deps: AuthenticatedRout
   // GET /api/logs/stats - Get log statistics (file sample + runtime counters)
   authenticated.get('/api/logs/stats', async (c) => {
     const { getRuntimeLogStats } = await import('../../../utils/logger.js');
-    const [fileStats, runtimeStats] = await Promise.all([
-      getFileLogStats(),
-      Promise.resolve(getRuntimeLogStats()),
-    ]);
+    const runtimeOnly = c.req.query('runtimeOnly') === '1' || c.req.query('runtimeOnly') === 'true';
+    const runtimeStats = getRuntimeLogStats();
+    const runtimePayload = {
+      byLevel: runtimeStats.byLevel,
+      byModule: runtimeStats.byModule,
+      errorsLast24h: runtimeStats.errorsLast24h,
+      uptimeMs: runtimeStats.uptimeMs,
+    };
+    if (runtimeOnly) {
+      return c.json({
+        byLevel: runtimeStats.byLevel,
+        runtime: runtimePayload,
+      });
+    }
+    const fileStats = await getFileLogStats({ signal: c.req.raw.signal });
     return c.json({
       byLevel: fileStats.byLevel,
-      runtime: {
-        byLevel: runtimeStats.byLevel,
-        byModule: runtimeStats.byModule,
-        errorsLast24h: runtimeStats.errorsLast24h,
-        uptimeMs: runtimeStats.uptimeMs,
-      },
+      runtime: runtimePayload,
     });
   });
 
@@ -68,6 +75,7 @@ export function registerLogsRoutes(authenticated: Hono, _deps: AuthenticatedRout
       from: query.from,
       to: query.to,
       limit: query.limit ? parseInt(query.limit, 10) : 20,
+      signal: c.req.raw.signal,
     });
     return c.json({ items });
   });
@@ -79,7 +87,7 @@ export function registerLogsRoutes(authenticated: Hono, _deps: AuthenticatedRout
 
   // GET /api/logs/modules - Get available modules
   authenticated.get('/api/logs/modules', async (c) => {
-    const modules = await getLogModules();
+    const modules = await getLogModules({ signal: c.req.raw.signal });
     return c.json({ modules });
   });
 

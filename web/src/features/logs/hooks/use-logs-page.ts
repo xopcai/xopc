@@ -9,11 +9,12 @@ import {
   getLogStats,
   queryLogs,
 } from '@/features/logs/log-api';
-import { LogStreamConnection, prependLiveLog } from '@/features/logs/log-stream-connection';
+import { LogStreamConnection, prependLiveLogs } from '@/features/logs/log-stream-connection';
 import type { LogEntry, LogFile, LogLevel, LogErrorSummaryItem } from '@/features/logs/log.types';
 import { resolveSession } from '@/features/sessions/session-api';
 import type { LevelSegmentValue } from '@/features/logs/logs-page-lib';
 import {
+  isAbortError,
   isSameLogLevelSet,
   levelsForPreset,
   logMatchesClientFilters,
@@ -112,6 +113,7 @@ function filtersReducer(state: Filters, action: FiltersAction): Filters {
 type Data = {
   logs: LogEntry[];
   loading: boolean;
+  loadingMore: boolean;
   error: string | null;
   hasMore: boolean;
   modules: string[];
@@ -122,6 +124,8 @@ type Data = {
 
 type DataAction =
   | { type: 'queryStart' }
+  | { type: 'refreshStart' }
+  | { type: 'loadMoreStart' }
   | { type: 'querySuccess'; logs: LogEntry[]; hasMore: boolean }
   | { type: 'queryError'; message: string; resetLogs?: boolean }
   | { type: 'appendSuccess'; logs: LogEntry[]; hasMore: boolean }
@@ -129,13 +133,14 @@ type DataAction =
   | { type: 'filesSuccess'; files: LogFile[]; logDir: string | null }
   | { type: 'filesClear' }
   | { type: 'liveTick'; logs: LogEntry[]; hasMore: boolean; stats: Stats }
-  | { type: 'appendLiveEntry'; entry: LogEntry }
-  | { type: 'updateStats'; stats: Stats }
+  | { type: 'appendLiveEntries'; entries: LogEntry[] }
+  | { type: 'updateStats'; stats: Stats; mergeRuntimeOnly?: boolean }
   | { type: 'refreshAllSuccess'; logs: LogEntry[]; hasMore: boolean; stats: Stats; files: LogFile[] };
 
 const initialData: Data = {
   logs: [],
   loading: false,
+  loadingMore: false,
   error: null,
   hasMore: false,
   modules: [],
@@ -147,17 +152,22 @@ const initialData: Data = {
 function dataReducer(state: Data, action: DataAction): Data {
   switch (action.type) {
     case 'queryStart':
-      return { ...state, loading: true, error: null, logs: [] };
+      return { ...state, loading: true, loadingMore: false, error: null, logs: [] };
+    case 'refreshStart':
+      return { ...state, loading: true, error: null };
+    case 'loadMoreStart':
+      return { ...state, loadingMore: true, error: null };
     case 'querySuccess':
-      return { ...state, loading: false, logs: sortLogsByTimeDesc(action.logs), hasMore: action.hasMore };
+      return { ...state, loading: false, loadingMore: false, logs: sortLogsByTimeDesc(action.logs), hasMore: action.hasMore };
     case 'queryError':
       return action.resetLogs
-        ? { ...state, loading: false, error: action.message, logs: [], hasMore: false }
-        : { ...state, loading: false, error: action.message };
+        ? { ...state, loading: false, loadingMore: false, error: action.message, logs: [], hasMore: false }
+        : { ...state, loading: false, loadingMore: false, error: action.message };
     case 'appendSuccess':
       return {
         ...state,
         loading: false,
+        loadingMore: false,
         logs: sortLogsByTimeDesc([...state.logs, ...action.logs]),
         hasMore: action.hasMore,
       };
@@ -174,17 +184,28 @@ function dataReducer(state: Data, action: DataAction): Data {
         hasMore: action.hasMore,
         stats: action.stats,
       };
-    case 'appendLiveEntry':
+    case 'appendLiveEntries':
+      if (action.entries.length === 0) return state;
       return {
         ...state,
-        logs: sortLogsByTimeDesc(prependLiveLog(state.logs, action.entry)),
+        logs: sortLogsByTimeDesc(prependLiveLogs(state.logs, action.entries)),
       };
     case 'updateStats':
+      if (action.mergeRuntimeOnly && state.stats) {
+        return {
+          ...state,
+          stats: {
+            ...state.stats,
+            runtime: action.stats.runtime ?? state.stats.runtime,
+          },
+        };
+      }
       return { ...state, stats: action.stats };
     case 'refreshAllSuccess':
       return {
         ...state,
         loading: false,
+        loadingMore: false,
         logs: sortLogsByTimeDesc(action.logs),
         hasMore: action.hasMore,
         stats: action.stats,
@@ -225,7 +246,7 @@ export function useLogsPage(language: StoredLanguage) {
   const [errorSummaryLoading, setErrorSummaryLoading] = useState(false);
 
   const { searchInput, debouncedSearch, selectedLevels, moduleFilter, requestIdFilter, transcriptIdFilter, dateFrom, dateTo, autoRefresh } = filters;
-  const { logs, loading, error, hasMore, modules, files, stats, logDir } = data;
+  const { logs, loading, loadingMore, error, hasMore, modules, files, stats, logDir } = data;
 
   const setSearchInput = useCallback((value: string) => dispatchFilters({ type: 'setSearchInput', value }), []);
   const setSelectedLevels = useCallback(
@@ -368,38 +389,41 @@ export function useLogsPage(language: StoredLanguage) {
 
   useEffect(() => {
     if (!hasToken) return;
-    let cancelled = false;
+    const controller = new AbortController();
     setErrorSummaryLoading(true);
-    void getLogErrorSummary({
-      from: dateFrom || undefined,
-      to: dateTo || undefined,
-      limit: 12,
-    })
+    void getLogErrorSummary(
+      {
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+        limit: 12,
+      },
+      { signal: controller.signal },
+    )
       .then((items) => {
-        if (!cancelled) setErrorSummary(items);
+        if (!controller.signal.aborted) setErrorSummary(items);
       })
-      .catch(() => {
-        if (!cancelled) setErrorSummary([]);
+      .catch((e) => {
+        if (!controller.signal.aborted && !isAbortError(e)) setErrorSummary([]);
       })
       .finally(() => {
-        if (!cancelled) setErrorSummaryLoading(false);
+        if (!controller.signal.aborted) setErrorSummaryLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [hasToken, dateFrom, dateTo]);
 
   useEffect(() => {
     if (!hasToken) return;
-    let cancelled = false;
+    const controller = new AbortController();
     dispatchData({ type: 'queryStart' });
     void (async () => {
       try {
-        const result = await queryLogs({ ...queryParams, offset: 0 });
-        if (cancelled) return;
+        const result = await queryLogs({ ...queryParams, offset: 0 }, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         dispatchData({ type: 'querySuccess', logs: result.logs, hasMore: result.logs.length === PAGE_LIMIT });
       } catch (e) {
-        if (!cancelled) {
+        if (!controller.signal.aborted && !isAbortError(e)) {
           dispatchData({
             type: 'queryError',
             message: e instanceof Error ? e.message : L.loadError,
@@ -409,50 +433,74 @@ export function useLogsPage(language: StoredLanguage) {
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [hasToken, queryParams, L.loadError]);
 
   useEffect(() => {
     if (!hasToken) return;
-    let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const [mods, st, fileList] = await Promise.all([getLogModules(), getLogStats(), getLogFiles()]);
-        if (!cancelled) dispatchData({ type: 'metaSuccess', modules: mods, stats: st, files: fileList });
+        const [mods, st, fileList] = await Promise.all([
+          getLogModules({ signal: controller.signal }),
+          getLogStats({ signal: controller.signal }),
+          getLogFiles({ signal: controller.signal }),
+        ]);
+        if (!controller.signal.aborted) {
+          dispatchData({ type: 'metaSuccess', modules: mods, stats: st, files: fileList });
+        }
       } catch {
         /* optional */
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [hasToken]);
 
   useEffect(() => {
     if (!hasToken || !filesOpen) return;
-    let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const [list, dir] = await Promise.all([getLogFiles(), getLogDir()]);
-        if (!cancelled) dispatchData({ type: 'filesSuccess', files: list, logDir: dir });
-      } catch {
-        if (!cancelled) dispatchData({ type: 'filesClear' });
+        const [list, dir] = await Promise.all([
+          getLogFiles({ signal: controller.signal }),
+          getLogDir({ signal: controller.signal }),
+        ]);
+        if (!controller.signal.aborted) dispatchData({ type: 'filesSuccess', files: list, logDir: dir });
+      } catch (e) {
+        if (!controller.signal.aborted && !isAbortError(e)) dispatchData({ type: 'filesClear' });
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [hasToken, filesOpen]);
 
   useEffect(() => {
     if (!autoRefresh || !hasToken) return;
 
+    const LIVE_FLUSH_INTERVAL_MS = 200;
+    const pendingEntries: LogEntry[] = [];
+    let flushTimer: number | null = null;
+    let statsController: AbortController | null = null;
+
+    const flushPending = () => {
+      flushTimer = null;
+      if (pendingEntries.length === 0) return;
+      const batch = pendingEntries.splice(0, pendingEntries.length);
+      dispatchData({ type: 'appendLiveEntries', entries: batch });
+    };
+
     const connection = new LogStreamConnection({
       onConnected: () => {},
       onEntry: (entry) => {
         if (!logMatchesClientFilters(entry, clientFilterRef.current)) return;
-        dispatchData({ type: 'appendLiveEntry', entry });
+        pendingEntries.push(entry);
+        if (flushTimer === null) {
+          flushTimer = window.setTimeout(flushPending, LIVE_FLUSH_INTERVAL_MS);
+        }
       },
       onError: () => {},
     });
@@ -463,16 +511,24 @@ export function useLogsPage(language: StoredLanguage) {
     );
 
     const statsInterval = window.setInterval(() => {
-      void getLogStats()
+      statsController?.abort();
+      const nextController = new AbortController();
+      statsController = nextController;
+      void getLogStats({ runtimeOnly: true, signal: nextController.signal })
         .then((st) => {
-          dispatchData({ type: 'updateStats', stats: st });
+          if (!nextController.signal.aborted) {
+            dispatchData({ type: 'updateStats', stats: st, mergeRuntimeOnly: true });
+          }
         })
         .catch(() => {});
     }, 30_000);
 
     return () => {
       connection.disconnect();
+      if (flushTimer !== null) clearTimeout(flushTimer);
+      pendingEntries.length = 0;
       clearInterval(statsInterval);
+      statsController?.abort();
     };
   }, [autoRefresh, hasToken, token, selectedLevels, moduleFilter]);
 
@@ -485,22 +541,24 @@ export function useLogsPage(language: StoredLanguage) {
   const clearFilters = () => dispatchFilters({ type: 'clearAll' });
   const toggleDialogLevel = (level: LogLevel) => dispatchFilters({ type: 'toggleLevel', level });
 
-  const handleLoadMore = () => {
-    if (loading || !hasMore) return;
+  const handleLoadMore = useCallback(() => {
+    if (loading || loadingMore || !hasMore) return;
     void (async () => {
-      dispatchData({ type: 'queryStart' });
+      dispatchData({ type: 'loadMoreStart' });
       try {
         const result = await queryLogs({ ...queryParams, offset: logs.length });
         dispatchData({ type: 'appendSuccess', logs: result.logs, hasMore: result.logs.length === PAGE_LIMIT });
       } catch (e) {
-        dispatchData({ type: 'queryError', message: e instanceof Error ? e.message : L.loadError });
+        if (!isAbortError(e)) {
+          dispatchData({ type: 'queryError', message: e instanceof Error ? e.message : L.loadError });
+        }
       }
     })();
-  };
+  }, [loading, loadingMore, hasMore, queryParams, logs.length, L.loadError]);
 
-  const refreshAll = () => {
+  const refreshAll = useCallback(() => {
     void (async () => {
-      dispatchData({ type: 'queryStart' });
+      dispatchData({ type: 'refreshStart' });
       try {
         const result = await queryLogs({ ...queryParams, offset: 0 });
         const [st, fileList] = await Promise.all([getLogStats(), getLogFiles()]);
@@ -512,10 +570,12 @@ export function useLogsPage(language: StoredLanguage) {
           files: fileList,
         });
       } catch (e) {
-        dispatchData({ type: 'queryError', message: e instanceof Error ? e.message : L.loadError });
+        if (!isAbortError(e)) {
+          dispatchData({ type: 'queryError', message: e instanceof Error ? e.message : L.loadError });
+        }
       }
     })();
-  };
+  }, [queryParams, L.loadError]);
 
   const filterByRequestId = useCallback(
     (requestId: string) => {
@@ -562,6 +622,7 @@ export function useLogsPage(language: StoredLanguage) {
     hasToken,
     logs,
     loading,
+    loadingMore,
     error,
     hasMore,
     searchInput,
