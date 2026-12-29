@@ -252,7 +252,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
       hooks: {
         getPinnedBrowserSessionsCount: () => service.getPinnedBrowserSessionsCount(),
         onBeforeQuiesce: () => service.shutdownManagedBrowsersForQuiesce(),
-        ...service.getCloudCellStateSyncHooks(),
+        ...(service.getCloudCellStateSyncHooks?.() ?? {}),
       },
     }));
   }

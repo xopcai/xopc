@@ -1,13 +1,14 @@
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { resolveStateDir } from '../config/paths-state.js';
+import { runProcess } from '../process/run-process.js';
 import {
   buildResticExcludeFileContent,
   CLOUD_CELL_STATE_INITIALIZED_MARKER,
   CLOUD_CELL_STATE_LAST_PRUNE_MARKER,
+  readTenantWorkspaceIgnorePatterns,
 } from '../storage/state-sync-exclusions.js';
 import { createLogger } from '../utils/logger.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
@@ -15,12 +16,17 @@ import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 const log = createLogger('Gateway:CloudStateSync');
 
 const DEFAULT_DEBOUNCE_MS = 15_000;
+const DEFAULT_MAX_WAIT_MS = 60_000;
+const DEFAULT_MIN_INTERVAL_MS = 30_000;
 const DEFAULT_INTERVAL_MS = 600_000;
 const DEFAULT_SYNC_TIMEOUT_MS = 60_000;
 const DEFAULT_PRUNE_TIMEOUT_MS = 120_000;
 const DEFAULT_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_RETENTION_LAST = 10;
 const DEFAULT_RETENTION_DAILY = 7;
+const DEFAULT_MAX_FILE_SIZE = '100M';
+
+export type CloudStateDirtyPriority = 'critical' | 'workspace';
 
 export interface CloudStateSyncResult {
   ok: boolean;
@@ -28,6 +34,10 @@ export interface CloudStateSyncResult {
   partial?: boolean;
   snapshotId: string | null;
   durationMs: number;
+  totalBytesProcessed?: number | null;
+  dataAddedPacked?: number | null;
+  filesNew?: number | null;
+  filesChanged?: number | null;
   error?: string;
 }
 
@@ -41,6 +51,11 @@ export interface CloudStateSyncStatus {
   lastDurationMs: number | null;
   lastSnapshotId: string | null;
   lastPruneAtMs: number | null;
+  lastTotalBytesProcessed: number | null;
+  lastDataAddedPacked: number | null;
+  lastFilesNew: number | null;
+  lastFilesChanged: number | null;
+  maxFileSize: string | null;
   consecutiveFailures: number;
   lastError: string | null;
 }
@@ -70,10 +85,13 @@ export interface CloudStateSyncConfig {
   region: string;
   cacheDir: string;
   debounceMs: number;
+  maxWaitMs: number;
+  minIntervalMs: number;
   intervalMs: number;
   retentionLast: number;
   retentionDaily: number;
   pruneIntervalMs: number;
+  maxFileSize: string | null;
   resticBinary: string;
 }
 
@@ -90,6 +108,15 @@ function parsePositiveInt(raw: string | undefined, fallback: number, min: number
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
+}
+
+function parseMaxFileSize(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_MAX_FILE_SIZE;
+  if (trimmed === '0' || trimmed.toLowerCase() === 'off' || trimmed.toLowerCase() === 'none') {
+    return null;
+  }
+  return /^\d+[kKmMgGtT]?$/.test(trimmed) ? trimmed : DEFAULT_MAX_FILE_SIZE;
 }
 
 function buildResticRepository(endpoint: string, bucket: string, prefix: string, tenantId: string): string {
@@ -132,6 +159,13 @@ export function resolveCloudStateSyncConfig(
   const repository = explicitRepo || (bucket ? buildResticRepository(endpoint, bucket, prefix, tenantId) : '');
   const enabled = isCloudCellMode(env) && !explicitlyDisabled && Boolean(password) && Boolean(repository);
 
+  const debounceMs = parsePositiveInt(env.XOPC_STATE_SYNC_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS, 500, 300_000);
+  const maxWaitMs = Math.max(
+    debounceMs,
+    parsePositiveInt(env.XOPC_STATE_SYNC_MAX_WAIT_MS, DEFAULT_MAX_WAIT_MS, 500, 600_000),
+  );
+  const minIntervalMs = parsePositiveInt(env.XOPC_STATE_SYNC_MIN_INTERVAL_MS, DEFAULT_MIN_INTERVAL_MS, 0, 300_000);
+
   return {
     enabled,
     stateDir,
@@ -141,7 +175,9 @@ export function resolveCloudStateSyncConfig(
     secretAccessKey,
     region,
     cacheDir: env.RESTIC_CACHE_DIR?.trim() || join(tmpdir(), 'restic-cache'),
-    debounceMs: parsePositiveInt(env.XOPC_STATE_SYNC_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS, 500, 300_000),
+    debounceMs,
+    maxWaitMs,
+    minIntervalMs,
     intervalMs: parsePositiveInt(env.XOPC_STATE_SYNC_INTERVAL_MS, DEFAULT_INTERVAL_MS, 30_000, 3_600_000),
     retentionLast: parsePositiveInt(env.XOPC_STATE_SYNC_RETENTION_LAST, DEFAULT_RETENTION_LAST, 1, 100),
     retentionDaily: parsePositiveInt(env.XOPC_STATE_SYNC_RETENTION_DAILY, DEFAULT_RETENTION_DAILY, 1, 90),
@@ -151,56 +187,79 @@ export function resolveCloudStateSyncConfig(
       60_000,
       7 * 24 * 60 * 60 * 1_000,
     ),
+    maxFileSize: parseMaxFileSize(env.XOPC_STATE_SYNC_MAX_FILE_SIZE),
     resticBinary: env.XOPC_STATE_SYNC_RESTIC_BIN?.trim() || 'restic',
   };
 }
 
 function defaultResticRunner(binary: string): ResticRunner {
-  return ({ args, env, timeoutMs }) =>
-    new Promise<ResticRunOutput>((resolveRun) => {
-      execFile(
-        binary,
-        args,
-        {
-          env,
-          timeout: timeoutMs,
-          maxBuffer: 8 * 1024 * 1024,
-          encoding: 'utf8',
-        },
-        (error, stdout, stderr) => {
-          if (!error) {
-            resolveRun({ code: 0, stdout: stdout ?? '', stderr: stderr ?? '' });
-            return;
-          }
-          const errObj = error as NodeJS.ErrnoException & { code?: number | string; killed?: boolean; signal?: string };
-          const numericCode = typeof errObj.code === 'number' ? errObj.code : null;
-          const timedOut = Boolean(errObj.killed && errObj.signal === 'SIGTERM');
-          resolveRun({
-            code: numericCode,
-            stdout: stdout ?? '',
-            stderr: (stderr && stderr.trim()) ? stderr : (error.message || ''),
-            timedOut,
-          });
-        },
-      );
+  return async ({ args, env, timeoutMs }) => {
+    const result = await runProcess({
+      program: binary,
+      args,
+      env,
+      timeoutMs,
+      maxOutputBytes: 8 * 1024 * 1024,
     });
+    return {
+      code: result.exitCode,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      timedOut: result.timedOut,
+    };
+  };
 }
 
-function parseSnapshotIdFromResticJson(stdout: string): string | null {
+interface ResticBackupSummary {
+  snapshotId: string | null;
+  totalBytesProcessed: number | null;
+  dataAddedPacked: number | null;
+  filesNew: number | null;
+  filesChanged: number | null;
+}
+
+function asNonNegIntOrNull(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null;
+}
+
+function parseResticBackupSummary(stdout: string): ResticBackupSummary {
   const lines = stdout.split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]?.trim();
     if (!line || !line.startsWith('{')) continue;
     try {
-      const parsed = JSON.parse(line) as { message_type?: unknown; snapshot_id?: unknown };
-      if (parsed.message_type === 'summary' && typeof parsed.snapshot_id === 'string' && parsed.snapshot_id.trim()) {
-        return parsed.snapshot_id.trim();
+      const parsed = JSON.parse(line) as {
+        message_type?: unknown;
+        snapshot_id?: unknown;
+        total_bytes_processed?: unknown;
+        data_added_packed?: unknown;
+        data_added?: unknown;
+        files_new?: unknown;
+        files_changed?: unknown;
+      };
+      if (parsed.message_type === 'summary') {
+        const snapshotId = typeof parsed.snapshot_id === 'string' && parsed.snapshot_id.trim()
+          ? parsed.snapshot_id.trim()
+          : null;
+        return {
+          snapshotId,
+          totalBytesProcessed: asNonNegIntOrNull(parsed.total_bytes_processed),
+          dataAddedPacked: asNonNegIntOrNull(parsed.data_added_packed ?? parsed.data_added),
+          filesNew: asNonNegIntOrNull(parsed.files_new),
+          filesChanged: asNonNegIntOrNull(parsed.files_changed),
+        };
       }
     } catch {
       /* ignore non-JSON diagnostic lines */
     }
   }
-  return null;
+  return {
+    snapshotId: null,
+    totalBytesProcessed: null,
+    dataAddedPacked: null,
+    filesNew: null,
+    filesChanged: null,
+  };
 }
 
 function sanitizeSyncError(raw: string, secrets: string[]): string {
@@ -237,14 +296,21 @@ export class CloudStateSyncService {
   private forceWaiters = 0;
   private stopped = false;
   private excludeFileReady = false;
+  private lastWorkspaceIgnoreMtimeMs: number | null = null;
 
   private dirty = false;
   private dirtyReason: string | null = null;
+  private firstDirtyAtMs: number | null = null;
+  private pendingPriority: CloudStateDirtyPriority = 'workspace';
   private lastAttemptAtMs: number | null = null;
   private lastSuccessAtMs: number | null = null;
   private lastDurationMs: number | null = null;
   private lastSnapshotId: string | null = null;
   private lastPruneAtMs: number | null = null;
+  private lastTotalBytesProcessed: number | null = null;
+  private lastDataAddedPacked: number | null = null;
+  private lastFilesNew: number | null = null;
+  private lastFilesChanged: number | null = null;
   private readonly startedOrCreatedAtMs: number;
   private consecutiveFailures = 0;
   private lastError: string | null = null;
@@ -303,10 +369,32 @@ export class CloudStateSyncService {
     }
   }
 
-  markDirty(reason: string): void {
+  markDirty(reason: string, opts?: { priority?: CloudStateDirtyPriority }): void {
     if (!this.config.enabled || this.stopped) return;
+    const priority: CloudStateDirtyPriority = opts?.priority ?? 'critical';
+    const nowMs = this.now();
+    if (!this.dirty || this.firstDirtyAtMs === null) {
+      this.firstDirtyAtMs = nowMs;
+      this.pendingPriority = priority;
+    } else if (priority === 'critical') {
+      this.pendingPriority = 'critical';
+    }
     this.dirty = true;
     this.dirtyReason = reason;
+
+    const elapsedSinceFirstDirty = Math.max(0, nowMs - this.firstDirtyAtMs);
+    const maxWaitRemaining = Math.max(0, this.config.maxWaitMs - elapsedSinceFirstDirty);
+    let delayMs = Math.min(this.config.debounceMs, maxWaitRemaining);
+
+    if (
+      this.pendingPriority === 'workspace'
+      && this.lastSuccessAtMs !== null
+      && this.config.minIntervalMs > 0
+    ) {
+      const cooldownRemaining = Math.max(0, this.config.minIntervalMs - Math.max(0, nowMs - this.lastSuccessAtMs));
+      delayMs = Math.max(delayMs, cooldownRemaining);
+    }
+
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
     }
@@ -317,7 +405,7 @@ export class CloudStateSyncService {
         const em = err instanceof Error ? err.message : String(err);
         log.warn({ err, reason, errorMessage: em }, `Debounced Cloud Cell state sync failed: ${em}`);
       });
-    }, this.config.debounceMs);
+    }, delayMs);
     this.debounceTimer.unref?.();
   }
 
@@ -332,6 +420,11 @@ export class CloudStateSyncService {
       lastDurationMs: this.lastDurationMs,
       lastSnapshotId: this.lastSnapshotId,
       lastPruneAtMs: this.lastPruneAtMs,
+      lastTotalBytesProcessed: this.lastTotalBytesProcessed,
+      lastDataAddedPacked: this.lastDataAddedPacked,
+      lastFilesNew: this.lastFilesNew,
+      lastFilesChanged: this.lastFilesChanged,
+      maxFileSize: this.config.maxFileSize,
       consecutiveFailures: this.consecutiveFailures,
       lastError: this.lastError,
     };
@@ -463,6 +556,8 @@ export class CloudStateSyncService {
     // Clear dirty before spawning so mutations arriving during backup re-mark dirty for the next pass.
     this.dirty = false;
     this.dirtyReason = null;
+    this.firstDirtyAtMs = null;
+    this.pendingPriority = 'workspace';
 
     const timeoutMs = opts.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS;
     const tagReason = opts.reason.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48) || 'manual';
@@ -471,6 +566,8 @@ export class CloudStateSyncService {
       this.config.stateDir,
       '--exclude-file',
       this.excludeFilePath,
+      '--exclude-caches',
+      ...(this.config.maxFileSize ? ['--exclude-larger-than', this.config.maxFileSize] : []),
       '--compression',
       'auto',
       '--pack-size',
@@ -511,21 +608,35 @@ export class CloudStateSyncService {
     // snapshot still committed atomically). Keep dirty=true on partial so the next pass reconciles cleanly.
     if (output.code === 0 || output.code === 3) {
       const partial = output.code === 3;
-      const snapshotId = parseSnapshotIdFromResticJson(output.stdout) ?? this.lastSnapshotId;
+      const summary = parseResticBackupSummary(output.stdout);
+      const snapshotId = summary.snapshotId ?? this.lastSnapshotId;
       this.lastSuccessAtMs = this.now();
       this.lastSnapshotId = snapshotId;
+      this.lastTotalBytesProcessed = summary.totalBytesProcessed ?? this.lastTotalBytesProcessed;
+      this.lastDataAddedPacked = summary.dataAddedPacked ?? this.lastDataAddedPacked;
+      this.lastFilesNew = summary.filesNew ?? this.lastFilesNew;
+      this.lastFilesChanged = summary.filesChanged ?? this.lastFilesChanged;
       this.consecutiveFailures = 0;
       this.lastError = null;
       if (partial) {
         this.dirty = true;
         this.dirtyReason = `${opts.reason}:partial`;
+        this.firstDirtyAtMs = this.now();
         log.warn(
-          { reason: opts.reason, snapshotId, durationMs },
+          { reason: opts.reason, snapshotId, durationMs, dataAddedPacked: summary.dataAddedPacked },
           'Cloud Cell state sync completed with partial snapshot (code 3); scheduled follow-up',
         );
       } else {
         log.info(
-          { reason: opts.reason, snapshotId, durationMs },
+          {
+            reason: opts.reason,
+            snapshotId,
+            durationMs,
+            totalBytesProcessed: summary.totalBytesProcessed,
+            dataAddedPacked: summary.dataAddedPacked,
+            filesNew: summary.filesNew,
+            filesChanged: summary.filesChanged,
+          },
           'Cloud Cell state files synced to object storage',
         );
       }
@@ -540,12 +651,24 @@ export class CloudStateSyncService {
         void this.pruneNow().catch(() => {});
       }
 
-      return { ok: true, partial, snapshotId, durationMs };
+      return {
+        ok: true,
+        partial,
+        snapshotId,
+        durationMs,
+        totalBytesProcessed: summary.totalBytesProcessed,
+        dataAddedPacked: summary.dataAddedPacked,
+        filesNew: summary.filesNew,
+        filesChanged: summary.filesChanged,
+      };
     }
 
     // Restore dirty so failed syncs retry on the next tick.
     this.dirty = true;
     this.dirtyReason = opts.reason;
+    if (this.firstDirtyAtMs === null) {
+      this.firstDirtyAtMs = this.now();
+    }
     this.consecutiveFailures += 1;
     const rawErr = output.timedOut
       ? `restic backup timed out after ${timeoutMs}ms`
@@ -601,12 +724,20 @@ export class CloudStateSyncService {
   }
 
   private ensureExcludeFile(): void {
-    if (this.excludeFileReady && existsSync(this.excludeFilePath)) return;
+    const { patterns: customPatterns, mtimeMs } = readTenantWorkspaceIgnorePatterns(this.config.stateDir);
+    if (
+      this.excludeFileReady
+      && existsSync(this.excludeFilePath)
+      && mtimeMs === this.lastWorkspaceIgnoreMtimeMs
+    ) {
+      return;
+    }
     mkdirSync(this.config.cacheDir, { recursive: true, mode: 0o700 });
-    writeFileSync(this.excludeFilePath, buildResticExcludeFileContent(this.config.stateDir), {
+    writeFileSync(this.excludeFilePath, buildResticExcludeFileContent(this.config.stateDir, customPatterns), {
       encoding: 'utf8',
       mode: 0o600,
     });
+    this.lastWorkspaceIgnoreMtimeMs = mtimeMs;
     this.excludeFileReady = true;
   }
 
