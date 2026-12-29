@@ -71,6 +71,7 @@ it('strips Cloud Cell, Litestream, Fly, and TURN credentials from tool subproces
     CLOUD_CELL_LITESTREAM_ENDPOINT: 'https://fly.storage.tigris.dev',
     FLY_MACHINE_ID: 'mach-123',
     AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE',
+    AWS_BEARER_TOKEN_BEDROCK: 'bedrock-bearer-secret',
     PATH: '/usr/bin',
   });
   expect(r.safe).toEqual({ PATH: '/usr/bin' });
@@ -92,5 +93,6 @@ it('strips Cloud Cell, Litestream, Fly, and TURN credentials from tool subproces
     'CLOUD_CELL_LITESTREAM_ENDPOINT',
     'FLY_MACHINE_ID',
     'AWS_ACCESS_KEY_ID',
+    'AWS_BEARER_TOKEN_BEDROCK',
   ]));
 });

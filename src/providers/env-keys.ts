@@ -14,14 +14,14 @@ export const PROVIDER_ENV_MAP: Record<string, string[]> = {
 	'qwen-token-plan-individual': ['QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', 'QWEN_TOKEN_PLAN_API_KEY'],
 	'qwen-token-plan-individual-cn': ['QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY', 'QWEN_TOKEN_PLAN_CN_API_KEY'],
 	google: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
-	'google-vertex': ['GOOGLE_CLOUD_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
+	'google-vertex': ['GOOGLE_CLOUD_API_KEY'],
 	groq: ['GROQ_API_KEY'],
 	xai: ['XAI_API_KEY'],
 	cerebras: ['CEREBRAS_API_KEY'],
 	mistral: ['MISTRAL_API_KEY'],
 	openrouter: ['OPENROUTER_API_KEY'],
-	azure: ['AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_BASE_URL'],
-	'amazon-bedrock': ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
+	azure: ['AZURE_OPENAI_API_KEY'],
+	'amazon-bedrock': ['AWS_BEARER_TOKEN_BEDROCK'],
 	'cloudflare-ai-gateway': ['CLOUDFLARE_API_KEY'],
 	'cloudflare-workers-ai': ['CLOUDFLARE_API_KEY'],
 	fireworks: ['FIREWORKS_API_KEY'],
@@ -72,13 +72,15 @@ export const PROVIDER_ENV_MAP: Record<string, string[]> = {
  * Get API key from environment variables for a provider
  */
 export function getApiKeyFromEnv(provider: string): string | undefined {
-	const envVar = providerApiKeyEnvName(provider);
-	const envKey = process.env[envVar];
+	const normalizedProvider = provider.toLowerCase();
+	const envVar = providerApiKeyEnvName(normalizedProvider);
+	const envKey = process.env[envVar]?.trim();
 	if (envKey) return envKey;
 
-	const keys = PROVIDER_ENV_MAP[provider] || [];
+	const keys = PROVIDER_ENV_MAP[normalizedProvider] || [];
 	for (const key of keys) {
-		if (process.env[key]) return process.env[key];
+		const value = process.env[key]?.trim();
+		if (value) return value;
 	}
 
 	return undefined;
@@ -90,8 +92,9 @@ function providerApiKeyEnvName(provider: string): string {
 
 /** Resolve models.json credentials without treating an unset provider variable as a key. */
 export function resolveModelApiKeyConfig(provider: string, value: string): string | undefined {
-	if (value === providerApiKeyEnvName(provider) || PROVIDER_ENV_MAP[provider]?.includes(value)) {
-		return process.env[value] || getApiKeyFromEnv(provider);
+	const normalizedProvider = provider.toLowerCase();
+	if (value === providerApiKeyEnvName(normalizedProvider) || PROVIDER_ENV_MAP[normalizedProvider]?.includes(value)) {
+		return process.env[value]?.trim() || getApiKeyFromEnv(normalizedProvider);
 	}
 	return resolveConfigValue(value);
 }
