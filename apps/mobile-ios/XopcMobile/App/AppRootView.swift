@@ -290,8 +290,8 @@ struct AppRootView: View {
                     .mobileSheetPreset(.large)
                 }
                 .onChange(of: appState.pendingExternalPairingLink, initial: true) { _, link in
-                    guard let link, !link.isEmpty else { return }
-                    guard !appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    guard let link, !link.isEmpty,
+                          !appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     appState.pendingExternalPairingLink = nil
                     setSidebar(false)
                     if settingsPresented || cloudAuthPresented || pairingSettingsPresented {

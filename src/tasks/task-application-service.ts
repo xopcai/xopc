@@ -47,7 +47,7 @@ import {
   isRecurringTask,
   isTaskDelegated,
   setRecurringAttentionStatus,
-} from '../proactive-hub/recurring-task-repository.js';
+} from './task-proactive-state-repository.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, findUnconfirmedToolEffect, RECOVERY_READ_TOOLS, type UnconfirmedToolEffect } from '../agent/orchestration/turn-recovery.js';
 
 export type TaskApplicationResult =

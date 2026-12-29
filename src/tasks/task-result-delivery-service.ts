@@ -25,7 +25,7 @@ import { TaskResultDeliveryRepository } from './task-result-delivery-repository.
 import { resolveTaskLocale } from './task-language.js';
 import { enqueueTaskChangedEvent } from './task-change-events.js';
 import { promoteEphemeralTaskToDurable } from './task-visibility.js';
-import { enqueueTaskProactiveReport, isTaskDelegated } from '../proactive-hub/recurring-task-repository.js';
+import { enqueueTaskProactiveReport, isTaskDelegated } from './task-proactive-state-repository.js';
 import type { AssistantResultRelayService } from '../assistant/result-relay-service.js';
 import { getExternalAgent } from '../agent/external/session-binding.js';
 

@@ -72,6 +72,11 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     expect(personalTask.parameters.properties.command.enum).toEqual([...DELEGATE_TASK_COMMANDS]);
 
     expect(FOLLOW_UP_COMMANDS).toEqual([
+      'matter_create',
+      'matter_list',
+      'matter_end',
+      'matter_reopen',
+      'matter_takeover',
       'follow',
       'update',
       'check',

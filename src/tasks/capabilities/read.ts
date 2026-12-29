@@ -16,7 +16,7 @@ import { TaskValueMetricsService } from '../task-value-metrics-service.js';
 import { listDeliverables } from '../task-deliverables.js';
 import { listTaskResultVersions } from '../task-result-versions.js';
 import { LocalAppTaskOutputSchema, LocalAppTaskListSchema } from '../../local-apps/capabilities/projections.js';
-import { isTaskDelegated } from '../../proactive-hub/recurring-task-repository.js';
+import { isTaskDelegated } from '../task-proactive-state-repository.js';
 
 export function registerTaskReadCapabilities(
   dispatcher: CapabilityDispatcher,
