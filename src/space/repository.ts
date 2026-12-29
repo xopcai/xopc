@@ -5,8 +5,8 @@ import type { SQLInputValue } from 'node:sqlite';
 
 import { type SpaceArtifactLink, type SpaceDetail, type SpaceItem, type SpaceList, type SpaceOrigin, type SpaceVersion, type SpaceVersionLink } from '@xopcai/gateway-contract';
 
-import { parseByteRange } from '../media-shared/http/byte-range.js';
-import { toFileWebStream } from '../media-shared/http/file-response.js';
+import { parseByteRange } from '../infra/http/byte-range.js';
+import { toFileWebStream } from '../infra/http/file-response.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath } from '../media/store.js';
 import { escapeFts5Query, escapeSqlLike } from '../storage/sqlite/fts.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';

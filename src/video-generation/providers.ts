@@ -1,7 +1,7 @@
 import { VIDEO_MODELS, LOCAL_VIDEO_MODEL_REFS, VIDEO_MODEL_REFS, type VideoModelRef, type VideoModelDefinition } from '@xopcai/gateway-contract';
 
 import { CLOUD_MEDIA_PROVIDER, CloudMediaError, getCloudMediaModels, queryCloudMedia, resolveCloudMediaToken, submitCloudMedia } from '../providers/xopc-cloud-media.js';
-import { assertSafeUrl } from '../media-shared/http/ssrf-guard.js';
+import { assertSafeUrl } from '../infra/http/ssrf-guard.js';
 import { VideoProviderError, safeVideoErrorCode, type VideoProviderInput, type VideoProviderStatus } from './provider-types.js';
 import { querySeedanceVideo, resolveSeedanceKey, submitSeedanceVideo } from './seedance.js';
 import { queryWanVideo, resolveWanKey, submitWanVideo } from './wan.js';

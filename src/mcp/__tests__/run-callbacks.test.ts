@@ -13,7 +13,7 @@ import { McpRunCallbackDispatcher } from '../run-callbacks.js';
 
 const { httpsRequest, assertSafeUrl } = vi.hoisted(() => ({ httpsRequest: vi.fn(), assertSafeUrl: vi.fn() }));
 vi.mock('node:https', async importOriginal => ({ ...await importOriginal<typeof import('node:https')>(), request: httpsRequest }));
-vi.mock('../../media-shared/http/ssrf-guard.js', () => ({ assertSafeUrl }));
+vi.mock('../../infra/http/ssrf-guard.js', () => ({ assertSafeUrl }));
 
 it('retries persisted signed lifecycle callbacks with the same event ID and stops on grant revocation', async () => {
   const dir = await import('node:fs/promises').then(fs => fs.mkdtemp('/tmp/xopc-mcp-callback-'));

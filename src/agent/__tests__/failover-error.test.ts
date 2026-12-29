@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ProviderHttpError, TimeoutAbortError } from '../../media-shared/http/index.js';
+import { ProviderHttpError, TimeoutAbortError } from '../../infra/http/index.js';
 import {
   FailoverError,
   classifyAttemptError,

@@ -1,5 +1,5 @@
 import { resolveProviderApiKeyForAgentSync } from '../../../auth/sync-provider-auth.js';
-import { postJsonRequest, fetchWithTimeoutGuarded } from '../../../media-shared/http/index.js';
+import { postJsonRequest, fetchWithTimeoutGuarded } from '../../../infra/http/index.js';
 import { getProviderAuthService } from '../../../providers/provider-auth-service.js';
 import { assertProviderUsage } from '../../../providers/model-usage.js';
 import { BAILIAN_PLAN_PROVIDER, BAILIAN_PLAN_HOST, BAILIAN_PLAN_TTS_MODEL, BAILIAN_PLAN_TTS_VOICE } from '../../token-plan.js';

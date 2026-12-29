@@ -13,7 +13,7 @@
 
 import { ImageProviderError } from '@xopcai/image-providers';
 
-import { ProviderHttpError, isTimeoutAbortError } from '../media-shared/http/index.js';
+import { ProviderHttpError, isTimeoutAbortError } from '../infra/http/index.js';
 
 /**
  * Coarse failure category. UI / LLM should branch on this rather than

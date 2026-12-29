@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import * as providerHttp from '../../../../media-shared/http/index.js';
+import * as providerHttp from '../../../../infra/http/index.js';
 import { createOpenAiImagesProvider } from '../openai-images-provider.js';
 import type {
   ImageGenerationProvider,

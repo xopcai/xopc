@@ -79,8 +79,8 @@ export function SidebarFooter({
 
   useEffect(() => {
     void import('@/pages/settings-page');
-    void import('@/pages/logs-page');
-    void import('@/pages/automations-page');
+    void import('@/features/logs/logs-page');
+    void import('@/features/automations/automations-page');
     void import('@/features/capabilities/capabilities-page');
   }, []);
 

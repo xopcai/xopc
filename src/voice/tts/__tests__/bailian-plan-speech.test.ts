@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { withModelUsageOrigin } from '../../../providers/model-usage.js';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), download: vi.fn(), key: vi.fn().mockResolvedValue('subscription-test-key') }));
-vi.mock('../../../media-shared/http/index.js', () => ({ postJsonRequest: mocks.post, fetchWithTimeoutGuarded: mocks.download }));
+vi.mock('../../../infra/http/index.js', () => ({ postJsonRequest: mocks.post, fetchWithTimeoutGuarded: mocks.download }));
 vi.mock('../../../providers/provider-auth-service.js', () => ({ getProviderAuthService: () => ({ resolveApiKey: mocks.key }) }));
 import { bailianPlanSpeechProvider } from '../providers/bailian-plan-speech.js';
 import { bailianPlanTranscriptionProvider } from '../../stt/providers/bailian-plan-transcription.js';

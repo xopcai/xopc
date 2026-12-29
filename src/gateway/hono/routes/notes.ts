@@ -35,7 +35,7 @@ import { MAX_NOTE_MEDIA_FILE_BYTES, MAX_NOTE_RECORDING_AUDIO_BYTES } from '../..
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
 import { NoteRecordingError } from '../../../notes/recordings/index.js';
-import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../infra/http/file-response.js';
 import type { CaptureChannel, CaptureSource, Note, NoteKind } from '../../../notes/types.js';
 import { agentExists, getDefaultAgentId } from '../../../routing/resolve-route.js';
 import { resolveConversationId } from '../../../routing/session-key.js';

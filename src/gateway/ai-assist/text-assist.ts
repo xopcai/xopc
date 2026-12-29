@@ -1,14 +1,14 @@
 import { type AssistantMessage, type UserMessage } from '@earendil-works/pi-ai';
 
-import { getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
-import type { Config } from '../config/schema.js';
-import { getDefaultModelSync, resolveModel } from '../providers/index.js';
+import { getAssistantMessageErrorReason, stripCodeFences } from '../../providers/model-response.js';
+import type { Config } from '../../config/schema.js';
+import { getDefaultModelSync, resolveModel } from '../../providers/index.js';
 import {
   isLocalModelBaseUrl,
   resolveModelCallApiKey,
   createResolvedModelStream,
-} from '../providers/model-call.js';
-import { createLogger } from '../utils/logger.js';
+} from '../../providers/model-call.js';
+import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('AiTextAssist');
 

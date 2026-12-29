@@ -4,7 +4,7 @@
 
 import path from 'node:path';
 
-import { normalizeBaseUrl, postMultipartRequest } from '../media-shared/http/index.js';
+import { normalizeBaseUrl, postMultipartRequest } from '../infra/http/index.js';
 
 import type {
   AudioTranscriptionRequest,

@@ -17,8 +17,8 @@ vi.mock('@/features/endpoint-tools/device-access-api', async (importOriginal) =>
   fetchDevicePairingReadiness: vi.fn(),
 }));
 vi.mock('@/pages/settings-page', () => ({}));
-vi.mock('@/pages/logs-page', () => ({}));
-vi.mock('@/pages/automations-page', () => ({}));
+vi.mock('@/features/logs/logs-page', () => ({}));
+vi.mock('@/features/automations/automations-page', () => ({}));
 vi.mock('@/features/capabilities/capabilities-page', () => ({}));
 
 import { SidebarFooter } from '@/components/shell/sidebar-footer';

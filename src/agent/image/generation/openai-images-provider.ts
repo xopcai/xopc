@@ -10,8 +10,8 @@ import {
   privateNetworkPolicyToSsrfGuardOptions,
   readJsonResponseLimited,
   resolveProviderHttpRequestConfig,
-} from '../../../media-shared/http/index.js';
-import type { PrivateNetworkPolicy, SsrfGuardOptions } from '../../../media-shared/http/index.js';
+} from '../../../infra/http/index.js';
+import type { PrivateNetworkPolicy, SsrfGuardOptions } from '../../../infra/http/index.js';
 import {
   imageFileExtensionForMimeType,
 } from './image-assets.js';
