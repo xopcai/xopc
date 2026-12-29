@@ -344,6 +344,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(notes).not.toContain('XopcBottomEdgeFade');
     expect(library).not.toContain('XopcBottomEdgeFade');
     expect(tabBar).toContain(".id('floating-tab-bar-fade')");
+    expect(tabBar).toContain("app.media.chat_dock_library");
     expect(tabBar).toContain(".id('floating-tab-bar-bottom-shield')");
     expect(tabBar).not.toContain(".backgroundColor(this.colors.panel)");
     expect(tabBar).toContain('.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])');

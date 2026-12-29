@@ -287,9 +287,7 @@ private extension FloatingTabBar {
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .accessibilityHidden(true)
         case .library:
-            Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc")
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .accessibilityHidden(true)
+            assetIcon("ChatDockLibrary")
         case .more:
             assetIcon("ChatDockMore")
         case let .pinnedSpace(spaceID):

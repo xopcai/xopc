@@ -1442,7 +1442,6 @@
     {"name":"pair_cloud_companion_callout","value":"仅想让云端访问本机文件？在电脑端登录同一账号即可，无需扫码。"},
     {"name":"settings_account_signin_title","value":"登录 XOPC 账号"},
     {"name":"settings_account_signin_subtitle","value":"云端工作空间与多端同步"},
-    {"name":"sidebar_switch_connection","value":"切换连接"},
     {"name":"cloud_invite_switch_connection","value":"切换连接"},
     {"name":"gateways_details","value":"电脑详情"},
     {"name":"gateways_server_version_label","value":"服务端版本"},

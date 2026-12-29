@@ -354,10 +354,10 @@ internal fun FloatingTabBar(
             modifier = Modifier.weight(1f),
           ) { selected ->
             Icon(
-              painter = painterResource(R.drawable.action_folder),
+              painter = painterResource(R.drawable.chat_dock_library),
               contentDescription = null,
               tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(22.dp),
             )
           }
 

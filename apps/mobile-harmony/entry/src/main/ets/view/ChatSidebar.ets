@@ -74,9 +74,6 @@ export struct XopcChatSidebar {
   @Param unreadVersion: number = 0;
   @Param unreadSummaryLoaded: boolean = false;
   @Param display: XopcSidebarDisplayViewModel = new XopcSidebarDisplayViewModel();
-  @Param activeWorkspaceName: string = '';
-  @Param activeWorkspaceIsCloud: boolean = false;
-  @Event onOpenConnections: () => void = (): void => {};
   @Event onMarkRead: (id: string, transcriptId: string, seq: number) => void =
     (_id: string, _transcriptId: string, _seq: number): void => {};
   @Event onRename: (id: string, name: string) => Promise<boolean> =
@@ -1047,28 +1044,6 @@ export struct XopcChatSidebar {
               if (this.recentHasMore && !this.recentLoading && !this.recentError) this.onLoadMore();
             }
           })
-
-        if (this.activeWorkspaceName.length > 0) {
-          Button({ type: ButtonType.Capsule }) {
-            Row({ space: 10 }) {
-              Column() {
-                SymbolGlyph(this.activeWorkspaceIsCloud ? $r('sys.symbol.cloud') : $r('sys.symbol.computer'))
-                  .fontSize(15)
-                  .fontColor([this.activeWorkspaceIsCloud ? this.colors.accent : this.colors.foreground])
-              }.width(28).height(28).justifyContent(FlexAlign.Center)
-                .backgroundColor(this.activeWorkspaceIsCloud ? this.colors.accentSoft : this.colors.input)
-                .borderRadius(14)
-              Text(this.activeWorkspaceName)
-                .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(13).fontColor([this.colors.tertiary])
-            }.width('100%').padding({ left: 8, right: 12 })
-          }.id('chat-sidebar-workspace-switcher').width('100%').constraintSize({ minHeight: 40 })
-            .margin({ top: 6 }).padding(0).backgroundColor(this.colors.grouped)
-            .accessibilityText($r('app.string.sidebar_switch_connection')).clickEffect(xopcClickEffect())
-            .onClick((): void => { this.onOpenConnections(); }, SIDEBAR_TAP_SLOP_VP)
-        }
 
         Row({ space: 12 }) {
           Button({ type: ButtonType.Capsule }) {

@@ -1687,7 +1687,6 @@
   <string name="pair_cloud_companion_callout">Only want Cloud to access local files? Sign in with the same account on Desktop instead.</string>
   <string name="settings_account_signin_title">Sign in to XOPC Account</string>
   <string name="settings_account_signin_subtitle">Cloud workspace and multi-device sync</string>
-  <string name="sidebar_switch_connection">Switch connection</string>
   <string name="cloud_invite_switch_connection">Connections</string>
   <string name="gateways_details">Computer Details</string>
   <string name="gateways_server_version_label">Server version</string>

@@ -292,15 +292,7 @@ private struct ChatGalleryThumbnailCell: View {
     }
 
     private nonisolated static func decodeThumb(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 160
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        ChatImageDecoder.decodeThumbnail(data, maxPixel: 160)
     }
 }
 
@@ -513,17 +505,6 @@ private struct ChatGalleryImagePage: View {
     }
 
     private nonisolated static func decodedImage(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? Int,
-              let height = info[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0 else { return nil }
-        let scale = min(1, 4096 / CGFloat(max(width, height)), sqrt(4_000_000 / (CGFloat(width) * CGFloat(height))))
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(CGFloat(max(width, height)) * scale))
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        ChatImageDecoder.decodeFullImage(data)
     }
 }

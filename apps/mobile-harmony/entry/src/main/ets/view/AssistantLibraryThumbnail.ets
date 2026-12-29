@@ -9,6 +9,7 @@ import { filePreviewKind, normalizedFileMimeType } from '../common/filePreview';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcHistoryMedia } from '../model/chat';
 import { readChatMedia } from '../service/chatMedia';
+import { decodeSvgImageSource } from '../service/svgImageLoader';
 
 const ASSISTANT_THUMBNAIL_PIXELS = 192;
 
@@ -66,6 +67,7 @@ export struct XopcAssistantLibraryThumbnail {
   @Param mediaKind: string = '';
   @Local colors: XopcThemeColors = appThemeColors;
   @Local picture?: image.PixelMap;
+  @Local svgSource: string = '';
   private visible: boolean = false;
   private requestedFile?: XopcHistoryMedia;
   private requestedScope: string = '';
@@ -96,6 +98,7 @@ export struct XopcAssistantLibraryThumbnail {
     this.requestedFile = undefined;
     const picture = this.picture;
     this.picture = undefined;
+    this.svgSource = '';
     if (picture) void picture.release();
   }
 
@@ -128,6 +131,13 @@ export struct XopcAssistantLibraryThumbnail {
     try {
       const bytes = await readChatMedia(file, this.conversationId, context);
       if (generation !== this.generation) return;
+      if (kind === 'image') {
+        const svg = decodeSvgImageSource(bytes);
+        if (svg) {
+          if (generation === this.generation) this.svgSource = svg.dataUri;
+          return;
+        }
+      }
       const picture = kind === 'image' ? await assistantImageThumbnail(bytes)
         : await assistantLibraryMediaThumbnail(bytes, context.cacheDir, isPdf);
       if (!picture) return;
@@ -140,8 +150,8 @@ export struct XopcAssistantLibraryThumbnail {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.picture) {
-        Image(this.picture).id('assistant-library-thumbnail-' + this.file?.id)
+      if (this.picture || this.svgSource) {
+        Image(this.picture ? this.picture : this.svgSource).id('assistant-library-thumbnail-' + this.file?.id)
           .width('100%').height('100%').objectFit(this.isPdf() ? ImageFit.Contain : ImageFit.Cover)
       } else {
         SymbolGlyph(this.symbol()).fontSize(23).fontColor([this.colors.secondary])

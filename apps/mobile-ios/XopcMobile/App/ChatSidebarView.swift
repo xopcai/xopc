@@ -31,7 +31,6 @@ struct ChatSidebarView: View {
     var onDisplayOptionsChanged: () -> Void = {}
     var canDelete: (ConversationSummary) -> Bool = { _ in true }
     var onConversationAction: (SidebarConversationAction, ConversationSummary) -> Void = { _, _ in }
-    var workspaceSwitcher: SidebarWorkspaceSwitcher?
 
     private var activeProjectID: String? {
         guard let selectedConversationID else { return nil }
@@ -80,9 +79,6 @@ struct ChatSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("chat-sidebar-list")
-            if let workspaceSwitcher {
-                SidebarWorkspaceSwitcherPill(workspace: workspaceSwitcher)
-            }
             bottomToolbar
         }
         .padding(.horizontal, 14)

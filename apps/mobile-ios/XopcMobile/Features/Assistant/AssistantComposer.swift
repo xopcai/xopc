@@ -928,18 +928,8 @@ private struct ComposerAttachmentImage: View {
             let encoded = attachment.data
             let maxPixel = Int(maxPointSize * displayScale)
             let thumbnail = await Task.detached(priority: .utility) {
-                guard let data = Data(base64Encoded: encoded),
-                      let source = CGImageSourceCreateWithData(
-                          data as CFData,
-                          [kCGImageSourceShouldCache: false] as CFDictionary
-                      ) else { return nil as CGImage? }
-                let options: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-                    kCGImageSourceShouldCacheImmediately: true
-                ]
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                guard let data = Data(base64Encoded: encoded) else { return nil as CGImage? }
+                return ChatImageDecoder.decodeThumbnail(data, maxPixel: maxPixel, cacheImmediately: true)
             }.value
             guard !Task.isCancelled else { return }
             image = thumbnail.map(UIImage.init(cgImage:))

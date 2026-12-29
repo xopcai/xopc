@@ -3968,12 +3968,6 @@ private class MainContentScope(
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.Settings())
         },
-        activeWorkspaceName = connection.profile?.name,
-        activeWorkspaceIsCloud = connection.profile?.isCloud == true,
-        onOpenConnections = {
-          setSidebarOpen(false)
-          navState.openSidebarTool(MobileRoute.Settings("gateways"))
-        },
         onMore = {
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.MoreBrowse)

@@ -582,10 +582,14 @@ export struct XopcBottomTabEditorSheet {
             appearance: this.assistant?.appearance ?? 'loopi',
             revision: this.assistant?.revision ?? 0,
           })
-        } else if (tab === 'conversations' || tab === 'more') {
-          Image(tab === 'conversations' ? $r('app.media.chat_dock_conversations') : $r('app.media.chat_dock_more'))
+        } else if (tab === 'conversations' || tab === 'library' || tab === 'more') {
+          Image(tab === 'conversations'
+            ? $r('app.media.chat_dock_conversations')
+            : (tab === 'library' ? $r('app.media.chat_dock_library') : $r('app.media.chat_dock_more')))
             .width(20).height(20)
-            .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
+            .fillColor(this.selectedTab === tab || this.isExternalSlotHighlighted(tab)
+              ? this.colors.accent
+              : this.colors.secondary)
         } else if (isPinnedSpaceTab(tab)) {
           XopcSpaceAppIcon({
             iconUrl: this.spaceByExtensionId(pinnedSpaceIdFromTab(tab))?.iconUrl ?? '',
@@ -754,13 +758,25 @@ export struct XopcBottomTabEditorSheet {
           radius: 7,
         })
       } else if (this.dragKind === 'relocated-native' && this.dragNativeTab) {
-        SymbolGlyph(this.nativeSymbol(this.dragNativeTab as XopcReplaceableMobileTab))
-          .fontSize(15)
-          .fontColor([this.hoverRemoveZone ? this.colors.danger : this.colors.accent])
+        if (this.dragNativeTab === 'library') {
+          Image($r('app.media.chat_dock_library'))
+            .width(16).height(16)
+            .fillColor(this.hoverRemoveZone ? this.colors.danger : this.colors.accent)
+        } else {
+          SymbolGlyph(this.nativeSymbol(this.dragNativeTab as XopcReplaceableMobileTab))
+            .fontSize(15)
+            .fontColor([this.hoverRemoveZone ? this.colors.danger : this.colors.accent])
+        }
       } else if (this.dragKind === 'bar-tab' && this.dragBarTab) {
-        SymbolGlyph(this.nativeSymbol(this.dragBarTab as XopcReplaceableMobileTab))
-          .fontSize(15)
-          .fontColor([this.hoverRemoveZone ? this.colors.danger : this.colors.accent])
+        if (this.dragBarTab === 'library') {
+          Image($r('app.media.chat_dock_library'))
+            .width(16).height(16)
+            .fillColor(this.hoverRemoveZone ? this.colors.danger : this.colors.accent)
+        } else {
+          SymbolGlyph(this.nativeSymbol(this.dragBarTab as XopcReplaceableMobileTab))
+            .fontSize(15)
+            .fontColor([this.hoverRemoveZone ? this.colors.danger : this.colors.accent])
+        }
       }
       Text(this.dragLabel)
         .fontSize(13)
@@ -1025,9 +1041,15 @@ export struct XopcBottomTabEditorSheet {
       )
 
       Row() {
-        SymbolGlyph(this.nativeSymbol(nativeTab))
-          .fontSize(16)
-          .fontColor([this.colors.secondary])
+        if (nativeTab === 'library') {
+          Image($r('app.media.chat_dock_library'))
+            .width(17).height(17)
+            .fillColor(this.colors.secondary)
+        } else {
+          SymbolGlyph(this.nativeSymbol(nativeTab))
+            .fontSize(16)
+            .fontColor([this.colors.secondary])
+        }
       }
       .width(30)
       .height(30)

@@ -1286,7 +1286,7 @@ private fun EditorSlotIcon(
     )
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
-    MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = tint)
+    MobileTab.Library -> Icon(painterResource(R.drawable.chat_dock_library), null, Modifier.size(19.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
       SpaceAppIcon(
@@ -1306,7 +1306,7 @@ private fun NativeTabIcon(tab: ReplaceableMobileTab, tint: Color) {
   val res = when (tab) {
     ReplaceableMobileTab.Conversations -> R.drawable.tab_conversations
     ReplaceableMobileTab.Notes -> R.drawable.tab_notes
-    ReplaceableMobileTab.Library -> R.drawable.action_folder
+    ReplaceableMobileTab.Library -> R.drawable.chat_dock_library
   }
   Icon(painterResource(res), null, Modifier.size(17.dp), tint = tint)
 }

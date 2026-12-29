@@ -232,8 +232,11 @@ struct SpaceDragDropDock: View {
             Image(systemName: "note.text")
                 .font(.caption.weight(.semibold))
         case .library:
-            Image(systemName: "doc.on.doc")
-                .font(.caption.weight(.semibold))
+            Image("ChatDockLibrary")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
         case .more:
             Image(systemName: "ellipsis.circle")
         case let .pinnedSpace(spaceID):

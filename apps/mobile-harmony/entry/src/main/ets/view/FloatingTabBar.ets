@@ -433,7 +433,7 @@ export struct XopcFloatingTabBar {
     Stack() {
       this.tabPillBackground(tab)
       Stack({ alignContent: Alignment.TopEnd }) {
-        if (tab === 'conversations' || tab === 'more') {
+        if (tab === 'conversations' || tab === 'library' || tab === 'more') {
           Image(icon)
             .width(22).height(22)
             .fillColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
@@ -568,7 +568,7 @@ export struct XopcFloatingTabBar {
             } else if (tab === 'more') {
               this.iconTab('more', $r('app.string.more'), $r('app.media.chat_dock_more'), false)
             } else if (tab === 'library') {
-              this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), false)
+              this.iconTab('library', $r('app.string.library_title'), $r('app.media.chat_dock_library'), false)
             } else if (isPinnedSpaceTab(tab)) {
               this.pinnedSpaceTab(tab, pinnedSpaceIdFromTab(tab))
             }
