@@ -33,6 +33,7 @@ export function ChatSessionMenu({
   hasMessages,
   agentRunActive = false,
   canMoveToProject = false,
+  canHandoffBackToAssistant = false,
   onFindOpen,
 }: {
   title: string;
@@ -43,6 +44,7 @@ export function ChatSessionMenu({
   hasMessages: boolean;
   agentRunActive?: boolean;
   canMoveToProject?: boolean;
+  canHandoffBackToAssistant?: boolean;
   onFindOpen?: () => void;
 }) {
   const language = useLocaleStore((state) => state.language);
@@ -152,6 +154,7 @@ export function ChatSessionMenu({
               canEdit={canEdit}
               canMoveToProject={canEdit && canMoveToProject && !archived}
               canMarkUnread={canEdit && !archived}
+              canHandoffBackToAssistant={canHandoffBackToAssistant}
               canFork={canEdit}
               canArchive={canEdit && !archived}
               canUnarchive={canEdit && archived}

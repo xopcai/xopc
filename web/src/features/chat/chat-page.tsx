@@ -1141,6 +1141,8 @@ export function ChatPage({
         {!embedded || automationWorkspace ? (
           <ChatPageHeaderRegistration
             inline={automationWorkspace}
+            personal={personal}
+            originatedFromAssistant={sessionMetadata?.originatedFromAssistant === true}
             avatarState={!personal && !automationWorkspace && !agentSetup && !isSessionTransitioning ? avatarState : undefined}
             chatHeadline={agentSetup ? m.agentsSettings.setupTitle : skillDiscovery && msgSlice.items.length === 0 ? m.skills.findTitle : chatHeadline}
             chatAgents={agents.selectableAgents}

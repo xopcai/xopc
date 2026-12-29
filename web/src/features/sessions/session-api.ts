@@ -288,3 +288,43 @@ export async function forkSession(key: string): Promise<{ conversationId: string
   window.dispatchEvent(new CustomEvent('session-updated', { detail: { key: data.conversationId } }));
   return { conversationId: data.conversationId, rowCount: data.rowCount ?? 0 };
 }
+
+export interface HandoffBackChangedFile {
+  path: string;
+  status?: 'added' | 'modified' | 'deleted' | 'renamed';
+  added?: number;
+  removed?: number;
+}
+
+export interface HandoffBackToAssistantResponse {
+  targetConversationId: string;
+  entryId: string | null;
+  summary?: string;
+  summaryMode?: 'llm' | 'fallback' | 'explicit';
+  changedFiles: HandoffBackChangedFile[];
+}
+
+export async function handoffSessionBackToAssistant(key: string): Promise<HandoffBackToAssistantResponse> {
+  const data = await fetchJson<{
+    ok?: boolean;
+    targetConversationId?: string;
+    entryId?: string | null;
+    summary?: string;
+    summaryMode?: 'llm' | 'fallback' | 'explicit';
+    changedFiles?: HandoffBackChangedFile[];
+    error?: string;
+  }>(apiUrl(`/api/sessions/${encodeURIComponent(key)}/handoff-back-to-assistant`), {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (!data.ok || !data.targetConversationId) {
+    throw new Error(data.error ?? 'Failed to hand off summary back to Ada');
+  }
+  return {
+    targetConversationId: data.targetConversationId,
+    entryId: data.entryId ?? null,
+    summary: data.summary,
+    summaryMode: data.summaryMode,
+    changedFiles: Array.isArray(data.changedFiles) ? data.changedFiles : [],
+  };
+}

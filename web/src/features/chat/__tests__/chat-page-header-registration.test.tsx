@@ -475,4 +475,145 @@ describe('ChatPageHeaderRegistration', () => {
     expect(useRightWorkspaceStore.getState().panes['session-1']?.activeId).toBe('side:side-run');
     expect(useSideChatStore.getState().panes['session-1']).toEqual({ open: true, activeId: 'side-run' });
   });
+
+  it('does not render Send to Ada in the header or menu for standalone external-agent sessions', () => {
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={['/chat/standalone-ext']}>
+          <ChatPageHeaderRegistration
+            chatHeadline="Standalone Codex"
+            chatAgents={[{ id: 'codex', name: 'Codex', execution: 'codex' }]}
+            showChatAgentSelector={false}
+            chatAgentId="codex"
+            onChatAgentChange={() => {}}
+            chatAgentDisabled={false}
+            conversationId="standalone-ext"
+            hasMessages
+          />
+          <HeaderEnd />
+        </MemoryRouter>,
+      );
+    });
+
+    // No standalone "Send to Ada" button in the top header
+    expect(container.textContent).not.toContain('Send to Ada');
+
+    const menuButton = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]');
+    expect(menuButton).not.toBeNull();
+    act(() => {
+      menuButton!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }));
+    });
+    expect(document.body.textContent).not.toContain('Summarize & send to Ada');
+  });
+
+  it('shows Summarize & send to Ada inside the session menu only when originated or jumped from Ada', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({
+        ok: true,
+        targetConversationId: 'ada-main',
+        entryId: 'entry-1',
+        changedFiles: [{ path: 'src/a.ts', status: 'modified' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    const openMenuAndReadText = () => {
+      const menuButton = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]');
+      expect(menuButton).not.toBeNull();
+      act(() => {
+        menuButton!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }));
+      });
+      return document.body.textContent ?? '';
+    };
+
+    try {
+      // 1. Originated from Ada (persisted lineage) -> present in menu, absent from header bar
+      act(() => {
+        root.render(
+          <MemoryRouter initialEntries={['/chat/from-ada']}>
+            <Routes>
+              <Route path="/chat/:conversationId" element={(
+                <>
+                  <ChatPageHeaderRegistration
+                    chatHeadline="Delegated Codex"
+                    chatAgents={[{ id: 'codex', name: 'Codex', execution: 'codex' }]}
+                    showChatAgentSelector={false}
+                    chatAgentId="codex"
+                    onChatAgentChange={() => {}}
+                    chatAgentDisabled={false}
+                    conversationId="from-ada"
+                    originatedFromAssistant
+                    hasMessages
+                  />
+                  <HeaderEnd />
+                </>
+              )} />
+              <Route path="/assistant" element={<div data-assistant-home>Ada Home</div>} />
+            </Routes>
+          </MemoryRouter>,
+        );
+      });
+
+      expect(container.textContent).not.toContain('Send to Ada');
+      expect(openMenuAndReadText()).toContain('Summarize & send to Ada');
+
+      const menuItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((el) => el.textContent?.includes('Summarize & send to Ada'));
+      expect(menuItem).toBeDefined();
+
+      await act(async () => {
+        menuItem!.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/sessions/from-ada/handoff-back-to-assistant'),
+        expect.objectContaining({ method: 'POST' }),
+      );
+      expect(container.querySelector('[data-assistant-home]')?.textContent).toBe('Ada Home');
+
+      // 2. Navigated via link from /assistant -> also eligible
+      act(() => {
+        root.render(
+          <MemoryRouter key="jumped" initialEntries={[{ pathname: '/chat/jumped-chat', state: { linkedChatOrigin: '/assistant' } }]}>
+            <ChatPageHeaderRegistration
+              chatHeadline="Linked Chat"
+              chatAgents={[]}
+              showChatAgentSelector={false}
+              chatAgentId="main"
+              onChatAgentChange={() => {}}
+              chatAgentDisabled={false}
+              conversationId="jumped-chat"
+              hasMessages
+            />
+            <HeaderEnd />
+          </MemoryRouter>,
+        );
+      });
+      expect(openMenuAndReadText()).toContain('Summarize & send to Ada');
+
+      // 3. Ada's own page -> never shown
+      act(() => {
+        root.render(
+          <MemoryRouter key="ada" initialEntries={[{ pathname: '/assistant', state: { linkedChatOrigin: '/assistant' } }]}>
+            <ChatPageHeaderRegistration
+              personal
+              originatedFromAssistant
+              chatHeadline="Ada"
+              chatAgents={[]}
+              showChatAgentSelector={false}
+              chatAgentId="ada"
+              onChatAgentChange={() => {}}
+              chatAgentDisabled={false}
+              conversationId="ada-main"
+              hasMessages
+            />
+            <HeaderEnd />
+          </MemoryRouter>,
+        );
+      });
+      expect(openMenuAndReadText()).not.toContain('Summarize & send to Ada');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
 });

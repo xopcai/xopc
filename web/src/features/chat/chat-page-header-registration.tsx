@@ -1,10 +1,8 @@
-import { ArrowLeft, CornerUpLeft, LoaderCircle, Plus } from 'lucide-react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
-import { fetchJson } from '@/lib/fetch';
-import { apiUrl } from '@/lib/url';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
@@ -35,6 +33,8 @@ const MAX_MD = '(max-width: 767px)';
 
 type ChatPageHeaderRegistrationProps = {
   inline?: boolean;
+  personal?: boolean;
+  originatedFromAssistant?: boolean;
   chatHeadline: string;
   avatarState?: { running: boolean; waiting: boolean };
   chatAgents: ChatAgentOption[];
@@ -67,6 +67,8 @@ type ChatPageHeaderRegistrationProps = {
  */
 export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistration({
   inline = false,
+  personal = false,
+  originatedFromAssistant = false,
   chatHeadline,
   avatarState,
   chatAgents,
@@ -98,11 +100,22 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   const navigate = useNavigate();
   const { state } = useLocation();
   const linkedChat = !inline && typeof state?.linkedChatOrigin === 'string';
+  const linkedFromAssistant = !inline && typeof state?.linkedChatOrigin === 'string' && (
+    state.linkedChatOrigin === '/assistant'
+    || state.linkedChatOrigin.startsWith('/assistant?')
+    || state.linkedChatOrigin.startsWith('/assistant/')
+  );
   const backLabel = language === 'zh' ? '返回原对话' : 'Back to previous conversation';
   const routedConversationId = routeConversationId && routeConversationId !== 'new'
     ? decodeURIComponent(routeConversationId)
     : null;
   const activeConversationId = conversationId?.trim() || routedConversationId;
+  const canHandoffBackToAssistant = Boolean(
+    !inline
+    && !personal
+    && activeConversationId
+    && (originatedFromAssistant || linkedFromAssistant),
+  );
   const { data: contextSummary, error: contextError, mutate: refreshContext } = useSessionContext(activeConversationId ?? null, false);
   const workspaceAvailable = !contextError && (!contextSummary || Boolean(contextSummary.environment?.available));
   const workspaceOpen = useRightWorkspaceStore((s) => s.panes[activeConversationId ?? 'new']?.open === true);
@@ -110,7 +123,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
   const setSideChatOpen = useSideChatStore((s) => s.setOpen);
   const [terminalPreparing, setTerminalPreparing] = useState(false);
-  const [handingOffToAda, setHandingOffToAda] = useState(false);
   const mobileNavOpen = useSidebarStore((s) => s.mobileNavOpen);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
@@ -220,24 +232,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
     [chatAgents, chatAgentId],
   );
 
-  const handleHandoffBackToAda = useCallback(() => {
-    if (!activeConversationId || handingOffToAda) return;
-    setHandingOffToAda(true);
-    void fetchJson<{ ok: boolean; targetConversationId?: string }>(
-      apiUrl(`/api/sessions/${encodeURIComponent(activeConversationId)}/handoff-back-to-assistant`),
-      { method: 'POST', body: JSON.stringify({}) },
-    )
-      .then((res) => {
-        if (res.ok && res.targetConversationId) {
-          window.dispatchEvent(new CustomEvent('navigate-to-chat', {
-            detail: { conversationId: res.targetConversationId },
-          }));
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => setHandingOffToAda(false));
-  }, [activeConversationId, handingOffToAda]);
-
   const header = useMemo(() => ({
       startExtra: linkedChat ? (
         <button type="button" title={backLabel} aria-label={backLabel}
@@ -277,25 +271,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
       ),
       end: (
         <div className="flex min-w-0 max-w-[min(32rem,calc(100vw-8rem))] shrink-0 items-center justify-end gap-2">
-          {!inline && activeConversationId && hasMessages && selectedChatAgent?.execution ? (
-            <button
-              type="button"
-              disabled={handingOffToAda || agentRunActive}
-              onClick={handleHandoffBackToAda}
-              title={language === 'zh' ? '将当前结论摘要带回 Ada 主对话' : 'Bring this conclusion summary back to Ada'}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-panel px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-                APP_CHROME_NO_DRAG_CLASS,
-              )}
-            >
-              {handingOffToAda ? (
-                <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
-              ) : (
-                <CornerUpLeft className="size-3.5 text-accent-fg" aria-hidden />
-              )}
-              <span className="hidden sm:inline">{language === 'zh' ? '带回 Ada' : 'Send to Ada'}</span>
-            </button>
-          ) : null}
           {activeConversationId ? <ChatExecutionTargetPill conversationId={activeConversationId} disabled={chatAgentDisabled} /> : null}
           {showChatAgentSelector ? (
             <ChatAgentSelector
@@ -324,6 +299,7 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
               archived={archived}
               projectId={projectId ?? null}
               canMoveToProject={canMoveToProject}
+              canHandoffBackToAssistant={canHandoffBackToAssistant}
               agentRunActive={agentRunActive}
               onFindOpen={onFindOpen}
             />
@@ -398,11 +374,10 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
     canChangeWorkspace,
     workspaceDisabled,
     onWorkspaceChange,
-    inline,
+    archived,
+    canMoveToProject,
+    canHandoffBackToAssistant,
     agentRunActive,
-    handingOffToAda,
-    handleHandoffBackToAda,
-    language,
   ]);
 
   useLayoutEffect(() => {

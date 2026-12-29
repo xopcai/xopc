@@ -20,6 +20,7 @@ export interface ChatSessionMetadata {
   sourceNoteId: string | null;
   sourceNoteTitle: string | null;
   parentConversationId: string | null;
+  originatedFromAssistant: boolean;
   forkedFromSessionName: string | null;
   handoffFrom: SessionHandoffFromMeta | null;
   handoffs: SessionHandoffLinkMeta[];
@@ -105,6 +106,7 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
         sourceNoteId,
         sourceNoteTitle: null,
         parentConversationId,
+        originatedFromAssistant: detail.originatedFromAssistant === true,
         forkedFromSessionName:
           typeof rawForkedFromSessionName === 'string' && rawForkedFromSessionName.trim()
             ? rawForkedFromSessionName.trim()
