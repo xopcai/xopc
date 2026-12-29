@@ -31,6 +31,10 @@ import {
   resolveBrowserSite,
   resolveBrowserSourceLabel,
 } from '@/features/browser/browser-activity-presentation';
+import {
+  AssistanceCredentialTrigger,
+  useAssistanceCredentialStore,
+} from '@/features/browser/assistance-credential-host';
 import { BrowserAssistanceVaultPanel } from '@/features/browser/browser-assistance-vault-panel';
 import { BrowserStopButton } from '@/features/browser/browser-stop-button';
 import { useLiveBrowserCardRegistry } from '@/features/browser/live-browser-card-registry';
@@ -281,6 +285,15 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
   const target = readonly ? undefined : browserTargetForTurn(data, recordedActivity, streaming, runId);
   const stopped = Boolean(data?.stopped && (Boolean(data.runId && data.runId === runId) || Boolean(activity.waitId && activity.sessionId === data.browserSessionId)));
   const isLiveCard = Boolean(conversationId && target && !stopped && target.status !== 'ended');
+  const activeAssistanceId = target?.status === 'needs_user' && !stopped ? target.assistanceId : undefined;
+  const resolvedAssistanceIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const prevAssistanceId = resolvedAssistanceIdRef.current;
+    if (prevAssistanceId && prevAssistanceId !== activeAssistanceId) {
+      useAssistanceCredentialStore.getState().closeSession(prevAssistanceId);
+    }
+    resolvedAssistanceIdRef.current = activeAssistanceId;
+  }, [activeAssistanceId]);
   useEffect(() => {
     setTrackingWait(Boolean(target?.assistanceId || target?.status === 'human'));
   }, [target?.assistanceId, target?.status]);
@@ -688,9 +701,9 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
         </div>
       ) : null}
 
-      {/* Inline Vault login / OTP panel for chat-first sign-in without browser takeover */}
+      {/* Credential entry: delegate to surface-level modal host when mounted so virtual list scrolling never unmounts an in-progress form */}
       {inlineVaultCategory && conversationId && target?.assistanceId ? (
-        <BrowserAssistanceVaultPanel
+        <BrowserActivityCredentialSlot
           conversationId={conversationId}
           assistanceId={target.assistanceId}
           category={inlineVaultCategory}
@@ -790,4 +803,19 @@ export function BrowserActivityCard({ activity: recordedActivity, authToken, con
       ) : null}
     </section>
   );
+}
+
+function BrowserActivityCredentialSlot(props: {
+  conversationId: string;
+  assistanceId: string;
+  category: 'login' | 'mfa';
+  site?: string;
+  zh: boolean;
+  onResumed?: () => void;
+}) {
+  const hostCount = useAssistanceCredentialStore((state) => state.hostCount);
+  if (hostCount > 0) {
+    return <AssistanceCredentialTrigger {...props} />;
+  }
+  return <BrowserAssistanceVaultPanel {...props} />;
 }

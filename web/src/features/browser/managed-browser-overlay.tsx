@@ -1,5 +1,5 @@
 import { Check, Minimize2, ShieldAlert, Square, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type {
   ManagedBrowserOverlayTelemetry,
   ManagedBrowserPendingApproval,
@@ -7,6 +7,8 @@ import type {
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+
+import { BrowserControlGlow, type BrowserAmbientTone } from './browser-control-glow';
 
 export interface StageContentRect {
   left: number;
@@ -35,6 +37,8 @@ export function ManagedBrowserOverlay({
   overlay,
   statusPhase,
   ownControl,
+  requestingControl = false,
+  pointerTargetRef,
   hasFrame = true,
   hasInPageOverlay = false,
   pendingApproval,
@@ -53,6 +57,8 @@ export function ManagedBrowserOverlay({
   overlay: ManagedBrowserOverlayTelemetry | null;
   statusPhase?: 'running' | 'needs_user' | 'human' | 'ended';
   ownControl: boolean;
+  requestingControl?: boolean;
+  pointerTargetRef?: RefObject<HTMLElement | null>;
   hasFrame?: boolean;
   hasInPageOverlay?: boolean;
   pendingApproval?: ManagedBrowserPendingApproval | null;
@@ -186,7 +192,7 @@ export function ManagedBrowserOverlay({
     }
   };
 
-  const ambientTone = !hasFrame
+  const ambientTone: BrowserAmbientTone = !hasFrame
     ? 'none'
     : pendingApproval || statusPhase === 'needs_user'
       ? 'amber'
@@ -201,19 +207,13 @@ export function ManagedBrowserOverlay({
       data-managed-browser-overlay
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none"
     >
-      {/* 1. Ambient frame edge glow + client-side vector cursor/target box */}
+      {/* 1. Ambient frame edge conic glow + client-side vector cursor/target box */}
       <div className="pointer-events-none absolute" style={frameStyle}>
-        {ambientTone !== 'none' ? (
-          <div
-            data-overlay-ambient={ambientTone}
-            className={cn(
-              'pointer-events-none absolute inset-0 transition-shadow duration-200',
-              ambientTone === 'blue' && 'ring-2 ring-inset ring-accent/55 shadow-[inset_0_0_24px_rgba(59,130,246,0.16)]',
-              ambientTone === 'amber' && 'ring-2 ring-inset ring-amber-500/75 shadow-[inset_0_0_26px_rgba(245,158,11,0.2)]',
-              ambientTone === 'human' && 'ring-1 ring-inset ring-accent/35',
-            )}
-          />
-        ) : null}
+        <BrowserControlGlow
+          tone={ambientTone}
+          requesting={requestingControl}
+          pointerTargetRef={pointerTargetRef}
+        />
 
         {/* Target highlight rect for active agent action (GPU translate3d when box dimensions are known) */}
         {showVectorAgent && overlay?.targetRect ? (

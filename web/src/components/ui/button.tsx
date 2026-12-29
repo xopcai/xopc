@@ -39,8 +39,8 @@ export function Button({
       type={asChild ? undefined : type}
       className={cn(
         'touch-target inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium',
-        'transition-colors duration-150 ease-out transition-transform',
-        'active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100',
+        'transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out',
+        'active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
         'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
         variantClass[variant],
         className,

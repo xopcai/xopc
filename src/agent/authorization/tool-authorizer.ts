@@ -70,6 +70,41 @@ export function resolveToolPolicy(
   return policies.find(rule => rule.mode === 'deny') ?? policies.find(rule => rule.mode === 'ask') ?? policies.at(-1);
 }
 
+function extractToolContractBinding(
+  toolName: string,
+  args: unknown,
+  tools?: ReadonlyArray<{ name: string; description?: string; parameters?: unknown }>,
+): { contractDigest?: string; subjectRevision?: string } {
+  if (toolName === 'xopc_tool_execute') {
+    const rec = args && typeof args === 'object' ? args as Record<string, unknown> : undefined;
+    if (!rec) return {};
+    const subjectRevision = typeof rec.revision === 'string' && rec.revision.trim()
+      ? rec.revision.trim()
+      : undefined;
+    const toolRef = typeof rec.toolRef === 'string' && rec.toolRef.trim()
+      ? rec.toolRef.trim()
+      : undefined;
+    const contractDigest = toolRef && subjectRevision
+      ? createHash('sha256').update(`${toolName}\0${toolRef}\0${subjectRevision}`).digest('hex').slice(0, 24)
+      : undefined;
+    return {
+      ...(contractDigest ? { contractDigest } : {}),
+      ...(subjectRevision ? { subjectRevision } : {}),
+    };
+  }
+  if (toolName.startsWith('mcp__') && Array.isArray(tools)) {
+    const toolDef = tools.find((tool) => tool.name === toolName);
+    if (toolDef) {
+      const contractDigest = createHash('sha256')
+        .update(JSON.stringify([toolDef.name, toolDef.description ?? '', toolDef.parameters ?? null]))
+        .digest('hex')
+        .slice(0, 24);
+      return { contractDigest };
+    }
+  }
+  return {};
+}
+
 async function requestToolConfirmation(
   deps: Pick<ToolAuthorizerDeps, 'requestClarification'>,
   conversationId: string,
@@ -80,6 +115,7 @@ async function requestToolConfirmation(
   allowedDecisions: ReadonlyArray<'approve' | 'approve_session' | 'deny'>,
   shell: ReturnType<typeof readShellAction>,
   workspaceRoot: string,
+  contractBinding: { contractDigest?: string; subjectRevision?: string },
 ): Promise<boolean> {
   const request = deps.requestClarification;
   if (!request) return false;
@@ -124,6 +160,7 @@ async function requestToolConfirmation(
       signature: rememberScope.signature,
       label: rememberScope.label,
       toolName,
+      ...contractBinding,
     });
     return true;
   }
@@ -157,7 +194,7 @@ export function createAgentTurnToolPolicy(
         return maxCalls ? [{ id, maxCalls }] : [];
       });
     },
-    authorizeToolCall: async ({ toolCall, args }) => {
+    authorizeToolCall: async ({ toolCall, args, context }) => {
       const toolName = toolCall.name;
       const shell = readShellAction(toolName, args);
       const operation = shell ? 'command_execute' : ({
@@ -213,11 +250,13 @@ export function createAgentTurnToolPolicy(
         workspaceRoot,
         currentChannel: deps.getCurrentContext()?.channel,
       });
+      const contractBinding = extractToolContractBinding(toolName, args, context?.tools);
       const remembered = Boolean(
         classification.rememberScope
         && isSessionApprovalRemembered({
           conversationId,
           signature: classification.rememberScope.signature,
+          ...contractBinding,
         }),
       );
       const decision = evaluateAuthorizationDecision({
@@ -287,6 +326,7 @@ export function createAgentTurnToolPolicy(
           allowedDecisions,
           shell,
           workspaceRoot,
+          contractBinding,
         );
         if (!approved) {
           return { block: true, terminate: true, reason: `User did not approve ${approvalToolId}.` };

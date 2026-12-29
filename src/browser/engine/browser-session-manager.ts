@@ -277,6 +277,7 @@ export class BrowserSessionManager {
       timeoutMs?: number;
       browserTarget?: BrowserPreferredTarget;
       signal?: AbortSignal;
+      onStatus?: (activityText: string) => void;
     },
   ): Promise<BrowserScriptOutcome & { sessionId: string; backendKind: UnifiedBrowserBackendKind }> {
     let active = await this.ensureSession(conversationId, params.browserTarget);
@@ -324,6 +325,7 @@ export class BrowserSessionManager {
       timeoutMs: params.timeoutMs,
       signal: runAbort.signal,
       driverLabel: active.unified.backendKind,
+      onStatus: params.onStatus,
     });
     active.inflight = runPromise;
 

@@ -1,3 +1,12 @@
+import {
+  CHAT_SCROLL_CATCH_UP_DISTANCE_PX,
+  CHAT_SCROLL_CATCH_UP_TRIGGER_PX,
+  CHAT_SCROLL_CATCH_UP_VELOCITY_VIEWPORTS_PER_SECOND,
+  CHAT_SCROLL_SPRING,
+  getGlobalAnimationSpeed,
+  resolveScaledDuration,
+} from '@/lib/motion';
+
 /**
  * Cursor / VS Code chat–style scroll geometry.
  * One threshold: near-bottom = auto-follow the transcript tail.
@@ -103,9 +112,13 @@ export function fastScrollChatTo(
   }
 
   const distance = clampedTarget - startTop;
+  const speed = getGlobalAnimationSpeed();
   const duration = Math.round(
-    FAST_JUMP_MIN_DURATION_MS
-      + Math.min(1, Math.abs(distance) / maxGlide) * (FAST_JUMP_MAX_DURATION_MS - FAST_JUMP_MIN_DURATION_MS),
+    resolveScaledDuration(
+      FAST_JUMP_MIN_DURATION_MS
+        + Math.min(1, Math.abs(distance) / maxGlide) * (FAST_JUMP_MAX_DURATION_MS - FAST_JUMP_MIN_DURATION_MS),
+      speed,
+    ),
   );
   const startTime = performance.now();
   let frame = 0;
@@ -147,6 +160,100 @@ export function fastScrollChatTo(
       return;
     }
     root.scrollTop = startTop + distance * eased;
+    frame = window.requestAnimationFrame(step);
+  };
+
+  frame = window.requestAnimationFrame(step);
+  return cleanup;
+}
+
+/**
+ * Smoothly catches up to the transcript bottom with critically-damped spring physics.
+ * When far above the tail (`> 5000px`), teleports to `3000px` above the bottom first
+ * and launches the spring with `2 viewports/s` downward momentum so long-list return
+ * feels immediate yet physically grounded.
+ */
+export function scrollChatToBottomWithMomentum(
+  root: HTMLElement,
+  options?: {
+    onFinish?: () => void;
+  },
+): () => void {
+  const getMaxTop = () => Math.max(0, root.scrollHeight - root.clientHeight);
+  const initialMaxTop = getMaxTop();
+  const rawDistance = initialMaxTop - root.scrollTop;
+
+  const finishInstantly = () => {
+    const endTop = getMaxTop();
+    if (typeof root.scrollTo === 'function') {
+      root.scrollTo({ top: endTop, behavior: 'auto' });
+    } else {
+      root.scrollTop = endTop;
+    }
+    options?.onFinish?.();
+    return () => {};
+  };
+
+  if (rawDistance <= 1 || chatScrollBehavior() === 'auto' || typeof window.requestAnimationFrame !== 'function') {
+    return finishInstantly();
+  }
+
+  const speed = getGlobalAnimationSpeed();
+  let startTop = root.scrollTop;
+  let initialVelocity = 0;
+  if (rawDistance > CHAT_SCROLL_CATCH_UP_TRIGGER_PX) {
+    startTop = Math.max(0, initialMaxTop - CHAT_SCROLL_CATCH_UP_DISTANCE_PX);
+    root.scrollTop = startTop;
+    initialVelocity =
+      CHAT_SCROLL_CATCH_UP_VELOCITY_VIEWPORTS_PER_SECOND * Math.max(320, root.clientHeight) * speed;
+  }
+
+  const omega = Math.sqrt(CHAT_SCROLL_SPRING.stiffness / CHAT_SCROLL_SPRING.mass) * speed;
+  const startDistance = Math.max(0, initialMaxTop - startTop);
+  const startTime = performance.now();
+  let frame = 0;
+  let stopped = false;
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (frame) {
+      window.cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    for (const eventName of JUMP_CANCEL_EVENTS) {
+      root.removeEventListener?.(eventName, cancelOnInput);
+    }
+  };
+
+  const cancelOnInput = () => {
+    cleanup();
+    options?.onFinish?.();
+  };
+
+  for (const eventName of JUMP_CANCEL_EVENTS) {
+    root.addEventListener?.(eventName, cancelOnInput, { passive: true });
+  }
+
+  const step = (now: number) => {
+    if (stopped) return;
+    const t = Math.max(0, (now - startTime) / 1000);
+    const currentMaxTop = getMaxTop();
+    // Critically damped spring u'' + 2ωu' + ω²u = 0 with u(0) = d, u'(0) = -v0:
+    // u(t) = (d + (ω·d - v0)·t) * e^(-ωt)
+    const decay = Math.exp(-omega * t);
+    const remaining = Math.max(0, (startDistance + (omega * startDistance - initialVelocity) * t) * decay);
+    if (remaining <= 0.75 || t > 3 / Math.max(speed, 0.1)) {
+      cleanup();
+      if (typeof root.scrollTo === 'function') {
+        root.scrollTo({ top: currentMaxTop, behavior: 'auto' });
+      } else {
+        root.scrollTop = currentMaxTop;
+      }
+      options?.onFinish?.();
+      return;
+    }
+    root.scrollTop = Math.min(currentMaxTop, Math.max(0, currentMaxTop - remaining));
     frame = window.requestAnimationFrame(step);
   };
 

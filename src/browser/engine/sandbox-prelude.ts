@@ -179,6 +179,7 @@ const page = Object.freeze({
     arg,
   }),
   networkLog: (filter) => __rpc('page.networkLog', undefined, filter),
+  reportStatus: (text) => __rpc('page.reportStatus', undefined, { text: String(text ?? '') }),
 
   tabs: () => __rpc('tabs.list'),
   newTab: (url) => __rpc('tabs.create', undefined, url ? { url: String(url) } : {}),

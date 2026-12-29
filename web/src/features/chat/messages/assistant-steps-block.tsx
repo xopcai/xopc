@@ -60,13 +60,16 @@ import {
 } from '@/features/chat/session/session-manager';
 import { parseToolOutputStreamFrame, readPendingAgentRunId } from '@/features/chat/messages/message-sender';
 import { cn } from '@/lib/cn';
+import { resolveScaledDuration, useAnimationSpeed } from '@/lib/motion';
 import type { StoredLanguage } from '@/lib/storage';
+import { useAmbientAnimationActive } from '@/lib/use-ambient-animation-active';
 import { useLocaleStore } from '@/stores/locale-store';
 import { messages } from '@/i18n/messages';
 import { findSelfHealedRetryIds, groupAssistantActivity, publicAssistantProgress, summarizeToolActivity } from './assistant-activity-groups';
 import { ChatHeightMotion } from './chat-height-motion';
 import { CodemodeOutputLink } from './codemode-output-link';
 import { codemodeOutputPath } from './codemode-output-path';
+import { StepTextCrossfade, useDualAxisDisclosureFlip } from './thinking-motion';
 import { summarizeThinkingForHuman } from './thinking-summary';
 import {
   getPublicToolFailureHint,
@@ -217,7 +220,9 @@ function StepsDisclosure({
   const userExpanded = expansion?.active === anyActive ? expansion.value : null;
   const autoExpanded = stepsDrawerOpen;
   const [showEarlier, setShowEarlier] = useState(false);
+  const workLogRootRef = useRef<HTMLDivElement>(null);
   const processRef = useRef<HTMLDivElement>(null);
+  const ambientActive = useAmbientAnimationActive(workLogRootRef, { enabled: anyActive });
   const [readingSelection, setReadingSelection] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => {
@@ -232,6 +237,12 @@ function StepsDisclosure({
   }, [anyActive, readingSelection]);
 
   const expanded = !workLog.compact && visibleItems.length > 0 && (userExpanded ?? (autoExpanded || readingSelection));
+  const { toggleWithFlip } = useDualAxisDisclosureFlip({
+    containerRef: workLogRootRef,
+    innerRowsRef: processRef,
+    expanded,
+    onSetExpanded: (next) => setExpansion({ active: anyActive, value: next }),
+  });
   useEffect(() => {
     const element = processRef.current;
     if (!expanded || !element) return;
@@ -240,12 +251,14 @@ function StepsDisclosure({
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
   }, [expanded]);
+  const collapseSpeed = useAnimationSpeed();
   useEffect(() => {
     if (expanded) { setHasOpened(true); return; }
     if (!hasOpened) return;
-    const timer = window.setTimeout(() => setHasOpened(false), 200);
+    const unmountDelayMs = Math.round(resolveScaledDuration(240, collapseSpeed));
+    const timer = window.setTimeout(() => setHasOpened(false), unmountDelayMs);
     return () => window.clearTimeout(timer);
-  }, [expanded, hasOpened]);
+  }, [collapseSpeed, expanded, hasOpened]);
   const stableItems = visibleItems.every(item => knownPartRenderKey(item)
     || item.type === 'tool_use' || (item.type === 'text' && item.segmentId));
   const groups = groupAssistantActivity(visibleItems);
@@ -348,9 +361,13 @@ function StepsDisclosure({
         aria-live="polite"
         aria-atomic="true"
       >
-        <span className="assistant-activity-shimmer inline-block max-w-full truncate align-bottom">
-          {activeHeaderLabel}
-        </span>
+        <StepTextCrossfade
+          text={activeHeaderLabel}
+          transitionKey={`${statusPhase}:${activeHeaderLabel}`}
+          active={anyActive && !showTimelineHeading}
+          shimmerPaused={!ambientActive}
+          className="max-w-full"
+        />
       </span>
       <StepRoundDurationText
         active={anyActive}
@@ -395,7 +412,7 @@ function StepsDisclosure({
         return anyActive && title === activeHeaderLabel ? null : title;
       }) : [];
     return (
-      <div data-assistant-work-log data-work-log-status={workLog.status} className="my-1 min-w-0 w-full text-left">
+      <div ref={workLogRootRef} data-assistant-work-log data-work-log-status={workLog.status} className="my-1 min-w-0 w-full text-left">
         {surfaces}
         {progress.length > 0 ? <div data-assistant-activity-flow className="space-y-2.5 text-sm leading-relaxed text-fg-muted">
           {progress.map((block, index) => (
@@ -436,6 +453,7 @@ function StepsDisclosure({
 
   return (
     <div
+      ref={workLogRootRef}
       data-assistant-work-log
       data-work-log-status={workLog.status}
       className={cn(
@@ -452,7 +470,7 @@ function StepsDisclosure({
           anyActive ? 'w-full' : 'w-fit',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-panel',
         )}
-        onClick={showDisclosure ? () => setExpansion({ active: anyActive, value: !expanded }) : undefined}
+        onClick={showDisclosure ? () => toggleWithFlip(!expanded) : undefined}
         aria-expanded={showDisclosure ? expanded : undefined}
       >
         <Sparkles className={cn('size-4 shrink-0', anyActive && 'assistant-activity-busy')} aria-hidden />

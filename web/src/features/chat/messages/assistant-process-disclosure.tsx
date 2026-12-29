@@ -6,6 +6,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { formatStepRoundDuration } from '@/features/chat/time/step-round-duration';
 import { assistantAnswerContent } from './assistant-turn-content';
 import type { Message, MessageContent } from './messages.types';
+import { useDualAxisDisclosureFlip } from './thinking-motion';
 
 /** Only a terminal run or a settled history snapshot can close the whole process. */
 export function assistantProcessState(message: Message, isStreaming: boolean) {
@@ -59,6 +60,12 @@ export function useAssistantProcessDisclosure({ message, isStreaming, enabled, i
     };
   }, [enabled, items.length]);
   const expanded = choice ?? (!state.defaultCollapsed || reading);
+  const { toggleWithFlip } = useDualAxisDisclosureFlip({
+    containerRef: contentRef,
+    expanded,
+    animateHeight: true,
+    onSetExpanded: setChoice,
+  });
   const duration = durationMs != null ? formatStepRoundDuration(durationMs, language) : null;
   const isStopped = message.runStatus === 'cancelled';
   const isFailed = message.runStatus === 'error' || state.outcome?.status === 'failed';
@@ -87,7 +94,7 @@ export function useAssistantProcessDisclosure({ message, isStreaming, enabled, i
     visible,
     collapsed: visible && !expanded,
     summary: visible ? <button type="button" data-assistant-process-toggle aria-expanded={expanded}
-      onClick={() => setChoice(!expanded)}
+      onClick={() => toggleWithFlip(!expanded)}
       className="flex min-h-11 w-full items-center gap-2 border-b border-edge-subtle py-2 text-left text-sm text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
       <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />
       <span className="min-w-0 truncate">{label}</span>

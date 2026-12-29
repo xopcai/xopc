@@ -4,6 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Message } from '@/features/chat/messages/messages.types';
+import { SEND_FLIGHT_TOTAL_MS } from '@/lib/motion';
+import {
+  buildSendFlightFrame,
+  buildSendFlightMorphKeyframes,
+  computeSendFlightTextOffsetDecay,
+  toSendFlightBox,
+} from '../send-flight-geometry';
 import { buildSendFlightKeyframes, useAssistantSendTransition } from '../use-assistant-send-transition';
 
 describe('Personal AI send transition', () => {
@@ -75,7 +82,7 @@ describe('Personal AI send transition', () => {
     expect(keyframeList.length).toBeGreaterThan(10);
     expect(keyframeList[0]?.transform).toBe('translate3d(-268px, 350px, 0)');
     expect(keyframeList.at(-1)?.transform).toBe('translate3d(0px, 0px, 0)');
-    expect(options).toEqual({ duration: 545, easing: 'linear' });
+    expect(options).toEqual({ duration: SEND_FLIGHT_TOTAL_MS, easing: 'linear' });
     // Horizontal channel leads while vertical channel lags behind at early frames.
     const sampleFrames = buildSendFlightKeyframes(-268, 350);
     expect(sampleFrames[3]?.transform).toContain('350px');
@@ -169,5 +176,51 @@ describe('Personal AI send transition', () => {
 
     await act(async () => root.render(<Harness messages={[]} conversationId="other" />));
     expect(animation.cancel).toHaveBeenCalled();
+  });
+
+  it('morphs bubble geometry with inverse content scale and elliptical border-radius compensation', async () => {
+    function MorphHarness({ messages }: { messages: Message[] }) {
+      const viewportRef = useRef<HTMLDivElement>(null);
+      dispatch = useAssistantSendTransition({ enabled: true, conversationId: 'personal', messages, viewportRef });
+      return <div data-viewport ref={viewportRef}>{messages.map((item) => (
+        <div key={item.clientSubmissionId} data-chat-message-row data-client-submission-id={item.clientSubmissionId}>
+          <div className="chat-user-message">
+            <div data-user-bubble-content="">Hello</div>
+          </div>
+        </div>
+      ))}</div>;
+    }
+
+    await act(async () => root.render(<MorphHarness messages={[]} />));
+    act(() => dispatch({ clientSubmissionId: 'send-1' }, source, draft));
+    await act(async () => root.render(<MorphHarness messages={[message]} />));
+
+    // Both the bubble shell and its inner content layer animate in lockstep.
+    expect(HTMLElement.prototype.animate).toHaveBeenCalledTimes(2);
+    const [bubbleFrames] = vi.mocked(HTMLElement.prototype.animate).mock.calls[0] as [Keyframe[], KeyframeAnimationOptions];
+    const [contentFrames] = vi.mocked(HTMLElement.prototype.animate).mock.calls[1] as [Keyframe[], KeyframeAnimationOptions];
+    expect(bubbleFrames[0]?.transform).toContain('scale(');
+    expect(bubbleFrames[0]?.borderRadius).toContain('/');
+    expect(contentFrames[0]?.transform).toContain('scale(');
+    expect(bubbleFrames.at(-1)?.transform).toBe('translate3d(0px, 0px, 0) scale(1, 1)');
+    expect(contentFrames.at(-1)?.transform).toBe('scale(1, 1)');
+  });
+
+  it('keeps elliptical corner compensation exact and non-linear text settle smooth', () => {
+    const from = toSendFlightBox({ left: 20, top: 600, right: 320, bottom: 640 }, [20, 20, 20, 20]);
+    const to = toSendFlightBox({ left: 280, top: 200, right: 400, bottom: 260 }, [16, 16, 16, 16]);
+    const startFrame = buildSendFlightFrame(from, to, 0, 0, -90);
+    expect(startFrame.scaleX).toBeCloseTo(300 / 120, 4);
+    expect(startFrame.scaleY).toBeCloseTo(40 / 60, 4);
+    // Elliptical border-radius pre-divides horizontal radius by scaleX and vertical by scaleY.
+    expect(startFrame.borderRadius).toBe('8px 8px 8px 8px / 30px 30px 30px 30px');
+    expect(startFrame.contentTransform).toContain(`scale(${Number((1 / startFrame.scaleX).toFixed(4))}`);
+    expect(computeSendFlightTextOffsetDecay(0)).toBe(1);
+    expect(computeSendFlightTextOffsetDecay(0.5)).toBeCloseTo(0.46875, 5);
+    expect(computeSendFlightTextOffsetDecay(1)).toBe(0);
+    expect(computeSendFlightTextOffsetDecay(1.06)).toBe(0);
+
+    const { bubbleFrames, contentFrames } = buildSendFlightMorphKeyframes(from, to, -90);
+    expect(bubbleFrames).toHaveLength(contentFrames.length);
   });
 });

@@ -14,9 +14,9 @@ import {
 
 import {
   CHAT_SCROLL_NEAR_BOTTOM_PX,
-  chatScrollBehavior,
   chatScrollDistanceFromBottom,
   isNearChatBottom,
+  scrollChatToBottomWithMomentum,
   scrollChatToEnd,
 } from '@/features/chat/scroll/chat-scroll-geometry';
 import type { Message } from '@/features/chat/messages/messages.types';
@@ -24,6 +24,14 @@ import { readChatScrollAnchor, restoreChatScrollAnchor, takeLinkedChatPosition, 
 
 /** Window after a tail shrink or virtualizer mount during which layout clamps cannot pause following. */
 const TAIL_COLLAPSE_SETTLE_MS = 160;
+
+/**
+ * Returns true while an inner disclosure (`ChatHeightMotion`) is actively owning
+ * frame-by-frame height transitions inside the viewport.
+ */
+function hasActiveLocalHeightMotion(el: HTMLElement): boolean {
+  return el.querySelector('[data-local-height-motion="true"]') !== null;
+}
 
 /** Standard WheelEvent deltaY is already OS-adjusted (including macOS Natural Scrolling). */
 function wheelDeltaImpliesTowardOlderMessages(e: WheelEvent): boolean {
@@ -99,6 +107,7 @@ export function useChatScrollViewport({
   const readingAnchorDirtyRef = useRef(false);
   const readingAnchorFrameRef = useRef<number | null>(null);
   const resizeFrameRef = useRef<number | null>(null);
+  const cancelMomentumScrollRef = useRef<(() => void) | null>(null);
   const tailCollapseSettlingUntilRef = useRef(0);
   const measuredScrollHeightRef = useRef(0);
   const measuredClientHeightRef = useRef(0);
@@ -225,6 +234,9 @@ export function useChatScrollViewport({
         setTowardLatest(false);
       }
 
+      cancelMomentumScrollRef.current?.();
+      cancelMomentumScrollRef.current = null;
+
       const virtual = chatVirtualScroll(el);
       if (virtual) {
         virtual.end(Boolean(opts?.smooth));
@@ -234,7 +246,15 @@ export function useChatScrollViewport({
         return;
       }
       if (opts?.smooth) {
-        el.scrollTo({ top: el.scrollHeight, behavior: chatScrollBehavior() });
+        cancelMomentumScrollRef.current = scrollChatToBottomWithMomentum(el, {
+          onFinish: () => {
+            cancelMomentumScrollRef.current = null;
+            measuredScrollHeightRef.current = el.scrollHeight;
+            measuredClientHeightRef.current = el.clientHeight;
+            recordScrollPosition(el);
+            updateAtBottom(isNearChatBottom(el));
+          },
+        });
         return;
       }
 
@@ -248,6 +268,8 @@ export function useChatScrollViewport({
   );
 
   const stopFollowing = useCallback(() => {
+    cancelMomentumScrollRef.current?.();
+    cancelMomentumScrollRef.current = null;
     const el = scrollRef.current;
     if (!el || el.scrollHeight <= el.clientHeight) return;
     recordScrollPosition(el);
@@ -273,11 +295,22 @@ export function useChatScrollViewport({
     const shrank = el.scrollHeight < measuredScrollHeightRef.current - 0.5;
     const grew = el.scrollHeight > measuredScrollHeightRef.current;
     const viewportShrank = el.clientHeight < measuredClientHeightRef.current;
-    if (followingRef.current && shrank) {
+    const localHeightAnimating = hasActiveLocalHeightMotion(el);
+    if (followingRef.current && (shrank || localHeightAnimating)) {
       tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
     }
     measuredScrollHeightRef.current = el.scrollHeight;
     measuredClientHeightRef.current = el.clientHeight;
+    // While a child ChatHeightMotion owns frame-by-frame height delta, keep the tail
+    // pinned directly without starting competing smooth/virtual index seeks.
+    if (localHeightAnimating && followingRef.current) {
+      if (chatScrollDistanceFromBottom(el) > 0.5) {
+        scrollChatToEnd(el);
+      }
+      recordScrollPosition(el);
+      updateAtBottom(isNearChatBottom(el));
+      return;
+    }
     // An unbuffered shrink is already clamped by the browser; only reassert the
     // tail when growth, viewport shrink, reply space, or a post-dip bounce left a gap.
     if (grew || viewportShrank || replySpaceChanged
@@ -292,7 +325,13 @@ export function useChatScrollViewport({
   const scheduleResize = useCallback(() => {
     const el = scrollRef.current;
     if (el && followingRef.current) {
-      if (el.scrollHeight < measuredScrollHeightRef.current - 0.5) {
+      if (hasActiveLocalHeightMotion(el)) {
+        tailCollapseSettlingUntilRef.current = performance.now() + TAIL_COLLAPSE_SETTLE_MS;
+        scrollChatToEnd(el);
+        measuredScrollHeightRef.current = el.scrollHeight;
+        measuredClientHeightRef.current = el.clientHeight;
+        recordScrollPosition(el);
+      } else if (el.scrollHeight < measuredScrollHeightRef.current - 0.5) {
         syncShrinkWhileFollowing(el);
       } else if (chatVirtualScroll(el)) {
         scrollChatToEnd(el);
@@ -379,6 +418,11 @@ export function useChatScrollViewport({
 
     const distFromBottom = chatScrollDistanceFromBottom(el);
     const near = distFromBottom <= CHAT_SCROLL_NEAR_BOTTOM_PX;
+    if (cancelMomentumScrollRef.current !== null) {
+      recordScrollPosition(el);
+      updateAtBottom(near);
+      return;
+    }
     const prevScrollTop = lastScrollTopRef.current;
     const prevDistFromBottom = lastDistanceFromBottomRef.current;
     // Upward user scroll moves scrollTop up while increasing distance from the tail
@@ -401,7 +445,7 @@ export function useChatScrollViewport({
       if (!near && !layoutChanged && delta !== 0) setTowardLatest(delta > 0);
     }
     const settlingTailCollapse = followingRef.current
-      && performance.now() < tailCollapseSettlingUntilRef.current;
+      && (performance.now() < tailCollapseSettlingUntilRef.current || hasActiveLocalHeightMotion(el));
     // A queued layout scroll can arrive before ResizeObserver's frame, or a
     // tool-log collapse / virtualization switch can clamp scrollTop right before
     // content grows back. Keep following unless the user actively scrolled away.
@@ -694,6 +738,8 @@ export function useChatScrollViewport({
     window.addEventListener('pointerup', endScrollbarDrag, true);
     window.addEventListener('pointercancel', endScrollbarDrag, true);
     return () => {
+      cancelMomentumScrollRef.current?.();
+      cancelMomentumScrollRef.current = null;
       endScrollbarDrag();
       viewportObserver.disconnect();
       root.removeEventListener('chat-scroll-reading', pauseForReading);

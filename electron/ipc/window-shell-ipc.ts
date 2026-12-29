@@ -4,10 +4,12 @@ import {
   BrowserWindow,
   clipboard,
   desktopCapturer,
+  screen,
   session,
   shell,
   type IpcMain,
   type IpcMainInvokeEvent,
+  type Rectangle,
   type WebContents,
 } from 'electron';
 
@@ -164,6 +166,54 @@ export function registerSessionPermissionHandlers(deps: {
   });
 }
 
+/**
+ * Computes expanded window bounds clamped to `workArea`, shifting origin only when
+ * needed to keep the expanded window completely inside the active display. Returns
+ * `null` if the window already satisfies the requested minimum dimensions.
+ */
+export function computeExpandedWindowBounds(
+  current: Rectangle,
+  workArea: Rectangle,
+  request: {
+    minWidth?: number;
+    minHeight?: number;
+    targetWidth?: number;
+    targetHeight?: number;
+  },
+): Rectangle | null {
+  const clampPositive = (value: number | undefined): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+
+  const desiredWidth = Math.max(
+    current.width,
+    clampPositive(request.minWidth),
+    clampPositive(request.targetWidth),
+  );
+  const desiredHeight = Math.max(
+    current.height,
+    clampPositive(request.minHeight),
+    clampPositive(request.targetHeight),
+  );
+
+  const clampedWidth = Math.min(desiredWidth, workArea.width);
+  const clampedHeight = Math.min(desiredHeight, workArea.height);
+  if (clampedWidth <= current.width && clampedHeight <= current.height) {
+    return null;
+  }
+
+  const maxX = workArea.x + Math.max(0, workArea.width - clampedWidth);
+  const maxY = workArea.y + Math.max(0, workArea.height - clampedHeight);
+  const nextX = Math.min(Math.max(current.x, workArea.x), maxX);
+  const nextY = Math.min(Math.max(current.y, workArea.y), maxY);
+
+  return {
+    x: nextX,
+    y: nextY,
+    width: clampedWidth,
+    height: clampedHeight,
+  };
+}
+
 export interface WindowShellIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   debugWindowLifecycle: boolean;
@@ -267,6 +317,35 @@ export function registerWindowShellIpc(ipcMain: IpcMain, deps: WindowShellIpcDep
     assertTrustedRenderer(event);
     const win = resolveFullscreenTargetWindow(event);
     return win ? win.isFullScreen() : false;
+  });
+
+  ipcMain.handle('window:ensure-bounds', (event, rawInput: unknown) => {
+    assertTrustedRenderer(event);
+    const win = resolveFullscreenTargetWindow(event);
+    if (!win || win.isDestroyed?.() || win.isMinimized?.() || win.isMaximized?.() || win.isFullScreen?.()) {
+      return { ok: false, resized: false };
+    }
+    const input = rawInput && typeof rawInput === 'object'
+      ? (rawInput as Record<string, unknown>)
+      : {};
+    const current = win.getBounds();
+    let workArea: Rectangle;
+    try {
+      workArea = screen.getDisplayMatching(current).workArea;
+    } catch {
+      return { ok: false, resized: false };
+    }
+    const next = computeExpandedWindowBounds(current, workArea, {
+      minWidth: typeof input.minWidth === 'number' ? input.minWidth : undefined,
+      minHeight: typeof input.minHeight === 'number' ? input.minHeight : undefined,
+      targetWidth: typeof input.targetWidth === 'number' ? input.targetWidth : undefined,
+      targetHeight: typeof input.targetHeight === 'number' ? input.targetHeight : undefined,
+    });
+    if (!next) {
+      return { ok: true, resized: false, bounds: current };
+    }
+    win.setBounds(next, false);
+    return { ok: true, resized: true, bounds: next };
   });
 
   const spacePopoutWindows = new Map<string, BrowserWindow>();

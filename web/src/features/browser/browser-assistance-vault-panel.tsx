@@ -21,6 +21,8 @@ export interface BrowserAssistanceVaultPanelProps {
   category: 'login' | 'mfa';
   site?: string;
   zh: boolean;
+  /** When hosted inside the surface-level credential modal, omit outer card framing. */
+  embeddedInDialog?: boolean;
   onResumed?: () => void;
 }
 
@@ -48,6 +50,7 @@ function AssistanceVaultPanelInner({
   category,
   site,
   zh,
+  embeddedInDialog = false,
   onResumed,
 }: BrowserAssistanceVaultPanelProps) {
   const formId = useId();
@@ -275,9 +278,13 @@ function AssistanceVaultPanelInner({
     }
   };
 
+  const frameClass = embeddedInDialog
+    ? 'space-y-3 text-xs'
+    : 'mx-2.5 mb-2.5 space-y-2 rounded-xl border border-edge-subtle bg-surface-grouped/70 p-2.5 text-xs';
+
   if (loading) {
     return (
-      <div className="mx-2.5 mb-2.5 space-y-2 rounded-xl border border-edge-subtle bg-surface-grouped/70 p-2.5">
+      <div className={embeddedInDialog ? 'space-y-2.5' : 'mx-2.5 mb-2.5 space-y-2 rounded-xl border border-edge-subtle bg-surface-grouped/70 p-2.5'}>
         <Skeleton className="h-3.5 w-36" />
         <Skeleton className="h-8 w-full rounded-lg" />
         <Skeleton className="h-8 w-full rounded-lg" />
@@ -287,7 +294,7 @@ function AssistanceVaultPanelInner({
 
   if (loadError) {
     return (
-      <div className="mx-2.5 mb-2.5 rounded-xl border border-edge-subtle bg-surface-grouped/70 px-2.5 py-2 text-xs text-fg-muted">
+      <div className={embeddedInDialog ? 'rounded-xl border border-edge-subtle bg-surface-grouped/70 px-3 py-2.5 text-xs text-fg-muted' : 'mx-2.5 mb-2.5 rounded-xl border border-edge-subtle bg-surface-grouped/70 px-2.5 py-2 text-xs text-fg-muted'}>
         {loadError}
       </div>
     );
@@ -301,7 +308,7 @@ function AssistanceVaultPanelInner({
   return (
     <div
       data-browser-assistance-vault={category}
-      className="mx-2.5 mb-2.5 space-y-2 rounded-xl border border-edge-subtle bg-surface-grouped/70 p-2.5 text-xs"
+      className={frameClass}
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-fg-muted">
         <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-fg">

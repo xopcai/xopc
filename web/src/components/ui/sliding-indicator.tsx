@@ -1,8 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/cn';
+import { measureOffsetBounds, type LayoutAnchorBounds } from '@/lib/layout-anchor';
 
-type IndicatorBounds = { x: number; y: number; width: number; height: number };
+type IndicatorBounds = LayoutAnchorBounds;
 
 /** Measure in scroll-content coordinates so scrolling never separates the surface from its item. */
 export function useSlidingIndicator(
@@ -19,20 +20,7 @@ export function useSlidingIndicator(
     if (!track) return;
     const measure = () => {
       const selected = track.querySelector<HTMLElement>(selectedSelector);
-      let x = 0;
-      let y = 0;
-      let ancestor: HTMLElement | null = selected;
-      while (ancestor && ancestor !== track) {
-        x += ancestor.offsetLeft;
-        y += ancestor.offsetTop;
-        ancestor = ancestor.offsetParent as HTMLElement | null;
-      }
-      const next = selected && selected.offsetWidth > 0 && selected.offsetHeight > 0 ? {
-        x: x + inset,
-        y: y + inset,
-        width: Math.max(0, selected.offsetWidth - inset * 2),
-        height: Math.max(0, selected.offsetHeight - inset * 2),
-      } : null;
+      const next = measureOffsetBounds(selected, track, inset);
       setBounds(previous => {
         if (previous?.x === next?.x && previous?.y === next?.y
           && previous?.width === next?.width && previous?.height === next?.height) return previous;

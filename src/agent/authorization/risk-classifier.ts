@@ -409,15 +409,13 @@ export function evaluateAuthorizationDecision(params: {
       ? ['approve', 'approve_session', 'deny']
       : ['approve', 'deny'];
 
-  // Explicit per-tool "ask" override always asks unless already remembered (and never auto-approves Tier 3).
+  // Asymmetric override semantics: explicit per-tool "ask" is a restrictive override, so it
+  // persists across upgrades, cannot be bypassed by session grants, and permits one-time approval only.
   if (explicitToolMode === 'ask') {
-    if (remembered && classification.tier !== 'tier3_high_risk') {
-      return { outcome: 'allow' };
-    }
     return {
       outcome: 'ask',
-      reason: classification.rationale ?? 'Tool policy requires confirmation.',
-      allowedDecisions: rememberAllowedDecisions,
+      reason: classification.rationale ?? 'Tool policy requires explicit one-time confirmation.',
+      allowedDecisions: ['approve', 'deny'],
     };
   }
 

@@ -38,8 +38,10 @@ import {
 } from '../../assistant/repository.js';
 import { PERSONAL_PERSONA_GUIDANCE } from '../../assistant/persona.js';
 import {
+  acknowledgeProactiveDeliveryReceipt,
   buildEventDeliveryDedupeKey,
   buildTaskSubjectKey,
+  getLastProactiveDeliveryRecord,
   isAssistantConversationDeliverable,
   isProactiveAccessible,
   proactiveDeliveryGovernor,
@@ -549,7 +551,22 @@ export class ProactivityService {
       let publishedDetails: ProactiveOutreachNotificationDetails | undefined;
       const published = runSqliteWriteTransaction((db) => {
         const currentState = getOutreachState(row.id, db);
-        if (currentState === 'published') return true;
+        if (currentState === 'published') {
+          const retryThread = getAttention(row.thread_id);
+          if (retryThread) {
+            publishedDetails = {
+              text: row.text ?? '',
+              authority: retryThread.authority,
+              threadId: retryThread.id,
+              subject: retryThread.subject,
+            };
+            return {
+              deliveryId: getLastProactiveDeliveryRecord(retryThread.owner_id)?.deliveryId,
+              ownerId: retryThread.owner_id,
+            };
+          }
+          return true;
+        }
         if (currentState !== 'ready') return false;
         const thread = getAttention(row.thread_id);
         if (!thread) return false;
@@ -582,6 +599,8 @@ export class ProactivityService {
           : typeof provenance?.eventId === 'string'
             ? provenance.eventId
             : undefined;
+        let reservedDeliveryId: string | undefined;
+        let reservedOwnerId = '';
         const reserved = proactiveDeliveryGovernor.tryReserveSlot({
           ownerId: thread.owner_id,
           conversationId: row.conversation_id,
@@ -595,6 +614,8 @@ export class ProactivityService {
           surface: 'personal',
         });
         if (!reserved.allowed) return false;
+        reservedDeliveryId = reserved.deliveryId;
+        reservedOwnerId = thread.owner_id;
         const delivered = appendProactiveTranscriptMessage({
           outreachId: row.id,
           threadId: thread.id,
@@ -611,13 +632,16 @@ export class ProactivityService {
           threadId: thread.id,
           subject: thread.subject,
         };
-        return true;
+        return { deliveryId: reservedDeliveryId, ownerId: reservedOwnerId };
       });
       if (!published) continue;
       try {
         emitSessionTranscriptUpdate({ conversationId: row.conversation_id });
         this.deps.notify(row.conversation_id, row.id, publishedDetails);
         markOutreachNotified(row.id, now);
+        if (typeof published === 'object' && published.ownerId) {
+          acknowledgeProactiveDeliveryReceipt(published.ownerId, published.deliveryId, now);
+        }
       } catch (err) { log.warn({ err, outreachId: row.id, phase: 'notify' }, 'Published proactive message synchronization will retry'); }
     }
   }

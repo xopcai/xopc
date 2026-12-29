@@ -72,7 +72,7 @@ type MenuItem = {
 
 function rowClass(collapsed: boolean, active: boolean): string {
   return cn(
-    'flex w-full select-none items-center text-[0.9375rem] font-medium transition-colors duration-150 ease-out',
+    'relative z-[1] flex w-full select-none items-center text-[0.9375rem] font-medium transition-colors duration-150 ease-out',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
     collapsed
       ? 'justify-center rounded-xl p-2.5 leading-6'

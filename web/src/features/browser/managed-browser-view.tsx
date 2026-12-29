@@ -29,6 +29,7 @@ import {
 } from './managed-browser-control';
 import { ManagedBrowserOverlay, type StageContentRect } from './managed-browser-overlay';
 import { ManagedBrowserVaultMenu } from './managed-browser-vault-menu';
+import { useBrowserTabSnapshots } from './use-browser-tab-strip-motion';
 import { useManagedBrowserMedia } from './use-managed-browser-media';
 import { useRageClickHint } from './use-rage-click';
 
@@ -912,6 +913,14 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
   }, [ended, frameReconnecting, frameUrl, media.telemetry.fps, media.telemetry.quality, media.telemetry.rttMs, privacyPaused, showVideo, status?.webrtcAvailable, zh]);
 
   const sessionTabs = status?.tabs ?? [];
+  const { snapshots: tabSnapshots, captureActiveTab } = useBrowserTabSnapshots({
+    tabs: sessionTabs,
+    showVideo,
+    videoRef: media.videoRef,
+    imgRef,
+    frameUrl,
+    paused: privacyPaused || ended,
+  });
   const focusedVaultHint = useMemo(() => {
     const focus = media.remoteFocus;
     if (!focus?.editable) return null;
@@ -942,6 +951,9 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           onTakeover={() => { void changeControl('takeover'); }}
           onHandback={() => { void changeControl('handback'); }}
           onStop={() => { void stopTask(); }}
+          takeoverNudgeCount={rageHint.pulseCount}
+          takeoverHintVisible={rageHint.hintVisible}
+          onDismissTakeoverHint={rageHint.dismissHint}
           onClose={() => useRightWorkspaceStore.getState().setOpen(false, conversationId)}
         />
       ) : null}
@@ -952,6 +964,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
           tabs={sessionTabs}
           zh={zh}
           ownControl={ownControl}
+          tabSnapshots={tabSnapshots}
           agentActive={Boolean(
             !ended
             && !privacyPaused
@@ -961,9 +974,18 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             && !status.approvalPending
             && !status.takeoverPending,
           )}
-          onSelectTab={(tabId) => { void sendInput({ kind: 'tab', action: 'activate', tabId }); }}
-          onCloseTab={(tabId) => { void sendInput({ kind: 'tab', action: 'close', tabId }); }}
-          onNewTab={() => { void sendInput({ kind: 'tab', action: 'create' }); }}
+          onSelectTab={(tabId) => {
+            captureActiveTab();
+            void sendInput({ kind: 'tab', action: 'activate', tabId });
+          }}
+          onCloseTab={(tabId) => {
+            captureActiveTab();
+            void sendInput({ kind: 'tab', action: 'close', tabId });
+          }}
+          onNewTab={() => {
+            captureActiveTab();
+            void sendInput({ kind: 'tab', action: 'create' });
+          }}
         />
       ) : null}
 
@@ -1131,26 +1153,6 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
 
       {!embedded && error ? <div role="alert" className="border-b border-edge bg-rose-500/5 px-3.5 py-1.5 text-xs text-rose-500">{error}</div> : null}
 
-      {!embedded && rageHint.hintVisible ? (
-        <div
-          role="status"
-          data-rage-click-hint
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle bg-accent-soft px-3.5 py-1.5 text-xs text-accent-fg"
-        >
-          <span>{zh ? '当前为只读观看模式，点击「接管」即可直接操作网页' : 'Preview is read-only — take control to interact with this page'}</span>
-          <button
-            type="button"
-            onClick={() => {
-              rageHint.dismissHint();
-              void changeControl('takeover');
-            }}
-            className="shrink-0 cursor-pointer rounded-md bg-accent px-2 py-0.5 text-xs font-medium text-white hover:opacity-90"
-          >
-            {zh ? '接管' : 'Take control'}
-          </button>
-        </div>
-      ) : null}
-
       {/* Full-height interactive browser viewport */}
       <div
         ref={stageRef}
@@ -1285,6 +1287,8 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             overlay={activeOverlay}
             statusPhase={status?.status}
             ownControl={ownControl}
+            requestingControl={Boolean(status?.takeoverPending)}
+            pointerTargetRef={stageRef}
             hasFrame={showVideo || hasFrame}
             hasInPageOverlay={hasInPageOverlay}
             pendingApproval={pendingApproval}

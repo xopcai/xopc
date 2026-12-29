@@ -499,6 +499,14 @@ const electronApi = {
       return () => ipcRenderer.removeListener('window:fullscreen-changed', handler);
     },
   },
+  windowResize: {
+    ensureBounds: (input) =>
+      ipcRenderer.invoke('window:ensure-bounds', input) as Promise<{
+        ok: boolean;
+        resized: boolean;
+        bounds?: BrowserBounds;
+      }>,
+  },
   spacePopout: {
     open: (input: { extensionId: string; title?: string; alwaysOnTop?: boolean }) =>
       ipcRenderer.invoke('window:open-space-popout', input) as Promise<{ ok: true } | { ok: false; error: string }>,

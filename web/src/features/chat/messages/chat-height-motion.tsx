@@ -2,7 +2,12 @@ import { motion } from 'motion/react';
 import { useState, type ReactNode } from 'react';
 
 import { cn } from '@/lib/cn';
-import { UI_SPRING } from '@/lib/motion';
+import {
+  resolveScaledDuration,
+  resolveScaledSpring,
+  UI_SPRING,
+  useAnimationSpeed,
+} from '@/lib/motion';
 
 export interface ChatHeightMotionProps {
   /** Whether the collapsible content slot is expanded. */
@@ -31,6 +36,7 @@ export function ChatHeightMotion({
 }: ChatHeightMotionProps) {
   const [animating, setAnimating] = useState(false);
   const [settledOpen, setSettledOpen] = useState(open);
+  const speed = useAnimationSpeed();
 
   if (!keepMounted && !open) return null;
 
@@ -41,8 +47,8 @@ export function ChatHeightMotion({
       initial={false}
       animate={open ? { height: 'auto', opacity: 1 } : { height: 0, opacity: 0 }}
       transition={{
-        height: UI_SPRING,
-        opacity: { duration: 0.16, ease: 'easeOut' },
+        height: resolveScaledSpring(UI_SPRING, speed),
+        opacity: { duration: resolveScaledDuration(0.16, speed), ease: 'easeOut' },
       }}
       onAnimationStart={() => setAnimating(true)}
       onAnimationComplete={() => {
