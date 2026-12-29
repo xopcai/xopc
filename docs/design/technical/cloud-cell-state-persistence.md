@@ -24,6 +24,7 @@ In Fly.io Cloud Cell deployments, local NVMe Volumes are host-bound and billed c
 | `XOPC_STATE_SYNC_DEBOUNCE_MS` | No | `15000` | Debounce window after skill/plugin/extension/config mutations. |
 | `XOPC_STATE_SYNC_INTERVAL_MS` | No | `600000` | Periodic safety-net sync interval (10 min). |
 | `XOPC_STATE_SYNC_RETENTION_LAST` / `DAILY` | No | `10` / `7` | Retention policy for automatic 24h `restic forget --prune`. |
+| `XOPC_CLOUD_FRESH_TENANT` | No | `false` | Set `true` **only** when the control plane guarantees a brand-new tenant with zero prior snapshots. Skips synchronous entrypoint Restic/Litestream restore and lets `CloudStateSyncService` initialize the Restic repository asynchronously after Gateway readiness. |
 
 All `RESTIC_*` and `XOPC_STATE_SYNC_*` variables are stripped from Agent tool subprocess environments in `src/agent/sandbox/sanitize-env-vars.ts`.
 
@@ -62,7 +63,7 @@ Exposes `stateSync` (`enabled`, `inProgress`, `dirty`, `lastAttemptAtMs`, `lastS
 1. **Tenant provisioning**: Generate a per-tenant `XOPC_STATE_SYNC_PASSWORD` and inject it alongside `LITESTREAM_*` when creating the Fly Machine.
 2. **Hibernation gating**: Only mark `last_full_backup_at` after `/internal/quiesce` returns `quiesced === true && walCheckpointed === true && (filesSynced === true || !stateSyncEnabled)`.
 3. **Cold-volume reclamation (cost optimization)**: For tenants continuously hibernated beyond the inactivity window (e.g., 7–14 days) with `last_full_backup_at >= last_activity_at`, destroy both the Fly Machine and Fly Volume and mark the tenant `archived_cold`.
-4. **Cold wake & host failover**: Provision a fresh Machine + empty Volume in any healthy region/host with the same `LITESTREAM_*` and `XOPC_STATE_SYNC_*` secrets. `cloud-cell-entrypoint.sh` restores `xopc.db` via Litestream and state files via Restic (failing closed on network/auth errors to prevent empty-volume clobber), then `ExtensionLoader` self-heals any missing extension `node_modules` on startup.
+4. **Cold wake & host failover**: Provision a fresh Machine + empty Volume in any healthy region/host with the same `LITESTREAM_*` and `XOPC_STATE_SYNC_*` secrets. `cloud-cell-entrypoint.sh` restores `xopc.db` via Litestream and state files via single-pass Restic **in parallel** (failing closed on network/auth errors to prevent empty-volume clobber), then `ExtensionLoader` defers non-bundled extension `node_modules` self-healing past `/internal/readiness` so startup stays fast.
 
 ## Local Smoke Verification
 

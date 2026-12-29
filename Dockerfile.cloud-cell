@@ -37,27 +37,12 @@ RUN pnpm install --offline --frozen-lockfile \
       --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
       --config.supportedArchitectures.libc=glibc
 
-RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm run build:node
-
-FROM build AS runtime-assets
-
-ENV CI=true \
-    NODE_ENV=production \
-    PNPM_HOME=/pnpm \
-    PATH=/pnpm:$PATH
-
-RUN cp -LR node_modules/playwright-core /tmp/xopc-playwright-core && \
-    rm -rf node_modules .pnpm && \
-    find . -type d -name node_modules -prune -exec rm -rf '{}' + && \
-    pnpm install --offline --prod --frozen-lockfile \
-      --config.store-dir=/pnpm/store \
-      --config.supportedArchitectures.os=linux \
-      --config.supportedArchitectures.cpu="$(node -p 'process.arch')" \
-      --config.supportedArchitectures.libc=glibc && \
-    mkdir -p node_modules/playwright-core && \
-    cp -R /tmp/xopc-playwright-core/. node_modules/playwright-core/ && \
-    rm -rf /tmp/xopc-playwright-core && \
-    find dist -type f \( -name '*.map' -o -name '*.tsbuildinfo' \) -delete
+RUN NODE_OPTIONS=--max-old-space-size=4096 node scripts/prepare-cloud-cell-runtime.mjs \
+      --out /app/cloud-cell-runtime \
+      --os linux \
+      --cpu "$(node -p 'process.arch')" \
+      --libc glibc \
+      --store-dir /pnpm/store
 
 FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
 ARG XOPC_PNPM_VERSION
@@ -65,6 +50,7 @@ ARG XOPC_APT_MIRROR=""
 ARG TARGETARCH=""
 ARG LITESTREAM_VERSION="0.3.13"
 ARG RESTIC_VERSION="0.20.0"
+ARG XOPC_INCLUDE_CHROMIUM="true"
 
 LABEL org.opencontainers.image.source="https://github.com/xopcai/xopc" \
       org.opencontainers.image.url="https://github.com/xopcai/xopc" \
@@ -85,7 +71,7 @@ ENV NODE_ENV=production \
     XOPC_LOG_DIR=/home/node/.xopc/logs \
     XOPC_CLOUD_CONTROL_HOST=0.0.0.0 \
     XOPC_CLOUD_CONTROL_PORT=18799 \
-    NODE_COMPILE_CACHE=/home/node/.xopc/.cache/node-compile-cache \
+    NODE_COMPILE_CACHE=/var/cache/node-compile-cache \
     NODE_OPTIONS=--max-old-space-size=1024 \
     PLAYWRIGHT_BROWSERS_PATH=/home/node/.cache/ms-playwright \
     npm_config_cache=/tmp/.npm \
@@ -117,66 +103,70 @@ RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=
     chmod 755 /usr/local/bin/restic && \
     rm -f "/tmp/${RESTIC_ASSET}" /tmp/restic.SHA256SUMS
 
-COPY --from=runtime-assets --chown=node:node /app/dist ./dist
-COPY --from=runtime-assets --chown=node:node /app/.pnpm ./.pnpm
-COPY --from=runtime-assets --chown=node:node /app/node_modules ./node_modules
-COPY --from=runtime-assets --chown=node:node /app/package.json ./package.json
-COPY --from=runtime-assets --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=runtime-assets --chown=node:node /app/skills ./skills
-COPY --from=runtime-assets --chown=node:node /app/extensions ./extensions
-COPY --from=runtime-assets --chown=node:node /app/packages ./packages
+COPY --from=build --chown=node:node /app/cloud-cell-runtime ./
 
 RUN npm install --global "pnpm@${XOPC_PNPM_VERSION}" && \
-    ln -sf /app/dist/src/cli/bin.js /usr/local/bin/xopc && \
-    chmod 755 /app/dist/src/cli/bin.js && \
+    ln -sf /app/dist/gateway/server/index.js /usr/local/bin/xopc && \
+    chmod 755 /app/dist/gateway/server/index.js /app/dist/src/cli/bin.js && \
     install -d -m 0700 -o node -g node \
       /home/node/.xopc \
       /home/node/.xopc/workspace \
       /home/node/.xopc/logs \
-      /home/node/.config/xopc \
-      /var/cache/node-compile-cache
+      /home/node/.config/xopc && \
+    install -d -m 0755 -o node -g node /var/cache/node-compile-cache && \
+    gosu node env NODE_COMPILE_CACHE=/var/cache/node-compile-cache XOPC_PREWARM_COMPILE_CACHE=1 \
+      node /app/dist/gateway/server/index.js gateway --bind lan --port 18790 && \
+    chmod -R a+rX,a-w /var/cache/node-compile-cache
 
 # Preinstall lazy-launched Playwright Chromium + CJK font for managed cloud browsing & WebRTC takeover.
 # Stored under /home/node/.cache/ms-playwright (outside the /home/node/.xopc volume mount) and never started at boot.
+# Pass --build-arg XOPC_INCLUDE_CHROMIUM=false for browserless Cells that delegate to an external Browser Endpoint.
 RUN --mount=type=cache,id=xopc-bookworm-apt-cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=xopc-bookworm-apt-lists,target=/var/lib/apt,sharing=locked \
-    apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-wqy-zenhei && \
-    node /app/node_modules/playwright-core/cli.js install --with-deps chromium && \
-    chown -R node:node "$PLAYWRIGHT_BROWSERS_PATH" && \
-    rm -rf /var/lib/apt/lists/*
+    if [ "$XOPC_INCLUDE_CHROMIUM" = "true" ]; then \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update && \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-wqy-zenhei && \
+      node /app/node_modules/playwright-core/cli.js install --with-deps chromium && \
+      chown -R node:node "$PLAYWRIGHT_BROWSERS_PATH" && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
 
 RUN cat <<'EOF' > /usr/local/bin/cloud-cell-entrypoint.sh
 #!/bin/bash
 set -euo pipefail
+now_ms() { date +%s%3N 2>/dev/null || echo 0; }
+BOOT_T0="${XOPC_ENTRYPOINT_T0:-$(now_ms)}"
 STATE_DIR="${XOPC_STATE_DIR:-/home/node/.xopc}"
-mkdir -p "$STATE_DIR" \
-  "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" \
-  "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" \
-  "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" \
-  /home/node/.config/xopc
+STATE_DIR="${STATE_DIR%/}"
 if [ "$(id -u)" = "0" ]; then
-  # Install optional XOPC Cloud Egress Proxy public CA cert into system OpenSSL & Chromium NSS trust stores.
+  mkdir -p "$STATE_DIR" \
+    "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" \
+    "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" \
+    /home/node/.config/xopc
+  CA_T0="$(now_ms)"
+  # Fast-path Egress Proxy CA trust (<2ms): append PEM directly to system CA bundle instead of running
+  # slow `update-ca-certificates` rehash on every boot. Chromium NSS trust runs asynchronously after privilege drop.
   if [ -n "${XOPC_EGRESS_CA_CERT_PEM:-}" ]; then
     printf '%b\n' "$XOPC_EGRESS_CA_CERT_PEM" > /usr/local/share/ca-certificates/xopc-egress-ca.crt
     cp /usr/local/share/ca-certificates/xopc-egress-ca.crt /etc/ssl/certs/xopc-egress-ca.pem
     chmod 644 /usr/local/share/ca-certificates/xopc-egress-ca.crt /etc/ssl/certs/xopc-egress-ca.pem
-    update-ca-certificates >/dev/null 2>&1 || true
-    mkdir -p /home/node/.pki/nssdb
-    if [ ! -f /home/node/.pki/nssdb/cert9.db ]; then
-      certutil -d sql:/home/node/.pki/nssdb -N --empty-password >/dev/null 2>&1 || true
+    if [ ! -f /etc/ssl/certs/ca-certificates.crt.orig ]; then
+      cp /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt.orig
     fi
-    certutil -d sql:/home/node/.pki/nssdb -D -n "XOPC Egress CA" >/dev/null 2>&1 || true
-    certutil -d sql:/home/node/.pki/nssdb -A -t "C,," -n "XOPC Egress CA" -i /etc/ssl/certs/xopc-egress-ca.pem >/dev/null 2>&1 || true
-    chown -R node:node /home/node/.pki
+    cat /etc/ssl/certs/ca-certificates.crt.orig /etc/ssl/certs/xopc-egress-ca.pem > /etc/ssl/certs/ca-certificates.crt
+    chmod 644 /etc/ssl/certs/ca-certificates.crt
   fi
+  CA_MS="$(( $(now_ms) - CA_T0 ))"
+  CHOWN_T0="$(now_ms)"
   if [ "$(stat -c '%u' "$STATE_DIR" 2>/dev/null || echo 0)" != "1000" ]; then
     chown -R node:node "$STATE_DIR" /home/node/.config/xopc
   else
-    chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" "${NODE_COMPILE_CACHE:-${STATE_DIR}/.cache/node-compile-cache}" /home/node/.config/xopc 2>/dev/null || true
+    chown node:node "$STATE_DIR" "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" /home/node/.config/xopc 2>/dev/null || true
   fi
+  CHOWN_MS="$(( $(now_ms) - CHOWN_T0 ))"
   # Layer 2 L4 Kernel Egress Lock (runs once as root right before permanently dropping privileges via gosu).
   # Complements Fly.io host-level Network Policy by restricting destination IPs to Fly 6PN proxy, fdaa::3 DNS, and optional TURN relays.
+  NFT_T0="$(now_ms)"
   if [ "${XOPC_EGRESS_L4_LOCK:-}" = "true" ] && [ -n "${HTTP_PROXY:-}" ] && command -v nft >/dev/null 2>&1; then
     ORG_6PN_PREFIX="fdaa::/16"
     if [ -r /proc/net/if_inet6 ]; then
@@ -225,7 +215,15 @@ if [ "$(id -u)" = "0" ]; then
     fi
     rm -f "$NFT_CONF"
   fi
+  NFT_MS="$(( $(now_ms) - NFT_T0 ))"
+  export XOPC_ENTRYPOINT_T0="$BOOT_T0" XOPC_ENTRYPOINT_CA_MS="$CA_MS" XOPC_ENTRYPOINT_CHOWN_MS="$CHOWN_MS" XOPC_ENTRYPOINT_NFT_MS="$NFT_MS"
   exec gosu node "$0" "$@"
+fi
+if [ -z "${XOPC_ENTRYPOINT_T0:-}" ]; then
+  mkdir -p "$STATE_DIR" \
+    "${XOPC_WORKSPACE:-${STATE_DIR}/workspace}" \
+    "${XOPC_LOG_DIR:-${STATE_DIR}/logs}" \
+    /home/node/.config/xopc
 fi
 
 if [ -f /etc/ssl/certs/xopc-egress-ca.pem ]; then
@@ -234,6 +232,17 @@ if [ -f /etc/ssl/certs/xopc-egress-ca.pem ]; then
   export REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
   export PIP_CERT="/etc/ssl/certs/ca-certificates.crt"
   export NODE_USE_ENV_PROXY="1"
+  # Populate Chromium's NSS trust store in the background (tini reaps it); Chromium is lazy-launched.
+  if [ -d "${PLAYWRIGHT_BROWSERS_PATH:-/home/node/.cache/ms-playwright}" ] && command -v certutil >/dev/null 2>&1; then
+    (
+      mkdir -p /home/node/.pki/nssdb
+      if [ ! -f /home/node/.pki/nssdb/cert9.db ]; then
+        certutil -d sql:/home/node/.pki/nssdb -N --empty-password >/dev/null 2>&1 || true
+      fi
+      certutil -d sql:/home/node/.pki/nssdb -D -n "XOPC Egress CA" >/dev/null 2>&1 || true
+      certutil -d sql:/home/node/.pki/nssdb -A -t "C,," -n "XOPC Egress CA" -i /etc/ssl/certs/xopc-egress-ca.pem >/dev/null 2>&1 || true
+    ) </dev/null >/dev/null 2>&1 &
+  fi
 fi
 
 # Record whether this volume already contains persisted state BEFORE Litestream restores xopc.db,
@@ -243,91 +252,21 @@ if [ -f "${STATE_DIR}/xopc.db" ] || [ -f "${STATE_DIR}/xopc.json" ]; then
   HAS_PREEXISTING_STATE=1
 fi
 
-SYNC_BUCKET="${XOPC_STATE_SYNC_S3_BUCKET:-${LITESTREAM_S3_BUCKET:-}}"
-SYNC_ENDPOINT="${XOPC_STATE_SYNC_S3_ENDPOINT:-${LITESTREAM_S3_ENDPOINT:-}}"
-SYNC_REGION="${XOPC_STATE_SYNC_S3_REGION:-${LITESTREAM_S3_REGION:-auto}}"
-SYNC_PREFIX="${XOPC_STATE_SYNC_S3_PREFIX:-cells-state}"
-SYNC_TENANT_ID="${XOPC_CLOUD_TENANT_ID:-${XOPC_WORKSPACE_ID:-default}}"
-SYNC_AK="${XOPC_STATE_SYNC_ACCESS_KEY_ID:-${LITESTREAM_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}}"
-SYNC_SK="${XOPC_STATE_SYNC_SECRET_ACCESS_KEY:-${LITESTREAM_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}}"
-SYNC_ENABLED_RAW="$(printf '%s' "${XOPC_STATE_SYNC_ENABLED:-}" | tr '[:upper:]' '[:lower:]')"
-
-if [ "$SYNC_ENABLED_RAW" != "false" ] && [ "$SYNC_ENABLED_RAW" != "0" ] \
-  && [ -n "${XOPC_STATE_SYNC_PASSWORD:-}" ] && [ -n "$SYNC_BUCKET" ]; then
-  MARKER_FILE="${STATE_DIR}/.xopc-cell-initialized"
-  if [ ! -f "$MARKER_FILE" ]; then
-    CLEAN_ENDPOINT="${SYNC_ENDPOINT%/}"
-    if [ -n "$CLEAN_ENDPOINT" ]; then
-      RESTIC_REPO="s3:${CLEAN_ENDPOINT}/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
-    else
-      RESTIC_REPO="s3:s3.amazonaws.com/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
-    fi
-    run_restic() {
-      env \
-        RESTIC_REPOSITORY="$RESTIC_REPO" \
-        RESTIC_PASSWORD="$XOPC_STATE_SYNC_PASSWORD" \
-        RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/tmp/restic-cache}" \
-        AWS_ACCESS_KEY_ID="$SYNC_AK" \
-        AWS_SECRET_ACCESS_KEY="$SYNC_SK" \
-        AWS_DEFAULT_REGION="$SYNC_REGION" \
-        GOMEMLIMIT="128MiB" \
-        GOGC="20" \
-        restic "$@"
-    }
-    PROBE_ERR="/tmp/restic-probe.err"
-    rm -f "$PROBE_ERR"
-    if run_restic cat config >/dev/null 2>"$PROBE_ERR"; then
-      if [ "$HAS_PREEXISTING_STATE" = "1" ]; then
-        echo "[cloud-cell] state sync repo exists and volume already has local state; preserving local files" >&2
-      else
-        if ! SNAP_META="$(run_restic snapshots --no-lock --latest 1 --json 2>"$PROBE_ERR")"; then
-          echo "[cloud-cell] FATAL: failed to list restic snapshots; refusing to boot with empty volume" >&2
-          cat "$PROBE_ERR" >&2 || true
-          exit 1
-        fi
-        SNAP_SPEC="$(printf '%s' "$SNAP_META" | node -e '
-          const raw = require("node:fs").readFileSync(0, "utf8").trim();
-          if (!raw) process.exit(0);
-          const list = JSON.parse(raw);
-          if (!Array.isArray(list) || list.length === 0) process.exit(0);
-          const snap = list[list.length - 1];
-          const id = snap.short_id || snap.id;
-          const p = Array.isArray(snap.paths) && snap.paths[0] ? snap.paths[0] : "";
-          if (id && p) process.stdout.write(`${id}:${p}`);
-        ')"
-        if [ -n "$SNAP_SPEC" ]; then
-          echo "[cloud-cell] restoring state files from restic snapshot ${SNAP_SPEC%%:*}" >&2
-          if ! run_restic restore --no-lock "$SNAP_SPEC" --target "$STATE_DIR"; then
-            echo "[cloud-cell] FATAL: restic restore failed; refusing to boot with partial/empty state" >&2
-            exit 1
-          fi
-        else
-          echo "[cloud-cell] restic repo initialized with no snapshots yet; starting fresh" >&2
-        fi
-      fi
-      date -u +%s > "$MARKER_FILE"
-    elif grep -qiE "Is there a repository at the following location|config file does not exist|NoSuchKey|404" "$PROBE_ERR"; then
-      echo "[cloud-cell] initializing new restic state repository for tenant ${SYNC_TENANT_ID}" >&2
-      if ! run_restic init; then
-        echo "[cloud-cell] FATAL: restic init failed; refusing to boot" >&2
-        exit 1
-      fi
-      date -u +%s > "$MARKER_FILE"
-    else
-      echo "[cloud-cell] FATAL: restic repository probe failed; refusing to start with empty volume" >&2
-      cat "$PROBE_ERR" >&2 || true
-      exit 1
-    fi
-    rm -f "$PROBE_ERR"
-  fi
+FRESH_TENANT_RAW="$(printf '%s' "${XOPC_CLOUD_FRESH_TENANT:-}" | tr '[:upper:]' '[:lower:]')"
+IS_FRESH_TENANT=0
+if [ "$FRESH_TENANT_RAW" = "true" ] || [ "$FRESH_TENANT_RAW" = "1" ]; then
+  IS_FRESH_TENANT=1
 fi
 
+# Generate Litestream config upfront so Litestream restore and Restic restore can run in parallel.
+DB_PATH="${STATE_DIR}/xopc.db"
+CFG_PATH="/tmp/litestream.yml"
+LITESTREAM_RESTORE_PID=""
+LITESTREAM_RESTORE_T0="$(now_ms)"
 if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then
-  DB_PATH="${STATE_DIR}/xopc.db"
   TENANT_ID="${XOPC_CLOUD_TENANT_ID:-default}"
   PREFIX="${LITESTREAM_S3_PREFIX:-cells}"
   REGION="${LITESTREAM_S3_REGION:-auto}"
-  CFG_PATH="/tmp/litestream.yml"
   umask 077
   {
     printf 'dbs:\n'
@@ -345,11 +284,108 @@ if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then
     printf '        retention: 168h\n'
   } > "$CFG_PATH"
 
-  if [ ! -f "$DB_PATH" ]; then
-    litestream restore -if-db-not-exists -if-replica-exists -config "$CFG_PATH" "$DB_PATH" \
-      || echo "[cloud-cell] litestream restore skipped or replica absent; starting fresh" >&2
+  if [ ! -f "$DB_PATH" ] && { [ "$IS_FRESH_TENANT" = "0" ] || [ "$HAS_PREEXISTING_STATE" = "1" ]; }; then
+    (
+      litestream restore -if-db-not-exists -if-replica-exists -config "$CFG_PATH" "$DB_PATH" \
+        || echo "[cloud-cell] litestream restore skipped or replica absent; starting fresh" >&2
+    ) &
+    LITESTREAM_RESTORE_PID=$!
   fi
+fi
 
+SYNC_BUCKET="${XOPC_STATE_SYNC_S3_BUCKET:-${LITESTREAM_S3_BUCKET:-}}"
+SYNC_ENDPOINT="${XOPC_STATE_SYNC_S3_ENDPOINT:-${LITESTREAM_S3_ENDPOINT:-}}"
+SYNC_REGION="${XOPC_STATE_SYNC_S3_REGION:-${LITESTREAM_S3_REGION:-auto}}"
+SYNC_PREFIX="${XOPC_STATE_SYNC_S3_PREFIX:-cells-state}"
+SYNC_TENANT_ID="${XOPC_CLOUD_TENANT_ID:-${XOPC_WORKSPACE_ID:-default}}"
+SYNC_AK="${XOPC_STATE_SYNC_ACCESS_KEY_ID:-${LITESTREAM_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}}"
+SYNC_SK="${XOPC_STATE_SYNC_SECRET_ACCESS_KEY:-${LITESTREAM_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}}"
+SYNC_ENABLED_RAW="$(printf '%s' "${XOPC_STATE_SYNC_ENABLED:-}" | tr '[:upper:]' '[:lower:]')"
+
+RESTIC_MS=0
+if [ "$SYNC_ENABLED_RAW" != "false" ] && [ "$SYNC_ENABLED_RAW" != "0" ] \
+  && [ -n "${XOPC_STATE_SYNC_PASSWORD:-}" ] && [ -n "$SYNC_BUCKET" ]; then
+  MARKER_FILE="${STATE_DIR}/.xopc-cell-initialized"
+  if [ ! -f "$MARKER_FILE" ]; then
+    if [ "$IS_FRESH_TENANT" = "1" ] && [ "$HAS_PREEXISTING_STATE" = "0" ]; then
+      # Control plane confirmed a brand-new tenant: skip synchronous restic probe/init here;
+      # CloudStateSyncService initializes the repository asynchronously after Gateway boots.
+      echo "[cloud-cell] fresh tenant fast-path: deferring restic repository init to background" >&2
+    else
+      RESTIC_T0="$(now_ms)"
+      CLEAN_ENDPOINT="${SYNC_ENDPOINT%/}"
+      if [ -n "$CLEAN_ENDPOINT" ]; then
+        RESTIC_REPO="s3:${CLEAN_ENDPOINT}/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
+      else
+        RESTIC_REPO="s3:s3.amazonaws.com/${SYNC_BUCKET}/${SYNC_PREFIX}/${SYNC_TENANT_ID}"
+      fi
+      run_restic() {
+        env \
+          RESTIC_REPOSITORY="$RESTIC_REPO" \
+          RESTIC_PASSWORD="$XOPC_STATE_SYNC_PASSWORD" \
+          RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/tmp/restic-cache}" \
+          AWS_ACCESS_KEY_ID="$SYNC_AK" \
+          AWS_SECRET_ACCESS_KEY="$SYNC_SK" \
+          AWS_DEFAULT_REGION="$SYNC_REGION" \
+          GOMEMLIMIT="128MiB" \
+          GOGC="20" \
+          restic "$@"
+      }
+      PROBE_ERR="/tmp/restic-probe.err"
+      rm -f "$PROBE_ERR"
+      if [ "$HAS_PREEXISTING_STATE" = "1" ]; then
+        if run_restic cat config >/dev/null 2>"$PROBE_ERR"; then
+          echo "[cloud-cell] state sync repo exists and volume already has local state; preserving local files" >&2
+          date -u +%s > "$MARKER_FILE"
+        elif grep -qiE "Is there a repository at the following location|config file does not exist|NoSuchKey|404" "$PROBE_ERR"; then
+          echo "[cloud-cell] initializing new restic state repository for tenant ${SYNC_TENANT_ID}" >&2
+          if ! run_restic init; then
+            echo "[cloud-cell] FATAL: restic init failed; refusing to boot" >&2
+            exit 1
+          fi
+          date -u +%s > "$MARKER_FILE"
+        else
+          echo "[cloud-cell] FATAL: restic repository probe failed; refusing to start" >&2
+          cat "$PROBE_ERR" >&2 || true
+          exit 1
+        fi
+      else
+        # Single-invocation restore collapses 3x scrypt KDF + node JSON parsing into 1 restic call.
+        if run_restic restore --no-lock "latest:${STATE_DIR}" --target "$STATE_DIR" 2>"$PROBE_ERR"; then
+          echo "[cloud-cell] restored state files from latest restic snapshot" >&2
+          date -u +%s > "$MARKER_FILE"
+        elif grep -qiE "no snapshot found|latest snapshot.*not found" "$PROBE_ERR"; then
+          echo "[cloud-cell] restic repo initialized with no snapshots yet; starting fresh" >&2
+          date -u +%s > "$MARKER_FILE"
+        elif grep -qiE "Is there a repository at the following location|config file does not exist|NoSuchKey|404" "$PROBE_ERR"; then
+          echo "[cloud-cell] initializing new restic state repository for tenant ${SYNC_TENANT_ID}" >&2
+          if ! run_restic init; then
+            echo "[cloud-cell] FATAL: restic init failed; refusing to boot" >&2
+            exit 1
+          fi
+          date -u +%s > "$MARKER_FILE"
+        else
+          echo "[cloud-cell] FATAL: restic restore failed; refusing to boot with empty volume" >&2
+          cat "$PROBE_ERR" >&2 || true
+          exit 1
+        fi
+      fi
+      rm -f "$PROBE_ERR"
+      RESTIC_MS="$(( $(now_ms) - RESTIC_T0 ))"
+    fi
+  fi
+fi
+
+LITESTREAM_RESTORE_MS=0
+if [ -n "$LITESTREAM_RESTORE_PID" ]; then
+  wait "$LITESTREAM_RESTORE_PID" || true
+  LITESTREAM_RESTORE_MS="$(( $(now_ms) - LITESTREAM_RESTORE_T0 ))"
+fi
+
+ENTRYPOINT_TOTAL_MS="$(( $(now_ms) - BOOT_T0 ))"
+echo "[cloud-cell] entrypoint timings: total=${ENTRYPOINT_TOTAL_MS}ms ca=${XOPC_ENTRYPOINT_CA_MS:-0}ms chown=${XOPC_ENTRYPOINT_CHOWN_MS:-0}ms nft=${XOPC_ENTRYPOINT_NFT_MS:-0}ms restic=${RESTIC_MS}ms litestream_restore=${LITESTREAM_RESTORE_MS}ms fresh=${IS_FRESH_TENANT}" >&2
+
+if [ -n "${LITESTREAM_S3_BUCKET:-}" ]; then
   printf -v EXEC_CMD '%q ' "$@"
   exec litestream replicate -config "$CFG_PATH" -exec "${EXEC_CMD% }"
 fi
@@ -360,8 +396,8 @@ RUN chmod 755 /usr/local/bin/cloud-cell-entrypoint.sh
 
 EXPOSE 18790 18799
 
-HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=12 \
+HEALTHCHECK --interval=2s --timeout=2s --start-period=2s --retries=30 \
   CMD sh -c 'printf "header = \"Authorization: Bearer %s\"\n" "$XOPC_CLOUD_CONTROL_TOKEN" | curl -fsS -K - "http://127.0.0.1:${XOPC_CLOUD_CONTROL_PORT:-18799}/internal/readiness"' || exit 1
 
 ENTRYPOINT ["tini", "-s", "--", "/usr/local/bin/cloud-cell-entrypoint.sh"]
-CMD ["node", "dist/src/cli/bin.js", "gateway", "--bind", "lan", "--port", "18790"]
+CMD ["node", "/app/dist/gateway/server/index.js", "gateway", "--bind", "lan", "--port", "18790"]

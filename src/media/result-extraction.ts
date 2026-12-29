@@ -4,10 +4,6 @@ import { open, lstat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 
-import AdmZip from 'adm-zip';
-import { DOMParser } from 'linkedom';
-import * as XLSX from 'xlsx';
-
 export interface ResultSection { id: string; title: string; offset: number; length: number; locator: Record<string, unknown> }
 export interface ResultExtractionInput {
   file?: string;
@@ -84,6 +80,10 @@ export async function extractResult(input: ResultExtractionInput) {
     } finally { await task.destroy(); }
     limitations.push('Extracted PDF text; layout and visual content are not verified. Empty pages may require OCR.');
   } else if (extension === '.docx' || extension === '.pptx') {
+    const [{ default: AdmZip }, { DOMParser }] = await Promise.all([
+      import('adm-zip'),
+      import('linkedom'),
+    ]);
     const zip = new AdmZip(bytes);
     const entries = zip.getEntries().filter(entry => !entry.isDirectory && (extension === '.docx'
       ? entry.entryName === 'word/document.xml' : /^ppt\/slides\/slide\d+\.xml$/.test(entry.entryName)))
@@ -102,6 +102,7 @@ export async function extractResult(input: ResultExtractionInput) {
     }
     limitations.push('Extracted document text; embedded images, charts, comments and layout are not included.');
   } else if (['.xlsx', '.xls'].includes(extension)) {
+    const XLSX = await import('xlsx');
     const book = XLSX.read(bytes, { type: 'buffer', cellFormula: true, cellText: true });
     for (const sheet of book.SheetNames) {
       const data = book.Sheets[sheet]!;

@@ -77,7 +77,11 @@ import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
 import { getXopcCloudCatalogCoordinator } from '../providers/xopc-cloud-catalog-coordinator.js';
 import { applyXopcCloudCapabilitySetup } from './xopc-cloud-capability-setup.js';
-import { ensureCloudCellCatalogWarm, registerCloudCellCapabilitySetupRunner } from './cloud-cell-catalog-warm.js';
+import {
+  ensureCloudCellCapabilitiesConfigured,
+  ensureCloudCellCatalogWarm,
+  registerCloudCellCapabilitySetupRunner,
+} from './cloud-cell-catalog-warm.js';
 import { CloudStateSyncService } from './cloud-cell-state-sync.js';
 import type { CloudCellRuntimeHooks } from './cloud-cell-control.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
@@ -383,15 +387,6 @@ export class GatewayService {
     this.bus = new MessageBus();
     this.configPath = serviceConfig.configPath || resolveConfigPath();
     bootstrapApplicationStateSync();
-    const now = Date.now();
-    markStaleAiUsageEventsUnknown(now - 6 * 60 * 60 * 1000, now);
-    pruneAiUsageEvents(now - AI_USAGE_RETENTION_MS);
-    const cleanup = getSqliteDatabase();
-    cleanup.prepare('DELETE FROM next_turn_suggestion_feedback WHERE created_at < ?').run(now - 30 * 86_400_000);
-    cleanup.prepare('DELETE FROM next_turn_suggestion_outcomes WHERE delete_after <= ?').run(now);
-    cleanup.prepare(`DELETE FROM next_turn_suggestions WHERE expires_at <= ? AND NOT EXISTS (
-      SELECT 1 FROM json_each(CASE WHEN json_valid(schedule_json) THEN schedule_json END, '$.phases')
-      WHERE json_extract(value, '$.endAt') > ?)`).run(now, now);
     this.config = loadConfig(this.configPath);
     this.endpointTools.setProvidersEnabled(this.config.gateway?.deviceProvidersEnabled !== false);
     configureGatewayHttpProxy(this.config.gateway.outboundProxy);
@@ -1142,13 +1137,43 @@ export class GatewayService {
     return this.channelExtensionCoordinator.ensureChannelRuntimePlugin(channelId);
   }
 
+  private runStartupStorageMaintenance(): void {
+    if (!isXopcDatabaseOpen()) return;
+    try {
+      const now = Date.now();
+      markStaleAiUsageEventsUnknown(now - 6 * 60 * 60 * 1000, now);
+      pruneAiUsageEvents(now - AI_USAGE_RETENTION_MS);
+      const cleanup = getSqliteDatabase();
+      cleanup.prepare('DELETE FROM next_turn_suggestion_feedback WHERE created_at < ?').run(now - 30 * 86_400_000);
+      cleanup.prepare('DELETE FROM next_turn_suggestion_outcomes WHERE delete_after <= ?').run(now);
+      cleanup.prepare(`DELETE FROM next_turn_suggestions WHERE expires_at <= ? AND NOT EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(schedule_json) THEN schedule_json END, '$.phases')
+        WHERE json_extract(value, '$.endAt') > ?)`).run(now, now);
+    } catch (err) {
+      log.warn({ err }, 'Deferred startup SQLite retention cleanup failed');
+    }
+  }
+
   private schedulePostReadySidecars(): void {
     setImmediate(() => {
       if (!this.running || this.stopping) return;
+      this.runStartupStorageMaintenance();
+      this.videoGenerationWorker.start();
+      this.musicGenerationWorker.start();
+      this.mediaGenerationDelivery.start();
+      this.spaceWorker.start();
+      this.proactiveAutomationCoordinator.startConnectors();
+      this.proactiveAutomationCoordinator.tickProactivity();
       void this.channelExtensionCoordinator.runPostReadySidecars();
       if (!isCloudCellMode()) {
         void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
       }
+      void import('../share/share-auto.js')
+        .then(({ runStagingSweep }) => runStagingSweep(
+          [...new Set([getDefaultAgentId(), ...listAgentEntries().map((entry) => entry.id)])]
+            .map((agentId) => resolveAgentWorkspaceDir(agentId)),
+        ))
+        .catch((err) => log.warn({ err }, 'Share staging sweep failed'));
     }).unref();
   }
 
@@ -1261,7 +1286,7 @@ export class GatewayService {
         return false;
       });
       if (catalog.source !== 'none') {
-        void applyXopcCloudCapabilitySetup(this).catch((err) => {
+        void ensureCloudCellCapabilitiesConfigured().catch((err) => {
           log.warn({ err }, 'Initial XOPC Cloud capability auto-setup failed');
         });
       } else {
@@ -1269,7 +1294,7 @@ export class GatewayService {
       }
     }
     const defaultModel = getAgentDefaultModelRef();
-    if (defaultModel?.startsWith('xopc-cloud/') && catalog.source === 'none') {
+    if (!isCloudCellMode() && defaultModel?.startsWith('xopc-cloud/') && catalog.source === 'none') {
       const readiness = await trace.measure('model-catalog.initial-refresh', () =>
         catalogCoordinator.ensure({ reason: 'startup', network: 'if-empty', timeoutMs: 10_000 }));
       if (readiness.error) {
@@ -1336,12 +1361,6 @@ export class GatewayService {
     await this.proactiveAutomationCoordinator.initializeAutomationsAndProactivity(trace);
 
     await this.notesService.initialize();
-    this.videoGenerationWorker.start();
-    this.musicGenerationWorker.start();
-    this.mediaGenerationDelivery.start();
-    this.spaceWorker.start();
-
-    this.proactiveAutomationCoordinator.startConnectors();
 
     this.agentService.start().catch((err) => {
       log.error({ err }, 'Agent service error');
@@ -1353,7 +1372,7 @@ export class GatewayService {
       });
     }
 
-    if (this.serviceConfig.enableHotReload !== false) {
+    if (this.serviceConfig.enableHotReload !== false && !isCloudCellMode()) {
       this.configCoordinator.startHotReloader();
     }
 
@@ -1377,13 +1396,6 @@ export class GatewayService {
       wireTunnelEventsToGateway(this);
       wireP2pLinkEventsToGateway(this);
     }
-
-    void import('../share/share-auto.js')
-      .then(({ runStagingSweep }) => runStagingSweep(
-        [...new Set([getDefaultAgentId(), ...listAgentEntries().map((entry) => entry.id)])]
-          .map((agentId) => resolveAgentWorkspaceDir(agentId)),
-      ))
-      .catch((err) => log.warn({ err }, 'Share staging sweep failed'));
 
     if (this.serviceConfig.deferChannelConnectUntilAfterHttp !== true) {
       this.markGatewayReady();

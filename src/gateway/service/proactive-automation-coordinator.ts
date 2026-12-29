@@ -367,6 +367,12 @@ export class GatewayProactiveAutomationCoordinator {
     this.taskTriggerRunner.start();
     await trace.measure('personalProactivity.reconcile', () =>
       reconcileProactivityAutomation(this.deps.automationService));
+  }
+
+  tickProactivity(): void {
+    if (process.env.XOPC_DISABLE_AUTOMATIONS === '1' || process.env.XOPC_DISABLE_AUTOMATIONS === 'true') {
+      return;
+    }
     this.personalProactivity.tick();
     this.proactiveHub.tick();
   }

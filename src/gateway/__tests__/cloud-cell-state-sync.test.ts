@@ -423,4 +423,51 @@ describe('CloudStateSyncService', () => {
     expect(backupTimes).toHaveLength(3);
     svc.stop();
   });
+
+  it('asynchronously initializes restic repo on start and before first backup when XOPC_CLOUD_FRESH_TENANT=true', async () => {
+    const stateDir = createTempStateDir(false);
+    const cmds: string[] = [];
+    const runner = vi.fn(async (input: ResticRunInput): Promise<ResticRunOutput> => {
+      const cmd = input.args[0] ?? '';
+      cmds.push(cmd);
+      if (cmd === 'init') {
+        return { code: 0, stdout: 'created restic repository', stderr: '' };
+      }
+      return { code: 0, stdout: resticSuccessJson('snap_fresh_1'), stderr: '' };
+    });
+
+    const svc = new CloudStateSyncService({
+      env: cloudSyncEnv({ XOPC_CLOUD_FRESH_TENANT: 'true', XOPC_STATE_SYNC_PRUNE_INTERVAL_MS: '86400000' }),
+      stateDir,
+      runner,
+    });
+
+    svc.start();
+    const res = await svc.syncNow({ reason: 'quiesce', force: true });
+    expect(res).toMatchObject({ ok: true, snapshotId: 'snap_fresh_1' });
+    expect(cmds).toEqual(['init', 'backup']);
+    expect(readFileSync(join(stateDir, CLOUD_CELL_STATE_INITIALIZED_MARKER), 'utf8').trim()).toMatch(/^\d+$/);
+    svc.stop();
+  });
+
+  it('fails closed when XOPC_CLOUD_FRESH_TENANT=true but deferred restic init fails', async () => {
+    const stateDir = createTempStateDir(false);
+    const runner = vi.fn(async (): Promise<ResticRunOutput> => ({
+      code: 1,
+      stdout: '',
+      stderr: 'Fatal: unable to reach S3 backend',
+    }));
+
+    const svc = new CloudStateSyncService({
+      env: cloudSyncEnv({ XOPC_CLOUD_FRESH_TENANT: 'true' }),
+      stateDir,
+      runner,
+    });
+
+    const res = await svc.syncNow({ reason: 'quiesce', force: true });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('unable to reach S3 backend');
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(runner.mock.calls[0]![0].args).toEqual(['init']);
+  });
 });

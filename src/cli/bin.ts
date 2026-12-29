@@ -34,6 +34,7 @@ const filteredArgv = process.argv.filter((arg, index) => {
 });
 
 const foregroundGateway = isGatewayRunFastPathArgv(filteredArgv);
+if (foregroundGateway) enableCompileCache();
 const bundles = new URL('../../gateway/server/', import.meta.url);
 if (foregroundGateway && existsSync(new URL('chunks.json', bundles))) {
   const { runGatewayBundle } = await import('./gateway-bundle-loader.js');
@@ -41,7 +42,6 @@ if (foregroundGateway && existsSync(new URL('chunks.json', bundles))) {
     process.exit(typeof process.exitCode === 'number' ? process.exitCode : 0);
   }
 }
-if (foregroundGateway) enableCompileCache();
 const { registerPiOAuthPageHook } = await import('../auth/oauth/pi-oauth-page-hook.js');
 registerPiOAuthPageHook();
 await import('../infra/http-proxy-env.js');

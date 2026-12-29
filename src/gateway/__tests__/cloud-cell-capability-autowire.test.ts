@@ -30,6 +30,7 @@ import {
   resetCloudCellCatalogWarmForTests,
 } from '../cloud-cell-catalog-warm.js';
 import { __resetCloudCellModelAuthForTests, ingestCloudCellModelToken } from '../cloud-cell-model-auth.js';
+import { requestRequiresWarmCloudCatalog } from '../hono/app.js';
 
 describe('Cloud Cell capability auto-wiring', () => {
   const originalCloudCell = process.env.XOPC_CLOUD_CELL;
@@ -100,5 +101,20 @@ describe('Cloud Cell capability auto-wiring', () => {
     // Succeeding on attempt 2 locks it in
     await ensureCloudCellCatalogWarm();
     expect(setupRunner).toHaveBeenCalledTimes(2);
+  });
+
+  it('only blocks model-dependent routes on catalog warm and never stalls first-screen metadata routes', () => {
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/sessions')).toBe(false);
+    expect(requestRequiresWarmCloudCatalog('POST', '/api/realtime/tickets')).toBe(false);
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/agents')).toBe(false);
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/config')).toBe(false);
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/status')).toBe(false);
+
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/models')).toBe(true);
+    expect(requestRequiresWarmCloudCatalog('GET', '/api/providers')).toBe(true);
+    expect(requestRequiresWarmCloudCatalog('POST', '/api/sessions/conv-1/inputs')).toBe(true);
+    expect(requestRequiresWarmCloudCatalog('POST', '/api/side-chats/sc-1/inputs')).toBe(true);
+    expect(requestRequiresWarmCloudCatalog('POST', '/api/tasks')).toBe(true);
+    expect(requestRequiresWarmCloudCatalog('POST', '/api/voice/transcriptions')).toBe(true);
   });
 });
