@@ -399,6 +399,7 @@ export function ChatPage({
     scrollRef,
     composerDockRef,
     atBottom,
+    following,
     registerListContentRef,
     scrollToBottom,
     showScrollToBottom,
@@ -1353,7 +1354,7 @@ export function ChatPage({
                             : undefined
                         }
                         hasMoreHistory={session.hasMore}
-                        readingHistory={!atBottom}
+                        readingHistory={!atBottom || !following}
                         editingUserTurnId={editingUserTurn?.turnId ?? null}
                         stoppingForEditTurnId={followUp.stoppingForEditTurnId}
                         editLatestUserOnly

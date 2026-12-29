@@ -154,6 +154,37 @@ describe('React chat Markdown', () => {
     expect(viewport.scrollTop).toBe(8940);
   });
 
+  it('preserves continuous upward wheel input before backfill measurement without dropping backfill compensation', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn));
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    act(() => root.render(<div data-chat-scroll-viewport><div data-virtuoso-scroller>
+      <HistoryMarkdown className="body" sections={[<p key="old">Earlier</p>, <p key="end">End</p>]} />
+    </div></div>));
+    const viewport = container.firstElementChild as HTMLElement;
+    const scroller = viewport.firstElementChild as HTMLElement;
+    const end = scroller.querySelector('p')!;
+    Object.defineProperty(viewport, 'scrollHeight', { value: 12000 });
+    viewport.scrollTop = 1200;
+    let offset = 800;
+    vi.spyOn(end, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, offset - viewport.scrollTop, 500, 800));
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -160 }));
+    viewport.scrollTop -= 160;
+    await act(async () => { frames.shift()!(0); frames.shift()!(16); });
+    expect(viewport.scrollTop).toBe(1040);
+
+    // Trackpad inertia fires another wheel event BEFORE Virtuoso commits scroller.style.height.
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
+    viewport.scrollTop -= 80;
+    expect(viewport.scrollTop).toBe(960);
+
+    // Backfill height (+8000px) commits; must compensate +8000px while preserving the -80px wheel delta.
+    offset += 8000;
+    scroller.style.height = '9200px';
+    await Promise.resolve();
+    expect(viewport.scrollTop).toBe(8960);
+  });
+
   it('keeps long literal replies complete when markup arrives or a fence closes', () => {
     const text = '长文本。'.repeat(6000);
     render(text, true);

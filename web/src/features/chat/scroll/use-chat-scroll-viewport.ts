@@ -1,4 +1,5 @@
 import {
+  CHAT_VIRTUAL_ANCHOR_ADJUSTED_EVENT,
   CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT,
   chatVirtualScroll,
 } from './chat-virtual-scroll';
@@ -63,6 +64,8 @@ export interface UseChatScrollViewportResult {
   composerDockRef: RefObject<HTMLDivElement | null>;
   /** True when the viewport is within the near-bottom threshold, including non-overflowing content. */
   atBottom: boolean;
+  /** True while the viewport is actively auto-following new tail content. */
+  following: boolean;
   showScrollToBottom: boolean;
   registerListContentRef: (el: HTMLDivElement | null) => void;
   scrollToBottom: (smooth?: boolean) => void;
@@ -115,6 +118,7 @@ export function useChatScrollViewport({
   const lastDistanceFromBottomRef = useRef<number | null>(null);
 
   const [atBottom, setAtBottom] = useState(true);
+  const [following, setFollowingState] = useState(true);
   const [towardLatest, setTowardLatest] = useState(false);
   const scrollbarTopRef = useRef<number | null>(null);
 
@@ -162,7 +166,12 @@ export function useChatScrollViewport({
     } else {
       tailCollapseSettlingUntilRef.current = 0;
     }
-    if (changed) syncVirtualMeasurementObserver(next);
+    const el = scrollRef.current;
+    if (el) chatVirtualScroll(el)?.setFollowing?.(next);
+    if (changed) {
+      setFollowingState(next);
+      syncVirtualMeasurementObserver(next);
+    }
   }, [syncVirtualMeasurementObserver]);
 
   const syncShrinkWhileFollowing = useCallback((el: HTMLElement) => {
@@ -416,13 +425,16 @@ export function useChatScrollViewport({
     const el = scrollRef.current;
     if (!el) return;
 
-    const distFromBottom = chatScrollDistanceFromBottom(el);
-    const near = distFromBottom <= CHAT_SCROLL_NEAR_BOTTOM_PX;
     if (cancelMomentumScrollRef.current !== null) {
       recordScrollPosition(el);
-      updateAtBottom(near);
+      updateAtBottom(chatScrollDistanceFromBottom(el) <= CHAT_SCROLL_NEAR_BOTTOM_PX);
       return;
     }
+    if (!followingRef.current) {
+      chatVirtualScroll(el)?.onViewportScroll?.();
+    }
+    const distFromBottom = chatScrollDistanceFromBottom(el);
+    const near = distFromBottom <= CHAT_SCROLL_NEAR_BOTTOM_PX;
     const prevScrollTop = lastScrollTopRef.current;
     const prevDistFromBottom = lastDistanceFromBottomRef.current;
     // Upward user scroll moves scrollTop up while increasing distance from the tail
@@ -524,6 +536,7 @@ export function useChatScrollViewport({
       setTowardLatest(false);
       scrollbarTopRef.current = null;
       if (!restoreChatScrollAnchor(viewport, position.anchor)) viewport.scrollTop = position.top;
+      chatVirtualScroll(viewport)?.resetReadingAnchor?.();
       recordScrollPosition(viewport);
       readingAnchorRef.current = readChatScrollAnchor(viewport);
       readingAnchorDirtyRef.current = false;
@@ -620,12 +633,25 @@ export function useChatScrollViewport({
       const bounds = root.getBoundingClientRect();
       const bannerHeight = banners?.getBoundingClientRect().height ?? 0;
       if (previousBounds && !followingRef.current && chatVirtualScroll(root)) {
+        const virtual = chatVirtualScroll(root);
         const shellShift = bounds.width === previousBounds.width && Math.abs(bounds.bottom - previousBounds.bottom) < 1
           ? bounds.top - previousBounds.top : 0;
-        const shift = shellShift + bannerHeight - previousBannerHeight;
-        if (Math.abs(shift) > 0.5) {
-          root.scrollTop += shift;
-          recordScrollPosition(root);
+        if (virtual?.reconcileReadingAnchor) {
+          // VirtualReadingAnchor handles banner height shifts via document offsets,
+          // so only apply outer viewport shell shifts here to avoid double-shifting.
+          if (Math.abs(shellShift) > 0.5) {
+            root.scrollTop += shellShift;
+            virtual.resetReadingAnchor?.();
+            recordScrollPosition(root);
+          } else if (Math.abs(bannerHeight - previousBannerHeight) > 0.5) {
+            virtual.reconcileReadingAnchor();
+          }
+        } else {
+          const shift = shellShift + bannerHeight - previousBannerHeight;
+          if (Math.abs(shift) > 0.5) {
+            root.scrollTop += shift;
+            recordScrollPosition(root);
+          }
         }
       }
       previousBannerHeight = bannerHeight;
@@ -705,6 +731,8 @@ export function useChatScrollViewport({
       const element = event.target instanceof Element ? event.target : null;
       if (!element?.closest('button[aria-expanded="false"]:not([aria-haspopup]), summary')) return;
       stopFollowing();
+      const row = element.closest<HTMLElement>('[data-chat-message-row], [data-chat-timeline-entry]');
+      chatVirtualScroll(root)?.lockReadingAnchorRow?.(row);
       readingAnchorRef.current = readChatScrollAnchor(root);
       readingAnchorDirtyRef.current = false;
     };
@@ -715,6 +743,7 @@ export function useChatScrollViewport({
     };
 
     const onVirtualScrollMounted = () => {
+      chatVirtualScroll(root)?.setFollowing?.(followingRef.current);
       if (!followingRef.current) return;
       scrollChatToEnd(root);
       measuredScrollHeightRef.current = root.scrollHeight;
@@ -724,8 +753,20 @@ export function useChatScrollViewport({
       scheduleResize();
     };
 
+    const onVirtualAnchorAdjusted = (event: Event) => {
+      const delta = (event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0;
+      if (scrollbarTopRef.current !== null) {
+        scrollbarTopRef.current += delta;
+      }
+      measuredScrollHeightRef.current = root.scrollHeight;
+      measuredClientHeightRef.current = root.clientHeight;
+      recordScrollPosition(root);
+      updateAtBottom(isNearChatBottom(root));
+    };
+
     root.addEventListener('chat-scroll-reading', pauseForReading);
     root.addEventListener(CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT, onVirtualScrollMounted);
+    root.addEventListener(CHAT_VIRTUAL_ANCHOR_ADJUSTED_EVENT, onVirtualAnchorAdjusted);
     root.addEventListener('wheel', onWheel, { passive: true });
     root.addEventListener('keydown', onKeyDown);
     root.addEventListener('pointerdown', onPointerDown);
@@ -744,6 +785,7 @@ export function useChatScrollViewport({
       viewportObserver.disconnect();
       root.removeEventListener('chat-scroll-reading', pauseForReading);
       root.removeEventListener(CHAT_VIRTUAL_SCROLL_MOUNTED_EVENT, onVirtualScrollMounted);
+      root.removeEventListener(CHAT_VIRTUAL_ANCHOR_ADJUSTED_EVENT, onVirtualAnchorAdjusted);
       root.removeEventListener('wheel', onWheel);
       root.removeEventListener('keydown', onKeyDown);
       root.removeEventListener('pointerdown', onPointerDown);
@@ -756,7 +798,7 @@ export function useChatScrollViewport({
       window.removeEventListener('pointerup', endScrollbarDrag, true);
       window.removeEventListener('pointercancel', endScrollbarDrag, true);
     };
-  }, [hasToken, showSessionLoading, recordScrollPosition, stopFollowing, scheduleResize]);
+  }, [hasToken, showSessionLoading, recordScrollPosition, stopFollowing, scheduleResize, updateAtBottom]);
 
   useLayoutEffect(() => {
     if (!hasToken) return;
@@ -785,6 +827,7 @@ export function useChatScrollViewport({
     scrollRef,
     composerDockRef,
     atBottom,
+    following,
     showScrollToBottom: !atBottom && towardLatest,
     registerListContentRef,
     scrollToBottom,

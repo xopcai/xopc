@@ -135,7 +135,29 @@ describe('useNextTurnSuggestion', () => {
     await act(async () => { window.dispatchEvent(new CustomEvent('session-next-turn-suggestion-changed', { detail: { key: id } })); });
     expect(current.suggestion).toBeNull();
     readSessionTranscript.mockResolvedValue('transcript-a');
+    await act(async () => { window.dispatchEvent(new CustomEvent('session-next-turn-suggestion-changed', { detail: { key: id } })); });
+    expect(current.suggestion?.prompt).toBe(suggestion.prompt);
     await act(async () => { window.dispatchEvent(new CustomEvent('session-input-state', { detail: { conversationId: id, revision: 3 } })); });
+    expect(current.suggestion).toBeNull();
+  });
+
+  it('keeps the suggestion on idle same-revision input-state and on first open before local transcript cache hydrates', async () => {
+    readSessionTranscript.mockResolvedValue(undefined);
+    await render();
+    expect(current.suggestion?.prompt).toBe(suggestion.prompt);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('session-input-state', {
+        detail: { conversationId: id, revision: suggestion.inputRevision, activeRunId: null, inputs: [] },
+      }));
+    });
+    expect(current.suggestion?.prompt).toBe(suggestion.prompt);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('session-input-state', {
+        detail: { conversationId: id, revision: suggestion.inputRevision, activeRunId: 'run-next', inputs: [{ status: 'running' }] },
+      }));
+    });
     expect(current.suggestion).toBeNull();
   });
 

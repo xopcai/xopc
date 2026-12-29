@@ -28,7 +28,11 @@ import {
   type SitePlaybookStore,
 } from '../playbooks/playbook-store.js';
 import {
+  BROWSER_RUNTIME_GUARD_INIT_SCRIPT,
   computeBrowserActionDelta,
+  maskPasswordBulletsInAriaSnapshot,
+  probe404SignInPrompt,
+  readPageRuntimeGuardState,
   type ActionDeltaBaseline,
   type BrowserActionDelta,
   type CapturedBrowserDialog,
@@ -74,6 +78,7 @@ const MUTATING_RPC_OPS = new Set([
   'ref.selectOption',
   'ref.check',
   'ref.uncheck',
+  'ref.setInputFiles',
   'mouse.click',
   'mouse.down',
   'mouse.up',
@@ -246,11 +251,19 @@ export class GuardedPageController {
   private activePage: Page;
   private readonly pages = new Map<string, Page>();
   private readonly pageIds = new WeakMap<Page, string>();
+  private readonly tabOpeners = new WeakMap<Page, string>();
   private nextTabCounter = 1;
   private readonly networkLog: InternalNetworkEntry[] = [];
   private networkSeq = 0;
   private readonly capturedDialogs: CapturedBrowserDialog[] = [];
   private dialogSeq = 0;
+  private readonly capturedConsoleErrors: string[] = [];
+  private consoleErrorSeq = 0;
+  private readonly capturedDownloads: string[] = [];
+  private downloadSeq = 0;
+  private blockedFileChooserSeq = 0;
+  private activeUploadFileChooserCount = 0;
+  private readonly mainDocHttpStatus = new WeakMap<Page, number>();
   private readonly inflightTracker = new PageInflightTracker();
   private lastObservedElements: ObservedElement[] = [];
   private bufferedResponseRefs = 0;
@@ -332,11 +345,13 @@ export class GuardedPageController {
     const out: ManagedBrowserTabSummary[] = [];
     for (const [tabId, page] of this.pages.entries()) {
       if (page.isClosed()) continue;
+      const openerTabId = this.tabOpeners.get(page);
       out.push({
         id: tabId,
         url: redactBrowserUrl(this.safePageUrl(page)),
         title: '',
         active: tabId === activeId,
+        ...(openerTabId && this.pages.has(openerTabId) ? { openerTabId } : {}),
       });
     }
     return out;
@@ -345,6 +360,14 @@ export class GuardedPageController {
   async installRouteGuard(): Promise<void> {
     if (this.routeInstalled) return;
     this.routeInstalled = true;
+
+    // Suppress native print dialogs & track WebAuthn/Passkey prompts across all frames/navigations.
+    await this.options.context.addInitScript(BROWSER_RUNTIME_GUARD_INIT_SCRIPT).catch(() => {});
+    await Promise.all(
+      [...this.pages.values()].map((page) =>
+        page.isClosed() ? Promise.resolve() : page.evaluate(BROWSER_RUNTIME_GUARD_INIT_SCRIPT).catch(() => {}),
+      ),
+    );
 
     // When native subresource protection is active (Managed Real Chrome's local
     // zero-MITM NetworkGuardProxy or Electron's native session.webRequest), use
@@ -374,7 +397,15 @@ export class GuardedPageController {
     await this.options.context.route('**/*', async (route: Route) => {
       const req = route.request();
       const rawUrl = req.url();
-      const isTopLevelNavigation = req.isNavigationRequest() && req.frame().parentFrame() === null;
+      let isTopLevelNavigation = false;
+      if (req.isNavigationRequest()) {
+        try {
+          isTopLevelNavigation = req.frame().parentFrame() === null;
+        } catch {
+          // Popup/new-tab navigation requests can fire before Playwright binds the new Frame.
+          isTopLevelNavigation = true;
+        }
+      }
       const allowed = await this.evaluateInterceptedRequest(rawUrl, isTopLevelNavigation);
       if (!allowed) {
         await route.abort('blockedbyclient').catch(() => {});
@@ -502,6 +533,8 @@ export class GuardedPageController {
       await cdp.send('Fetch.enable', {
         patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
       });
+      // Reuse the existing Document CDP session to keep hidden/background pages focused.
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
 
       page.once('close', () => {
         this.documentGuardSessions.delete(page);
@@ -534,6 +567,9 @@ export class GuardedPageController {
       tabCount: this.getTabsSummary().length,
       networkLogLen: this.networkSeq,
       dialogCount: this.dialogSeq,
+      consoleErrorCount: this.consoleErrorSeq,
+      downloadCount: this.downloadSeq,
+      fileChooserCount: this.blockedFileChooserSeq,
     };
     this.options.liveHandle.emitOverlay({ phase: 'thinking', targetRect: null });
   }
@@ -558,12 +594,30 @@ export class GuardedPageController {
       const recentDialogs = addedDialogCount > 0
         ? this.capturedDialogs.slice(-Math.min(addedDialogCount, this.capturedDialogs.length))
         : [];
+      const addedConsoleErrors = Math.max(0, this.consoleErrorSeq - (baseline.consoleErrorCount ?? this.consoleErrorSeq));
+      const rawConsoleErrors = addedConsoleErrors > 0
+        ? this.capturedConsoleErrors.slice(-Math.min(addedConsoleErrors, this.capturedConsoleErrors.length))
+        : [];
+      const finalPageUrl = this.safePageUrl();
+      const recentConsoleErrors = rawConsoleErrors.length > 0
+        ? (this.getProtectedState().redactOutput(rawConsoleErrors, finalPageUrl) as string[])
+        : [];
+      const addedDownloads = Math.max(0, this.downloadSeq - (baseline.downloadCount ?? this.downloadSeq));
+      const recentDownloads = addedDownloads > 0
+        ? this.capturedDownloads.slice(-Math.min(addedDownloads, this.capturedDownloads.length))
+        : [];
+      const blockedFileChooserCount = Math.max(0, this.blockedFileChooserSeq - (baseline.fileChooserCount ?? this.blockedFileChooserSeq));
+      const currentMainDocStatus = this.mainDocHttpStatus.get(this.activePage);
       delta = computeBrowserActionDelta({
         baseline,
-        finalUrl: this.safePageUrl(),
+        finalUrl: finalPageUrl,
         finalTabCount: this.getTabsSummary().length,
+        mainDocHttpStatus: currentMainDocStatus,
         recentNetworkEntries,
         recentDialogs,
+        recentConsoleErrors,
+        recentDownloads,
+        blockedFileChooserCount,
       });
       if (this.options.playbooks && delta.urlChanged) {
         const landedOrigin = safeOrigin(this.safePageUrl());
@@ -596,6 +650,33 @@ export class GuardedPageController {
     return { interrupt, requestedClose, delta, hadMutatingAction };
   }
 
+  /**
+   * Best-effort async enrichment for HTTP 404 sign-in prompts, suppressed `window.print()`
+   * calls, and pending WebAuthn/Passkey prompts (only probes runtime guard state after
+   * mutating actions or navigations so read-only scripts incur zero extra CDP roundtrips).
+   */
+  async enrichDeltaAuthNotice(
+    delta?: BrowserActionDelta,
+    options?: { hadMutatingAction?: boolean },
+  ): Promise<void> {
+    if (!delta || this.closed || this.activePage.isClosed()) return;
+    if (options?.hadMutatingAction || delta.urlChanged) {
+      const guardState = await readPageRuntimeGuardState(this.activePage);
+      if (guardState.blockedPrint) {
+        delta.blockedPrint = guardState.blockedPrint;
+      }
+      if (guardState.passkeyRequest) {
+        delta.passkeyRequest = guardState.passkeyRequest;
+      }
+    }
+    if (delta.httpStatus === 404 && !delta.authNotice && !this.getProtectedState().isActive(this.safePageUrl())) {
+      const showsSignIn = await probe404SignInPrompt(this.activePage);
+      if (showsSignIn) {
+        delta.authNotice = { kind: 'not-found-sign-in-prompt', httpStatus: 404 };
+      }
+    }
+  }
+
   async switchTabById(tabId: string): Promise<void> {
     const target = this.pages.get(tabId);
     if (!target || target.isClosed()) throw new Error(`Tab not found: ${tabId}`);
@@ -608,10 +689,14 @@ export class GuardedPageController {
   async closeTabById(tabId: string): Promise<void> {
     const target = this.pages.get(tabId);
     if (!target || target.isClosed()) return;
+    const openerTabId = this.tabOpeners.get(target);
     await target.close().catch(() => {});
     this.pages.delete(tabId);
     if (this.activePage === target) {
-      const next = [...this.pages.values()].find((p) => !p.isClosed());
+      const openerPage = openerTabId ? this.pages.get(openerTabId) : undefined;
+      const next = (openerPage && !openerPage.isClosed())
+        ? openerPage
+        : [...this.pages.values()].find((p) => !p.isClosed());
       if (next) {
         this.activePage = next;
         this.activeOrigin = safeOrigin(this.safePageUrl());
@@ -806,7 +891,7 @@ export class GuardedPageController {
 
       case 'page.ariaSnapshot': {
         const snap = await this.activePage.locator('body').ariaSnapshot({ timeout: timeoutMs });
-        return this.ok(truncateText(snap, this.maxSnapshotChars()));
+        return this.ok(truncateText(maskPasswordBulletsInAriaSnapshot(snap), this.maxSnapshotChars()));
       }
 
       case 'page.screenshot': {
@@ -1250,6 +1335,19 @@ export class GuardedPageController {
           await el.uncheck({ timeout: timeoutMs });
           return this.ok(true);
 
+        case 'ref.setInputFiles': {
+          this.assertWritable(op);
+          const rawFiles = Array.isArray(args.files) ? args.files.map(String) : [];
+          const box = await el.boundingBox().catch(() => null);
+          const stagedPaths = await this.guardUploadFiles(box, rawFiles);
+          const isFileInput = await el.evaluate((node: unknown) => {
+            const targetEl = node as { tagName?: string; type?: string };
+            return (targetEl.tagName ?? '').toUpperCase() === 'INPUT' && (targetEl.type ?? '').toLowerCase() === 'file';
+          }).catch(() => false);
+          await this.uploadViaTarget(el, isFileInput, stagedPaths, timeoutMs);
+          return this.ok({ uploaded: stagedPaths.length });
+        }
+
         case 'ref.scrollIntoViewIfNeeded':
           await el.scrollIntoViewIfNeeded({ timeout: timeoutMs });
           return this.ok(true);
@@ -1377,8 +1475,13 @@ export class GuardedPageController {
       case 'locator.setInputFiles': {
         this.assertWritable(op);
         const rawFiles = Array.isArray(args.files) ? args.files.map(String) : [];
-        const stagedPaths = await this.guardUploadFiles(locator, rawFiles, timeoutMs);
-        await locator.setInputFiles(stagedPaths, { timeout: timeoutMs });
+        const box = await locator.boundingBox({ timeout: Math.min(timeoutMs, 3_000) }).catch(() => null);
+        const stagedPaths = await this.guardUploadFiles(box, rawFiles);
+        const isFileInput = await locator.evaluate((node: unknown) => {
+          const targetEl = node as { tagName?: string; type?: string };
+          return (targetEl.tagName ?? '').toUpperCase() === 'INPUT' && (targetEl.type ?? '').toLowerCase() === 'file';
+        }, undefined, { timeout: Math.min(timeoutMs, 3_000) }).catch(() => false);
+        await this.uploadViaTarget(locator, isFileInput, stagedPaths, timeoutMs);
         return this.ok({ uploaded: stagedPaths.length });
       }
 
@@ -1429,7 +1532,7 @@ export class GuardedPageController {
         return this.ok(await locator.boundingBox({ timeout: timeoutMs }));
 
       case 'locator.ariaSnapshot':
-        return this.ok(truncateText(await locator.ariaSnapshot({ timeout: timeoutMs }), this.maxSnapshotChars()));
+        return this.ok(truncateText(maskPasswordBulletsInAriaSnapshot(await locator.ariaSnapshot({ timeout: timeoutMs })), this.maxSnapshotChars()));
 
       default:
         throw new Error(`Unsupported locator operation: ${op}`);
@@ -1845,7 +1948,38 @@ export class GuardedPageController {
     this.writeGuard.recordSubmit(currentUrl, info.tag || 'button', label || 'submit');
   }
 
-  private async guardUploadFiles(locator: Locator, filePaths: string[], timeoutMs?: number): Promise<string[]> {
+  private async uploadViaTarget(
+    target: Locator | ElementHandle,
+    isFileInput: boolean,
+    stagedPaths: string[],
+    timeoutMs: number,
+  ): Promise<void> {
+    if (isFileInput) {
+      await target.setInputFiles(stagedPaths, { timeout: timeoutMs });
+      return;
+    }
+
+    // Target is a button or custom upload trigger: click it while intercepting the file chooser.
+    this.activeUploadFileChooserCount += 1;
+    try {
+      const chooserTimeout = Math.min(timeoutMs, 5_000);
+      const [chooser] = await Promise.all([
+        this.activePage.waitForEvent('filechooser', { timeout: chooserTimeout }),
+        target.click({ timeout: timeoutMs }),
+      ]);
+      await chooser.setFiles(stagedPaths);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Failed to upload via trigger element (no file picker opened): ${msg}`);
+    } finally {
+      this.activeUploadFileChooserCount = Math.max(0, this.activeUploadFileChooserCount - 1);
+    }
+  }
+
+  private async guardUploadFiles(
+    box: { x: number; y: number; width: number; height: number } | null,
+    filePaths: string[],
+  ): Promise<string[]> {
     if (!filePaths.length) throw new Error('setInputFiles requires at least one file path.');
     const uploadPolicy = this.options.config.security.uploads;
     if (uploadPolicy === 'deny') {
@@ -1869,7 +2003,6 @@ export class GuardedPageController {
     }
 
     if (uploadPolicy === 'ask' && this.options.requestApproval) {
-      const box = await locator.boundingBox({ timeout: timeoutMs ? Math.min(timeoutMs, 3_000) : 3_000 }).catch(() => null);
       const vp = this.options.liveHandle.getViewport();
       const summary = `Upload ${staged.length} file(s): ${filePaths.map((p) => p.split(/[\\/]/).pop()).join(', ')}`;
       const decision = this.normalizeApprovalOutcome(await this.options.requestApproval({
@@ -2112,9 +2245,20 @@ export class GuardedPageController {
     this.pageIds.set(page, id);
     this.pages.set(id, page);
 
+    if (typeof page.opener === 'function') {
+      void page.opener().then((opener) => {
+        if (!opener) return;
+        const openerId = this.pageIds.get(opener);
+        if (openerId) this.tabOpeners.set(page, openerId);
+      }).catch(() => {});
+    }
+
     page.on('response', (res) => {
       const req = res.request();
       const rawUrl = res.url();
+      if (req.isNavigationRequest() && res.frame() === page.mainFrame()) {
+        this.mainDocHttpStatus.set(page, res.status());
+      }
       const method = req.method();
       const headers = res.headers();
       const contentType = headers['content-type'] ?? '';
@@ -2166,10 +2310,39 @@ export class GuardedPageController {
       }
       void dialog.dismiss().catch(() => {});
     });
+    page.on('console', (msg) => {
+      if (msg.type() !== 'error') return;
+      const text = msg.text().replace(/\s+/g, ' ').trim().slice(0, 160);
+      if (!text) return;
+      this.consoleErrorSeq += 1;
+      this.capturedConsoleErrors.push(text);
+      if (this.capturedConsoleErrors.length > 30) {
+        this.capturedConsoleErrors.splice(0, this.capturedConsoleErrors.length - 30);
+      }
+    });
+    page.on('download', (download) => {
+      const filename = download.suggestedFilename().trim().slice(0, 120);
+      if (!filename) return;
+      this.downloadSeq += 1;
+      this.capturedDownloads.push(filename);
+      if (this.capturedDownloads.length > 20) {
+        this.capturedDownloads.splice(0, this.capturedDownloads.length - 20);
+      }
+    });
+    // Attaching a filechooser listener automatically suppresses the OS native file dialog
+    // so stray clicks never pop up system pickers over the user's desktop.
+    page.on('filechooser', () => {
+      if (this.activeUploadFileChooserCount > 0) return;
+      this.blockedFileChooserSeq += 1;
+    });
     page.on('close', () => {
+      const openerTabId = this.tabOpeners.get(page);
       this.pages.delete(id);
       if (this.activePage === page) {
-        const next = [...this.pages.values()].find((p) => !p.isClosed());
+        const openerPage = openerTabId ? this.pages.get(openerTabId) : undefined;
+        const next = (openerPage && !openerPage.isClosed())
+          ? openerPage
+          : [...this.pages.values()].find((p) => !p.isClosed());
         if (next) {
           this.activePage = next;
           this.activeOrigin = safeOrigin(this.safePageUrl(next));

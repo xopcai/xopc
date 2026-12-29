@@ -56,6 +56,28 @@ describe('SessionInputCoordinator', () => {
     expect(onTurnCompleted).toHaveBeenCalledExactlyOnceWith(conversationId, execute.mock.calls[0][0].runId, expect.any(Number));
   });
 
+  it('reports turn completion time rather than input submission time for long-running turns', async () => {
+    const onTurnCompleted = vi.fn();
+    let finish!: (value: { status: string; summary: string }) => void;
+    const execute = vi.fn(() => new Promise<{ status: string; summary: string }>(resolve => { finish = resolve; }));
+    const coordinator = new SessionInputCoordinator({
+      onTurnCompleted, sessionExists: async () => true, execute, emit: () => {},
+      prepareAttachments: async () => [], prepareContexts: async () => [], steer: async () => false,
+    });
+    const baseNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow - 20 * 60_000);
+    try {
+      await coordinator.submit({ conversationId, clientMessageId: 'long-turn', delivery: 'next', content: 'Run deep audit', origin });
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+      nowSpy.mockReturnValue(baseNow);
+      finish({ status: 'ok', summary: '' });
+      await coordinator.waitForCompletion(conversationId, 'long-turn');
+      expect(onTurnCompleted).toHaveBeenCalledExactlyOnceWith(conversationId, execute.mock.calls[0][0].runId, baseNow);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('prioritizes accepted personal input with attachments while preserving explicit deferral and deduplication', async () => {
     let finish!: (value: { status: string; summary: string }) => void;
     const execute = vi.fn((_input: unknown) => new Promise<{ status: string; summary: string }>(resolve => { finish = resolve; }));

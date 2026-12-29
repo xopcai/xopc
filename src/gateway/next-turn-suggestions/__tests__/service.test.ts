@@ -5,8 +5,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { NextTurnSuggestionService } from '../service.js';
-import { parsePrediction, generateNextTurnSuggestion } from '../generator.js';
+import { DEFAULT_PREDICTION_TIMEOUT_MS, NextTurnSuggestionService } from '../service.js';
+import { NEXT_TURN_SUGGESTION_MAX_TOKENS, parsePrediction, generateNextTurnSuggestion } from '../generator.js';
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { notifyUserContextChange } from '../../../user-context/changes.js';
 import { ConfigSchema } from '../../../config/schema.js';
@@ -116,10 +116,15 @@ describe('next turn suggestions', () => {
     expect(generate).toHaveBeenCalledTimes(4);
   });
 
-  it('accepts only a single bounded line or abstention', () => {
+  it('accepts only a single bounded line or abstention, including fenced JSON', () => {
     expect(parsePrediction('{"text":"先实现第一步"}')).toBe('先实现第一步');
-    for (const raw of ['{}', '{"text":null}', '{"prompt":"继续"}', 'bad', '{"text":"ok","extra":true}']) {
+    expect(parsePrediction('```json\n{"text":"先实现第一步"}\n```')).toBe('先实现第一步');
+    expect(parsePrediction('```\n{"text":"Check the failing test"}\n```')).toBe('Check the failing test');
+    expect(parsePrediction('```json\n{"text":null}\n```')).toBeNull();
+    for (const raw of ['{}', '{"text":null}', '{"prompt":"继续"}', 'bad', '{"text":"ok","extra":true}', '{"text":"line1\\nline2"}']) {
       expect(parsePrediction(raw)).toBeNull();
     }
+    expect(NEXT_TURN_SUGGESTION_MAX_TOKENS).toBe(160);
+    expect(DEFAULT_PREDICTION_TIMEOUT_MS).toBe(8_000);
   });
 });

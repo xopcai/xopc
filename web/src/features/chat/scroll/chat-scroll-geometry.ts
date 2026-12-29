@@ -6,6 +6,7 @@ import {
   getGlobalAnimationSpeed,
   resolveScaledDuration,
 } from '@/lib/motion';
+import { resetChatReadingAnchor } from './chat-virtual-scroll';
 
 /**
  * Cursor / VS Code chat–style scroll geometry.
@@ -87,6 +88,7 @@ export function fastScrollChatTo(
     } else {
       root.scrollTop = clampedTarget;
     }
+    resetChatReadingAnchor(root);
     options?.onFinish?.();
     return () => {};
   };
@@ -104,9 +106,11 @@ export function fastScrollChatTo(
     startTop = Math.min(maxTop, Math.max(0, clampedTarget - options.entryDirection * maxGlide));
     if (Math.abs(clampedTarget - startTop) <= 1) return finishInstantly();
     root.scrollTop = startTop;
+    resetChatReadingAnchor(root);
   } else if (Math.abs(rawDelta) > maxGlide) {
     startTop = Math.min(maxTop, Math.max(0, clampedTarget - Math.sign(rawDelta) * maxGlide));
     root.scrollTop = startTop;
+    resetChatReadingAnchor(root);
   } else {
     startTop = root.scrollTop;
   }
@@ -156,10 +160,12 @@ export function fastScrollChatTo(
       } else {
         root.scrollTop = clampedTarget;
       }
+      resetChatReadingAnchor(root);
       options?.onFinish?.();
       return;
     }
     root.scrollTop = startTop + distance * eased;
+    resetChatReadingAnchor(root);
     frame = window.requestAnimationFrame(step);
   };
 

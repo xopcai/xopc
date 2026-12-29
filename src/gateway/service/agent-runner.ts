@@ -325,10 +325,10 @@ export class GatewayAgentRunner {
         if (persisted?.clientMessageId.startsWith('mcp-setup:')) await opts.afterConnectionResume?.(persisted, result?.status ?? 'error');
         return result;
       },
-      onTurnCompleted: (conversationId, runId, createdAt) => {
+      onTurnCompleted: (conversationId, runId, completedAtMs) => {
         // Keep snapshot reads and model selection off the run settlement path.
         setImmediate(() => {
-          this.nextTurnSuggestions.completed(conversationId, runId, createdAt);
+          this.nextTurnSuggestions.completed(conversationId, runId, completedAtMs);
           this.sessionContextCurator.completed(conversationId, runId);
         });
       },

@@ -1168,4 +1168,50 @@ describe('useChatScrollViewport', () => {
     expect(top).toBe(950);
   });
 
+  it('exposes following=false on upward scroll inside the near-bottom threshold and syncs virtual reading anchor hooks', () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    let height = 2400;
+    let top = 1800;
+    Object.defineProperties(el, {
+      clientHeight: { value: 600 },
+      scrollHeight: { get: () => height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 600)); },
+      },
+    });
+    const setFollowing = vi.fn();
+    const onViewportScroll = vi.fn();
+    const unregister = registerChatVirtualScroll(el, {
+      end: vi.fn(),
+      reveal: () => false,
+      setFollowing,
+      onViewportScroll,
+    });
+
+    expect(viewport?.following).toBe(true);
+    expect(viewport?.atBottom).toBe(true);
+
+    // Scroll up 32px (still inside the 96px atBottom threshold).
+    act(() => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -32, bubbles: true }));
+      top = 1768;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(viewport?.atBottom).toBe(true);
+    expect(viewport?.following).toBe(false);
+    expect(setFollowing).toHaveBeenCalledWith(false);
+    expect(onViewportScroll).toHaveBeenCalled();
+
+    // Scroll back down to bottom resumes following and notifies the virtual anchor.
+    act(() => {
+      top = 1800;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(viewport?.following).toBe(true);
+    expect(setFollowing).toHaveBeenLastCalledWith(true);
+    unregister();
+  });
+
 });

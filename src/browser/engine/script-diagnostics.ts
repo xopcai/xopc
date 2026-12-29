@@ -7,6 +7,7 @@ export type BrowserScriptErrorReason =
   | 'timeout'
   | 'aborted'
   | 'stale_ref'
+  | 'file_chooser_blocked'
   | 'strict_mode'
   | 'pointer_intercepted'
   | 'element_state'
@@ -39,6 +40,7 @@ export interface BrowserScriptDiagnostic {
 }
 
 const OUTER_DOM_GLOBAL_RE = /\b(document|window|localStorage|sessionStorage|navigator|location|HTMLElement)\s+is\s+not\s+defined\b/i;
+const FILE_CHOOSER_BLOCKED_RE = /file_chooser_blocked|opened a file picker|file chooser/i;
 const STRICT_MODE_RE = /strict mode violation|resolved to \d+ elements/i;
 const POINTER_INTERCEPTED_RE = /intercepts pointer events|element is not clickable|another element would receive the click/i;
 const STALE_REF_RE = /stale_ref|unknown ref|element ref .* is no longer|element is not attached to the DOM/i;
@@ -69,6 +71,12 @@ export function classifyBrowserScriptError(
     return {
       errorMeta: { reason: 'policy_requires_user', kind: 'policy' },
       hint: 'This action requires manual user takeover. Wait for the user to complete it and hand control back.',
+    };
+  }
+  if (code === 'FILE_CHOOSER_BLOCKED' || FILE_CHOOSER_BLOCKED_RE.test(message)) {
+    return {
+      errorMeta: { reason: 'file_chooser_blocked', kind: 'policy' },
+      hint: 'Native OS file pickers are suppressed during automation. Call `setInputFiles(paths)` on the file input or the button that opens the file picker instead.',
     };
   }
   if (code === 'BLOCKED_URL' || NAV_BLOCKED_RE.test(message)) {

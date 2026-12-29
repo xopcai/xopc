@@ -37,6 +37,102 @@ const DEFAULT_NETWORK_BUFFER_LIMITS = {
   maxPostDataSize: 256 * 1024,
 };
 
+const SCREENSHOT_PROBE_OFFSETS_MS = [250, 750, 1750, 3750] as const;
+const SCREENSHOT_TIMEOUT_MS = 8_000;
+const SCREENSHOT_FRAME_PROBE_PARAMS = { format: 'jpeg', quality: 1 };
+
+export interface ElectronScreenshotCaptureOptions {
+  probeOffsetsMs?: readonly number[];
+  timeoutMs?: number;
+}
+
+/**
+ * Guard Electron `Page.captureScreenshot` against indefinite hangs on hidden or
+ * un-drawn `WebContents` by scheduling low-quality frame probes + `invalidate()`
+ * wake-ups, with an optional `contents.capturePage()` fallback for unclipped captures.
+ */
+export async function captureElectronScreenshotWithProbes(
+  contents: WebContents,
+  params: Record<string, unknown>,
+  options: ElectronScreenshotCaptureOptions = {},
+): Promise<Record<string, unknown>> {
+  const probeOffsetsMs = options.probeOffsetsMs ?? SCREENSHOT_PROBE_OFFSETS_MS;
+  const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
+  const clipped = Boolean(params.clip || params.captureBeyondViewport);
+
+  const primary = await new Promise<Record<string, unknown> | null>((resolve, reject) => {
+    let settled = false;
+    const probeTimers: ReturnType<typeof setTimeout>[] = [];
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      for (const timer of probeTimers) clearTimeout(timer);
+      probeTimers.length = 0;
+      cb();
+    };
+
+    const deadline = setTimeout(() => finish(() => resolve(null)), timeoutMs);
+
+    const canAccess = () => !contents.isDestroyed() && contents.debugger.isAttached();
+    const invalidate = () => {
+      try {
+        (contents as unknown as { invalidate?: () => void }).invalidate?.();
+      } catch {
+        // Ignore invalidate errors on closing/destroyed WebContents.
+      }
+    };
+
+    if (!clipped) {
+      invalidate();
+    }
+
+    for (const offsetMs of probeOffsetsMs) {
+      if (offsetMs >= timeoutMs) continue;
+      probeTimers.push(setTimeout(() => {
+        if (settled || !canAccess()) return;
+        invalidate();
+        if (!clipped) {
+          void contents.debugger
+            .sendCommand('Page.captureScreenshot', SCREENSHOT_FRAME_PROBE_PARAMS)
+            .catch(() => {});
+        }
+      }, offsetMs));
+    }
+
+    contents.debugger.sendCommand('Page.captureScreenshot', params).then(
+      (result) => {
+        const record = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+        finish(() => resolve(record && typeof record.data === 'string' ? record : null));
+      },
+      (err) => {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))));
+      },
+    );
+  });
+
+  if (primary) {
+    return primary;
+  }
+
+  // Fallback to native Electron `capturePage()` for unclipped viewport captures if CDP stalled.
+  if (!clipped && !contents.isDestroyed() && typeof contents.capturePage === 'function') {
+    const img = await contents.capturePage().catch(() => null);
+    if (img) {
+      const format = params.format === 'jpeg' ? 'jpeg' : 'png';
+      const quality = typeof params.quality === 'number' && Number.isFinite(params.quality)
+        ? Math.max(1, Math.min(100, Math.round(params.quality)))
+        : 80;
+      const buf = format === 'jpeg' ? img.toJPEG(quality) : img.toPNG();
+      if (buf && buf.byteLength > 0) {
+        return { data: buf.toString('base64') };
+      }
+    }
+  }
+
+  throw new Error('Screenshot timed out — the Electron page did not draw a frame.');
+}
+
 interface AttachedTabState {
   contents: WebContents;
   handler: (_e: unknown, method: string, params: Record<string, unknown>) => void;
@@ -110,6 +206,10 @@ export class ElectronManagedCdpBridge {
         screencastEnabled: false,
       };
       attachedContents.set(tab.tabId, state);
+      if (attachedByBridge) {
+        // Keep hidden/background Electron tabs focused from the DOM perspective so popovers/menus work reliably.
+        void tab.contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+      }
       return state;
     };
 
@@ -193,6 +293,10 @@ export class ElectronManagedCdpBridge {
             ...DEFAULT_NETWORK_BUFFER_LIMITS,
             ...effectiveParams,
           };
+        }
+
+        if (method === 'Page.captureScreenshot') {
+          return captureElectronScreenshotWithProbes(tab.contents, effectiveParams);
         }
 
         const result = await tab.contents.debugger.sendCommand(method, effectiveParams);

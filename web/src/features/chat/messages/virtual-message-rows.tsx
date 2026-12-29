@@ -1,8 +1,17 @@
-import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type ListProps, type VirtuosoHandle } from 'react-virtuoso';
 
 import { chatScrollBehavior, chatScrollTopInset, scrollChatToEnd } from '@/features/chat/scroll/chat-scroll-geometry';
-import { notifyChatVirtualScrollMounted, pauseChatTailFollowing, registerChatVirtualScroll } from '@/features/chat/scroll/chat-virtual-scroll';
+import {
+  notifyChatVirtualAnchorAdjusted,
+  notifyChatVirtualScrollMounted,
+  pauseChatTailFollowing,
+  registerChatVirtualScroll,
+} from '@/features/chat/scroll/chat-virtual-scroll';
+import {
+  createVirtualReadingAnchor,
+  type VirtualReadingAnchorController,
+} from '@/features/chat/scroll/virtual-reading-anchor';
 
 import { LongHistoryTail, MeasuringChatTail } from './measuring-chat-tail';
 
@@ -52,83 +61,6 @@ const LONG_TAIL_OVERSCAN = { top: 0, bottom: INITIAL_OVERSCAN.bottom };
 const HISTORY_OVERSCAN = { top: 800, bottom: 800 };
 const PROGRESSIVE_OVERSCAN_ROW_THRESHOLD = 6;
 
-type AnchorProps = {
-  parent: HTMLElement;
-  first: number;
-  children: ReactNode;
-};
-
-function contentTop(row: HTMLElement) {
-  const content = row.querySelector('[data-chat-time-separator]')?.nextElementSibling ?? row;
-  return content.getBoundingClientRect().top;
-}
-
-// Virtuoso compensates the estimated prepend height before measuring the
-// overscan. Keep the actual reading line fixed until the measurements settle.
-class PrependAnchor extends Component<AnchorProps> {
-  private cancel?: () => void;
-
-  getSnapshotBeforeUpdate(previous: AnchorProps) {
-    const { parent, first } = this.props;
-    if (previous.first <= first || parent !== previous.parent) return null;
-    const top = parent.getBoundingClientRect().top;
-    for (const row of parent.querySelectorAll<HTMLElement>('[data-message-render-key]')) {
-      const rect = row.getBoundingClientRect();
-      if (rect.bottom > top && rect.top < top + parent.clientHeight) {
-        return { row, key: row.dataset.messageRenderKey, top: contentTop(row) };
-      }
-    }
-    return null;
-  }
-
-  componentDidUpdate(_previous: AnchorProps, _state: unknown, anchor: ReturnType<PrependAnchor['getSnapshotBeforeUpdate']>) {
-    if (!anchor) return;
-    this.cancel?.();
-    const { parent } = this.props;
-    let row: HTMLElement | undefined = anchor.row;
-    let remaining = 8;
-    let stable = 0;
-    const correct = () => {
-      if (!row || !parent.contains(row) || row.dataset.messageRenderKey !== anchor.key) {
-        row = Array.from(parent.querySelectorAll<HTMLElement>('[data-message-render-key]'))
-          .find(candidate => candidate.dataset.messageRenderKey === anchor.key);
-      }
-      if (!row) return;
-      const delta = contentTop(row) - anchor.top;
-      if (Math.abs(delta) > 0.5) {
-        stable = 0;
-        parent.scrollTop += delta;
-      }
-    };
-    // A second overscan measurement can land after the second frame. Correct
-    // before paint, then release after two quiet frames or any new input.
-    const observer = new MutationObserver(correct);
-    const list = anchor.row.closest('[data-item-index]')?.parentElement;
-    if (list) observer.observe(list, { childList: true, attributes: true, attributeFilter: ['style'] });
-    const check = () => {
-      stable++;
-      correct();
-      if (--remaining === 0 || stable >= 2) cancel();
-      else frame = requestAnimationFrame(check);
-    };
-    let frame = requestAnimationFrame(check);
-    const controller = new AbortController();
-    const cancel = () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      controller.abort();
-      this.cancel = undefined;
-    };
-    for (const event of ['wheel', 'touchmove', 'pointerdown', 'keydown', 'chat-scroll-reading']) {
-      parent.addEventListener(event, cancel, { passive: true, signal: controller.signal });
-    }
-    this.cancel = cancel;
-  }
-
-  componentWillUnmount() { this.cancel?.(); }
-  render() { return this.props.children; }
-}
-
 /** Keep selected history mounted as the user scrolls through the virtual window. */
 export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initialHeights }: {
   rows: MessageRowDescriptor[];
@@ -138,6 +70,7 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initial
   initialHeights?: number[];
 }) {
   const handle = useRef<VirtuosoHandle>(null);
+  const readingAnchorRef = useRef<VirtualReadingAnchorController | null>(null);
   const [parent, setParent] = useState<HTMLElement | undefined>(() => scrollRef.current ?? undefined);
   // A long final answer commonly fills the whole viewport. Seed this
   // estimate only once so appends and prepends retain measured heights.
@@ -200,9 +133,33 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initial
   }, [scrollRef]);
   useLayoutEffect(() => {
     if (!parent) return;
+    const anchor = createVirtualReadingAnchor(parent, {
+      onScrollAdjusted: (delta) => {
+        notifyChatVirtualAnchorAdjusted(parent, delta);
+      },
+    });
+    readingAnchorRef.current = anchor;
+    return () => {
+      anchor.dispose();
+      if (readingAnchorRef.current === anchor) readingAnchorRef.current = null;
+    };
+  }, [parent]);
+
+  const prevFirstRef = useRef(position.first);
+  useLayoutEffect(() => {
+    const prev = prevFirstRef.current;
+    prevFirstRef.current = position.first;
+    if (position.first < prev) {
+      readingAnchorRef.current?.onPrepend();
+    }
+  }, [position.first]);
+
+  useLayoutEffect(() => {
+    if (!parent) return;
     const revealOffset = (offset: number) => {
       if (offset < 0) return false;
       pauseChatTailFollowing(parent);
+      readingAnchorRef.current?.resetAnchor();
       handle.current?.scrollToIndex({
         index: offset,
         align: 'start',
@@ -214,6 +171,11 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initial
     return registerChatVirtualScroll(parent, {
       reveal: index => revealOffset(rows.findIndex(row => row.index === index || row.aliases.includes(index))),
       revealKey: key => revealOffset(rows.findIndex(row => row.key === key)),
+      setFollowing: following => readingAnchorRef.current?.setFollowing(following),
+      onViewportScroll: () => readingAnchorRef.current?.onViewportScroll(),
+      lockReadingAnchorRow: row => readingAnchorRef.current?.lockRow(row),
+      resetReadingAnchor: () => readingAnchorRef.current?.resetAnchor(),
+      reconcileReadingAnchor: () => readingAnchorRef.current?.reconcile(),
       end: smooth => {
         const lastItemIndex = position.first + rows.length - 1;
         const lastMounted = rows.length > 0 && Boolean(parent.querySelector(`[data-item-index="${lastItemIndex}"]`));
@@ -283,7 +245,6 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initial
   // range. Resolving their old indices against the new transcript measures unrelated rows.
   let currentByKey: Map<string, MessageRowDescriptor> | undefined;
   return <MeasuringChatTail value={baseOverscan === INITIAL_OVERSCAN}>
-    <PrependAnchor parent={parent} first={position.first}>
       <Virtuoso ref={handle} customScrollParent={parent} data={rows}
         skipAnimationFrameInResizeObserver components={initialWindow ? seededComponents : virtualComponents}
         initialItemCount={initialWindow?.count ?? 0}
@@ -306,6 +267,5 @@ export function VirtualMessageRows({ rows, scrollRef, renderRow, footer, initial
           </div>;
         }}
       />
-    </PrependAnchor>
   </MeasuringChatTail>;
 }

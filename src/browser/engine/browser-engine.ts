@@ -113,7 +113,7 @@ export class BrowserCodeEngine {
       });
 
       const { interrupt, requestedClose, delta, hadMutatingAction } = controller.endScriptExecution();
-      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta, hadMutatingAction);
 
       const allImages = [...capturedImages, ...extractImages(result.output)];
 
@@ -185,7 +185,7 @@ export class BrowserCodeEngine {
       };
     } catch (err) {
       const { interrupt, requestedClose, delta, hadMutatingAction } = controller.endScriptExecution();
-      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta);
+      const { header: factsHeader, url: finalUrl, title: finalTitle } = await buildFactsHeader(controller, options.driverLabel, delta, hadMutatingAction);
       const activeInterrupt = interrupt ?? (err instanceof GuardedBrowserInterrupt ? err : undefined);
       if (activeInterrupt) {
         const diag = classifyBrowserScriptError(activeInterrupt.message, {
@@ -255,11 +255,13 @@ async function buildFactsHeader(
   controller: GuardedPageController,
   driverLabel?: string,
   delta?: BrowserActionDelta,
+  hadMutatingAction = false,
 ): Promise<{ header: string; url: string; title: string }> {
   const rawUrl = controller.safePageUrl();
   const url = redactBrowserUrl(rawUrl);
   const title = await controller.safePageTitle();
   const tabs = controller.getTabsSummary();
+  await controller.enrichDeltaAuthNotice(delta, { hadMutatingAction }).catch(() => {});
   const driverPart = driverLabel ? ` | Driver: ${driverLabel}` : '';
   const baseLine = `[Browser${driverPart} | Tabs: ${tabs.length} | URL: ${url}${title ? ` | Title: ${title}` : ''}]`;
   const deltaLine = delta ? formatBrowserActionDeltaLine(delta) : undefined;

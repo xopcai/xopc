@@ -21,27 +21,45 @@ export function useNextTurnSuggestion(options: {
     if (!enabled || !conversationId) return;
     let generation = 0;
     let revision = 0;
+    let currentResult: NextTurnSuggestion | null = null;
     let expiry: ReturnType<typeof setTimeout> | undefined;
+    const clearResult = () => {
+      clearTimeout(expiry);
+      currentResult = null;
+      setResult(null);
+    };
     const refresh = async (event?: Event) => {
       const detail = (event as CustomEvent | undefined)?.detail;
       if (event?.type.startsWith('session-') && (detail?.conversationId ?? detail?.key) !== conversationId) return;
       if (typeof detail?.revision === 'number') revision = Math.max(revision, detail.revision);
+      if (event?.type === 'session-input-state') {
+        const hasActiveWork = Boolean(detail?.activeRunId)
+          || (Array.isArray(detail?.inputs) && detail.inputs.some((input: { status?: string }) =>
+            input?.status === 'queued' || input?.status === 'running' || input?.status === 'injecting'));
+        const advancesRevision = typeof detail?.revision !== 'number'
+          || (currentResult !== null && detail.revision > currentResult.inputRevision);
+        if (!hasActiveWork && !advancesRevision) return;
+        generation++;
+        clearResult();
+        return;
+      }
       const request = ++generation;
-      clearTimeout(expiry);
-      setResult(null);
-      if (document.hidden || event?.type === 'session-input-state') return;
+      clearResult();
+      if (document.hidden) return;
       try {
         if (await readLocalSessionDraft(conversationId) || request !== generation) return;
         const res = await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/next-turn-suggestion?locale=${locale}`));
         if (!res.ok || request !== generation) return;
         const data = nextTurnSuggestionResponseSchema.parse(await res.json());
         const item = data.suggestion;
+        const knownTranscript = await readSessionTranscript(conversationId);
         if (data.status !== 'ready' || !item || item.conversationId !== conversationId ||
           item.locale !== locale || (agentId && item.agentId !== agentId) || item.inputRevision < revision ||
-          item.transcriptId !== await readSessionTranscript(conversationId) ||
+          (knownTranscript && item.transcriptId !== knownTranscript) ||
           request !== generation || item.expiresAt <= Date.now()) return;
+        currentResult = item;
         setResult(item);
-        expiry = setTimeout(() => setResult(null), item.expiresAt - Date.now());
+        expiry = setTimeout(clearResult, item.expiresAt - Date.now());
       } catch {
         // A missed prediction must not interrupt composition.
       }

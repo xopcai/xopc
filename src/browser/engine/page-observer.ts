@@ -52,6 +52,22 @@ export interface ObservePageOptions {
   maxSummaryChars?: number;
 }
 
+function formatObservedElementLine(el: ObservedElement): string {
+  const cx = Math.round(el.box.x + el.box.width / 2);
+  const cy = Math.round(el.box.y + el.box.height / 2);
+  const attrs: string[] = [];
+  if (el.value !== undefined) attrs.push(`value=${JSON.stringify(el.value)}`);
+  if (el.placeholder) attrs.push(`placeholder=${JSON.stringify(el.placeholder)}`);
+  if (el.checked !== undefined) attrs.push(el.checked ? 'checked' : 'unchecked');
+  if (el.expanded !== undefined) attrs.push(el.expanded ? 'expanded' : 'collapsed');
+  if (el.disabled) attrs.push('disabled');
+  if (el.required) attrs.push('required');
+  if (!el.inViewport) attrs.push('offscreen');
+  const namePart = el.name ? ` ${JSON.stringify(el.name)}` : '';
+  const attrPart = attrs.length ? ` ${attrs.join(' ')}` : '';
+  return `[${el.ref}] ${el.role}${namePart}${attrPart} (${cx},${cy})`;
+}
+
 /** Normalize ref IDs such as `"@e12"`, `"e12"`, or `"12"` to canonical `"e12"`. */
 export function normalizeElementRefId(raw: string): string {
   const trimmed = String(raw ?? '').trim().replace(/^@/, '');
@@ -151,6 +167,10 @@ export async function observePage(
         'combobox', 'listbox', 'option', 'tab', 'menuitem', 'menuitemcheckbox',
         'menuitemradio', 'slider', 'spinbutton', 'treeitem',
       ]);
+      const LABEL_ATTRS = ['aria-label', 'title', 'data-tooltip', 'data-title', 'data-original-title', 'data-label'];
+      const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+      const NATIVE_INTERACTIVE_TAGS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY']);
+      const POINTER_FALLBACK_TAGS = new Set(['DIV', 'SPAN', 'LI', 'LABEL', 'IMG', 'SVG', 'TD']);
 
       const cleanText = (rawText: string | null | undefined, maxLen = 100): string => {
         if (!rawText) return '';
@@ -180,6 +200,118 @@ export async function observePage(
         return true;
       };
 
+      const readAttrLabel = (el: AnyEl, maxLen = 100): string => {
+        for (const attr of LABEL_ATTRS) {
+          const v = cleanText(el.getAttribute?.(attr), maxLen);
+          if (v) return v;
+        }
+        return '';
+      };
+
+      // Bounded subtree scan for icon-only controls (`<svg><title>`, `<img alt>`, child `aria-label`/`title`).
+      const readSubtreeIconLabel = (el: AnyEl, maxLen = 100): string => {
+        const queue: AnyEl[] = [];
+        if (el.children) {
+          for (let i = 0; i < el.children.length && queue.length < 32; i += 1) {
+            queue.push(el.children[i]!);
+          }
+        }
+        let imgAlt = '';
+        let svgTitle = '';
+        let childAttr = '';
+        let visited = 0;
+        while (queue.length > 0 && visited < 40) {
+          const cur = queue.shift()!;
+          visited += 1;
+          const tag = (cur.tagName ?? '').toUpperCase();
+          if (!tag || SKIP_TEXT_TAGS.has(tag)) continue;
+          if (tag === 'TITLE' && !svgTitle) {
+            svgTitle = cleanText(cur.textContent, maxLen);
+            if (svgTitle) return svgTitle;
+          }
+          if (tag === 'IMG' && !imgAlt) {
+            imgAlt = cleanText(cur.getAttribute?.('alt'), maxLen);
+          }
+          if (!childAttr) {
+            childAttr = cleanText(cur.getAttribute?.('aria-label') || cur.getAttribute?.('title'), maxLen);
+          }
+          if (cur.children) {
+            for (let i = 0; i < cur.children.length && queue.length < 40; i += 1) {
+              queue.push(cur.children[i]!);
+            }
+          }
+        }
+        return svgTitle || imgAlt || childAttr;
+      };
+
+      // Check whether a row/list container holds only a single interactive fallback target.
+      const isSingleControlContainer = (container: AnyEl, target: AnyEl): boolean => {
+        const queue: AnyEl[] = [container];
+        let visited = 0;
+        let anchorCount = 0;
+        while (queue.length > 0 && visited < 60) {
+          const cur = queue.shift()!;
+          visited += 1;
+          if (cur !== target) {
+            const tag = (cur.tagName ?? '').toUpperCase();
+            if (NATIVE_INTERACTIVE_TAGS.has(tag)) return false;
+            if (tag === 'A' && (cur.hasAttribute?.('href') || ++anchorCount > 1)) return false;
+          }
+          if (cur.children) {
+            for (let i = 0; i < cur.children.length; i += 1) {
+              queue.push(cur.children[i]!);
+            }
+          }
+        }
+        return visited <= 60;
+      };
+
+      const resolveName = (el: AnyEl): string => {
+        const ariaLabel = cleanText(el.getAttribute?.('aria-label'), 100);
+        if (ariaLabel) return ariaLabel;
+        const labelledBy = el.getAttribute?.('aria-labelledby');
+        if (labelledBy && doc?.getElementById) {
+          const parts = labelledBy.split(/\s+/).map((id) => cleanText(doc.getElementById?.(id)?.innerText, 60)).filter(Boolean);
+          if (parts.length) return parts.join(' ').slice(0, 100);
+        }
+        if (el.labels && el.labels.length > 0) {
+          const labelText = cleanText(el.labels[0]?.innerText || el.labels[0]?.textContent, 100);
+          if (labelText) return labelText;
+        }
+        const placeholder = cleanText(el.getAttribute?.('placeholder'), 100);
+        const attrLabel = readAttrLabel(el, 100);
+        const altAttr = cleanText(el.getAttribute?.('alt'), 100);
+        const tag = (el.tagName ?? '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return placeholder || attrLabel || cleanText(el.getAttribute?.('name'), 60) || '';
+        }
+        const text = cleanText(el.innerText || el.textContent, 100);
+        if (text) return text;
+        if (attrLabel) return attrLabel;
+        if (altAttr) return altAttr;
+        const iconLabel = readSubtreeIconLabel(el, 100);
+        if (iconLabel) return iconLabel;
+        if (placeholder) return placeholder;
+
+        // Single-control row/list container fallback for unlabeled icon buttons or href-less anchors.
+        if (tag === 'A' || tag === 'BUTTON' || (el.getAttribute?.('role') ?? '').toLowerCase() === 'button') {
+          const candidates = [
+            el.closest?.('tr'),
+            el.closest?.('[role="listitem"], [role="menuitem"]'),
+            el.closest?.('li'),
+          ];
+          const seenContainers = new Set<AnyEl>([el]);
+          for (const container of candidates) {
+            if (!container || seenContainers.has(container)) continue;
+            seenContainers.add(container);
+            if (!isSingleControlContainer(container, el)) continue;
+            const fallbackText = cleanText(container.innerText || container.textContent, 80);
+            if (fallbackText) return fallbackText;
+          }
+        }
+        return '';
+      };
+
       const isInteractive = (el: AnyEl): boolean => {
         const tag = (el.tagName ?? '').toUpperCase();
         if (!tag) return false;
@@ -193,8 +325,11 @@ export async function observePage(
           return true;
         }
         const style = g.getComputedStyle?.(el);
-        if (style?.cursor === 'pointer' && (tag === 'DIV' || tag === 'SPAN' || tag === 'LI' || tag === 'LABEL' || tag === 'IMG')) {
-          const ownText = cleanText(el.getAttribute?.('aria-label') || el.getAttribute?.('title') || el.innerText, 60);
+        if (style?.cursor === 'pointer' && POINTER_FALLBACK_TAGS.has(tag)) {
+          if (tag === 'SVG') {
+            return Boolean(readAttrLabel(el, 60) || readSubtreeIconLabel(el, 60));
+          }
+          const ownText = cleanText(readAttrLabel(el, 60) || el.innerText || readSubtreeIconLabel(el, 60), 60);
           if (ownText && (!el.children || el.children.length <= 3)) return true;
         }
         return false;
@@ -214,29 +349,6 @@ export async function observePage(
         }
         if (el.isContentEditable) return 'textbox';
         return tag || 'element';
-      };
-
-      const resolveName = (el: AnyEl): string => {
-        const ariaLabel = cleanText(el.getAttribute?.('aria-label'), 100);
-        if (ariaLabel) return ariaLabel;
-        const labelledBy = el.getAttribute?.('aria-labelledby');
-        if (labelledBy && doc?.getElementById) {
-          const parts = labelledBy.split(/\s+/).map((id) => cleanText(doc.getElementById?.(id)?.innerText, 60)).filter(Boolean);
-          if (parts.length) return parts.join(' ').slice(0, 100);
-        }
-        if (el.labels && el.labels.length > 0) {
-          const labelText = cleanText(el.labels[0]?.innerText || el.labels[0]?.textContent, 100);
-          if (labelText) return labelText;
-        }
-        const placeholder = cleanText(el.getAttribute?.('placeholder'), 100);
-        const titleAttr = cleanText(el.getAttribute?.('title'), 100);
-        const altAttr = cleanText(el.getAttribute?.('alt'), 100);
-        const tag = (el.tagName ?? '').toUpperCase();
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-          return placeholder || titleAttr || cleanText(el.getAttribute?.('name'), 60) || '';
-        }
-        const text = cleanText(el.innerText || el.textContent, 100);
-        return text || titleAttr || altAttr || placeholder || '';
       };
 
       const dialogs: string[] = [];
@@ -381,13 +493,98 @@ export async function observePage(
       const selected = ordered.slice(0, limit);
       const truncated = totalElements > selected.length;
 
-      const refMap = new Map<string, { deref: () => unknown }>();
+      // Track 1-based role+name occurrence counts in full document order for deterministic
+      // ref recovery when frameworks (React/Vue) replace a DOM node on the same URL.
+      const totalByRoleName = new Map<string, number>();
+      const nthByElement = new Map<AnyEl, number>();
+      for (const entry of ordered) {
+        const key = `${entry.item.role}\0${entry.item.name}`;
+        const nextNth = (totalByRoleName.get(key) ?? 0) + 1;
+        totalByRoleName.set(key, nextNth);
+        nthByElement.set(entry.el, nextNth);
+      }
+      const snapshotUrl = String((g as { location?: { href?: string } }).location?.href ?? '');
+
+      type StoredRefRecord = {
+        ref: { deref: () => unknown };
+        role: string;
+        name: string;
+        nth: number;
+        totalSameKey: number;
+        url: string;
+      };
+      const refMap = new Map<string, StoredRefRecord>();
       const elements: ObservedElement[] = selected.map((entry, idx) => {
         const ref = `e${idx + 1}`;
-        refMap.set(ref, g.WeakRef ? new g.WeakRef(entry.el) : { deref: () => entry.el });
+        const key = `${entry.item.role}\0${entry.item.name}`;
+        refMap.set(ref, {
+          ref: g.WeakRef ? new g.WeakRef(entry.el) : { deref: () => entry.el },
+          role: entry.item.role,
+          name: entry.item.name,
+          nth: nthByElement.get(entry.el) ?? 1,
+          totalSameKey: totalByRoleName.get(key) ?? 1,
+          url: snapshotUrl,
+        });
         return { ref, ...entry.item };
       });
-      g[Symbol.for(symbolKey)] = refMap;
+
+      // Share the exact same scan/role/name closures for deterministic same-URL ref recovery
+      // without duplicating DOM logic or using eval/new Function (100% CSP-safe).
+      const recover = (entry: StoredRefRecord): AnyEl | null => {
+        const currentUrl = String((g as { location?: { href?: string } }).location?.href ?? '');
+        if (!entry.role || !entry.name || !entry.url || entry.url !== currentUrl || !doc?.body) {
+          return null;
+        }
+        const isUniqueOnlyRole =
+          entry.role.startsWith('input:')
+          || entry.role === 'textarea'
+          || entry.role === 'select'
+          || entry.role === 'textbox'
+          || entry.role === 'searchbox'
+          || entry.role === 'spinbutton'
+          || entry.role === 'menuitem'
+          || entry.role === 'treeitem';
+        if (isUniqueOnlyRole && entry.totalSameKey > 1) return null;
+
+        const matches: AnyEl[] = [];
+        const seen = new Set<AnyEl>();
+        const stack: Array<{ node: AnyEl; d: number }> = [{ node: doc.body, d: 0 }];
+        while (stack.length > 0) {
+          const current = stack.pop()!;
+          const el = current.node;
+          if (!el || seen.has(el)) continue;
+          seen.add(el);
+          const tag = (el.tagName ?? '').toUpperCase();
+          if (SKIP_TEXT_TAGS.has(tag) || el.id === '__xopc_som_overlay__') continue;
+          if (tag !== 'BODY' && isSubtreeHidden(el)) continue;
+
+          if (isInteractive(el) && isVisible(el) && resolveRole(el) === entry.role && resolveName(el) === entry.name) {
+            matches.push(el);
+            if (isUniqueOnlyRole && matches.length > 1) return null;
+          }
+          if (current.d < MAX_DFS_DEPTH) {
+            if (el.shadowRoot?.children) {
+              for (let i = el.shadowRoot.children.length - 1; i >= 0; i -= 1) {
+                stack.push({ node: el.shadowRoot.children[i]!, d: current.d + 1 });
+              }
+            }
+            if (el.children) {
+              for (let i = el.children.length - 1; i >= 0; i -= 1) {
+                stack.push({ node: el.children[i]!, d: current.d + 1 });
+              }
+            }
+          }
+        }
+        if (matches.length === 0) return null;
+        const recovered = isUniqueOnlyRole
+          ? (matches.length === 1 ? matches[0] : undefined)
+          : (matches[Math.max(0, entry.nth - 1)] ?? (matches.length === 1 ? matches[0] : undefined));
+        if (!recovered) return null;
+        entry.ref = g.WeakRef ? new g.WeakRef(recovered) : { deref: () => recovered };
+        return recovered;
+      };
+
+      g[Symbol.for(symbolKey)] = { map: refMap, recover };
 
       return {
         title: cleanText(doc?.title, 160),
@@ -409,23 +606,7 @@ export async function observePage(
     ...frame,
     src: redactBrowserUrl(frame.src),
   }));
-  const summary = formatPageObservationSummary(
-    {
-      url,
-      title: raw.title,
-      viewport: raw.viewport,
-      scroll: raw.scroll,
-      dialogs: raw.dialogs,
-      alerts: raw.alerts,
-      iframes: sanitizedIframes,
-      elements: raw.elements,
-      totalElements: raw.totalElements,
-      truncated: raw.truncated,
-    },
-    options.maxSummaryChars ?? 12_000,
-  );
-
-  return {
+  const baseResult: Omit<PageObservationResult, 'summary'> = {
     url,
     title: raw.title,
     viewport: raw.viewport,
@@ -436,6 +617,10 @@ export async function observePage(
     elements: raw.elements,
     totalElements: raw.totalElements,
     truncated: raw.truncated,
+  };
+  const summary = formatPageObservationSummary(baseResult, options.maxSummaryChars ?? 12_000);
+  return {
+    ...baseResult,
     summary,
   };
 }
@@ -463,20 +648,7 @@ export function formatPageObservationSummary(
   lines.push(`Interactive elements (${obs.elements.length} shown${obs.truncated ? ` of ${obs.totalElements}` : ''}):`);
 
   for (const el of obs.elements) {
-    const cx = Math.round(el.box.x + el.box.width / 2);
-    const cy = Math.round(el.box.y + el.box.height / 2);
-    const attrs: string[] = [];
-    if (el.value !== undefined) attrs.push(`value=${JSON.stringify(el.value)}`);
-    if (el.placeholder) attrs.push(`placeholder=${JSON.stringify(el.placeholder)}`);
-    if (el.checked !== undefined) attrs.push(el.checked ? 'checked' : 'unchecked');
-    if (el.expanded !== undefined) attrs.push(el.expanded ? 'expanded' : 'collapsed');
-    if (el.disabled) attrs.push('disabled');
-    if (el.required) attrs.push('required');
-    if (!el.inViewport) attrs.push('offscreen');
-    const namePart = el.name ? ` ${JSON.stringify(el.name)}` : '';
-    const attrPart = attrs.length ? ` ${attrs.join(' ')}` : '';
-    const line = `[${el.ref}] ${el.role}${namePart}${attrPart} (${cx},${cy})`;
-    lines.push(line);
+    lines.push(formatObservedElementLine(el));
   }
 
   const joined = lines.join('\n');
@@ -606,6 +778,9 @@ export async function captureSomScreenshot(
 /**
  * Resolve a previously observed `@eN` / `eN` reference directly to a live
  * Playwright `ElementHandle` (works across open Shadow DOM without mutating DOM).
+ *
+ * When a framework re-renders and replaces the underlying DOM node on the same
+ * document URL, delegates to the shared recovery closure captured during `observePage()`.
  */
 export async function resolveElementRefHandle(
   page: Page,
@@ -614,11 +789,35 @@ export async function resolveElementRefHandle(
   const refId = normalizeElementRefId(rawRefId);
   const jsHandle = await page.evaluateHandle(
     ({ symbolKey, id }: { symbolKey: string; id: string }) => {
+      type StoredRefRecord = {
+        ref?: { deref: () => unknown };
+        deref?: () => unknown;
+      };
+      type RefStore = {
+        map?: Map<string, StoredRefRecord>;
+        recover?: (entry: StoredRefRecord) => unknown;
+      };
+
       const g = globalThis as unknown as Record<PropertyKey, unknown>;
-      const map = g[Symbol.for(symbolKey)] as Map<string, { deref: () => unknown }> | undefined;
-      const el = map?.get(id)?.deref() as { isConnected?: boolean } | undefined;
-      if (!el || el.isConnected === false) return null;
-      return el;
+      const rawStore = g[Symbol.for(symbolKey)] as RefStore | Map<string, StoredRefRecord> | undefined;
+      if (!rawStore) return null;
+
+      const map = rawStore instanceof Map ? rawStore : rawStore.map;
+      const entry = map?.get(id);
+      if (!entry) return null;
+
+      // Fast path: live WeakRef still connected to the DOM.
+      const derefFn = entry.ref ?? (typeof entry.deref === 'function' ? entry : undefined);
+      const currentEl = derefFn?.deref?.() as { isConnected?: boolean } | undefined;
+      if (currentEl && currentEl.isConnected !== false) {
+        return currentEl;
+      }
+
+      // Deterministic same-URL recovery reusing observePage()'s own DOM helpers.
+      if (!(rawStore instanceof Map) && typeof rawStore.recover === 'function') {
+        return rawStore.recover(entry);
+      }
+      return null;
     },
     { symbolKey: XOPC_PAGE_REFS_SYMBOL_KEY, id: refId },
   );
