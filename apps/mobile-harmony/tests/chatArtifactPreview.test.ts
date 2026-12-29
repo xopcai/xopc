@@ -18,7 +18,7 @@ describe('chat artifact image preview', () => {
     expect(media).toContain("if (!this.compact || (this.compactThumbnail && this.previewKind() === 'image')) this.load();");
     expect(media).toContain('@Param compactThumbnailWidth: number = 0;');
     expect(media).toContain('@Param compactThumbnailHeight: number = 0;');
-    expect(media).toContain("Image(this.picture).id('chat-compact-thumbnail-' + this.file.id)");
+    expect(media).toContain("Image(this.picture ? this.picture : this.svgSource).id('chat-compact-thumbnail-' + this.file.id)");
     expect(media).toContain('.width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))');
     expect(media).toContain('.height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))');
     expect(media).toContain('.objectFit(this.compactThumbnailContain ? ImageFit.Contain : ImageFit.Cover)');
