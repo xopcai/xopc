@@ -26,11 +26,14 @@ export type TaskExecutionSource = 'chat' | 'cli' | 'cron' | 'channel' | 'api';
 export type TaskUiLocale = 'en' | 'zh';
 export type TaskAggregate = Task;
 
-type TaskListQuery = { resourceRestriction?: ResourceRestriction; search?: string; phase?: TaskPhase; excludeClosed?: boolean; excludeEphemeral?: boolean; priority?: TaskPriority; projectId?: string; limit?: number; offset?: number; order?: 'recent' | 'board' };
+type TaskListQuery = { resourceRestriction?: ResourceRestriction; search?: string; phase?: TaskPhase; excludeClosed?: boolean; excludeEphemeral?: boolean; includeUndelegated?: boolean; priority?: TaskPriority; projectId?: string; limit?: number; offset?: number; order?: 'recent' | 'board' };
 
 function taskListFilter(input: TaskListQuery): { where: string; params: Array<string | number> } {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
+  if (!input.includeUndelegated) {
+    clauses.push('tasks.delegated = 1');
+  }
   if (input.resourceRestriction) {
     const restriction = resourceScopePredicate('task', input.resourceRestriction);
     clauses.push(restriction.sql);
@@ -302,7 +305,7 @@ export class TaskRepository {
 
   listChildren(parentTaskId: string, limit = 50): TaskAggregate[] {
     const rows = getSqliteDatabase().prepare(
-      `SELECT * FROM tasks WHERE parent_task_id = ?
+      `SELECT * FROM tasks WHERE parent_task_id = ? AND delegated = 1
        ORDER BY CASE WHEN phase = 'closed' THEN 1 ELSE 0 END ASC, board_rank ASC, created_at ASC, task_id ASC
        LIMIT ?`,
     ).all(parentTaskId, Math.max(1, Math.min(200, Math.floor(limit)))) as TaskRow[];

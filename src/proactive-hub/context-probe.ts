@@ -77,7 +77,7 @@ export function readProjectSnapshot(projectId: string): { excerpt: string; updat
 
   const openTasks = db.prepare(`
     SELECT task_id, title, phase, priority, updated_at
-    FROM tasks WHERE project_id = ? AND phase != 'closed'
+    FROM tasks WHERE project_id = ? AND phase != 'closed' AND delegated = 1
     ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC, updated_at DESC
     LIMIT 5
   `).all(projectId) as Array<{ task_id: string; title: string; phase: string; priority: string; updated_at: number }>;

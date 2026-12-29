@@ -419,12 +419,80 @@ CREATE TABLE tasks (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER, board_rank INTEGER NOT NULL DEFAULT 0, manual_phase_revision INTEGER NOT NULL DEFAULT 0, automatic_phase_revision INTEGER NOT NULL DEFAULT 0,
+  mode TEXT NOT NULL DEFAULT 'one_shot' CHECK (mode IN ('one_shot', 'recurring')),
+  delegated INTEGER NOT NULL DEFAULT 1 CHECK (delegated IN (0, 1)),
+  expires_at INTEGER,
+  resume_after INTEGER,
+  attention_status TEXT NOT NULL DEFAULT 'none' CHECK (attention_status IN ('none', 'needs_user')),
+  ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('goal_achieved', 'user_stopped', 'agreed_expiry')),
   CHECK ((phase = 'closed' AND resolution IS NOT NULL) OR (phase <> 'closed' AND resolution IS NULL)),
   CHECK (parent_task_id IS NULL OR parent_task_id <> task_id),
   FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE SET NULL,
   FOREIGN KEY (milestone_id) REFERENCES project_milestones(milestone_id) ON DELETE SET NULL,
   FOREIGN KEY (parent_task_id) REFERENCES tasks(task_id) ON DELETE SET NULL
 );
+
+CREATE INDEX idx_tasks_recurring_audience
+  ON tasks(owner_id, delegated, phase, updated_at DESC)
+  WHERE mode = 'recurring';
+
+CREATE INDEX idx_tasks_recurring_expiry
+  ON tasks(expires_at)
+  WHERE mode = 'recurring' AND phase <> 'closed' AND expires_at IS NOT NULL;
+
+CREATE TABLE task_triggers (
+  trigger_id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('schedule', 'event')),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  repeat INTEGER NOT NULL DEFAULT 1 CHECK (repeat IN (0, 1)),
+  consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1)),
+  schedule_json TEXT,
+  next_run_at_ms INTEGER,
+  condition_text TEXT,
+  sources_json TEXT NOT NULL DEFAULT '["*"]',
+  armed_at_ms INTEGER NOT NULL,
+  watcher_prompt TEXT,
+  watcher_state_json TEXT,
+  last_triggered_at_ms INTEGER,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  CHECK (
+    (kind = 'schedule' AND schedule_json IS NOT NULL)
+    OR (kind = 'event' AND condition_text IS NOT NULL)
+  )
+);
+
+CREATE INDEX idx_task_triggers_due
+  ON task_triggers(next_run_at_ms)
+  WHERE kind = 'schedule' AND enabled = 1 AND consumed = 0 AND next_run_at_ms IS NOT NULL;
+
+CREATE INDEX idx_task_triggers_active_events
+  ON task_triggers(task_id, armed_at_ms)
+  WHERE kind = 'event' AND enabled = 1 AND consumed = 0;
+
+CREATE TABLE task_proactive_reports (
+  report_id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
+  task_run_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('result', 'failure', 'ended')),
+  source_event_ids_json TEXT NOT NULL DEFAULT '[]',
+  source_item_ids_json TEXT NOT NULL DEFAULT '[]',
+  summary TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'ingested', 'dropped_source_disabled', 'dropped_user_stopped')),
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER,
+  UNIQUE (task_id, task_run_id)
+);
+
+CREATE INDEX idx_task_proactive_reports_pending
+  ON task_proactive_reports(owner_id, created_at ASC)
+  WHERE status = 'pending';
 
 CREATE TABLE task_contracts (
   task_id TEXT NOT NULL,
@@ -3247,7 +3315,10 @@ CREATE TABLE chat_schedules (
   )),
   stopped_at_ms INTEGER,
   created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
+  updated_at_ms INTEGER NOT NULL,
+  delegated INTEGER NOT NULL DEFAULT 1 CHECK (delegated IN (0, 1)),
+  respect_quiet_hours INTEGER NOT NULL DEFAULT 0 CHECK (respect_quiet_hours IN (0, 1)),
+  last_tick_at_ms INTEGER
 );
 
 CREATE INDEX idx_chat_schedules_due
@@ -3277,7 +3348,11 @@ CREATE TABLE chat_schedule_runs (
   summary TEXT,
   error TEXT,
   triggered_at_ms INTEGER NOT NULL,
-  finished_at_ms INTEGER
+  finished_at_ms INTEGER,
+  governance_reason TEXT
+    CHECK (governance_reason IS NULL OR governance_reason IN (
+      'quiet_hours', 'late_arrival_skip', 'subject_stopped', 'mode_off', 'quota_exhausted'
+    ))
 );
 
 CREATE INDEX idx_chat_schedule_runs_schedule
@@ -4023,3 +4098,26 @@ END;
 CREATE TRIGGER global_search_agent_ad AFTER DELETE ON agents BEGIN
   DELETE FROM global_search_docs WHERE kind = 'agent' AND entity_id = OLD.id;
 END;
+
+CREATE TABLE IF NOT EXISTS task_run_live_state (
+  task_id TEXT PRIMARY KEY,
+  task_run_id TEXT NOT NULL,
+  executor_kind TEXT NOT NULL DEFAULT 'internal',
+  stage TEXT NOT NULL,
+  current_tool TEXT,
+  activity_summary TEXT NOT NULL,
+  recent_actions_json TEXT NOT NULL DEFAULT '[]',
+  step_count INTEGER NOT NULL DEFAULT 0,
+  plan_completed INTEGER NOT NULL DEFAULT 0,
+  plan_total INTEGER NOT NULL DEFAULT 0,
+  modified_files_count INTEGER NOT NULL DEFAULT 0,
+  last_activity_at INTEGER NOT NULL,
+  last_progress_at INTEGER NOT NULL,
+  possibly_stalled INTEGER NOT NULL DEFAULT 0,
+  budget_json TEXT,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_run_live_state_run
+  ON task_run_live_state(task_run_id);

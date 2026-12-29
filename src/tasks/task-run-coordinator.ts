@@ -9,6 +9,7 @@ import { TaskContextRepository } from './task-context-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import {
   clearTaskLiveActivity,
+  recordTaskLivePlan,
   recordTaskLiveResponding,
   recordTaskLiveStart,
   recordTaskLiveToolEnd,
@@ -29,6 +30,7 @@ import {
   findUnconfirmedToolEffect,
   type UnconfirmedToolEffect,
 } from '../agent/orchestration/turn-recovery.js';
+import { getExternalAgent } from '../agent/external/index.js';
 import { isTransientProviderErrorMessage } from '../providers/model-response.js';
 
 export class TaskRunCoordinator {
@@ -41,6 +43,10 @@ export class TaskRunCoordinator {
   readonly #turnInstructionSequence: number;
   readonly #taskId: string;
   readonly #zh: boolean;
+
+  get taskId(): string {
+    return this.#taskId;
+  }
 
   private constructor(readonly runId: string) {
     const run = this.#runs.require(runId);
@@ -123,7 +129,12 @@ export class TaskRunCoordinator {
       }) ?? run;
     }
     if (run.status === 'running') {
-      recordTaskLiveStart(task.id, run.id, resolveTaskLocale(task) === 'zh');
+      const resolvedAgentId = (typeof run.executorRef.agentId === 'string' ? run.executorRef.agentId : undefined)
+        ?? task.delegateAgentId
+        ?? input.context.agentId;
+      const extAgent = resolvedAgentId ? getExternalAgent(resolvedAgentId) : undefined;
+      const executorKind = extAgent ? `external:${extAgent.execution.kind}` : 'internal';
+      recordTaskLiveStart(task.id, run.id, resolveTaskLocale(task) === 'zh', executorKind);
       return new TaskRunCoordinator(run.id);
     }
     return undefined;
@@ -148,6 +159,7 @@ export class TaskRunCoordinator {
   }
 
   capturePlan(items: Array<{ title: string; status: string }>): void {
+    recordTaskLivePlan(this.#taskId, this.runId, items);
     for (const item of items) {
       if (item.status !== 'completed') continue;
       this.addEvidence({
@@ -186,6 +198,28 @@ export class TaskRunCoordinator {
       kind: 'state',
       title: this.#zh ? '已应用变更' : 'Changes applied',
       summary: this.#zh ? `新增 ${added} 处，删除 ${removed} 处` : `${added} additions and ${removed} removals`,
+      provenance: 'tool',
+      strength: 'observed',
+      observedAt: Date.now(),
+    });
+  }
+
+  captureExternalCheckpointDiff(diff: {
+    files: Array<{ path: string; status: string }>;
+    added: number;
+    removed: number;
+    beforeRef?: string;
+    afterRef?: string;
+  }): void {
+    if (!diff.files.length) return;
+    const previewPaths = diff.files.slice(0, 8).map((f) => f.path).join(', ');
+    const more = diff.files.length > 8 ? ` (+${diff.files.length - 8})` : '';
+    this.addEvidence({
+      kind: 'state',
+      title: this.#zh ? `代码变更（${diff.files.length} 个文件）` : `Code changes (${diff.files.length} files)`,
+      summary: this.#zh
+        ? `修改 ${diff.files.length} 个文件（+${diff.added} / -${diff.removed}）：${previewPaths}${more}`
+        : `Modified ${diff.files.length} files (+${diff.added} / -${diff.removed}): ${previewPaths}${more}`,
       provenance: 'tool',
       strength: 'observed',
       observedAt: Date.now(),

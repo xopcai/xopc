@@ -42,6 +42,12 @@ import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { verifyTaskWorkspace } from './task-workspace-verification.js';
 import { resolveTaskLocale } from './task-language.js';
 import { promoteEphemeralTaskToDurable } from './task-visibility.js';
+import {
+  enqueueTaskProactiveReport,
+  isRecurringTask,
+  isTaskDelegated,
+  setRecurringAttentionStatus,
+} from '../proactive-hub/recurring-task-repository.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, findUnconfirmedToolEffect, RECOVERY_READ_TOOLS, type UnconfirmedToolEffect } from '../agent/orchestration/turn-recovery.js';
 
 export type TaskApplicationResult =
@@ -476,6 +482,12 @@ export class TaskApplicationService {
         if (gateWaits.length > 0) {
           return recordOutcome('saved_while_waiting_authorization', activeRun?.id, activeRun?.conversationId);
         }
+        if (isRecurringTask(task.id, db)) {
+          const remainingAttention = this.#runs.listActiveWaits(task.id).some(
+            w => w.kind === 'approval' || w.kind === 'user_input' || w.condition.type === 'run_decision',
+          );
+          if (!remainingAttention) setRecurringAttentionStatus(task.id, 'none', Date.now(), db);
+        }
         if (activeRun) {
           enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: task.version, changedFields: ['runs', 'attention'], actor });
           return recordOutcome('unblocked_and_resumed', activeRun.id, activeRun.conversationId);
@@ -844,7 +856,12 @@ export class TaskApplicationService {
             actor,
             ...input.command.wait,
           });
-          promoteEphemeralTaskToDurable(task.id, 'wait_required', db);
+          if (isTaskDelegated(task.id, db)) {
+            promoteEphemeralTaskToDurable(task.id, 'wait_required', db);
+            if (isRecurringTask(task.id, db) && (input.command.wait.kind === 'approval' || input.command.wait.kind === 'user_input')) {
+              setRecurringAttentionStatus(task.id, 'needs_user', Date.now(), db);
+            }
+          }
           if (activeRun && (
             activeRun.status === 'queued'
             || activeRun.status === 'running'
@@ -909,6 +926,12 @@ export class TaskApplicationService {
               actor,
               resolution: input.command.resolution,
             });
+            if (isRecurringTask(task.id, db)) {
+              const remainingAttention = this.#runs.listActiveWaits(task.id).some(
+                w => w.kind === 'approval' || w.kind === 'user_input' || w.condition.type === 'run_decision',
+              );
+              if (!remainingAttention) setRecurringAttentionStatus(task.id, 'none', Date.now(), db);
+            }
             const executor = TaskExecutorSelectionSchema.safeParse(wait.condition.executor);
             result = task.phase !== 'closed' && response?.kind === 'task_approval' && executor.success
               && !this.#runs.getActiveRoot(task.id) && this.#runs.listActiveWaits(task.id).length === 0
@@ -1120,7 +1143,28 @@ export class TaskApplicationService {
           : receipt.status === 'succeeded' ? 'TaskRun completed' : 'TaskRun failed'),
         idempotencyKey: `task-run-receipt:${run.id}`,
       });
-      if (currentInstructions && (receipt.status === 'succeeded' || receipt.status === 'failed')) {
+      const delegated = isTaskDelegated(task.id, db);
+      const recurring = isRecurringTask(task.id, db);
+
+      // Report Mode intercept: undelegated system-discovered tasks never push directly to Main Chat
+      // or surface as durable user tasks; enqueue both result & failure directly into `task_proactive_reports`.
+      if (!delegated && (receipt.status === 'succeeded' || receipt.status === 'failed')) {
+        enqueueTaskProactiveReport({
+          taskId: task.id,
+          taskRunId: run.id,
+          ownerId: task.ownerId ?? 'local-owner',
+          kind: receipt.status === 'failed' ? 'failure' : 'result',
+          summary: (input.resultText?.trim() || receipt.summary || task.title).slice(0, 4_000),
+          payload: {
+            taskTitle: task.title,
+            objective: task.contract?.objective,
+            outcomeStatus: receipt.status,
+            completionVerdict: receipt.completionVerdict,
+          },
+          now: Date.now(),
+          db,
+        });
+      } else if (currentInstructions && (receipt.status === 'succeeded' || receipt.status === 'failed')) {
         new TaskResultDeliveryRepository().enqueue(run.id, receipt.summary, receipt.status, input.resultText, input.hostArtifact,
           missingWorkspaceFiles.length > 0 || receipt.completionVerdict === 'partial');
       }
@@ -1130,9 +1174,14 @@ export class TaskApplicationService {
         return { ok: true, model: this.#projector.project(task) };
       }
       if (receipt.status !== 'succeeded' || (personal && decisionReason)) {
-        promoteEphemeralTaskToDurable(task.id, receipt.status !== 'succeeded' ? 'run_failed' : 'needs_user_review', db);
+        if (delegated) {
+          promoteEphemeralTaskToDurable(task.id, receipt.status !== 'succeeded' ? 'run_failed' : 'needs_user_review', db);
+          if (recurring && decisionWait) {
+            setRecurringAttentionStatus(task.id, 'needs_user', Date.now(), db);
+          }
+        }
         const model = this.#projector.project(task);
-        const notify = !personal || (receipt.status !== 'cancelled' && (decisionReason || receipt.failure?.phase === 'preflight'));
+        const notify = delegated && (!personal || (receipt.status !== 'cancelled' && (decisionReason || receipt.failure?.phase === 'preflight')));
         if (!input.suppressAttention && notify) enqueueTaskAttentionRequiredEvent(db, {
           taskId: task.id,
           taskTitle: task.title,
@@ -1152,6 +1201,23 @@ export class TaskApplicationService {
         });
         return { ok: true, model };
       }
+      // Recurring tasks stay active across recurring triggered runs until explicitly ended.
+      if (recurring) {
+        if (delegated && !decisionWait && this.#runs.listActiveWaits(task.id).every(
+          w => w.kind !== 'approval' && w.kind !== 'user_input' && w.condition.type !== 'run_decision',
+        )) {
+          setRecurringAttentionStatus(task.id, 'none', Date.now(), db);
+        }
+        enqueueTaskChangedEvent(db, {
+          taskId: task.id,
+          projectId: task.projectId,
+          version: task.version,
+          changedFields: ['runs', 'receipts'],
+          actor: input.actor,
+          source: input.actor ? undefined : 'runtime',
+        });
+        return { ok: true, model: this.#projector.project(task) };
+      }
       const criteriaVerified = allCriteriaVerified(verifiedTaskCheckIds(this.#runs.getReceipt(run.id)));
       const humanReviewBlocksCompletion = new TaskCriterionReviewRepository().list(task.id, task.latestContractVersion)
         .some(review => review.status !== 'passed');
@@ -1165,10 +1231,12 @@ export class TaskApplicationService {
       const phase = task.contract?.acceptancePolicy === 'verified_auto' && verified
         ? 'closed'
         : 'review';
-      if (input.hostArtifact) {
-        promoteEphemeralTaskToDurable(task.id, 'deliverables_produced', db);
-      } else if (phase === 'review') {
-        promoteEphemeralTaskToDurable(task.id, 'needs_user_review', db);
+      if (delegated) {
+        if (input.hostArtifact) {
+          promoteEphemeralTaskToDurable(task.id, 'deliverables_produced', db);
+        } else if (phase === 'review') {
+          promoteEphemeralTaskToDurable(task.id, 'needs_user_review', db);
+        }
       }
       const updated = this.#tasks.setLifecycle({
         taskId: task.id,

@@ -11,6 +11,7 @@ export const MCP_CAPABILITY_DOMAINS = [
   'local_apps',
   'agent_runs',
   'task_runs',
+  'task_worker',
   'automations',
   'workspace',
   'knowledge',
@@ -61,6 +62,10 @@ const EAGER_CAPABILITY_IDS = new Set<string>([
   'xopc.chat_preview.create',
   'xopc.browser.read',
   'xopc.browser.act',
+  'xopc.task_worker.handoff_read',
+  'xopc.task_worker.report_progress',
+  'xopc.task_worker.ask_owner',
+  'xopc.task_worker.ack_instruction',
 ]);
 
 /**
@@ -94,6 +99,7 @@ const CONVERSATION_SCOPED_DOMAINS = new Set<string>([
   'artifacts',
   'share',
   'events',
+  'task_worker',
 ]);
 
 const READ_ONLY_HOSTED_DOMAINS = new Set<string>([
@@ -161,6 +167,9 @@ const NON_DESTRUCTIVE_WRITES = new Set<string>([
   'xopc.agent_runs.start',
   'xopc.agent_runs.steer',
   'xopc.agent_runs.respond',
+  'xopc.task_worker.report_progress',
+  'xopc.task_worker.ask_owner',
+  'xopc.task_worker.ack_instruction',
 ]);
 
 const OPEN_WORLD_CAPABILITIES = new Set<string>([
@@ -206,6 +215,7 @@ export const MCP_DOMAIN_INFO: Readonly<Record<McpCapabilityDomain, McpDomainInfo
   projects: { domain: 'projects', label: 'projects', keywords: ['project', 'milestone', 'update', 'context', '项目', '里程碑', '进展'] },
   tasks: { domain: 'tasks', label: 'tasks', keywords: ['task', 'todo', 'backlog', 'dependency', '任务', '待办', '看板'] },
   task_runs: { domain: 'task_runs', label: 'task_runs', keywords: ['task run', 'execution', 'feedback', '任务运行', '执行记录'] },
+  task_worker: { domain: 'task_worker', label: 'task_worker', keywords: ['task worker', 'handoff', 'progress', 'ask owner', 'ack', '协作', '任务回报'] },
   notes: { domain: 'notes', label: 'notes', keywords: ['note', 'doc', 'markdown', 'capture', '笔记', '文档', '纪要'] },
   calendar: { domain: 'calendar', label: 'calendar', keywords: ['calendar', 'event', 'meeting', 'agenda', 'schedule', 'free slot', '日历', '日程', '会议', '预约', '空闲'] },
   automations: { domain: 'automations', label: 'automations', keywords: ['automation', 'cron', 'recurring', 'schedule', 'trigger', '定时任务', '自动化', '周期任务'], guideTopic: 'automations' },

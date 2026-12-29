@@ -1,7 +1,9 @@
 export type {
   ExternalAgentDriver,
+  ExternalDelegatedTaskContext,
   ExternalDriverTurnContext,
   ExternalInteractionChoice,
+  ExternalPromptMode,
   ExternalInteractionRequest,
   ExternalInteractionResponse,
   ExternalRuntimeAccountInfo,
@@ -37,10 +39,27 @@ export {
   approvalSignatureForRequest,
   buildExternalRememberScope,
   clearExternalSessionApprovals,
+  clearExternalTaskApprovals,
   isDangerousExternalCommand,
   isExternalApprovalRemembered,
+  isExternalOperationOutsideRoot,
+  isExternalTaskApprovalRemembered,
   rememberExternalSessionApproval,
+  rememberExternalTaskApproval,
+  rememberExternalTaskApprovalBySignature,
 } from './approval-memory.js';
+export {
+  createDelegatedExternalTaskWait,
+  findActiveDelegatedExternalWaitByPromptId,
+  formatParkedPromptResumeMessage,
+  hasParkedExternalPromptWait,
+  isExternalPromptWait,
+  listActiveDelegatedExternalWaitsForOrigin,
+  parkDelegatedExternalTaskWait,
+  readExternalPromptCondition,
+  settleDelegatedExternalTaskWait,
+  type ExternalPromptWaitCondition,
+} from './delegated-hitl.js';
 export {
   DEFAULT_EXTERNAL_PERMISSION_MODE,
   mapApprovalTierToExternalPermissionMode,

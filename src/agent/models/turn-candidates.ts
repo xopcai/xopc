@@ -16,13 +16,22 @@ export function resolveTurnModelRefs(modelManager: ModelManager, conversationId:
   return { configured, selected, refs, useSessionModel: !background };
 }
 
+export type TaskModelPreflightErrorCode =
+  | 'provider_setup_required'
+  | 'provider_auth_invalid'
+  | 'task_model_unavailable'
+  | 'external_runtime_unavailable'
+  | 'external_auth_required'
+  | 'external_rate_limited';
+
 export class TaskModelPreflightError extends Error {
   constructor(
-    readonly code: 'provider_setup_required' | 'provider_auth_invalid' | 'task_model_unavailable',
+    readonly code: TaskModelPreflightErrorCode,
     readonly modelRef: string,
     readonly provider?: string,
+    message?: string,
   ) {
-    super(`No usable credentials or model for task execution (${modelRef})`);
+    super(message ?? `No usable credentials or model for task run (${modelRef})`);
     this.name = 'TaskModelPreflightError';
   }
 }

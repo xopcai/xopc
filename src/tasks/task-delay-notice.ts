@@ -1,6 +1,7 @@
 import { assistantAgentId } from '../assistant/repository.js';
 import { runSqliteWriteTransaction, getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskCollaborationRepository, type TaskCollaborationEntry } from './task-collaboration-repository.js';
+import { scanAndMarkStalledTaskRuns } from './task-live-activity.js';
 import { getTaskNotificationPreference } from './task-notification-preference.js';
 
 const QUEUE_DELAY_MS = 5 * 60_000;
@@ -54,7 +55,8 @@ function delayKey(row: Delay): string {
   return `task-delay:${row.reason}:${row.run_id}:${row.progress_at || row.run_since || row.created_at}`;
 }
 
-export function enqueueTaskDelayNotices(now = Date.now()): number {
+export function enqueueTaskDelayNotices(now = Date.now(), stallProgressIdleMs = 180_000): number {
+  scanAndMarkStalledTaskRuns(now, stallProgressIdleMs);
   return runSqliteWriteTransaction(db => {
     const rows = db.prepare(`${eligibleTasks} SELECT * FROM delays d WHERE reason IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM task_collaboration_entries e JOIN task_main_update_deliveries m ON m.entry_id = e.entry_id

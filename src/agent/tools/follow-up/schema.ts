@@ -21,6 +21,11 @@ const EventSourceSchema = Type.Object({
 }, { additionalProperties: false });
 
 export const FOLLOW_UP_COMMANDS = [
+  'matter_create',
+  'matter_list',
+  'matter_end',
+  'matter_reopen',
+  'matter_takeover',
   'follow',
   'update',
   'check',
@@ -45,7 +50,10 @@ export const FollowUpSchema = Type.Object({
   urls: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 4 })),
   eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4 })),
   searchQueries: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 3 })),
-  matterStatus: Type.Optional(Type.Unsafe<'active' | 'paused' | 'resolved'>(Type.String({ enum: ['active', 'paused', 'resolved'] }))),
+  matterStatus: Type.Optional(Type.Unsafe<'active' | 'paused' | 'resolved' | 'ended' | 'all'>(Type.String({ enum: ['active', 'paused', 'resolved', 'ended', 'all'] }))),
+  endedReason: Type.Optional(Type.Unsafe<'goal_achieved' | 'user_stopped' | 'agreed_expiry'>(Type.String({ enum: ['goal_achieved', 'user_stopped', 'agreed_expiry'] }))),
+  eventCondition: Type.Optional(Type.String({ maxLength: 500 })),
+  expectedVersion: Type.Optional(Type.Integer({ minimum: 1 })),
   userNote: Type.Optional(Type.String({ maxLength: 600 })),
   subject: Type.Optional(Type.String({ maxLength: 160 })),
   summary: Type.Optional(Type.String({ maxLength: 1600 })),

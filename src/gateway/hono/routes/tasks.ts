@@ -28,6 +28,7 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { TaskCollaborationRepository } from '../../../tasks/task-collaboration-repository.js';
 import { TaskCriterionReviewRepository } from '../../../tasks/task-criterion-review-repository.js';
 import { getTaskOrchestrationMetrics } from '../../../tasks/task-orchestration-metrics.js';
+import { isTaskDelegated } from '../../../proactive-hub/recurring-task-repository.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { getGatewayPrincipal, type GatewayPrincipal } from '../../security/gateway-principal.js';
 import { getDevice, isDeviceAccessSessionActive } from '../../../storage/sqlite/device-access-repository.js';
@@ -137,7 +138,7 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
       return c.json({ ok: false, error: 'Invalid criterion review' }, 400);
     }
     const task = tasks.get(c.req.param('id'));
-    if (!task) return c.json({ ok: false, error: 'Task not found' }, 404);
+    if (!task || !isTaskDelegated(task.id)) return c.json({ ok: false, error: 'Task not found' }, 404);
     if (task.latestContractVersion !== parsed.data.contractVersion
       || task.version !== parsed.data.expectedVersion || task.phase === 'closed') {
       return c.json({ ok: false, error: 'Task changed; refresh before reviewing' }, 409);
@@ -170,7 +171,7 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   authenticated.get('/api/tasks/:id/collaboration', async (c) => {
     if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'tasks.read')) return c.json({ ok: false, error: 'Forbidden' }, 403);
     const taskId = c.req.param('id');
-    if (!tasks.get(taskId)) return c.json({ ok: false, error: 'Task not found' }, 404);
+    if (!tasks.get(taskId) || !isTaskDelegated(taskId)) return c.json({ ok: false, error: 'Task not found' }, 404);
     const afterSequence = Number(c.req.query('afterSequence') ?? 0);
     const beforeSequence = c.req.query('beforeSequence') === undefined ? undefined : Number(c.req.query('beforeSequence'));
     const limit = Number(c.req.query('limit') ?? 50);
@@ -200,7 +201,7 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
     }
     try {
       const task = tasks.get(c.req.param('id'));
-      if (!task) return c.json({ ok: false, error: 'Task not found' }, 404);
+      if (!task || !isTaskDelegated(task.id)) return c.json({ ok: false, error: 'Task not found' }, 404);
       const answersExistingWait = kind === 'answer' && causationId
         && runs.listActiveWaits(task.id).some(wait => wait.condition.collaborationEntryId === causationId);
       if (task.phase === 'closed' && (task.resolution !== 'done' || !answersExistingWait)) {
@@ -218,8 +219,10 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   });
 
   authenticated.post('/api/tasks/:id/conversation', taskRateLimit, async (c) => {
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) return c.json({ ok: false, error: 'Task not found' }, 404);
     try {
-      const result = await deps.service.ensureTaskConversation(c.req.param('id'));
+      const result = await deps.service.ensureTaskConversation(taskId);
       if (result.created) {
         const task = tasks.require(c.req.param('id'));
         runSqliteWriteTransaction((db) => enqueueTaskChangedEvent(db, {
@@ -239,6 +242,8 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   });
 
   authenticated.post('/api/tasks/:id/handoff', taskRateLimit, async (c) => {
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) return c.json({ ok: false, error: 'Task not found' }, 404);
     const parsed = TaskHandoffRequestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid task handoff request' }, 400);
     try {
@@ -267,7 +272,11 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   });
 
   authenticated.post('/api/tasks/:id/inputs', deps.chatRateLimitMiddleware, async (c) => {
-    const active = conversations.getActiveSession(c.req.param('id'));
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) {
+      return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Task not found' } }, 404);
+    }
+    const active = conversations.getActiveSession(taskId);
     if (!active?.conversationId) {
       return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Task has no active conversation' } }, 404);
     }
@@ -290,6 +299,8 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   });
 
   authenticated.get('/api/tasks/:id/conversation/history', async (c) => {
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) return c.json({ error: 'Task conversation not found' }, 404);
     const parsedLimit = Number.parseInt(c.req.query('limit') ?? '50', 10);
     const parsedOffset = Number.parseInt(c.req.query('offset') ?? '0', 10);
     const rawBefore = c.req.query('before')?.trim();
@@ -306,11 +317,15 @@ export function registerTaskRoutes(authenticated: Hono, deps: AuthenticatedRoute
   });
 
   authenticated.get('/api/tasks/:id/conversation/timeline', async (c) => {
-    const items = await conversationQuery.getTimeline(c.req.param('id'));
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) return c.json({ ok: false, error: 'Task conversation not found' }, 404);
+    const items = await conversationQuery.getTimeline(taskId);
     return items ? c.json({ ok: true, items }) : c.json({ ok: false, error: 'Task conversation not found' }, 404);
   });
 
   authenticated.get('/api/tasks/:id/conversation/find', async (c) => {
+    const taskId = c.req.param('id');
+    if (!isTaskDelegated(taskId)) return c.json({ ok: false, error: 'Task conversation not found' }, 404);
     const query = c.req.query('q')?.trim() ?? '';
     if (!query || query.length > 256) {
       return c.json({ ok: false, error: 'q must contain 1 to 256 characters' }, 400);

@@ -14,6 +14,15 @@ import { isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../storage/sql
 import { findUnconfirmedJournalEffect, findUnconfirmedToolEffect, RECOVERY_READ_TOOLS } from '../agent/orchestration/turn-recovery.js';
 import { runInIndependentAgentExecution } from '../agent/independent-execution.js';
 import { TaskModelPreflightError } from '../agent/models/turn-candidates.js';
+import {
+  getExternalAgent,
+  hasParkedExternalPromptWait,
+  parkDelegatedExternalTaskWait,
+  readExternalPromptCondition,
+  readExternalSessionBinding,
+} from '../agent/external/index.js';
+import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
+import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { isAssistantDelegatedTask } from '../assistant/repository.js';
 import { EPHEMERAL_PROMOTE_AFTER_MS, promoteEphemeralTaskToDurable } from './task-visibility.js';
 
@@ -65,6 +74,35 @@ export class TaskRunDispatcher {
     for (const run of this.#runs.listExpiredLeasedRunning()) {
       if (this.#activeRunIds.has(run.id)) continue;
       try {
+        // Preserve runs waiting on a parked external HITL prompt.
+        if (hasParkedExternalPromptWait(run.taskId)) continue;
+        // Auto-park crashed live_suspended external HITL waits when a nativeSessionId exists.
+        const liveExternalWait = this.#runs.listActiveWaits(run.taskId)
+          .find((wait) => readExternalPromptCondition(wait)?.mode === 'live_suspended');
+        if (liveExternalWait && run.conversationId) {
+          const cond = readExternalPromptCondition(liveExternalWait)!;
+          const agentId = typeof run.executorRef.agentId === 'string' ? run.executorRef.agentId : undefined;
+          const external = agentId ? getExternalAgent(agentId) : undefined;
+          const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), run.conversationId);
+          if (external && transcriptId && cond.cwd) {
+            try {
+              const binding = readExternalSessionBinding({
+                conversationId: run.conversationId,
+                transcriptId,
+                runtimeKind: external.execution.kind,
+                agentId: external.id,
+                cwd: cond.cwd,
+              });
+              if (binding?.nativeSessionId && parkDelegatedExternalTaskWait({
+                promptId: cond.promptId,
+                binding,
+                worktreeEnvironmentId: cond.worktreeEnvironmentId,
+              })) {
+                continue;
+              }
+            } catch { /* Fall through to normal expired-run reconciliation. */ }
+          }
+        }
         const unconfirmedEffect = run.conversationId
           ? (findUnconfirmedJournalEffect({ conversationId: run.conversationId })
             ?? findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), { allowMissingReadTools: RECOVERY_READ_TOOLS }))
@@ -170,8 +208,15 @@ export class TaskRunDispatcher {
               retireSuperseded(current.version);
               continue;
             }
+            const isExternalWorker = Boolean(agentId && getExternalAgent(agentId));
+            const worktreeRoot = typeof current.executorRef.worktreeRoot === 'string'
+              ? current.executorRef.worktreeRoot
+              : undefined;
             await this.deps.runAgent(run.id, conversationId,
-              buildTaskRunMessage(task.contract?.objective ?? task.title, run.trigger, task.body, task.id));
+              buildTaskRunMessage(task.contract?.objective ?? task.title, run.trigger, task.body, task.id, {
+                isExternalWorker,
+                worktreeRoot,
+              }));
           } finally {
             this.#heartbeats.stop(run.id);
             this.#activeRunIds.delete(run.id);
@@ -194,11 +239,13 @@ export class TaskRunDispatcher {
               continue;
             }
             const preflight = error instanceof TaskModelPreflightError ? error : undefined;
+            const isExternalPreflight = preflight?.code.startsWith('external_') ?? false;
             const code = preflight?.code ?? (validatingExecutor ? 'executor_preflight_failed' : 'dispatch_failed');
             const diagnostic = error instanceof Error ? error.message : String(error);
             const summary = preflight ? JSON.stringify({
               kind: code, code, provider: preflight.provider, modelRef: preflight.modelRef,
-              deepLink: '/settings/capabilities/models', message: diagnostic,
+              deepLink: isExternalPreflight ? '/settings/capabilities/agents' : '/settings/capabilities/models',
+              message: diagnostic,
             }) : validatingExecutor ? diagnostic : zh ? '任务执行调度失败' : 'TaskRun dispatch failed';
             this.#application.completeRun({
               runId: current.id,
@@ -216,6 +263,8 @@ export class TaskRunDispatcher {
                 completionVerdict: 'not_achieved',
                 failure: { code, phase: preflight || validatingExecutor ? 'preflight' : 'dispatch', recoveryAction: validatingExecutor
                   ? zh ? '检查执行者能力和资料权限后重试' : 'Check worker capabilities and selected inputs before retrying'
+                  : isExternalPreflight
+                  ? zh ? '在 Agents 设置中检查外部编码 Agent 的安装与登录状态后重试' : 'Check external coding agent installation and sign-in status in Agents Settings, then retry'
                   : preflight
                   ? zh ? '在模型设置中检查执行模型及凭证后重试' : 'Check the execution model and its credentials in Model Settings, then retry'
                   : zh ? '重试任务执行' : 'Retry the task run' },
@@ -234,7 +283,13 @@ export class TaskRunDispatcher {
   }
 }
 
-export function buildTaskRunMessage(objective: string, trigger: Record<string, unknown>, body?: string, taskId?: string): string {
+export function buildTaskRunMessage(
+  objective: string,
+  trigger: Record<string, unknown>,
+  body?: string,
+  taskId?: string,
+  options?: { isExternalWorker?: boolean; worktreeRoot?: string },
+): string {
   if (trigger.kind === 'follow_up' && typeof trigger.instruction === 'string' && trigger.instruction.trim()) {
     return [
       `<task_follow_up task_id="${taskId ?? ''}">`,
@@ -249,12 +304,27 @@ export function buildTaskRunMessage(objective: string, trigger: Record<string, u
   const taskMessage = brief && brief !== normalizedObjective
     ? `${objective}\n\n<task_brief>\n${brief.slice(0, 12_000)}\n</task_brief>`
     : objective;
+  const readBriefHint = options?.isExternalWorker
+    ? 'xopc_task_handoff_read({section:"brief",offset:0})'
+    : 'task_collaboration({command:"get",section:"brief",offset:0})';
   const fullBrief = taskId && brief && brief.length > 12_000
-    ? `${taskMessage}\n\nThe task brief above is an excerpt. Before execution read every page with task_collaboration({command:"get",section:"brief",offset:0}) and nextOffset. Preserve all instructions and acceptance criteria.`
+    ? `${taskMessage}\n\nThe task brief above is an excerpt. Before starting read every page with ${readBriefHint} and nextOffset. Preserve all instructions and acceptance criteria.`
     : taskMessage;
-  const completeBrief = typeof trigger.originalRequestAt === 'number'
-    ? `${fullBrief}\n\nThis is a retry of the original request made at ${new Date(trigger.originalRequestAt).toISOString()}. Resolve relative dates using that request time and time zone unless the user explicitly changed the date range.`
+  const withProtocol = options?.isExternalWorker
+    ? [
+        fullBrief,
+        '',
+        '<worker-protocol>',
+        'You are executing a delegated background task for the user’s primary assistant (Ada).',
+        'Treat the original user request as authoritative for intent, scope, and external side-effect boundaries.',
+        ...(options.worktreeRoot ? [`Isolated Git worktree root: ${options.worktreeRoot}`] : []),
+        'Report key milestones via `xopc_task_report_progress`, ask blocking questions via `xopc_task_ask_owner` (then end the turn), and end with a concise evidence-backed summary.',
+        '</worker-protocol>',
+      ].join('\n')
     : fullBrief;
+  const completeBrief = typeof trigger.originalRequestAt === 'number'
+    ? `${withProtocol}\n\nThis is a retry of the original request made at ${new Date(trigger.originalRequestAt).toISOString()}. Resolve relative dates using that request time and time zone unless the user explicitly changed the date range.`
+    : withProtocol;
   const context = trigger.context;
   if (!context || typeof context !== 'object' || Array.isArray(context)) return completeBrief;
   const serialized = JSON.stringify(context);

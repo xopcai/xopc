@@ -1,6 +1,7 @@
 import { configureTracing, flushTracing } from '../observability/runtime.js';
 import { drainEmbeddedSessionRunnerShutdowns } from './embedded/session-runner.js';
 import { getExternalConversationAgent } from './external/session-binding.js';
+import { getExternalAgentDriver, probeExternalAgentRuntimeCached } from './external/registry.js';
 import { abortAllExternalTurns } from './external/turn-runner.js';
 import { resolveAgentIdFromConversationId } from '../routing/agent-session-key.js';
 import type { AgentEvent, AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
@@ -30,7 +31,7 @@ import { ExtensionHookRunner } from '../extensions/index.js';
 import { extractTextContent } from './context/workspace.js';
 import { SessionTracker } from './session/tracker.js';
 import { ModelManager } from './models/index.js';
-import { resolveAvailableTaskModels, resolveTurnModelRefs } from './models/turn-candidates.js';
+import { resolveAvailableTaskModels, resolveTurnModelRefs, TaskModelPreflightError } from './models/turn-candidates.js';
 import { withModelUsageOrigin } from '../providers/model-usage.js';
 import { initializeCommands } from '../chat-commands/index.js';
 import { HookHandler } from './lifecycle/hook-handler.js';
@@ -736,6 +737,54 @@ export class AgentService {
   }
 
   async preflightTaskModel(conversationId: string): Promise<void> {
+    const external = getExternalConversationAgent(conversationId);
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      const modelRef = external.execution.model?.trim() || driver.defaultModelName;
+      const cfg = this.effectiveAppConfig();
+      if (cfg?.assistant?.orchestration?.externalTaskWorkersEnabled === false) {
+        throw new TaskModelPreflightError(
+          'external_runtime_unavailable',
+          modelRef,
+          external.execution.kind,
+          `External background task workers are disabled by configuration (${driver.label}).`,
+        );
+      }
+      if (external.enabled === false || external.deletedAt) {
+        throw new TaskModelPreflightError(
+          'external_runtime_unavailable',
+          modelRef,
+          external.execution.kind,
+          `${driver.label} agent "${external.id}" is disabled or unavailable.`,
+        );
+      }
+      const probe = await probeExternalAgentRuntimeCached(external.execution, false);
+      if (!probe.installed || probe.status === 'not_installed') {
+        throw new TaskModelPreflightError(
+          'external_runtime_unavailable',
+          modelRef,
+          external.execution.kind,
+          probe.message?.trim() || `${driver.label} CLI is not installed or executable.`,
+        );
+      }
+      if (probe.status === 'unauthenticated') {
+        throw new TaskModelPreflightError(
+          'external_auth_required',
+          modelRef,
+          external.execution.kind,
+          probe.message?.trim() || `${driver.label} requires sign-in before executing background tasks.`,
+        );
+      }
+      if (probe.status === 'error') {
+        throw new TaskModelPreflightError(
+          'external_runtime_unavailable',
+          modelRef,
+          external.execution.kind,
+          probe.message?.trim() || `${driver.label} runtime probe reported an error.`,
+        );
+      }
+      return;
+    }
     const { config } = resolveEffectiveAgentConfigForSession(conversationId);
     this.modelManager.setSessionProfileDefault(conversationId, config.models.chat.primary, config.models.chat.fallbacks);
     await this.sessionHydrator.model(conversationId);

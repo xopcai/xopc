@@ -299,6 +299,43 @@ export interface ExternalAgentDriver {
 
 export type ExternalTurnEvent = { type: string; [key: string]: unknown };
 
+export type ExternalPromptMode =
+  | 'interactive_direct'
+  | 'delegated_task'
+  | 'headless_unattended';
+
+export interface ExternalDelegatedTaskContext {
+  taskId: string;
+  taskRunId: string;
+  originConversationId: string;
+  assignmentEpoch: number;
+  principalId: string;
+  permissionCeiling?: ExternalPermissionMode;
+  worktreeRoot?: string;
+  worktreeEnvironmentId?: string;
+  /** Optional callback invoked when a delegated HITL wait is created or parked. */
+  onHitlRequested?: (payload: {
+    waitId: string;
+    promptId: string;
+    taskId: string;
+    taskRunId: string;
+    originConversationId: string;
+    workerConversationId: string;
+    kind: 'approval' | 'input';
+    question: string;
+    mode: 'live_suspended' | 'parked';
+  }) => void;
+  /** Optional callback invoked when a delegated HITL wait resolves or cancels. */
+  onHitlResolved?: (payload: {
+    waitId?: string;
+    promptId: string;
+    taskId: string;
+    taskRunId: string;
+    originConversationId: string;
+    resolution: string;
+  }) => void;
+}
+
 export interface RunExternalProjectTurnInput {
   conversationId: string;
   transcriptId: string;
@@ -320,5 +357,11 @@ export interface RunExternalProjectTurnInput {
   clientMessageId?: string;
   signal: AbortSignal;
   headless?: boolean;
+  promptMode?: ExternalPromptMode;
+  delegatedTask?: ExternalDelegatedTaskContext;
+  /** Milliseconds to hold a live external process on delegated HITL before parking (when enabled). */
+  softSuspendMs?: number;
+  /** Enable parking unanswered delegated external HITL waits for cross-restart resume. */
+  parkedResumeEnabled?: boolean;
   interactionActor?: GatewayPrincipal;
 }

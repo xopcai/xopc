@@ -12,6 +12,19 @@ import { getGatewayPrincipal } from '../../gateway/security/gateway-principal.js
 import { hasGatewayScope } from '../../gateway/security/gateway-scopes.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { getAssistant } from '../../assistant/repository.js';
+import { normalizeAndValidateScheduleRule, ScheduleValidationError } from '../../infra/schedule-rule.js';
+import {
+  countRecurringTasks,
+  createTaskTrigger,
+  endRecurringTask,
+  getRecurringTask,
+  listRecurringTasks,
+  listTaskTriggers,
+  reopenRecurringTask,
+  takeoverRecurringTask,
+  type TrackedMatterRecord,
+  type TaskTriggerRecord,
+} from '../recurring-task-repository.js';
 import {
   getOneShotFollowUpDto,
   OneShotFollowUpConflictError,
@@ -93,15 +106,30 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
         revision: thread.revision,
         strategy: strategyState(thread.id),
       }));
+    const matters = listRecurringTasks(ownerId, { includeUndelegated: false, status: 'active', limit: 30 })
+      .map(matter => ({
+        id: matter.taskId,
+        title: readable ? matter.title : '',
+        summary: readable ? matter.summary : '',
+        lifecycleStatus: matter.lifecycleStatus,
+        attentionStatus: matter.attentionStatus,
+        nextTriggerAtMs: matter.nextTriggerAtMs ?? null,
+        expiresAt: matter.expiresAt ?? null,
+        version: matter.version,
+        updatedAt: matter.updatedAt,
+      }));
+    const waitingMatterCount = matters.filter(m => m.attentionStatus === 'needs_user').length;
+    const endedMatterCount = countRecurringTasks(ownerId, { includeUndelegated: false, status: 'ended' });
     const hubMetrics = getProactiveHubMetrics(ownerId);
-    const activeCount = oneShot.length + recurring.filter(item => item.status === 'active').length;
+    const activeCount = matters.length + oneShot.length + recurring.filter(item => item.status === 'active').length;
     return c.json({
       ok: true,
       payload: {
-        matters: [],
+        matters,
         oneShot,
         recurring,
-        waitingMatterCount: 0,
+        waitingMatterCount,
+        endedMatterCount,
         inboxPendingCount: hubMetrics.inboxPendingCount,
         digestBufferedCount: hubMetrics.digestBufferedCount,
         activeCount,
@@ -369,5 +397,205 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
     }
     try { return c.json({ ok: true, payload: patchAttention(ownerId, c.req.param('threadId'), input.data.revision, input.data) }); }
     catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : 'Attention changed' }, 409); }
+  });
+
+  const MatterLifecycleSchema = z.discriminatedUnion('action', [
+    z.object({
+      action: z.literal('end'),
+      reason: z.enum(['goal_achieved', 'user_stopped', 'agreed_expiry']).default('user_stopped'),
+      expectedVersion: z.number().int().positive(),
+    }).strict(),
+    z.object({
+      action: z.literal('reopen'),
+      expectedVersion: z.number().int().positive(),
+    }).strict(),
+  ]);
+
+  const MatterTakeoverSchema = z.object({
+    expectedVersion: z.number().int().positive(),
+  }).strict();
+
+  const MatterScheduleRuleSchema = z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('once'),
+      at: z.string().trim().min(1).max(64),
+    }).strict(),
+    z.object({
+      kind: z.literal('interval'),
+      everyMs: z.number().int().min(60_000).max(30 * 86_400_000),
+      anchorMs: z.number().int().positive().optional(),
+    }).strict(),
+    z.object({
+      kind: z.literal('cron'),
+      expr: z.string().trim().min(1).max(120),
+      tz: z.string().trim().min(1).max(100).optional(),
+    }).strict(),
+  ]);
+
+  const MatterTriggerCreateSchema = z.object({
+    kind: z.enum(['schedule', 'event']),
+    repeat: z.boolean().default(true),
+    schedule: MatterScheduleRuleSchema.optional(),
+    conditionText: z.string().trim().min(1).max(500).optional(),
+    sources: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+    watcherPrompt: z.string().trim().max(2000).optional(),
+  }).strict();
+
+  const formatMatterDto = (matter: TrackedMatterRecord, readable: boolean) => ({
+    id: matter.taskId,
+    title: readable ? matter.title : '',
+    objective: readable ? matter.objective : '',
+    summary: readable ? matter.summary : '',
+    lifecycleStatus: matter.lifecycleStatus,
+    attentionStatus: matter.attentionStatus,
+    endedReason: matter.endedReason ?? null,
+    nextTriggerAtMs: matter.nextTriggerAtMs ?? null,
+    expiresAt: matter.expiresAt ?? null,
+    resumeAfter: matter.resumeAfter ?? null,
+    version: matter.version,
+    createdAt: matter.createdAt,
+    updatedAt: matter.updatedAt,
+  });
+
+  const formatTriggerDto = (trigger: TaskTriggerRecord, readable: boolean) => ({
+    triggerId: trigger.triggerId,
+    taskId: trigger.taskId,
+    kind: trigger.kind,
+    enabled: trigger.enabled,
+    repeat: trigger.repeat,
+    consumed: trigger.consumed,
+    ...(trigger.schedule ? { schedule: trigger.schedule } : {}),
+    ...(trigger.nextRunAtMs != null ? { nextRunAtMs: trigger.nextRunAtMs } : {}),
+    ...(readable && trigger.conditionText ? { conditionText: trigger.conditionText } : {}),
+    sources: readable ? trigger.sources : [],
+    armedAtMs: trigger.armedAtMs,
+    ...(readable && trigger.watcherPrompt ? { watcherPrompt: trigger.watcherPrompt } : {}),
+    ...(trigger.lastTriggeredAtMs != null ? { lastTriggeredAtMs: trigger.lastTriggeredAtMs } : {}),
+    consecutiveFailures: trigger.consecutiveFailures,
+    version: trigger.version,
+    createdAt: trigger.createdAt,
+    updatedAt: trigger.updatedAt,
+  });
+
+  app.get('/api/proactivity/matters', c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const rawStatus = c.req.query('status');
+    const status = rawStatus === 'ended' || rawStatus === 'all' ? rawStatus : 'active';
+    const rawLimit = Number(c.req.query('limit') ?? 30);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 100)) : 30;
+    const readable = canReadTasks(c);
+    const items = listRecurringTasks(ownerId, { includeUndelegated: false, status, limit })
+      .map(matter => formatMatterDto(matter, readable));
+    return c.json({
+      ok: true,
+      payload: {
+        items,
+        waitingCount: items.filter(item => item.lifecycleStatus === 'active' && item.attentionStatus === 'needs_user').length,
+      },
+    });
+  });
+
+  app.get('/api/proactivity/matters/:taskId', c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const matter = getRecurringTask(c.req.param('taskId'));
+    if (!matter || matter.ownerId !== ownerId || !matter.delegated) {
+      return c.json({ ok: false, error: 'Tracked matter not found' }, 404);
+    }
+    const readable = canReadTasks(c);
+    const triggers = listTaskTriggers(matter.taskId).map(tr => formatTriggerDto(tr, readable));
+    return c.json({
+      ok: true,
+      payload: {
+        matter: formatMatterDto(matter, readable),
+        triggers,
+      },
+    });
+  });
+
+  app.post('/api/proactivity/matters/:taskId/lifecycle', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = MatterLifecycleSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid lifecycle request' }, 400);
+    const taskId = c.req.param('taskId');
+    const current = getRecurringTask(taskId);
+    if (!current || current.ownerId !== ownerId || !current.delegated) {
+      return c.json({ ok: false, error: 'Tracked matter not found' }, 404);
+    }
+    const result = parsed.data.action === 'end'
+      ? endRecurringTask({ taskId, ownerId, reason: parsed.data.reason, expectedVersion: parsed.data.expectedVersion })
+      : reopenRecurringTask({ taskId, ownerId, expectedVersion: parsed.data.expectedVersion, actorKind: 'user' });
+    if (!result.ok) {
+      return c.json({ ok: false, error: result.reason }, result.reason === 'not_found' ? 404 : 409);
+    }
+    const readable = canReadTasks(c);
+    deps.service.emit?.('proactivity.follow_up.updated', { taskId, action: parsed.data.action });
+    return c.json({ ok: true, payload: formatMatterDto(result.matter, readable) });
+  });
+
+  app.post('/api/proactivity/matters/:taskId/takeover', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = MatterTakeoverSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid takeover request' }, 400);
+    const taskId = c.req.param('taskId');
+    const current = getRecurringTask(taskId);
+    if (!current || current.ownerId !== ownerId) {
+      return c.json({ ok: false, error: 'Tracked matter not found' }, 404);
+    }
+    const result = takeoverRecurringTask({
+      taskId,
+      ownerId,
+      expectedVersion: parsed.data.expectedVersion,
+      actorKind: 'user',
+    });
+    if (!result.ok) {
+      return c.json({ ok: false, error: result.reason }, result.reason === 'not_found' ? 404 : 409);
+    }
+    const readable = canReadTasks(c);
+    deps.service.emit?.('proactivity.follow_up.updated', { taskId, action: 'takeover' });
+    return c.json({ ok: true, payload: formatMatterDto(result.matter, readable) });
+  });
+
+  app.post('/api/proactivity/matters/:taskId/triggers', deps.strictRateLimitMiddleware, async c => {
+    const ownerId = owner(c);
+    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
+    const parsed = MatterTriggerCreateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ ok: false, error: 'Invalid trigger payload' }, 400);
+    let validatedSchedule: ReturnType<typeof normalizeAndValidateScheduleRule> | undefined;
+    if (parsed.data.kind === 'schedule') {
+      if (!parsed.data.schedule) {
+        return c.json({ ok: false, error: 'Schedule rule is required for schedule triggers' }, 400);
+      }
+      try {
+        validatedSchedule = normalizeAndValidateScheduleRule(parsed.data.schedule, Date.now());
+      } catch (err) {
+        const msg = err instanceof ScheduleValidationError ? err.message : 'Invalid schedule rule';
+        return c.json({ ok: false, error: msg }, 400);
+      }
+    }
+    if (parsed.data.kind === 'event' && !parsed.data.conditionText) {
+      return c.json({ ok: false, error: 'conditionText is required for event triggers' }, 400);
+    }
+    const taskId = c.req.param('taskId');
+    const current = getRecurringTask(taskId);
+    if (!current || current.ownerId !== ownerId || !current.delegated || current.lifecycleStatus !== 'active') {
+      return c.json({ ok: false, error: 'Active tracked matter not found' }, 404);
+    }
+    const effectiveRepeat = validatedSchedule?.kind === 'once' ? false : parsed.data.repeat;
+    const trigger = createTaskTrigger({
+      taskId,
+      kind: parsed.data.kind,
+      repeat: effectiveRepeat,
+      schedule: validatedSchedule,
+      conditionText: parsed.data.conditionText,
+      sources: parsed.data.sources,
+      watcherPrompt: parsed.data.watcherPrompt,
+    });
+    const readable = canReadTasks(c);
+    deps.service.emit?.('proactivity.follow_up.updated', { taskId, triggerId: trigger.triggerId });
+    return c.json({ ok: true, payload: formatTriggerDto(trigger, readable) }, 201);
   });
 }

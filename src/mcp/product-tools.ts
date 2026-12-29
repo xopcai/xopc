@@ -23,6 +23,7 @@ import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpMediaDeliveryTools, registerMediaDeliveryTools } from './media-delivery-tools.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
+import { mcpTaskWorkerTools, registerTaskWorkerTools, TASK_WORKER_CAPABILITY_IDS } from './task-worker-tools.js';
 import { mcpUiSurfaceTools, registerUiSurfaceTools } from './ui-surface-tools.js';
 import { mcpUserContextTools, registerUserContextTools } from './user-context-tools.js';
 import { mcpFileTools, registerWorkspaceFiles } from './workspace-files.js';
@@ -102,6 +103,7 @@ const productTools = {
   ...mcpFileTools,
   ...mcpMediaDeliveryTools,
   ...mcpSessionTools,
+  ...mcpTaskWorkerTools,
   ...mcpUiSurfaceTools,
   ...mcpUserContextTools,
   'xopc.projects.list': { scope: 'workspace.read', input: ProjectListInputSchema.extend({ limit: listLimit }), output: LocalAppProjectListSchema },
@@ -589,6 +591,7 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
     deleteSession: delegation.deleteSession,
     onSessionChanged: delegation.onSessionChanged,
   });
+  registerTaskWorkerTools(dispatcher, { getConfig: delegation.getConfig });
   registerUiSurfaceTools(dispatcher, {
     getChatPreviews: delegation.getChatPreviews,
     getMcpAppBridge: delegation.getMcpAppBridge,
@@ -603,13 +606,19 @@ export function isMcpProductTool(id: string): boolean {
   return Object.hasOwn(productTools, id);
 }
 
+const TASK_WORKER_CAPABILITY_SET = new Set<string>(TASK_WORKER_CAPABILITY_IDS);
+
 export function listMcpProductTools(
   includeWrites: boolean,
-  options?: { includeAdmin?: boolean },
+  options?: { includeAdmin?: boolean; includeTaskWorker?: boolean },
 ): string[] {
   const includeAdmin = options?.includeAdmin ?? true;
+  const includeTaskWorker = options?.includeTaskWorker ?? false;
   return Object.entries(productTools)
-    .filter(([id, tool]) => (includeWrites || tool.scope.endsWith('.read')) && (includeAdmin || !isAdminCapability(id)))
+    .filter(([id, tool]) =>
+      (includeWrites || tool.scope.endsWith('.read'))
+      && (includeAdmin || !isAdminCapability(id))
+      && (includeTaskWorker || !TASK_WORKER_CAPABILITY_SET.has(id)))
     .map(([id]) => id);
 }
 

@@ -7,7 +7,9 @@
  */
 
 import type { EmbeddedContextFile } from '../bootstrap/types.js';
-import { buildAssistantPromptSection } from '../../assistant/prompts.js';
+import { buildAssistantPromptSection, buildAssistantStatusViewPrompt } from '../../assistant/prompts.js';
+import { resolveAssistantOwnerId } from '../../assistant/repository.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import type { AgentProfile } from '../../agent-config/index.js';
 import type { ResponseLanguage } from '../../i18n/response-language.js';
 import { buildActionTrustPrompt, type UserTrustLevel } from '../../user-context/trust-policy.js';
@@ -249,6 +251,13 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
 
   if (activeProjectContext?.trim()) {
     dynamicSections.push(activeProjectContext.trim());
+  }
+
+  if (isPersonal && !isMinimal && isXopcDatabaseOpen()) {
+    const statusView = buildAssistantStatusViewPrompt(resolveAssistantOwnerId(), userTimezone);
+    if (statusView) {
+      dynamicSections.push(statusView);
+    }
   }
 
   dynamicSections.push(

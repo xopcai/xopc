@@ -16,6 +16,7 @@ import { TaskValueMetricsService } from '../task-value-metrics-service.js';
 import { listDeliverables } from '../task-deliverables.js';
 import { listTaskResultVersions } from '../task-result-versions.js';
 import { LocalAppTaskOutputSchema, LocalAppTaskListSchema } from '../../local-apps/capabilities/projections.js';
+import { isTaskDelegated } from '../../proactive-hub/recurring-task-repository.js';
 
 export function registerTaskReadCapabilities(
   dispatcher: CapabilityDispatcher,
@@ -40,7 +41,7 @@ export function registerTaskReadCapabilities(
     ...ProductReadContracts['xopc.task_runs.get'],
     execute({ id }) {
       const run = runs.get(id);
-      if (!run) throw new CapabilityError('NOT_FOUND', `TaskRun not found: ${id}`);
+      if (!run || !isTaskDelegated(run.taskId)) throw new CapabilityError('NOT_FOUND', `TaskRun not found: ${id}`);
       return { ok: true as const, run, receipt: runs.getReceipt(id), events: runs.listEvents(id), activeWaits: runs.listActiveWaits(run.taskId) };
     },
   }));
@@ -49,7 +50,7 @@ export function registerTaskReadCapabilities(
     effect: 'read', surfaces: ['http', 'agent', 'cli'], scopes: ['tasks.read'],
     ...ProductReadContracts['xopc.task_runs.list'],
     execute({ taskId, limit }) {
-      if (!tasks.get(taskId)) throw new CapabilityError('NOT_FOUND', `Task not found: ${taskId}`);
+      if (!tasks.get(taskId) || !isTaskDelegated(taskId)) throw new CapabilityError('NOT_FOUND', `Task not found: ${taskId}`);
       return { ok: true as const, taskId, items: runs.listByTask(taskId, limit),
         receipts: runs.listReceipts(taskId, limit), activeWaits: runs.listActiveWaits(taskId) };
     },
@@ -61,13 +62,13 @@ export function registerTaskReadCapabilities(
     extensionOutput: LocalAppTaskOutputSchema,
     extensionExecute({ id }) {
       const task = tasks.get(id);
-      if (!task) throw new CapabilityError('NOT_FOUND', 'Task not found');
+      if (!task || !isTaskDelegated(id)) throw new CapabilityError('NOT_FOUND', 'Task not found');
       const model = projector.project(task);
       return { ok: true, ...model };
     },
     execute({ id }) {
       const task = tasks.get(id);
-      if (!task) throw new CapabilityError('NOT_FOUND', `Task not found: ${id}`);
+      if (!task || !isTaskDelegated(id)) throw new CapabilityError('NOT_FOUND', `Task not found: ${id}`);
       const model = projector.project(task);
       return {
         ok: true as const, ...model, phaseChanges: tasks.phaseChanges(id),

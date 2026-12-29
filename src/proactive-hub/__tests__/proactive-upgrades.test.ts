@@ -363,7 +363,24 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       getConfig: () => config,
     });
     expect(tool.parameters).toMatchObject({
-      properties: { command: { type: 'string', enum: ['follow', 'update', 'check', 'stop', 'list', 'settings'] } },
+      properties: {
+        command: {
+          type: 'string',
+          enum: [
+            'matter_create',
+            'matter_list',
+            'matter_end',
+            'matter_reopen',
+            'matter_takeover',
+            'follow',
+            'update',
+            'check',
+            'stop',
+            'list',
+            'settings',
+          ],
+        },
+      },
     });
 
     appendTranscriptEntry(conversationId, {
