@@ -5,54 +5,18 @@
  */
 
 import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
   readdirSync,
-  renameSync,
   statSync,
   unlinkSync,
 } from 'fs';
 import { join, resolve } from 'path';
-import { pipeline } from 'stream/promises';
-import { createGzip } from 'zlib';
 import type { RotationResult } from './types.js';
 import { config, getLogDir } from './config.js';
+import { compressLogFile } from './compress.js';
 import { clearLogStoreCache } from './log-store.js';
 import { getActiveLogFilePaths, rotateActiveFileStreams } from './streams.js';
 
-function getCompressedLogPath(originalPath: string): string {
-  return `${originalPath}.gz`;
-}
-
-/**
- * Compress a single closed log file using streaming gzip + atomic rename,
- * then unlink the uncompressed source.
- */
-export async function compressLogFile(filePath: string): Promise<boolean> {
-  if (!existsSync(filePath) || filePath.endsWith('.gz')) return false;
-  const compressedPath = getCompressedLogPath(filePath);
-  const tmpPath = `${compressedPath}.${process.pid}.${Date.now()}.tmp`;
-
-  try {
-    await pipeline(
-      createReadStream(filePath),
-      createGzip({ level: 6 }),
-      createWriteStream(tmpPath),
-    );
-    renameSync(tmpPath, compressedPath);
-    unlinkSync(filePath);
-    clearLogStoreCache();
-    return true;
-  } catch (err) {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {
-      // ignore temp cleanup failure
-    }
-    throw err;
-  }
-}
+export { compressLogFile };
 
 /**
  * Rotate logs if they exceed max size.

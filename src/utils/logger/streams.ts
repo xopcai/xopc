@@ -9,6 +9,7 @@ import { Writable } from 'stream';
 import type { DestinationStream } from 'pino';
 import type { LogLevel } from './types.js';
 import { config, getLogDir } from './config.js';
+import { compressLogFile } from './compress.js';
 import { emitLogEntry, hasSubscribers } from './log-stream.js';
 import { pinoRecordToLogEntry } from './pino-record.js';
 
@@ -248,11 +249,9 @@ function ensureLogDir(): boolean {
 }
 
 function scheduleRotatedFileCompression(rotatedPath: string): void {
-  void import('./rotation.js')
-    .then(({ compressLogFile }) => compressLogFile(rotatedPath))
-    .catch(() => {
-      /* background compression is best-effort */
-    });
+  void compressLogFile(rotatedPath).catch(() => {
+    /* background compression is best-effort */
+  });
 }
 
 function createRollingStream(type: LogStreamType): RollingFileStream {

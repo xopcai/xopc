@@ -256,7 +256,7 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
       expect(payment.ok).toBe(false);
       expect(payment.takeover?.category).toBe('payment');
 
-      // 3. Password inputValue is redacted + sensitive upload blocked + consequential submit triggers approval
+      // 3. Password inputValue is redacted + sensitive upload blocked
       const safeFile = join(tempDir, 'report.txt');
       writeFileSync(safeFile, 'ok');
       const r = await sess.engine.run(sess.controller, {
@@ -270,13 +270,7 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
           } catch (e) {
             uploadErr = String(e.message || e);
           }
-          let submitErr = '';
-          try {
-            await page.locator('#submit-btn').click();
-          } catch (e) {
-            submitErr = String(e.message || e);
-          }
-          return { readBack, uploadErr, submitErr };
+          return { readBack, uploadErr };
         `,
       });
       if (!r.ok) throw new Error(r.text);
@@ -285,7 +279,22 @@ describe('BrowserCodeEngine (QuickJS-WASM + Guarded Playwright)', () => {
         readBack: '[REDACTED]',
       });
       expect((r.value as { uploadErr: string }).uploadErr).toMatch(/sensitive/i);
-      expect((r.value as { submitErr: string }).submitErr).toMatch(/declined/i);
+
+      // 4. Consequential submit triggers approval and terminates uncatchably when declined
+      const submitRes = await sess.engine.run(sess.controller, {
+        code: `
+          try {
+            await page.locator('#submit-btn').click();
+          } catch (e) {
+            await page.locator('#user').fill('swallowed');
+          }
+        `,
+      });
+      expect(submitRes.ok).toBe(false);
+      expect(submitRes.error?.code).toBe('WRITE_GUARD_BLOCKED');
+      expect(submitRes.text).toMatch(/declined/i);
+      const userValAfterDecline = await sess.page.locator('#user').inputValue();
+      expect(userValAfterDecline).toBe('');
       expect(approval).toHaveBeenCalledTimes(1);
     } finally {
       await sess.cleanup();

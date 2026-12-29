@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
 import { Type } from '@sinclair/typebox';
 import type { Tool } from '@earendil-works/pi-ai/compat';
 
@@ -12,6 +10,7 @@ import { canAccessConnectorAccount, currentAccountConnections } from '../connect
 import { scopeForComposioAction } from '../connectors/composio-actions.js';
 import { ComposioSessionsAdapter } from '../connectors/composio-sessions.js';
 import { listIndexedMemoryEntries } from '../memory-store/index.js';
+import { runProcessChecked } from '../process/run-process.js';
 import {
   getConnectorInstallation,
   getKnowledgeSourceItem,
@@ -22,8 +21,6 @@ import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { isBackgroundWriteToolAllowed } from './delegation-boundary.js';
 import type { CoalescedSignal } from './types.js';
-
-const execFileAsync = promisify(execFile);
 
 export const MAX_SCOUT_TOOL_RESULT_CHARS = 6_000;
 export const MAX_SCOUT_TOTAL_EVIDENCE_CHARS = 24_000;
@@ -189,8 +186,8 @@ async function runInspectBoundProject(
     try {
       const canonicalRoot = await realpath(resolve(rootDir));
       const [statusRes, logRes] = await Promise.all([
-        execFileAsync('git', ['status', '--short', '--branch'], { cwd: canonicalRoot, timeout: 5_000, signal: abortSignal }),
-        execFileAsync('git', ['log', '-n', '5', '--oneline'], { cwd: canonicalRoot, timeout: 5_000, signal: abortSignal }),
+        runProcessChecked({ program: 'git', args: ['status', '--short', '--branch'], cwd: canonicalRoot, timeoutMs: 5_000, signal: abortSignal }),
+        runProcessChecked({ program: 'git', args: ['log', '-n', '5', '--oneline'], cwd: canonicalRoot, timeoutMs: 5_000, signal: abortSignal }),
       ]);
       const combined = `Branch & status:\n${statusRes.stdout.trim() || '(clean)'}\n\nRecent commits:\n${logRes.stdout.trim()}`;
       if (isSensitiveExcerpt(combined)) {
