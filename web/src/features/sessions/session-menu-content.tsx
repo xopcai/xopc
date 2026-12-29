@@ -9,6 +9,7 @@ import {
   ClipboardCopy,
   Clock,
   Copy,
+  CornerUpLeft,
   ExternalLink,
   FileText,
   FolderInput,
@@ -16,6 +17,7 @@ import {
   FolderOpen,
   GitFork,
   Link2,
+  LoaderCircle,
   Mail,
   MailOpen,
   MonitorUp,
@@ -39,6 +41,7 @@ import {
   exportSessionMarkdown,
   forkSession,
   getSessionDetail,
+  handoffSessionBackToAssistant,
   markSessionRead,
   markSessionUnread,
   patchSessionProject,
@@ -84,6 +87,7 @@ export interface SessionMenuItemsProps {
   canEdit?: boolean;
   canMoveToProject?: boolean;
   canMarkUnread?: boolean;
+  canHandoffBackToAssistant?: boolean;
   canFork?: boolean;
   canArchive?: boolean;
   canUnarchive?: boolean;
@@ -116,6 +120,7 @@ export function SessionMenuItems({
   canEdit = false,
   canMoveToProject = false,
   canMarkUnread = false,
+  canHandoffBackToAssistant = false,
   canFork = false,
   canArchive = false,
   canUnarchive = false,
@@ -149,6 +154,7 @@ export function SessionMenuItems({
   const [copyingMarkdown, setCopyingMarkdown] = useState(false);
   const [unreadBusy, setUnreadBusy] = useState(false);
   const [forking, setForking] = useState(false);
+  const [handingOffBack, setHandingOffBack] = useState(false);
 
   const [openInOpen, setOpenInOpen] = useState(false);
   const [workspaceResourceId, setWorkspaceResourceId] = useState<string | null>(null);
@@ -366,6 +372,40 @@ export function SessionMenuItems({
       setForking(false);
     }
   }, [conversationId, forking, navigate, sb.taskForkFailed, sb.taskForkSuccess]);
+
+  const handleHandoffBackToAssistant = useCallback(async () => {
+    if (handingOffBack) return;
+    setHandingOffBack(true);
+    showComposerNotification('info', sb.taskHandoffBackToAdaPending, undefined, { duration: 4000 });
+    try {
+      const result = await handoffSessionBackToAssistant(conversationId);
+      const changedCount = result.changedFiles.length;
+      if (changedCount > 0) {
+        showComposerNotification(
+          'success',
+          sb.taskHandoffBackToAdaSuccessWithFiles,
+          { count: changedCount },
+          { duration: 3000 },
+        );
+      } else {
+        showComposerNotification('success', sb.taskHandoffBackToAdaSuccess, undefined, { duration: 2500 });
+      }
+      navigate('/assistant');
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : sb.taskHandoffBackToAdaFailed;
+      showComposerNotification('warning', message, undefined, { duration: 4000 });
+    } finally {
+      setHandingOffBack(false);
+    }
+  }, [
+    conversationId,
+    handingOffBack,
+    navigate,
+    sb.taskHandoffBackToAdaFailed,
+    sb.taskHandoffBackToAdaPending,
+    sb.taskHandoffBackToAdaSuccess,
+    sb.taskHandoffBackToAdaSuccessWithFiles,
+  ]);
 
   const handleOpenInNewWindowOrTab = useCallback(async () => {
     if (electron && electronSessionWindow?.open) {
@@ -633,6 +673,21 @@ export function SessionMenuItems({
       {showForkOrOpenSection ? (
         <>
           <DropdownMenu.Separator className={SESSION_MENU_SEPARATOR_CLASS} />
+
+          {surface === 'header' && canHandoffBackToAssistant ? (
+            <DropdownMenu.Item
+              disabled={!hasMessages || agentRunActive || handingOffBack}
+              onSelect={() => void handleHandoffBackToAssistant()}
+              className={SESSION_MENU_ITEM_CLASS}
+            >
+              {handingOffBack ? (
+                <LoaderCircle className="size-4 shrink-0 animate-spin text-accent-fg" aria-hidden />
+              ) : (
+                <CornerUpLeft className="size-4 shrink-0 text-accent-fg" aria-hidden />
+              )}
+              <span className="flex-1">{sb.taskHandoffBackToAda}</span>
+            </DropdownMenu.Item>
+          ) : null}
 
           {canFork ? (
             <DropdownMenu.Item

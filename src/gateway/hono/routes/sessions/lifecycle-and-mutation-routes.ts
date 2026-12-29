@@ -4,10 +4,11 @@ import { isAutomationConfigurationSession, resolveSessionIdentity } from '@xopca
 import { z } from 'zod';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
-import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
+import { getAssistantOwnerId, getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../../security/gateway-scopes.js';
 import { activeExternalTurnReplacements } from '../../../../storage/sqlite/session-turn-replace-repository.js';
-import { isAssistantConversation } from '../../../../assistant/repository.js';
+import { isSessionOriginatedFromAssistant } from '../../../../assistant/handoff-back-service.js';
+import { getAssistant, isAssistantConversation, resolveAssistantOwnerId } from '../../../../assistant/repository.js';
 import { deleteMediaUrisNoLongerReferenced } from '../../../../media/session-references.js';
 import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
 import { resolveAgentWorkspaceDir } from '../../../../agent/agent-scope.js';
@@ -79,6 +80,15 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     const offsetRaw = c.req.query('offset');
     const limitRaw = c.req.query('limit');
     const parsedLimit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : undefined;
+    const checkOriginatedFromAssistant = (
+      meta: { parentConversationId?: string; customData?: Record<string, unknown> } | null | undefined,
+    ): boolean => {
+      if (!isXopcDatabaseOpen()) return false;
+      const ownerId = getAssistantOwnerId(c);
+      const assistant = getAssistant(resolveAssistantOwnerId(ownerId ?? undefined));
+      return isSessionOriginatedFromAssistant(key, assistant?.conversationId, meta);
+    };
+
     if (
       parsedLimit === 0 &&
       offsetRaw === undefined &&
@@ -90,7 +100,14 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       if (!metadata) {
         return c.json({ error: 'Session not found' }, 404);
       }
-      return c.json({ session: { ...metadata, messages: [] } });
+      const originatedFromAssistant = checkOriginatedFromAssistant(metadata);
+      return c.json({
+        session: {
+          ...metadata,
+          ...(originatedFromAssistant ? { originatedFromAssistant: true } : {}),
+          messages: [],
+        },
+      });
     }
 
     const hasPagingQuery = offsetRaw !== undefined || limitRaw !== undefined;
@@ -112,7 +129,12 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       if (!result) {
         return c.json({ error: 'Session not found' }, 404);
       }
-      return c.json(result);
+      const originatedFromAssistant = checkOriginatedFromAssistant(result.session);
+      return c.json(
+        originatedFromAssistant
+          ? { ...result, session: { ...result.session, originatedFromAssistant: true } }
+          : result,
+      );
     }
 
     const session = await service.sessions.getSession(key, {
@@ -122,7 +144,10 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     if (!session) {
       return c.json({ error: 'Session not found' }, 404);
     }
-    return c.json({ session });
+    const originatedFromAssistant = checkOriginatedFromAssistant(session);
+    return c.json({
+      session: originatedFromAssistant ? { ...session, originatedFromAssistant: true } : session,
+    });
   });
 
   // PATCH /api/sessions/:key - Partial metadata (name, tags, customData); OpenClaw-style patch subset

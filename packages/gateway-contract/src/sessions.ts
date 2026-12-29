@@ -143,6 +143,7 @@ export interface SessionMetadata {
   sessionType?: string;
   customData?: Record<string, unknown>;
   parentConversationId?: string;
+  originatedFromAssistant?: boolean;
   transcriptId?: string;
   sessionStartedAt?: string;
   lastInteractionAt?: string;
