@@ -108,7 +108,7 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate {
     var renderedSignature: String?
     var blockRanges: [NSRange] = []
     var quoteRanges: [NSRange] = []
-    var quoteBarColor: UIColor = UIColor.tintColor.withAlphaComponent(0.45)
+    var quoteBarColor: UIColor = .tintColor.withAlphaComponent(0.45)
     var lastHandledCommandID: Int = -1
     var locale = Locale.current
     var onSelectionChanged: (UUID, String, Bool, Bool) -> Void = { _, _, _, _ in }
@@ -220,8 +220,8 @@ final class InlineMarkdownTextView: UITextView, UITextViewDelegate {
             UIAction(title: AppLocalization.string("复制", locale: locale), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 guard let self else { return }
                 UIPasteboard.general.string = selected
-                self.apply(command: .clearSelection)
-                self.onCopySelection(selected)
+                apply(command: .clearSelection)
+                onCopySelection(selected)
             }
         ]
         if InlineSelectionRangeHelper.canExpandToParagraph(selectedRange: selectedRange, blockRanges: blockRanges) {

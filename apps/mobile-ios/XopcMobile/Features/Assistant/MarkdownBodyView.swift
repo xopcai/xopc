@@ -237,7 +237,6 @@ struct MarkdownBodyView: View {
 }
 
 private extension MarkdownBodyView {
-    @ViewBuilder
     func inlineSegmentedBody(
         segments: [MarkdownRenderSegment],
         mathEnabled: Bool,
@@ -279,7 +278,6 @@ private extension MarkdownBodyView {
         }
     }
 
-    @ViewBuilder
     func standardEntriesBody(
         entries: [MarkdownRenderEntry],
         allParts: [MarkdownPart],

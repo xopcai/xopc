@@ -76,11 +76,21 @@ struct InlineSelectableMarkdownTests {
         )
 
         #expect(segments.count == 5)
-        if case .proseRun = segments[0] {} else { Issue.record("Expected segment 0 to be proseRun") }
-        if case .richBlock = segments[1] {} else { Issue.record("Expected segment 1 (checklist) to be richBlock") }
-        if case .richBlock = segments[2] {} else { Issue.record("Expected segment 2 (inline math) to be richBlock") }
-        if case .richBlock = segments[3] {} else { Issue.record("Expected segment 3 (table) to be richBlock") }
-        if case .proseRun = segments[4] {} else { Issue.record("Expected segment 4 to be proseRun") }
+        if case .proseRun = segments[0] {} else {
+            Issue.record("Expected segment 0 to be proseRun")
+        }
+        if case .richBlock = segments[1] {} else {
+            Issue.record("Expected segment 1 (checklist) to be richBlock")
+        }
+        if case .richBlock = segments[2] {} else {
+            Issue.record("Expected segment 2 (inline math) to be richBlock")
+        }
+        if case .richBlock = segments[3] {} else {
+            Issue.record("Expected segment 3 (table) to be richBlock")
+        }
+        if case .proseRun = segments[4] {} else {
+            Issue.record("Expected segment 4 to be proseRun")
+        }
     }
 
     @Test("expands partial word selection to enclosing paragraph range")
