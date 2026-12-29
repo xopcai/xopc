@@ -73,9 +73,29 @@ struct GatewayPairingInvitation: Codable, Sendable {
         self.expiresAt = expiresAt
     }
 
+    static let linkPrefix = "https://link.xopc.ai/c#"
+
+    static func isPairingLink(_ link: String) -> Bool {
+        link.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(linkPrefix)
+    }
+
+    static func isCloudDownloadURL(_ link: String) -> Bool {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.hasPrefix(linkPrefix),
+              let url = URL(string: trimmed),
+              let host = url.host?.lowercased()
+        else {
+            return false
+        }
+        return host == "xopc.ai" || host == "www.xopc.ai"
+    }
+
     static func parse(_ link: String, allowExpired: Bool = false) throws -> Self {
-        let prefix = "https://link.xopc.ai/c#"
+        let prefix = linkPrefix
         let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.isCloudDownloadURL(text) {
+            throw GatewayPairingError.cloudDownloadQR
+        }
         guard text.hasPrefix(prefix), text.count <= 16384,
               let data = Data(base64URL: String(text.dropFirst(prefix.count))), data.count >= 102
         else { throw GatewayPairingError.invalidInvitation }
@@ -221,7 +241,7 @@ struct GatewayConnectionRoute: Identifiable, Sendable {
 }
 
 enum GatewayPairingError: LocalizedError {
-    case invalidInvitation, identityMismatch, noVerifiedRoute, rejected, expired, invalidResponse, missingCredentials
+    case invalidInvitation, cloudDownloadQR, identityMismatch, noVerifiedRoute, rejected, expired, invalidResponse, missingCredentials
     case authenticationDenied
     case keychain(OSStatus)
 
@@ -230,6 +250,8 @@ enum GatewayPairingError: LocalizedError {
         switch self {
         case .invalidInvitation:
             return AppLocalization.string("pair_error_link", locale: locale)
+        case .cloudDownloadQR:
+            return AppLocalization.string("pair_error_cloud_download_qr", locale: locale)
         case .identityMismatch:
             return AppLocalization.string("pair_error_identity", locale: locale)
         case .noVerifiedRoute, .invalidResponse:

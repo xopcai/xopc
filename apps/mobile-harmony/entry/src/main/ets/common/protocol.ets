@@ -243,8 +243,22 @@ export function formatMobilePairingInvitationV5(invitation: XopcInvitation): str
   return MOBILE_INVITATION_PREFIX + encodeBase64Url(output);
 }
 
+export function isMobilePairingLink(link: string): boolean {
+  return link.trim().startsWith(MOBILE_INVITATION_PREFIX);
+}
+
+export function isCloudDownloadUrl(link: string): boolean {
+  const text = link.trim();
+  if (text.startsWith(MOBILE_INVITATION_PREFIX)) return false;
+  const match = new RegExp('^https?://([^/?#]+)', 'i').exec(text);
+  if (!match) return false;
+  const host = match[1].toLowerCase();
+  return host === 'xopc.ai' || host === 'www.xopc.ai';
+}
+
 export function readMobilePairingInvitation(link: string, now: number): XopcInvitation {
   const text = link.trim();
+  if (isCloudDownloadUrl(text)) throw new Error('CLOUD_DOWNLOAD_QR');
   if (!text.startsWith(MOBILE_INVITATION_PREFIX) || text.length > 16384) throw new Error('INVALID_INVITATION');
   const bytes = decodeBase64Url(text.slice(MOBILE_INVITATION_PREFIX.length));
   if (bytes.length < MOBILE_INVITATION_FIXED_BYTES) throw new Error('INVALID_INVITATION');

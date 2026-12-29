@@ -471,6 +471,9 @@ internal fun ChatSidebar(
   sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
   hiddenConversationIds: Set<String> = emptySet(),
   displayActions: SidebarDisplayActions = SidebarDisplayActions(),
+  activeWorkspaceName: String? = null,
+  activeWorkspaceIsCloud: Boolean = false,
+  onOpenConnections: (() -> Unit)? = null,
 ) {
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
@@ -1104,6 +1107,56 @@ internal fun ChatSidebar(
           }
         }
       }
+      }
+
+      if (!activeWorkspaceName.isNullOrBlank() && onOpenConnections != null) {
+        val switchLabel = stringResource(R.string.sidebar_switch_connection)
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerLow)
+            .clickable(role = Role.Button, onClick = onOpenConnections)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .heightIn(min = 40.dp)
+            .semantics { contentDescription = switchLabel }
+            .testTag("chat-sidebar-workspace-switcher"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            Modifier
+              .size(28.dp)
+              .clip(CircleShape)
+              .background(if (activeWorkspaceIsCloud) scheme.primaryContainer else scheme.surfaceContainer),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painter = painterResource(
+                if (activeWorkspaceIsCloud) R.drawable.ic_cloud_outline else R.drawable.material_laptop_mac,
+              ),
+              contentDescription = null,
+              tint = if (activeWorkspaceIsCloud) scheme.primary else scheme.onSurface,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+          Text(
+            text = activeWorkspaceName,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Icon(
+            painter = painterResource(R.drawable.action_chevron_right),
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(14.dp),
+          )
+        }
       }
 
       Row(

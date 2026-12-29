@@ -483,6 +483,11 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     lastDurationMs: null,
     lastSnapshotId: null,
     lastPruneAtMs: null,
+    lastTotalBytesProcessed: null,
+    lastDataAddedPacked: null,
+    lastFilesNew: null,
+    lastFilesChanged: null,
+    maxFileSize: null,
     consecutiveFailures: 0,
     lastError: null,
   }));
@@ -803,6 +808,9 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
     let filesSynced = !stateSyncEnabled;
     let lastSnapshotId: string | null = syncStatusBefore.lastSnapshotId;
     let filesSyncError: string | undefined;
+    let stateSyncDurationMs: number | null = null;
+    let stateSyncPartial = false;
+    let dataAddedPacked: number | null = null;
 
     if (syncStateFiles && stateSyncEnabled) {
       try {
@@ -813,6 +821,9 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
         });
         filesSynced = syncRes.ok;
         lastSnapshotId = syncRes.snapshotId;
+        stateSyncDurationMs = syncRes.durationMs;
+        stateSyncPartial = syncRes.partial === true;
+        dataAddedPacked = syncRes.dataAddedPacked ?? null;
         if (!syncRes.ok) {
           filesSyncError = syncRes.error;
         }
@@ -823,6 +834,9 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
         log.error({ err, errorMessage: em }, `Cloud Cell state file sync threw during quiesce: ${em}`);
       }
     }
+
+    const storageAfter = collectStorageDiagnostics(env);
+    const syncStatusAfter = getStateSyncStatus();
 
     log.info(
       {
@@ -836,7 +850,11 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
         walCheckpointed,
         stateSyncEnabled,
         filesSynced,
+        stateSyncPartial,
+        stateSyncDurationMs,
+        dataAddedPacked,
         lastSnapshotId,
+        diskUsedPct: storageAfter.diskUsedPct,
       },
       'Cloud Cell quiesced for hibernation',
     );
@@ -850,7 +868,14 @@ export function createCloudCellControlApp(options: CreateCloudCellControlAppOpti
       walCheckpointed,
       stateSyncEnabled,
       filesSynced,
+      stateSyncPartial,
+      stateSyncDurationMs,
+      dataAddedPacked,
       lastSnapshotId,
+      consecutiveFailures: syncStatusAfter.consecutiveFailures,
+      diskUsedPct: storageAfter.diskUsedPct,
+      diskTotalBytes: storageAfter.diskTotalBytes,
+      diskFreeBytes: storageAfter.diskFreeBytes,
       ...(filesSyncError ? { filesSyncError } : {}),
       nextWakeAtMs: getNextWakeAtMs(),
     });

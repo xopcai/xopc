@@ -352,7 +352,9 @@ extension AssistantView {
                         queuedNotice(head)
                     }
                     ChatConnectionNotice(phase: chatConnectionPhase, stage: chatConnectionNoticeStage,
-                                         syncFailed: state.historyConnectionError, onRetry: retryChatConnection)
+                                         syncFailed: state.historyConnectionError,
+                                         isCloud: configuration.isCloud,
+                                         onRetry: retryChatConnection)
                         .padding(.horizontal, 12)
                 }
                 if readAloud.owner == activeReadAloudOwner, let error = readAloud.errorMessage {

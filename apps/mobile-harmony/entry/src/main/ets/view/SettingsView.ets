@@ -123,11 +123,11 @@ export struct XopcSettingsView {
     }
   }
 
-  private companionStatusText(dev: XopcCloudCompanionDevice): string {
-    if (dev.paused) return '已暂停';
-    if (dev.screenLocked && dev.unattendedMode !== 'locked_projects_only') return '锁屏拦截';
-    if (dev.activeToolLabel) return '执行中';
-    return '在线';
+  private companionStatusText(dev: XopcCloudCompanionDevice): Resource {
+    if (dev.paused) return $r('app.string.cloud_companion_status_paused');
+    if (dev.screenLocked && dev.unattendedMode !== 'locked_projects_only') return $r('app.string.cloud_companion_status_locked');
+    if (dev.activeToolLabel) return $r('app.string.cloud_companion_status_running');
+    return $r('app.string.cloud_companion_status_online');
   }
   private languageLabel(): ResourceStr {
     return this.selectedLanguage === 'zh-CN' ? '中文' : this.selectedLanguage === 'en-US' ? 'English' : $r('app.string.system');
@@ -413,9 +413,10 @@ export struct XopcSettingsView {
 
       Column({ space: 10 }) {
         Row({ space: 8 }) {
-          Text('本机伴侣（Hybrid Bridge）')
+          Text($r('app.string.cloud_companions_title'))
             .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).layoutWeight(1)
-          Button(this.loadingCompanions ? '刷新中…' : '刷新', { type: ButtonType.Normal })
+          Button(this.loadingCompanions ? $r('app.string.cloud_companions_refreshing') : $r('app.string.cloud_companions_refresh'),
+            { type: ButtonType.Normal })
             .height(30).padding({ left: 8, right: 8 })
             .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
             .enabled(!this.loadingCompanions)
@@ -423,7 +424,7 @@ export struct XopcSettingsView {
         }.width('100%')
 
         if (this.companionDevices.length === 0) {
-          Text('暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地仓库与 Claude Code。')
+          Text($r('app.string.cloud_companions_empty'))
             .fontSize(12).fontColor(this.colors.secondary).width('100%')
         } else {
           ForEach(this.companionDevices, (dev: XopcCloudCompanionDevice) => {
@@ -441,12 +442,13 @@ export struct XopcSettingsView {
                   .width('100%')
               }
               if (dev.codingAgents.length > 0) {
-                Text(`本地编码代理：${dev.codingAgents.join(', ')}`)
+                Text($r('app.string.cloud_companion_tools', dev.codingAgents.join(', ')))
                   .fontSize(11).fontColor(this.colors.secondary).width('100%')
               }
               if (dev.kind === 'desktop') {
                 Row() {
-                  Button(dev.paused ? '远程恢复桥接' : '远程暂停（Kill Switch）', { type: ButtonType.Normal })
+                  Button(dev.paused ? $r('app.string.cloud_companion_resume') : $r('app.string.cloud_companion_pause'),
+                    { type: ButtonType.Normal })
                     .height(32).padding({ left: 0, right: 8 })
                     .backgroundColor(Color.Transparent).fontColor(this.colors.accent).fontSize(13)
                     .enabled(this.togglingCompanionId !== dev.deviceId)

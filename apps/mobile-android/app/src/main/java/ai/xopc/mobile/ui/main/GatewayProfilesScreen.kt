@@ -25,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,10 +66,9 @@ internal fun GatewayProfilesScreen(
   state: ConnectionUiState,
   insets: PaddingValues,
   onBack: () -> Unit,
-  onAdd: () -> Unit,
-  onAddCloud: () -> Unit = onAdd,
-  onAddScanQR: () -> Unit = onAdd,
-  onAddPasteLink: () -> Unit = onAdd,
+  onAddCloud: () -> Unit = {},
+  onAddScanQR: () -> Unit = {},
+  onAddPasteLink: () -> Unit = {},
   onOpenCloudAccount: () -> Unit = {},
   onProbe: (String) -> Unit,
   onActivate: (String) -> Unit,
@@ -82,7 +84,7 @@ internal fun GatewayProfilesScreen(
   var editingId by rememberSaveable { mutableStateOf("") }
   var editedName by rememberSaveable { mutableStateOf("") }
   var removingId by rememberSaveable { mutableStateOf("") }
-  var showingAddSheet by rememberSaveable { mutableStateOf(false) }
+  var addMenuExpanded by remember { mutableStateOf(false) }
   var refreshing by remember { mutableStateOf(false) }
   val scope = rememberCoroutineScope()
   val cloudRuntime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
@@ -131,13 +133,71 @@ internal fun GatewayProfilesScreen(
         backEnabled = !state.gatewayBusy,
         title = stringResource(R.string.connections_title),
       ) {
-        XopcHeaderIconButton(
-          onClick = { showingAddSheet = true },
-          enabled = !state.gatewayBusy,
-          accent = true,
-          modifier = Modifier.testTag("gateways-add"),
-        ) {
-          ActionIcon(R.drawable.action_add, size = XopcDesignTokens.IconHeader, color = MaterialTheme.colorScheme.primary)
+        Box {
+          XopcHeaderIconButton(
+            onClick = { addMenuExpanded = true },
+            enabled = !state.gatewayBusy,
+            accent = true,
+            modifier = Modifier.testTag("gateways-add"),
+          ) {
+            ActionIcon(R.drawable.action_add, size = XopcDesignTokens.IconHeader, color = MaterialTheme.colorScheme.primary)
+          }
+          DropdownMenu(
+            expanded = addMenuExpanded,
+            onDismissRequest = { addMenuExpanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          ) {
+            if (cloudProfile == null && cloudActions.enabled) {
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.cloud_signin_title)) },
+                leadingIcon = {
+                  Icon(
+                    painter = painterResource(R.drawable.ic_cloud_outline),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                  )
+                },
+                onClick = {
+                  addMenuExpanded = false
+                  onAddCloud()
+                },
+                modifier = Modifier.testTag("add-menu-cloud"),
+              )
+            }
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.add_connection_scan_title)) },
+              leadingIcon = {
+                Icon(
+                  painter = painterResource(R.drawable.material_laptop_mac),
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(18.dp),
+                )
+              },
+              onClick = {
+                addMenuExpanded = false
+                onAddScanQR()
+              },
+              modifier = Modifier.testTag("add-menu-scan"),
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.pairing_manual)) },
+              leadingIcon = {
+                Icon(
+                  painter = painterResource(R.drawable.action_link),
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(18.dp),
+                )
+              },
+              onClick = {
+                addMenuExpanded = false
+                onAddPasteLink()
+              },
+              modifier = Modifier.testTag("add-menu-paste-link"),
+            )
+          }
         }
       }
     },
@@ -245,7 +305,13 @@ internal fun GatewayProfilesScreen(
                       )
                     }
                   }
-                  if (active) {
+                  if (state.switchingGatewayId == cloudProfile.gatewayId) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(18.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  } else if (active) {
                     ActionIcon(
                       R.drawable.action_check_circle,
                       size = 18.dp,
@@ -381,13 +447,8 @@ internal fun GatewayProfilesScreen(
                   modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 64.dp)
-                    .clickable(enabled = !state.gatewayBusy) {
-                      if (!active && probe?.phase in setOf("online", "degraded")) {
-                        onActivate(id)
-                      } else if (!active) {
-                        detailId = id
-                        onProbe(id)
-                      }
+                    .clickable(enabled = !state.gatewayBusy && !active) {
+                      onActivate(id)
                     }
                     .padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
                     .testTag("gateway-select-$id"),
@@ -436,7 +497,13 @@ internal fun GatewayProfilesScreen(
                       )
                     }
                   }
-                  if (active) {
+                  if (state.switchingGatewayId == id) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(18.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  } else if (active) {
                     ActionIcon(
                       R.drawable.action_check_circle,
                       size = 18.dp,
@@ -467,121 +534,21 @@ internal fun GatewayProfilesScreen(
           }
         }
 
-        item(key = "connections-footer") {
-          Text(
-            text = stringResource(R.string.connections_footer_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-          )
-        }
-
         if (state.gatewayError != null) {
           item(key = "connections-error") {
             Text(
               text = stringResource(
-                if (state.gatewayError == "ROUTE_SWITCH_FAILED") R.string.gateways_route_failed else R.string.gateways_failed,
+                when (state.gatewayError) {
+                  "ROUTE_SWITCH_FAILED" -> R.string.gateways_route_failed
+                  "SWITCH_FAILED" -> R.string.gateways_switch_failed
+                  "GATEWAY_OPERATION_BUSY" -> R.string.pairing_error_busy
+                  else -> R.string.gateways_failed
+                },
               ),
               color = MaterialTheme.colorScheme.error,
-              modifier = Modifier.testTag("gateways-error"),
+              modifier = Modifier.padding(horizontal = 4.dp).testTag("gateways-error"),
             )
           }
-        }
-      }
-    }
-  }
-
-  // Smart Compact Add Connection Sheet
-  if (showingAddSheet) {
-    val hasCloud = cloudProfile != null
-    XopcBottomSheet(
-      preset = XopcSheetPreset.Compact,
-      onDismissRequest = { showingAddSheet = false },
-      containerColor = MaterialTheme.colorScheme.background,
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 20.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        XopcSheetHeader(
-          title = stringResource(if (hasCloud) R.string.add_connection_sheet_title_self_hosted else R.string.add_connection_sheet_title),
-          onClose = { showingAddSheet = false },
-        )
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(themedCorners(18))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
-        ) {
-          if (!hasCloud && cloudActions.enabled) {
-            AddSheetRow(
-              iconRes = R.drawable.ic_cloud_outline,
-              accentIcon = true,
-              title = stringResource(R.string.cloud_signin_title),
-              badge = stringResource(R.string.onboarding_recommended_badge),
-              subtitle = stringResource(R.string.add_connection_cloud_subtitle),
-              tag = "add-sheet-cloud",
-              onClick = {
-                showingAddSheet = false
-                onAddCloud()
-              },
-            )
-            HorizontalDivider(
-              modifier = Modifier.padding(start = 64.dp, end = 14.dp),
-              color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            AddSheetRow(
-              iconRes = R.drawable.material_laptop_mac,
-              accentIcon = false,
-              title = stringResource(R.string.add_connection_self_hosted_title),
-              badge = null,
-              subtitle = stringResource(R.string.add_connection_self_hosted_subtitle),
-              tag = "add-sheet-self-hosted",
-              onClick = {
-                showingAddSheet = false
-                onAdd()
-              },
-            )
-          } else {
-            AddSheetRow(
-              iconRes = R.drawable.material_laptop_mac,
-              accentIcon = true,
-              title = stringResource(R.string.add_connection_scan_title),
-              badge = null,
-              subtitle = stringResource(R.string.add_connection_scan_subtitle),
-              tag = "add-sheet-scan",
-              onClick = {
-                showingAddSheet = false
-                onAddScanQR()
-              },
-            )
-            HorizontalDivider(
-              modifier = Modifier.padding(start = 64.dp, end = 14.dp),
-              color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            AddSheetRow(
-              iconRes = R.drawable.action_link,
-              accentIcon = false,
-              title = stringResource(R.string.pairing_manual),
-              badge = null,
-              subtitle = stringResource(R.string.add_connection_link_subtitle),
-              tag = "add-sheet-paste-link",
-              onClick = {
-                showingAddSheet = false
-                onAddPasteLink()
-              },
-            )
-          }
-        }
-        if (hasCloud) {
-          Text(
-            text = stringResource(R.string.add_connection_companion_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-          )
         }
       }
     }
@@ -655,7 +622,7 @@ internal fun GatewayProfilesScreen(
         if (!active) {
           Button(
             onClick = { onActivate(id); detailId = "" },
-            enabled = !state.gatewayBusy && probe?.phase in setOf("online", "degraded"),
+            enabled = !state.gatewayBusy,
             shape = themedCorners(14),
             modifier = Modifier.fillMaxWidth().testTag("gateway-switch-$id"),
           ) {
@@ -830,78 +797,6 @@ internal fun GatewayProfilesScreen(
       cancelLabel = stringResource(R.string.conversations_cancel),
       destructive = true,
       confirmTag = "gateway-remove-confirm",
-    )
-  }
-}
-
-@Composable
-private fun AddSheetRow(
-  iconRes: Int,
-  accentIcon: Boolean,
-  title: String,
-  badge: String?,
-  subtitle: String,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 13.dp)
-      .testTag(tag),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Box(
-      modifier = Modifier
-        .size(38.dp)
-        .clip(themedCorners(11))
-        .background(if (accentIcon) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        painter = painterResource(iconRes),
-        contentDescription = null,
-        tint = if (accentIcon) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.size(19.dp),
-      )
-    }
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.bodyMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (!badge.isNullOrBlank()) {
-          Text(
-            text = badge,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-              .clip(CircleShape)
-              .background(MaterialTheme.colorScheme.primaryContainer)
-              .padding(horizontal = 6.dp, vertical = 2.dp),
-          )
-        }
-      }
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    ActionIcon(
-      R.drawable.action_chevron_right,
-      size = 15.dp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }
 }

@@ -65,8 +65,19 @@ object PairingProtocol {
     return value
   }
 
+  fun isPairingLink(value: String): Boolean = value.trim().startsWith(PREFIX)
+
+  fun isCloudDownloadUrl(value: String): Boolean {
+    val trimmed = value.trim()
+    if (trimmed.startsWith(PREFIX)) return false
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    return host == "xopc.ai" || host == "www.xopc.ai"
+  }
+
   fun readInvitation(link: String, nowMs: Long = System.currentTimeMillis()): PairingInvitation {
     val text = link.trim()
+    if (isCloudDownloadUrl(text)) throw IllegalArgumentException("CLOUD_DOWNLOAD_QR")
     require(text.startsWith(PREFIX) && text.length <= 16384) { "INVALID_INVITATION" }
     val bytes = decodeBase64Url(text.substring(PREFIX.length))
     require(bytes.size >= 102) { "INVALID_INVITATION" }

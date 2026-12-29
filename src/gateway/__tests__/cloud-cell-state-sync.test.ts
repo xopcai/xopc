@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -301,5 +301,126 @@ describe('CloudStateSyncService', () => {
     expect(cmds).toEqual(['backup', 'forget']);
     expect(svc.getStatus().lastPruneAtMs).toBe(t0);
     expect(readFileSync(join(stateDir, '.xopc-cell-last-prune'), 'utf8').trim()).toBe(String(t0));
+  });
+
+  it('passes --exclude-caches, --exclude-larger-than, parses restic summary metrics, and reloads .xopc-sync-ignore', async () => {
+    const stateDir = createTempStateDir();
+    mkdirSync(join(stateDir, 'workspace'), { recursive: true });
+    const ignorePath = join(stateDir, 'workspace', '.xopc-sync-ignore');
+    writeFileSync(ignorePath, 'scratch/*.bin\n', 'utf8');
+
+    const excludeSnapshots: string[] = [];
+    const argSnapshots: string[][] = [];
+    const runner = vi.fn(async (input: ResticRunInput): Promise<ResticRunOutput> => {
+      argSnapshots.push(input.args);
+      const excludeIdx = input.args.indexOf('--exclude-file');
+      if (excludeIdx >= 0 && input.args[excludeIdx + 1]) {
+        excludeSnapshots.push(readFileSync(input.args[excludeIdx + 1]!, 'utf8'));
+      }
+      return {
+        code: 0,
+        stdout: `${JSON.stringify({
+          message_type: 'summary',
+          snapshot_id: 'snap_metrics',
+          total_bytes_processed: 40960,
+          data_added_packed: 2048,
+          files_new: 3,
+          files_changed: 1,
+        })}\n`,
+        stderr: '',
+      };
+    });
+
+    const svc = new CloudStateSyncService({
+      env: cloudSyncEnv({ XOPC_STATE_SYNC_MAX_FILE_SIZE: '50M', XOPC_STATE_SYNC_PRUNE_INTERVAL_MS: '86400000' }),
+      stateDir,
+      runner,
+    });
+
+    const res = await svc.syncNow({ reason: 'quiesce', force: true });
+    expect(res).toMatchObject({
+      ok: true,
+      snapshotId: 'snap_metrics',
+      totalBytesProcessed: 40960,
+      dataAddedPacked: 2048,
+      filesNew: 3,
+      filesChanged: 1,
+    });
+    expect(argSnapshots[0]).toContain('--exclude-caches');
+    expect(argSnapshots[0]).toContain('--exclude-larger-than');
+    expect(argSnapshots[0]).toContain('50M');
+    expect(excludeSnapshots[0]).toContain(`${stateDir}/workspace/scratch/*.bin`);
+    expect(excludeSnapshots[0]).toContain(`${stateDir}/workspace/**/node_modules`);
+    expect(svc.getStatus()).toMatchObject({
+      lastTotalBytesProcessed: 40960,
+      lastDataAddedPacked: 2048,
+      lastFilesNew: 3,
+      lastFilesChanged: 1,
+      maxFileSize: '50M',
+    });
+
+    // Updating .xopc-sync-ignore mtime forces regenerating the exclude file on next backup.
+    writeFileSync(ignorePath, 'scratch/*.bin\ndatasets/**\n', 'utf8');
+    const future = new Date(Date.now() + 5_000);
+    utimesSync(ignorePath, future, future);
+    await svc.syncNow({ reason: 'manual', force: true });
+    expect(excludeSnapshots[1]).toContain(`${stateDir}/workspace/datasets/**`);
+    svc.stop();
+  });
+
+  it('caps debounce starvation at maxWaitMs and enforces minIntervalMs cooldown for workspace priority', async () => {
+    vi.useFakeTimers();
+    let nowMs = 1_800_000_000_000;
+    const stateDir = createTempStateDir();
+    const backupTimes: number[] = [];
+    const runner = vi.fn(async (input: ResticRunInput): Promise<ResticRunOutput> => {
+      if (input.args[0] === 'backup') {
+        backupTimes.push(nowMs);
+      }
+      return { code: 0, stdout: resticSuccessJson(`snap_${backupTimes.length}`), stderr: '' };
+    });
+
+    const svc = new CloudStateSyncService({
+      env: cloudSyncEnv({
+        XOPC_STATE_SYNC_DEBOUNCE_MS: '1000',
+        XOPC_STATE_SYNC_MAX_WAIT_MS: '2500',
+        XOPC_STATE_SYNC_MIN_INTERVAL_MS: '4000',
+        XOPC_STATE_SYNC_PRUNE_INTERVAL_MS: '86400000',
+      }),
+      stateDir,
+      runner,
+      now: () => nowMs,
+    });
+
+    const advance = async (ms: number) => {
+      nowMs += ms;
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+
+    // Continuous workspace writes every 800ms would starve a 1000ms debounce forever without maxWaitMs (2500ms).
+    svc.markDirty('tool:write_file', { priority: 'workspace' });
+    await advance(800);
+    svc.markDirty('tool:write_file', { priority: 'workspace' });
+    await advance(800);
+    svc.markDirty('tool:write_file', { priority: 'workspace' });
+    await advance(800);
+    expect(backupTimes).toHaveLength(0);
+    await advance(200); // t=2600 >= 2500 maxWaitMs
+    expect(backupTimes).toHaveLength(1);
+
+    // Next workspace write 500ms after backup must respect minIntervalMs (4000ms cooldown from lastSuccessAtMs).
+    await advance(500);
+    svc.markDirty('tool:apply_patch', { priority: 'workspace' });
+    await advance(1500); // 2000ms since last backup (< 4000ms)
+    expect(backupTimes).toHaveLength(1);
+    await advance(2100); // 4100ms since last backup (>= 4000ms)
+    expect(backupTimes).toHaveLength(2);
+
+    // Critical priority bypasses workspace cooldown and fires after debounceMs (1000ms).
+    await advance(200);
+    svc.markDirty('config_update', { priority: 'critical' });
+    await advance(1100);
+    expect(backupTimes).toHaveLength(3);
+    svc.stop();
   });
 });

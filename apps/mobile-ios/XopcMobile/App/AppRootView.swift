@@ -29,7 +29,11 @@ struct AppRootView: View {
     @State private var assistantWorking = false
     @State private var settingsPresented = false
     @State private var pairingSettingsPresented = false
+    @State private var pendingGatewaysAfterPairingDismiss = false
     @State private var cloudAuthPresented = false
+    @State private var pendingCloudAuthAfterSettingsDismiss = false
+    @State private var pendingExternalPairingAfterSheetDismiss: String?
+    @State private var externalPairingRequest: GatewayPairingRequest?
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @StateObject private var sidebarStore = ChatSidebarStore()
@@ -172,6 +176,7 @@ struct AppRootView: View {
                         onRedeemInvite: { code in try await appState.redeemCloudInvite(code: code) },
                         onJoinWaitlist: { try await appState.joinCloudWaitlist() },
                         onRefreshAccess: { _ = await appState.refreshCloudBootstrap() },
+                        onOpenConnections: { settingsPresented = true },
                         onSignOut: { Task { await appState.signOutCloudProfile() } }
                     )
                 } else {
@@ -216,17 +221,33 @@ struct AppRootView: View {
     private var rootPresentationShell: AnyView {
         AnyView(
             rootContentShell
-                .sheet(isPresented: $pairingSettingsPresented) {
+                .sheet(isPresented: $pairingSettingsPresented, onDismiss: {
+                    if let link = pendingExternalPairingAfterSheetDismiss {
+                        pendingExternalPairingAfterSheetDismiss = nil
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    } else if pendingGatewaysAfterPairingDismiss {
+                        pendingGatewaysAfterPairingDismiss = false
+                        settingsPresented = true
+                    }
+                }) {
                     DisconnectedSettingsView(
                         configuration: appState.gatewayConfiguration,
                         onOpenGatewaySettings: {
+                            pendingGatewaysAfterPairingDismiss = true
                             pairingSettingsPresented = false
-                            settingsPresented = true
                         }
                     )
                     .mobileSheetPreset(.large)
                 }
-                .sheet(isPresented: $settingsPresented) {
+                .sheet(isPresented: $settingsPresented, onDismiss: {
+                    if let link = pendingExternalPairingAfterSheetDismiss {
+                        pendingExternalPairingAfterSheetDismiss = nil
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    } else if pendingCloudAuthAfterSettingsDismiss {
+                        pendingCloudAuthAfterSettingsDismiss = false
+                        cloudAuthPresented = true
+                    }
+                }) {
                     GatewayProfilesView(
                         profiles: appState.gatewayProfiles,
                         activeProfileID: appState.activeGatewayProfileID,
@@ -239,19 +260,48 @@ struct AppRootView: View {
                         onRename: appState.renameGatewayProfile,
                         onRemove: appState.removeGatewayProfile,
                         onAddCloud: {
+                            pendingCloudAuthAfterSettingsDismiss = true
                             settingsPresented = false
-                            cloudAuthPresented = true
                         }
                     )
                     .mobileSheetPreset(.large)
                 }
-                .sheet(isPresented: $cloudAuthPresented) {
+                .sheet(isPresented: $cloudAuthPresented, onDismiss: {
+                    if let link = pendingExternalPairingAfterSheetDismiss {
+                        pendingExternalPairingAfterSheetDismiss = nil
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    }
+                }) {
                     CloudAuthEntryView(
                         appState: appState,
                         canCancel: true,
                         showSelfHostedOption: false
                     )
                     .mobileSheetPreset(.large)
+                }
+                .sheet(item: $externalPairingRequest) { request in
+                    GatewayProfileEditor(
+                        onPair: appState.pairGateway,
+                        canCancel: true,
+                        hasCloudAccount: appState.cloudProfile != nil,
+                        initialLink: request.initialLink,
+                        startInManualEntry: request.startInManualEntry
+                    )
+                    .mobileSheetPreset(.large)
+                }
+                .onChange(of: appState.pendingExternalPairingLink, initial: true) { _, link in
+                    guard let link, !link.isEmpty else { return }
+                    guard !appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    appState.pendingExternalPairingLink = nil
+                    setSidebar(false)
+                    if settingsPresented || cloudAuthPresented || pairingSettingsPresented {
+                        pendingExternalPairingAfterSheetDismiss = link
+                        settingsPresented = false
+                        cloudAuthPresented = false
+                        pairingSettingsPresented = false
+                    } else {
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    }
                 }
                 .sheet(item: $tabEditorRequest) { request in
                     BottomTabEditorSheet(
@@ -1930,7 +1980,15 @@ struct AppRootView: View {
                     Task { await refreshSidebarModeData(using: configuration) }
                 },
                 canDelete: canDeleteSidebarConversation,
-                onConversationAction: handleSidebarConversationAction
+                onConversationAction: handleSidebarConversationAction,
+                workspaceSwitcher: (appState.gatewayProfiles.first(where: { $0.id == appState.activeGatewayProfileID })?.name
+                    ?? (appState.isUsingCloudGateway ? "XOPC Cloud" : nil)).map { workspaceName in
+                    SidebarWorkspaceSwitcher(name: workspaceName, isCloud: appState.isUsingCloudGateway) {
+                        leaveLinkedProject()
+                        setSidebar(false)
+                        settingsPresented = true
+                    }
+                }
             )
             .background { sidebarConversationPrompts }
             .sheet(item: $sidebarShareTarget) { conversation in

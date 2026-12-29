@@ -320,6 +320,7 @@ export class AgentService {
       retryTask: config.retryTask,
       onAgentCatalogMutate: config.onAgentCatalogMutate,
       onSkillsUpdated: config.onSkillsUpdated,
+      onToolMutatedState: config.onToolMutatedState,
       installSkillFromSource: (opts) => this.installSkillFromSource(opts),
       installSkillFromMarketplace: (opts) => this.installSkillFromMarketplace(opts),
       isWorkspaceTrusted: config.isWorkspaceTrusted,

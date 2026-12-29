@@ -294,6 +294,7 @@ docker run -d --name "$CELL_A" --network "$NET_NAME" \
   -e "LITESTREAM_ACCESS_KEY_ID=${S3_AK}" \
   -e "LITESTREAM_SECRET_ACCESS_KEY=${S3_SK}" \
   -e "XOPC_STATE_SYNC_PASSWORD=${SYNC_PASSWORD}" \
+  -e "XOPC_STATE_SYNC_MAX_FILE_SIZE=2M" \
   "$IMAGE" >/dev/null
 
 wait_for_readiness "$CELL_A"
@@ -305,6 +306,11 @@ docker exec -u node "$CELL_A" sh -eu -c '
            /home/node/.xopc/plugin-receipts \
            /home/node/.xopc/extensions/demo-ext/node_modules/fake-dep \
            /home/node/.xopc/workspace/notes \
+           /home/node/.xopc/workspace/node_modules/root-pkg \
+           /home/node/.xopc/workspace/demo-app/src \
+           /home/node/.xopc/workspace/demo-app/node_modules/pkg \
+           /home/node/.xopc/workspace/py-proj/.venv/lib \
+           /home/node/.xopc/workspace/scratch \
            /home/node/.xopc/logs
 
   cat <<EOF > /home/node/.xopc/skills/demo-skill/SKILL.md
@@ -320,6 +326,14 @@ EOF
   printf "%s\n" "{\"id\":\"demo-ext\"}" > /home/node/.xopc/extensions/demo-ext/xopc.extension.json
   printf "%s\n" "should-be-excluded" > /home/node/.xopc/extensions/demo-ext/node_modules/fake-dep/index.js
   printf "%s\n" "persist-me-workspace" > /home/node/.xopc/workspace/notes/hello.txt
+  printf "%s\n" "export const ok = true;" > /home/node/.xopc/workspace/demo-app/src/index.ts
+  printf "%s\n" "excluded-root-workspace-node-modules" > /home/node/.xopc/workspace/node_modules/root-pkg/index.js
+  printf "%s\n" "excluded-workspace-node-modules" > /home/node/.xopc/workspace/demo-app/node_modules/pkg/index.js
+  printf "%s\n" "excluded-workspace-venv" > /home/node/.xopc/workspace/py-proj/.venv/lib/site.py
+  printf "%s\n" "# tenant sync ignore" "scratch/*.bin" > /home/node/.xopc/workspace/.xopc-sync-ignore
+  printf "%s\n" "ignored-by-tenant" > /home/node/.xopc/workspace/scratch/ignored.bin
+  printf "%s\n" "kept-in-scratch" > /home/node/.xopc/workspace/scratch/keep.txt
+  dd if=/dev/zero of=/home/node/.xopc/workspace/oversize.bin bs=1048576 count=3 2>/dev/null
   printf "%s\n" "ephemeral-log" > /home/node/.xopc/logs/ephemeral.log
 '
 
@@ -335,7 +349,7 @@ QUIESCE_OUT="$(docker exec "$CELL_A" curl --noproxy '*' -fsS -X POST \
 echo "[smoke] quiesce response: ${QUIESCE_OUT}"
 printf '%s' "$QUIESCE_OUT" | run_node -e '
   const res = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-  if (!res.ok || !res.quiesced || !res.stateSyncEnabled || !res.filesSynced || !res.lastSnapshotId) {
+  if (!res.ok || !res.quiesced || !res.stateSyncEnabled || !res.filesSynced || !res.lastSnapshotId || typeof res.stateSyncDurationMs !== "number") {
     console.error("Unexpected quiesce payload:", res);
     process.exit(1);
   }
@@ -347,7 +361,7 @@ DIAG_OUT="$(docker exec "$CELL_A" curl --noproxy '*' -fsS \
   http://127.0.0.1:18799/internal/diagnostics)"
 printf '%s' "$DIAG_OUT" | run_node -e '
   const res = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-  if (!res.stateSync || !res.stateSync.enabled || !res.stateSync.lastSnapshotId) {
+  if (!res.stateSync || !res.stateSync.enabled || !res.stateSync.lastSnapshotId || res.stateSync.maxFileSize !== "2M") {
     console.error("Unexpected diagnostics stateSync payload:", res.stateSync);
     process.exit(1);
   }
@@ -389,6 +403,7 @@ docker run -d --name "$CELL_B" --network "$NET_NAME" \
   -e "LITESTREAM_ACCESS_KEY_ID=${S3_AK}" \
   -e "LITESTREAM_SECRET_ACCESS_KEY=${S3_SK}" \
   -e "XOPC_STATE_SYNC_PASSWORD=${SYNC_PASSWORD}" \
+  -e "XOPC_STATE_SYNC_MAX_FILE_SIZE=2M" \
   "$IMAGE" >/dev/null
 
 wait_for_readiness "$CELL_B"
@@ -402,7 +417,15 @@ docker exec -u node "$CELL_B" sh -eu -c '
   test -f /home/node/.xopc/plugins/demo-plugin/11111111-1111-4111-8111-111111111111/plugin.json
   test -f /home/node/.xopc/extensions/demo-ext/xopc.extension.json
   grep -q "persist-me-workspace" /home/node/.xopc/workspace/notes/hello.txt
+  grep -q "export const ok = true;" /home/node/.xopc/workspace/demo-app/src/index.ts
+  grep -q "kept-in-scratch" /home/node/.xopc/workspace/scratch/keep.txt
+  test -f /home/node/.xopc/workspace/.xopc-sync-ignore
   test ! -e /home/node/.xopc/extensions/demo-ext/node_modules/fake-dep/index.js
+  test ! -e /home/node/.xopc/workspace/node_modules/root-pkg/index.js
+  test ! -e /home/node/.xopc/workspace/demo-app/node_modules/pkg/index.js
+  test ! -e /home/node/.xopc/workspace/py-proj/.venv/lib/site.py
+  test ! -e /home/node/.xopc/workspace/scratch/ignored.bin
+  test ! -e /home/node/.xopc/workspace/oversize.bin
   test ! -e /home/node/.xopc/logs/ephemeral.log
   test ! -e /home/node/.xopc/home/node/.xopc
 '

@@ -905,6 +905,7 @@ export class GatewayService {
       dispatchTaskRuns: () => this.dispatchTaskRuns(),
       retryTask: (input) => this.retryTask(input),
       refreshAgentCatalog: () => this.refreshAgentCatalog(),
+      markCloudStateDirty: (reason, opts) => this.markCloudStateDirty(reason, opts),
       emit: (type, payload) => this.emit(type, payload),
     });
     this.proactiveAutomationCoordinator.wireAutomationDeps(this._agentService, false);
@@ -1487,8 +1488,8 @@ export class GatewayService {
   }
 
   /** Mark persistent state files dirty for debounced Cloud Cell sync (no-op in Local mode). */
-  markCloudStateDirty(reason: string): void {
-    this.cloudStateSync.markDirty(reason);
+  markCloudStateDirty(reason: string, opts?: { priority?: 'critical' | 'workspace' }): void {
+    this.cloudStateSync.markDirty(reason, opts);
   }
 
   /** Runtime hooks shared by both Cloud Cell internal control mounts. */

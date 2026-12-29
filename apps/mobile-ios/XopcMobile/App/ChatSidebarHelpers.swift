@@ -1,6 +1,46 @@
 import SwiftUI
 import UIKit
 
+struct SidebarWorkspaceSwitcher {
+    let name: String
+    let isCloud: Bool
+    let action: () -> Void
+}
+
+struct SidebarWorkspaceSwitcherPill: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    let workspace: SidebarWorkspaceSwitcher
+
+    var body: some View {
+        Button(action: workspace.action) {
+            HStack(spacing: 10) {
+                Image(systemName: workspace.isCloud ? "icloud.fill" : "laptopcomputer")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(workspace.isCloud ? mobileTheme.action : mobileTheme.foreground)
+                    .frame(width: 28, height: 28)
+                    .background(workspace.isCloud ? mobileTheme.accentSoft : mobileTheme.input, in: Circle())
+                Text(workspace.name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(mobileTheme.grouped, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(AppLocalization.string("sidebar_switch_connection", locale: locale))
+        .accessibilityIdentifier("chat-sidebar-workspace-switcher")
+    }
+}
+
 struct SidebarConversationRowLabel: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let name: String

@@ -23,6 +23,7 @@ final class AppState {
     private(set) var externalIntakeRevision = 0
     private(set) var listCacheRevision = 0
     var externalIntakeError: String?
+    var pendingExternalPairingLink: String?
     var assistantDraftHandoff: AssistantDraftHandoff?
 
     var gatewayConfiguration: GatewayConfiguration {
@@ -76,18 +77,7 @@ final class AppState {
         let connection = try await GatewayPairingService.shared.pair(link: link, onCode: onCode)
         try Task.checkCancellation()
         let configuration = GatewayConfiguration(baseURL: connection.storedOrigin, token: connection.accessToken)
-        if gatewayProfiles.contains(where: {
-            $0.baseURL == connection.storedOrigin
-                && GatewayPairingService.shared.gatewayID(profileID: $0.id) != nil
-                && GatewayPairingService.shared.gatewayID(profileID: $0.id) != connection.gatewayID
-        }) {
-            throw GatewayPairingError.identityMismatch
-        }
-        let previousProfile = gatewayProfiles.first {
-            let pairedGatewayID = GatewayPairingService.shared.gatewayID(profileID: $0.id)
-            return pairedGatewayID == connection.gatewayID
-                || (pairedGatewayID == nil && $0.baseURL == connection.storedOrigin)
-        }
+        let previousProfile = try matchingLocalProfileForPairing(connection)
         let profile: GatewayProfile = if let previousProfile {
             try configurationStore.updateProfile(
                 id: previousProfile.id, name: previousProfile.name, configuration: configuration
@@ -111,6 +101,7 @@ final class AppState {
             gatewayProfiles = configurationStore.loadProfiles()
             activeGatewayProfileID = profile.id
             connectionStorageError = nil
+            CloudRuntimeStatus.shared.clearTransientSessionState()
             clearAllStacksForGatewaySwitch()
             GatewayPairingService.shared.clearJournal()
             gatewayTokenExpiries[profile.id] = connection.accessTokenExpiresAt
@@ -212,7 +203,11 @@ final class AppState {
             gatewayConfiguration = reusableResolvedConfiguration(for: id) ?? stored
             activeGatewayProfileID = id
             connectionStorageError = nil
-            CloudRuntimeStatus.shared.dismissInsufficientCredits()
+            if gatewayConfiguration.isCloud {
+                CloudRuntimeStatus.shared.dismissInsufficientCredits()
+            } else {
+                CloudRuntimeStatus.shared.clearTransientSessionState()
+            }
             clearAllStacksForGatewaySwitch()
             scheduleRefreshAfterActivation(id: id)
             return true

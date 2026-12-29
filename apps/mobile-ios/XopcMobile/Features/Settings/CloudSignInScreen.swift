@@ -86,10 +86,6 @@ struct CloudSignInScreen: View {
                 VStack(alignment: .leading, spacing: 24) {
                     heroSection
                     authCard
-                    Text(localized("cloud_auth_companion_footnote"))
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(mobileTheme.tertiary)
-                        .padding(.horizontal, 4)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
@@ -180,8 +176,8 @@ private extension CloudSignInScreen {
                 ? String(format: localized("cloud_auth_otp_sent_subtitle"), trimmedEmail)
                 : (discoveredAccessMode == "invite_only"
                     ? (locale.identifier.lowercased().hasPrefix("zh")
-                        ? "当前处于受邀内测阶段，登录后输入邀请码或白名单邮箱即可开启云端工作空间。"
-                        : "Currently in invite-only beta. Sign in with a whitelisted email or redeem an invite code after sign-in.")
+                        ? "当前为邀请制内测，登录后输入邀请码即可开始。"
+                        : "Invite-only beta. Enter an invite code after signing in.")
                     : localized("cloud_auth_sheet_subtitle")))
                 .font(.body)
                 .lineSpacing(5)

@@ -7,6 +7,7 @@ struct ChatConnectionNotice: View {
     let phase: ChatConnectionPhase
     let stage: Int
     let syncFailed: Bool
+    var isCloud = false
     let onRetry: () -> Void
 
     private struct Labels {
@@ -16,9 +17,10 @@ struct ChatConnectionNotice: View {
     }
 
     private var labels: Labels? {
-        if CloudRuntimeStatus.shared.isWaking
-            || CloudRuntimeStatus.shared.insufficientCredits
-            || CloudRuntimeStatus.shared.inviteRequired
+        if isCloud,
+           CloudRuntimeStatus.shared.isWaking
+           || CloudRuntimeStatus.shared.insufficientCredits
+           || CloudRuntimeStatus.shared.inviteRequired
         {
             return nil
         }

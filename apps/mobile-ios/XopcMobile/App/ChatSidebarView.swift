@@ -31,6 +31,7 @@ struct ChatSidebarView: View {
     var onDisplayOptionsChanged: () -> Void = {}
     var canDelete: (ConversationSummary) -> Bool = { _ in true }
     var onConversationAction: (SidebarConversationAction, ConversationSummary) -> Void = { _, _ in }
+    var workspaceSwitcher: SidebarWorkspaceSwitcher?
 
     private var activeProjectID: String? {
         guard let selectedConversationID else { return nil }
@@ -79,6 +80,7 @@ struct ChatSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("chat-sidebar-list")
+            if let workspaceSwitcher { SidebarWorkspaceSwitcherPill(workspace: workspaceSwitcher) }
             bottomToolbar
         }
         .padding(.horizontal, 14)
@@ -105,8 +107,10 @@ struct ChatSidebarView: View {
             menuConversationID = nil
         }
     }
+}
 
-    private var topBar: some View {
+private extension ChatSidebarView {
+    var topBar: some View {
         HStack(spacing: 0) {
             Text("对话").font(.title2.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 8)
@@ -258,15 +262,13 @@ struct ChatSidebarView: View {
         }
     }
 
-    private var displayOptionsTrigger: some View {
+    var displayOptionsTrigger: some View {
         SidebarDisplayOptionsButton(isActiveFilter: store.archivedOnly || store.filter != .all, isOpen: displayOptionsOpen) {
             displayOptionsOpen.toggle()
         }
         .anchorPreference(key: SidebarDisplayOptionsAnchor.self, value: .bounds) { displayOptionsOpen ? $0 : nil }
     }
-}
 
-private extension ChatSidebarView {
     var menuConversationExists: Bool {
         menuConversationID.map { id in allVisibleConversations.contains { $0.id == id } } ?? true
     }

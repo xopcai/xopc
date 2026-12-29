@@ -237,7 +237,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     viewModelScope.launch {
       var wasWaking = false
       CloudRuntimeStatus.state.map { it.isWaking }.distinctUntilChanged().collect { waking ->
-        if (wasWaking && !waking && realtimeEnabled) {
+        if (wasWaking && !waking && realtimeEnabled && mutableState.value.profile?.isCloud == true) {
           if (mutableState.value.realtimeStatus != "connected") {
             realtime.retryNow()
           } else {
@@ -1049,10 +1049,15 @@ class GatewayViewModel internal constructor(application: Application, internal v
     clarificationAttempt = null
     secretRequestRevision++
     readers.forEach { it?.cancel() }
-    readers.forEach { it?.join() }
+    kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+      readers.forEach { it?.join() }
+    }
     deleteJob = null
     realtime.disconnect()
-    realtimeJob?.cancelAndJoin()
+    kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+      realtimeJob?.cancelAndJoin()
+    }
+    realtimeJob?.cancel()
     realtimeJob = null
     realtime.watchRun(null)
     listRevision++; historyRevision++; contextRevision++; contextPanelRevision++
@@ -1301,7 +1306,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
       mutableState.update { it.copy(gatewayError = "GATEWAY_OPERATION_BUSY") }
       return
     }
-    mutableState.update { it.copy(gatewayBusy = true, gatewayError = null) }
+    mutableState.update { it.copy(gatewayBusy = true, switchingGatewayId = gatewayId, gatewayError = null) }
     viewModelScope.launch {
       var quiesced = false
       try {
@@ -1309,10 +1314,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
         quiesceGateway(); quiesced = true
         val profile = runInterruptible(Dispatchers.IO) { session.activate(gatewayId) }
         adoptGateway(profile, GatewayChange.Switch)
-      } catch (error: CancellationException) { throw error }
-      catch (error: Exception) {
-        mutableState.update { it.copy(gatewayBusy = false,
-          gatewayError = error.message ?: "SWITCH_FAILED") }
+      } catch (error: CancellationException) {
+        mutableState.update { it.copy(gatewayBusy = false, switchingGatewayId = null) }
+        throw error
+      } catch (error: Exception) {
+        mutableState.update { it.copy(gatewayBusy = false, switchingGatewayId = null,
+          gatewayError = "SWITCH_FAILED") }
         if (quiesced && session.currentProfile()?.gatewayId == old.gatewayId) {
           connectRealtime(); loadConversations()
           mutableState.value.selectedConversationId?.let { selectConversation(it) }
@@ -1489,12 +1496,16 @@ class GatewayViewModel internal constructor(application: Application, internal v
 
   fun pair(link: String) {
     if (mutableState.value.pairing) return
-    val oldProfile = mutableState.value.profile
-    if (oldProfile != null && gatewayMutationBusy()) {
-      mutableState.update { it.copy(gatewayError = "GATEWAY_OPERATION_BUSY") }
+    if (ai.xopc.mobile.gateway.PairingProtocol.isCloudDownloadUrl(link)) {
+      mutableState.update { it.copy(error = "CLOUD_DOWNLOAD_QR") }
       return
     }
-    mutableState.update { it.copy(pairing = true, confirmationCode = null, error = null, gatewayChange = null) }
+    val oldProfile = mutableState.value.profile
+    if (oldProfile != null && gatewayMutationBusy()) {
+      mutableState.update { it.copy(error = "GATEWAY_OPERATION_BUSY", gatewayError = "GATEWAY_OPERATION_BUSY") }
+      return
+    }
+    mutableState.update { it.copy(pairing = true, confirmationCode = null, error = null, gatewayError = null, gatewayChange = null) }
     pairingJob = viewModelScope.launch {
       var quiesced = false
       try {
@@ -1510,7 +1521,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         }
         throw error
       } catch (error: Exception) {
-        val known = setOf("INVALID_INVITATION", "INVALID_SECURE_ORIGIN", "PAIRING_EXPIRED", "PAIRING_REJECTED",
+        val known = setOf("CLOUD_DOWNLOAD_QR", "INVALID_INVITATION", "INVALID_SECURE_ORIGIN", "PAIRING_EXPIRED", "PAIRING_REJECTED",
           "PAIRING_CANCELLED", "PAIRING_ALREADY_PENDING", "GATEWAY_IDENTITY_MISMATCH", "NO_VERIFIED_ROUTE")
         mutableState.update { it.copy(pairing = false, confirmationCode = null,
           error = error.message?.takeIf(known::contains) ?: "PAIRING_FAILED") }

@@ -75,8 +75,6 @@ struct PlatformAccountView: View {
                     }
                     .accessibilityIdentifier("platform-account-email-sign-in")
                 }
-            } footer: {
-                Text(verbatim: localized("platform_account_description"))
             }
 
             if hasCloudProfile {
@@ -117,8 +115,8 @@ struct PlatformAccountView: View {
                         ProgressView()
                     } else if companionDevices.isEmpty {
                         Text(verbatim: isZhLocale
-                            ? "暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地代码仓库与 Claude Code。"
-                            : "No desktop companion online. Sign in on XOPC Desktop to bridge local repos & Claude Code.")
+                            ? "暂无在线电脑。在电脑端登录同一账号即可关联。"
+                            : "No computers online. Sign in with the same account on Desktop to connect.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
@@ -146,7 +144,7 @@ struct PlatformAccountView: View {
                                         .lineLimit(2)
                                 }
                                 if let agents = device.codingAgents, !agents.isEmpty {
-                                    Text(verbatim: (isZhLocale ? "本地编码代理：" : "Local agents: ") + agents.joined(separator: ", "))
+                                    Text(verbatim: (isZhLocale ? "编码工具：" : "Coding tools: ") + agents.joined(separator: ", "))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -156,8 +154,8 @@ struct PlatformAccountView: View {
                                     } label: {
                                         Label(
                                             device.paused
-                                                ? (isZhLocale ? "远程恢复桥接" : "Resume bridge")
-                                                : (isZhLocale ? "远程暂停（Kill Switch）" : "Pause bridge (Kill Switch)"),
+                                                ? (isZhLocale ? "恢复访问" : "Resume access")
+                                                : (isZhLocale ? "暂停访问" : "Pause access"),
                                             systemImage: device.paused ? "play.circle" : "pause.circle"
                                         )
                                         .font(.caption.weight(.medium))
@@ -171,11 +169,11 @@ struct PlatformAccountView: View {
                     Button {
                         Task { await refreshCompanions() }
                     } label: {
-                        Label(isZhLocale ? "刷新本机伴侣状态" : "Refresh local companions", systemImage: "arrow.clockwise")
+                        Label(isZhLocale ? "刷新状态" : "Refresh", systemImage: "arrow.clockwise")
                     }
                     .disabled(companionBusy)
                 } header: {
-                    Text(verbatim: isZhLocale ? "本机伴侣（Hybrid Bridge）" : "Local Companion (Hybrid Bridge)")
+                    Text(verbatim: isZhLocale ? "已关联电脑" : "Connected Computers")
                 }
 
                 Section {
@@ -310,6 +308,7 @@ private extension PlatformAccountView {
         await appState.signOutCloudProfile()
         if session.account != nil {
             await session.signOut()
+            await session.clearLocalSession()
         }
     }
 

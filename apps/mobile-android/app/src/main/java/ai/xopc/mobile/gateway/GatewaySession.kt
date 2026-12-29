@@ -867,78 +867,92 @@ class GatewaySession internal constructor(
     }
   }
 
-  fun refreshCloudBootstrap(): CloudBootstrap? {
-    val active = synchronized(this) { profile } ?: return null
-    if (!active.isCloud) return null
-    val origin = cloudOriginFor(active)
-    val bearer = token()
-    val bootstrap = try {
-      cloudAuth.bootstrap(origin, bearer)
+  private fun storedCloudProfile(): GatewayProfile? = synchronized(this) {
+    profile?.takeIf { it.isCloud } ?: readCatalog().profiles.firstOrNull { it.isCloud }
+  }
+
+  private fun cloudBearerFor(target: GatewayProfile, forceRefresh: Boolean = false): String {
+    val isActive = synchronized(this) { profile?.gatewayId == target.gatewayId }
+    if (isActive) {
+      if (forceRefresh) {
+        val currentToken = synchronized(tokenLock) { accessToken }
+        return synchronized(tokenLock) {
+          if (currentToken != null) invalidateAccessTokenLocked(target, currentToken)
+          token()
+        }
+      }
+      return token()
+    }
+    val origin = cloudOriginFor(target)
+    if (!forceRefresh) {
+      val cached = store.read("access.${target.gatewayId}")?.takeIf(String::isNotBlank)
+      val expiresAt = store.read("access-exp.${target.gatewayId}")?.toLongOrNull() ?: 0L
+      if (cached != null && (expiresAt == 0L || expiresAt - System.currentTimeMillis() > 60_000L)) {
+        return cached
+      }
+    }
+    val refreshToken = store.read("refresh.${target.gatewayId}")?.takeIf(String::isNotBlank)
+      ?: throw IllegalStateException("NOT_PAIRED")
+    val refreshed = cloudAuth.refresh(origin, refreshToken)
+    store.write("access.${target.gatewayId}", refreshed.accessToken)
+    store.write("access-exp.${target.gatewayId}", refreshed.accessTokenExpiresAt.toString())
+    store.write("refresh.${target.gatewayId}", refreshed.refreshToken)
+    return refreshed.accessToken
+  }
+
+  private fun <T> withStoredCloudBearer(target: GatewayProfile, block: (origin: String, bearer: String) -> T): T {
+    val origin = cloudOriginFor(target)
+    val bearer = cloudBearerFor(target, forceRefresh = false)
+    return try {
+      block(origin, bearer)
     } catch (error: CloudAuthException) {
       if (error.status != 401) throw error
-      val refreshed = synchronized(tokenLock) {
-        invalidateAccessTokenLocked(active, bearer)
-        token()
-      }
-      cloudAuth.bootstrap(origin, refreshed)
+      val refreshed = cloudBearerFor(target, forceRefresh = true)
+      block(origin, refreshed)
+    }
+  }
+
+  fun refreshCloudBootstrap(): CloudBootstrap? {
+    val target = storedCloudProfile() ?: return null
+    val bootstrap = withStoredCloudBearer(target) { origin, bearer ->
+      cloudAuth.bootstrap(origin, bearer)
     }
     CloudRuntimeStatus.updateBootstrap(bootstrap)
     return bootstrap
   }
 
   fun fetchCloudCompanionDevices(): List<CloudCompanionDevice> {
-    val active = synchronized(this) { profile } ?: return emptyList()
-    if (!active.isCloud) return emptyList()
-    val origin = cloudOriginFor(active)
-    val bearer = token()
-    return try {
+    val target = storedCloudProfile() ?: return emptyList()
+    return withStoredCloudBearer(target) { origin, bearer ->
       cloudAuth.fetchCompanionDevices(origin, bearer)
-    } catch (error: CloudAuthException) {
-      if (error.status != 401) throw error
-      val refreshed = synchronized(tokenLock) {
-        invalidateAccessTokenLocked(active, bearer)
-        token()
-      }
-      cloudAuth.fetchCompanionDevices(origin, refreshed)
     }
   }
 
   fun setCloudCompanionPaused(deviceId: String, paused: Boolean) {
-    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
-    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
-    val origin = cloudOriginFor(active)
-    val bearer = token()
-    try {
+    val target = storedCloudProfile() ?: throw IllegalStateException("NOT_PAIRED")
+    withStoredCloudBearer(target) { origin, bearer ->
       cloudAuth.setCompanionPaused(origin, bearer, deviceId, paused)
-    } catch (error: CloudAuthException) {
-      if (error.status != 401) throw error
-      val refreshed = synchronized(tokenLock) {
-        invalidateAccessTokenLocked(active, bearer)
-        token()
-      }
-      cloudAuth.setCompanionPaused(origin, refreshed, deviceId, paused)
     }
   }
 
   fun redeemCloudInvite(code: String): CloudBootstrap? {
-    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
-    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
-    val origin = cloudOriginFor(active)
-    val bearer = token()
-    cloudAuth.redeemInviteCode(origin, bearer, code)
+    val target = storedCloudProfile() ?: throw IllegalStateException("NOT_PAIRED")
+    withStoredCloudBearer(target) { origin, bearer ->
+      cloudAuth.redeemInviteCode(origin, bearer, code)
+    }
     CloudRuntimeStatus.clearInviteRequired()
     val updated = refreshCloudBootstrap()
-    if (updated?.accessAllowed != false) {
-      cloudAuth.prewarm(origin, token())
+    if (updated?.accessAllowed != false && synchronized(this) { profile?.gatewayId == target.gatewayId }) {
+      runCatching { cloudAuth.prewarm(cloudOriginFor(target), cloudBearerFor(target)) }
     }
     return updated
   }
 
   fun joinCloudWaitlist(note: String? = null): CloudBootstrap? {
-    val active = synchronized(this) { profile } ?: throw IllegalStateException("NOT_PAIRED")
-    require(active.isCloud) { "NOT_CLOUD_PROFILE" }
-    val origin = cloudOriginFor(active)
-    cloudAuth.joinWaitlist(origin, token(), note)
+    val target = storedCloudProfile() ?: throw IllegalStateException("NOT_PAIRED")
+    withStoredCloudBearer(target) { origin, bearer ->
+      cloudAuth.joinWaitlist(origin, bearer, note)
+    }
     return refreshCloudBootstrap()
   }
 
@@ -1393,6 +1407,9 @@ class GatewaySession internal constructor(
         accessToken = candidate.accessToken
         accessExpiresAt = candidate.accessExpiresAt
       }
+      if (!verified.isCloud) {
+        CloudRuntimeStatus.clearTransientSessionState()
+      }
       verified
     }
   }
@@ -1436,8 +1453,8 @@ class GatewaySession internal constructor(
           accessExpiresAt = 0
         }
         if (profile == null) store.remove("profile") else store.write("profile", profileJson(profile!!).toString())
-        if (removed.isCloud) CloudRuntimeStatus.reset()
       }
+      if (removed.isCloud) CloudRuntimeStatus.reset()
       store.remove("access.$gatewayId")
       store.remove("access-exp.$gatewayId")
       store.remove("refresh.$gatewayId")
@@ -1646,6 +1663,7 @@ class GatewaySession internal constructor(
       accessToken = null
       accessExpiresAt = 0
     }
+    CloudRuntimeStatus.clearTransientSessionState()
     return result
   }
 

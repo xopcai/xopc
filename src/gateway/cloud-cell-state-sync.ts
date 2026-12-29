@@ -355,6 +355,7 @@ export class CloudStateSyncService {
 
   stop(): void {
     this.stopped = true;
+    this.firstDirtyAtMs = null;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

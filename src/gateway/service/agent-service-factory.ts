@@ -59,6 +59,7 @@ export interface GatewayAgentServiceFactoryDeps {
   dispatchTaskRuns: () => void;
   retryTask: (input: TaskRetryInput) => ReturnType<typeof import('../../tasks/task-retry-service.js').retryTask>;
   refreshAgentCatalog: () => void;
+  markCloudStateDirty?: (reason: string, opts?: { priority?: 'critical' | 'workspace' }) => void;
   emit: (type: string, payload: unknown) => void;
 }
 
@@ -78,11 +79,17 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
       deps.emit('session.transcript_updated', { key: conversationId });
     },
     onSkillsUpdated: (payload) => {
+      if (payload.reason === 'disk') {
+        deps.markCloudStateDirty?.('skills_disk', { priority: 'critical' });
+      }
       deps.emit('config.reload', {
         section: 'skills',
         source: payload.reason === 'disk' ? 'skills-filesystem' : 'skills-config',
       });
     },
+    onToolMutatedState: deps.markCloudStateDirty
+      ? ({ toolName }) => deps.markCloudStateDirty?.(`tool:${toolName}`, { priority: 'workspace' })
+      : undefined,
     extensionRegistry: deps.getExtensionLoader()?.getRegistry(),
     endpointTools: deps.endpointTools,
     getAutomationService: () => deps.automationService,

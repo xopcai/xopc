@@ -264,6 +264,78 @@ struct CloudAuthTests {
     }
 }
 
+extension CloudAuthTests {
+    @Test func cloudDownloadURLDetectionAndPairingErrorClassification() {
+        #expect(GatewayPairingInvitation.isPairingLink("https://link.xopc.ai/c#abc123"))
+        #expect(!GatewayPairingInvitation.isPairingLink("https://xopc.ai/zh#download"))
+        #expect(GatewayPairingInvitation.isCloudDownloadURL("https://xopc.ai/zh#download"))
+        #expect(GatewayPairingInvitation.isCloudDownloadURL("https://xopc.ai/en#download"))
+        #expect(GatewayPairingInvitation.isCloudDownloadURL("https://www.xopc.ai/zh#download"))
+        #expect(!GatewayPairingInvitation.isCloudDownloadURL("https://link.xopc.ai/c#abc123"))
+        #expect(!GatewayPairingInvitation.isCloudDownloadURL("https://example.com"))
+
+        do {
+            _ = try GatewayPairingInvitation.parse("https://xopc.ai/zh#download")
+            Issue.record("Expected cloudDownloadQR error")
+        } catch let error as GatewayPairingError {
+            guard case .cloudDownloadQR = error else {
+                Issue.record("Expected .cloudDownloadQR, got \(error)")
+                return
+            }
+            let message = error.localizedDescription
+            #expect(!message.isEmpty)
+            #expect(message != "pair_error_cloud_download_qr")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
+    @MainActor
+    @Test func activatingLocalProfileClearsTransientCloudSessionStateWhileKeepingCloudProfile() throws {
+        let suiteName = "ai.xopc.tests.cloud-local-switch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            CloudRuntimeStatus.shared.reset()
+        }
+
+        let store = GatewayConfigurationStore(defaults: defaults, tokenStore: CloudTestTokenStore())
+        let local = try store.saveProfile(
+            name: "Mac Studio",
+            configuration: GatewayConfiguration(
+                baseURL: #require(URL(string: "https://mac.example.invalid")),
+                token: "xopc_at_local"
+            )
+        )
+        let cloud = try store.saveCloudProfile(
+            name: "XOPC Cloud",
+            baseURL: CloudAuthClient.defaultBaseURL,
+            accessToken: "cloud-access-1",
+            refreshToken: "cloud-refresh-1"
+        )
+        _ = try store.activateProfile(id: cloud.id)
+
+        let appState = AppState(configurationStore: store, launchEnvironment: [:])
+        #expect(appState.isUsingCloudGateway)
+
+        CloudRuntimeStatus.shared.reset()
+        CloudRuntimeStatus.shared.beginWake()
+        CloudRuntimeStatus.shared.markInsufficientCredits(message: "Low balance")
+        CloudRuntimeStatus.shared.markInviteRequired(revoked: false, reason: "beta")
+        #expect(CloudRuntimeStatus.shared.insufficientCredits)
+        #expect(CloudRuntimeStatus.shared.inviteRequired)
+
+        #expect(appState.activateGatewayProfile(id: local.id))
+        #expect(!appState.isUsingCloudGateway)
+        #expect(appState.activeGatewayProfileID == local.id)
+        #expect(appState.cloudProfile?.id == cloud.id)
+        #expect(!CloudRuntimeStatus.shared.isWaking)
+        #expect(!CloudRuntimeStatus.shared.insufficientCredits)
+        // Stored cloud account invite status stays intact for the Account screen when switching back
+        #expect(CloudRuntimeStatus.shared.inviteRequired)
+    }
+}
+
 private extension CloudAuthTests {
     static let sampleTokenJSON = """
     {

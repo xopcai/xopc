@@ -3,7 +3,7 @@ import { xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { connectionModel, XopcConnectionViewModel } from '../viewmodel/connectionViewModel';
-import { CLOUD_CONSOLE_BILLING_URL, cloudSocialAuthInbox } from '../service/cloudAuth';
+import { CLOUD_CONSOLE_BILLING_URL, cloudSocialAuthInbox, pairingLinkInbox } from '../service/cloudAuth';
 import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { common } from '@kit.AbilityKit';
 import { XopcGatewayProfilesView } from '../view/GatewayProfilesView';
@@ -42,6 +42,7 @@ struct XopcIndex {
   @Local pendingSocialProvider: string = '';
   private cloudResendTimerId: number = -1;
   private unsubscribeCloudOAuth?: () => void;
+  private unsubscribePairingLink?: () => void;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local cloudInviteCode: string = '';
   @Local cloudInviteError: string = '';
@@ -74,6 +75,11 @@ struct XopcIndex {
         this.cloudOtp = '';
       }).catch((): void => {});
     });
+    this.unsubscribePairingLink = pairingLinkInbox.subscribe((uri: string): void => {
+      if (!uri) return;
+      pairingLinkInbox.consume();
+      this.connection.openExternalPairingLink(uri);
+    });
   }
 
   aboutToDisappear(): void {
@@ -81,6 +87,8 @@ struct XopcIndex {
     this.stopCloudResendTimer();
     this.unsubscribeCloudOAuth?.();
     this.unsubscribeCloudOAuth = undefined;
+    this.unsubscribePairingLink?.();
+    this.unsubscribePairingLink = undefined;
   }
 
   private stopCloudResendTimer(): void {
@@ -136,7 +144,7 @@ struct XopcIndex {
   @Monitor('cloudRuntime.isWaking')
   onCloudWakingChanged(): void {
     this.syncCloudWakeTimer();
-    if (this.wasCloudWaking && !this.cloudRuntime.isWaking && this.connection.connected) {
+    if (this.wasCloudWaking && !this.cloudRuntime.isWaking && this.connection.connected && this.connection.activeIsCloud) {
       realtimeClient.onAppForegroundChanged(true);
     }
     this.wasCloudWaking = this.cloudRuntime.isWaking;
@@ -287,6 +295,8 @@ struct XopcIndex {
 
   private errorText(): Resource | string {
     const error = this.connection.errorMessage;
+    if (error.includes('CLOUD_DOWNLOAD_QR')) return $r('app.string.pair_error_cloud_download_qr');
+    if (error.includes('GATEWAY_OPERATION_BUSY')) return $r('app.string.pair_error_busy');
     if (error.includes('SOCIAL_UNAVAILABLE')) return $r('app.string.cloud_auth_social_unavailable');
     if (error.includes('EXPIRED')) return $r('app.string.pair_error_expired');
     if (error.includes('REJECTED')) return $r('app.string.pair_error_rejected');
@@ -298,7 +308,11 @@ struct XopcIndex {
   }
 
   private async scan(): Promise<void> {
-    if (this.scanning || this.connection.busy) return;
+    if (this.scanning) return;
+    if (this.connection.busy) {
+      this.connection.errorMessage = 'GATEWAY_OPERATION_BUSY';
+      return;
+    }
     if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) { this.connection.errorMessage = 'SCAN_UNAVAILABLE'; return; }
     this.scanning = true; this.connection.errorMessage = ''; this.invitationEditor.stopEditing();
     try {
@@ -525,8 +539,6 @@ struct XopcIndex {
             }.width('100%')
           }
         }.width('100%').padding(18).borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
-        Text($r('app.string.cloud_companion_footnote'))
-          .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4 })
       }
       if (this.manualEntry && !this.connection.busy) {
         TextArea({ text: this.invitation, placeholder: $r('app.string.invitation_hint'), controller: this.invitationEditor })
@@ -620,11 +632,16 @@ struct XopcIndex {
     WithTheme({ theme: this.preferences.customTheme(), colorMode: this.preferences.themeColorMode() }) {
     Stack({ alignContent: Alignment.TopStart }) {
     Column() {
-      if (this.connection.connected && this.cloudRuntime.inviteRequired) {
+      if (this.connection.connected && this.connection.activeIsCloud && this.cloudRuntime.inviteRequired && this.connection.gatewayPage === 'hidden') {
         Column({ space: 16 }) {
-          Row() {
+          Row({ space: 8 }) {
             Text('XOPC Cloud').fontSize(18).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
             Blank().layoutWeight(1)
+            Button($r('app.string.cloud_invite_switch_connection'), { type: ButtonType.Normal })
+              .id('cloud-invite-switch-connection').height(34).padding({ left: 12, right: 12 }).fontSize(13)
+              .backgroundColor(this.colors.accentSoft).fontColor(this.colors.accent).borderRadius(999)
+              .enabled(!this.connection.busy)
+              .onClick((): void => { this.connection.openGateways(); })
             Button($r('app.string.cloud_sign_out'), { type: ButtonType.Normal })
               .id('cloud-invite-sign-out').height(34).padding({ left: 12, right: 12 }).fontSize(13)
               .backgroundColor(this.colors.panel).fontColor(this.colors.secondary).borderRadius(999)
@@ -694,54 +711,11 @@ struct XopcIndex {
         backgroundColor: this.colors.chat.canvas,
         onDisappear: (): void => { this.music.closePreview(); },
       }))
-    if (this.connection.connected && (this.cloudRuntime.inviteRequired || this.cloudRuntime.insufficientCredits || this.cloudRuntime.isWaking)) {
+    if (this.connection.connected && this.connection.activeIsCloud && this.connection.gatewayPage === 'hidden'
+      && !this.cloudRuntime.inviteRequired
+      && (this.cloudRuntime.insufficientCredits || this.cloudRuntime.isWaking)) {
       Column() {
-        if (this.cloudRuntime.inviteRequired) {
-          Column({ space: 8 }) {
-            Text(this.cloudRuntime.accessRevoked ? $r('app.string.cloud_access_revoked_title') : $r('app.string.cloud_invite_required_title'))
-              .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-            Text(this.cloudRuntime.accessRevoked ? $r('app.string.cloud_access_revoked_hint') : $r('app.string.cloud_invite_required_hint'))
-              .fontSize(12).fontColor(this.colors.secondary)
-            if (!this.cloudRuntime.accessRevoked) {
-              Row({ space: 8 }) {
-                TextInput({ placeholder: 'XOPC-XXXX-XXXX', text: this.cloudInviteCode })
-                  .layoutWeight(1).height(38).fontSize(13)
-                  .onChange((val: string): void => { this.cloudInviteCode = val.toUpperCase(); this.cloudInviteError = ''; })
-                Button($r('app.string.cloud_invite_redeem'), { type: ButtonType.Normal })
-                  .height(38).padding({ left: 14, right: 14 }).fontSize(13)
-                  .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-                  .enabled(!this.connection.busy && this.cloudInviteCode.trim().length > 0)
-                  .onClick((): void => {
-                    void this.connection.redeemCloudInvite(this.cloudInviteCode)
-                      .then((): void => { this.cloudInviteCode = ''; this.cloudInviteError = ''; })
-                      .catch((err: Error): void => { this.cloudInviteError = err.message; });
-                  })
-              }.width('100%')
-              Row({ space: 10 }) {
-                if (this.cloudRuntime.waitlistStatus === 'pending') {
-                  Text($r('app.string.cloud_waitlist_pending')).fontSize(12).fontColor(this.colors.secondary).layoutWeight(1)
-                  Button($r('app.string.cloud_waitlist_check'), { type: ButtonType.Normal })
-                    .height(32).fontSize(12).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
-                    .onClick((): void => { void this.connection.refreshCloudBootstrap(); })
-                } else {
-                  Button($r('app.string.cloud_waitlist_join'), { type: ButtonType.Normal })
-                    .height(32).fontSize(12).backgroundColor(Color.Transparent).fontColor(this.colors.accent)
-                    .enabled(!this.connection.busy)
-                    .onClick((): void => {
-                      void this.connection.joinCloudWaitlist()
-                        .catch((err: Error): void => { this.cloudInviteError = err.message; });
-                    })
-                }
-              }.width('100%')
-            }
-            if (this.cloudInviteError) {
-              Text(this.cloudInviteError).fontSize(12).fontColor(this.colors.danger)
-            }
-          }.id('cloud-invite-banner')
-            .width('100%').alignItems(HorizontalAlign.Start)
-            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-            .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
-        } else if (this.cloudRuntime.insufficientCredits) {
+        if (this.cloudRuntime.insufficientCredits) {
           Row({ space: 10 }) {
             Column({ space: 2 }) {
               Text($r('app.string.cloud_credits_exhausted_title'))

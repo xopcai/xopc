@@ -173,6 +173,21 @@ object CloudRuntimeStatus {
     }
   }
 
+  /**
+   * Clear transient waking and credit-banner flags when leaving a Cloud workspace for a local
+   * computer, while preserving stored Cloud account bootstrap metadata for the Account screen.
+   */
+  fun clearTransientSessionState() {
+    activeWakeCount.set(0)
+    mutableState.update { current ->
+      if (!current.isWaking && current.wakeStartedAtMs == null && !current.insufficientCredits) {
+        current
+      } else {
+        current.copy(isWaking = false, wakeStartedAtMs = null, insufficientCredits = false)
+      }
+    }
+  }
+
   fun markInviteRequired(revoked: Boolean = false, reason: String? = null) {
     activeWakeCount.set(0)
     mutableState.update { current ->
