@@ -160,11 +160,15 @@ export class ActivationPlanner {
     for (const entry of this.registry.getAllEntries()) {
       if (decided.has(entry.id)) continue;
       if (entry.manifest.channelContributions && Object.keys(entry.manifest.channelContributions).length > 0) {
+        const contributedIds = Object.keys(entry.manifest.channelContributions);
+        const configuredMatch = context.configuredChannelIds
+          ? contributedIds.find((cid) => context.configuredChannelIds!.includes(cid))
+          : undefined;
         decisions.push({
           extensionId: entry.id,
           activated: true,
           reason: 'activation_trigger',
-          trigger: 'channel-contribution',
+          trigger: configuredMatch ? `channel:${configuredMatch}` : 'channel-contribution',
         });
         decided.add(entry.id);
       }
@@ -203,17 +207,25 @@ export class ActivationPlanner {
   }
 
   /**
-   * Split activated ids by manifest `activation.onStartup`.
-   * Extensions without the field load during startup.
+   * Split activated ids by manifest `activation.onStartup` and activation trigger.
+   * Unconfigured channel-contribution extensions defer until post-readiness unless
+   * they explicitly set `activation.onStartup: true` (configured channels still load at startup).
    */
   filterActivatedIdsByLoadPhase(
     activatedIds: readonly string[],
     phase: ActivationLoadPhase,
+    decisions?: readonly ActivationDecision[],
   ): string[] {
+    const decisionById = decisions
+      ? new Map(decisions.map((d) => [d.extensionId, d]))
+      : undefined;
     return activatedIds.filter((extensionId) => {
       const entry = this.registry.getEntry(extensionId);
       const onStartup = entry?.manifest.activation?.onStartup;
-      const eager = onStartup !== false;
+      const decision = decisionById?.get(extensionId);
+      const isUnconfiguredChannelContribution =
+        onStartup === undefined && decision?.trigger === 'channel-contribution';
+      const eager = onStartup !== false && !isUnconfiguredChannelContribution;
       return phase === 'startup' ? eager : !eager;
     });
   }

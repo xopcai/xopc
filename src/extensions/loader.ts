@@ -43,7 +43,7 @@ import type { ExtensionMetadataSnapshot } from './extension-metadata-snapshot.js
 import { ManifestRegistry } from './manifest-registry.js';
 import { normalizeExtensionManifest } from './normalize-manifest.js';
 import { checkEngineCompatibility } from './engine-check.js';
-import { ensureExtensionProdDependencies } from './install.js';
+import { ensureExtensionProdDependencies, needsExtensionProdDependencies } from './install.js';
 import { containedPath } from './agent-plugins/contained-path.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { ExtensionApiImpl, createExtensionLogger, createPathResolver } from './api.js';
@@ -353,11 +353,33 @@ export class ExtensionLoader {
     const fullContext = mergeActivationContext(this._appConfig, needsProviderIds
       ? context
       : { ...context, configuredProviderIds: [] });
-    let activatedIds = planner.getActivatedIds(fullContext).sort((a, b) => a.localeCompare(b));
+    const decisions = planner.plan(fullContext);
+    let activatedIds = decisions
+      .filter((d) => d.activated)
+      .map((d) => d.extensionId)
+      .sort((a, b) => a.localeCompare(b));
 
     const phase = context?.phase ?? 'all';
     if (phase === 'startup' || phase === 'deferred') {
-      activatedIds = planner.filterActivatedIdsByLoadPhase(activatedIds, phase);
+      const phaseIds = new Set(planner.filterActivatedIdsByLoadPhase(activatedIds, phase, decisions));
+      // Never block HTTP/readiness startup with network npm/pnpm self-healing for cold-restored
+      // non-bundled extensions; shift them to the post-readiness `deferred` phase instead.
+      for (const extensionId of activatedIds) {
+        const entry = registry.getEntry(extensionId);
+        if (!entry || entry.source === 'bundled') continue;
+        if (!needsExtensionProdDependencies(entry.path)) continue;
+        if (phase === 'startup') {
+          if (phaseIds.delete(extensionId)) {
+            log.info(
+              { extensionId, extensionPath: entry.path },
+              'Deferring extension with missing node_modules to post-readiness phase',
+            );
+          }
+        } else {
+          phaseIds.add(extensionId);
+        }
+      }
+      activatedIds = activatedIds.filter((id) => phaseIds.has(id));
     }
 
     const concurrency = Number.parseInt(
@@ -851,13 +873,15 @@ export class ExtensionLoader {
     const candidates = this.moduleEntryCandidates(extensionPath, manifest, source);
 
     for (const fullPath of candidates) {
-      if (existsSync(fullPath)) {
+      const bundled = source === 'bundled' ? loadBundledStartupModule(fullPath, manifest.id) : undefined;
+      if (bundled || existsSync(fullPath)) {
         try {
-          const allowedExt = source === 'bundled' ? /\.(js|mjs|cjs|ts|mts|cts)$/i : /\.(js|mjs|cjs)$/i;
-          if (!allowedExt.test(fullPath)) {
-            throw new Error(`Extension runtime entry must be built JavaScript: ${manifest.main}`);
+          if (!bundled) {
+            const allowedExt = source === 'bundled' ? /\.(js|mjs|cjs|ts|mts|cts)$/i : /\.(js|mjs|cjs)$/i;
+            if (!allowedExt.test(fullPath)) {
+              throw new Error(`Extension runtime entry must be built JavaScript: ${manifest.main}`);
+            }
           }
-          const bundled = source === 'bundled' ? loadBundledStartupModule(fullPath, manifest.id) : undefined;
           const nonce = source !== 'bundled' ? this.reloadNonces.get(manifest.id) : undefined;
           const fileUrl = pathToFileURL(fullPath).href;
           const importUrl = nonce ? `${fileUrl}?reload=${nonce}` : fileUrl;

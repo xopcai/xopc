@@ -213,6 +213,28 @@ export type EnsureExtensionDepsResult =
   | { ok: false; error: string };
 
 /**
+ * Fast synchronous check for whether an unpacked extension declares production
+ * `dependencies` in `package.json` while its `node_modules` directory is absent
+ * (for example right after a Cloud Cell cold-volume restore).
+ */
+export function needsExtensionProdDependencies(extensionDir: string): boolean {
+  const pkgPath = join(extensionDir, 'package.json');
+  if (!existsSync(pkgPath) || existsSync(join(extensionDir, 'node_modules'))) {
+    return false;
+  }
+  try {
+    const raw = JSON.parse(readFileSync(pkgPath, 'utf-8')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return false;
+    }
+    const deps = (raw as { dependencies?: unknown }).dependencies;
+    return Boolean(deps && typeof deps === 'object' && !Array.isArray(deps) && Object.keys(deps).length > 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Self-heal missing production `node_modules` for a restored user extension
  * (for example after Cloud Cell cold-volume restore or cross-machine Local backup restore).
  *

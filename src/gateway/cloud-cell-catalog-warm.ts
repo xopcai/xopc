@@ -16,7 +16,7 @@ export function registerCloudCellCapabilitySetupRunner(runner: (() => Promise<bo
   inflightCapabilitySetup = null;
 }
 
-async function ensureCloudCellCapabilitiesConfigured(): Promise<void> {
+export async function ensureCloudCellCapabilitiesConfigured(): Promise<void> {
   if (!isCloudCellMode()) return;
   if (capabilitiesConfigured || !capabilitySetupRunner) return;
   if (inflightCapabilitySetup) {

@@ -16,7 +16,8 @@ import { electronPiCredentialsPlugin } from './electron-pi-credentials.mjs';
 import { electronPiRuntimePlugin } from './electron-pi-runtime.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-export async function buildGatewayBundle({ cliBuild = false } = {}) {
+export async function buildGatewayBundle({ cliBuild = false, cloudCell = false } = {}) {
+  const selfContained = !cliBuild || cloudCell;
   const serverDir = cliBuild ? 'dist/gateway/server' : 'out/server';
   mkdirSync(join(root, serverDir), { recursive: true });
   const entry = join(root, cliBuild ? 'src/cli/gateway-bundled-entry.ts' : 'src/cli/bin.ts');
@@ -33,7 +34,7 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
 
   // Exclude Electron-only or optional native / heavy deps the gateway subprocess does not need bundled.
   // Marketplace adapters (store, skillhub, clawhub) are built-in under src/agent/skills/marketplace/.
-  const external = cliBuild ? [...ELECTRON_GATEWAY_EXTERNALS, '@composio/core', '@dicebear/collection'] : ELECTRON_GATEWAY_EXTERNALS;
+  const external = selfContained ? ELECTRON_GATEWAY_EXTERNALS : [...ELECTRON_GATEWAY_EXTERNALS, '@composio/core', '@dicebear/collection'];
   const minify = cliBuild || process.env.XOPC_ELECTRON_SERVER_MINIFY !== '0';
 
   // Older builds emitted a separate local-STT worker. Ensure incremental builds
@@ -53,7 +54,8 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
     ['./jiti-static-loader.js', 'jiti'],
   ]);
   const lazyProviderApis = new Set([
-    'anthropic-messages', 'azure-openai-responses', 'google-generative-ai', 'google-vertex',
+    'anthropic-messages', 'azure-openai-responses', 'bedrock-converse-stream',
+    'google-generative-ai', 'google-vertex',
     'openai-codex-responses', 'openai-completions', 'openai-responses',
   ]);
 
@@ -108,12 +110,17 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
         });
         if (resolved.errors.length) return { errors: resolved.errors };
         const version = JSON.parse(readFileSync(join(dirname(resolved.path), 'package.json'), 'utf8')).version;
-        const name = `undici-${version}`;
+        const major = String(version).split('.')[0] || '0';
+        const name = `undici-v${major}`;
         const existing = commonJsEntries.get(name);
-        if (existing && existing !== resolved.path) {
-          throw new Error(`Conflicting Gateway runtime module: ${name}`);
+        if (!existing) {
+          commonJsEntries.set(name, resolved.path);
+        } else if (existing !== resolved.path) {
+          const existingVersion = JSON.parse(readFileSync(join(dirname(existing), 'package.json'), 'utf8')).version;
+          if (String(version).localeCompare(String(existingVersion), undefined, { numeric: true }) > 0) {
+            commonJsEntries.set(name, resolved.path);
+          }
         }
-        commonJsEntries.set(name, resolved.path);
         return { path: `./runtime/${name}.cjs`, external: true };
       });
       // Keep implementations reached through dynamic imports out of the startup bundle.
@@ -195,6 +202,25 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
     writeFileSync(join(root, serverDir, 'chunks.json'), JSON.stringify(index) + '\n');
   }
 
+  const previewWorkerBuild = selfContained ? await esbuild.build({
+    entryPoints: [join(root, 'src/local-apps/preview-worker.ts')],
+    outfile: join(root, serverDir, 'preview-worker.js'),
+    bundle: true, platform: 'node', target: 'node22', format: 'esm', external,
+    plugins: [gatewayRuntimeFiles, sharedHighlightCore('./runtime/'), electronPiCredentialsPlugin(), electronPiRuntimePlugin()],
+    define: { PI_BUNDLED_NODE: 'true' }, minify, sourcemap: false, metafile: true,
+    banner: { js: [
+      "import { createRequire as __xopcCreateRequire } from 'module';",
+      "import { fileURLToPath as __xopcFileURLToPath } from 'node:url';",
+      "import { dirname as __xopcDirname } from 'node:path';",
+      'const __filename = __xopcFileURLToPath(import.meta.url);',
+      'const __dirname = __xopcDirname(__filename);',
+      'globalThis.require = __xopcCreateRequire(import.meta.url);',
+    ].join('\n') },
+  }) : undefined;
+  if (!selfContained) {
+    writeFileSync(join(root, serverDir, 'preview-worker.js'), "import '../../src/local-apps/preview-worker.js';\n");
+  }
+
   mkdirSync(sidecarDirectory, { recursive: true });
   for (const [name, data] of modelCatalogs) writeFileSync(join(sidecarDirectory, name), data);
 
@@ -230,24 +256,6 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
   }
   writeFileSync(join(dirname(runtimeFile), 'runtime-files.json'), JSON.stringify(runtimeFiles) + '\n');
 
-  const previewWorkerBuild = cliBuild ? undefined : await esbuild.build({
-    entryPoints: [join(root, 'src/local-apps/preview-worker.ts')],
-    outfile: join(root, serverDir, 'preview-worker.js'),
-    bundle: true, platform: 'node', target: 'node22', format: 'esm', external,
-    plugins: [electronPiCredentialsPlugin(), electronPiRuntimePlugin()],
-    define: { PI_BUNDLED_NODE: 'true' }, minify, sourcemap: false, metafile: true,
-    banner: { js: [
-      "import { createRequire as __xopcCreateRequire } from 'module';",
-      "import { fileURLToPath as __xopcFileURLToPath } from 'node:url';",
-      "import { dirname as __xopcDirname } from 'node:path';",
-      'const __filename = __xopcFileURLToPath(import.meta.url);',
-      'const __dirname = __xopcDirname(__filename);',
-      'globalThis.require = __xopcCreateRequire(import.meta.url);',
-    ].join('\n') },
-  });
-  if (cliBuild) {
-    writeFileSync(join(root, serverDir, 'preview-worker.js'), "import '../../src/local-apps/preview-worker.js';\n");
-  }
   writeDependencyRecords(join(root, serverDir, 'dependency-records.json'), [
     ...gatewayRuntimeInputs,
     ...Object.keys(previewWorkerBuild?.metafile.inputs ?? {}),
@@ -261,7 +269,7 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
   }
 
   // The result parser must remain outside the gateway event loop in packaged builds too.
-  if (cliBuild) {
+  if (!selfContained) {
     writeFileSync(join(root, serverDir, 'result-extraction.js'), "export * from '../../src/media/result-extraction.js';\n");
   } else {
     await buildTaskResultWorker(root, join(root, serverDir, 'result-extraction.js'), minify);
@@ -302,6 +310,62 @@ import { enableCompileCache } from 'node:module';
 
 enableCompileCache();
 await import('./gateway.js');
+`;
+    writeFileSync(`${outfile}.tmp`, launcher, { mode: 0o755 });
+    renameSync(`${outfile}.tmp`, outfile);
+  } else if (cloudCell) {
+    // Standalone Cloud Cell launcher: enables V8 compile cache before reading chunks.bin,
+    // avoiding the unbundled CLI bootstrap graph entirely.
+    const launcher = `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { enableCompileCache, registerHooks } from 'node:module';
+
+if (
+  !process.env.VITEST &&
+  !process.env.TEST &&
+  !process.env.XOPC_LOG_LEVEL &&
+  !process.argv.includes('--verbose') &&
+  !process.argv.includes('-v')
+) {
+  process.env.XOPC_LOG_LEVEL = 'warn';
+}
+
+enableCompileCache();
+
+const root = new URL('./', import.meta.url);
+const index = JSON.parse(readFileSync(new URL('chunks.json', root), 'utf8'));
+const bytes = readFileSync(new URL('chunks.bin', root));
+const base = root.href;
+const entry = new URL('gateway.js', root).href;
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const parent = context.parentURL;
+    if (parent === import.meta.url && specifier === entry) return { url: entry, shortCircuit: true };
+    if (parent?.startsWith(base) && parent.lastIndexOf('/') === base.length - 1 && specifier.startsWith('./')) {
+      const name = specifier.slice(2);
+      if (Object.hasOwn(index, name)) return { url: base + name, shortCircuit: true };
+    }
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    const name = url.startsWith(base) ? url.slice(base.length) : undefined;
+    if (!name || !Object.hasOwn(index, name)) return next(url, context);
+    const [start, size] = index[name];
+    return { format: 'module', source: bytes.subarray(start, start + size), shortCircuit: true };
+  },
+});
+
+const filteredArgv = process.argv.filter((arg, i) => arg !== '--' || i < 2);
+let handled = false;
+try {
+  const { runBundledGateway } = await import(entry);
+  handled = await runBundledGateway(filteredArgv);
+} finally {
+  hooks.deregister();
+}
+if (handled) {
+  process.exit(typeof process.exitCode === 'number' ? process.exitCode : 0);
+}
 `;
     writeFileSync(`${outfile}.tmp`, launcher, { mode: 0o755 });
     renameSync(`${outfile}.tmp`, outfile);

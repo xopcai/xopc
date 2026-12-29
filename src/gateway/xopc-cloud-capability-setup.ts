@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { VIDEO_MODEL_REFS } from '@xopcai/gateway-contract';
 import { voiceSupportsMode, type VoiceModeCapability } from '@xopcai/realtime-protocol/voice';
 
@@ -343,17 +345,29 @@ export async function applyXopcCloudCapabilitySetup(service: {
   nextDefaults.models = completeXopcCloudModelRoutes(nextDefaults.models, source);
   const defaultsUpdate = prepareUpdateGlobalDefaults({ defaults: nextDefaults });
   if (defaultsUpdate.ok === false) return { configured: false, error: defaultsUpdate.error };
-  const saved = await service.saveConfig(nextConfig);
-  if (!saved.saved) {
-    return { configured: false, error: saved.error ?? 'Failed to save XOPC Cloud capability configuration' };
-  }
-  new AgentCatalogService().updateDefaults(defaultsUpdate.data.defaults);
-  runSqliteWriteTransaction(() => {
-    if (musicGeneration && !storedMusicModel() && !process.env.XOPC_MUSIC_MODEL?.trim()) {
-      saveMusicModel(`xopc-cloud/${musicGeneration}`);
+  const configChanged = !isDeepStrictEqual(service.currentConfig, nextConfig);
+  const defaultsChanged = !isDeepStrictEqual(currentDefaults, defaultsUpdate.data.defaults);
+  const needsMusicSave = Boolean(musicGeneration && !storedMusicModel() && !process.env.XOPC_MUSIC_MODEL?.trim());
+  const needsVideoSave = Boolean(videoGeneration && !storedVideoModel());
+  if (configChanged || defaultsChanged || needsMusicSave || needsVideoSave) {
+    const saved = await service.saveConfig(nextConfig);
+    if (!saved.saved) {
+      return { configured: false, error: saved.error ?? 'Failed to save XOPC Cloud capability configuration' };
     }
-    if (videoGeneration && !storedVideoModel()) setVideoModel(videoGeneration);
-  });
+    if (defaultsChanged) {
+      new AgentCatalogService().updateDefaults(defaultsUpdate.data.defaults);
+    }
+    if (needsMusicSave || needsVideoSave) {
+      runSqliteWriteTransaction(() => {
+        if (needsMusicSave && musicGeneration) {
+          saveMusicModel(`xopc-cloud/${musicGeneration}`);
+        }
+        if (needsVideoSave && videoGeneration) {
+          setVideoModel(videoGeneration);
+        }
+      });
+    }
+  }
   return {
     configured: true,
     missing: selection.missing,

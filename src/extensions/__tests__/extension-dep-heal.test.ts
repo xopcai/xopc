@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ensureExtensionProdDependencies } from '../install.js';
+import { ensureExtensionProdDependencies, needsExtensionProdDependencies } from '../install.js';
 
 const tempDirs: string[] = [];
 
@@ -74,5 +74,17 @@ describe('ensureExtensionProdDependencies', () => {
       ok: false,
       error: 'registry unreachable',
     });
+  });
+
+  it('detects when production dependencies need restoration without invoking installer', () => {
+    const empty = createTempExtDir();
+    expect(needsExtensionProdDependencies(empty)).toBe(false);
+
+    const missingModules = createTempExtDir();
+    writeFileSync(join(missingModules, 'package.json'), JSON.stringify({ name: 'demo', dependencies: { zod: '3.24.0' } }));
+    expect(needsExtensionProdDependencies(missingModules)).toBe(true);
+
+    mkdirSync(join(missingModules, 'node_modules'), { recursive: true });
+    expect(needsExtensionProdDependencies(missingModules)).toBe(false);
   });
 });

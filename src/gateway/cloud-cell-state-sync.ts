@@ -77,6 +77,7 @@ export type ResticRunner = (input: ResticRunInput) => Promise<ResticRunOutput>;
 
 export interface CloudStateSyncConfig {
   enabled: boolean;
+  freshTenant: boolean;
   stateDir: string;
   repository: string;
   password: string;
@@ -158,6 +159,8 @@ export function resolveCloudStateSyncConfig(
 
   const repository = explicitRepo || (bucket ? buildResticRepository(endpoint, bucket, prefix, tenantId) : '');
   const enabled = isCloudCellMode(env) && !explicitlyDisabled && Boolean(password) && Boolean(repository);
+  const freshTenantRaw = env.XOPC_CLOUD_FRESH_TENANT?.trim().toLowerCase();
+  const freshTenant = freshTenantRaw === 'true' || freshTenantRaw === '1';
 
   const debounceMs = parsePositiveInt(env.XOPC_STATE_SYNC_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS, 500, 300_000);
   const maxWaitMs = Math.max(
@@ -168,6 +171,7 @@ export function resolveCloudStateSyncConfig(
 
   return {
     enabled,
+    freshTenant,
     stateDir,
     repository,
     password,
@@ -293,6 +297,7 @@ export class CloudStateSyncService {
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
   private inflightPromise: Promise<CloudStateSyncResult> | null = null;
   private inflightPrunePromise: Promise<{ ok: boolean; durationMs: number; error?: string }> | null = null;
+  private inflightInitPromise: Promise<{ ok: boolean; error?: string }> | null = null;
   private forceWaiters = 0;
   private stopped = false;
   private excludeFileReady = false;
@@ -334,6 +339,14 @@ export class CloudStateSyncService {
     if (!this.config.enabled || this.intervalTimer) return;
     this.stopped = false;
     this.ensureExcludeFile();
+    const markerPath = join(this.config.stateDir, CLOUD_CELL_STATE_INITIALIZED_MARKER);
+    if (this.config.freshTenant && !existsSync(markerPath)) {
+      // Fresh-tenant boot skips synchronous `restic init` in entrypoint; initialize repo asynchronously.
+      void this.ensureInitializedForFreshTenant().catch((err) => {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, errorMessage: em }, `Background Cloud Cell restic init failed: ${em}`);
+      });
+    }
     this.intervalTimer = setInterval(() => {
       if (this.stopped) return;
       // Periodic safety-net sync catches workspace/memory/OAuth mutations without scattering hooks into every file tool.
@@ -538,19 +551,83 @@ export class CloudStateSyncService {
     }
   }
 
+  private async ensureInitializedForFreshTenant(timeoutMs = 30_000): Promise<{ ok: boolean; error?: string }> {
+    const markerPath = join(this.config.stateDir, CLOUD_CELL_STATE_INITIALIZED_MARKER);
+    if (existsSync(markerPath)) {
+      return { ok: true };
+    }
+    if (this.inflightInitPromise) {
+      return this.inflightInitPromise;
+    }
+    const run = (async (): Promise<{ ok: boolean; error?: string }> => {
+      const startedAt = this.now();
+      const res = await this.runner({
+        args: ['init'],
+        env: this.buildSubprocessEnv(),
+        timeoutMs,
+      });
+      const alreadyInitialized = res.code !== 0
+        && /config file already exists|already initialized/i.test(res.stderr);
+      if (res.code === 0 || alreadyInitialized) {
+        try {
+          mkdirSync(this.config.stateDir, { recursive: true, mode: 0o700 });
+          writeFileSync(markerPath, `${Math.floor(this.now() / 1000)}\n`, {
+            encoding: 'utf8',
+            mode: 0o600,
+          });
+        } catch (err) {
+          const em = err instanceof Error ? err.message : String(err);
+          return { ok: false, error: `Failed to write state sync marker: ${em}` };
+        }
+        log.info(
+          { durationMs: Math.max(0, this.now() - startedAt), alreadyInitialized },
+          'Initialized Cloud Cell restic repository asynchronously for fresh tenant',
+        );
+        return { ok: true };
+      }
+      const rawErr = res.timedOut
+        ? `restic init timed out after ${timeoutMs}ms`
+        : (res.stderr || `restic init exited with code ${String(res.code)}`);
+      const error = sanitizeSyncError(rawErr, this.secretValues());
+      log.warn({ code: res.code, errorMessage: error }, `Deferred Cloud Cell restic init failed: ${error}`);
+      return { ok: false, error };
+    })();
+    this.inflightInitPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (this.inflightInitPromise === run) {
+        this.inflightInitPromise = null;
+      }
+    }
+  }
+
   private async executeBackup(opts: { reason: string; timeoutMs?: number; force?: boolean }): Promise<CloudStateSyncResult> {
     const startedAt = this.now();
     this.lastAttemptAtMs = startedAt;
 
     const markerPath = join(this.config.stateDir, CLOUD_CELL_STATE_INITIALIZED_MARKER);
     if (!existsSync(markerPath)) {
-      const error = `Refusing state sync because initialization marker is missing (${CLOUD_CELL_STATE_INITIALIZED_MARKER})`;
-      this.consecutiveFailures += 1;
-      this.lastError = error;
-      const durationMs = Math.max(0, this.now() - startedAt);
-      this.lastDurationMs = durationMs;
-      log.error({ stateDir: this.config.stateDir, reason: opts.reason }, error);
-      return { ok: false, snapshotId: this.lastSnapshotId, durationMs, error };
+      if (this.config.freshTenant) {
+        const initRes = await this.ensureInitializedForFreshTenant(Math.min(opts.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS, 30_000));
+        if (!initRes.ok) {
+          const error = initRes.error ?? 'Failed to initialize restic repository for fresh tenant';
+          this.consecutiveFailures += 1;
+          this.lastError = error;
+          const durationMs = Math.max(0, this.now() - startedAt);
+          this.lastDurationMs = durationMs;
+          log.error({ stateDir: this.config.stateDir, reason: opts.reason, errorMessage: error }, error);
+          return { ok: false, snapshotId: this.lastSnapshotId, durationMs, error };
+        }
+      } else {
+        const error = `Refusing state sync because initialization marker is missing (${CLOUD_CELL_STATE_INITIALIZED_MARKER})`;
+        this.consecutiveFailures += 1;
+        this.lastError = error;
+        const durationMs = Math.max(0, this.now() - startedAt);
+        this.lastDurationMs = durationMs;
+        log.error({ stateDir: this.config.stateDir, reason: opts.reason }, error);
+        return { ok: false, snapshotId: this.lastSnapshotId, durationMs, error };
+      }
     }
 
     this.ensureExcludeFile();

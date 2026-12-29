@@ -1,10 +1,6 @@
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
 
-import AdmZip from 'adm-zip';
-import { DOMParser } from 'linkedom';
-import * as XLSX from 'xlsx';
-
 export type DocumentExtractionResult =
   | { ok: true; text: string; kind: 'plain' | 'pdf' | 'office'; totalChars: number; truncated: boolean }
   | { ok: false; reason: string };
@@ -81,8 +77,12 @@ function escapeMarkdownCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
 
-function extractDocxText(buffer: Buffer, maxChars: number): DocumentExtractionResult {
-  let zip: AdmZip;
+async function extractDocxText(buffer: Buffer, maxChars: number): Promise<DocumentExtractionResult> {
+  const [{ default: AdmZip }, { DOMParser }] = await Promise.all([
+    import('adm-zip'),
+    import('linkedom'),
+  ]);
+  let zip: InstanceType<typeof AdmZip>;
   try {
     zip = new AdmZip(buffer);
   } catch {
@@ -136,8 +136,12 @@ function extractDocxText(buffer: Buffer, maxChars: number): DocumentExtractionRe
     : { ok: false, reason: 'DOCX extraction found no readable text.' };
 }
 
-function extractPptxText(buffer: Buffer, maxChars: number): DocumentExtractionResult {
-  let zip: AdmZip;
+async function extractPptxText(buffer: Buffer, maxChars: number): Promise<DocumentExtractionResult> {
+  const [{ default: AdmZip }, { DOMParser }] = await Promise.all([
+    import('adm-zip'),
+    import('linkedom'),
+  ]);
+  let zip: InstanceType<typeof AdmZip>;
   try {
     zip = new AdmZip(buffer);
   } catch {
@@ -168,8 +172,9 @@ function extractPptxText(buffer: Buffer, maxChars: number): DocumentExtractionRe
     : { ok: false, reason: 'PPTX extraction found no readable text.' };
 }
 
-function extractSpreadsheetText(buffer: Buffer, maxChars: number): DocumentExtractionResult {
+async function extractSpreadsheetText(buffer: Buffer, maxChars: number): Promise<DocumentExtractionResult> {
   try {
+    const XLSX = await import('xlsx');
     const workbook = XLSX.read(buffer, { type: 'buffer', cellFormula: true, cellText: true });
     const sections: string[] = [];
     for (const sheetName of workbook.SheetNames) {
