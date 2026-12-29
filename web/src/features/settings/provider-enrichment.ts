@@ -101,7 +101,7 @@ export const PROVIDER_ENRICHMENT: Record<string, ProviderEnrichment> = {
     bestFor: ['enterprise', 'multimodal', 'compliance'],
     freeTier: false,
     aliases: ['vertex', 'vertex ai', 'gcp', 'google cloud'],
-    envVars: ['GOOGLE_CLOUD_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
+    envVars: ['GOOGLE_CLOUD_API_KEY'],
   },
   'google-ai-ultra': {
     docsUrl: 'https://ai.dev/connect',
@@ -232,10 +232,10 @@ export const PROVIDER_ENRICHMENT: Record<string, ProviderEnrichment> = {
     bestFor: ['enterprise', 'compliance', 'coding'],
     freeTier: false,
     aliases: ['azure', 'azure openai', 'aoai'],
-    envVars: ['AZURE_OPENAI_API_KEY', 'AZURE_OPENAI_BASE_URL'],
+    envVars: ['AZURE_OPENAI_API_KEY'],
   },
   'amazon-bedrock': {
-    apiKeyUrl: 'https://console.aws.amazon.com/iam/home#/security_credentials',
+    apiKeyUrl: 'https://console.aws.amazon.com/bedrock',
     pricingUrl: 'https://aws.amazon.com/bedrock/pricing/',
     docsUrl: 'https://docs.aws.amazon.com/bedrock/',
     description: 'AWS Bedrock hosted model access with enterprise controls.',
@@ -243,7 +243,7 @@ export const PROVIDER_ENRICHMENT: Record<string, ProviderEnrichment> = {
     bestFor: ['enterprise', 'compliance'],
     freeTier: false,
     aliases: ['bedrock', 'aws', 'amazon'],
-    envVars: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION'],
+    envVars: ['AWS_BEARER_TOKEN_BEDROCK'],
   },
   minimax: {
     apiKeyUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
