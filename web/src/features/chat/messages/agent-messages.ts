@@ -1,4 +1,4 @@
-import { clarificationChoiceReceiptSchema, normalizeAsyncHandleTrigger, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
+import { clarificationChoiceReceiptSchema, normalizeAsyncHandleTrigger, ProactiveProvenanceSchema, SignalQuickActionSchema } from '@xopcai/gateway-contract';
 import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, readRichUiDelivery, resolveToolActivity, toDisplayMessageReplyTo } from '@xopcai/gateway-contract';
 
 import type {
@@ -495,6 +495,13 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
   appendReviewFromMetadata(content, m.metadata);
   const outcome = parseTurnOutcome(asRecord(m.metadata)?.turnOutcome);
   const personalProvenance = ProactiveProvenanceSchema.safeParse(asRecord(m.metadata)?.personalProvenance);
+  const rawQuickActions = asRecord(m.metadata)?.quickActions;
+  const quickActions = Array.isArray(rawQuickActions)
+    ? rawQuickActions
+        .map(item => SignalQuickActionSchema.safeParse(item))
+        .filter((res): res is { success: true; data: ReturnType<typeof SignalQuickActionSchema.parse> } => res.success)
+        .map(res => res.data)
+    : [];
   const taskResultDelivery = parseTaskResultDelivery(asRecord(m.metadata)?.taskResultDelivery);
   const generatedMediaIds = Array.isArray(m.generatedMediaIds)
     ? m.generatedMediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
@@ -513,6 +520,7 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
     ...(outcome ? { outcome } : {}),
     ...(taskResultDelivery ? { taskResultDelivery } : {}),
     ...(personalProvenance.success ? { personalProvenance: personalProvenance.data, startsNewBubble: true } : {}),
+    ...(quickActions.length > 0 ? { quickActions } : {}),
     timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp),
     usage: m.usage as Message['usage'],
   };

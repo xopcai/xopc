@@ -9,6 +9,11 @@ import {
   completeConnectorWebhookDelivery,
   releaseConnectorWebhookDelivery,
 } from '../storage/sqlite/index.js';
+import { resolveAssistantOwnerId } from '../assistant/repository.js';
+import {
+  extractCanonicalSignalEntity,
+  recordSignalEntityWatermark,
+} from '../signal-feeds/index.js';
 import { createLogger } from '../utils/logger.js';
 import { ManagedComposioClient } from './composio-managed-client.js';
 import { ensureComposioBackend, listComposioBackends } from './composio-backends.js';
@@ -124,6 +129,13 @@ export class ManagedComposioEventPoller {
       await appendComposioTriggerEvent(config, payload);
       const toolkit = normalized.toolkit ?? event.toolkit;
       if (toolkit) this.input.requestLearning(toolkit);
+      const canonicalEntity = toolkit
+        ? extractCanonicalSignalEntity({
+            sourceFamily: toolkit,
+            payload: normalized.data,
+            fallbackId: event.id,
+          })
+        : undefined;
       this.input.ingestEvent({
         id: `connector:composio:${event.id}`,
         type: `connector.${normalized.trigger ?? normalized.type}`,
@@ -132,10 +144,32 @@ export class ManagedComposioEventPoller {
         trust: 'connector',
         payload: {
           ...normalized.data,
+          ...(canonicalEntity && canonicalEntity.entityKind !== 'event'
+            ? {
+                feedChannel: 'push',
+                entityKey: canonicalEntity.entityKey,
+                entityKind: canonicalEntity.entityKind,
+                entityId: canonicalEntity.entityId,
+              }
+            : {}),
           connectorId: toolkit ? `composio-${toolkit}` : 'composio',
           webhookId: event.id,
         },
       });
+      if (canonicalEntity && canonicalEntity.entityKind !== 'event' && isXopcDatabaseOpen()) {
+        try {
+          const eventAt = Date.parse(event.createdAt);
+          recordSignalEntityWatermark({
+            ownerId: resolveAssistantOwnerId(),
+            entityKey: canonicalEntity.entityKey,
+            channel: 'push',
+            contentHash: hash,
+            eventAt: Number.isFinite(eventAt) ? eventAt : Date.now(),
+          });
+        } catch {
+          // Best-effort watermark update.
+        }
+      }
       completeConnectorWebhookDelivery(event.id);
     } catch (error) {
       releaseConnectorWebhookDelivery(event.id, error);

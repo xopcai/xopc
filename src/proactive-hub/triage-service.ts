@@ -1,7 +1,8 @@
-import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema, type SignalQuickAction } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { resolveDefaultAgentId } from '../agent/agent-scope.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
@@ -72,6 +73,7 @@ import {
   type Gate1AdmissionResult,
 } from './repository.js';
 import { completeProactiveWithLoopGuard, runWithBoundedLoopRecovery } from './stream-loop-guard.js';
+import { runFactScout, type FactScoutRunResult, type RunFactScoutInput } from './fact-scout.js';
 import { clampProactiveItemValidUntil, formatLocalPromptTime } from './time-guards.js';
 import { shouldSuppressProactiveTaskItem } from './delivery-policy.js';
 import {
@@ -152,6 +154,8 @@ export interface ProactiveHubDeps {
   /** Optional pre-delivery live re-check; return false to mark the pending Tier-S item stale and skip chat push. */
   recheckItemBeforeDelivery?: (item: ProactiveItem, now: number) => boolean;
   callModel?: (operation: 'proactive.fast_triage' | 'proactive.readonly_scout', prompt: string, abortSignal: AbortSignal) => Promise<string>;
+  /** Optional multi-turn FactScout runner override (defaults to bounded read-only FactScout when callModel is not injected). */
+  runFactScout?: (input: RunFactScoutInput) => Promise<FactScoutRunResult>;
   now?: () => number;
 }
 
@@ -727,17 +731,17 @@ export class ProactiveHubService {
       ]);
 
       const scoutPrompt = [
-        'You are Gate 3 Read-Only Scout. You operate under strict read-only boundaries.',
-        'Cross-check the external signal against supplied authorized context. Prepare a concise, high-value synthesis and an optional ready-to-review draft (e.g. reply draft, checklist, or task brief).',
+        'You are Gate 3 Read-Only FactScout. You operate under strict read-only boundaries.',
+        'Cross-check the external signal (including folded recentUpdates if present) against supplied authorized context and read-only tools. Prepare a concise, high-value synthesis and an optional ready-to-review draft (e.g. reply draft, checklist, or task brief).',
         'External mutations are NEVER executed automatically; any proposed action stays ask_before_apply.',
-        'Every evidenceRefs entry MUST come from allowedEvidenceRefs.',
+        'Every evidenceRefs entry MUST come from allowedEvidenceRefs (including refs returned by read-only tools).',
         ...(languageInstruction ? [languageInstruction] : []),
         'Return strict JSON matching {title,summary,category,actionability:0..3,urgency:0..3,novelty:0..2,preparedness:0..2,reason,verifiedFacts,evidenceRefs,citationAnchors?,preparedDraft?,ctaLabel?,discussPrompt?,proposedActionLabel?,proposedActionKind?}.',
         'Optional citationAnchors may list up to 3 objects {anchorText, excerpt} where anchorText is an exact concise phrase appearing verbatim inside summary so mobile clients can highlight inline evidence.',
-        'Optional ctaLabel should be a concise verb-led button label (e.g. "评估接入方案" / "Compare backup options"); optional discussPrompt should be a grounded, editable prompt citing verified facts and explicit read-only / non-destructive safety boundaries.',
+        'Optional ctaLabel should be a concise verb-led button label (e.g. "整理成修改清单" / "Compare backup options"); optional discussPrompt should be a grounded, editable prompt citing verified facts and explicit read-only / non-destructive safety boundaries.',
         JSON.stringify({
           currentLocalTime: formatLocalPromptTime(now, settings.timezone),
-          statusView: buildProactiveStatusView({
+          workspaceBrief: buildProactiveStatusView({
             ownerId,
             includeUndelegated: true,
             timezone: settings.timezone,
@@ -751,7 +755,51 @@ export class ProactiveHubService {
         untrustedBlock,
       ].join('\n');
 
-      const scoutRaw = await this.invokeModel('proactive.readonly_scout', scoutPrompt);
+      let scoutRaw: string | undefined;
+      if (this.deps.runFactScout || !this.deps.callModel) {
+        if (!reserveModelCall(ownerId, this.now())) {
+          return requeueCoalescedSignal(signal, 'force_scout', this.now());
+        }
+        const targetAgentId = personal && new AgentCatalogRepository().get(personal.agentId)
+          ? personal.agentId
+          : 'main';
+        const resolvedScoutModel = this.deps.runFactScout
+          ? undefined
+          : (() => {
+              const route = resolveModelRouteForRole(this.deps.getConfig(), targetAgentId, 'understanding');
+              if (!route.primary) throw new Error('Proactive FactScout model is unavailable');
+              return resolveModel(route.primary);
+            })();
+        const controller = new AbortController();
+        this.activeAbort = controller;
+        try {
+          const scoutInput: RunFactScoutInput = {
+            ...(resolvedScoutModel ? { model: resolvedScoutModel } : {}),
+            conversationId: personal?.conversationId,
+            initialPrompt: scoutPrompt,
+            toolContext: {
+              ownerId,
+              agentId: targetAgentId,
+              connectorAgentId: resolveDefaultAgentId(),
+              ...(anchor.projectId ? { projectId: anchor.projectId } : {}),
+              signal,
+              config: this.deps.getConfig(),
+              now,
+            },
+            initialAllowedEvidenceRefs: allowedEvidenceRefs,
+            parentSignal: controller.signal,
+          };
+          const scoutResult = await (this.deps.runFactScout ?? runFactScout)(scoutInput);
+          scoutRaw = scoutResult.rawJsonText;
+          for (const ref of scoutResult.allowedEvidenceRefs) {
+            allowedEvidenceRefs.add(ref);
+          }
+        } finally {
+          this.activeAbort = undefined;
+        }
+      } else {
+        scoutRaw = await this.invokeModel('proactive.readonly_scout', scoutPrompt);
+      }
       if (scoutRaw === undefined) return requeueCoalescedSignal(signal, 'force_scout', this.now());
       const scout = ScoutEvaluationSchema.parse(JSON.parse(stripCodeFences(scoutRaw)));
       if (!scout.evidenceRefs.every(ref => allowedEvidenceRefs.has(ref))) {
@@ -951,6 +999,22 @@ export class ProactiveHubService {
           && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(item.provenance.matchedThreadId)
           ? item.provenance.matchedThreadId
           : item.id;
+        const quickActions: SignalQuickAction[] = [];
+        const ctaLabel = item.preparedPayload?.ctaLabel?.trim();
+        if (ctaLabel) {
+          const prompt = item.preparedPayload?.discussPrompt?.trim()
+            || `关于「${item.title}」：${item.summary}\n请结合已核验事实帮我整理下一步行动方案（仅做只读分析，不要自动修改外部系统）。`;
+          quickActions.push({
+            id: `qa:${item.id}:primary`,
+            label: ctaLabel.slice(0, 60),
+            prompt: prompt.slice(0, 4_000),
+            kind: item.proposedAction?.kind === 'approve_draft'
+              ? 'approve_draft'
+              : item.proposedAction?.kind === 'create_task'
+                ? 'create_task'
+                : 'discuss',
+          });
+        }
         const message = ProactiveMessageSchema.parse({
           version: 1,
           outreachId: item.id,
@@ -963,6 +1027,7 @@ export class ProactiveHubService {
             reasonKind: 'prepared',
             authority: 'inferred',
           },
+          ...(quickActions.length > 0 ? { quickActions } : {}),
           createdAt: now,
         });
         const entry = appendTranscriptEntry(personal.conversationId, {

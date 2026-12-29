@@ -737,7 +737,10 @@ export function buildSessionDisplayMessages(rows: TranscriptStoredRow[]): AgentM
         const message = parseProactiveMessage(r.details);
         if (message) out.push({ role: 'assistant', content: [{ type: 'text', text: message.text }], timestamp: message.createdAt,
           turnId: `personal-outreach:${message.outreachId}`, startsNewBubble: true,
-          metadata: { personalProvenance: message.provenance } } as unknown as AgentMessage);
+          metadata: {
+            personalProvenance: message.provenance,
+            ...(message.quickActions?.length ? { quickActions: message.quickActions } : {}),
+          } } as unknown as AgentMessage);
         continue;
       }
       if (r.customType === TASK_RESULT_DELIVERY_TYPE) {

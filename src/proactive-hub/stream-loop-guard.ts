@@ -1,4 +1,4 @@
-import type { Api, Context, Model, SimpleStreamOptions } from '@earendil-works/pi-ai/compat';
+import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from '@earendil-works/pi-ai/compat';
 
 import { createResolvedModelStream } from '../providers/model-call.js';
 import { extractAssistantText, getAssistantMessageErrorReason } from '../providers/model-response.js';
@@ -80,15 +80,15 @@ export class VerbatimLoopDetector {
 }
 
 /**
- * Streams a proactive model call through pi-ai with an inline verbatim loop guard.
- * Aborts only the child AbortController if runaway repetition is detected.
+ * Streams a proactive model call through pi-ai with an inline verbatim loop guard,
+ * returning the full AssistantMessage (including any toolCall blocks for multi-turn FactScout).
  */
-export async function completeProactiveWithLoopGuard(
+export async function completeProactiveMessageWithLoopGuard(
   model: Model<Api>,
   context: Context,
   options: SimpleStreamOptions,
   usageContext: AiUsageContext,
-): Promise<string> {
+): Promise<AssistantMessage> {
   const childController = new AbortController();
   const parentSignal = options.signal;
   const onParentAbort = () => childController.abort(parentSignal?.reason ?? new Error('Aborted'));
@@ -130,7 +130,7 @@ export async function completeProactiveWithLoopGuard(
     const message = await stream.result();
     const errorReason = getAssistantMessageErrorReason(message);
     if (errorReason) throw new Error(errorReason);
-    return extractAssistantText(message.content);
+    return message;
   } catch (err) {
     if (loopError) throw loopError;
     throw err;
@@ -139,6 +139,20 @@ export async function completeProactiveWithLoopGuard(
       parentSignal.removeEventListener('abort', onParentAbort);
     }
   }
+}
+
+/**
+ * Streams a proactive model call through pi-ai with an inline verbatim loop guard.
+ * Aborts only the child AbortController if runaway repetition is detected.
+ */
+export async function completeProactiveWithLoopGuard(
+  model: Model<Api>,
+  context: Context,
+  options: SimpleStreamOptions,
+  usageContext: AiUsageContext,
+): Promise<string> {
+  const message = await completeProactiveMessageWithLoopGuard(model, context, options, usageContext);
+  return extractAssistantText(message.content);
 }
 
 /**

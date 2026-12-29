@@ -1,4 +1,4 @@
-import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, SignalQuickActionSchema, parseProactiveMessage, readRichUiDelivery, type ProactiveProvenance, type SignalQuickAction } from '@xopcai/gateway-contract';
 import {
   clarificationChoiceReceiptSchema,
   isAsyncHandleClientMessageId,
@@ -75,6 +75,7 @@ export interface ClientHistoryMessage {
     turnOutcome?: TurnOutcome;
     taskResultDelivery?: TaskResultDelivery;
     personalProvenance?: ProactiveProvenance;
+    quickActions?: SignalQuickAction[];
     clarificationChoice?: ClarificationChoiceReceipt;
     sessionHandoff?: {
       direction: 'incoming' | 'outgoing';
@@ -465,6 +466,24 @@ export function stripToolDetailsFromClientHistory(
  * Tool / toolResult rows are merged into assistant `toolCalls` when ids match; otherwise skipped.
  * Default responses keep presentation metadata and omit the remaining tool results and details.
  */
+function extractProactiveMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Pick<NonNullable<ClientHistoryMessage['metadata']>, 'personalProvenance' | 'quickActions'> | undefined {
+  const parsed = ProactiveProvenanceSchema.safeParse(metadata?.personalProvenance);
+  if (!parsed.success) return undefined;
+  const rawActions = metadata?.quickActions;
+  const quickActions = Array.isArray(rawActions)
+    ? rawActions
+        .map(item => SignalQuickActionSchema.safeParse(item))
+        .filter((res): res is { success: true; data: SignalQuickAction } => res.success)
+        .map(res => res.data)
+    : [];
+  return {
+    personalProvenance: parsed.data,
+    ...(quickActions.length > 0 ? { quickActions } : {}),
+  };
+}
+
 export function messagesToClientHistory(
   messages: Message[],
   opts?: { limit?: number; includeToolDetails?: boolean },
@@ -542,11 +561,11 @@ export function messagesToClientHistory(
       const generatedMediaIds = !includeToolDetails
         ? collectGeneratedMediaIds(rawToolCalls, results)
         : undefined;
+      const provenanceMeta = extractProactiveMetadata(m.metadata as Record<string, unknown> | undefined);
       out.push({
         role: 'assistant',
         ...(stopReason === 'aborted' || stopReason === 'error' ? { stopReason } : {}),
-        ...(ProactiveProvenanceSchema.safeParse((m.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
-          ? { startsNewBubble: true, metadata: { personalProvenance: ProactiveProvenanceSchema.parse((m.metadata as Record<string, unknown>)?.personalProvenance) } } : {}),
+        ...(provenanceMeta ? { startsNewBubble: true, metadata: provenanceMeta } : {}),
         ...(parseTaskResultDelivery((m.metadata as Record<string, unknown> | undefined)?.taskResultDelivery)
           ? { startsNewBubble: true, metadata: m.metadata as ClientHistoryMessage['metadata'] } : {}),
         ...(typeof (m as unknown as { turnId?: unknown }).turnId === 'string'
@@ -801,7 +820,10 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     return { ...entryMeta, role: 'assistant', kind: 'message', startsNewBubble: true,
       turnId: `personal-outreach:${message.outreachId}`, content: message.text,
       rawContent: [{ type: 'text', text: message.text }], timestamp: parseTimestampValue(message.createdAt),
-      metadata: { personalProvenance: message.provenance } };
+      metadata: {
+        personalProvenance: message.provenance,
+        ...(message.quickActions?.length ? { quickActions: message.quickActions } : {}),
+      } };
   }
   if (customType === TASK_RESULT_DELIVERY_TYPE) {
     const delivery = parseTaskResultDelivery(r.details);
@@ -1127,13 +1149,13 @@ export function transcriptRowsToClientHistory(
     const generatedMediaIds = !includeToolDetails
       ? collectGeneratedMediaIds(rawToolCalls, results)
       : undefined;
+    const provenanceMeta = extractProactiveMetadata(messageRow.metadata as Record<string, unknown> | undefined);
     out.push({
       id,
       ...(transcriptEntryId ? { transcriptEntryId } : {}),
       ...(messageRow.stopReason === 'aborted' || messageRow.stopReason === 'error' ? { stopReason: messageRow.stopReason } : {}),
       ...(messageRow.turnId ? { turnId: messageRow.turnId } : {}),
-      ...(ProactiveProvenanceSchema.safeParse((messageRow.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
-        ? { startsNewBubble: true, metadata: { personalProvenance: ProactiveProvenanceSchema.parse((messageRow.metadata as Record<string, unknown>).personalProvenance) } } : {}),
+      ...(provenanceMeta ? { startsNewBubble: true, metadata: provenanceMeta } : {}),
       ...(messageRow.turnId && (opts?.startsNewBubbleTurnIds?.has(messageRow.turnId) || uiSurfaceTurnIds.has(messageRow.turnId))
         ? { startsNewBubble: true } : {}),
       role: 'assistant',

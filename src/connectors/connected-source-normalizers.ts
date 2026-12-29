@@ -274,7 +274,7 @@ function repositoryName(row: JsonRecord): string | undefined {
   const explicit = text(repository, 'full_name', 'name') ?? text(row, 'repository_full_name', 'full_name', 'repo');
   if (explicit) return explicit;
   const url = text(row, 'repository_url', 'html_url');
-  const match = url?.match(/(?:repos\/|github\.com\/)([^/]+\/[^/#]+)(?:\/|$)/);
+  const match = url?.match(/(?:api\.github\.com\/repos\/|\/repos\/|github\.com\/)([^/]+\/[^/#]+)(?:\/|$)/);
   return match?.[1];
 }
 
@@ -328,6 +328,8 @@ function normalizeGitHub(result: unknown, actionId: string): ConnectedSourceEnti
       value: compact({
         id: externalId,
         repository: subjectKey,
+        number: activity.number,
+        url: text(activity, 'html_url', 'url'),
         title: text(activity, 'title', 'message', 'name'),
         body: text(activity, 'body')?.slice(0, 1_500),
         labels: stringNames(activity.labels),
@@ -360,6 +362,8 @@ function normalizeExternalTasks(result: unknown, toolkit: string): ConnectedSour
       sourceUpdatedAt: time(item.updatedAt ?? item.updated_at) ?? occurredAt,
       value: compact({
         id: externalId,
+        identifier: text(item, 'identifier', 'key'),
+        url: text(item, 'url'),
         title: text(item, 'title', 'summary', 'name'),
         description: text(item, 'description')?.slice(0, 1_500),
         project: item.project ?? item.team,

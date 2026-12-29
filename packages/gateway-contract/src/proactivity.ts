@@ -7,6 +7,14 @@ export const ProactiveProvenanceSchema = z.object({
   authority: z.enum(['user_explicit', 'inferred']),
 }).strict();
 export type ProactiveProvenance = z.infer<typeof ProactiveProvenanceSchema>;
+export const SignalQuickActionSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  label: z.string().trim().min(1).max(60),
+  prompt: z.string().trim().min(1).max(4000),
+  kind: z.enum(['discuss', 'approve_draft', 'create_task']).optional(),
+}).strict();
+export type SignalQuickAction = z.infer<typeof SignalQuickActionSchema>;
+
 export const ProactiveMessageSchema = z.object({
   version: z.literal(1),
   outreachId: z.string().uuid(),
@@ -15,6 +23,7 @@ export const ProactiveMessageSchema = z.object({
   originTranscriptId: z.string().min(1),
   text: z.string().trim().min(1).max(12000),
   provenance: ProactiveProvenanceSchema,
+  quickActions: z.array(SignalQuickActionSchema).max(3).optional(),
   createdAt: z.number().int().nonnegative(),
 }).strict();
 export type ProactiveMessage = z.infer<typeof ProactiveMessageSchema>;

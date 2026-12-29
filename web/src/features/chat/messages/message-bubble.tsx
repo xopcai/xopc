@@ -855,7 +855,10 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
 
           {!isUser && message.personalProvenance && !isStreaming ? (
-            <ProactiveProvenanceTail provenance={message.personalProvenance} />
+            <ProactiveProvenanceTail
+              provenance={message.personalProvenance}
+              quickActions={message.quickActions}
+            />
           ) : null}
 
           {isUser ? (
