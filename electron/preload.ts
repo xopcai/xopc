@@ -335,6 +335,11 @@ const electronApi = {
       ipcRenderer.on('gateway:exited', handler);
       return () => ipcRenderer.removeListener('gateway:exited', handler);
     },
+    onRecovered: (callback: () => void) => {
+      const handler = () => callback();
+      ipcRenderer.on('gateway:recovered', handler);
+      return () => ipcRenderer.removeListener('gateway:recovered', handler);
+    },
     restart: () =>
       ipcRenderer.invoke('gateway:restart') as Promise<{
         ok: boolean;

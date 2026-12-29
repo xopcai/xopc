@@ -31,8 +31,17 @@ export function useGatewayRealtime(): void {
       wakeupGatewayRealtime('credentials-changed');
     };
     window.addEventListener('gateway-authenticated', onAuthenticated);
+    const stopRecovered = window.electronAPI?.gateway?.onRecovered?.(() => {
+      if (!cleanupRef.current && !isGatewayRealtimeActive()) {
+        cleanupRef.current = startGatewayRealtime();
+      } else {
+        wakeupGatewayRealtime('credentials-changed');
+      }
+      window.dispatchEvent(new CustomEvent('gateway-recovered'));
+    });
     return () => {
       window.removeEventListener('gateway-authenticated', onAuthenticated);
+      stopRecovered?.();
       cleanupRef.current?.();
       cleanupRef.current = undefined;
     };

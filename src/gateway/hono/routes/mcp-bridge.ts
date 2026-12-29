@@ -109,6 +109,7 @@ export function registerMcpBridgeRoutes(app: Hono, deps: AuthenticatedRouteDeps)
         throw new CapabilityError('FORBIDDEN', 'Conversation-scoped capabilities require an active xopc conversation');
       }
       capabilityId = capability;
+      log.info({ principalId, capabilityId }, 'MCP capability call started');
       // Capture the issuing attempt before dispatch. A late response must never enter a new turn.
       const activeRun = context.conversationId ? activeRuns.get(context.conversationId) : undefined;
       const surfaces = activeRun?.pendingMcpSurfaces;

@@ -165,6 +165,13 @@ export function GatewayRealtimeBridge() {
         void mutate(() => true);
       }
     });
+    const onGatewayRecovered = () => {
+      clearSkillPaletteCaches();
+      clearChatSchedulePresence();
+      void invalidateConfiguredModelsCache();
+      void mutate(() => true);
+    };
+    window.addEventListener('gateway-recovered', onGatewayRecovered);
     const stopScheduleUpdated = subscribeAppEvent('session-schedule-updated', detail => {
       const parsed = ChatScheduleUpdatedEventSchema.safeParse(detail);
       if (!parsed.success) return;
@@ -198,6 +205,7 @@ export function GatewayRealtimeBridge() {
       stopConfigReload();
       stopScheduleUpdated();
       stopGap();
+      window.removeEventListener('gateway-recovered', onGatewayRecovered);
     };
   }, [mutate]);
 

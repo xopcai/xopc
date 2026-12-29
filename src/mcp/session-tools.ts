@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { AgentIdSchema } from '../agent-config/schema.js';
-import { isAssistantConversation } from '../assistant/repository.js';
+import { assistantAgentId, DEFAULT_PERSONAL_OWNER_ID, isAssistantConversation } from '../assistant/repository.js';
 import {
   CapabilityError,
   defineAtomicCapability,
@@ -14,8 +14,13 @@ import type { Config } from '../config/schema.js';
 import { resolveProjectAgentId } from '../projects/project-agent.js';
 import type { ProjectService } from '../projects/project-service.js';
 import { agentExists, getDefaultAgentId } from '../routing/resolve-route.js';
-import { canSearchHistoryEntry, canShareConversationHistory } from '../session/history-recall-policy.js';
-import { readSessionSearchSnippet } from '../session/search-snippet.js';
+import {
+  canSearchHistoryEntry,
+  canShareConversationHistory,
+  filterShareableConversationHistory,
+  hasNarrowSessionText,
+} from '../session/history-recall-policy.js';
+import { readSessionSearchSnippetsBatch } from '../session/search-snippet.js';
 import {
   isRuntimeOnlyTranscriptMessage,
   isTranscriptCompactionEntry,
@@ -33,7 +38,10 @@ import {
   patchSessionMetadata,
 } from '../storage/sqlite/session-repository.js';
 import { loadCompactionSourceSnapshot, loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
+import { createLogger } from '../utils/logger.js';
 
+const log = createLogger('Mcp:SessionTools');
+const SLOW_SESSION_QUERY_WARN_MS = 500;
 const MAX_MESSAGE_TEXT_CHARS = 4_000;
 const MAX_ENTRY_READ_CHARS = 12_000;
 
@@ -138,17 +146,32 @@ export const mcpSessionTools = {
   },
 } as const;
 
-function isDirectHandoffAncestor(sourceConversationId: string | undefined, targetConversationId: string): boolean {
+function resolveDirectHandoffAncestors(sourceConversationId: string | undefined): Set<string> {
+  const ancestors = new Set<string>();
   let cursor = sourceConversationId?.trim();
   let hops = 0;
   while (cursor && hops < 5) {
     const meta = getSessionMetadata(cursor);
-    if (!meta?.parentConversationId) return false;
-    if (meta.parentConversationId === targetConversationId) return true;
+    if (!meta?.parentConversationId) break;
+    ancestors.add(meta.parentConversationId);
     cursor = meta.parentConversationId;
     hops += 1;
   }
-  return false;
+  return ancestors;
+}
+
+function isDirectHandoffAncestor(sourceConversationId: string | undefined, targetConversationId: string): boolean {
+  return resolveDirectHandoffAncestors(sourceConversationId).has(targetConversationId);
+}
+
+function isAssistantSessionMetadata(session: NonNullable<ReturnType<typeof getSessionMetadata>>): boolean {
+  const assistantFlag = session.customData?.assistant;
+  if (assistantFlag !== true && assistantFlag !== 1) return false;
+  const rawOwnerId = session.customData?.ownerId;
+  const ownerId = typeof rawOwnerId === 'string' && rawOwnerId.trim()
+    ? rawOwnerId.trim()
+    : DEFAULT_PERSONAL_OWNER_ID;
+  return session.agentId === assistantAgentId(ownerId);
 }
 
 function isSessionSafeForExternalMcp(
@@ -162,6 +185,50 @@ function isSessionSafeForExternalMcp(
   if (session.hiddenFromSessionList || isAssistantConversation(session.key)) return false;
   if (canShareConversationHistory(cfg, session.key, context.conversationId)) return true;
   return session.sessionType === 'chat' && isDirectHandoffAncestor(context.conversationId, session.key);
+}
+
+type SessionMetadataItem = ReturnType<typeof listSessionMetadata>['items'][number];
+
+function filterSessionsSafeForExternalMcpBatch(
+  cfg: Config,
+  sessions: readonly SessionMetadataItem[],
+  context: CapabilityContext,
+  handoffAncestors: ReadonlySet<string>,
+): { visible: SessionMetadataItem[]; shareableIds: Set<string> } {
+  if (sessions.length === 0) return { visible: [], shareableIds: new Set() };
+  const mcpProjectSet = context.mcpProjectIds?.length ? new Set(context.mcpProjectIds) : null;
+  const prefiltered: Array<{ session: SessionMetadataItem; isChatHandoffAncestor: boolean }> = [];
+  const needsShareCheck: string[] = [];
+
+  for (const session of sessions) {
+    const isAncestor = handoffAncestors.has(session.key);
+    if (mcpProjectSet && (!session.projectId || !mcpProjectSet.has(session.projectId))) {
+      if (!isAncestor) continue;
+    }
+    if (session.hiddenFromSessionList || isAssistantSessionMetadata(session)) continue;
+    const isChatHandoffAncestor = session.sessionType === 'chat' && isAncestor;
+    prefiltered.push({ session, isChatHandoffAncestor });
+    if (!isChatHandoffAncestor) {
+      needsShareCheck.push(session.key);
+    }
+  }
+
+  const shareableIds = filterShareableConversationHistory(cfg, needsShareCheck, context.conversationId);
+  const visible: SessionMetadataItem[] = [];
+  for (const { session, isChatHandoffAncestor } of prefiltered) {
+    if (isChatHandoffAncestor || shareableIds.has(session.key)) {
+      visible.push(session);
+    }
+  }
+  return { visible, shareableIds };
+}
+
+async function yieldToEventLoop(context: CapabilityContext): Promise<void> {
+  await new Promise<void>(resolve => setImmediate(resolve));
+  context.assertCurrent?.();
+  if (context.signal?.aborted) {
+    throw new CapabilityError('CANCELLED', 'Capability call cancelled');
+  }
 }
 
 function extractPlainTextFromContent(content: unknown): string {
@@ -310,22 +377,53 @@ export function registerSessionTools(
       offset: z.number().int().min(0).max(500).default(0),
     }),
     output: McpSessionListOutput,
-    execute({ projectId, agentId, channel, limit, offset }, context) {
+    async execute({ projectId, agentId, channel, limit, offset }, context) {
+      const startedAt = performance.now();
       context.assertCurrent?.();
+      if (context.signal?.aborted) throw new CapabilityError('CANCELLED', 'Capability call cancelled');
       const cfg = getConfig();
+      const handoffAncestors = resolveDirectHandoffAncestors(context.conversationId);
       const items: ReturnType<typeof toSummary>[] = [];
       let total = 0;
+      let pages = 0;
+      let candidates = 0;
+      let filterMs = 0;
+      let yields = 0;
       for (let cursor = 0; ; cursor += 100) {
+        if (cursor > 0) {
+          yields += 1;
+          await yieldToEventLoop(context);
+        }
+        pages += 1;
         const page = listSessionMetadata({
           projectId, agentId, channel, excludeArchived: true, sortBy: 'updatedAt', sortOrder: 'desc',
-          limit: 100, offset: cursor,
+          limit: 100, offset: cursor, skipTotal: true,
         });
-        for (const item of page.items) {
-          if (!isSessionSafeForExternalMcp(cfg, item, context)) continue;
+        candidates += page.items.length;
+        const filterStart = performance.now();
+        const { visible } = filterSessionsSafeForExternalMcpBatch(cfg, page.items, context, handoffAncestors);
+        filterMs += performance.now() - filterStart;
+        for (const item of visible) {
           if (total >= offset && items.length < limit) items.push(toSummary(item));
           total++;
         }
         if (!page.hasMore) break;
+      }
+      const durationMs = Math.round(performance.now() - startedAt);
+      const metrics = {
+        capabilityId: 'xopc.sessions.list',
+        pages,
+        candidates,
+        visible: total,
+        returned: items.length,
+        filterMs: Math.round(filterMs),
+        yields,
+        durationMs,
+      };
+      if (durationMs >= SLOW_SESSION_QUERY_WARN_MS) {
+        log.warn(metrics, `Slow MCP session list completed in ${durationMs}ms`);
+      } else {
+        log.debug(metrics, 'MCP session list completed');
       }
       return { items, total, hasMore: offset + items.length < total };
     },
@@ -342,23 +440,79 @@ export function registerSessionTools(
       limit: z.number().int().min(1).max(30).default(10),
     }),
     output: McpSessionSearchOutput,
-    execute({ query, projectId, agentId, limit }, context) {
+    async execute({ query, projectId, agentId, limit }, context) {
+      const startedAt = performance.now();
       context.assertCurrent?.();
+      if (context.signal?.aborted) throw new CapabilityError('CANCELLED', 'Capability call cancelled');
       const cfg = getConfig();
+      const handoffAncestors = resolveDirectHandoffAncestors(context.conversationId);
+      const normalizedQueryLower = query.toLowerCase();
       const items: ReturnType<typeof toSummary>[] = [];
+      let pages = 0;
+      let candidates = 0;
+      let visibleCount = 0;
+      let filterMs = 0;
+      let snippetMs = 0;
+      let yields = 0;
       for (let cursor = 0; items.length < limit; cursor += 100) {
+        if (cursor > 0) {
+          yields += 1;
+          await yieldToEventLoop(context);
+        }
+        pages += 1;
         const page = listSessionMetadata({
           search: query, projectId, agentId, excludeArchived: true, sortBy: 'updatedAt', sortOrder: 'desc',
-          limit: 100, offset: cursor,
+          limit: 100, offset: cursor, skipTotal: true,
         });
-        for (const item of page.items) {
-          if (!isSessionSafeForExternalMcp(cfg, item, context)) continue;
-          const snippet = readSessionSearchSnippet(item.key, query, (id, entryId, text) =>
-            canSearchHistoryEntry({ conversationId: context.conversationId }, id, entryId, text));
-          if (snippet || item.name?.toLowerCase().includes(query.toLowerCase())) items.push(toSummary(item, snippet));
-          if (items.length === limit) break;
+        candidates += page.items.length;
+        const filterStart = performance.now();
+        const { visible, shareableIds } = filterSessionsSafeForExternalMcpBatch(cfg, page.items, context, handoffAncestors);
+        filterMs += performance.now() - filterStart;
+        visibleCount += visible.length;
+        if (visible.length > 0) {
+          const canReadEntry = (id: string, entryId: string, text: string): boolean => {
+            if (id !== context.conversationId && shareableIds.has(id)) {
+              return !hasNarrowSessionText(text);
+            }
+            return canSearchHistoryEntry({ conversationId: context.conversationId }, id, entryId, text);
+          };
+          const needed = limit - items.length;
+          const firstChunkSize = Math.min(visible.length, Math.max(needed, 30));
+          const chunks = firstChunkSize < visible.length
+            ? [visible.slice(0, firstChunkSize), visible.slice(firstChunkSize)]
+            : [visible];
+          for (const chunk of chunks) {
+            if (items.length >= limit) break;
+            const snippetStart = performance.now();
+            const snippets = readSessionSearchSnippetsBatch(chunk.map(item => item.key), query, canReadEntry);
+            snippetMs += performance.now() - snippetStart;
+            for (const item of chunk) {
+              const snippet = snippets.get(item.key);
+              if (snippet || item.name?.toLowerCase().includes(normalizedQueryLower)) {
+                items.push(toSummary(item, snippet));
+                if (items.length === limit) break;
+              }
+            }
+          }
         }
         if (!page.hasMore) break;
+      }
+      const durationMs = Math.round(performance.now() - startedAt);
+      const metrics = {
+        capabilityId: 'xopc.sessions.search',
+        pages,
+        candidates,
+        visible: visibleCount,
+        returned: items.length,
+        filterMs: Math.round(filterMs),
+        snippetMs: Math.round(snippetMs),
+        yields,
+        durationMs,
+      };
+      if (durationMs >= SLOW_SESSION_QUERY_WARN_MS) {
+        log.warn(metrics, `Slow MCP session search completed in ${durationMs}ms`);
+      } else {
+        log.debug(metrics, 'MCP session search completed');
       }
       return { query, items };
     },

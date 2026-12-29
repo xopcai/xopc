@@ -3523,6 +3523,10 @@ CREATE INDEX idx_memory_entries_date
   ON memory_entries(entry_date DESC)
   WHERE entry_date IS NOT NULL;
 
+CREATE INDEX idx_memory_entries_source_ref
+  ON memory_entries(source_ref)
+  WHERE source_ref IS NOT NULL;
+
 CREATE VIRTUAL TABLE memory_entries_fts USING fts5(
   search_text,
   entry_key UNINDEXED,
@@ -4174,3 +4178,30 @@ CREATE TABLE IF NOT EXISTS signal_entity_watermarks (
 
 CREATE INDEX IF NOT EXISTS idx_signal_entity_watermarks_updated
   ON signal_entity_watermarks(owner_id, updated_at DESC);
+
+CREATE TABLE transcript_narrow_markers (
+  entry_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  transcript_id TEXT NOT NULL
+);
+
+CREATE INDEX idx_transcript_narrow_markers_conv
+  ON transcript_narrow_markers(conversation_id);
+
+CREATE INDEX idx_transcript_narrow_markers_transcript
+  ON transcript_narrow_markers(transcript_id);
+
+CREATE TRIGGER transcript_narrow_markers_entry_ad
+AFTER DELETE ON transcript_entries BEGIN
+  DELETE FROM transcript_narrow_markers WHERE entry_id = OLD.entry_id;
+END;
+
+CREATE TRIGGER transcript_narrow_markers_entry_au_role
+AFTER UPDATE OF role ON transcript_entries WHEN NEW.role IS NOT 'user' BEGIN
+  DELETE FROM transcript_narrow_markers WHERE entry_id = NEW.entry_id;
+END;
+
+CREATE TRIGGER transcript_narrow_markers_session_ad
+AFTER DELETE ON sessions BEGIN
+  DELETE FROM transcript_narrow_markers WHERE conversation_id = OLD.conversation_id;
+END;

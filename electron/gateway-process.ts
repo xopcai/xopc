@@ -211,6 +211,13 @@ async function checkGatewayHealth(supervision: GatewaySupervision): Promise<void
   if (controller.signal.aborted || gatewayChild !== child || supervision.suspended) return;
 
   if (probe.alive) {
+    if (supervision.failedProbes > 0) {
+      supervision.writeDiagnostic('gateway_health_probe_recovered', {
+        childPid: child.pid,
+        previousFailedProbes: supervision.failedProbes,
+        wallElapsedMs: probe.wallElapsedMs,
+      });
+    }
     supervision.failedProbes = 0;
     supervision.resumeGraceUntil = 0;
     scheduleGatewayHealthCheck(supervision);
@@ -231,6 +238,13 @@ async function checkGatewayHealth(supervision: GatewaySupervision): Promise<void
   }
 
   supervision.failedProbes += 1;
+  supervision.writeDiagnostic('gateway_health_probe_failed', {
+    childPid: child.pid,
+    failedProbes: supervision.failedProbes,
+    timeoutMs: GATEWAY_HEALTH_TIMEOUT_MS,
+    wallElapsedMs: probe.wallElapsedMs,
+    reason: probe.reason ?? 'unknown',
+  });
   if (supervision.failedProbes < GATEWAY_HEALTH_FAILURE_LIMIT) {
     scheduleGatewayHealthCheck(supervision);
     return;
@@ -867,10 +881,13 @@ export async function stopGatewayProcessAndWait(
 async function requestGracefulEmbeddedShutdown(
   mode: 'stop' | 'restart',
   reason: 'graceful_restart' | 'update',
-): Promise<boolean> {
+): Promise<{ ok: boolean; elapsedMs: number; reason?: string }> {
   const runtime = embeddedGatewayRuntime;
   const launchSecret = embeddedGatewayLaunchSecret;
-  if (!runtime || !launchSecret || typeof fetch !== 'function') return false;
+  if (!runtime || !launchSecret || typeof fetch !== 'function') {
+    return { ok: false, elapsedMs: 0, reason: 'unavailable' };
+  }
+  const startedAt = Date.now();
   try {
     const res = await fetch(`${localGatewayOrigin(runtime)}/api/runtime/shutdown`, {
       method: 'POST',
@@ -884,9 +901,17 @@ async function requestGracefulEmbeddedShutdown(
       redirect: 'error',
       signal: AbortSignal.timeout(1500),
     });
-    return res.ok;
-  } catch {
-    return false;
+    return {
+      ok: res.ok,
+      elapsedMs: Date.now() - startedAt,
+      ...(res.ok ? {} : { reason: `http_${res.status}` }),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      elapsedMs: Date.now() - startedAt,
+      reason: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+    };
   }
 }
 
@@ -898,11 +923,20 @@ async function stopOwnedGatewayProcessAndWait(
   if (gatewayStopPromise) return gatewayStopPromise;
   const child = gatewayChild;
   if (!child) return;
+  const writeDiagnostic = gatewaySupervision?.writeDiagnostic;
   const run = async () => {
     // Request in-band graceful shutdown first so Windows (which lacks SIGTERM) and Unix
     // both flush checkpoints and write restart sentinels before process termination.
-    const gracefulRequested = await requestGracefulEmbeddedShutdown(mode, reason);
-    if (gracefulRequested) {
+    const graceful = await requestGracefulEmbeddedShutdown(mode, reason);
+    writeDiagnostic?.('gateway_shutdown_request', {
+      childPid: child.pid,
+      mode,
+      reason,
+      ok: graceful.ok,
+      elapsedMs: graceful.elapsedMs,
+      ...(graceful.reason ? { failure: graceful.reason } : {}),
+    });
+    if (graceful.ok) {
       if (await waitForChildExit(child, Math.min(timeoutMs, 3_000))) {
         if (gatewayChild === child) gatewayChild = null;
         embeddedGatewayLaunchSecret = undefined;
@@ -910,6 +944,7 @@ async function stopOwnedGatewayProcessAndWait(
       }
       // Graceful shutdown was already initiated in-band; escalate directly to force kill
       // instead of sending a redundant SIGTERM and waiting another full timeout cycle.
+      writeDiagnostic?.('gateway_shutdown_force_kill', { childPid: child.pid, stage: 'after_graceful_timeout' });
       forceKillOwnedGatewayProcess(child);
       if (!await waitForChildExit(child, Math.min(timeoutMs, 2_000))) {
         if (!gatewayChild) gatewayChild = child;

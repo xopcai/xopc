@@ -3,6 +3,8 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { StoredAgent } from '../../agent-catalog/types.js';
 import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { syncNarrowSessionMarkerOnUpdate } from '../../storage/sqlite/narrow-session-marker.js';
+import { classifyStoredRow, extractFtsContent } from '../../storage/sqlite/row-mappers.js';
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
@@ -201,6 +203,16 @@ export function updateExternalTranscriptEntry(
       SET payload_json = ?
       WHERE transcript_id = ? AND entry_id = ?
     `).run(JSON.stringify(row), identity.transcriptId, entryId);
+    if (result.changes > 0) {
+      const { role } = classifyStoredRow(row);
+      syncNarrowSessionMarkerOnUpdate(db, {
+        entryId,
+        conversationId: identity.conversationId,
+        transcriptId: identity.transcriptId,
+        role,
+        content: extractFtsContent(row),
+      });
+    }
     return result.changes > 0;
   });
 }

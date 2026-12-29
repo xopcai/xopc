@@ -26,6 +26,7 @@ import { advanceConversationReadCursorOnUserMessage } from './conversation-unrea
 import { escapeFts5Query, buildFts5SearchQuery, sessionHanSearchTerms, escapeSqlLike } from './fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { visibleHistoryPrefix } from './history-prefix.js';
+import { indexNarrowSessionMarkerOnInsert } from './narrow-session-marker.js';
 import { bumpSessionInputRevision } from './session-input-repository.js';
 
 export interface TranscriptSourceEntry {
@@ -117,6 +118,13 @@ function insertEntry(
       `INSERT INTO transcript_search_fts (search_text, conversation_id, transcript_id, entry_id)
        VALUES (xopc_memory_search_text(?), ?, ?, ?)`,
     ).run(content, params.conversationId, params.transcriptId, entryId);
+    indexNarrowSessionMarkerOnInsert(db, {
+      entryId,
+      conversationId: params.conversationId,
+      transcriptId: params.transcriptId,
+      role,
+      content,
+    });
   }
 
   return {

@@ -61,6 +61,7 @@ export function createProductSearch(
     input: { query: string; kinds: readonly ProductSearchKind[]; limit: number; projectId?: string; lite?: boolean },
     sessions?: {
       canRead: (id: string) => boolean;
+      filterReadable?: (ids: readonly string[]) => Set<string>;
       canReadEntry?: (id: string, entryId: string, text: string) => boolean;
     },
   ) => searchProducts(dispatcher, context, input, sessions, projects, getNotes, getCalendar);
@@ -87,6 +88,7 @@ async function searchProducts(
   input: { query: string; kinds: readonly ProductSearchKind[]; limit: number; projectId?: string; lite?: boolean },
   sessions: {
     canRead: (id: string) => boolean;
+    filterReadable?: (ids: readonly string[]) => Set<string>;
     canReadEntry?: (id: string, entryId: string, text: string) => boolean;
   } | undefined,
   projects?: ProjectService,
@@ -266,6 +268,7 @@ async function searchProducts(
         limit,
         projectId,
         canRead: sessions.canRead,
+        filterReadable: sessions.filterReadable,
         canReadEntry: sessions.canReadEntry,
       });
       for (const session of fast.items) {

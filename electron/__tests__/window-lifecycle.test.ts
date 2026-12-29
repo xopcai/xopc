@@ -27,8 +27,10 @@ vi.mock('../tray.js', () => ({ hasSystemTray: () => true }));
 import { getElectronMenuMessages } from '../i18n.js';
 import {
   attachMainWindowCloseHandler,
+  attachMainWindowDiagnostics,
   attachWindowHistoryNavigation,
   focusOrCreateWindow,
+  hasMainFrameLoadFailed,
   hideMainWindow,
   type HistoryNavigationWindowTarget,
   type MainWindowFocusTarget,
@@ -225,5 +227,44 @@ describe('attachWindowHistoryNavigation', () => {
     win.setDestroyed(true);
     win.emit('swipe', {}, 'left');
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('tracks main-frame load failures and clears them once the main frame finishes loading', () => {
+    const webContents = Object.assign(new EventEmitter(), {
+      getURL: vi.fn(() => 'http://127.0.0.1:18790/'),
+      isLoading: vi.fn(() => false),
+      isCrashed: vi.fn(() => false),
+      isDestroyed: vi.fn(() => false),
+      isDevToolsOpened: vi.fn(() => false),
+    });
+    const win = Object.assign(new EventEmitter(), {
+      isDestroyed: vi.fn(() => false),
+      isVisible: vi.fn(() => true),
+      isMinimized: vi.fn(() => false),
+      isFocused: vi.fn(() => true),
+      getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1200, height: 800 })),
+      webContents,
+    });
+    attachMainWindowDiagnostics(win as never, {
+      debugWindowLifecycle: false,
+      isCrashReporterStarted: () => false,
+      isAppQuitting: () => false,
+      openBrowserOnRendererCrash: false,
+      getLastGatewayConsoleHref: () => 'http://127.0.0.1:18790/',
+    });
+
+    expect(hasMainFrameLoadFailed(win as never)).toBe(false);
+    // Aborted navigation (-3) or subframe failure should not mark main frame failed.
+    webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'http://127.0.0.1:18790/', true);
+    webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:18790/sub', false);
+    expect(hasMainFrameLoadFailed(win as never)).toBe(false);
+
+    // Main-frame connection failure marks window for recovery reload.
+    webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:18790/', true);
+    expect(hasMainFrameLoadFailed(win as never)).toBe(true);
+
+    // Successful main-frame load clears the flag.
+    webContents.emit('did-frame-finish-load', {}, true);
+    expect(hasMainFrameLoadFailed(win as never)).toBe(false);
   });
 });

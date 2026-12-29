@@ -63,6 +63,7 @@ import {
 } from '../gateway/desktop-transport.js';
 import { localGatewayOrigin } from '../gateway/local-connection.js';
 import { RemoteGatewayUpstream } from '../gateway/remote-upstream.js';
+import { hasMainFrameLoadFailed } from './window-lifecycle.js';
 import { setSelectedDesktopGateway } from '../gateway/selected-gateway.js';
 import type { StartupProgressReporter } from '../startup-progress.js';
 import {
@@ -355,12 +356,30 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
             }
           },
           onRecovered: () => {
+            gatewayExitedUnexpectedly = false;
             deps.embeddedBrowser?.revokeAllGrants('gateway_recovered');
             const previous = desktopEndpointHost;
             desktopEndpointHost = createEndpointHostInstance();
             void previous?.close().catch(() => {});
             void desktopEndpointHost.start();
             void maybeAutoStartTunnel();
+
+            const mainWindow = deps.getMainWindow();
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const currentUrl = mainWindow.webContents.getURL();
+            const stuckBlankOrFailed = hasMainFrameLoadFailed(mainWindow)
+              || !currentUrl
+              || currentUrl === 'about:blank'
+              || currentUrl.startsWith('chrome-error://');
+            if (stuckBlankOrFailed) {
+              const targetOrigin = localGatewayOrigin({ port });
+              console.info('[main] Reloading main window after gateway recovery from failed/blank load');
+              void deps.loadMainWindowUrl(mainWindow, targetOrigin).catch((err) => {
+                console.error('[main] Failed to reload main window after gateway recovery:', err);
+              });
+            } else {
+              mainWindow.webContents.send('gateway:recovered');
+            }
           },
         };
         reportProgress({ phase: 'checking-core' });

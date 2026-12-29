@@ -3,7 +3,11 @@ import { Type, type Static } from '@sinclair/typebox';
 import { productReferenceDeepLink, productReferenceRoute } from '@xopcai/gateway-contract';
 
 import { createProductSearch, PRODUCT_SEARCH_KINDS } from '../../capabilities/runtime/product-search.js';
-import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
+import {
+  canSearchConversation,
+  canSearchHistoryEntry,
+  filterSearchableConversations,
+} from '../../session/history-recall-policy.js';
 import type { XopcUseToolDeps } from './xopc-use-shared.js';
 
 const schema = Type.Object({
@@ -42,6 +46,11 @@ export function createProductSearchTool(
         }, { query, kinds: input.kinds ?? PRODUCT_SEARCH_KINDS, limit: 6, projectId: input.projectId },
         sessionSearchAvailable ? {
           canRead: id => id !== history.conversationId && canSearchConversation(config, history, id),
+          filterReadable: ids => filterSearchableConversations(
+            config,
+            history,
+            ids.filter(id => id !== history.conversationId),
+          ),
           canReadEntry: (id, entryId, text) => canSearchHistoryEntry(history, id, entryId, text),
         } : undefined);
         const items = hits.slice(0, 6).map(({ reference }) => reference);
