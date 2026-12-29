@@ -303,6 +303,26 @@ describe('gateway scopes', () => {
     }
   });
 
+  it('allows paired mobile clients to load, interact with, and promote chat previews without admin access', () => {
+    for (const [method, path, expected] of [
+      ['GET', '/api/chat-previews/preview-1', 'sessions.read'],
+      ['GET', '/api/chat-previews/preview-1/revisions/0123456789abcdef', 'sessions.read'],
+      ['PATCH', '/api/chat-previews/preview-1/state', 'sessions.write'],
+      ['POST', '/api/chat-previews/preview-1/submit', 'sessions.write'],
+      ['POST', '/api/chat-previews/preview-1/fix-guidance', 'sessions.write'],
+      ['POST', '/api/chat-previews/preview-1/promote', 'workspace.write'],
+    ] as const) {
+      expect(requiredGatewayScope(method, path)).toBe(expected);
+      expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, expected)).toBe(true);
+    }
+
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.write')).toBe(false);
+    expect(requiredGatewayScope('DELETE', '/api/chat-previews/preview-1')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/chat-previews/preview-1/revisions/abc')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/chat-previews/preview-1/promote')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/chat-previews/preview-1/unknown')).toBe('gateway.admin');
+  });
+
   it('drops retired phone scopes when reading stored devices while still rejecting unknown scopes', () => {
     expect(parseGatewayScopes(JSON.stringify(['gateway.status', 'phone.view', 'phone.control', 'sessions.read']))).toEqual([
       'gateway.status',

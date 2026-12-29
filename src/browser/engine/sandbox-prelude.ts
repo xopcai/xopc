@@ -92,7 +92,7 @@ const __makeLocator = (chain) => {
     check: (options) => __rpc('locator.check', chain, options),
     uncheck: (options) => __rpc('locator.uncheck', chain, options),
     scrollIntoViewIfNeeded: (options) => __rpc('locator.scrollIntoViewIfNeeded', chain, options),
-    setInputFiles: (files) => __rpc('locator.setInputFiles', chain, { files: Array.isArray(files) ? files : [files] }),
+    setInputFiles: (files, options) => __rpc('locator.setInputFiles', chain, { files: Array.isArray(files) ? files : [files], ...(options || {}) }),
     waitFor: (options) => __rpc('locator.waitFor', chain, options),
 
     innerText: (options) => __rpc('locator.innerText', chain, options),
@@ -119,6 +119,7 @@ const __makeRef = (refId) => Object.freeze({
   selectOption: (values, options) => __rpc('ref.selectOption', undefined, { ref: refId, values, ...(options || {}) }),
   check: (options) => __rpc('ref.check', undefined, { ref: refId, ...(options || {}) }),
   uncheck: (options) => __rpc('ref.uncheck', undefined, { ref: refId, ...(options || {}) }),
+  setInputFiles: (files, options) => __rpc('ref.setInputFiles', undefined, { ref: refId, files: Array.isArray(files) ? files : [files], ...(options || {}) }),
   scrollIntoViewIfNeeded: (options) => __rpc('ref.scrollIntoViewIfNeeded', undefined, { ref: refId, ...(options || {}) }),
   innerText: () => __rpc('ref.innerText', undefined, { ref: refId }),
   textContent: () => __rpc('ref.textContent', undefined, { ref: refId }),

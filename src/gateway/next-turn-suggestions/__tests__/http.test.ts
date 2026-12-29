@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 const { modelFixture } = vi.hoisted(() => ({ modelFixture: {
   id: 'fast', name: 'Local next turn fixture', provider: 'fixture', api: 'openai-completions', baseUrl: '',
-  reasoning: false, input: ['text'], contextWindow: 16000, maxTokens: 1000,
+  reasoning: true, input: ['text'], contextWindow: 16000, maxTokens: 1000,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 } }));
 vi.mock('../../../providers/index.js', async original => ({
@@ -23,6 +23,7 @@ vi.mock('../../../providers/index.js', async original => ({
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { NextTurnSuggestionService } from '../service.js';
+import { NEXT_TURN_SUGGESTION_MAX_TOKENS } from '../generator.js';
 import { auth } from '../../hono/middleware/auth.js';
 import { gatewayScopes } from '../../hono/middleware/scopes.js';
 import { registerAuthenticatedLazyRouteFallback, getLoadedLazyRouteBundleIdsForTests, resetLazyRouteBundlesForTests } from '../../hono/routes/lazy-fallback.js';
@@ -45,7 +46,7 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
       modelRequests++;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const delta = { id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fast',
-        choices: [{ index: 0, delta: { role: 'assistant', content: '{"text":"把第一阶段拆成可评审的任务"}' }, finish_reason: null }] };
+        choices: [{ index: 0, delta: { role: 'assistant', content: '```json\n{"text":"把第一阶段拆成可评审的任务"}\n```' }, finish_reason: null }] };
       res.write(`data: ${JSON.stringify(delta)}\n\n`);
       res.write(`data: ${JSON.stringify({ ...delta, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
       res.end('data: [DONE]\n\n');
@@ -98,7 +99,9 @@ describe('next turn suggestion authenticated HTTP boundary', () => {
         .toEqual([{ run_id: 'finished-run' }]);
       expect(JSON.stringify(requestBody)).toContain('先给方案，不要实现');
       expect(requestBody?.tools).toBeUndefined();
-      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(96);
+      expect(requestBody?.reasoning_effort).toBeUndefined();
+      expect(requestBody?.thinking).toBeUndefined();
+      expect(Number(requestBody?.max_tokens ?? requestBody?.max_completion_tokens)).toBe(NEXT_TURN_SUGGESTION_MAX_TOKENS);
       expect(JSON.stringify(requestBody)).not.toContain('timeContext');
       expect(getLoadedLazyRouteBundleIdsForTests().authenticated).toContain('next-turn-suggestions');
       expect((await fetch(base + `/api/sessions/${conversationId}/next-turn-suggestion-other`, { headers })).status).toBe(404);

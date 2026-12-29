@@ -534,4 +534,28 @@ describe('AgentToolsFactory', () => {
     expect(names).toEqual(expect.arrayContaining(['image_generation', 'music_generation', 'video_draft']));
   });
 
+  it('registers emit_a2ui_surface and update_a2ui_surface by default while honoring disabledTools and toolAllowlist', () => {
+    const productFactory = new AgentToolsFactory({
+      workspace: '/tmp',
+      bus: {} as MessageBus,
+      getCurrentContext: () => null,
+      getConfig: () => ConfigSchema.parse({}),
+      getChatPreviewService: () => ({} as never),
+    });
+    const defaultNames = productFactory.createCoreTools().map(tool => tool.name);
+    expect(defaultNames).toEqual(expect.arrayContaining(['emit_a2ui_surface', 'update_a2ui_surface']));
+
+    const disabledNames = productFactory.createCoreTools({
+      disabledTools: new Set(['emit_a2ui_surface']),
+    }).map(tool => tool.name);
+    expect(disabledNames).not.toContain('emit_a2ui_surface');
+    expect(disabledNames).toContain('update_a2ui_surface');
+
+    const allowlistedNames = productFactory.createCoreTools({
+      toolAllowlist: ['xopc_use'],
+    }).map(tool => tool.name);
+    expect(allowlistedNames).not.toContain('emit_a2ui_surface');
+    expect(allowlistedNames).not.toContain('update_a2ui_surface');
+  });
+
 });

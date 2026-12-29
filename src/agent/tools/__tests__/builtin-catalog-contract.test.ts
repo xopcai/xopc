@@ -111,22 +111,17 @@ describe('BUILTIN_TOOL_CATALOG parity and security contracts', () => {
     new TaskConversationRepository().activateExecutionSession({ taskId: task.id, conversationId: taskConv, agentId: 'coder' });
 
     const allRegistered = new Set<string>();
-    const prevA2ui = process.env.XOPC_ENABLE_A2UI;
-    process.env.XOPC_ENABLE_A2UI = '1';
-    try {
-      for (const opts of [
-        { agentId: 'main' },
-        { agentId: 'coder', conversationId: taskConv },
-        { agentId: assistantAgentId('local-owner'), conversationId: assistantConv },
-      ]) {
-        for (const tool of factory.createCoreTools(opts)) {
-          allRegistered.add(tool.name);
-        }
+    for (const opts of [
+      { agentId: 'main' },
+      { agentId: 'coder', conversationId: taskConv },
+      { agentId: assistantAgentId('local-owner'), conversationId: assistantConv },
+    ]) {
+      for (const tool of factory.createCoreTools(opts)) {
+        allRegistered.add(tool.name);
       }
-    } finally {
-      if (prevA2ui === undefined) delete process.env.XOPC_ENABLE_A2UI;
-      else process.env.XOPC_ENABLE_A2UI = prevA2ui;
     }
+    expect(allRegistered.has('emit_a2ui_surface')).toBe(true);
+    expect(allRegistered.has('update_a2ui_surface')).toBe(true);
 
     for (const name of allRegistered) {
       expect(BUILTIN_TOOL_BY_ID.has(name), `Tool "${name}" created by AgentToolsFactory is missing from BUILTIN_TOOL_CATALOG`).toBe(true);

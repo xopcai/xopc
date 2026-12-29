@@ -12,6 +12,7 @@ import { readSuggestionSnapshot, type SuggestionSnapshot } from './snapshot.js';
 
 const log = createLogger('NextTurnSuggestion');
 const WINDOW_MS = 15 * 60_000;
+export const DEFAULT_PREDICTION_TIMEOUT_MS = 8_000;
 type Prediction = {
   sourceRunId: string;
   transcriptId: string;
@@ -57,11 +58,26 @@ export class NextTurnSuggestionService {
     this.latest.clear();
   }
 
-  completed(id: string, sourceRunId: string, inputCreatedAt: number) {
+  completed(id: string, sourceRunId: string, completedAtMs: number) {
     try {
-      if (!this.enabled() || Date.now() - inputCreatedAt > WINDOW_MS || this.deps.isAcceptingInput(id)) return;
+      if (!this.enabled()) return;
+      if (Date.now() - completedAtMs > WINDOW_MS) {
+        log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'stale_window' }, 'Next-turn prediction skipped: stale completion window');
+        return;
+      }
+      if (this.deps.isAcceptingInput(id)) {
+        log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'accepting_input' }, 'Next-turn prediction skipped: session accepting input');
+        return;
+      }
       const snapshot = readSuggestionSnapshot(id);
-      if (!snapshot || snapshot.sourceRunId !== sourceRunId || isClosingTurn(snapshot)) return;
+      if (!snapshot || snapshot.sourceRunId !== sourceRunId) {
+        log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'snapshot_unavailable' }, 'Next-turn prediction skipped: snapshot unavailable');
+        return;
+      }
+      if (isClosingTurn(snapshot)) {
+        log.debug({ conversationId: id, sourceRunId, phase: 'completed', reason: 'closing_turn' }, 'Next-turn prediction skipped: closing turn');
+        return;
+      }
       const previous = this.latest.get(id);
       if (previous?.sourceRunId === sourceRunId && previous.transcriptId === snapshot.transcriptId) return;
       previous?.controller.abort();
@@ -72,34 +88,51 @@ export class NextTurnSuggestionService {
       }, WINDOW_MS);
       expiry.unref();
       entry.controller.signal.addEventListener('abort', () => clearTimeout(expiry), { once: true });
-      if (this.running < 4) void this.predict(snapshot, entry);
+      if (this.running < 4) {
+        void this.predict(snapshot, entry);
+      } else {
+        log.debug({ conversationId: id, sourceRunId, running: this.running, phase: 'completed', reason: 'concurrency_full' }, 'Next-turn prediction skipped: concurrency cap reached');
+      }
     } catch (err) {
-      log.debug({ err, sourceRunId }, 'Prediction unavailable');
+      log.debug({ err, conversationId: id, sourceRunId, phase: 'completed' }, 'Prediction unavailable');
     }
   }
 
   private async predict(snapshot: SuggestionSnapshot, entry: Prediction) {
     const { conversationId, transcriptId, sourceRunId, inputRevision, transcriptCursor, agentId } = snapshot;
     const expiresAt = Date.now() + WINDOW_MS;
-    const signal = AbortSignal.any([entry.controller.signal, AbortSignal.timeout(this.deps.timeoutMs ?? 3000)]);
+    const timeoutMs = this.deps.timeoutMs ?? DEFAULT_PREDICTION_TIMEOUT_MS;
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.any([entry.controller.signal, timeoutSignal]);
     this.running++;
     try {
       const config = this.deps.getConfig();
       const routes = resolveEffectiveModelIntents(config, agentId);
       const model = routes.get('suggestion')?.model ?? routes.get('fast')?.model
         ?? getSessionConfig(conversationId)?.modelOverride ?? resolveModelSelector(config, agentId, 'fast');
-      if (!model) return;
+      if (!model) {
+        log.debug({ conversationId, sourceRunId, agentId, phase: 'predict', reason: 'no_model' }, 'Next-turn prediction skipped: no model resolved');
+        return;
+      }
       const prompt = await (this.deps.generate ?? generateNextTurnSuggestion)(snapshot, model, signal);
       if (!prompt || signal.aborted || !this.enabled() || this.latest.get(conversationId) !== entry
-        || this.deps.isAcceptingInput(conversationId)) return;
+        || this.deps.isAcceptingInput(conversationId)) {
+        if (prompt && signal.aborted) {
+          log.debug({ conversationId, sourceRunId, model, timedOut: timeoutSignal.aborted, phase: 'predict', reason: 'aborted' }, 'Next-turn prediction discarded after abort');
+        }
+        return;
+      }
       const current = readSuggestionSnapshot(conversationId);
       if (current?.sourceRunId !== sourceRunId || current.transcriptId !== transcriptId
-        || current.inputRevision !== inputRevision || current.transcriptCursor !== transcriptCursor) return;
+        || current.inputRevision !== inputRevision || current.transcriptCursor !== transcriptCursor) {
+        log.debug({ conversationId, sourceRunId, phase: 'predict', reason: 'snapshot_changed' }, 'Next-turn prediction discarded: session changed');
+        return;
+      }
       entry.result = { id: randomUUID(), conversationId, transcriptId, sourceRunId, inputRevision,
         transcriptCursor, agentId, prompt, expiresAt };
       this.deps.emit(conversationId);
-    } catch {
-      log.debug({ sourceRunId, cancelled: signal.aborted }, 'Prediction skipped');
+    } catch (err) {
+      log.debug({ err, conversationId, sourceRunId, cancelled: signal.aborted, timedOut: timeoutSignal.aborted, timeoutMs, phase: 'predict' }, 'Prediction skipped');
     } finally {
       this.running--;
     }

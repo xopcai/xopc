@@ -792,28 +792,22 @@ export class AgentToolsFactory {
             ...(this.deps.getSelfConfigService ? [createXopcSettingsTool(productToolDeps)] : []),
             ...(this.deps.getChatPreviewService ? [createXopcChatPreviewTool(productToolDeps)] : []),
             createXopcAgentTool(productToolDeps),
-            ...((options?.toolAllowlist?.includes('emit_a2ui_surface')
-              || options?.toolAllowlist?.includes('update_a2ui_surface')
-              || process.env.XOPC_ENABLE_A2UI === '1')
-              ? [
-                  createEmitA2uiSurfaceTool({
-                    getConversationId: currentConversationId,
-                    emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
-                    getTranscriptId: () => {
-                      const cid = currentConversationId();
-                      return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
-                    },
-                  }),
-                  createUpdateA2uiSurfaceTool({
-                    getConversationId: currentConversationId,
-                    emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
-                    getTranscriptId: () => {
-                      const cid = currentConversationId();
-                      return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
-                    },
-                  }),
-                ]
-              : []),
+            createEmitA2uiSurfaceTool({
+              getConversationId: currentConversationId,
+              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
+              getTranscriptId: () => {
+                const cid = currentConversationId();
+                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+              },
+            }),
+            createUpdateA2uiSurfaceTool({
+              getConversationId: currentConversationId,
+              emitStreamEvent: emitEmbeddedUiSurfaceUpdate,
+              getTranscriptId: () => {
+                const cid = currentConversationId();
+                return cid && isXopcDatabaseOpen() ? getSessionMetadata(cid)?.transcriptId : undefined;
+              },
+            }),
             ...(this.deps.getMcpSetupService ? [createMcpSetupTool(productToolDeps)] : []),
             ...(executionToolPolicy.assistantConversation ? [
               createDelegateTaskTool(productToolDeps),

@@ -118,6 +118,8 @@ export interface ManagedBrowserTabSummary {
   url: string;
   title: string;
   active: boolean;
+  /** Tab ID of the opener page when opened via `window.open` / target=_blank popup. */
+  openerTabId?: string;
 }
 
 export interface ManagedBrowserTakeoverCardMetadata {

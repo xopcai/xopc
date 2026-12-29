@@ -186,6 +186,10 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (/^\/api\/ui-surfaces\/[^/]+$/.test(path) && method === 'GET') return 'sessions.read';
   if (/^\/api\/conversations\/[^/]+\/ui-surfaces$/.test(path) && method === 'GET') return 'sessions.read';
   if (/^\/api\/ui-surfaces\/[^/]+\/actions$/.test(path) && method === 'POST') return 'sessions.write';
+  if (/^\/api\/chat-previews\/[^/]+(?:\/revisions\/[^/]+)?$/.test(path) && method === 'GET') return 'sessions.read';
+  if (/^\/api\/chat-previews\/[^/]+\/state$/.test(path) && method === 'PATCH') return 'sessions.write';
+  if (/^\/api\/chat-previews\/[^/]+\/(?:submit|fix-guidance)$/.test(path) && method === 'POST') return 'sessions.write';
+  if (/^\/api\/chat-previews\/[^/]+\/promote$/.test(path) && method === 'POST') return 'workspace.write';
   if (/^\/api\/mcp-apps\/[^/]+\/resource$/.test(path) && method === 'GET') return 'sessions.read';
   if (/^\/api\/mcp-apps\/[^/]+\/(?:tools\/call|context)$/.test(path) && method === 'POST') return 'sessions.write';
   if (

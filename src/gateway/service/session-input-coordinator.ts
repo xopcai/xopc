@@ -204,7 +204,7 @@ export class SessionInputCoordinator {
     interrupt?: (conversationId: string, runId: string, reason?: 'connection_cancel' | 'user_stop' | 'browser_suspend') => Promise<void>;
     coalesceWindowMs?: number;
     onInputReceived?: (conversationId: string) => void;
-    onTurnCompleted?: (conversationId: string, runId: string, inputCreatedAt: number) => void;
+    onTurnCompleted?: (conversationId: string, runId: string, completedAtMs: number) => void;
     beforeExecute?: (input: SessionInput) => Promise<boolean>;
     continueConnection?: (wait: ConnectionWait, idempotencyKey: string) => Promise<void>;
     cancelConnection?: (wait: ConnectionWait) => void;
@@ -971,7 +971,7 @@ export class SessionInputCoordinator {
           this.publish(conversationId);
           if (terminal === 'completed' && input.kind === 'message' && (input.origin.type === 'endpoint'
             || (input.origin.type === 'channel' && input.origin.channel === 'webchat'))) {
-            this.deps.onTurnCompleted?.(conversationId, runId, input.createdAtMs);
+            this.deps.onTurnCompleted?.(conversationId, runId, Date.now());
           }
         } finally {
           this.activeRunSettlements.delete(runId);

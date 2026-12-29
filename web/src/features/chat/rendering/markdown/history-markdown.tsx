@@ -55,7 +55,7 @@ export function splitHistory(source: string, tailChars = 900) {
 
 type DocumentProps = { className: string; sections: ReactNode[] };
 const READING_INPUTS = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'chat-scroll-reading'];
-type ReadingPosition = { viewport: HTMLElement; last: Element; top: number };
+type ReadingPosition = { viewport: HTMLElement; last: Element; docOffset: number };
 
 export class HistoryMarkdown extends Component<DocumentProps, { complete: boolean }> {
   state = { complete: false };
@@ -96,10 +96,9 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
     // A late banner can open a small gap before ResizeObserver pins the tail.
     // Only preserve such a gap if the reader actually moved.
     if (this.readingOffset === undefined ? isNearChatBottom(viewport) : chatScrollDistanceFromBottom(viewport) <= 1) return null;
-    const top = this.readingOffset === undefined
-      ? last.getBoundingClientRect().top
-      : this.readingOffset - viewport.scrollTop;
-    return top <= viewport.getBoundingClientRect().top ? { viewport, last, top } : null;
+    const docOffset = this.readingOffset ?? (last.getBoundingClientRect().top + viewport.scrollTop);
+    const top = docOffset - viewport.scrollTop;
+    return top <= viewport.getBoundingClientRect().top ? { viewport, last, docOffset } : null;
   }
 
   componentDidUpdate(_previous: DocumentProps, previousState: { complete: boolean }, reading: ReadingPosition | null) {
@@ -108,7 +107,8 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
       this.cancel = undefined;
     }
     if (!reading) return;
-    const { viewport, last, top } = reading;
+    const { viewport, last } = reading;
+    let expectedDocOffset = reading.docOffset;
     const controller = new AbortController();
     const cancel = () => {
       observer.disconnect();
@@ -124,9 +124,13 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
     let quiet = 0;
     const correct = () => {
       if (!viewport.contains(last)) return;
-      const delta = last.getBoundingClientRect().top - top;
+      const currentDocOffset = last.getBoundingClientRect().top + viewport.scrollTop;
+      const delta = currentDocOffset - expectedDocOffset;
       if (Math.abs(delta) > 0.5) {
-        viewport.scrollTop += delta;
+        const before = viewport.scrollTop;
+        viewport.scrollTop = before + delta;
+        const applied = viewport.scrollTop - before;
+        expectedDocOffset += applied;
         quiet = 0;
       }
     };
@@ -137,7 +141,9 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
     if (scroller) observer.observe(scroller, { attributes: true, attributeFilter: ['style'] });
     else correct();
     // Removing overscan can adjust the list offset again without changing
-    // the scroller's height. Release after two quiet frames or new input.
+    // the scroller's height. Release after two quiet frames or new input once
+    // the backfilled height has been measured (continuous wheel inertia before
+    // measurement must not drop backfill compensation).
     const settle = () => {
       if (measured) {
         quiet++;
@@ -147,8 +153,11 @@ export class HistoryMarkdown extends Component<DocumentProps, { complete: boolea
       else this.frame = requestAnimationFrame(settle);
     };
     this.frame = requestAnimationFrame(settle);
+    const onInput = () => {
+      if (measured) cancel();
+    };
     for (const event of READING_INPUTS) {
-      viewport.addEventListener(event, cancel, { signal: controller.signal, passive: true });
+      viewport.addEventListener(event, onInput, { signal: controller.signal, passive: true });
     }
     this.cancel = cancel;
   }

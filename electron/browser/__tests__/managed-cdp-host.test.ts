@@ -2,7 +2,10 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ElectronManagedCdpBridge } from '../managed-cdp-host.js';
+import {
+  captureElectronScreenshotWithProbes,
+  ElectronManagedCdpBridge,
+} from '../managed-cdp-host.js';
 
 function createMockWebContents() {
   const dbg = Object.assign(new EventEmitter(), {
@@ -124,11 +127,66 @@ describe('ElectronManagedCdpBridge network & lifecycle optimizations', () => {
     expect((winBoundsRes.result as { windowId?: number })?.windowId).toBe(1);
     expect(dbg.sendCommand).not.toHaveBeenCalledWith('Browser.getWindowForTarget', expect.anything());
 
-    // 6. Closing session disables Fetch and detaches webContents.debugger cleanly.
+    // 6. Focus emulation is enabled automatically when the bridge attaches debugger.
+    expect(dbg.sendCommand).toHaveBeenCalledWith('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+    // 7. Closing session disables Fetch and detaches webContents.debugger cleanly.
     ws.close();
     await bridge.closeSession('sess-1');
     expect(dbg.sendCommand).toHaveBeenCalledWith('Fetch.disable', expect.anything());
     expect(dbg.detach).toHaveBeenCalledOnce();
     expect(dbg.isAttached()).toBe(false);
+  });
+
+  it('wakes stalled Electron Page.captureScreenshot with invalidate + quality:1 probe and falls back to capturePage on timeout', async () => {
+    // Case A: primary screenshot resolves once the quality:1 probe kicks the compositor.
+    let resolvePrimary: ((val: { data: string }) => void) | undefined;
+    const invalidate = vi.fn();
+    const sendCommand = vi.fn((method: string, params?: Record<string, unknown>) => {
+      if (method === 'Page.captureScreenshot' && params?.quality === 1) {
+        resolvePrimary?.({ data: 'probed-ok-b64' });
+        return Promise.resolve({ data: 'probe' });
+      }
+      if (method === 'Page.captureScreenshot') {
+        return new Promise<{ data: string }>((resolve) => {
+          resolvePrimary = resolve;
+        });
+      }
+      return Promise.resolve({});
+    });
+    const wcProbed = {
+      isDestroyed: () => false,
+      invalidate,
+      debugger: { isAttached: () => true, sendCommand },
+    } as unknown as Electron.WebContents;
+
+    const probedResult = await captureElectronScreenshotWithProbes(
+      wcProbed,
+      { format: 'jpeg', quality: 75 },
+      { probeOffsetsMs: [15, 60], timeoutMs: 300 },
+    );
+    expect(probedResult).toEqual({ data: 'probed-ok-b64' });
+    expect(invalidate).toHaveBeenCalled();
+
+    // Case B: CDP hangs past timeout -> falls back to contents.capturePage() for unclipped viewport capture.
+    const hangingSend = vi.fn(() => new Promise<never>(() => {}));
+    const capturePage = vi.fn(async () => ({
+      toJPEG: () => Buffer.from('fallback-jpeg-bytes'),
+      toPNG: () => Buffer.from('fallback-png-bytes'),
+    }));
+    const wcFallback = {
+      isDestroyed: () => false,
+      invalidate: vi.fn(),
+      capturePage,
+      debugger: { isAttached: () => true, sendCommand: hangingSend },
+    } as unknown as Electron.WebContents;
+
+    const fallbackResult = await captureElectronScreenshotWithProbes(
+      wcFallback,
+      { format: 'jpeg', quality: 70 },
+      { probeOffsetsMs: [10], timeoutMs: 40 },
+    );
+    expect(capturePage).toHaveBeenCalledOnce();
+    expect(fallbackResult.data).toBe(Buffer.from('fallback-jpeg-bytes').toString('base64'));
   });
 });
