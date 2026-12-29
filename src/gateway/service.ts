@@ -124,7 +124,7 @@ import { wireTunnelEventsToGateway } from '../tunnel/gateway-lifecycle.js';
 import { stopP2pLinkExposure, wireP2pLinkEventsToGateway } from '../p2p-link/index.js';
 import { sanitizeTunnelConfig } from '../tunnel/tunnel-config.js';
 import { notifyUserContextChange } from '../user-context/changes.js';
-import { createLogger, getLogDir, getRuntimeLogStats } from '../utils/logger.js';
+import { createLogger, getLogDir, getRuntimeLogStats, runLogMaintenance } from '../utils/logger.js';
 import { subscribeToLogs } from '../utils/logger/log-stream.js';
 import { VideoGenerationWorker } from '../video-generation/worker.js';
 import {
@@ -344,6 +344,8 @@ export class GatewayService {
   private notificationService: NotificationService | null = null;
   private stopTaskResultQueued: (() => void) | null = null;
   private stopRealtimeLogBridge: (() => void) | null = null;
+  private logMaintenanceStartupTimer: ReturnType<typeof setTimeout> | null = null;
+  private logMaintenanceInterval: ReturnType<typeof setInterval> | null = null;
   private stopMemoryChangeBridge: (() => void) | null = null;
   private memoryChangeDebounceTimer: NodeJS.Timeout | null = null;
   private readonly lastPublishedUnreadFingerprint = new Map<string, string>();
@@ -1157,6 +1159,7 @@ export class GatewayService {
       await this.stop().catch((cleanupError) => log.error({ err: cleanupError }, 'Gateway startup cleanup failed'));
       this.stopRealtimeLogBridge?.();
       this.stopRealtimeLogBridge = null;
+      this.clearLogMaintenanceTimers();
       this.stopMemoryChangeBridge?.();
       this.stopMemoryChangeBridge = null;
       if (this.memoryChangeDebounceTimer) {
@@ -1176,9 +1179,25 @@ export class GatewayService {
     this.stopping = false;
     this.taskRunDispatcher = null;
 
-    this.stopRealtimeLogBridge = subscribeToLogs((entry) => {
-      this.realtime.broker.publish('logs', 'log.entry', entry);
+    let stopActiveLogStream: (() => void) | null = null;
+    const stopTopicWatch = this.realtime.broker.watchTopicActive('logs', (active) => {
+      if (active) {
+        if (!stopActiveLogStream && !this.stopping) {
+          stopActiveLogStream = subscribeToLogs((entry) => {
+            this.realtime.broker.publish('logs', 'log.entry', entry);
+          });
+        }
+      } else {
+        stopActiveLogStream?.();
+        stopActiveLogStream = null;
+      }
     });
+    this.stopRealtimeLogBridge = () => {
+      stopTopicWatch();
+      stopActiveLogStream?.();
+      stopActiveLogStream = null;
+    };
+    this.scheduleLogMaintenance();
     this.stopMemoryChangeBridge = getMemoryFileStore().onChange(() => {
       if (this.stopping) return;
       if (this.memoryChangeDebounceTimer) return;
@@ -1566,6 +1585,7 @@ export class GatewayService {
     this.channelManager.setStatusChangeListener(undefined);
     this.stopRealtimeLogBridge?.();
     this.stopRealtimeLogBridge = null;
+    this.clearLogMaintenanceTimers();
     this.stopMemoryChangeBridge?.();
     this.stopMemoryChangeBridge = null;
     if (this.memoryChangeDebounceTimer) {
@@ -2009,6 +2029,61 @@ export class GatewayService {
 
   getAuthToken(): string | undefined {
     return this.auth.mode === 'token' ? this.auth.token : undefined;
+  }
+
+  private scheduleLogMaintenance(): void {
+    this.clearLogMaintenanceTimers();
+    const runSafely = () => {
+      if (this.stopping) return;
+      void runLogMaintenance()
+        .then(({ rotation, cleanup }) => {
+          if (rotation.rotated > 0 || cleanup.deleted > 0) {
+            log.info(
+              {
+                phase: 'gateway.logs.maintenance',
+                rotated: rotation.rotated,
+                compressed: rotation.compressed,
+                deleted: cleanup.deleted,
+              },
+              `Log maintenance completed (rotated=${rotation.rotated}, deleted=${cleanup.deleted})`,
+            );
+          }
+          if (rotation.errors.length > 0 || cleanup.errors.length > 0) {
+            log.warn(
+              {
+                phase: 'gateway.logs.maintenance',
+                errors: [...rotation.errors, ...cleanup.errors],
+              },
+              'Log maintenance completed with errors',
+            );
+          }
+        })
+        .catch((err) => {
+          const em = err instanceof Error ? err.message : String(err);
+          log.warn({ err, phase: 'gateway.logs.maintenance', errorMessage: em }, `Log maintenance failed: ${em}`);
+        });
+    };
+
+    // Defer initial maintenance slightly so gateway boot latency is unaffected.
+    this.logMaintenanceStartupTimer = setTimeout(() => {
+      this.logMaintenanceStartupTimer = null;
+      runSafely();
+    }, 15_000);
+    this.logMaintenanceStartupTimer.unref?.();
+
+    this.logMaintenanceInterval = setInterval(runSafely, 6 * 60 * 60 * 1_000);
+    this.logMaintenanceInterval.unref?.();
+  }
+
+  private clearLogMaintenanceTimers(): void {
+    if (this.logMaintenanceStartupTimer) {
+      clearTimeout(this.logMaintenanceStartupTimer);
+      this.logMaintenanceStartupTimer = null;
+    }
+    if (this.logMaintenanceInterval) {
+      clearInterval(this.logMaintenanceInterval);
+      this.logMaintenanceInterval = null;
+    }
   }
 
   async refreshAuthToken(): Promise<string> {

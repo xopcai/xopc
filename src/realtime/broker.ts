@@ -66,6 +66,7 @@ function extractContentText(value: unknown): string | undefined {
 export class RealtimeBroker {
   private readonly audiences = new WeakMap<RealtimeEvent, RealtimeAudience>();
   private readonly topics = new Map<string, TopicState>();
+  private readonly topicActivityWatchers = new Map<string, Set<(active: boolean) => void>>();
 
   constructor(
     private readonly resolvePolicy: RealtimeTopicPolicyResolver = defaultRealtimeTopicPolicy,
@@ -176,7 +177,11 @@ export class RealtimeBroker {
   ): RealtimeSubscriptionHandle {
     realtimeTopicSchema.parse(topic);
     const state = this.ensureTopic(topic);
+    const wasEmpty = state.listeners.size === 0;
     state.listeners.add(listener);
+    if (wasEmpty) {
+      this.notifyTopicActivity(topic, true);
+    }
     const initial = afterSeq === undefined ? [] : this.replayFrom(topic, state, afterSeq);
     const gap = initial[0]?.kind === 'realtime.gap' ? initial[0] : undefined;
     const currentSeq = state.nextSeq - 1;
@@ -184,13 +189,62 @@ export class RealtimeBroker {
       initial,
       cursor: gap ? gap.payload.earliestSeq - 1 : afterSeq === undefined ? currentSeq : Math.min(afterSeq, currentSeq),
       unsubscribe: () => {
-        state.listeners.delete(listener);
+        const deleted = state.listeners.delete(listener);
+        if (deleted && state.listeners.size === 0) {
+          this.notifyTopicActivity(topic, false);
+        }
       },
     };
   }
 
+  /**
+   * Observe when a topic transitions between having 0 listeners and >= 1 listeners.
+   * Useful for on-demand producers (such as live log streaming) so idle topics incur zero work.
+   */
+  watchTopicActive(topic: string, listener: (active: boolean) => void): () => void {
+    realtimeTopicSchema.parse(topic);
+    let watchers = this.topicActivityWatchers.get(topic);
+    if (!watchers) {
+      watchers = new Set();
+      this.topicActivityWatchers.set(topic, watchers);
+    }
+    watchers.add(listener);
+    const currentState = this.topics.get(topic);
+    if (currentState && currentState.listeners.size > 0) {
+      try {
+        listener(true);
+      } catch (error) {
+        this.onListenerError(error, topic);
+      }
+    }
+    return () => {
+      const current = this.topicActivityWatchers.get(topic);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.topicActivityWatchers.delete(topic);
+      }
+    };
+  }
+
   removeTopic(topic: string): void {
+    const existing = this.topics.get(topic);
     this.topics.delete(topic);
+    if (existing && existing.listeners.size > 0) {
+      this.notifyTopicActivity(topic, false);
+    }
+  }
+
+  private notifyTopicActivity(topic: string, active: boolean): void {
+    const watchers = this.topicActivityWatchers.get(topic);
+    if (!watchers || watchers.size === 0) return;
+    for (const watcher of [...watchers]) {
+      try {
+        watcher(active);
+      } catch (error) {
+        this.onListenerError(error, topic);
+      }
+    }
   }
 
   currentSequence(topic: string): number {

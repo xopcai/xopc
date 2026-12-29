@@ -37,10 +37,37 @@ export class LogStreamConnection {
   }
 }
 
+function dedupeKey(entry: LogEntry): string {
+  return `${entry.timestamp}-${entry.requestId ?? ''}-${entry.module ?? ''}-${entry.message}`;
+}
+
+export function prependLiveLogs(existing: readonly LogEntry[], incoming: readonly LogEntry[]): LogEntry[] {
+  if (incoming.length === 0) return existing as LogEntry[];
+  const seen = new Set<string>();
+  const merged: LogEntry[] = [];
+
+  // Process newest incoming entries first so duplicates keep the latest version
+  for (let i = incoming.length - 1; i >= 0; i--) {
+    const entry = incoming[i];
+    const key = dedupeKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+    if (merged.length >= LIVE_LOG_CAP) return merged;
+  }
+
+  for (let i = 0; i < existing.length; i++) {
+    const entry = existing[i];
+    const key = dedupeKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+    if (merged.length >= LIVE_LOG_CAP) break;
+  }
+
+  return merged;
+}
+
 export function prependLiveLog(existing: LogEntry[], entry: LogEntry): LogEntry[] {
-  const key = `${entry.timestamp}-${entry.requestId ?? ''}-${entry.message}`;
-  const deduped = existing.filter(
-    (l) => `${l.timestamp}-${l.requestId ?? ''}-${l.message}` !== key,
-  );
-  return [entry, ...deduped].slice(0, LIVE_LOG_CAP);
+  return prependLiveLogs(existing, [entry]);
 }

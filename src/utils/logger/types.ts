@@ -165,6 +165,14 @@ export interface LogQuery {
   limit?: number;
   /** Sort order: 'asc' | 'desc' */
   order?: 'asc' | 'desc';
+  /** Optional abort signal to cancel disk scanning early */
+  signal?: AbortSignal;
+  /** Optional override for log directory (primarily for tests) */
+  logDir?: string;
+  /** Optional scan budget in bytes across files */
+  maxScanBytes?: number;
+  /** Optional scan budget in lines across files */
+  maxScanLines?: number;
 }
 
 /**
