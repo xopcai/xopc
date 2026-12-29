@@ -1681,7 +1681,6 @@
   <string name="pair_cloud_companion_callout">仅想让云端访问本机文件？在电脑端登录同一账号即可，无需扫码。</string>
   <string name="settings_account_signin_title">登录 XOPC 账号</string>
   <string name="settings_account_signin_subtitle">云端工作空间与多端同步</string>
-  <string name="sidebar_switch_connection">切换连接</string>
   <string name="cloud_invite_switch_connection">切换连接</string>
   <string name="gateways_details">电脑详情</string>
   <string name="gateways_server_version_label">服务端版本</string>

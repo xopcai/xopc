@@ -12,6 +12,7 @@ import { webview } from '@kit.ArkWeb';
 import { XopcHistoryMedia } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { chatAttachmentPlaybackUrl, clearChatMediaCache, openChatMedia, readChatMedia, saveChatMedia } from '../service/chatMedia';
+import { decodeSvgImageSource } from '../service/svgImageLoader';
 import { XopcFileDocumentViewModel } from '../viewmodel/fileDocumentViewModel';
 import { XopcChatMediaPlayback, XopcChatMediaPlaybackOptions } from '../service/chatMediaPlayback';
 import { chatMediaShareRequest, createChatMediaShare, shareChatLink, shareReachabilityText } from '../service/chatMediaShare';
@@ -352,6 +353,7 @@ export struct XopcChatMediaView {
   @Param previewRequest: number = 0;
   @Param imageGallery: XopcHistoryMedia[] = [];
   @Local picture?: image.PixelMap;
+  @Local svgSource: string = '';
   @Local pictureRatio: number = 1;
   @Local pictureWidth: number = 320;
   @Local hasPictureMetrics: boolean = false;
@@ -365,12 +367,12 @@ export struct XopcChatMediaView {
   @Computed get photoBubbleSize(): XopcChatImageSize {
     return computeSingleChatImageSize(
       this.readingAvailableWidth,
-      (this.picture || this.hasPictureMetrics) ? this.pictureRatio : 0,
+      (this.picture || this.svgSource || this.hasPictureMetrics) ? this.pictureRatio : 0,
       this.photoFillWidth,
     );
   }
   @Computed get photoTopCrop(): boolean {
-    return (!!this.picture || this.hasPictureMetrics) && prefersTopCropForChatPhoto(this.pictureRatio);
+    return (!!this.picture || !!this.svgSource || this.hasPictureMetrics) && prefersTopCropForChatPhoto(this.pictureRatio);
   }
   @Local expanded: boolean = false;
   @Local error: string = '';
@@ -476,7 +478,7 @@ export struct XopcChatMediaView {
 
   private reset(): void {
     this.document.reset();
-    this.generation++; this.picture?.release(); this.picture = undefined; this.busy = false;
+    this.generation++; this.picture?.release(); this.picture = undefined; this.svgSource = ''; this.busy = false;
     this.pictureWidth = 320; this.pictureRatio = 1; this.hasPictureMetrics = false;
     this.previewText = ''; this.expanded = false; this.attempted = false; this.resetImageTransform(); this.error = '';
     this.htmlLoading = false; this.htmlError = false;
@@ -681,12 +683,21 @@ export struct XopcChatMediaView {
     } catch (_) { if (generation === this.generation) this.attempted = false; }
   }
   private async load(): Promise<void> {
-    if (this.busy || this.picture || this.previewKind() !== 'image') return;
+    if (this.busy || this.picture || this.svgSource || this.previewKind() !== 'image') return;
     const generation = ++this.generation; this.busy = true; this.error = ''; this.attempted = true; this.sourceIdentity = this.sourceKey();
     try {
       const context = this.getUIContext().getHostContext(); if (!context) return;
       const bytes = await readChatMedia(this.activeFile(), this.conversationId, context);
       if (generation !== this.generation) return;
+      const svg = decodeSvgImageSource(bytes);
+      if (svg) {
+        const metrics = rememberChatImageMetrics(this.sourceIdentity, svg.width, svg.height);
+        this.pictureWidth = svg.width;
+        this.pictureRatio = metrics ? metrics.ratio : svg.ratio;
+        this.hasPictureMetrics = !!metrics;
+        this.svgSource = svg.dataUri;
+        return;
+      }
       const source = image.createImageSource(bytes);
       try {
         const info = await source.getImageInfo();
@@ -895,8 +906,8 @@ export struct XopcChatMediaView {
           Row({ space: 10 }) {
             if (this.compactThumbnail && this.previewKind() === 'image') {
               Stack({ alignContent: Alignment.Center }) {
-                if (this.picture) {
-                  Image(this.picture).id('chat-compact-thumbnail-' + this.file.id)
+                if (this.picture || this.svgSource) {
+                  Image(this.picture ? this.picture : this.svgSource).id('chat-compact-thumbnail-' + this.file.id)
                     .width(this.compactThumbnailWidth || (this.compactMetadata ? 36 : 48))
                     .height(this.compactThumbnailHeight || (this.compactMetadata ? 36 : 48))
                     .objectFit(this.compactThumbnailContain ? ImageFit.Contain : ImageFit.Cover)
@@ -956,10 +967,10 @@ export struct XopcChatMediaView {
           .accessibilityText($r('app.string.chat_preview_file', this.file.name)).onClick((): void => { this.openPreview(); })
       } else if (this.photoBubbleMode) {
         Column() {
-          if (this.picture) {
+          if (this.picture || this.svgSource) {
             if (this.photoTopCrop) {
               Stack({ alignContent: Alignment.Top }) {
-                Image(this.picture)
+                Image(this.picture ? this.picture : this.svgSource)
                   .width(this.photoBubbleSize.width)
                   .height(Math.max(this.photoBubbleSize.height, this.photoBubbleSize.width / Math.max(0.1, this.pictureRatio)))
                   .objectFit(ImageFit.Cover)
@@ -977,7 +988,7 @@ export struct XopcChatMediaView {
                 .accessibilityText(this.file.name)
                 .onClick((): void => { this.openPreview(); })
             } else {
-              Image(this.picture)
+              Image(this.picture ? this.picture : this.svgSource)
                 .width(this.photoBubbleSize.width)
                 .height(this.photoBubbleSize.height)
                 .objectFit(ImageFit.Cover)
@@ -1028,8 +1039,8 @@ export struct XopcChatMediaView {
         }
           .width('100%')
           .alignItems(this.photoFillWidth ? HorizontalAlign.Start : HorizontalAlign.End)
-      } else if (this.picture) {
-        Image(this.picture).width(this.readingImage ? this.readingWidth : this.draftPreview ? 120 : '100%')
+      } else if (this.picture || this.svgSource) {
+        Image(this.picture ? this.picture : this.svgSource).width(this.readingImage ? this.readingWidth : this.draftPreview ? 120 : '100%')
           .constraintSize({ maxWidth: '100%' })
           .height(this.readingImage ? this.readingWidth / Math.max(0.01, this.pictureRatio) : this.noteInlineImage ? Math.max(220, Math.min(420, 320 / Math.max(0.2, this.pictureRatio))) : this.draftPreview ? 100 : 200)
           .objectFit(this.noteInlineImage ? ImageFit.Cover : ImageFit.Contain).borderRadius(this.colors.corner(12))
@@ -1149,7 +1160,7 @@ export struct XopcChatMediaView {
           .fontFamily('monospace').fontSize(14).fontColor(this.colors.foreground).backgroundColor(this.colors.panel)
           .padding(16).enabled(!this.document.busy)
           .onChange((content: string): void => { this.document.content = content; })
-      } else if (this.busy && this.previewKind() !== 'html' && !this.picture) {
+      } else if (this.busy && this.previewKind() !== 'html' && !this.picture && !this.svgSource) {
         Column() {}.width('100%').layoutWeight(1).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.grouped)
       } else if (this.previewKind() === 'image') {
         Column() {

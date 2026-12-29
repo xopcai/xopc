@@ -2229,16 +2229,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
         !item.mimeType.startsWith("image/")) conversations.composerImagePreview(conversationId, item)
       else runCatching {
         val bytes = fileRepository.content(item.workspaceFileId)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
-          var sample = 1
-          while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 1024) sample *= 2
-          BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.RGB_565
-          })
-        }
+        decodeChatThumbnail(bytes, 1024)
       }.getOrNull()
     }
   }

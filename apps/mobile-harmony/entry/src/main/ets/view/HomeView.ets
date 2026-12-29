@@ -2701,12 +2701,6 @@ export struct XopcHomeView {
             },
             onNew: (): void => { void this.openOrdinaryChat(); },
             onNavigate: (route: XopcMobileRoute): void => { this.openSidebarRoute(route); },
-            activeWorkspaceName: this.connection.gatewayName,
-            activeWorkspaceIsCloud: this.connection.activeIsCloud,
-            onOpenConnections: (): void => {
-              this.closeSidebar();
-              this.connection.openGateways();
-            },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])

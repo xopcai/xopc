@@ -31,9 +31,15 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.lerp
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.media.MediaPlayer
 import android.net.Uri
+import com.caverock.androidsvg.PreserveAspectRatio
+import com.caverock.androidsvg.RenderOptions
+import com.caverock.androidsvg.SVG
+import kotlin.math.roundToInt
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.LaunchedEffect
@@ -1794,7 +1800,7 @@ private fun mediaPreviewKind(media: ConversationMedia): String {
   val extension = media.name.substringAfterLast('.', "").lowercase()
   return when {
     mimeType.startsWith("image/") || media.type == "image" ||
-      extension in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic") -> "image"
+      extension in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "svg") -> "image"
     mimeType.startsWith("audio/") || media.type == "audio" ||
       extension in setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac") -> "audio"
     mimeType.startsWith("video/") || media.type == "video" || extension in setOf("mp4", "mov", "mkv", "webm") -> "video"
@@ -1807,7 +1813,94 @@ private fun mediaPreviewKind(media: ConversationMedia): String {
 private fun mediaExtension(name: String): String = name.substringAfterLast('.', "tmp")
   .take(8).filter { it.isLetterOrDigit() }.ifBlank { "tmp" }.let { ".$it" }
 
+private const val MAX_CHAT_SVG_BYTES = 2 * 1024 * 1024
+private const val MAX_CHAT_SVG_RASTER_PIXELS = 2048
+private val chatSvgRootPattern = Regex("<svg(?:\\s|>)", RegexOption.IGNORE_CASE)
+private val chatSvgEntityPattern = Regex("<!\\s*(DOCTYPE|ENTITY)\\b", RegexOption.IGNORE_CASE)
+
+internal data class ChatSvgRasterPlan(
+  val targetWidth: Int,
+  val targetHeight: Int,
+  val syntheticViewBoxWidth: Float?,
+  val syntheticViewBoxHeight: Float?,
+  val applyDefaultPreserveAspectRatio: Boolean,
+)
+
+internal fun planChatSvgRaster(
+  viewBoxWidth: Float?,
+  viewBoxHeight: Float?,
+  documentWidth: Float,
+  documentHeight: Float,
+  hasPreserveAspectRatio: Boolean,
+  maxPixel: Int,
+): ChatSvgRasterPlan {
+  val hasValidViewBox = viewBoxWidth != null && viewBoxHeight != null &&
+    viewBoxWidth.isFinite() && viewBoxHeight.isFinite() &&
+    viewBoxWidth > 0f && viewBoxHeight > 0f
+  val hasValidDocument = documentWidth.isFinite() && documentHeight.isFinite() &&
+    documentWidth > 0f && documentHeight > 0f
+  val sourceWidth = when {
+    hasValidViewBox -> viewBoxWidth
+    hasValidDocument -> documentWidth
+    else -> 1f
+  }
+  val sourceHeight = when {
+    hasValidViewBox -> viewBoxHeight
+    hasValidDocument -> documentHeight
+    else -> 1f
+  }
+  val targetMax = maxPixel.coerceIn(1, MAX_CHAT_SVG_RASTER_PIXELS).toFloat()
+  val scale = targetMax / maxOf(sourceWidth, sourceHeight)
+  return ChatSvgRasterPlan(
+    targetWidth = (sourceWidth * scale).roundToInt().coerceAtLeast(1),
+    targetHeight = (sourceHeight * scale).roundToInt().coerceAtLeast(1),
+    syntheticViewBoxWidth = if (!hasValidViewBox && hasValidDocument) documentWidth else null,
+    syntheticViewBoxHeight = if (!hasValidViewBox && hasValidDocument) documentHeight else null,
+    applyDefaultPreserveAspectRatio = !hasPreserveAspectRatio,
+  )
+}
+
+internal fun extractSafeChatSvgText(bytes: ByteArray): String? {
+  if (bytes.isEmpty() || bytes.size > MAX_CHAT_SVG_BYTES) return null
+  val first = bytes[0].toInt() and 0xFF
+  if (first != 0x3C && first != 0xEF && first != 0x20 && first != 0x09 && first != 0x0A && first != 0x0D) {
+    return null
+  }
+  val text = bytes.decodeToString()
+  if (!chatSvgRootPattern.containsMatchIn(text)) return null
+  if (chatSvgEntityPattern.containsMatchIn(text)) return null
+  return text
+}
+
+private fun decodeChatSvgBitmap(text: String, maxPixel: Int): Bitmap? = runCatching {
+  val svg = SVG.getFromString(text)
+  val viewBox = svg.documentViewBox
+  val plan = planChatSvgRaster(
+    viewBoxWidth = viewBox?.width(),
+    viewBoxHeight = viewBox?.height(),
+    documentWidth = svg.documentWidth,
+    documentHeight = svg.documentHeight,
+    hasPreserveAspectRatio = svg.documentPreserveAspectRatio != null,
+    maxPixel = maxPixel,
+  )
+  if (plan.syntheticViewBoxWidth != null && plan.syntheticViewBoxHeight != null) {
+    svg.setDocumentViewBox(0f, 0f, plan.syntheticViewBoxWidth, plan.syntheticViewBoxHeight)
+  }
+  svg.setDocumentWidth(plan.targetWidth.toFloat())
+  svg.setDocumentHeight(plan.targetHeight.toFloat())
+  if (plan.applyDefaultPreserveAspectRatio) {
+    svg.setDocumentPreserveAspectRatio(PreserveAspectRatio.LETTERBOX)
+  }
+  val bitmap = Bitmap.createBitmap(plan.targetWidth, plan.targetHeight, Bitmap.Config.ARGB_8888)
+  val options = RenderOptions.create().viewPort(0f, 0f, plan.targetWidth.toFloat(), plan.targetHeight.toFloat())
+  svg.renderToCanvas(Canvas(bitmap), options)
+  bitmap
+}.getOrNull()
+
 internal fun decodeChatThumbnail(bytes: ByteArray, maxPixel: Int): android.graphics.Bitmap? = runCatching {
+  extractSafeChatSvgText(bytes)?.let { svgText ->
+    return@runCatching decodeChatSvgBitmap(svgText, maxPixel)
+  }
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
   if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null

@@ -1631,7 +1631,6 @@
 "connections_remove_message" = "Remove this computer's credentials from this device.";
 "connections_rename_title" = "Rename computer";
 "connections_detail_title" = "Computer Details";
-"sidebar_switch_connection" = "Switch connection";
 "cloud_invite_switch_connection" = "Connections";
 "add_connection_scan_title" = "Scan computer QR code";
 "pair_cloud_companion_callout" = "Only want Cloud to access local files? Sign in with the same account on Desktop instead.";

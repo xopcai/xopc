@@ -829,7 +829,7 @@ private fun SideChatComposerBar(
       onRemove = onRemoveAttachment,
       onPreviewImage = { item ->
         attachmentBytes[item.id]?.let { bytes ->
-          runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+          decodeChatThumbnail(bytes, 1024)
         }
       },
       onPreviewFile = { item -> attachmentBytes[item.id] },

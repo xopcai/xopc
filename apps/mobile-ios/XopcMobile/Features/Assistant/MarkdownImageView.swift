@@ -228,15 +228,7 @@ struct MarkdownImageView: View {
 
     private static func makeThumbnail(_ data: Data, maxPixel: Int) async -> CGImage? {
         await Task.detached(priority: .utility) {
-            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                return nil
-            }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixel
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            ChatImageDecoder.decodeThumbnail(data, maxPixel: maxPixel)
         }.value
     }
 }

@@ -1442,7 +1442,6 @@
     {"name":"pair_cloud_companion_callout","value":"Only want Cloud to access local files? Sign in with the same account on Desktop instead."},
     {"name":"settings_account_signin_title","value":"Sign in to XOPC Account"},
     {"name":"settings_account_signin_subtitle","value":"Cloud workspace and multi-device sync"},
-    {"name":"sidebar_switch_connection","value":"Switch connection"},
     {"name":"cloud_invite_switch_connection","value":"Connections"},
     {"name":"gateways_details","value":"Computer Details"},
     {"name":"gateways_server_version_label","value":"Server version"},

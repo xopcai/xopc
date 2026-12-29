@@ -17,7 +17,11 @@ struct BottomTabEditorSlotIcon: View {
         case .notes:
             Image(systemName: "note.text").font(.caption.weight(.semibold))
         case .library:
-            Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc").font(.caption.weight(.semibold))
+            Image("ChatDockLibrary")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 19, height: 19)
         case .more:
             Image(systemName: "ellipsis.circle")
         case let .pinnedSpace(spaceID):

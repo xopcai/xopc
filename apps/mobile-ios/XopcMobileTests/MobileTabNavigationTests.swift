@@ -408,6 +408,7 @@ extension MobileTabNavigationTests {
         #expect(!composer.contains(".regularMaterial"))
         #expect(tabBar.contains("accessibilityReduceMotion"))
         #expect(tabBar.contains("ChatDockConversations"))
+        #expect(tabBar.contains("ChatDockLibrary"))
         #expect(tabBar.contains("ChatDockMore"))
         #expect(tabBar.contains(".accessibilityLabel(Text(verbatim: title))"))
         #expect(sidebar.contains("LazyVStack"))

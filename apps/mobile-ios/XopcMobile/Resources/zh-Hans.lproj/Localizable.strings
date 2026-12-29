@@ -847,7 +847,6 @@
 "connections_remove_message" = "将从此设备移除这台电脑的连接凭据。";
 "connections_rename_title" = "重命名电脑";
 "connections_detail_title" = "电脑详情";
-"sidebar_switch_connection" = "切换连接";
 "cloud_invite_switch_connection" = "切换连接";
 "add_connection_scan_title" = "扫描电脑二维码";
 "pair_cloud_companion_callout" = "仅想让云端访问本机文件？在电脑端登录同一账号即可，无需扫码。";

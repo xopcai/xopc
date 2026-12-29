@@ -300,4 +300,72 @@ extension ChatImageSourceTests {
         #expect(MarkdownImageView.cachedThumbnail(source: source, configuration: configuration, conversationID: "chat-1", maxPixel: 320) == nil)
         #expect(MarkdownImageView.cachedAspectRatio(source: source, configuration: configuration, conversationID: "chat-1") == nil)
     }
+
+    @Test func svgImagesRasterizeToTargetPixelsWithVisibleContent() throws {
+        let archiveSVG = Data(#"""
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+          <path fill="#000000" d="M3.92 4.89 A3.20 3.20 0 0 1 6.88 2.90 L17.12 2.90 A3.20 3.20 0 0 1 20.08 4.89
+            L21.79 9.10 A2.80 2.80 0 0 1 22.00 10.15 L22.00 17.60 A3.50 3.50 0 0 1 18.50 21.10 L5.50 21.10
+            A3.50 3.50 0 0 1 2.00 17.60 L2.00 10.15 A2.80 2.80 0 0 1 2.21 9.10 Z
+            M4.63 8.46 A0.25 0.25 0 0 0 4.86 8.80 L19.14 8.80 A0.25 0.25 0 0 0 19.37 8.46 L18.23 5.65
+            A1.20 1.20 0 0 0 17.12 4.90 L6.88 4.90 A1.20 1.20 0 0 0 5.77 5.65 Z
+            M4.00 17.60 A1.50 1.50 0 0 0 5.50 19.10 L18.50 19.10 A1.50 1.50 0 0 0 20.00 17.60 L20.00 11.15
+            A0.35 0.35 0 0 0 19.65 10.80 L4.35 10.80 A0.35 0.35 0 0 0 4.00 11.15 Z
+            M9.50 13.90 L14.50 13.90 A1.00 1.00 0 0 1 14.50 15.90 L9.50 15.90 A1.00 1.00 0 0 1 9.50 13.90 Z"/>
+        </svg>
+        """#.utf8)
+
+        let thumb = try #require(ChatImageDecoder.decodeThumbnail(archiveSVG, maxPixel: 600))
+        #expect(thumb.width == 600)
+        #expect(thumb.height == 600)
+
+        let full = try #require(ChatImageDecoder.decodeFullImage(archiveSVG))
+        #expect(full.width == 2048)
+        #expect(full.height == 2048)
+
+        var pixelBuffer = [UInt8](repeating: 0, count: thumb.width * thumb.height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let drew = pixelBuffer.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: thumb.width,
+                height: thumb.height,
+                bitsPerComponent: 8,
+                bytesPerRow: thumb.width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(thumb, in: CGRect(x: 0, y: 0, width: thumb.width, height: thumb.height))
+            return true
+        }
+        #expect(drew)
+        let opaquePixels = stride(from: 3, to: pixelBuffer.count, by: 4).reduce(0) { count, idx in
+            count + (pixelBuffer[idx] > 0 ? 1 : 0)
+        }
+        #expect(opaquePixels > 10000)
+    }
+
+    @Test func svgImagesPreserveAspectRatioAndRejectEntities() async throws {
+        MarkdownImageView.clearThumbnailCache()
+        defer { MarkdownImageView.clearThumbnailCache() }
+
+        let wideSVG = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" fill="#2563eb"/></svg>"##.utf8)
+        let wideThumb = try #require(ChatImageDecoder.decodeThumbnail(wideSVG, maxPixel: 320))
+        #expect(wideThumb.width == 320)
+        #expect(wideThumb.height == 160)
+
+        let source = "data:image/svg+xml;base64,\(wideSVG.base64EncodedString())"
+        let loaded = await MarkdownImageView.loadThumbnail(
+            source: source,
+            configuration: configuration,
+            conversationID: "chat-1",
+            maxPixel: 320
+        )
+        #expect(loaded != nil)
+        let ratio = try #require(MarkdownImageView.cachedAspectRatio(source: source, configuration: configuration, conversationID: "chat-1"))
+        #expect(abs(ratio - 2.0) < 0.05)
+
+        let unsafeSVG = Data(#"<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 24 24"><rect width="24" height="24"/></svg>"#.utf8)
+        #expect(ChatImageDecoder.decodeThumbnail(unsafeSVG, maxPixel: 320) == nil)
+    }
 }

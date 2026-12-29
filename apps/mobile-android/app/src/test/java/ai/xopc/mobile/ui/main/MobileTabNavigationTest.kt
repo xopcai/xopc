@@ -553,6 +553,7 @@ class MobileTabNavigationTest {
     )) {
       assertTrue("FloatingTabBar must render $tabTag", tabBar.contains(tabTag))
     }
+    assertTrue("FloatingTabBar must use chat_dock_library for Library tab", tabBar.contains("R.drawable.chat_dock_library"))
     assertFalse("FloatingTabBar must not render removed workbench tab", tabBar.contains("floating-tab-workbench"))
 
     val sidebar = File(uiMainDir, "ChatSidebar.kt").readText()

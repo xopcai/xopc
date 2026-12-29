@@ -154,6 +154,10 @@ export struct XopcSpaceDragDropDock {
                 extent: 20,
                 radius: 6,
               })
+            } else if (tab === 'library') {
+              Image($r('app.media.chat_dock_library'))
+                .width(18).height(18)
+                .fillColor(this.hoveredTab === tab && this.slotAcceptsDrop(tab) ? this.colors.accent : this.colors.secondary)
             } else {
               SymbolGlyph(this.nativeSymbol(tab))
                 .fontSize(16)

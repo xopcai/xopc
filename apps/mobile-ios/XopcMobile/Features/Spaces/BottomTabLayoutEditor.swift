@@ -308,7 +308,7 @@ extension BottomTabLayoutEditor {
         switch tab {
         case .conversations: "bubble.left.and.bubble.right"
         case .notes: "note.text"
-        case .library: "doc.on.doc"
+        case .library: "archivebox"
         }
     }
 

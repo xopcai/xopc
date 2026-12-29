@@ -370,6 +370,10 @@ class UiArchitectureGuardTest {
       assistantComposer.contains("shouldTreatImeAsOccupying(") &&
         assistantComposer.contains("(composerFocused && imeOccupying && !showVoicePad)"),
     )
+    assertTrue(
+      "AssistantComposer input decorationBox must vertically center placeholder and single-line text",
+      assistantComposer.contains("decorationBox = { innerTextField ->\n            Box(contentAlignment = Alignment.CenterStart) {"),
+    )
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(
       "SideChatComposerBar must expand on focus+IME (tracking IME hide animation) and delegate layout to shared ChatComposerShell",

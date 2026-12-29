@@ -1980,15 +1980,7 @@ struct AppRootView: View {
                     Task { await refreshSidebarModeData(using: configuration) }
                 },
                 canDelete: canDeleteSidebarConversation,
-                onConversationAction: handleSidebarConversationAction,
-                workspaceSwitcher: (appState.gatewayProfiles.first(where: { $0.id == appState.activeGatewayProfileID })?.name
-                    ?? (appState.isUsingCloudGateway ? "XOPC Cloud" : nil)).map { workspaceName in
-                    SidebarWorkspaceSwitcher(name: workspaceName, isCloud: appState.isUsingCloudGateway) {
-                        leaveLinkedProject()
-                        setSidebar(false)
-                        settingsPresented = true
-                    }
-                }
+                onConversationAction: handleSidebarConversationAction
             )
             .background { sidebarConversationPrompts }
             .sheet(item: $sidebarShareTarget) { conversation in

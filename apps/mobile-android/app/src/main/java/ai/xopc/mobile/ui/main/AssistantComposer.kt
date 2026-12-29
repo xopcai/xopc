@@ -385,7 +385,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
           maxLines = 5, enabled = !connection.historyLoading &&
             !connection.isConversationDeleting(connection.selectedConversationId),
           decorationBox = { innerTextField ->
-            Box {
+            Box(contentAlignment = Alignment.CenterStart) {
               if (composerValue.text.isEmpty()) Text(
                 when {
                   connection.draftReplyTo != null -> stringResource(R.string.chat_reply_input_hint)

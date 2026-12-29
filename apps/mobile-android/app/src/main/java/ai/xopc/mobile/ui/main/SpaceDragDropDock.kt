@@ -245,7 +245,7 @@ private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean, spac
     MobileTab.Ada -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(17.dp), tint = tint)
-    MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(17.dp), tint = tint)
+    MobileTab.Library -> Icon(painterResource(R.drawable.chat_dock_library), null, Modifier.size(18.dp), tint = tint)
     MobileTab.More -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
       SpaceAppIcon(

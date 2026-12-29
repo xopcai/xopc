@@ -1,6 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { XopcHistoryMedia } from '../model/chat';
 import { readChatMedia } from '../service/chatMedia';
+import { decodeSvgImageSource } from '../service/svgImageLoader';
 import { imageZoomOffset, boundedImageOffset } from '../common/chatImageViewport';
 import { xopcComposerSpring, xopcWithMotion } from '../common/motionTokens';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
@@ -13,6 +14,7 @@ export struct XopcChatImageThumbnail {
   @Param conversationId: string = '';
   @Param maxPixelSize: number = 240;
   @Local picture?: image.PixelMap;
+  @Local svgSource: string = '';
   private generation: number = 0;
   private loading: boolean = false;
 
@@ -29,11 +31,12 @@ export struct XopcChatImageThumbnail {
     this.generation++;
     this.picture?.release();
     this.picture = undefined;
+    this.svgSource = '';
     this.loading = false;
   }
 
   private async load(): Promise<void> {
-    if (this.picture || this.loading || !this.file.uri) return;
+    if (this.picture || this.svgSource || this.loading || !this.file.uri) return;
     const context = this.getUIContext().getHostContext();
     if (!context) return;
     const generation = ++this.generation;
@@ -41,6 +44,11 @@ export struct XopcChatImageThumbnail {
     try {
       const bytes = await readChatMedia(this.file, this.conversationId, context);
       if (generation !== this.generation) return;
+      const svg = decodeSvgImageSource(bytes);
+      if (svg) {
+        this.svgSource = svg.dataUri;
+        return;
+      }
       const source = image.createImageSource(bytes);
       try {
         const info = await source.getImageInfo();
@@ -69,8 +77,8 @@ export struct XopcChatImageThumbnail {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.picture) {
-        Image(this.picture).width('100%').height('100%').objectFit(ImageFit.Cover)
+      if (this.picture || this.svgSource) {
+        Image(this.picture ? this.picture : this.svgSource).width('100%').height('100%').objectFit(ImageFit.Cover)
       } else {
         SymbolGlyph($r('sys.symbol.picture')).fontSize(18).fontColor([this.colors.secondary])
       }
@@ -117,6 +125,7 @@ struct XopcChatImagePage {
   @Event onDismissDraggingChange: (dragging: boolean) => void = (_dragging: boolean): void => {};
   @Event onDismiss: () => void = (): void => {};
   @Local picture?: image.PixelMap;
+  @Local svgSource: string = '';
   @Local failed: boolean = false;
   @Local pictureRatio: number = 1;
   @Local zoom: number = 1;
@@ -151,14 +160,20 @@ struct XopcChatImagePage {
     this.imageOffsetX *= ratio; this.imageOffsetY *= ratio; this.zoom = this.requestedZoom;
     this.clampImageOffset();
   }
-  private release(): void { this.generation++; this.picture?.release(); this.picture = undefined; this.loading = false; }
+  private release(): void { this.generation++; this.picture?.release(); this.picture = undefined; this.svgSource = ''; this.loading = false; }
   private async load(): Promise<void> {
-    if (this.picture || this.loading) return;
+    if (this.picture || this.svgSource || this.loading) return;
     const context = this.getUIContext().getHostContext(); if (!context) return;
     const generation = ++this.generation; this.loading = true; this.failed = false;
     try {
       const bytes = await readChatMedia(this.file, this.conversationId, context);
       if (generation !== this.generation) return;
+      const svg = decodeSvgImageSource(bytes);
+      if (svg) {
+        this.pictureRatio = svg.ratio;
+        this.svgSource = svg.dataUri;
+        return;
+      }
       const source = image.createImageSource(bytes);
       try {
         const info = await source.getImageInfo();
@@ -189,8 +204,8 @@ struct XopcChatImagePage {
   }
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.picture) {
-        Image(this.picture).id('chat-gallery-image-' + this.file.id).width('100%').height('100%').objectFit(ImageFit.Contain)
+      if (this.picture || this.svgSource) {
+        Image(this.picture ? this.picture : this.svgSource).id('chat-gallery-image-' + this.file.id).width('100%').height('100%').objectFit(ImageFit.Contain)
           .scale({
             x: this.zoom * Math.max(0.88, 1 - this.dismissOffsetY / 1200),
             y: this.zoom * Math.max(0.88, 1 - this.dismissOffsetY / 1200),
