@@ -46,7 +46,6 @@ export function MobilePrimaryNav() {
     const timer = window.setTimeout(warm, 350);
     return () => window.clearTimeout(timer);
     // Warm once when mounted; pointerdown/focus handles remembered-route updates.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

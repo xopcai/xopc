@@ -111,7 +111,7 @@ enum InlineSelectionRangeHelper {
         var unionRange: NSRange?
         for block in blockRanges {
             let blockEnd = block.location + block.length
-            if range.location < blockEnd && rangeEnd > block.location {
+            if range.location < blockEnd, rangeEnd > block.location {
                 if let existing = unionRange {
                     let start = min(existing.location, block.location)
                     let end = max(existing.location + existing.length, blockEnd)
