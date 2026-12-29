@@ -244,7 +244,7 @@ internal fun MainScreen(
   onChatNavigationHandled: (String) -> Unit = {},
   onDraftChange: (String) -> Unit = {},
   onObserveSuggestion: (String?) -> Unit = {},
-  onAcceptSuggestion: (String) -> Boolean = { false },
+  onSendSuggestion: (String) -> Boolean = { false },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
   onAddDraftAttachments: (String, String, List<Uri>) -> Unit = { _, _, _ -> },
   onAddCapturedDraftAttachment: (String, String, Uri) -> Unit = { _, _, _ -> },
@@ -656,7 +656,7 @@ internal fun MainScreen(
     onScheduleDelete = onScheduleDelete, onUndoDelete = onUndoDelete,
     onDismissComposerErrors = onDismissComposerErrors,
     onDraftChange = onDraftChange, onObserveSuggestion = onObserveSuggestion,
-    onAcceptSuggestion = onAcceptSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
+    onSendSuggestion = onSendSuggestion, onLoadComposerPalette = onLoadComposerPalette, onRemoveDraftRef = onRemoveDraftRef,
     onPickDraftAttachment = { kind, conversationId, availableSlots ->
       val gatewayId = connection.profile?.gatewayId
       if (gatewayId != null && connection.selectedConversationId == conversationId && availableSlots > 0) {
@@ -897,7 +897,7 @@ internal fun MainContent(
   onDismissComposerErrors: (String?, String?) -> Unit = { _, _ -> },
   onDraftChange: (String) -> Unit = {},
   onObserveSuggestion: (String?) -> Unit = {},
-  onAcceptSuggestion: (String) -> Boolean = { false },
+  onSendSuggestion: (String) -> Boolean = { false },
   onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
   onPickDraftAttachment: (String, String, Int) -> Unit = { _, _, _ -> },
   onRemoveDraftAttachment: (String) -> Unit = {},
@@ -1121,7 +1121,7 @@ internal fun MainContent(
     onDismissComposerErrors = onDismissComposerErrors,
     onDraftChange = onDraftChange,
     onObserveSuggestion = onObserveSuggestion,
-    onAcceptSuggestion = onAcceptSuggestion,
+    onSendSuggestion = onSendSuggestion,
     onLoadComposerPalette = onLoadComposerPalette,
     onPickDraftAttachment = onPickDraftAttachment,
     onRemoveDraftAttachment = onRemoveDraftAttachment,
@@ -1334,7 +1334,7 @@ private class MainContentScope(
   val onDismissComposerErrors: (String?, String?) -> Unit = { _, _ -> },
   val onDraftChange: (String) -> Unit = {},
   val onObserveSuggestion: (String?) -> Unit = {},
-  val onAcceptSuggestion: (String) -> Boolean = { false },
+  val onSendSuggestion: (String) -> Boolean = { false },
   val onLoadComposerPalette: suspend (String) -> List<ComposerPaletteItem> = { emptyList() },
   val onPickDraftAttachment: (String, String, Int) -> Unit = { _, _, _ -> },
   val onRemoveDraftAttachment: (String) -> Unit = {},
@@ -3143,7 +3143,7 @@ private class MainContentScope(
                 canShowNextTurnSuggestion = assistantComposerValue.text.isEmpty() &&
                   assistantComposerValue.composition == null &&
                   !inputVoiceMode && !assistantActionsOpen,
-                onAcceptSuggestion = onAcceptSuggestion,
+                onSendSuggestion = onSendSuggestion,
                 onFocusDraft = { assistantFocusRevision++ },
                 composerHasText = assistantComposerValue.text.isNotBlank(),
                 composerFocused = assistantComposerFocused,

@@ -22,43 +22,43 @@ describe('NextTurnSuggestionChip', () => {
     container.remove();
   });
 
-  it('renders the prompt outside the composer and accepts on click', () => {
-    const onAccept = vi.fn();
+  it('renders the prompt outside the composer and sends directly on click', () => {
+    const onSend = vi.fn();
     act(() => {
       root.render(
         <NextTurnSuggestionChip
           prompt="把刚才的结果拆成三个步骤"
           language="zh"
-          onAccept={onAccept}
+          onSend={onSend}
         />,
       );
     });
 
     const button = container.querySelector('button');
     expect(button?.textContent).toContain('把刚才的结果拆成三个步骤');
-    expect(button?.getAttribute('aria-label')).toBe('填入建议：把刚才的结果拆成三个步骤');
+    expect(button?.getAttribute('aria-label')).toBe('发送建议：把刚才的结果拆成三个步骤');
 
     act(() => button?.click());
-    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledTimes(1);
   });
 
   it('respects disabled state and English label', () => {
-    const onAccept = vi.fn();
+    const onSend = vi.fn();
     act(() => {
       root.render(
         <NextTurnSuggestionChip
           prompt="Break this into three steps"
           language="en"
           disabled
-          onAccept={onAccept}
+          onSend={onSend}
         />,
       );
     });
 
     const button = container.querySelector('button');
-    expect(button?.getAttribute('aria-label')).toBe('Insert suggestion: Break this into three steps');
+    expect(button?.getAttribute('aria-label')).toBe('Send suggestion: Break this into three steps');
     expect(button?.disabled).toBe(true);
     act(() => button?.click());
-    expect(onAccept).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

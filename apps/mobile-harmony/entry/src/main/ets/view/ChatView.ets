@@ -1195,7 +1195,7 @@ export struct XopcChatView {
     'chat.suggestionRevision', 'options.modelId')
   onNextTurnTarget(): void { this.chat.observeNextTurnSuggestion(this.nextTurnEligible ? this.nextTurnLocale : ''); }
 
-  private async fillNextTurnSuggestion(): Promise<void> {
+  private async sendNextTurnSuggestion(): Promise<void> {
     const item = this.chat.nextTurnSuggestion;
     if (!this.nextTurnPrompt || !item || this.restoringDraft || this.pickingAttachment
       || this.chat.connection !== 'connected' || this.chat.cachedHistory
@@ -1203,10 +1203,15 @@ export struct XopcChatView {
       || this.draft.length > 0 || this.attachments.length > 0 || this.refs.length > 0 || !!this.editingTurnId || !!this.replyTo) return;
     const text = this.chat.acceptNextTurnSuggestion(item.id);
     if (!text) return;
-    this.draft = text;
-    this.cursor = text.length;
-    this.focusComposerOnMount = true;
-    this.focusMountedComposer();
+    const id = this.chat.selectedId;
+    this.editor.stopEditing();
+    this.composerFocused = false;
+    const sent = await this.chat.send(text, [], [], (): void => {
+      if (this.focusedStarterCard) this.completeFocusedStarterOnSend();
+      this.followAfterSend();
+      this.palette.close(); this.setPanel(false);
+    });
+    if (sent && this.visible && id === this.chat.selectedId) this.options.refreshPreparation();
   }
 
   @Monitor('draft', 'refs', 'attachments', 'replyTo')
@@ -2672,8 +2677,8 @@ export struct XopcChatView {
         .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(16))
         .enabled(!this.options.loading && !this.options.saving && !!this.options.modelId
           && this.chat.connection === 'connected' && !this.chat.sending)
-        .accessibilityText($r('app.string.chat_accept_suggestion', this.nextTurnPrompt))
-        .onClick((): void => { void this.fillNextTurnSuggestion(); })
+        .accessibilityText($r('app.string.chat_send_suggestion', this.nextTurnPrompt))
+        .onClick((): void => { void this.sendNextTurnSuggestion(); })
     }.width('100%').justifyContent(FlexAlign.Start).padding({ top: 4 })
   }
 

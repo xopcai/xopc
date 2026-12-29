@@ -903,7 +903,7 @@
 "允许" = "Allow";
 "默认模型失败时，按顺序尝试。" = "If the default model fails, these are tried in order.";
 
-"填入建议：%@" = "Insert suggestion: %@";
+"发送建议：%@" = "Send suggestion: %@";
 
 "device_connection_devices" = "Devices";
 "device_connection_contact_prompt" = "Let me select a contact from this phone.";

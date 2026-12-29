@@ -1077,7 +1077,7 @@ export function ChatPage({
             prompt={touchNextTurnSuggestion.prompt}
             disabled={touchNextTurnSuggestion.disabled}
             language={language}
-            onAccept={touchNextTurnSuggestion.onAccept}
+            onSend={touchNextTurnSuggestion.onSend}
           />
         ) : null}
       </>

@@ -132,7 +132,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onDismissComposerErrors = gateway::dismissComposerErrors,
             onChatNavigationHandled = gateway::chatNavigationHandled,
             onDraftChange = gateway::changeDraft, onSendMessage = gateway::sendMessage,
-            onObserveSuggestion = gateway::observeNextTurnSuggestion, onAcceptSuggestion = gateway::fillNextTurnSuggestion,
+            onObserveSuggestion = gateway::observeNextTurnSuggestion, onSendSuggestion = gateway::sendNextTurnSuggestion,
             onLoadComposerPalette = gateway::loadComposerPalette,
             onAddDraftAttachments = gateway::addDraftAttachments,
             onAddCapturedDraftAttachment = gateway::addCapturedDraftAttachment,

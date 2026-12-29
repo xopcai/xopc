@@ -2148,7 +2148,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
     }
   }
 
-  fun fillNextTurnSuggestion(id: String): Boolean {
+  fun sendNextTurnSuggestion(id: String): Boolean {
     val current = mutableState.value
     val conversationId = current.selectedConversationId ?: return false
     if (current.draftText.isNotEmpty() || current.draftRefs.isNotEmpty() || current.draftAttachments.isNotEmpty() ||
@@ -2163,8 +2163,8 @@ class GatewayViewModel internal constructor(application: Application, internal v
       suggestion.expiresAt <= System.currentTimeMillis()) return false
     consumedSuggestion = id
     mutableState.update { it.copy(nextTurnSuggestion = null) }
-    changeDraft(suggestion.prompt)
-    return true
+    return sendContent(conversationId, suggestion.prompt, refsOverride = emptyList(), attachmentsOverride = emptyList(),
+      preserveDraft = false, replyToOverride = null, useReplyToOverride = true)
   }
 
   fun changeDraft(text: String) {

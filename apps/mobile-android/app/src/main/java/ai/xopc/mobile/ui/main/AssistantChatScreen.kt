@@ -186,7 +186,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
   onOpenMessageTarget: (ConversationTarget) -> Unit,
   onComposerValueChange: (TextFieldValue) -> Unit,
   canShowNextTurnSuggestion: Boolean = false,
-  onAcceptSuggestion: (String) -> Boolean = { false },
+  onSendSuggestion: (String) -> Boolean = { false },
   onFocusDraft: () -> Unit,
   composerHasText: Boolean = false,
   composerFocused: Boolean = false,
@@ -1696,7 +1696,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
         }
         activeNextTurnSuggestion?.let { suggestion ->
           item(key = "assistant-next-turn-suggestion") {
-            val sendLabel = stringResource(R.string.assistant_accept_suggestion, suggestion.prompt)
+            val sendLabel = stringResource(R.string.assistant_send_suggestion, suggestion.prompt)
             val sendEnabled = !connection.sending && !connection.attachmentLoading &&
               !connection.taskScopeLoading && connection.draftModelReady &&
               connection.realtimeStatus == "connected" &&
@@ -1704,7 +1704,9 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
             Row(modifier = Modifier.fillMaxWidth()) {
               Surface(
                 onClick = {
-                  onAcceptSuggestion(suggestion.id)
+                  focusManager.clearFocus(force = true)
+                  keyboardController?.hide()
+                  onSendSuggestion(suggestion.id)
                 },
                 enabled = sendEnabled,
                 shape = themedCorners(16),
