@@ -2,6 +2,12 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, join, parse as parsePath } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import {
+  deleteS3MediaObject,
+  getS3MediaObject,
+  putS3MediaObject,
+  resolveS3MediaStorageConfig,
+} from './blob-storage.js';
 import { getMediaBucketDir, getMediaDir, isPathInside } from './paths.js';
 import { buildMediaUri } from './uri.js';
 import type { MediaBucket, SavedMedia } from './types.js';
@@ -142,10 +148,7 @@ export async function saveMediaBuffer(
     throw new Error(`Media exceeds ${Math.floor(maxBytes / (1024 * 1024))}MB limit`);
   }
 
-  await ensureMediaDir();
   const dir = getMediaBucketDir(bucket);
-  await mkdir(dir, { recursive: true, mode: MEDIA_DIR_MODE });
-
   const baseId = randomUUID();
   const ext = extFromMime(opts?.contentType, opts?.originalFilename);
   const id = buildSavedMediaId({ baseId, ext, originalFilename: opts?.originalFilename });
@@ -156,14 +159,37 @@ export async function saveMediaBuffer(
     throw new Error('Media path escapes bucket directory');
   }
 
-  await writeFile(absPath, buffer, { mode: MEDIA_FILE_MODE });
+  const contentType = opts?.contentType?.split(';')[0]?.trim() || MIME_BY_EXT[ext] || 'application/octet-stream';
+  const s3Config = resolveS3MediaStorageConfig();
+  if (s3Config) {
+    await putS3MediaObject({
+      bucket,
+      id,
+      buffer,
+      contentType,
+      config: s3Config,
+    });
+    // Best-effort local cache so same-instance callers reading `saved.path` keep working
+    // without failing on read-only container filesystems.
+    try {
+      await ensureMediaDir();
+      await mkdir(dir, { recursive: true, mode: MEDIA_DIR_MODE });
+      await writeFile(absPath, buffer, { mode: MEDIA_FILE_MODE });
+    } catch {
+      // Ephemeral/read-only local cache is non-fatal when durable copy is already in S3.
+    }
+  } else {
+    await ensureMediaDir();
+    await mkdir(dir, { recursive: true, mode: MEDIA_DIR_MODE });
+    await writeFile(absPath, buffer, { mode: MEDIA_FILE_MODE });
+  }
   const uri = buildMediaUri(bucket, id);
 
   return {
     id,
     path: absPath,
     size: buffer.byteLength,
-    contentType: opts?.contentType?.split(';')[0]?.trim() || MIME_BY_EXT[ext] || 'application/octet-stream',
+    contentType,
     bucket,
     uri,
   };
@@ -186,20 +212,33 @@ export async function readMediaBuffer(
   maxBytes = MEDIA_MAX_BYTES,
 ): Promise<{ id: string; path: string; buffer: Buffer; size: number }> {
   const path = resolveMediaBufferPath(id, bucket);
-  const metadata = await stat(path);
-  if (metadata.size > maxBytes) {
-    throw mediaReadLimitError(id, metadata.size, maxBytes);
+  try {
+    const metadata = await stat(path);
+    if (metadata.size > maxBytes) {
+      throw mediaReadLimitError(id, metadata.size, maxBytes);
+    }
+    const buffer = await readFile(path);
+    if (buffer.byteLength > maxBytes) {
+      throw mediaReadLimitError(id, buffer.byteLength, maxBytes);
+    }
+    return { id, path, buffer, size: buffer.byteLength };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== 'ENOENT') throw err;
+    const s3Config = resolveS3MediaStorageConfig();
+    if (!s3Config) throw err;
+    const fetched = await getS3MediaObject({ bucket, id, maxBytes, config: s3Config });
+    return { id, path, buffer: fetched.buffer, size: fetched.size };
   }
-  const buffer = await readFile(path);
-  if (buffer.byteLength > maxBytes) {
-    throw mediaReadLimitError(id, buffer.byteLength, maxBytes);
-  }
-  return { id, path, buffer, size: buffer.byteLength };
 }
 
 export async function deleteMediaBuffer(id: string, bucket: MediaBucket = 'inbound'): Promise<void> {
   const path = resolveMediaBufferPath(id, bucket);
   await rm(path, { force: true });
+  const s3Config = resolveS3MediaStorageConfig();
+  if (s3Config) {
+    await deleteS3MediaObject({ bucket, id, config: s3Config });
+  }
 }
 
 export function mimeTypeFromMediaPath(filePath: string): string {

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const saveMediaBufferMock = vi.fn();
 const readMediaBufferMock = vi.fn();
 const imageGenerationReferencesMediaUriMock = vi.fn();
+const browserScreenshotReferencesMediaUriMock = vi.fn();
 
 vi.mock('../../sandbox/fileAccess.js', () => ({ readWorkspaceFile: vi.fn() }));
 
@@ -19,6 +20,7 @@ vi.mock('../../../media/store.js', () => ({
 
 vi.mock('../../../media/session-references.js', () => ({
   imageGenerationReferencesMediaUri: (...args: unknown[]) => imageGenerationReferencesMediaUriMock(...args),
+  browserScreenshotReferencesMediaUri: (...args: unknown[]) => browserScreenshotReferencesMediaUriMock(...args),
 }));
 
 import { createSendMediaTool } from '../send-media.js';
@@ -39,6 +41,8 @@ function savedMedia(contentType: string) {
 describe('send_media', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    imageGenerationReferencesMediaUriMock.mockReturnValue(false);
+    browserScreenshotReferencesMediaUriMock.mockReturnValue(false);
   });
 
   it('persists Webchat media in the tool result without publishing to a channel adapter', async () => {
@@ -155,6 +159,7 @@ describe('send_media', () => {
 
   it('rejects a media:// URI that does not belong to the active conversation', async () => {
     imageGenerationReferencesMediaUriMock.mockReturnValue(false);
+    browserScreenshotReferencesMediaUriMock.mockReturnValue(false);
     const tool = createSendMediaTool(
       '/tmp/workspace',
       { publishOutbound: vi.fn() } as any,
@@ -165,6 +170,35 @@ describe('send_media', () => {
 
     expect(result.content[0]?.text).toContain('not available in this conversation');
     expect(readMediaBufferMock).not.toHaveBeenCalled();
+  });
+
+  it('sends a conversation-scoped saved browser screenshot media:// URI to external channels', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const id = 'browser-shot-order---123.jpg';
+    const uri = `media://outbound/${id}`;
+    browserScreenshotReferencesMediaUriMock.mockReturnValue(true);
+    readMediaBufferMock.mockResolvedValue({ buffer: jpeg, path: `/state/media/outbound/${id}` });
+    const publishOutbound = vi.fn().mockResolvedValue(undefined);
+    const tool = createSendMediaTool(
+      '/tmp/workspace',
+      { publishOutbound } as any,
+      () => ({ channel: 'telegram', chatId: '98765', conversationId: 'conv-shot' }),
+    );
+
+    const result = await tool.execute('call-browser-shot', { filePath: uri, caption: 'Order confirmation' });
+
+    expect(browserScreenshotReferencesMediaUriMock).toHaveBeenCalledWith('conv-shot', uri);
+    expect(publishOutbound).toHaveBeenCalledWith(expect.objectContaining({
+      channel: 'telegram',
+      chat_id: '98765',
+      content: 'Order confirmation',
+      mediaType: 'photo',
+      mediaUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),
+    }));
+    expect(result.details).toMatchObject({
+      caption: 'Order confirmation',
+      media: [{ id, type: 'photo', mimeType: 'image/jpeg', uri }],
+    });
   });
 
   it('sends a conversation-scoped endpoint-file:// photo handle and persists it as outbound media', async () => {

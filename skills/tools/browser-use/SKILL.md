@@ -30,6 +30,17 @@ Use the live page to carry out the user's request and stop as soon as you verify
 - For popups or new tabs, start waiting before clicking or inspect `await page.tabs()` and verify the new tab's URL and contents before acting.
 - Keep `state.set(key, value)` / `state.get(key)` free of secrets, passwords, codes, or raw payment credentials. Do not close the browser while waiting on the user.
 
+## Key-Page Screenshots (User-Visible Evidence)
+
+Decide selectively when a screenshot genuinely helps the user verify progress or inspect the outcome—do not screenshot every step.
+- **Internal check vs. saved screenshot**: Use plain `await page.screenshot()` (or `page.observe({ som: true })`) when you only need to inspect the page yourself. Use `await page.screenshot({ save: true, label: "Order confirmation" })` when capturing a key milestone page to show the user.
+- **When to save**:
+  - The user explicitly asks for a screenshot or visual proof.
+  - Key milestones: final results/charts/tables, pre-submit review or confirmation screen, post-action receipt/success page, or an unexpected error page you need to explain.
+- **Restraint**: Typically save **1–3 key pages** per task (viewport by default; use `fullPage: true` only when the user needs the full vertical page).
+- **Never save sensitive screens**: Do not save screenshots of login password forms, OTP/2FA verification screens, payment/card entry pages, or pages exposing credentials/personal secrets (runtime guardrails also block these—use `await user.takeover(...)` instead).
+- **Delivering to messaging channels**: Saved screenshots return a conversation-scoped `media://outbound/...` URI and attach automatically in the web/desktop console. On messaging channels (Telegram, Weixin, etc.), call `send_media({ filePath: uri, caption })` only for the key image(s) the user should receive directly in chat.
+
 ## Bulk Script Discipline (Multi-Page & Data-Heavy Tasks)
 
 For multi-page lists, tables, counts, rankings, or cross-page aggregations:

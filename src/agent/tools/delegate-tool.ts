@@ -392,6 +392,9 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         }
         return { content: [{ type: 'text' as const, text: [result.summary,
           hostFacts ? formatBrowserHostFacts(hostFacts) : '',
+          browserArtifacts.length
+            ? `Saved browser screenshots: ${browserArtifacts.map(file => `${JSON.stringify(file.title)} (${file.uri ?? file.artifactId})`).join(', ')}`
+            : '',
           result.browserAssistance
             ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying. Once the user confirms completion, resume with mode="browser" and resumeId="${browserChildId}".`
             : '',

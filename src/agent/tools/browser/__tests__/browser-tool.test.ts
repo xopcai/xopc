@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { projectBrowserActivityDetails } from '@xopcai/gateway-contract';
 
 import type { BrowserSessionManager } from '../../../../browser/engine/browser-session-manager.js';
 import { executeWithSecretProtection } from '../../executor.js';
@@ -118,6 +119,62 @@ describe('createBrowserTool', () => {
       url: 'https://app.example/login',
       title: 'Sign in',
     });
+  });
+
+  it('attaches saved key-page screenshots as media and projectable artifacts', async () => {
+    const sessionManager = {
+      getSessionId: () => 'sess-5',
+      executeScript: vi.fn(async () => ({
+        ok: true,
+        sessionId: 'sess-5',
+        backendKind: 'playwright' as const,
+        factsHeader: '[Browser | playwright | https://shop.example/order/1024]',
+        text: '[Browser | playwright | https://shop.example/order/1024]\nResult: {"saved":true}',
+        images: [{ data: 'ZmFrZQ==', mimeType: 'image/jpeg' }],
+        savedScreenshots: [{
+          id: 'browser-shot-order---abc.jpg',
+          uri: 'media://outbound/browser-shot-order---abc.jpg',
+          path: '/tmp/media/outbound/browser-shot-order---abc.jpg',
+          name: 'Order confirmation.jpg',
+          label: 'Order confirmation',
+          mimeType: 'image/jpeg' as const,
+          size: 4096,
+          sha256: 'a'.repeat(64),
+          url: 'https://shop.example/order/1024',
+          title: 'Order #1024',
+          fullPage: false,
+          savedAt: 1_700_000_000_000,
+        }],
+      })),
+    } as unknown as BrowserSessionManager;
+
+    const tool = createBrowserTool({
+      sessionManager,
+      getTaskId: () => 'conv-5',
+    });
+
+    const res = await tool.execute('tc-5', { code: 'return await page.screenshot({ save: true, label: "Order confirmation" });' });
+    expect(res.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('media://outbound/browser-shot-order---abc.jpg'),
+    });
+    expect(res.details).toMatchObject({
+      ok: true,
+      media: [expect.objectContaining({
+        id: 'browser-shot-order---abc.jpg',
+        type: 'photo',
+        uri: 'media://outbound/browser-shot-order---abc.jpg',
+      })],
+      artifacts: [expect.objectContaining({
+        artifactId: 'browser-shot-order---abc.jpg',
+        title: 'Order confirmation',
+        kind: 'image',
+        uri: 'media://outbound/browser-shot-order---abc.jpg',
+      })],
+    });
+    const projected = projectBrowserActivityDetails(res.details);
+    expect(projected?.artifacts).toHaveLength(1);
+    expect(projected?.artifacts?.[0]?.uri).toBe('media://outbound/browser-shot-order---abc.jpg');
   });
 
   it('blocks secret-ref handles spliced into browser code and restores unused secret references', async () => {

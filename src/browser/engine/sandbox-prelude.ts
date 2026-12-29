@@ -6,6 +6,8 @@
  * references ever cross into the VM heap.
  */
 
+import type { SavedBrowserScreenshot } from './screenshot-guard.js';
+
 export type SerializedRegExp = { __re: string; flags: string };
 export type SerializedDate = { __date: number };
 
@@ -32,6 +34,7 @@ export interface BrowserRpcResponse {
   value?: unknown;
   url?: string;
   image?: { data: string; mimeType: string };
+  savedScreenshot?: SavedBrowserScreenshot;
 }
 
 export const BROWSER_SANDBOX_PRELUDE = `

@@ -10,7 +10,9 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase, isXopcDatabaseOpen, runSqliteWriteTransaction } from '../storage/sqlite/index.js';
+import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { isAvailableDeliverable } from '../tasks/task-deliverables.js';
+import { BROWSER_SCREENSHOT_FILE_PREFIX, deleteS3MediaObject, isS3MediaStorageEnabled } from './blob-storage.js';
 import { resolveMediaBufferPath } from './store.js';
 import { tryParseMediaUri } from './uri.js';
 
@@ -104,6 +106,92 @@ export function taskOutcomeReferencesMediaUri(taskId: string, uri: string): bool
 }
 
 const IMAGE_ARTIFACT_ID_RE = /^image-([a-f0-9]{64})-\d+\.[a-z0-9]+$/i;
+const MAX_TRACKED_SCREENSHOT_CONVERSATIONS = 200;
+const MAX_TRACKED_SCREENSHOTS_PER_CONVERSATION = 32;
+const recentBrowserScreenshotsByConversation = new Map<string, Map<string, string | null>>();
+
+function currentTranscriptIdOrNull(conversationId: string): string | null {
+  if (!isXopcDatabaseOpen()) return null;
+  try {
+    return readCurrentTranscriptId(getSqliteDatabase(), conversationId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Record a conversation-scoped saved browser screenshot URI so same-turn `send_media`
+ * and `/api/media/read` requests can authorize it before the transcript row is flushed.
+ * Bound to the active `transcriptId` when SQLite is open so session resets/deletes
+ * immediately invalidate prior entries.
+ */
+export function recordConversationBrowserScreenshotUri(conversationId: string, uri: string): void {
+  const conv = conversationId.trim();
+  const normalized = uri.trim();
+  if (!conv || !normalized) return;
+  const parsed = tryParseMediaUri(normalized);
+  if (parsed?.bucket !== 'outbound' || !parsed.id.startsWith(BROWSER_SCREENSHOT_FILE_PREFIX)) return;
+
+  const transcriptId = currentTranscriptIdOrNull(conv);
+  let map = recentBrowserScreenshotsByConversation.get(conv);
+  if (map) {
+    recentBrowserScreenshotsByConversation.delete(conv);
+  } else {
+    map = new Map<string, string | null>();
+  }
+  map.delete(normalized);
+  map.set(normalized, transcriptId);
+  while (map.size > MAX_TRACKED_SCREENSHOTS_PER_CONVERSATION) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  recentBrowserScreenshotsByConversation.set(conv, map);
+  while (recentBrowserScreenshotsByConversation.size > MAX_TRACKED_SCREENSHOT_CONVERSATIONS) {
+    const oldestConv = recentBrowserScreenshotsByConversation.keys().next().value;
+    if (oldestConv === undefined) break;
+    recentBrowserScreenshotsByConversation.delete(oldestConv);
+  }
+}
+
+export function clearConversationBrowserScreenshotUris(conversationId?: string): void {
+  if (conversationId) {
+    recentBrowserScreenshotsByConversation.delete(conversationId.trim());
+  } else {
+    recentBrowserScreenshotsByConversation.clear();
+  }
+}
+
+export function browserScreenshotReferencesMediaUri(conversationId: string, uri: string): boolean {
+  const conv = conversationId.trim();
+  const normalized = uri.trim();
+  if (!conv || !normalized) return false;
+  const parsed = tryParseMediaUri(normalized);
+  if (parsed?.bucket !== 'outbound' || !parsed.id.startsWith(BROWSER_SCREENSHOT_FILE_PREFIX)) return false;
+
+  const tracked = recentBrowserScreenshotsByConversation.get(conv);
+  if (tracked?.has(normalized)) {
+    const recordedTranscriptId = tracked.get(normalized) ?? null;
+    if (!isXopcDatabaseOpen() || recordedTranscriptId === null) {
+      return true;
+    }
+    const activeTranscriptId = currentTranscriptIdOrNull(conv);
+    if (activeTranscriptId && activeTranscriptId === recordedTranscriptId) {
+      return true;
+    }
+    tracked.delete(normalized);
+  }
+  if (!isXopcDatabaseOpen()) return false;
+  const escaped = JSON.stringify(normalized).replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
+  const row = getSqliteDatabase().prepare(
+    `SELECT 1 AS referenced FROM transcript_entries e
+     JOIN transcripts t ON t.transcript_id = e.transcript_id
+     JOIN sessions s ON s.conversation_id = t.conversation_id AND s.active_transcript_id = t.transcript_id
+     WHERE s.conversation_id = ? AND e.payload_json LIKE ? ESCAPE '\\'
+     LIMIT 1`,
+  ).get(conv, `%${escaped}%`) as { referenced?: number } | undefined;
+  return row?.referenced === 1;
+}
 
 export function imageGenerationReferencesMediaUri(conversationId: string, uri: string): boolean {
   const normalized = uri.trim();
@@ -171,9 +259,16 @@ export async function deleteMediaUris(uris: Iterable<string>, options?: { strict
     const parsed = tryParseMediaUri(uri);
     if (!parsed) continue;
     try {
+      let shouldDeleteRemote = false;
       runSqliteWriteTransaction(() => {
-        if (!isMediaUriReferencedByLiveSession(uri)) rmSync(resolveMediaBufferPath(parsed.id, parsed.bucket), { force: true });
+        if (!isMediaUriReferencedByLiveSession(uri)) {
+          rmSync(resolveMediaBufferPath(parsed.id, parsed.bucket), { force: true });
+          shouldDeleteRemote = true;
+        }
       });
+      if (shouldDeleteRemote && isS3MediaStorageEnabled()) {
+        await deleteS3MediaObject({ bucket: parsed.bucket, id: parsed.id });
+      }
     } catch (error) {
       if (options?.strict) throw error;
     }
@@ -181,6 +276,7 @@ export async function deleteMediaUris(uris: Iterable<string>, options?: { strict
 }
 
 export async function deleteMediaForDeletedConversation(conversationId: string): Promise<void> {
+  clearConversationBrowserScreenshotUris(conversationId);
   // Deletion archives transcript rows, so cleanup can read them after the HTTP response.
   await setImmediate();
   if (!isXopcDatabaseOpen()) return;

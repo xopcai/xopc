@@ -2,6 +2,7 @@ import { pendingTranscriptReferencesMediaUri } from '../agent/inbound/attachment
 import { FileServiceError } from '../files/file-service.js';
 import { resolveMediaReference } from '../media/media-reference.js';
 import {
+  browserScreenshotReferencesMediaUri,
   imageGenerationReferencesMediaUri,
   messagesReferenceMediaUri,
   taskOutcomeReferencesMediaUri,
@@ -27,6 +28,7 @@ export async function resolveScopedMediaReference(
       || taskResultReferencesMediaUri(conversationId, media.uri)
       || turnOutcomeReferencesMediaUri(conversationId, media.uri)
       || imageGenerationReferencesMediaUri(conversationId, media.uri)
+      || browserScreenshotReferencesMediaUri(conversationId, media.uri)
     : false;
   const taskReferencesUri = taskId && new TaskRepository().get(taskId)
     ? taskOutcomeReferencesMediaUri(taskId, media.uri) || new TaskContextRepository().list(taskId)
