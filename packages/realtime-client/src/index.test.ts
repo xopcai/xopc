@@ -748,6 +748,49 @@ describe('RealtimeClient M3 unified state machine', () => {
     client.disconnect();
   });
 
+  it('notifies endpointBinding.onAuthenticationFailed on 4401 endpoint auth close', async () => {
+    const sockets: FakeSocket[] = [];
+    const onAuthenticationFailed = vi.fn();
+    const client = new RealtimeClient({
+      clientId: 'c1',
+      clientKind: 'web',
+      getWebSocketUrl: () => 'ws://gateway/realtime',
+      issueTicket: async () => issuedTicket(),
+      createWebSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    client.setEndpoint({
+      createHello: async () => ({
+        principalId: 'p1',
+        endpointId: 'e1',
+        connectionInstanceId: crypto.randomUUID(),
+        displayName: 'Web',
+        kind: 'web',
+        platform: 'web',
+        appVersion: '1.0.0',
+        availability: 'foreground',
+        nonce: 'n1',
+        signedAt: Date.now(),
+        signature: 'sig',
+        tools: [],
+      }),
+      onReady: vi.fn(),
+      onMessage: vi.fn(),
+      onAuthenticationFailed,
+    });
+    client.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0]!.open();
+    sockets[0]!.onclose?.({ code: 4401, reason: 'Realtime endpoint authentication failed' });
+
+    expect(onAuthenticationFailed).toHaveBeenCalledWith('Realtime endpoint authentication failed');
+    expect(client.getTransportState().phase).toBe('blocked');
+    client.disconnect();
+  });
+
   it('parks non-loopback offline targets without issuing tickets, while probing loopback', async () => {
     vi.useFakeTimers();
     const issueRemoteTicket = vi.fn(async () => issuedTicket());

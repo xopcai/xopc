@@ -43,6 +43,7 @@ import {
 import { HTML_PREVIEW_PATH } from '../html-preview-shell.js';
 import { buildGatewayConsoleCspHeader, hasOpaqueSandboxCsp } from '../security/csp.js';
 import { checkBrowserOrigin } from '../security/origin-check.js';
+import { getStaticUiBuildId } from './lib/static-ui.js';
 import { isChromeExtensionOrigin } from '../security/origin-check.js';
 import { BROWSER_EXTENSION_ID } from '../../browser/extension-identity.js';
 import { listDevices } from '../../storage/sqlite/device-access-repository.js';
@@ -111,6 +112,39 @@ function isPublicOnP2p(c: Context): boolean {
   const { method, path } = c.req;
   return isP2pPublicRoute(method, path) || (['GET', 'HEAD'].includes(method)
     && (path === HTML_PREVIEW_PATH || isExtensionGatewayUiAssetPath(path)));
+}
+
+/**
+ * Returns true only for Cloud Cell HTTP routes whose handler immediately depends
+ * on the `xopc-cloud` model catalog (model picker, provider metadata, LLM turn
+ * dispatch, voice/media generation). First-screen metadata routes (`/api/sessions`,
+ * `/api/realtime/tickets`, `/api/agents`, `/api/config`, etc.) must not stall
+ * waiting on an outbound model-gateway network fetch.
+ */
+export function requestRequiresWarmCloudCatalog(method: string, path: string): boolean {
+  if (
+    path === '/api/models'
+    || path.startsWith('/api/models/')
+    || path === '/api/providers'
+    || path.startsWith('/api/providers/')
+    || path.startsWith('/api/voice/')
+    || path.startsWith('/api/image-generation/')
+    || path.startsWith('/api/video-generation/')
+    || path.startsWith('/api/music-generation/')
+  ) {
+    return true;
+  }
+  if (method === 'POST') {
+    if (
+      /^\/api\/sessions\/[^/]+\/inputs$/.test(path)
+      || /^\/api\/side-chats\/[^/]+\/inputs$/.test(path)
+      || path === '/api/tasks'
+      || /^\/api\/tasks\/[^/]+\/inputs$/.test(path)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function createHonoApp(config: HonoAppConfig): Hono {
@@ -242,7 +276,10 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     const edgeModelToken = c.req.header(CLOUD_CELL_MODEL_TOKEN_HEADER)?.trim();
     if (edgeModelToken) {
       ingestCloudCellModelToken(edgeModelToken, c.req.header(CLOUD_CELL_MODEL_ROUTER_URL_HEADER));
-      await ensureCloudCellCatalogWarm().catch(() => {});
+      const warmPromise = ensureCloudCellCatalogWarm().catch(() => {});
+      if (requestRequiresWarmCloudCatalog(c.req.method, c.req.path)) {
+        await warmPromise;
+      }
     }
     return next();
   });
@@ -304,6 +341,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     exposeHeaders: [
       'Mcp-Session-Id', 'WWW-Authenticate', 'MCP-Protocol-Version',
       MIN_CLIENT_VERSION_HEADER, RECOMMENDED_CLIENT_VERSION_HEADER,
+      'X-Xopc-Web-Build',
     ],
     credentials: true,
     maxAge: 86400,
@@ -338,6 +376,10 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     c.header('X-XSS-Protection', '1; mode=block');
     // microphone=(self): allow same-origin chat voice (composer). microphone=() breaks packaged Electron loading the gateway SPA.
     c.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    if (c.req.path.startsWith('/api/')) {
+      const webBuild = getStaticUiBuildId();
+      if (webBuild) c.header('X-Xopc-Web-Build', webBuild);
+    }
     // Share documents and attachments own their script and sandbox policies.
     if (!c.res.headers.has('Content-Security-Policy')) {
       c.header('Content-Security-Policy', gatewayConsoleCsp);
@@ -610,9 +652,11 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     channelRateLimitMiddleware,
   });
 
-  const prewarm = prewarmStaticUiCache();
-  if (prewarm.loaded > 0) {
-    log.debug({ loaded: prewarm.loaded, missing: prewarm.missing }, 'Static UI cache prewarmed');
+  if (!isCloudCellMode()) {
+    const prewarm = prewarmStaticUiCache();
+    if (prewarm.loaded > 0) {
+      log.debug({ loaded: prewarm.loaded, missing: prewarm.missing }, 'Static UI cache prewarmed');
+    }
   }
 
   app.route('/', authenticated);

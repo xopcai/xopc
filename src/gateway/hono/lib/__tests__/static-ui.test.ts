@@ -68,6 +68,24 @@ describe('static-ui cache', () => {
     expect(staticUi.getStaticUiCacheStats().entries).toBe(0);
   });
 
+  it('computes a stable build id from index.html and updates when index.html changes', async () => {
+    const indexPath = join(tempRoot, 'index.html');
+    writeFileSync(indexPath, '<html><script src="/assets/index-111.js"></script></html>', 'utf8');
+    const staticUi = await loadStaticUi();
+    staticUi.clearStaticUiCacheForTests();
+
+    const firstId = staticUi.getStaticUiBuildId();
+    expect(firstId).toMatch(/^[0-9a-f]{16}$/);
+    expect(staticUi.getStaticUiBuildId()).toBe(firstId);
+
+    // Ensure mtime advances even on coarse filesystems.
+    writeFileSync(indexPath, '<html><script src="/assets/index-222.js"></script></html>', 'utf8');
+    staticUi.clearStaticUiCacheForTests();
+    const secondId = staticUi.getStaticUiBuildId();
+    expect(secondId).toMatch(/^[0-9a-f]{16}$/);
+    expect(secondId).not.toBe(firstId);
+  });
+
   it('prewarms default UI entrypoints', async () => {
     writeFileSync(join(tempRoot, 'favicon.ico'), 'ico', 'utf8');
     writeFileSync(join(tempRoot, 'logo.svg'), '<svg/>', 'utf8');

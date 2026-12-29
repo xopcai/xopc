@@ -3,13 +3,18 @@ import { useEffect } from 'react';
 import { prepareGatewayRealtimeEndpoint } from '@/features/gateway/gateway-realtime';
 import { getWebClientMetadata } from '@/lib/client-metadata';
 import { isElectron } from '@/lib/electron-env';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { DESKTOP_ENDPOINT_TOOL_DEFINITIONS } from './desktop-tools';
 import { EndpointToolConfirmationDialog } from './confirmation-dialog';
 import { EndpointToolHost } from './host';
 import { EndpointReenrollmentDialog } from './reenrollment-dialog';
 import { requestEndpointReenrollment, settleEndpointReenrollment } from './reenrollment-store';
 import { WEB_ENDPOINT_TOOL_DEFINITIONS } from './tools';
-import { publishEndpointTurnClaim, clearEndpointTurnClaim } from './turn-claim';
+import {
+  clearEndpointTurnClaim,
+  publishEndpointTurnClaim,
+  registerEndpointTurnClaimRecovery,
+} from './turn-claim';
 
 export function EndpointToolBridge() {
   useEffect(() => {
@@ -26,9 +31,14 @@ export function EndpointToolBridge() {
         } catch { if (!stopped) clearEndpointTurnClaim(); }
       };
       void sync();
+      const unregisterRecovery = registerEndpointTurnClaimRecovery({
+        recover: () => { void sync(); },
+        isWaking: () => useGatewayStore.getState().cloudWaking,
+      });
       const timer = window.setInterval(() => { void sync(); }, 1000);
       return () => {
         stopped = true;
+        unregisterRecovery();
         window.clearInterval(timer); clearEndpointTurnClaim();
       };
     }

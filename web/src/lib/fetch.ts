@@ -1,3 +1,8 @@
+import {
+  WEB_BUILD_HEADER,
+  observeWebBuildHeader,
+  reportWebClientUpdateRequired,
+} from '@/features/gateway/web-update-monitor';
 import { getWebClientMetadataHeaders } from '@/lib/client-metadata';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { formatApiHttpError } from '@/lib/http-error-message';
@@ -85,6 +90,22 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 
   for (;;) {
     const res = await fetch(input, { ...init, credentials: 'same-origin', redirect: 'error', headers });
+    observeWebBuildHeader(res.headers.get(WEB_BUILD_HEADER));
+
+    if (res.status === 426) {
+      reportWebClientUpdateRequired('protocol');
+      return res;
+    }
+
+    if (res.status === 400) {
+      const payload = (await res.clone().json().catch(() => null)) as {
+        error?: { code?: string };
+      } | null;
+      if (payload?.error?.code === 'INVALID_CLIENT_METADATA') {
+        reportWebClientUpdateRequired('protocol');
+      }
+      return res;
+    }
 
     if (res.status === 401) {
       engageAuthBarrier();

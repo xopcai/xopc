@@ -211,6 +211,7 @@ export interface RealtimeEndpointBinding {
   onReady: (endpoint: { endpointId: string; turnToken: string }) => void;
   onMessage: (message: ServerEndpointMessage) => void;
   onDisconnected?: () => void;
+  onAuthenticationFailed?: (reason: string) => void;
 }
 
 function frameText(data: unknown): string {
@@ -1157,8 +1158,12 @@ export class RealtimeClient {
       // its code and reason can decide whether reconnecting is safe.
       socket.onerror = () => {};
       socket.onclose = (event) => {
+        const reason = event.reason || `WebSocket closed (${event.code ?? 0})`;
+        if (event.code === 4401 && /endpoint/i.test(reason)) {
+          this.endpointBinding?.onAuthenticationFailed?.(reason);
+        }
         failAttempt(
-          event.reason || `WebSocket closed (${event.code ?? 0})`,
+          reason,
           classifyBlockedCloseCode(event.code, event.reason),
         );
       };

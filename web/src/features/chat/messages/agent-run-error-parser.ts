@@ -146,6 +146,14 @@ export function parseAgentRunError(text: string): AgentRunErrorPayload | null {
     };
   }
 
+  if (/^Endpoint connection is not (?:ready|active)\b/i.test(trimmed)) {
+    return {
+      kind: 'send_failed',
+      code: 'send_failed',
+      message: trimmed,
+    };
+  }
+
   const provider = /OAuth refresh failed for ([\w-]+)/i.exec(trimmed)?.[1];
   const code = /invalid_grant|invalid.api.key|unauthorized|token.*revoked|\b401\b/i.test(trimmed)
     ? 'provider_auth_invalid'

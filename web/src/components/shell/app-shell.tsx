@@ -9,6 +9,7 @@ import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider
 import { GatewayConnectLanding } from '@/components/shell/gateway-connect-landing';
 import { CloudPasskeyNudgeBanner } from '@/components/shell/cloud-passkey-nudge-banner';
 import { CloudWakingBanner } from '@/components/shell/cloud-waking-banner';
+import { WebUpdateBanner } from '@/components/shell/web-update-banner';
 import { PrimaryAppHeader } from '@/components/shell/primary-app-header';
 import { SecondaryRouteFallback } from '@/components/shell/route-fallbacks';
 import { SidebarColumn } from '@/components/shell/sidebar-column';
@@ -347,6 +348,7 @@ function AppShellContent() {
       <div className="app-chrome-shell flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WindowsTitlebar />
         <TopBannerStack>
+          <WebUpdateBanner />
           <CloudWakingBanner />
           <CloudPasskeyNudgeBanner />
           <ElectronGatewayExitBanner />

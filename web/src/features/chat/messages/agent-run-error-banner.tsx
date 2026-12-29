@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import { WorkingDirectoryPickerModal } from '@/features/fs/working-directory-picker-modal';
+import { reconnectGatewayRealtime } from '@/features/gateway/gateway-realtime';
 import {
   recoverSessionEnvironment,
   relocateProjectWorkspace,
@@ -298,9 +299,15 @@ function AgentRunErrorCard({
             {m.runRecovery.retry}
           </button>
           ) : null}
-          <button type="button" className="min-h-9 rounded-md px-3 text-xs text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => navigate('/settings/capabilities/models')}>
-            {m.runRecovery.models}
-          </button>
+          {payload.code === 'send_failed' ? (
+            <button type="button" className="min-h-9 rounded-md px-3 text-xs text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => reconnectGatewayRealtime()}>
+              {m.runRecovery.reconnect}
+            </button>
+          ) : (
+            <button type="button" className="min-h-9 rounded-md px-3 text-xs text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => navigate('/settings/capabilities/models')}>
+              {m.runRecovery.models}
+            </button>
+          )}
         </div>
       ) : quotaExhausted ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
