@@ -39,6 +39,7 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.release.outputs.version }}
       build_number: ${{ steps.release.outputs.build_number }}
@@ -128,14 +129,38 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v6
+      - name: Cache native iOS CLI tools
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: |
+            /opt/homebrew/Cellar/xcodegen
+            /opt/homebrew/Cellar/swiftformat
+            /opt/homebrew/Cellar/swiftlint
+          key: ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-${{ needs.prepare.outputs.test_evidence != '' && 'xcodegen' || 'all' }}
+          restore-keys: |
+            ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-all
+            ios-cli-tools-v1-${{ runner.os }}-${{ runner.arch }}-xcode26.5-
       - name: Install native iOS tools
         env:
           HAS_TEST_EVIDENCE: ${{ needs.prepare.outputs.test_evidence != '' }}
         run: |
           if [[ "$HAS_TEST_EVIDENCE" == true ]]; then
-            brew install xcodegen
+            required_tools=(xcodegen)
           else
-            brew install xcodegen swiftformat swiftlint
+            required_tools=(xcodegen swiftformat swiftlint)
+          fi
+          missing=()
+          for tool in "${required_tools[@]}"; do
+            if [[ -d "/opt/homebrew/Cellar/$tool" ]]; then
+              brew link --overwrite --quiet "$tool" || true
+            fi
+            if ! command -v "$tool" >/dev/null 2>&1 || ! "$tool" --version >/dev/null 2>&1; then
+              missing+=("$tool")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            brew install "${missing[@]}"
           fi
       - name: Check formatting
         if: needs.prepare.outputs.test_evidence == ''
@@ -178,9 +203,9 @@ jobs:
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/xopc-derived-data-sim
-          key: ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-${{ hashFiles('apps/mobile-ios/**/*.swift') }}
+          key: ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-${{ hashFiles('apps/mobile-ios/project.yml', 'apps/mobile-ios/**/*.swift') }}
           restore-keys: |
-            ios-sim-dd-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved', 'apps/mobile-ios/project.yml') }}-
+            ios-sim-dd-v2-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-
       - name: Run simulator tests
         if: needs.prepare.outputs.test_evidence == ''
         uses: ./.github/actions/ios-simulator-tests
@@ -241,6 +266,15 @@ jobs:
           cp "$share_profile_path" "$profile_dir/$share_profile_uuid.mobileprovision"
           echo "share_profile_uuid=$share_profile_uuid" >> "$GITHUB_OUTPUT"
 
+      - name: Cache Xcode release DerivedData
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/xopc-derived-data-release
+          key: ios-release-dd-v1-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-${{ hashFiles('apps/mobile-ios/project.yml', 'apps/mobile-ios/**/*.swift') }}
+          restore-keys: |
+            ios-release-dd-v1-xcode26.5-${{ runner.arch }}-${{ hashFiles('apps/mobile-ios/**/Package.resolved') }}-
+
       - name: Archive and export signed IPA
         working-directory: apps/mobile-ios
         env:
@@ -250,10 +284,12 @@ jobs:
           archive_path="$RUNNER_TEMP/XopcMobile.xcarchive"
           export_path="$RUNNER_TEMP/xopc-native-ios-export"
           options_path="$RUNNER_TEMP/ExportOptions.plist"
+          derived_data_path="$RUNNER_TEMP/xopc-derived-data-release"
           xcodebuild \
             -skipPackagePluginValidation \
             -onlyUsePackageVersionsFromResolvedFile \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/xopc-swift-packages" \
+            -derivedDataPath "$derived_data_path" \
             -project XopcMobile.xcodeproj \
             -scheme XopcMobile \
             -configuration Release \
@@ -279,6 +315,10 @@ jobs:
           test -n "$ipa_path"
           mkdir -p dist
           cp "$ipa_path" dist/xopc-ios.ipa
+          # Prune logs and staged app bundles before actions/cache saves DerivedData.
+          rm -rf \
+            "$derived_data_path/Logs" \
+            "$derived_data_path/Build/Intermediates.noindex/ArchiveIntermediates"/*/InstallationBuildProductsLocation
 
       - name: Verify signed IPA
         working-directory: apps/mobile-ios
