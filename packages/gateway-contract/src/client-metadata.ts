@@ -87,7 +87,9 @@ export function isInteractiveUiClientKind(kind: string | undefined): boolean {
 }
 
 /** Normalizes Node's `process.platform` into a valid {@link ClientPlatform}. */
-export function normalizeNodeClientPlatform(platform: string = process.platform): ClientPlatform {
+export function normalizeNodeClientPlatform(
+  platform: string | undefined = (globalThis as { process?: { platform?: string } }).process?.platform,
+): ClientPlatform {
   if (platform === 'darwin' || platform === 'win32' || platform === 'linux') {
     return platform;
   }
