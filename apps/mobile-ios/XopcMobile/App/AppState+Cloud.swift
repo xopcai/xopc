@@ -223,6 +223,23 @@ extension AppState {
         }
     }
 
+    func matchingLocalProfileForPairing(_ connection: GatewayPairedConnection) throws -> GatewayProfile? {
+        if gatewayProfiles.contains(where: {
+            !$0.isCloud
+                && $0.baseURL == connection.storedOrigin
+                && GatewayPairingService.shared.gatewayID(profileID: $0.id) != nil
+                && GatewayPairingService.shared.gatewayID(profileID: $0.id) != connection.gatewayID
+        }) {
+            throw GatewayPairingError.identityMismatch
+        }
+        return gatewayProfiles.first {
+            guard !$0.isCloud else { return false }
+            let pairedGatewayID = GatewayPairingService.shared.gatewayID(profileID: $0.id)
+            return pairedGatewayID == connection.gatewayID
+                || (pairedGatewayID == nil && $0.baseURL == connection.storedOrigin)
+        }
+    }
+
     func deleteCloudAccount() async throws {
         guard let profile = cloudProfile else {
             throw CloudAuthError.unauthorized(nil)

@@ -398,4 +398,50 @@ describe('executeToolWithProtection secret-ref consumption & output scrubbing', 
     expect(getSecretRefInjection('steps[1].value')).toBeUndefined();
     expect((res.content[0] as { text: string }).text).toBe('country=China pwd=[REDACTED]');
   });
+
+  it('invokes onToolMutatedState for workspace-mutating and unknown-scope tools while skipping read-only tools', async () => {
+    const mutated: Array<{ toolName: string; mutationScope: string }> = [];
+    const onToolMutatedState = (info: { toolName: string; mutationScope: string }) => {
+      mutated.push(info);
+    };
+
+    const readTool = {
+      name: 'read_file',
+      description: 'read',
+      parameters: { type: 'object', properties: {} },
+      mutatesWorkspace: false,
+      mutationScope: 'none',
+      execute: async () => ({ content: [{ type: 'text', text: 'ok' }], details: {} }),
+    } as unknown as AgentTool<any, any>;
+
+    const writeTool = {
+      name: 'write_file',
+      description: 'write',
+      parameters: { type: 'object', properties: {} },
+      mutatesWorkspace: true,
+      mutationScope: 'workspace',
+      execute: async () => ({ content: [{ type: 'text', text: 'written' }], details: {} }),
+    } as unknown as AgentTool<any, any>;
+
+    const failingShellTool = {
+      name: 'exec_command',
+      description: 'shell',
+      parameters: { type: 'object', properties: {} },
+      mutationScope: 'unknown',
+      execute: async () => {
+        throw new Error('non-zero exit after partial write');
+      },
+    } as unknown as AgentTool<any, any>;
+
+    await executeToolWithProtection(readTool, 'tc-r', {}, undefined, undefined, { onToolMutatedState, enableRetry: false });
+    await executeToolWithProtection(writeTool, 'tc-w', {}, undefined, undefined, { onToolMutatedState, enableRetry: false });
+    await expect(
+      executeToolWithProtection(failingShellTool, 'tc-s', {}, undefined, undefined, { onToolMutatedState, enableRetry: false }),
+    ).rejects.toThrow(/partial write/);
+
+    expect(mutated).toEqual([
+      { toolName: 'write_file', mutationScope: 'workspace' },
+      { toolName: 'exec_command', mutationScope: 'unknown' },
+    ]);
+  });
 });

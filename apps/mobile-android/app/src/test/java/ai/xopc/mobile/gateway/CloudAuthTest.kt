@@ -602,4 +602,143 @@ class CloudAuthTest {
     assertEquals("capabilities", connectorTarget?.kind)
     assertEquals("connections", connectorTarget?.id)
   }
+
+  @Test
+  fun detectsCloudDownloadQrSeparatelyFromPairingLinks() {
+    assertTrue(PairingProtocol.isPairingLink("https://link.xopc.ai/c#abc"))
+    assertFalse(PairingProtocol.isPairingLink("https://xopc.ai/zh#download"))
+    assertTrue(PairingProtocol.isCloudDownloadUrl("https://xopc.ai/zh#download"))
+    assertTrue(PairingProtocol.isCloudDownloadUrl("https://xopc.ai/en#download"))
+    assertTrue(PairingProtocol.isCloudDownloadUrl("https://www.xopc.ai/zh#download"))
+    assertFalse(PairingProtocol.isCloudDownloadUrl("https://link.xopc.ai/c#abc"))
+    assertFalse(PairingProtocol.isCloudDownloadUrl("https://example.com"))
+
+    try {
+      PairingProtocol.readInvitation("https://xopc.ai/zh#download")
+      fail("Expected CLOUD_DOWNLOAD_QR")
+    } catch (expected: IllegalArgumentException) {
+      assertEquals("CLOUD_DOWNLOAD_QR", expected.message)
+    }
+  }
+
+  @Test
+  fun cloudAccountOperationsWorkWhileLocalProfileIsActiveAndRemoveResetsStatus() {
+    val (ctx, store) = memoryStoreAndContext()
+    var bootstrapCalls = 0
+    var companionCalls = 0
+    var pauseToggled = false
+    val cloudClient = CloudAuthClient(
+      transport = CloudHttpTransport { _, path, _, _, headers ->
+        when {
+          path == "/api/cloud/bootstrap" && headers["Authorization"] == "Bearer acc-cloud-expired" ->
+            CloudHttpResponse(401, """{"error":{"code":"unauthorized"}}""")
+          path == "/api/cloud/mobile/auth/refresh" ->
+            CloudHttpResponse(200, """{"accessToken":"acc-cloud-fresh","refreshToken":"ref-cloud-2","expiresIn":3600}""")
+          path == "/api/cloud/bootstrap" -> {
+            bootstrapCalls++
+            CloudHttpResponse(
+              200,
+              """{"user":{"id":"u1","email":"ada@example.com"},"credits":{"availableCreditMicro":"5000000","minWakeCreditMicro":"10000"},"cell":{"lifecycle":"online"},"access":{"allowed":false,"status":"waitlist"}}""",
+            )
+          }
+          path == "/api/cloud/companion/devices" -> {
+            companionCalls++
+            CloudHttpResponse(200, """{"ok":true,"online":[{"deviceId":"mac-1","kind":"desktop","displayName":"MacBook","platform":"darwin","paused":false,"projects":[],"codingAgents":[]}]}""")
+          }
+          path == "/api/cloud/companion/devices/mac-1/pause" -> {
+            pauseToggled = true
+            CloudHttpResponse(200, """{"ok":true}""")
+          }
+          else -> CloudHttpResponse(200, """{"ok":true}""")
+        }
+      },
+    )
+    val fakeHttp = object : GatewayHttp {
+      override fun request(origin: String, path: String, method: String, body: String, bearer: String): String =
+        requestWithHeaders(origin, path, method, body, bearer, emptyMap())
+
+      override fun requestWithHeaders(
+        origin: String,
+        path: String,
+        method: String,
+        body: String,
+        bearer: String,
+        headers: Map<String, String>,
+      ): String = """{"status":"ok","version":"1.0.0"}"""
+    }
+
+    val session = GatewaySession(
+      context = ctx,
+      http = fakeHttp,
+      identity = DeviceIdentity(),
+      store = store,
+      linkTransport = XopcLinkTransport(context = null, store = store),
+      registerAsPrimary = false,
+      cloudAuth = cloudClient,
+      cloudWakeDelaysMs = longArrayOf(0L),
+      transientRetryDelaysMs = longArrayOf(),
+    )
+
+    // Save Cloud profile first, then also store a Local profile and activate Local as the current workspace.
+    val futureExp = System.currentTimeMillis() + 3_600_000L
+    val cloudProfile = session.activateCloudSession(
+      tokens = CloudTokens("acc-cloud-expired", "ref-cloud-1", futureExp, futureExp + 86_400_000L),
+      email = "ada@example.com",
+    )
+    CloudRuntimeStatus.beginWake()
+    CloudRuntimeStatus.markInsufficientCredits()
+    CloudRuntimeStatus.markInviteRequired(revoked = false, reason = "beta")
+
+    // Persist a local profile in catalog and switch active profile to Local directly in store, then restore.
+    val localId = UUID.randomUUID().toString()
+    val localPubKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    val localProfileJson = JSONObject()
+      .put("gatewayId", localId)
+      .put("name", "Office Mac")
+      .put("gatewayPublicKey", localPubKey)
+      .put("deviceId", UUID.randomUUID().toString())
+      .put("activeRouteId", "r1")
+      .put("kind", "self_hosted")
+      .put(
+        "routes",
+        org.json.JSONArray().put(
+          JSONObject().put("id", "r1").put("kind", "custom-https").put("url", "https://local.example.invalid"),
+        ),
+      )
+    val catalogJson = JSONObject(store.read("gateway-catalog")!!)
+    catalogJson.getJSONArray("profiles").put(localProfileJson)
+    catalogJson.put("activeGatewayId", localId)
+    store.write("gateway-catalog", catalogJson.toString())
+    store.write("profile", localProfileJson.toString())
+    store.write("identity.$localId", localPubKey)
+
+    val restored = session.restore()
+    assertEquals(localId, restored?.gatewayId)
+    assertFalse(restored!!.isCloud)
+
+    // Clear transient session state (as activate/pair does when switching to local)
+    CloudRuntimeStatus.clearTransientSessionState()
+    assertFalse(CloudRuntimeStatus.state.value.isWaking)
+    assertFalse(CloudRuntimeStatus.state.value.insufficientCredits)
+
+    // Cloud Account screen operations must still work while Local is active (including 401 refresh)!
+    val refreshedBoot = session.refreshCloudBootstrap()
+    assertNotNull(refreshedBoot)
+    assertEquals(1, bootstrapCalls)
+    assertEquals("acc-cloud-fresh", store.read("access.${cloudProfile.gatewayId}"))
+
+    val companions = session.fetchCloudCompanionDevices()
+    assertEquals(1, companionCalls)
+    assertEquals(1, companions.size)
+    assertEquals("MacBook", companions[0].displayName)
+
+    session.setCloudCompanionPaused("mac-1", true)
+    assertTrue(pauseToggled)
+
+    // Removing the inactive Cloud profile must still reset CloudRuntimeStatus while keeping Local active
+    val remaining = session.removeProfile(cloudProfile.gatewayId, skipCloudLogout = true)
+    assertEquals(localId, remaining?.gatewayId)
+    assertFalse(CloudRuntimeStatus.state.value.inviteRequired)
+    assertNull(CloudRuntimeStatus.state.value.bootstrap)
+  }
 }

@@ -41,7 +41,7 @@ import {
   TimeoutError,
 } from '../lifecycle/timeout-wrapper.js';
 import { withRetry } from '../../infra/retry.js';
-import type { XopcToolMetadata } from './metadata.js';
+import type { ToolMutationScope, XopcToolMetadata } from './metadata.js';
 import { ToolConcurrencyController, resolveToolLockMode } from './concurrency.js';
 import type { ToolConcurrencyController as ToolConcurrencyControllerType } from './concurrency.js';
 import {
@@ -129,6 +129,40 @@ export interface ToolExecutorConfig {
   restoreSecretRef?: SecretRefRestorer;
   /** Conversation scope resolver for secret ref validation. */
   getSecretConversationId?: () => string | undefined;
+  /** Optional hook invoked after a state-mutating tool executes (drives Cloud Cell RPO sync). */
+  onToolMutatedState?: (info: { toolName: string; mutationScope: ToolMutationScope }) => void;
+}
+
+const STATE_MUTATING_TOOL_NAMES = new Set<string>([
+  'write_file',
+  'apply_patch',
+  'exec_command',
+  'skill_manage',
+  'mcp_setup',
+  'image_generate',
+  'tts',
+  'music_generation',
+  'create_share',
+]);
+
+export function shouldNotifyStateMutation(tool: AgentTool<any, any>): boolean {
+  const meta = tool as AgentTool<any, any> & XopcToolMetadata;
+  if (meta.mutatesWorkspace === true && meta.mutationScope === 'workspace') return true;
+  if (meta.mutationScope === 'unknown') return true;
+  return STATE_MUTATING_TOOL_NAMES.has(tool.name);
+}
+
+function notifyToolStateMutation(
+  tool: AgentTool<any, any>,
+  onToolMutatedState: ToolExecutorConfig['onToolMutatedState'],
+): void {
+  if (!onToolMutatedState || !shouldNotifyStateMutation(tool)) return;
+  const scope = (tool as AgentTool<any, any> & XopcToolMetadata).mutationScope ?? 'unknown';
+  try {
+    onToolMutatedState({ toolName: tool.name, mutationScope: scope });
+  } catch {
+    /* never break tool execution on state-dirty notification */
+  }
 }
 
 const DEFAULT_CONFIG: ToolExecutorConfig = {
@@ -642,6 +676,7 @@ export async function executeToolWithProtection<TDetails>(
       },
     );
     recordToolLoopSuccess(toolName, params);
+    notifyToolStateMutation(tool, fullConfig.onToolMutatedState);
     log.debug(
       { tool: toolName, durationMs: Date.now() - startTime, success: true },
       'Tool execution completed',
@@ -652,6 +687,11 @@ export async function executeToolWithProtection<TDetails>(
 
     if (error instanceof ToolLoopCircuitOpenError) {
       throw error;
+    }
+
+    // Shell/unknown-scope tools can leave partial writes on disk before failing or timing out.
+    if ((tool as AgentTool<any, any> & XopcToolMetadata).mutationScope === 'unknown' || toolName === 'exec_command') {
+      notifyToolStateMutation(tool, fullConfig.onToolMutatedState);
     }
 
     if (error instanceof TimeoutError) {

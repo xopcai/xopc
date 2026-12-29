@@ -31,11 +31,13 @@ struct GatewayProfilesView: View {
     @State private var probeRequests: [String: UUID] = [:]
     @State private var pathSnapshots: [String: XopcLinkPathSnapshot] = [:]
     @State private var reprobingProfiles: Set<String> = []
-    @State private var showingAddSheet = false
-    @State private var pendingAddAction: PendingAddConnectionAction?
+    @State private var showingScanner = false
+    @State private var pendingScannedLink: String?
     @State private var showingCloudAccount = false
-    @State private var editorLaunchMode: GatewayPairingLaunchMode?
+    @State private var editorRequest: GatewayPairingRequest?
+    @State private var dismissAfterPairing = false
     @State private var activationProfile: GatewayProfile?
+    @State private var switchError: String?
     @State private var deleteProfile: GatewayProfile?
     @State private var detailProfile: GatewayProfile?
     @State private var renameProfile: GatewayProfile?
@@ -61,241 +63,270 @@ struct GatewayProfilesView: View {
 private extension GatewayProfilesView {
     var profilesContent: some View {
         NavigationStack {
-            List {
-                Section(localized("connections_section_cloud")) {
-                    if let cloudProfile {
-                        CloudConnectionRow(
-                            profile: cloudProfile,
-                            isActive: cloudProfile.id == activeProfileID,
-                            isSwitching: activationProfile?.id == cloudProfile.id,
-                            probe: probeStates[cloudProfile.id],
-                            onSelect: {
-                                guard cloudProfile.id != activeProfileID, activationProfile == nil else { return }
-                                activationProfile = cloudProfile
-                            },
-                            onDetails: { showingCloudAccount = true }
-                        )
-                    } else if let onAddCloud {
-                        Button(action: onAddCloud) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "icloud.fill")
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(mobileTheme.action)
-                                    .frame(width: 38, height: 38)
-                                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(localized("登录 XOPC Cloud"))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(mobileTheme.action)
-                                    Text(localized("connections_cloud_signin_hint"))
-                                        .mobileTextStyle(.caption)
-                                        .foregroundStyle(mobileTheme.secondary)
-                                }
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(mobileTheme.tertiary)
+            profilesList
+                .refreshable {
+                    await probeAll()
+                    if let active = profiles.first(where: { $0.id == activeProfileID }) {
+                        await refreshPathSnapshot(for: active)
+                    }
+                }
+                .mobilePageTitle(Text(localized("connections_title")))
+                .navigationDestination(isPresented: $showingCloudAccount) {
+                    PlatformAccountView()
+                }
+                .navigationDestination(item: $detailProfile) { profile in
+                    let currentProfile = profiles.first(where: { $0.id == profile.id }) ?? profile
+                    GatewayProfileDetailView(
+                        profile: currentProfile,
+                        isActive: currentProfile.id == activeProfileID,
+                        isP2pActive: isActiveP2pProfile(currentProfile),
+                        probe: probeStates[currentProfile.id],
+                        pathSnapshot: pathSnapshots[currentProfile.id],
+                        isReprobingNetwork: reprobingProfiles.contains(currentProfile.id),
+                        routes: onRoutes(currentProfile.id),
+                        onProbe: { Task { _ = await probe(currentProfile) } },
+                        onReprobeNetwork: { Task { await reprobeNetwork(for: currentProfile) } },
+                        onSelectRoute: { try await onSelectRoute(currentProfile.id, $0) },
+                        onRename: {
+                            renameText = currentProfile.name
+                            renameProfile = currentProfile
+                        },
+                        onRemove: currentProfile.isCloud ? nil : { deleteProfile = currentProfile }
+                    )
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { dismiss() } label: { MobileHeaderTextPill(title: "完成") }
+                            .buttonStyle(.plain)
+                    }
+                    .mobileTransparentToolbarItem()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        addConnectionMenu
+                    }
+                    .mobileTransparentToolbarItem()
+                }
+                .fullScreenCover(isPresented: $showingScanner, onDismiss: {
+                    guard let scanned = pendingScannedLink else { return }
+                    pendingScannedLink = nil
+                    editorRequest = GatewayPairingRequest(initialLink: scanned, startInManualEntry: false)
+                }) {
+                    GatewayQRScannerSheet(
+                        onScan: { value in
+                            pendingScannedLink = value
+                            showingScanner = false
+                        },
+                        onCancel: {
+                            pendingScannedLink = nil
+                            showingScanner = false
+                        }
+                    )
+                }
+                .sheet(item: $editorRequest, onDismiss: {
+                    if dismissAfterPairing {
+                        dismissAfterPairing = false
+                        dismiss()
+                    }
+                }) { request in
+                    GatewayProfileEditor(
+                        onPair: onPair,
+                        canCancel: true,
+                        hasCloudAccount: cloudProfile != nil,
+                        initialLink: request.initialLink,
+                        startInManualEntry: request.startInManualEntry,
+                        onPaired: { dismissAfterPairing = true }
+                    )
+                    .mobileSheetPreset(.large)
+                }
+                .confirmationDialog(
+                    localized("connections_remove_title"),
+                    isPresented: Binding(get: { deleteProfile != nil }, set: {
+                        if !$0 {
+                            deleteProfile = nil
+                        }
+                    }),
+                    titleVisibility: .visible
+                ) {
+                    Button("移除", role: .destructive) {
+                        if let deleteProfile {
+                            if detailProfile?.id == deleteProfile.id {
+                                detailProfile = nil
                             }
-                            .padding(.vertical, 2)
+                            onRemove(deleteProfile.id)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("connections-inline-cloud-signin")
-                    }
-                }
-
-                Section {
-                    if selfHostedProfiles.isEmpty {
-                        VStack(spacing: 6) {
-                            Text(localized("connections_self_hosted_empty_title"))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(mobileTheme.foreground)
-                            Text(localized("connections_self_hosted_empty_subtitle"))
-                                .mobileTextStyle(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                    } else {
-                        ForEach(selfHostedProfiles) { profile in
-                            SelfHostedConnectionRow(
-                                profile: profile,
-                                isActive: profile.id == activeProfileID,
-                                isSwitching: activationProfile?.id == profile.id,
-                                isP2pActive: isActiveP2pProfile(profile),
-                                probe: probeStates[profile.id],
-                                pathSnapshot: pathSnapshots[profile.id],
-                                onSelect: {
-                                    guard profile.id != activeProfileID, activationProfile == nil else { return }
-                                    activationProfile = profile
-                                },
-                                onDetails: { detailProfile = profile },
-                                onRename: {
-                                    renameText = profile.name
-                                    renameProfile = profile
-                                },
-                                onRemove: { deleteProfile = profile }
-                            )
-                        }
-                    }
-                } header: {
-                    Text(localized("connections_section_self_hosted"))
-                } footer: {
-                    Text(localized("connections_footer_note"))
-                }
-
-                if let storageError {
-                    Section { Label(storageError, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                }
-            }
-            .refreshable {
-                await probeAll()
-                if let active = profiles.first(where: { $0.id == activeProfileID }) {
-                    await refreshPathSnapshot(for: active)
-                }
-            }
-            .mobilePageTitle(Text(localized("connections_title")))
-            .navigationDestination(isPresented: $showingCloudAccount) {
-                PlatformAccountView()
-            }
-            .navigationDestination(item: $detailProfile) { profile in
-                let currentProfile = profiles.first(where: { $0.id == profile.id }) ?? profile
-                GatewayProfileDetailView(
-                    profile: currentProfile,
-                    isActive: currentProfile.id == activeProfileID,
-                    isP2pActive: isActiveP2pProfile(currentProfile),
-                    probe: probeStates[currentProfile.id],
-                    pathSnapshot: pathSnapshots[currentProfile.id],
-                    isReprobingNetwork: reprobingProfiles.contains(currentProfile.id),
-                    routes: onRoutes(currentProfile.id),
-                    onProbe: { Task { _ = await probe(currentProfile) } },
-                    onReprobeNetwork: { Task { await reprobeNetwork(for: currentProfile) } },
-                    onSelectRoute: { try await onSelectRoute(currentProfile.id, $0) },
-                    onRename: {
-                        renameText = currentProfile.name
-                        renameProfile = currentProfile
-                    },
-                    onRemove: currentProfile.isCloud ? nil : { deleteProfile = currentProfile }
-                )
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { MobileHeaderTextPill(title: "完成") }
-                        .buttonStyle(.plain)
-                }
-                .mobileTransparentToolbarItem()
-                ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("添加", systemImage: "plus", tone: .accent) {
-                        showingAddSheet = true
-                    }
-                    .accessibilityIdentifier("gateways-add")
-                }
-                .mobileTransparentToolbarItem()
-            }
-            .sheet(isPresented: $showingAddSheet, onDismiss: {
-                guard let action = pendingAddAction else { return }
-                pendingAddAction = nil
-                switch action {
-                case .cloud:
-                    onAddCloud?()
-                case .standard:
-                    editorLaunchMode = .standard
-                case .scanQR:
-                    editorLaunchMode = .scanQR
-                case .pasteLink:
-                    editorLaunchMode = .pasteLink
-                }
-            }) {
-                AddConnectionSheet(
-                    hasCloudAccount: cloudProfile != nil,
-                    canSignInCloud: onAddCloud != nil,
-                    onSelectCloud: {
-                        pendingAddAction = .cloud
-                        showingAddSheet = false
-                    },
-                    onSelectPairIntro: {
-                        pendingAddAction = .standard
-                        showingAddSheet = false
-                    },
-                    onSelectScanQR: {
-                        pendingAddAction = .scanQR
-                        showingAddSheet = false
-                    },
-                    onSelectPasteLink: {
-                        pendingAddAction = .pasteLink
-                        showingAddSheet = false
-                    }
-                )
-                .mobileSheetPreset(.compact)
-            }
-            .sheet(item: $editorLaunchMode) { mode in
-                GatewayProfileEditor(
-                    onPair: onPair,
-                    canCancel: true,
-                    hasCloudAccount: cloudProfile != nil,
-                    initialMode: mode
-                )
-                .mobileSheetPreset(.large)
-            }
-            .confirmationDialog(
-                "移除 Gateway？",
-                isPresented: Binding(get: { deleteProfile != nil }, set: {
-                    if !$0 {
                         deleteProfile = nil
                     }
-                }),
-                titleVisibility: .visible
-            ) {
-                Button("移除", role: .destructive) {
-                    if let deleteProfile {
-                        if detailProfile?.id == deleteProfile.id {
-                            detailProfile = nil
+                    Button("取消", role: .cancel) { deleteProfile = nil }
+                } message: {
+                    Text(localized("connections_remove_message"))
+                }
+                .alert(localized("connections_rename_title"), isPresented: Binding(get: { renameProfile != nil }, set: {
+                    if !$0 {
+                        renameProfile = nil
+                    }
+                })) {
+                    TextField("名称", text: $renameText)
+                    Button("取消", role: .cancel) { renameProfile = nil }
+                    Button("保存") {
+                        if let renameProfile {
+                            onRename(renameProfile.id, renameText)
                         }
-                        onRemove(deleteProfile.id)
+                        renameProfile = nil
                     }
-                    deleteProfile = nil
+                    .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                Button("取消", role: .cancel) { deleteProfile = nil }
-            } message: {
-                Text("将从此设备移除连接凭据。若移除当前 Gateway，会切换到其他已保存的 Gateway。")
-            }
-            .alert("重命名 Gateway", isPresented: Binding(get: { renameProfile != nil }, set: {
-                if !$0 {
-                    renameProfile = nil
-                }
-            })) {
-                TextField("名称", text: $renameText)
-                Button("取消", role: .cancel) { renameProfile = nil }
-                Button("保存") {
-                    if let renameProfile {
-                        onRename(renameProfile.id, renameText)
-                    }
-                    renameProfile = nil
-                }
-                .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .task(id: activationProfile?.id) {
-                guard let profile = activationProfile else { return }
-                defer { activationProfile = nil }
-                let reachable = await probe(profile)
-                guard !Task.isCancelled else { return }
-                if reachable, onActivate(profile.id) {
-                    dismiss()
-                } else if !reachable {
-                    if profile.isCloud {
-                        showingCloudAccount = true
+                .task(id: activationProfile?.id) {
+                    guard let profile = activationProfile else { return }
+                    defer { activationProfile = nil }
+                    let reachable = await probe(profile)
+                    guard !Task.isCancelled else { return }
+                    if reachable, onActivate(profile.id) {
+                        switchError = nil
+                        dismiss()
                     } else {
-                        detailProfile = profile
+                        switchError = String(format: localized("connections_switch_failed"), profile.name)
                     }
                 }
-            }
-            .task(id: profiles.map { "\($0.id)|\($0.baseURL.absoluteString)" }) { await probeAll() }
-            .task(id: "\(activeProfileID ?? "")|\(profiles.first(where: { $0.id == activeProfileID })?.baseURL.absoluteString ?? "")") {
-                if let active = profiles.first(where: { $0.id == activeProfileID }) {
-                    await refreshPathSnapshot(for: active)
+                .task(id: profiles.map { "\($0.id)|\($0.baseURL.absoluteString)" }) { await probeAll() }
+                .task(id: "\(activeProfileID ?? "")|\(profiles.first(where: { $0.id == activeProfileID })?.baseURL.absoluteString ?? "")") {
+                    if let active = profiles.first(where: { $0.id == activeProfileID }) {
+                        await refreshPathSnapshot(for: active)
+                    }
                 }
+        }
+    }
+
+    var profilesList: some View {
+        List {
+            cloudSection
+            selfHostedSection
+            if let switchError {
+                Section {
+                    Label(switchError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(mobileTheme.danger)
+                        .accessibilityIdentifier("connections-switch-error")
+                }
+            }
+            if let storageError {
+                Section { Label(storageError, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             }
         }
+    }
+
+    var cloudSection: some View {
+        Section(localized("connections_section_cloud")) {
+            if let cloudProfile {
+                CloudConnectionRow(
+                    profile: cloudProfile,
+                    isActive: cloudProfile.id == activeProfileID,
+                    isSwitching: activationProfile?.id == cloudProfile.id,
+                    probe: probeStates[cloudProfile.id],
+                    onSelect: {
+                        guard cloudProfile.id != activeProfileID, activationProfile == nil else { return }
+                        switchError = nil
+                        activationProfile = cloudProfile
+                    },
+                    onDetails: { showingCloudAccount = true }
+                )
+            } else if let onAddCloud {
+                Button(action: onAddCloud) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "icloud.fill")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                            .frame(width: 38, height: 38)
+                            .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(localized("登录 XOPC Cloud"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.action)
+                            Text(localized("connections_cloud_signin_hint"))
+                                .mobileTextStyle(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("connections-inline-cloud-signin")
+            }
+        }
+    }
+
+    var selfHostedSection: some View {
+        Section {
+            if selfHostedProfiles.isEmpty {
+                VStack(spacing: 6) {
+                    Text(localized("connections_self_hosted_empty_title"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                    Text(localized("connections_self_hosted_empty_subtitle"))
+                        .mobileTextStyle(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+            } else {
+                ForEach(selfHostedProfiles) { profile in
+                    SelfHostedConnectionRow(
+                        profile: profile,
+                        isActive: profile.id == activeProfileID,
+                        isSwitching: activationProfile?.id == profile.id,
+                        isP2pActive: isActiveP2pProfile(profile),
+                        probe: probeStates[profile.id],
+                        pathSnapshot: pathSnapshots[profile.id],
+                        onSelect: {
+                            guard profile.id != activeProfileID, activationProfile == nil else { return }
+                            switchError = nil
+                            activationProfile = profile
+                        },
+                        onDetails: { detailProfile = profile },
+                        onRename: {
+                            renameText = profile.name
+                            renameProfile = profile
+                        },
+                        onRemove: { deleteProfile = profile }
+                    )
+                }
+            }
+        } header: {
+            Text(localized("connections_section_self_hosted"))
+        }
+    }
+
+    var addConnectionMenu: some View {
+        Menu {
+            if cloudProfile == nil, let onAddCloud {
+                Button {
+                    onAddCloud()
+                } label: {
+                    Label(localized("登录 XOPC Cloud"), systemImage: "icloud.fill")
+                }
+                .accessibilityIdentifier("gateways-add-cloud")
+            }
+            Button {
+                switchError = nil
+                showingScanner = true
+            } label: {
+                Label(localized("add_connection_scan_title"), systemImage: "qrcode.viewfinder")
+            }
+            .accessibilityIdentifier("gateways-add-scan")
+            Button {
+                switchError = nil
+                editorRequest = GatewayPairingRequest(initialLink: nil, startInManualEntry: true)
+            } label: {
+                Label(localized("pair_manual"), systemImage: "link")
+            }
+            .accessibilityIdentifier("gateways-add-link")
+        } label: {
+            MobileHeaderIconLabel(systemImage: "plus", tone: .accent)
+        }
+        .accessibilityLabel(localized("添加"))
+        .accessibilityIdentifier("gateways-add")
     }
 }
 
@@ -446,21 +477,10 @@ enum GatewayProbeState: Equatable {
     }
 }
 
-private enum PendingAddConnectionAction {
-    case cloud
-    case standard
-    case scanQR
-    case pasteLink
-}
-
-enum GatewayPairingLaunchMode: String, Identifiable {
-    case standard
-    case scanQR
-    case pasteLink
-
-    var id: String {
-        rawValue
-    }
+struct GatewayPairingRequest: Identifiable, Equatable {
+    let id = UUID()
+    let initialLink: String?
+    let startInManualEntry: Bool
 }
 
 private struct CloudConnectionRow: View {
@@ -670,129 +690,6 @@ private struct SelfHostedConnectionRow: View {
     }
 }
 
-private struct AddConnectionSheet: View {
-    let hasCloudAccount: Bool
-    let canSignInCloud: Bool
-    let onSelectCloud: () -> Void
-    let onSelectPairIntro: () -> Void
-    let onSelectScanQR: () -> Void
-    let onSelectPasteLink: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
-    @Environment(\.mobileTheme) private var mobileTheme
-
-    private func localized(_ key: String) -> String {
-        AppLocalization.string(key, locale: locale)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            MobileSheetHeader(title: localized(hasCloudAccount ? "add_connection_sheet_title_self_hosted" : "add_connection_sheet_title")) {
-                dismiss()
-            }
-
-            VStack(spacing: 0) {
-                if !hasCloudAccount, canSignInCloud {
-                    sheetRow(
-                        icon: "icloud.fill",
-                        accentIcon: true,
-                        label: (localized("登录 XOPC Cloud"), localized("onboarding_recommended_badge")),
-                        subtitle: localized("add_connection_cloud_subtitle"),
-                        action: onSelectCloud
-                    )
-                    Divider().padding(.leading, 64)
-                    sheetRow(
-                        icon: "laptopcomputer",
-                        accentIcon: false,
-                        label: (localized("add_connection_self_hosted_title"), nil),
-                        subtitle: localized("add_connection_self_hosted_subtitle"),
-                        action: onSelectPairIntro
-                    )
-                } else {
-                    sheetRow(
-                        icon: "qrcode.viewfinder",
-                        accentIcon: true,
-                        label: (localized("add_connection_scan_title"), nil),
-                        subtitle: localized("add_connection_scan_subtitle"),
-                        action: onSelectScanQR
-                    )
-                    Divider().padding(.leading, 64)
-                    sheetRow(
-                        icon: "link",
-                        accentIcon: false,
-                        label: (localized("pair_manual"), nil),
-                        subtitle: localized("add_connection_link_subtitle"),
-                        action: onSelectPasteLink
-                    )
-                }
-            }
-            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(18), style: .continuous))
-
-            if hasCloudAccount {
-                Text(localized("add_connection_companion_note"))
-                    .mobileTextStyle(.caption)
-                    .foregroundStyle(mobileTheme.tertiary)
-                    .padding(.horizontal, 4)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, MobileDesignTokens.sheetPaddingX)
-        .padding(.top, 12)
-        .padding(.bottom, 20)
-        .background(mobileTheme.canvas.ignoresSafeArea())
-    }
-
-    private func sheetRow(
-        icon: String,
-        accentIcon: Bool,
-        label: (title: String, badge: String?),
-        subtitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(accentIcon ? mobileTheme.action : mobileTheme.foreground)
-                    .frame(width: 38, height: 38)
-                    .background(
-                        accentIcon ? mobileTheme.accentSoft : mobileTheme.input,
-                        in: RoundedRectangle(cornerRadius: mobileTheme.corner(11), style: .continuous)
-                    )
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(label.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(mobileTheme.foreground)
-                        if let badge = label.badge {
-                            Text(badge)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(mobileTheme.action)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(mobileTheme.accentSoft, in: Capsule())
-                        }
-                    }
-                    Text(subtitle)
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct GatewayProfileDetailView: View {
     let profile: GatewayProfile
     let isActive: Bool
@@ -816,7 +713,7 @@ private struct GatewayProfileDetailView: View {
 
     var body: some View {
         List {
-            Section("Gateway") {
+            Section(AppLocalization.string("connections_section_computer", locale: locale)) {
                 LabeledContent("名称", value: profile.name)
                 LabeledContent("地址", value: profile.baseURL.absoluteString)
                 LabeledContent("服务端版本", value: probe?.version ?? "—")
@@ -895,7 +792,7 @@ private struct GatewayProfileDetailView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .mobilePageTitle(Text("Gateway 详情"))
+        .mobilePageTitle(Text(AppLocalization.string("connections_detail_title", locale: locale)))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: switchingRoute) {
             guard let target = switchingRoute else { return }
@@ -991,8 +888,10 @@ struct GatewayProfileEditor: View {
     let canCancel: Bool
     let onOpenSettings: (() -> Void)?
     let hasCloudAccount: Bool
-    let initialMode: GatewayPairingLaunchMode
+    let initialLink: String?
+    let startInManualEntry: Bool
     let autoResumePendingLink: Bool
+    let onPaired: (() -> Void)?
 
     @State private var link = ""
     @State private var showingScanner = false
@@ -1002,7 +901,7 @@ struct GatewayProfileEditor: View {
     @State private var confirmationCode = ""
     @State private var errorMessage: String?
     @State private var pairingTask: Task<Void, Never>?
-    @State private var didApplyInitialMode = false
+    @State private var didApplyInitialState = false
     @FocusState private var linkFocused: Bool
 
     init(
@@ -1010,15 +909,19 @@ struct GatewayProfileEditor: View {
         canCancel: Bool = true,
         onOpenSettings: (() -> Void)? = nil,
         hasCloudAccount: Bool = false,
-        initialMode: GatewayPairingLaunchMode = .standard,
-        autoResumePendingLink: Bool = false
+        initialLink: String? = nil,
+        startInManualEntry: Bool = false,
+        autoResumePendingLink: Bool = false,
+        onPaired: (() -> Void)? = nil
     ) {
         self.onPair = onPair
         self.canCancel = canCancel
         self.onOpenSettings = onOpenSettings
         self.hasCloudAccount = hasCloudAccount
-        self.initialMode = initialMode
+        self.initialLink = initialLink
+        self.startInManualEntry = startInManualEntry
         self.autoResumePendingLink = autoResumePendingLink
+        self.onPaired = onPaired
     }
 
     private var isSecondaryHeader: Bool {
@@ -1114,14 +1017,14 @@ struct GatewayProfileEditor: View {
         .interactiveDismissDisabled(isPairing)
         .onDisappear { pairingTask?.cancel() }
         .task {
-            if !didApplyInitialMode {
-                didApplyInitialMode = true
-                switch initialMode {
-                case .standard:
-                    break
-                case .scanQR:
-                    showingScanner = true
-                case .pasteLink:
+            if !didApplyInitialState {
+                didApplyInitialState = true
+                if let initialLink, !initialLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    link = initialLink
+                    connect()
+                    return
+                }
+                if startInManualEntry {
                     showingManualEntry = true
                 }
             }
@@ -1226,7 +1129,7 @@ private extension GatewayProfileEditor {
 
     private func handleBack() {
         guard !isPairing, !showingScanner else { return }
-        if showingManualEntry, initialMode == .pasteLink, canCancel {
+        if showingManualEntry, startInManualEntry, canCancel {
             cancelPairing()
         } else if showingManualEntry || showingHelp {
             closeSecondary()
@@ -1268,6 +1171,7 @@ private extension GatewayProfileEditor {
                 try await onPair(targetLink) { confirmationCode = $0 }
                 try Task.checkCancellation()
                 dismiss()
+                onPaired?()
             } catch is CancellationError {
             } catch let pairingError as GatewayPairingError {
                 errorMessage = pairingError.localizedDescription

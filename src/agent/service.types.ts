@@ -77,6 +77,8 @@ export interface AgentServiceConfig {
   onSessionTranscriptUpdated?: (conversationId: string) => void;
   /** Gateway/TUI: local skill catalog changed or skill config toggles changed. */
   onSkillsUpdated?: (payload: { reason: 'disk' | 'config' }) => void;
+  /** Gateway: invoked after a state-mutating tool runs (drives Cloud Cell debounced RPO sync). */
+  onToolMutatedState?: (info: { toolName: string; mutationScope: import('./tools/metadata.js').ToolMutationScope }) => void;
   /**
    * Runtime trust override. Local TUI uses this to trust the startup workspace
    * without persisting a trust entry; gateway mode leaves trust fully persistent.

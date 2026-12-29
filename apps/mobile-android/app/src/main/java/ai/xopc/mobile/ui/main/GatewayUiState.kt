@@ -261,6 +261,7 @@ data class ConnectionUiState(
   val gatewayProfiles: List<GatewayProfile> = emptyList(),
   val gatewayProbes: Map<String, GatewayProbeUiState> = emptyMap(),
   val gatewayBusy: Boolean = false,
+  val switchingGatewayId: String? = null,
   val gatewayChange: GatewayChange? = null,
   val gatewayError: String? = null,
   val restoring: Boolean = false,

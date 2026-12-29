@@ -19,6 +19,7 @@ struct CloudAuthEntryView: View {
 
     @State private var showingCloudSignIn = false
     @State private var showingSelfHostedPairing = false
+    @State private var initialPairingLink: String?
 
     private var startsWithWelcomeSplit: Bool {
         !canCancel && showSelfHostedOption
@@ -54,11 +55,23 @@ struct CloudAuthEntryView: View {
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
         .task {
-            if !canCancel, GatewayPairingService.shared.pendingLink() != nil {
+            if !canCancel, let external = appState.pendingExternalPairingLink, !external.isEmpty {
+                appState.pendingExternalPairingLink = nil
+                initialPairingLink = external
+                showingSelfHostedPairing = true
+            } else if !canCancel, GatewayPairingService.shared.pendingLink() != nil {
                 showingSelfHostedPairing = true
             }
         }
-        .fullScreenCover(isPresented: $showingSelfHostedPairing) {
+        .onChange(of: appState.pendingExternalPairingLink) { _, link in
+            guard !canCancel, let link, !link.isEmpty else { return }
+            appState.pendingExternalPairingLink = nil
+            initialPairingLink = link
+            showingSelfHostedPairing = true
+        }
+        .fullScreenCover(isPresented: $showingSelfHostedPairing, onDismiss: {
+            initialPairingLink = nil
+        }) {
             GatewayProfileEditor(
                 onPair: { link, onCode in
                     try await appState.pairGateway(link: link, onCode: onCode)
@@ -69,6 +82,7 @@ struct CloudAuthEntryView: View {
                 },
                 canCancel: true,
                 hasCloudAccount: appState.cloudProfile != nil,
+                initialLink: initialPairingLink,
                 autoResumePendingLink: !canCancel
             )
         }
@@ -229,6 +243,7 @@ struct CloudInviteGateView: View {
     var onRedeemInvite: ((String) async throws -> Void)?
     var onJoinWaitlist: (() async throws -> Void)?
     var onRefreshAccess: (() async -> Void)?
+    var onOpenConnections: (() -> Void)?
     var onSignOut: (() -> Void)?
 
     @Environment(\.locale) private var locale
@@ -274,20 +289,35 @@ struct CloudInviteGateView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(mobileTheme.foreground)
             Spacer(minLength: 0)
-            if let onSignOut {
-                Button {
-                    onSignOut()
-                } label: {
-                    Text(isZh ? "切换账号" : "Sign out")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(mobileTheme.secondary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .background(mobileTheme.panel, in: Capsule())
+            HStack(spacing: 8) {
+                if let onOpenConnections {
+                    Button(action: onOpenConnections) {
+                        Text(AppLocalization.string("cloud_invite_switch_connection", locale: locale))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(mobileTheme.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    .accessibilityIdentifier("cloud-invite-switch-connection")
                 }
-                .buttonStyle(.plain)
-                .disabled(busy)
-                .accessibilityIdentifier("cloud-invite-sign-out")
+                if let onSignOut {
+                    Button {
+                        onSignOut()
+                    } label: {
+                        Text(isZh ? "退出" : "Sign out")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(mobileTheme.panel, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    .accessibilityIdentifier("cloud-invite-sign-out")
+                }
             }
         }
         .frame(height: 52)

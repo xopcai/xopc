@@ -424,12 +424,17 @@ internal fun MainScreen(
   var pairingScanError by remember { mutableStateOf(false) }
   val handlePairingInvitation: (String) -> Unit = { invitation ->
     val normalizedInvitation = invitation.trim()
-    try {
-      PairingProtocol.readInvitation(normalizedInvitation)
+    if (PairingProtocol.isCloudDownloadUrl(normalizedInvitation)) {
       pairingScanError = false
       latestPair(normalizedInvitation)
-    } catch (_: IllegalArgumentException) {
-      pairingScanError = true
+    } else {
+      try {
+        PairingProtocol.readInvitation(normalizedInvitation)
+        pairingScanError = false
+        latestPair(normalizedInvitation)
+      } catch (_: IllegalArgumentException) {
+        pairingScanError = true
+      }
     }
   }
   val decodePairingImageUri: suspend (Context, Uri) -> String? = { ctx, uri ->
@@ -2484,6 +2489,12 @@ private class MainContentScope(
       linkedMcp = null
     },
     onOpenNewChat = { openNewOrdinaryDraft() },
+    onExternalPairingLink = { link ->
+      if (isPaired && topRoute != MobileRoute.Settings("add")) {
+        navState.push(MobileRoute.Settings("add"))
+      }
+      onPair(link)
+    },
   )
   val unreadSwipeController = rememberUnreadSwipeClearController()
   MainUnreadSwipeCleanupEffect(
@@ -2924,6 +2935,7 @@ private class MainContentScope(
       CloudInviteGateScreen(
         profile = connection.profile,
         insets = insets,
+        onOpenGateways = { navState.push(MobileRoute.Settings("gateways")) },
         modifier = Modifier.fillMaxSize(),
       )
     } else if (!isPaired && !allowUnpairedRoute) {
@@ -3728,7 +3740,10 @@ private class MainContentScope(
                 onSetDeviceCapability = onSetDeviceCapability,
                 onUseComputer = onUseConnectedComputer,
                 onShareDeviceFile = onShareDeviceConnectionFile,
-                onPairDevice = onScanPairing,
+                onPairDevice = {
+                  navState.push(MobileRoute.Settings("add"))
+                  onScanPairing()
+                },
                 deviceScope = connection.profile?.let { it.gatewayId + ':' + it.deviceId },
                 initialCategoryKey = route.section,
               )
@@ -3775,7 +3790,6 @@ private class MainContentScope(
                     state = connection,
                     insets = insets,
                     onBack = ::popCurrentRoute,
-                    onAdd = { navState.push(MobileRoute.Settings("add")) },
                     onAddCloud = { navState.push(MobileRoute.Settings("cloud-signin")) },
                     onAddScanQR = {
                       navState.push(MobileRoute.Settings("add"))
@@ -3953,6 +3967,12 @@ private class MainContentScope(
         onSettings = {
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.Settings())
+        },
+        activeWorkspaceName = connection.profile?.name,
+        activeWorkspaceIsCloud = connection.profile?.isCloud == true,
+        onOpenConnections = {
+          setSidebarOpen(false)
+          navState.openSidebarTool(MobileRoute.Settings("gateways"))
         },
         onMore = {
           setSidebarOpen(false)
@@ -4210,7 +4230,8 @@ private fun MainGatewayChangeEffect(
   LaunchedEffect(gatewayId, connection.gatewayChange) {
     val restored = connection.rememberedLastConversation
     val initialTab = if (connection.startupChatTab == LastChatTab.Ada) MobileTab.Ada else MobileTab.Conversations
-    if (connection.gatewayChange == GatewayChange.Switch && previousGatewayId != gatewayId) {
+    if ((connection.gatewayChange == GatewayChange.Switch || connection.gatewayChange == GatewayChange.Pair) &&
+      previousGatewayId != gatewayId) {
       val cid = connection.selectedConversationId
       if (initialTab == MobileTab.Ada) {
         navState.resetForGatewaySwitch(
@@ -4233,7 +4254,8 @@ private fun MainGatewayChangeEffect(
       onCloseSidebar()
     } else if (topRoute is MobileRoute.Settings && (topRoute.section == "add" || topRoute.section == "add-link") &&
       connection.gatewayChange == GatewayChange.Pair) {
-      navState.pop()
+      navState.resetForGatewaySwitch()
+      onCloseSidebar()
     } else if (previousGatewayId != null && previousGatewayId != gatewayId &&
       !(topRoute is MobileRoute.Settings && (topRoute.section == "gateways" || topRoute.section == "add" || topRoute.section == "add-link" || topRoute.section == "cloud-signin"))) {
       val cid = connection.selectedConversationId
@@ -4402,9 +4424,17 @@ private fun MainShortcutEffect(
   navState: MobileTabNavState,
   onDismissOverlays: () -> Unit,
   onOpenNewChat: () -> Unit,
+  onExternalPairingLink: (String) -> Unit = {},
 ) {
   val pendingShortcut by ai.xopc.mobile.XopcShortcutInbox.target.collectAsStateWithLifecycle()
   val pendingSpaceRemixUrl by ai.xopc.mobile.XopcSpaceRemixInbox.url.collectAsStateWithLifecycle()
+  val pendingPairingLink by ai.xopc.mobile.XopcPairingLinkInbox.link.collectAsStateWithLifecycle()
+  LaunchedEffect(pendingPairingLink) {
+    if (pendingPairingLink == null) return@LaunchedEffect
+    val link = ai.xopc.mobile.XopcPairingLinkInbox.consume() ?: return@LaunchedEffect
+    onDismissOverlays()
+    onExternalPairingLink(link)
+  }
   LaunchedEffect(pendingSpaceRemixUrl, isPaired) {
     if (!isPaired || pendingSpaceRemixUrl == null) return@LaunchedEffect
     onDismissOverlays()

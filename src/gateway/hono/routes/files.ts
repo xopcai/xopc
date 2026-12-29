@@ -281,6 +281,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
         if (revision !== current.resource.revision) throw new FileServiceError(409, 'File has changed');
         await writeFile(current.absolutePath, content, 'utf8');
         invalidateWorkspaceFileCache(current.space.root);
+        deps.service.markCloudStateDirty?.('workspace_file_edit', { priority: 'workspace' });
         return (await files.resource(id)).resource;
       });
       return c.json({ resource });
@@ -348,6 +349,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
           throw error;
         });
         invalidateWorkspaceFileCache(current.space.root);
+        deps.service.markCloudStateDirty?.('workspace_file_delete', { priority: 'workspace' });
       });
       return c.json({ ok: true });
     } catch (error) { return errorResponse(c, error); }
@@ -366,6 +368,9 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
         const owner = JSON.stringify([principal.principalId, principal.deviceId]);
         const result = await withMutationLock(target, () => uploads.accept(owner, space, target, chunk));
         if (!result) return c.json({ error: 'Upload capacity reached' }, 429);
+        if (result.resource) {
+          deps.service.markCloudStateDirty?.('workspace_file_upload', { priority: 'workspace' });
+        }
         return c.json(result, result.resource ? 201 : 200);
       }
       const form = await c.req.formData();
@@ -385,6 +390,7 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
         throw error;
       });
       invalidateWorkspaceFileCache(space.root);
+      deps.service.markCloudStateDirty?.('workspace_file_upload', { priority: 'workspace' });
       return c.json({ resource: await fileResourceFromPath(space, target) }, 201);
     } catch (error) { return errorResponse(c, error); }
   });

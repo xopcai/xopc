@@ -802,13 +802,6 @@ private fun CloudSignInContent(
         )
       }
     }
-
-    Text(
-      text = stringResource(R.string.cloud_companion_footnote),
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 4.dp),
-    )
   }
 }
 
@@ -1104,6 +1097,8 @@ private fun PairingErrorText(
     Text(
       text = stringResource(
         when {
+          connection.error == "CLOUD_DOWNLOAD_QR" -> R.string.pairing_error_cloud_download_qr
+          connection.error == "GATEWAY_OPERATION_BUSY" -> R.string.pairing_error_busy
           scanError -> R.string.pairing_scan_error
           connection.error == "PAIRING_EXPIRED" -> R.string.pairing_error_expired
           connection.error == "PAIRING_REJECTED" -> R.string.pairing_error_rejected

@@ -59,6 +59,16 @@ final class CloudRuntimeStatus {
         insufficientCreditsMessage = nil
     }
 
+    /// Clear transient waking / credit-banner flags when leaving a Cloud workspace for a local computer,
+    /// while preserving stored Cloud account bootstrap metadata for the Account screen.
+    func clearTransientSessionState() {
+        activeWakeCount = 0
+        isWaking = false
+        wakeStartedAt = nil
+        insufficientCredits = false
+        insufficientCreditsMessage = nil
+    }
+
     func markInviteRequired(revoked: Bool = false, reason: String? = nil) {
         activeWakeCount = 0
         isWaking = false

@@ -1,3 +1,4 @@
+import { isCloudDownloadUrl } from '../common/protocol';
 import { gatewaySession } from '../service/gatewaySession';
 import { realtimeClient } from '../service/realtimeClient';
 import { XopcGatewayProbe, XopcProfile } from '../model/gateway';
@@ -22,7 +23,9 @@ export class XopcConnectionViewModel {
   @Trace accountSettingsTrigger: number = 0;
   @Trace profiles: XopcProfile[] = [];
   @Trace activeGatewayId: string = '';
+  @Trace activeIsCloud: boolean = false;
   @Trace activeRouteId: string = '';
+  @Trace switchingGatewayId: string = '';
   @Trace probes: XopcGatewayProbeState[] = [];
   private probeGeneration: number = 0;
 
@@ -59,6 +62,7 @@ export class XopcConnectionViewModel {
     this.profiles = gatewaySession.savedProfiles().sort((left: XopcProfile, right: XopcProfile): number =>
       left.gatewayId === profile?.gatewayId ? -1 : right.gatewayId === profile?.gatewayId ? 1 : 0);
     this.activeGatewayId = profile?.gatewayId ?? '';
+    this.activeIsCloud = !!profile && profile.kind === 'cloud';
     this.activeRouteId = profile?.activeRouteId ?? '';
     this.gatewayName = profile?.name ?? ''; this.connected = !!profile;
   }
@@ -91,20 +95,30 @@ export class XopcConnectionViewModel {
     this.accountSettingsTrigger++;
   }
 
+  openExternalPairingLink(link: string): void {
+    const trimmed = link.trim();
+    if (!trimmed) return;
+    this.gatewayAddMode = 'self-hosted';
+    this.gatewayPage = 'add';
+    this.errorMessage = '';
+    void this.connect(trimmed);
+  }
+
   async activate(gatewayId: string): Promise<void> {
     if (this.busy || pushNotifications.busy) return;
-    this.busy = true; this.errorMessage = '';
+    this.busy = true; this.switchingGatewayId = gatewayId; this.errorMessage = '';
     try {
       await gatewaySession.activate(gatewayId);
       this.probeGeneration++;
       realtimeClient.reset(); pushNotifications.reset();
       this.syncProfiles(); this.gatewayPage = 'hidden';
-      realtimeClient.start();
+      if (!this.activeIsCloud || !gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
-      this.errorMessage = (error as Error).message;
-      this.setProbe({ gatewayId, phase: 'offline', error: this.errorMessage });
+      const code = (error as Error).message || 'SWITCH_FAILED';
+      this.errorMessage = code;
+      this.setProbe({ gatewayId, phase: 'offline', error: code });
     }
-    finally { this.busy = false; }
+    finally { this.switchingGatewayId = ''; this.busy = false; }
   }
 
   async selectRoute(gatewayId: string, routeId: string): Promise<void> {
@@ -158,16 +172,22 @@ export class XopcConnectionViewModel {
   }
 
   async connect(link: string): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) {
+      this.errorMessage = 'GATEWAY_OPERATION_BUSY';
+      return;
+    }
+    if (isCloudDownloadUrl(link)) {
+      this.errorMessage = 'CLOUD_DOWNLOAD_QR';
+      return;
+    }
     this.busy = true; this.errorMessage = ''; this.confirmationCode = '';
     try {
       realtimeClient.reset(); pushNotifications.reset();
       const profile = await gatewaySession.pair(link, (code: string): void => { this.confirmationCode = code; });
       this.gatewayName = profile.name; this.connected = true;
-      if (this.gatewayPage === 'add') this.gatewayPage = 'manage';
+      if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
       this.syncProfiles();
-      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
-      if (this.gatewayPage === 'manage') void this.probeAll();
+      if (!this.activeIsCloud || !gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
       this.errorMessage = (error as Error).message;
       const profile = gatewaySession.currentProfile();
@@ -215,7 +235,7 @@ export class XopcConnectionViewModel {
       this.gatewayName = profile.name; this.connected = true;
       if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
       this.syncProfiles();
-      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
+      if (!this.activeIsCloud || !gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
       this.errorMessage = (error as Error).message;
       throw error as Error;
@@ -247,7 +267,7 @@ export class XopcConnectionViewModel {
       this.gatewayName = profile.name; this.connected = true;
       if (this.gatewayPage === 'add') this.gatewayPage = 'hidden';
       this.syncProfiles();
-      if (!gatewaySession.isCloudInviteRequired()) realtimeClient.start();
+      if (!this.activeIsCloud || !gatewaySession.isCloudInviteRequired()) realtimeClient.start();
     } catch (error) {
       this.errorMessage = (error as Error).message;
       throw error as Error;

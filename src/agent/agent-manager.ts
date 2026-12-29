@@ -174,6 +174,8 @@ export interface AgentManagerConfig {
   onAgentCatalogMutate?: () => void;
   /** Runtime notification for UI/CLI shells that cache skill catalogs. */
   onSkillsUpdated?: (payload: { reason: 'disk' | 'config' }) => void;
+  /** Invoked after a state-mutating tool executes (drives Cloud Cell debounced RPO sync). */
+  onToolMutatedState?: (info: { toolName: string; mutationScope: import('./tools/metadata.js').ToolMutationScope }) => void;
   /** Install a managed skill from an explicit source and refresh runtime state. */
   installSkillFromSource?: (opts: SkillInstallToolOptions) => Promise<SkillInstallToolResult>;
   /** Install a managed skill from Store or ClawHub and refresh runtime state. */
@@ -499,6 +501,7 @@ export class AgentManager implements AgentInstanceGateway {
         restoreSecretRef: this.config.gatewaySecretRequest?.restoreSecretRef,
         getSecretConversationId: () =>
           getEmbeddedSecretConversationId() ?? getEmbeddedExecutionSession() ?? this.config.getCurrentContext?.()?.conversationId,
+        ...(this.config.onToolMutatedState ? { onToolMutatedState: this.config.onToolMutatedState } : {}),
       },
       getConfig: () => this.mergedConfig(),
       getPrimaryModel: () => this.resolveModelStringToModel(this.pickDefaultModelRef()),

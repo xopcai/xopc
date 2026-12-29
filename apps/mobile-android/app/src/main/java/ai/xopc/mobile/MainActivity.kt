@@ -69,6 +69,21 @@ internal object XopcSpaceRemixInbox {
   }
 }
 
+internal object XopcPairingLinkInbox {
+  private val pendingLink = MutableStateFlow<String?>(null)
+  val link = pendingLink.asStateFlow()
+
+  fun receive(value: String) {
+    if (value.isNotBlank()) pendingLink.value = value.trim()
+  }
+
+  fun consume(): String? {
+    val current = pendingLink.value
+    pendingLink.value = null
+    return current
+  }
+}
+
 class MainActivity : ComponentActivity() {
   private val locationPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
     ai.xopc.mobile.gateway.DeviceLocation.permissionsChanged()
@@ -81,10 +96,21 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     if (captureCloudOAuthCallback(intent)) return
+    if (capturePairingDeepLink(intent)) return
     if (captureSpaceRemixDeepLink(intent)) return
     if (captureShortcut(intent)) return
     capturePush(intent)
     captureExternalIntent(intent)
+  }
+
+  private fun capturePairingDeepLink(intent: Intent?): Boolean {
+    if (intent?.action != Intent.ACTION_VIEW) return false
+    val uriString = intent.dataString ?: return false
+    if (ai.xopc.mobile.gateway.PairingProtocol.isPairingLink(uriString)) {
+      XopcPairingLinkInbox.receive(uriString)
+      return true
+    }
+    return false
   }
 
   private fun captureSpaceRemixDeepLink(intent: Intent?): Boolean {
@@ -171,10 +197,11 @@ class MainActivity : ComponentActivity() {
     ai.xopc.mobile.gateway.createPushChannel(this)
     publishLauncherShortcuts()
     val handledOAuth = captureCloudOAuthCallback(intent)
-    val handledSpaceRemix = !handledOAuth && captureSpaceRemixDeepLink(intent)
-    val handledShortcut = !handledOAuth && !handledSpaceRemix && captureShortcut(intent)
+    val handledPairingLink = !handledOAuth && capturePairingDeepLink(intent)
+    val handledSpaceRemix = !handledOAuth && !handledPairingLink && captureSpaceRemixDeepLink(intent)
+    val handledShortcut = !handledOAuth && !handledPairingLink && !handledSpaceRemix && captureShortcut(intent)
     capturePush(intent)
-    captureExternalIntent(if (savedInstanceState == null && !handledOAuth && !handledSpaceRemix && !handledShortcut) intent else null)
+    captureExternalIntent(if (savedInstanceState == null && !handledOAuth && !handledPairingLink && !handledSpaceRemix && !handledShortcut) intent else null)
     enableEdgeToEdge()
     setContent {
       var appearanceMode by remember { mutableStateOf(AppearancePreference.read(this)) }

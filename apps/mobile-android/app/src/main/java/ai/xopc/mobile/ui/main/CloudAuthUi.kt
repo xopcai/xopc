@@ -187,6 +187,7 @@ internal fun CloudRuntimeBanner(
 internal fun CloudInviteGateScreen(
   profile: GatewayProfile,
   insets: androidx.compose.foundation.layout.PaddingValues,
+  onOpenGateways: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val runtime by CloudRuntimeStatus.state.collectAsStateWithLifecycle()
@@ -215,11 +216,19 @@ internal fun CloudInviteGateScreen(
         color = MaterialTheme.colorScheme.onSurface,
       )
       Spacer(modifier = Modifier.weight(1f))
+      if (onOpenGateways != null) {
+        TextButton(
+          onClick = onOpenGateways,
+          modifier = Modifier.testTag("cloud-invite-switch-connection"),
+        ) {
+          Text(stringResource(R.string.cloud_invite_switch_connection))
+        }
+      }
       TextButton(
         onClick = { actions.signOutCloud(profile.gatewayId) },
         modifier = Modifier.testTag("cloud-invite-sign-out"),
       ) {
-        Text(if (isZh) "切换账号" else "Sign out")
+        Text(if (isZh) "退出" else "Sign out")
       }
     }
     if (email.isNotBlank()) {
@@ -576,7 +585,7 @@ internal fun CloudAccountSettingsSection(
     }
   }
 
-  // Local Companion (Hybrid Bridge) zero-wake status & remote Kill Switch
+  // Connected desktop computers status & remote access pause toggle
   var companions by remember(profile.gatewayId) { mutableStateOf<List<CloudCompanionDevice>>(emptyList()) }
   var loadingCompanions by remember(profile.gatewayId) { mutableStateOf(false) }
   var togglingDeviceId by remember(profile.gatewayId) { mutableStateOf<String?>(null) }
@@ -605,7 +614,7 @@ internal fun CloudAccountSettingsSection(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = if (isZh) "本机伴侣（Hybrid Bridge）" else "Local Companion (Hybrid Bridge)",
+        text = if (isZh) "已关联电脑" else "Connected Computers",
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
       )
@@ -626,9 +635,9 @@ internal fun CloudAccountSettingsSection(
     if (companions.isEmpty()) {
       Text(
         text = if (isZh) {
-          "暂无在线桌面伴侣。在电脑端登录 XOPC Cloud 后可自动桥接本地仓库与 Claude Code。"
+          "暂无在线电脑。在电脑端登录同一账号即可关联。"
         } else {
-          "No desktop companion online. Sign in on XOPC Desktop to bridge local repos & Claude Code."
+          "No computers online. Sign in with the same account on Desktop to connect."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -680,7 +689,7 @@ internal fun CloudAccountSettingsSection(
           }
           if (dev.codingAgents.isNotEmpty()) {
             Text(
-              text = (if (isZh) "本地编码代理：" else "Local agents: ") + dev.codingAgents.joinToString(", "),
+              text = (if (isZh) "编码工具：" else "Coding tools: ") + dev.codingAgents.joinToString(", "),
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -701,9 +710,9 @@ internal fun CloudAccountSettingsSection(
             ) {
               Text(
                 if (dev.paused) {
-                  if (isZh) "远程恢复桥接" else "Resume bridge"
+                  if (isZh) "恢复访问" else "Resume access"
                 } else {
-                  if (isZh) "远程暂停（Kill Switch）" else "Pause bridge (Kill Switch)"
+                  if (isZh) "暂停访问" else "Pause access"
                 },
               )
             }

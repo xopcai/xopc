@@ -9,6 +9,10 @@ struct ExternalIntakeModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { url in
+                if GatewayPairingInvitation.isPairingLink(url.absoluteString) {
+                    appState.pendingExternalPairingLink = url.absoluteString
+                    return
+                }
                 if url.scheme?.lowercased() == "xopc",
                    url.host?.lowercased() == "spaces",
                    url.path.lowercased().hasPrefix("/import")

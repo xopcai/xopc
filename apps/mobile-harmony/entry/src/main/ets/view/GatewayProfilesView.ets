@@ -7,7 +7,7 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcLinkPathKind, XopcLinkPathSnapshot } from '../service/xopcLinkTransport';
 import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { connectionModel, XopcConnectionViewModel, XopcGatewayProbeState } from '../viewmodel/connectionViewModel';
-import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcSectionLabel, XopcSheetHeader } from './MobileComponents';
+import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcPageTitleOption, XopcSectionLabel, XopcSheetHeader } from './MobileComponents';
 
 @ComponentV2
 export struct XopcGatewayProfilesView {
@@ -17,7 +17,6 @@ export struct XopcGatewayProfilesView {
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
   @Local detailGatewayId: string = '';
   @Local showDetailSheet: boolean = false;
-  @Local showAddSheet: boolean = false;
   @Local refreshing: boolean = false;
   @Local editingId: string = '';
   @Local editedName: string = '';
@@ -137,9 +136,20 @@ export struct XopcGatewayProfilesView {
     return this.colors.secondary;
   }
 
-  private canSwitch(gatewayId: string): boolean {
-    const phase = this.connection.probeState(gatewayId)?.phase;
-    return !this.connection.busy && (phase === 'online' || phase === 'degraded');
+  private addMenuOptions(): XopcPageTitleOption[] {
+    const options: XopcPageTitleOption[] = [];
+    if (!this.cloudProfile()) {
+      options.push({ key: 'cloud', label: $r('app.string.cloud_signin_title'), id: 'add-menu-cloud' });
+    }
+    options.push({ key: 'scan', label: $r('app.string.add_connection_scan_title'), id: 'add-menu-scan' });
+    options.push({ key: 'paste-link', label: $r('app.string.pair_manual'), id: 'add-menu-paste-link' });
+    return options;
+  }
+
+  private handleAddMenuAction(key: string): void {
+    if (key === 'cloud') this.connection.addGateway('cloud');
+    else if (key === 'scan') this.connection.addGateway('scan');
+    else if (key === 'paste-link') this.connection.addGateway('paste-link');
   }
 
   private probeError(error: string): Resource {
@@ -186,7 +196,8 @@ export struct XopcGatewayProfilesView {
       actionId: 'gateways-add',
       actionTone: 'accent',
       actionEnabled: !this.connection.busy,
-      onAction: (): void => { this.showAddSheet = true; },
+      actionMenuOptions: this.addMenuOptions(),
+      onSelectActionMenu: (key: string): void => { this.handleAddMenuAction(key); },
     })
   }
 
@@ -211,14 +222,16 @@ export struct XopcGatewayProfilesView {
                 .layoutWeight(1)
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          if (profile.gatewayId === this.connection.activeGatewayId) {
+          if (this.connection.switchingGatewayId === profile.gatewayId) {
+            LoadingProgress().width(18).height(18).color(this.colors.accent)
+          } else if (profile.gatewayId === this.connection.activeGatewayId) {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(17).fontColor([this.colors.accent])
           }
         }.width('100%').padding({ left: 14, right: 6, top: 12, bottom: 12 })
       }.id('gateway-select-' + profile.gatewayId).layoutWeight(1).padding(0)
         .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
         .onClick((): void => {
-          if (profile.gatewayId !== this.connection.activeGatewayId) {
+          if (profile.gatewayId !== this.connection.activeGatewayId && !this.connection.busy) {
             void this.connection.activate(profile.gatewayId);
           }
         })
@@ -265,20 +278,17 @@ export struct XopcGatewayProfilesView {
               }
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          if (profile.gatewayId === this.connection.activeGatewayId) {
+          if (this.connection.switchingGatewayId === profile.gatewayId) {
+            LoadingProgress().width(18).height(18).color(this.colors.accent)
+          } else if (profile.gatewayId === this.connection.activeGatewayId) {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(17).fontColor([this.colors.accent])
           }
         }.width('100%').padding({ left: 14, right: 6, top: 12, bottom: 12 })
       }.id('gateway-select-' + profile.gatewayId).layoutWeight(1).padding(0)
         .backgroundColor(Color.Transparent).clickEffect(xopcClickEffect())
         .onClick((): void => {
-          if (profile.gatewayId !== this.connection.activeGatewayId) {
-            if (this.canSwitch(profile.gatewayId)) {
-              void this.connection.activate(profile.gatewayId);
-            } else {
-              this.openDetail(profile);
-              void this.connection.probeOne(profile.gatewayId);
-            }
+          if (profile.gatewayId !== this.connection.activeGatewayId && !this.connection.busy) {
+            void this.connection.activate(profile.gatewayId);
           }
         })
 
@@ -289,88 +299,6 @@ export struct XopcGatewayProfilesView {
         .accessibilityText($r('app.string.gateways_details'))
         .onClick((): void => { this.openDetail(profile); })
     }.width('100%')
-  }
-
-  @Builder
-  addConnectionSheet() {
-    Column({ space: 12 }) {
-      XopcSheetHeader({
-        heading: this.cloudProfile() ? $r('app.string.add_connection_sheet_title_self_hosted') : $r('app.string.add_connection_sheet_title'),
-        onClose: (): void => { this.showAddSheet = false; },
-      })
-      Column() {
-        if (!this.cloudProfile()) {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.cloud')).fontSize(19).fontColor([this.colors.accent])
-              }.width(38).height(38).justifyContent(FlexAlign.Center)
-                .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
-              Column({ space: 2 }) {
-                Row({ space: 6 }) {
-                  Text($r('app.string.cloud_signin_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                  Text($r('app.string.onboarding_recommended_badge')).fontSize(11).fontColor(this.colors.accent)
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 }).backgroundColor(this.colors.accentSoft).borderRadius(999)
-                }
-                Text($r('app.string.add_connection_cloud_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-            }.width('100%').padding(14)
-          }.id('add-sheet-cloud').width('100%').padding(0).backgroundColor(Color.Transparent)
-            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('cloud'); })
-          Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 64, right: 14 })
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.computer')).fontSize(19).fontColor([this.colors.foreground])
-              }.width(38).height(38).justifyContent(FlexAlign.Center)
-                .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
-              Column({ space: 2 }) {
-                Text($r('app.string.add_connection_self_hosted_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                Text($r('app.string.add_connection_self_hosted_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-            }.width('100%').padding(14)
-          }.id('add-sheet-self-hosted').width('100%').padding(0).backgroundColor(Color.Transparent)
-            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('self-hosted'); })
-        } else {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.qrcode')).fontSize(19).fontColor([this.colors.accent])
-              }.width(38).height(38).justifyContent(FlexAlign.Center)
-                .backgroundColor(this.colors.accentSoft).borderRadius(this.colors.corner(11))
-              Column({ space: 2 }) {
-                Text($r('app.string.add_connection_scan_title')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                Text($r('app.string.add_connection_scan_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-            }.width('100%').padding(14)
-          }.id('add-sheet-scan').width('100%').padding(0).backgroundColor(Color.Transparent)
-            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('scan'); })
-          Row().width('100%').height(0.5).backgroundColor(this.colors.border).padding({ left: 64, right: 14 })
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 12 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.link')).fontSize(19).fontColor([this.colors.foreground])
-              }.width(38).height(38).justifyContent(FlexAlign.Center)
-                .backgroundColor(this.colors.input).borderRadius(this.colors.corner(11))
-              Column({ space: 2 }) {
-                Text($r('app.string.pair_manual')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                Text($r('app.string.add_connection_link_subtitle')).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-            }.width('100%').padding(14)
-          }.id('add-sheet-paste-link').width('100%').padding(0).backgroundColor(Color.Transparent)
-            .onClick((): void => { this.showAddSheet = false; this.connection.addGateway('paste-link'); })
-        }
-      }.width('100%').backgroundColor(this.colors.surface).borderRadius(this.colors.corner(18))
-
-      if (this.cloudProfile()) {
-        Text($r('app.string.add_connection_companion_note'))
-          .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4 })
-      }
-    }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 24 })
   }
 
   @Builder
@@ -455,7 +383,7 @@ export struct XopcGatewayProfilesView {
             if (this.detailProfile()!.gatewayId !== this.connection.activeGatewayId) {
               Button($r('app.string.gateways_switch')).id('gateway-switch-' + this.detailProfile()!.gatewayId)
                 .layoutWeight(1).height(44).fontSize(14).fontColor(this.colors.onAccent)
-                .backgroundColor(this.colors.accent).enabled(this.canSwitch(this.detailProfile()!.gatewayId))
+                .backgroundColor(this.colors.accent).enabled(!this.connection.busy)
                 .onClick((): void => {
                   this.showDetailSheet = false;
                   void this.connection.activate(this.detailProfile()!.gatewayId);
@@ -549,14 +477,15 @@ export struct XopcGatewayProfilesView {
               }.width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(18))
             }
 
-            Text($r('app.string.connections_footer_note'))
-              .fontSize(12).lineHeight(18).fontColor(this.colors.tertiary).width('100%').padding({ left: 4, right: 4, top: 4 })
-
-            if (this.connection.busy) {
+            if (this.connection.busy && !this.connection.switchingGatewayId) {
               Text($r('app.string.gateways_working')).fontColor(this.colors.secondary).padding(8)
             }
             if (this.connection.errorMessage) {
-              Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED' ? $r('app.string.gateways_route_failed') : $r('app.string.gateways_failed'))
+              Text(this.connection.errorMessage === 'ROUTE_SWITCH_FAILED'
+                ? $r('app.string.gateways_route_failed')
+                : this.connection.errorMessage === 'GATEWAY_OPERATION_BUSY'
+                  ? $r('app.string.pair_error_busy')
+                  : $r('app.string.gateways_switch_failed'))
                 .id('gateways-error').fontColor(this.colors.danger).padding(8)
             }
           }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 28 })
@@ -569,7 +498,6 @@ export struct XopcGatewayProfilesView {
       })
       this.header()
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
-      .bindSheet($$this.showAddSheet, this.addConnectionSheet(), xopcSheetOptions('compact'))
       .bindSheet($$this.showDetailSheet, this.hostDetailSheet(), xopcSheetOptions('large'))
   }
 }

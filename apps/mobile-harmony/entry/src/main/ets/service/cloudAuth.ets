@@ -56,6 +56,8 @@ class XopcCloudSocialAuthInbox {
 
 export const cloudSocialAuthInbox: XopcCloudSocialAuthInbox = new XopcCloudSocialAuthInbox();
 
+export const pairingLinkInbox: XopcCloudSocialAuthInbox = new XopcCloudSocialAuthInbox();
+
 export interface XopcCloudTokens {
   accessToken: string;
   refreshToken: string;
@@ -175,6 +177,17 @@ export class XopcCloudRuntimeStatus {
   }
 
   clearInsufficientCredits(): void {
+    this.insufficientCredits = false;
+    this.notify();
+  }
+
+  /**
+   * Clear transient waking / credit-banner flags when leaving a Cloud workspace for a local
+   * computer, while preserving stored Cloud account metadata for the Account screen.
+   */
+  clearTransientSessionState(): void {
+    this.isWaking = false;
+    this.wakeStartedAtMs = 0;
     this.insufficientCredits = false;
     this.notify();
   }

@@ -44,6 +44,7 @@ import {
   type XopcCloudHttpResponse,
 } from '../entry/src/main/ets/service/cloudAuth.ets';
 import { internalMessageLink } from '../entry/src/main/ets/common/messageLink.ets';
+import { isCloudDownloadUrl, isMobilePairingLink, readMobilePairingInvitation } from '../entry/src/main/ets/common/protocol.ets';
 import { XopcGatewaySession } from '../entry/src/main/ets/service/gatewaySession.ets';
 import { connectionProof } from '../entry/src/main/ets/service/requestProof.ets';
 import { XopcHttpError, type XopcTransport } from '../entry/src/main/ets/service/transport.ets';
@@ -356,5 +357,137 @@ describe('HarmonyOS Cloud Dual-Mode Auth & GatewaySession', () => {
       itemId: 'connections',
       path: '',
     });
+  });
+
+  it('detects cloud download QR URLs separately from pairing links', () => {
+    expect(isMobilePairingLink('https://link.xopc.ai/c#abc')).toBe(true);
+    expect(isMobilePairingLink('https://xopc.ai/zh#download')).toBe(false);
+    expect(isCloudDownloadUrl('https://xopc.ai/zh#download')).toBe(true);
+    expect(isCloudDownloadUrl('https://xopc.ai/en#download')).toBe(true);
+    expect(isCloudDownloadUrl('https://www.xopc.ai/zh#download')).toBe(true);
+    expect(isCloudDownloadUrl('https://link.xopc.ai/c#abc')).toBe(false);
+    expect(isCloudDownloadUrl('https://example.com')).toBe(false);
+    expect(() => readMobilePairingInvitation('https://xopc.ai/zh#download', Date.now())).toThrow('CLOUD_DOWNLOAD_QR');
+  });
+
+  it('supports Cloud account operations while a local computer is active and isolates Cloud runtime flags', async () => {
+    const store = createMemoryStore();
+    let bootstrapCalls = 0;
+    let companionCalls = 0;
+    let pausedToggled = false;
+    const cloudAuth = new XopcCloudAuthClient(async (_origin, path, _method, _body, headers): Promise<XopcCloudHttpResponse> => {
+      if (path === '/api/cloud/bootstrap' && headers['Authorization'] === 'Bearer acc-cloud-expired') {
+        return { status: 401, body: JSON.stringify({ error: { code: 'unauthorized' } }) };
+      }
+      if (path === '/api/cloud/mobile/auth/refresh') {
+        return {
+          status: 200,
+          body: JSON.stringify({ accessToken: 'acc-cloud-fresh', refreshToken: 'ref-cloud-2', expiresIn: 3600 }),
+        };
+      }
+      if (path === '/api/cloud/bootstrap') {
+        bootstrapCalls++;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            user: { id: 'u1', email: 'ada@example.com' },
+            credits: { availableCreditMicro: '5000000', minWakeCreditMicro: '10000' },
+            cell: { lifecycle: 'online' },
+            access: { allowed: false, status: 'waitlist' },
+          }),
+        };
+      }
+      if (path === '/api/cloud/companion/devices') {
+        companionCalls++;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            ok: true,
+            online: [{ deviceId: 'mac-1', kind: 'desktop', displayName: 'MacBook', platform: 'darwin', paused: false, projects: [], codingAgents: [] }],
+          }),
+        };
+      }
+      if (path === '/api/cloud/companion/devices/mac-1/pause') {
+        pausedToggled = true;
+        return { status: 200, body: JSON.stringify({ ok: true }) };
+      }
+      return { status: 200, body: JSON.stringify({ ok: true }) };
+    });
+
+    const fakeTransport: XopcTransport = {
+      request: async () => JSON.stringify({ status: 'ok', version: '1.0.0' }),
+    };
+    const dummyCrypto = {
+      publicKey: async () => ({ kty: 'OKP', crv: 'Ed25519', x: 'abc' }),
+      sign: async () => 'sig',
+      verify: async () => true,
+      uuid: () => 'uuid-1',
+      refreshToken: async () => 'rt-1',
+    } as unknown as XopcDeviceCrypto;
+
+    const session = new XopcGatewaySession(store, dummyCrypto, fakeTransport, cloudAuth, [0]);
+    const futureExp = Date.now() + 3_600_000;
+    const cloudProfile = await session.activateCloudSession(
+      {
+        accessToken: 'acc-cloud-expired',
+        refreshToken: 'ref-cloud-1',
+        accessTokenExpiresAt: futureExp,
+        refreshTokenExpiresAt: futureExp + 86_400_000,
+        email: 'ada@example.com',
+      },
+      'ada@example.com',
+    );
+    cloudRuntimeStatus.markWaking();
+    cloudRuntimeStatus.markInsufficientCredits();
+    cloudRuntimeStatus.markInviteRequired(false, 'beta');
+    expect(session.isCloudInviteRequired()).toBe(true);
+
+    // Save a local profile as active in secure storage and restore so active workspace is Local.
+    const localId = '11111111-1111-4111-8111-111111111111';
+    const localPubKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const existingCatalog = JSON.parse((await store.read('gateway-catalog')) ?? '{}') as {
+      activeGatewayId: string;
+      profiles: Array<Record<string, unknown>>;
+    };
+    existingCatalog.profiles.push({
+      gatewayId: localId,
+      name: 'Office Mac',
+      gatewayPublicKey: localPubKey,
+      deviceId: '22222222-2222-4222-8222-222222222222',
+      routes: [{ id: 'r1', kind: 'custom-https', url: 'https://local.example.invalid' }],
+      activeRouteId: 'r1',
+    });
+    existingCatalog.activeGatewayId = localId;
+    await store.write('gateway-catalog', JSON.stringify(existingCatalog));
+
+    const restored = await session.restore();
+    expect(restored?.gatewayId).toBe(localId);
+    expect(restored?.kind).not.toBe('cloud');
+    // Local workspace must NOT report cloud invite gate as blocking
+    expect(session.isCloudInviteRequired()).toBe(false);
+
+    cloudRuntimeStatus.clearTransientSessionState();
+    expect(cloudRuntimeStatus.isWaking).toBe(false);
+    expect(cloudRuntimeStatus.insufficientCredits).toBe(false);
+
+    // Cloud Account screen operations must work while Local is active (including 401 refresh)
+    const boot = await session.refreshCloudBootstrap();
+    expect(boot).not.toBeNull();
+    expect(bootstrapCalls).toBe(1);
+    expect(await store.read(`gateway:${encodeURIComponent(cloudProfile.gatewayId)}:access`)).toBe('acc-cloud-fresh');
+
+    const companions = await session.fetchCloudCompanionDevices();
+    expect(companionCalls).toBe(1);
+    expect(companions).toHaveLength(1);
+    expect(companions[0].displayName).toBe('MacBook');
+
+    await session.setCloudCompanionPaused('mac-1', true);
+    expect(pausedToggled).toBe(true);
+
+    // Removing the inactive Cloud profile must still reset cloudRuntimeStatus while keeping Local active
+    await session.removeProfile(cloudProfile.gatewayId, true);
+    expect(session.currentProfile()?.gatewayId).toBe(localId);
+    expect(cloudRuntimeStatus.inviteRequired).toBe(false);
+    expect(cloudRuntimeStatus.email).toBe('');
   });
 });

@@ -61,7 +61,23 @@ jobs:
           fi
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push linux/amd64 Cloud Cell image
+      - name: Build local linux/amd64 Cloud Cell image for smoke verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.cloud-cell
+          platforms: linux/amd64
+          load: true
+          tags: xopc-cloud-cell:ci-smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run Cloud Cell persistence & disaster-recovery smoke test
+        env:
+          XOPC_CLOUD_CELL_IMAGE: xopc-cloud-cell:ci-smoke
+        run: ./scripts/cloud-cell-persistence-smoke.sh
+
+      - name: Push verified linux/amd64 Cloud Cell image to GHCR
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -70,4 +86,3 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
