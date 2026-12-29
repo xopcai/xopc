@@ -21,6 +21,15 @@ export type ConnectorLearningPlan = {
   intervalMinutes: number;
 };
 
+const INCREMENTAL_OVERLAP_MS = 10 * 60_000;
+
+function formatCheckpointWithOverlap(checkpoint: string | undefined): string | undefined {
+  if (!checkpoint) return undefined;
+  const parsed = Date.parse(checkpoint);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return new Date(Math.max(0, parsed - INCREMENTAL_OVERLAP_MS)).toISOString().replace(/\.\d{3}Z$/u, 'Z');
+}
+
 export function buildConnectorLearningArguments(
   plan: ConnectorLearningPlan,
   stream: ConnectorLearningStream,
@@ -28,12 +37,19 @@ export function buildConnectorLearningArguments(
   identity: Record<string, unknown>,
 ): Record<string, unknown> {
   const cursor = decodeConnectedSourceCursor(input.cursor);
-  if (plan.toolkit === 'github' && (stream.scope === 'authored-work' || stream.scope === 'reviewed-work')) {
+  if (
+    plan.toolkit === 'github'
+    && (stream.scope === 'authored-work' || stream.scope === 'reviewed-work' || stream.scope === 'review-requested')
+  ) {
     const username = typeof identity.username === 'string' ? identity.username.trim() : '';
     if (!username) throw new Error('GitHub activity sync requires the authenticated username.');
-    const q = stream.scope === 'reviewed-work'
-      ? `reviewed-by:${username} -author:${username} sort:updated-desc`
-      : `author:${username} sort:updated-desc`;
+    const baseQuery = stream.scope === 'reviewed-work'
+      ? `reviewed-by:${username} -author:${username}`
+      : stream.scope === 'review-requested'
+        ? `is:pr is:open review-requested:${username}`
+        : `author:${username}`;
+    const since = formatCheckpointWithOverlap(cursor?.checkpoint);
+    const q = [baseQuery, since ? `updated:>=${since}` : '', 'sort:updated-desc'].filter(Boolean).join(' ');
     return { ...stream.arguments, q };
   }
   if (plan.toolkit === 'gmail') {
@@ -130,6 +146,10 @@ const PLANS: Record<string, ConnectorLearningPlan> = {
       {
         scope: 'reviewed-work', actionId: 'GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS',
         kind: 'activity', maxItems: 100, arguments: { per_page: 100 },
+      },
+      {
+        scope: 'review-requested', actionId: 'GITHUB_SEARCH_ISSUES_AND_PULL_REQUESTS',
+        kind: 'activity', maxItems: 50, arguments: { per_page: 50 },
       },
     ],
     bootstrapWindowDays: 180,

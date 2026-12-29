@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProactiveProvenanceTail } from '../proactive-provenance-tail';
+import { FILL_CHAT_COMPOSER_EVENT } from '@/features/chat/composer/fill-composer-dispatch';
 import { normalizeAgentMessages, mergeConsecutiveAssistantMessages } from '../agent-messages';
 import { fetchJson } from '@/lib/fetch';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -66,5 +67,34 @@ describe('Personal provenance tail', () => {
     const request = vi.mocked(fetchJson).mock.calls.find(([, options]) => options?.method === 'POST');
     expect(request?.[0]).toContain('/attention/thread/strategy/rollback');
     expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ versionId, revision: 2 });
+  });
+  it('renders QuickAction chips and dispatches composer fill on click without auto-sending', async () => {
+    const quickActions = [{
+      id: 'qa-1',
+      label: '整理成修改清单',
+      prompt: '请结合评审意见整理修改清单（只读梳理）',
+      kind: 'discuss' as const,
+    }];
+    const fillEvents: CustomEvent[] = [];
+    const listener = (evt: Event) => fillEvents.push(evt as CustomEvent);
+    window.addEventListener(FILL_CHAT_COMPOSER_EVENT, listener);
+    try {
+      const normalized = normalizeAgentMessages([
+        { role: 'assistant', content: '评审汇总', metadata: { personalProvenance: provenance, quickActions } },
+      ]);
+      expect(normalized[0].quickActions).toEqual(quickActions);
+
+      act(() => root.render(<ProactiveProvenanceTail provenance={provenance} quickActions={quickActions} />));
+      const chip = [...container.querySelectorAll('button')].find(btn => btn.textContent?.includes('整理成修改清单'));
+      expect(chip).toBeDefined();
+      await act(async () => chip!.click());
+      expect(fillEvents).toHaveLength(1);
+      expect(fillEvents[0]?.detail).toMatchObject({
+        text: '请结合评审意见整理修改清单（只读梳理）',
+        replace: true,
+      });
+    } finally {
+      window.removeEventListener(FILL_CHAT_COMPOSER_EVENT, listener);
+    }
   });
 });

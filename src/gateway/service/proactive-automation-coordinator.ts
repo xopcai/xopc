@@ -25,7 +25,9 @@ import {
 import { runDreamingConsolidation } from '../../memory-store/index.js';
 import type { NotificationService } from '../../notifications/service.js';
 import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/automation.js';
+import { getProactivitySettings } from '../../proactive-hub/proactivity/settings.js';
 import { ProactivityService, type ProactiveOutreachNotificationDetails } from '../../proactive-hub/proactivity/service.js';
+import { relayConnectorDeltaBatch } from '../../signal-feeds/index.js';
 import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repository.js';
 import { formatApprovedActionEnvelope } from '../../proactive-hub/preflight.js';
 import {
@@ -379,6 +381,44 @@ export class GatewayProactiveAutomationCoordinator {
       getConfig: () => this.deps.getConfig(),
       resolveAgentId: () => resolveDefaultAgentId(),
       emit: (type, payload) => this.deps.emit(type, payload),
+      isDeltaFeedEnabled: () => {
+        try {
+          return getProactivitySettings(resolveAssistantOwnerId()).mode !== 'off';
+        } catch {
+          return false;
+        }
+      },
+      onStreamSynced: ({ job, toolkit, stream, changedSourceItemIds }) => {
+        const ownerId = resolveAssistantOwnerId();
+        if (getProactivitySettings(ownerId).mode === 'off') return;
+        const summary = relayConnectorDeltaBatch({
+          ownerId,
+          jobMode: job.mode,
+          connectorId: job.connectorId,
+          connectionId: job.connectionId,
+          accountId: job.accountId,
+          sourceInstanceId: job.sourceInstanceId,
+          toolkit,
+          collectionScope: stream.scope,
+          streamKind: stream.kind,
+          changedSourceItemIds,
+          ingestEvent: (event) => this.ingestAutomationEvent(event),
+        });
+        if (summary.emitted > 0) {
+          log.info(
+            {
+              toolkit,
+              scope: stream.scope,
+              mode: job.mode,
+              emitted: summary.emitted,
+              suppressedWatermark: summary.suppressedWatermark,
+              suppressedBootstrap: summary.suppressedBootstrap,
+              phase: 'delta_feed_relayed',
+            },
+            `Relayed ${summary.emitted} incremental ${toolkit} delta signal(s) into SignalFold`,
+          );
+        }
+      },
     });
     this.managedComposioEventPoller = new ManagedComposioEventPoller({
       getConfig: () => this.deps.getConfig(),

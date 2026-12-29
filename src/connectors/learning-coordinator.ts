@@ -39,7 +39,7 @@ import { deriveConnectedSourceUnderstanding } from './connected-source-understan
 import { synthesizeConnectedSources } from './cross-source-synthesis.js';
 import { ingestComposioConnectedSource } from './connected-source-ingestion.js';
 import { listConnectedContentCandidates, readConnectedContent } from './content-enrichment.js';
-import { buildConnectorLearningArguments, getConnectorLearningPlan } from './learning-recipes.js';
+import { buildConnectorLearningArguments, getConnectorLearningPlan, type ConnectorLearningStream } from './learning-recipes.js';
 
 const log = createLogger('ConnectorLearning');
 const CONNECTED_ACCOUNT_UNAVAILABLE = 'connected_account_unavailable';
@@ -136,10 +136,21 @@ function learningEnabled(config: Config): boolean {
     && (config.userContext.userModel.enabled || config.userContext.knowledgeMemory.enabled);
 }
 
+export type ConnectorStreamSyncedBatch = {
+  job: ConnectorLearningJob;
+  toolkit: string;
+  stream: ConnectorLearningStream;
+  changedSourceItemIds: string[];
+};
+
 export function startConnectorLearningCoordinator(options: {
   getConfig: () => Config;
   resolveAgentId: () => string;
   emit?: (type: string, payload: unknown) => void;
+  /** Optional Pull DeltaFeed hook invoked after each stream sync with changed source item IDs. */
+  onStreamSynced?: (batch: ConnectorStreamSyncedBatch) => void;
+  /** Optional predicate allowing delta polling even when user-model learning is turned off. */
+  isDeltaFeedEnabled?: () => boolean;
   intervalMs?: number;
   initialDelayMs?: number;
   crossSourceDebounceMs?: number;
@@ -181,6 +192,10 @@ export function startConnectorLearningCoordinator(options: {
     crossSourceTimer.unref?.();
   }
 
+  const syncEnabled = (config: Config): boolean => (
+    learningEnabled(config) || Boolean(options.isDeltaFeedEnabled?.())
+  );
+
   const activeAccountConnections = () => listConnectorConnections()
     .filter((connection) => connection.status === 'active' && connection.accountId)
     .filter((connection) => getConnectorAccount(connection.accountId!)?.currentConnectionId === connection.id);
@@ -195,7 +210,7 @@ export function startConnectorLearningCoordinator(options: {
     } = {},
   ): ConnectorLearningJob | null {
     const config = options.getConfig();
-    if (!learningEnabled(config)) return null;
+    if (!syncEnabled(config)) return null;
     const connection = listConnectorConnections().find((item) => item.id === connectionId && item.status === 'active');
     if (!connection) return null;
     if (!connection.accountId) throw new Error(`Connector account is missing for connection ${connection.id}.`);
@@ -324,6 +339,18 @@ export function startConnectorLearningCoordinator(options: {
       itemsSeen += synced.itemsSeen;
       itemsIndexed += synced.itemsIndexed;
       for (const sourceItemId of synced.sourceItemIds) changedSourceItemIds.add(sourceItemId);
+      if (synced.sourceItemIds.length > 0 && options.onStreamSynced) {
+        try {
+          options.onStreamSynced({
+            job,
+            toolkit: plan.toolkit,
+            stream,
+            changedSourceItemIds: synced.sourceItemIds,
+          });
+        } catch (err) {
+          log.warn({ err, jobId: job.id, toolkit: plan.toolkit, scope: stream.scope, phase: 'delta_feed_relay' }, 'Connector delta feed relay failed');
+        }
+      }
     }
     const enrichmentErrors: string[] = [];
     if (plan.toolkit === 'googledrive') {
@@ -358,27 +385,29 @@ export function startConnectorLearningCoordinator(options: {
       status: 'completed',
     };
     const sourceGrantPolicy = getUnderstandingSourceGrant(sourceRun.grantId)?.processingPolicy;
-    try {
-      semantic = await deriveConnectedSourceUnderstanding({
-        config: options.getConfig(),
-        agentId: job.agentId,
-        sourceInstanceId: job.sourceInstanceId,
-        sourceItemIds: [...changedSourceItemIds],
-        sourceRunId: sourceRun.id,
-        processingPolicy: getUnderstandingSourceGrant(sourceRun.grantId)?.processingPolicy ?? 'local_only',
-        assertAuthorized: () => {
-          const grant = getUnderstandingSourceGrant(sourceRun.grantId);
-          if (grant?.status !== 'active' || !getConnectorAccount(job.accountId)?.enabled
-            || grant.processingPolicy !== sourceGrantPolicy || !learningEnabled(options.getConfig())
-            || listConnectorLearningJobs({ accountId: job.accountId, limit: 100 }).find((item) => item.id === job.id)?.status !== 'running') {
-            throw new Error('Source authorization changed during analysis.');
-          }
-        },
-      });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      semantic = { created: 0, knowledgeCount: 0, status: 'failed', error: CONNECTED_SOURCE_ANALYSIS_FAILED };
-      log.warn({ err: error, jobId: job.id, connectorId: job.connectorId }, `Connected source semantic analysis failed: ${errorMessage}`);
+    if (learningEnabled(options.getConfig())) {
+      try {
+        semantic = await deriveConnectedSourceUnderstanding({
+          config: options.getConfig(),
+          agentId: job.agentId,
+          sourceInstanceId: job.sourceInstanceId,
+          sourceItemIds: [...changedSourceItemIds],
+          sourceRunId: sourceRun.id,
+          processingPolicy: getUnderstandingSourceGrant(sourceRun.grantId)?.processingPolicy ?? 'local_only',
+          assertAuthorized: () => {
+            const grant = getUnderstandingSourceGrant(sourceRun.grantId);
+            if (grant?.status !== 'active' || !getConnectorAccount(job.accountId)?.enabled
+              || grant.processingPolicy !== sourceGrantPolicy || !learningEnabled(options.getConfig())
+              || listConnectorLearningJobs({ accountId: job.accountId, limit: 100 }).find((item) => item.id === job.id)?.status !== 'running') {
+              throw new Error('Source authorization changed during analysis.');
+            }
+          },
+        });
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        semantic = { created: 0, knowledgeCount: 0, status: 'failed', error: CONNECTED_SOURCE_ANALYSIS_FAILED };
+        log.warn({ err: error, jobId: job.id, connectorId: job.connectorId }, `Connected source semantic analysis failed: ${errorMessage}`);
+      }
     }
     const candidatesCreated = semantic.created + semantic.knowledgeCount;
     const incomplete = enrichmentErrors.length > 0 || semantic.status !== 'completed';
@@ -464,7 +493,7 @@ export function startConnectorLearningCoordinator(options: {
   }
 
   function recoverAuthorizedConnections(): void {
-    if (!learningEnabled(options.getConfig())) return;
+    if (!syncEnabled(options.getConfig())) return;
     for (const connection of activeAccountConnections()) {
       const jobs = listConnectorLearningJobs({ accountId: connection.accountId!, limit: 100 });
       if (jobs.some(job => ['queued', 'running', 'failed', 'paused'].includes(job.status))) continue;

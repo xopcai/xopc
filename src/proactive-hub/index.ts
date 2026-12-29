@@ -14,3 +14,5 @@ export * from './feedback-settlement.js';
 export * from './recurring-task-repository.js';
 export * from './status-view.js';
 export * from './task-trigger-runner.js';
+export * from './scout-toolbox.js';
+export * from './fact-scout.js';

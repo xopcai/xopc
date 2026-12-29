@@ -59,6 +59,24 @@ it('routes desktop-power endpoints without capturing neighboring desktop-host ro
   }
 });
 
+it('routes signal-hooks management endpoints without capturing public push ingress or unrelated paths', () => {
+  for (const path of [
+    '/api/signal-hooks',
+    '/api/signal-hooks/hk_1234',
+    '/api/signal-hooks/hk_1234/rotate-secret',
+    '/api/signal-hooks/hk_1234/test',
+  ]) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('signal-hooks');
+  }
+  for (const path of [
+    '/api/signals/in/hk_1234',
+    '/api/signal-hooks/hk_1234/other',
+    '/api/signal-hook/hk_1234',
+  ]) {
+    expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('signal-hooks');
+  }
+});
+
 it('routes each ticketed chat attachment type to its existing authenticated bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media/read')?.id).toBe('media');
   expect(findAuthenticatedLazyRouteBundle('/api/files/space.ZmlsZQ/content')?.id).toBe('files');

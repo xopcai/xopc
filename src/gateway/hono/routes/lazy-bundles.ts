@@ -129,6 +129,25 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'signal-hooks',
+    samplePaths: [
+      '/api/signal-hooks',
+      '/api/signal-hooks/hk_sample',
+      '/api/signal-hooks/hk_sample/rotate-secret',
+      '/api/signal-hooks/hk_sample/test',
+    ],
+    match: routeTemplates(
+      '/api/signal-hooks',
+      '/api/signal-hooks/:hookId',
+      '/api/signal-hooks/:hookId/rotate-secret',
+      '/api/signal-hooks/:hookId/test',
+    ),
+    load: async () => {
+      const { registerSignalHookRoutes } = await import('./signal-hooks.js');
+      return { register: registerSignalHookRoutes };
+    },
+  },
+  {
     id: 'task-retry',
     samplePaths: ['/api/tasks/task-id/retry'],
     match: resourceSubpaths('/api/tasks', ['retry']),

@@ -1,4 +1,4 @@
-import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, MessageReplyTo, ProactiveProvenance } from '@xopcai/gateway-contract';
+import type { AgentStreamRunStatus, AsyncHandleTrigger, ClarificationChoiceReceipt, MessageReplyTo, ProactiveProvenance, SignalQuickAction } from '@xopcai/gateway-contract';
 import type { AppContextEnvelope, TaskResultDelivery, ToolActivity, TurnOutcome, UserTurnDocument } from '@xopcai/gateway-contract';
 
 /** Canonical chat message model for the web UI (gateway chat + embedded agent chat). */
@@ -178,6 +178,7 @@ export interface Message {
   outcome?: TurnOutcome;
   taskResultDelivery?: TaskResultDelivery;
   personalProvenance?: ProactiveProvenance;
+  quickActions?: SignalQuickAction[];
   contextRefs?: MessageContextRef[];
   sourceDevice?: { endpointId: string; name: string };
   scheduledFollowUp?: {

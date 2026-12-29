@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ChevronRight, Sparkles, X } from 'lucide-react';
-import { ProactiveProvenanceDetailSchema, type ProactiveFeedback, type ProactiveProvenance, type ProactiveProvenanceDetail } from '@xopcai/gateway-contract';
+import { ChevronRight, ListChecks, Sparkles, X } from 'lucide-react';
+import { ProactiveProvenanceDetailSchema, type ProactiveFeedback, type ProactiveProvenance, type ProactiveProvenanceDetail, type SignalQuickAction } from '@xopcai/gateway-contract';
 
 import { assistantCapsuleClassName, AssistantCapsuleContent } from './assistant-capsule';
+import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { formatOneShotFollowUpStatus } from '@/features/proactive/one-shot-follow-up';
 
 import { Skeleton } from '@/components/ui/skeleton';
@@ -14,7 +15,13 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 type Envelope = { ok: boolean; payload?: unknown; error?: string };
 
-export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveProvenance }) {
+export function ProactiveProvenanceTail({
+  provenance,
+  quickActions,
+}: {
+  provenance: ProactiveProvenance;
+  quickActions?: SignalQuickAction[];
+}) {
   const language = useLocaleStore(state => state.language);
   const zh = language === 'zh';
   const errors = messages(language).chat.provenanceErrors;
@@ -87,8 +94,24 @@ export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveP
     finally { setBusy(false); }
   }
   const ended = detail && ['completed', 'expired'].includes(detail.thread.status);
-  return <Dialog.Root open={open} onOpenChange={value => { setOpen(value); setAdjust(false); }}>
-    <Dialog.Trigger asChild><button type="button" className={`${assistantCapsuleClassName} mt-2`}
+  return <div className="mt-2 space-y-2">
+    {quickActions && quickActions.length > 0 ? (
+      <div className="flex flex-wrap gap-2" data-signal-quick-actions>
+        {quickActions.map(action => (
+          <button
+            key={action.id}
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-subtle px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:bg-surface-hover"
+            onClick={() => dispatchFillChatComposer(action.prompt, undefined, undefined, { replace: true })}
+          >
+            <ListChecks className="size-3.5 shrink-0 text-accent" strokeWidth={1.75} aria-hidden />
+            <span>{action.label}</span>
+          </button>
+        ))}
+      </div>
+    ) : null}
+    <Dialog.Root open={open} onOpenChange={value => { setOpen(value); setAdjust(false); }}>
+    <Dialog.Trigger asChild><button type="button" className={assistantCapsuleClassName}
       aria-label={zh ? '查看主动联系的缘由' : 'Why this message'}>
       <AssistantCapsuleContent icon={<Sparkles strokeWidth={1.5} />} title={labels[provenance.reasonKind]}
         trailing={<ChevronRight className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />} />
@@ -199,5 +222,6 @@ export function ProactiveProvenanceTail({ provenance }: { provenance: ProactiveP
         </div>
       </Dialog.Content>
     </Dialog.Portal>
-  </Dialog.Root>;
+  </Dialog.Root>
+  </div>;
 }

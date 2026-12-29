@@ -15,7 +15,22 @@ import {
   verifyComposioWebhook,
 } from '../../../connectors/composio-triggers.js';
 import { PACKAGE_VERSION } from '../../../package-version.js';
+import { resolveAssistantOwnerId } from '../../../assistant/repository.js';
 import { resolveAutomationWebhookSecret } from '../../../automations/webhook-secrets.js';
+import {
+  buildInboundHookSignal,
+  checkInboundHookRateLimit,
+  claimInboundHookDelivery,
+  completeInboundHookDelivery,
+  extractCanonicalSignalEntity,
+  getInboundHook,
+  isInboundEventAllowedByHook,
+  MAX_INBOUND_HOOK_BODY_BYTES,
+  recordSignalEntityWatermark,
+  releaseInboundHookDelivery,
+  touchInboundHookReceivedAt,
+  verifyInboundHookSignature,
+} from '../../../signal-feeds/index.js';
 import {
   claimConnectorWebhookDelivery,
   completeConnectorWebhookDelivery,
@@ -223,20 +238,50 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
       if (inactiveConnectionId) service.setConnectorLearningPaused(inactiveConnectionId, true);
       const event = await appendComposioTriggerEvent(service.currentConfig, archivedPayload);
       if (normalized.toolkit) service.requestConnectorLearningForToolkit(normalized.toolkit);
+      const canonicalEntity = normalized.toolkit
+        ? extractCanonicalSignalEntity({
+            sourceFamily: normalized.toolkit,
+            payload: normalized.data,
+            fallbackId: webhookId,
+          })
+        : undefined;
       const ingested = service.ingestAutomationEvent({
         id: `connector:composio:${webhookId}`,
         type: `connector.${normalized.trigger ?? normalized.type}`,
         source: normalized.toolkit ? `composio:${normalized.toolkit}` : 'composio',
-        subject: { kind: 'connector_event', id: webhookId },
+        subject: canonicalEntity && canonicalEntity.entityKind !== 'event'
+          ? { kind: canonicalEntity.entityKind, id: canonicalEntity.entityId }
+          : { kind: 'connector_event', id: webhookId },
         dedupeKey: webhookId,
         trust: 'connector',
         payload: {
           ...normalized.data,
+          ...(canonicalEntity && canonicalEntity.entityKind !== 'event'
+            ? {
+                feedChannel: 'push',
+                entityKey: canonicalEntity.entityKey,
+                entityKind: canonicalEntity.entityKind,
+                entityId: canonicalEntity.entityId,
+              }
+            : {}),
           connectorId: normalized.toolkit ? `composio-${normalized.toolkit}` : 'composio',
           webhookId,
         },
       });
       completeConnectorWebhookDelivery(webhookId);
+      if (canonicalEntity && canonicalEntity.entityKind !== 'event') {
+        try {
+          recordSignalEntityWatermark({
+            ownerId: resolveAssistantOwnerId(),
+            entityKey: canonicalEntity.entityKey,
+            channel: 'push',
+            contentHash: createHash('sha256').update(body).digest('hex'),
+            eventAt: Date.now(),
+          });
+        } catch {
+          // Best-effort watermark recording for push-pull dedup.
+        }
+      }
       return c.json({ ok: true, payload: { eventId: event.id, automationDeliveries: ingested.deliveryCount } });
     } catch (error) {
       releaseConnectorWebhookDelivery(webhookId, error);
@@ -300,6 +345,111 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
       return c.json({ ok: true, eventId: result.event.id, duplicate: !result.created }, result.created ? 202 : 200);
     } catch {
       return c.json({ ok: false, error: 'Automation webhook ingestion failed.' }, 500);
+    }
+  });
+
+  // Public Push SignalFeed ingress: external systems POST events directly into SignalFold.
+  app.post('/api/signals/in/:hookId', async (c) => {
+    await ingestVerifiedCloudWebhookModelToken(c);
+    const hookId = c.req.param('hookId')?.trim() ?? '';
+    if (!hookId) return c.json({ ok: false, error: 'Invalid signal hook.' }, 400);
+
+    const hook = getInboundHook(hookId);
+    if (!hook || !hook.enabled) {
+      return c.json({ ok: false, error: 'Signal hook not found.' }, 404);
+    }
+
+    const declaredSize = Number(c.req.header('content-length') ?? 0);
+    if (Number.isFinite(declaredSize) && declaredSize > MAX_INBOUND_HOOK_BODY_BYTES) {
+      return c.json({ ok: false, error: 'Signal payload exceeds 256 KiB limit.' }, 413);
+    }
+
+    const rate = checkInboundHookRateLimit(hook.hookId, hook.rateLimitPerMin);
+    if (!rate.allowed) {
+      c.header('Retry-After', String(rate.retryAfterSeconds));
+      return c.json({ ok: false, error: 'Signal hook rate limit exceeded.' }, 429);
+    }
+
+    const rawBody = await c.req.text();
+    if (Buffer.byteLength(rawBody) > MAX_INBOUND_HOOK_BODY_BYTES) {
+      return c.json({ ok: false, error: 'Signal payload exceeds 256 KiB limit.' }, 413);
+    }
+
+    let parsedBody: Record<string, unknown>;
+    try {
+      const parsed = rawBody ? JSON.parse(rawBody) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Signal payload must be a JSON object.');
+      }
+      parsedBody = parsed as Record<string, unknown>;
+    } catch {
+      return c.json({ ok: false, error: 'Signal payload must be a valid JSON object.' }, 400);
+    }
+
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+
+    const verified = verifyInboundHookSignature({
+      hook,
+      headers,
+      rawBody,
+      parsedBody,
+    });
+    if (!verified.ok) {
+      return c.json({ ok: false, error: verified.reason }, 401);
+    }
+
+    const now = Date.now();
+    const built = buildInboundHookSignal({
+      hook,
+      headers,
+      body: parsedBody,
+      rawBody,
+      nowMs: now,
+    });
+
+    if (built.challengeResponse) {
+      return c.json(built.challengeResponse, 200);
+    }
+
+    if (!isInboundEventAllowedByHook(hook, built.eventType)) {
+      return c.json({ ok: true, accepted: false, reason: 'event_type_filtered' }, 202);
+    }
+
+    const payloadHash = createHash('sha256').update(rawBody).digest('hex');
+    const claim = claimInboundHookDelivery({
+      hookId: hook.hookId,
+      deliveryId: built.deliveryId,
+      payloadHash,
+      now,
+    });
+    if (claim !== 'claimed') {
+      return c.json({ ok: true, signalId: built.envelope.id, duplicate: true, status: claim }, 200);
+    }
+
+    try {
+      const result = service.ingestAutomationEvent(built.envelope);
+      completeInboundHookDelivery(hook.hookId, built.deliveryId, result.event.id, now);
+      touchInboundHookReceivedAt(hook.hookId, now);
+      recordSignalEntityWatermark({
+        ownerId: hook.ownerId,
+        entityKey: built.entityKey,
+        channel: 'push',
+        contentHash: built.contentHash,
+        eventAt: built.occurredAtMs,
+        now,
+      });
+      return c.json({
+        ok: true,
+        signalId: result.event.id,
+        entityKey: built.entityKey,
+        duplicate: !result.created,
+      }, result.created ? 202 : 200);
+    } catch (error) {
+      releaseInboundHookDelivery(hook.hookId, built.deliveryId, error);
+      return c.json({ ok: false, error: 'Signal hook ingestion failed.' }, 500);
     }
   });
 

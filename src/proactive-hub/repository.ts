@@ -9,6 +9,7 @@ import {
   computeCoalesceKey,
   computeSignalFingerprint,
   isLikelyAutomatedNoiseEvent,
+  mergeFoldedSignalPayload,
   selectMatchingSubscription,
 } from './preflight.js';
 import {
@@ -154,6 +155,13 @@ const SYSTEM_DEFAULT_SUBSCRIPTIONS: ReadonlyArray<{
     eventTypePattern: 'proactive.task_result',
     defaultRoute: 'force_scout',
     coalesceWindowMs: 0,
+  },
+  {
+    idSuffix: 'signal-inbound-hooks',
+    sourcePattern: 'signal-hook:*',
+    eventTypePattern: 'signal.inbound.*',
+    defaultRoute: 'triage',
+    coalesceWindowMs: 180_000,
   },
 ];
 
@@ -521,16 +529,39 @@ export function admitSignalAtGate1(
       return { outcome: 'dropped_duplicate', coalesceKey, subscriptionId: matchedSub?.id };
     }
 
+    const hookRoute = event.source.startsWith('signal-hook:')
+      && (event.payload._hookDefaultRoute === 'triage'
+        || event.payload._hookDefaultRoute === 'force_scout'
+        || event.payload._hookDefaultRoute === 'digest_only')
+      ? event.payload._hookDefaultRoute
+      : undefined;
+    const hookFoldWindowMs = event.source.startsWith('signal-hook:')
+      && typeof event.payload._hookFoldWindowMs === 'number'
+      && Number.isFinite(event.payload._hookFoldWindowMs)
+      && event.payload._hookFoldWindowMs >= 0
+      ? Math.min(3_600_000, Math.trunc(event.payload._hookFoldWindowMs))
+      : undefined;
+
     const routeHint: ProactiveRouteHint = focusMatch.action === 'force_scout'
       ? 'force_scout'
-      : (matchedSub?.defaultRoute ?? 'triage');
-    const windowMs = event.payload.urgent === true ? 0 : (matchedSub?.coalesceWindowMs ?? 120_000);
+      : (matchedSub?.authority === 'user_explicit'
+        ? matchedSub.defaultRoute
+        : (hookRoute ?? matchedSub?.defaultRoute ?? 'triage'));
+    const windowMs = event.payload.urgent === true
+      ? (hookFoldWindowMs !== undefined ? Math.min(hookFoldWindowMs, 60_000) : 0)
+      : (hookFoldWindowMs ?? matchedSub?.coalesceWindowMs ?? 120_000);
 
     if (existing && existing.status === 'buffering') {
       const priorIds = JSON.parse(existing.event_ids_json) as string[];
       const mergedIds = [...new Set([...priorIds, event.id])].slice(-25);
       const nextCount = existing.event_count + 1;
       const flushAfter = windowMs === 0 ? now : Math.min(existing.window_started_at + windowMs * 2, now + windowMs);
+      const priorPayload = JSON.parse(existing.payload_json) as Record<string, unknown>;
+      const mergedPayload = mergeFoldedSignalPayload(priorPayload, event);
+      const routePriority: Record<ProactiveRouteHint, number> = { drop: 0, digest_only: 1, triage: 2, force_scout: 3 };
+      const effectiveRouteHint: ProactiveRouteHint = routePriority[existing.route_hint] > routePriority[routeHint]
+        ? existing.route_hint
+        : routeHint;
       db.prepare(`
         UPDATE proactive_coalesced_signals
         SET subscription_id = ?,
@@ -548,9 +579,9 @@ export function admitSignalAtGate1(
         event.id,
         JSON.stringify(mergedIds),
         nextCount,
-        JSON.stringify(event.payload),
+        JSON.stringify(mergedPayload),
         fingerprint,
-        routeHint,
+        effectiveRouteHint,
         flushAfter,
         now,
         ownerId,
@@ -558,6 +589,10 @@ export function admitSignalAtGate1(
       );
       return { outcome: 'coalesced', coalesceKey, subscriptionId: matchedSub?.id, eventCount: nextCount };
     }
+
+    const initialPayload = typeof event.payload.entityKey === 'string' && event.payload.entityKey.trim()
+      ? mergeFoldedSignalPayload(undefined, event)
+      : event.payload;
 
     db.prepare(`
       INSERT INTO proactive_coalesced_signals(
@@ -590,7 +625,7 @@ export function admitSignalAtGate1(
       event.trust,
       event.id,
       JSON.stringify([event.id]),
-      JSON.stringify(event.payload),
+      JSON.stringify(initialPayload),
       fingerprint,
       routeHint,
       now,
