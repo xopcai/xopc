@@ -282,4 +282,39 @@ describe('session_search summary model', () => {
       { id: 'conv-b', agentId: 'writer' },
     ]);
   });
+
+  it('uses batch filterRecallableConversations once in Mode B (recent) and Mode C (search)', async () => {
+    const store = {
+      list: vi.fn(async () => ({
+        items: [
+          { key: 'conv-1', name: 'One', agentId: 'main', updatedAt: '2026-11-21T09:00:00.000Z', messageCount: 2, sourceChannel: 'webchat' },
+          { key: 'conv-2', name: 'Two', agentId: 'main', updatedAt: '2026-11-22T09:00:00.000Z', messageCount: 2, sourceChannel: 'webchat' },
+        ],
+        total: 2,
+      })),
+      recallSession: vi.fn(() => [
+        { entryId: 'e1', seq: 1, role: 'user', createdAt: 1_763_600_000_000, content: 'matched keyword text' },
+      ]),
+    };
+    const canRecallConversation = vi.fn(() => true);
+    const filterRecallableConversations = vi.fn((ids: readonly string[]) => new Set(ids.filter(id => id === 'conv-1')));
+    const tool = createSessionSearchTool({
+      getSessionStore: () => store as never,
+      getPrimaryModel: () => model('test', 'fast'),
+      localOnly: true,
+      canRecallConversation,
+      filterRecallableConversations,
+    });
+
+    const recent = await tool.execute('recent', { limit: 5 });
+    const recentPayload = JSON.parse((recent.content[0] as { text: string }).text);
+    expect(recentPayload.results.map((r: { key: string }) => r.key)).toEqual(['conv-1']);
+
+    const search = await tool.execute('search', { query: 'keyword', limit: 5 });
+    const searchPayload = JSON.parse((search.content[0] as { text: string }).text);
+    expect(searchPayload.results.map((r: { conversationId: string }) => r.conversationId)).toEqual(['conv-1']);
+
+    expect(filterRecallableConversations).toHaveBeenCalledTimes(2);
+    expect(canRecallConversation).not.toHaveBeenCalled();
+  });
 });

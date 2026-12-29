@@ -298,13 +298,28 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
   const sortColumn = sessionSortColumn(query.sortBy);
   const sortOrder = query.sortOrder === 'asc' ? 'ASC' : 'DESC';
 
+  const limit = query.limit ?? 50;
+  const offset = query.offset ?? 0;
+
+  if (query.skipTotal && !query.sidebarContainerId) {
+    const rows = db
+      .prepare(
+        `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN} ${where}
+         ORDER BY ${sortColumn} ${sortOrder}, s.conversation_id ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit + 1, offset) as SessionRow[];
+    const hasMore = rows.length > limit;
+    if (hasMore) rows.pop();
+    const items = rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
+    return { items, total: offset + items.length, limit, offset, hasMore };
+  }
+
   const countRow = db
     .prepare(`SELECT COUNT(*) AS total FROM sessions s ${where}`)
     .get(...params) as { total: number };
   const total = countRow.total;
 
-  const limit = query.limit ?? 50;
-  const offset = query.offset ?? 0;
   const rows = query.sidebarContainerId ? db.prepare(`
     WITH candidates AS MATERIALIZED (
       SELECT s.conversation_id, s.updated_at FROM sessions s ${where}

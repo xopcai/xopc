@@ -180,6 +180,8 @@ export interface SessionListQuery extends SessionDiscoveryQuery {
   offset?: number;
   /** Apply a saved sidebar layout to the newest candidates before paging. */
   sidebarContainerId?: string;
+  /** Skip the `COUNT(*)` query and determine `hasMore` via `LIMIT + 1`. */
+  skipTotal?: boolean;
 }
 
 /** Paginated result */

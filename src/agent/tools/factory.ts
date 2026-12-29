@@ -71,7 +71,11 @@ import {
   type MarketplaceSkillInstallToolOptions,
   type MarketplaceSkillInstallToolResult,
 } from './index.js';
-import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
+import {
+  canSearchConversation,
+  canSearchHistoryEntry,
+  filterSearchableConversations,
+} from '../../session/history-recall-policy.js';
 import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
 import { createDelegateTaskTool, type DelegateTaskToolDeps } from './delegate-task-tool.js';
@@ -731,6 +735,9 @@ export class AgentToolsFactory {
               canRecallConversation: id => canSearchConversation(this.deps.getConfig?.(), {
                 agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId(),
               }, id),
+              filterRecallableConversations: ids => filterSearchableConversations(this.deps.getConfig?.(), {
+                agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId(),
+              }, ids),
               canRecallEntry: (id, entryId, text) => canSearchHistoryEntry({
                 agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId(),
               }, id, entryId, text),

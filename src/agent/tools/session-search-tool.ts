@@ -192,6 +192,8 @@ export interface SessionSearchToolDeps {
   getCurrentConversationId?: () => string | undefined;
   canAccess?: () => boolean;
   canRecallConversation?: (conversationId: string) => boolean;
+  /** Optional batch variant of `canRecallConversation` to avoid per-session privacy checks. */
+  filterRecallableConversations?: (conversationIds: readonly string[]) => Set<string>;
   canRecallEntry?: (conversationId: string, entryId: string, content: string) => boolean;
   localOnly?: boolean;
   includePersonalAgent?: boolean;
@@ -541,10 +543,16 @@ export function createSessionSearchTool(deps: SessionSearchToolDeps): AgentTool 
             ...(untilMs !== undefined ? { updatedBefore: untilMs } : {}),
           });
           const explicitExclude = p.excludeConversationId?.trim() || '';
-          const filtered = listed.items
-            .filter(item => (!deps.canRecallConversation || deps.canRecallConversation(item.key))
-              && (!explicitExclude || item.key !== explicitExclude))
-            .slice(0, listLimit);
+          const nonExcluded = explicitExclude
+            ? listed.items.filter(item => item.key !== explicitExclude)
+            : listed.items;
+          const allowedIds = deps.filterRecallableConversations
+            ? deps.filterRecallableConversations(nonExcluded.map(item => item.key))
+            : null;
+          const filtered = (allowedIds
+            ? nonExcluded.filter(item => allowedIds.has(item.key))
+            : nonExcluded.filter(item => !deps.canRecallConversation || deps.canRecallConversation(item.key))
+          ).slice(0, listLimit);
 
           if (p.summarize && !deps.localOnly) {
             const summaries = await Promise.all(
@@ -655,14 +663,17 @@ export function createSessionSearchTool(deps: SessionSearchToolDeps): AgentTool 
           ...(sinceMs !== undefined ? { updatedAfter: sinceMs } : {}),
           ...(untilMs !== undefined ? { updatedBefore: untilMs } : {}),
         });
-        let matches = listed.items
-          .filter(item => !deps.canRecallConversation || deps.canRecallConversation(item.key))
-          .map((item) => ({ key: item.key, item, score: 1 }));
-
         const exclude = p.excludeConversationId?.trim() || deps.getCurrentConversationId?.() || '';
-        if (exclude) {
-          matches = matches.filter((m) => m.key !== exclude);
-        }
+        const candidateItems = exclude
+          ? listed.items.filter(item => item.key !== exclude)
+          : listed.items;
+        const allowedSearchIds = deps.filterRecallableConversations
+          ? deps.filterRecallableConversations(candidateItems.map(item => item.key))
+          : null;
+        const matches = (allowedSearchIds
+          ? candidateItems.filter(item => allowedSearchIds.has(item.key))
+          : candidateItems.filter(item => !deps.canRecallConversation || deps.canRecallConversation(item.key))
+        ).map((item) => ({ key: item.key, item, score: 1 }));
 
         const top = matches.slice(0, limit);
         if (deps.localOnly) {

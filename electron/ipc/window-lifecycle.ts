@@ -34,6 +34,11 @@ import {
 
 let rendererCrashReloadAttempted = false;
 let rendererCrashExternalOpened = false;
+const mainFrameLoadFailedWindows = new WeakMap<BrowserWindow, boolean>();
+
+export function hasMainFrameLoadFailed(win: BrowserWindow): boolean {
+  return mainFrameLoadFailedWindows.get(win) === true;
+}
 
 export interface MainWindowDiagnosticsDeps {
   debugWindowLifecycle: boolean;
@@ -99,6 +104,7 @@ export function attachMainWindowDiagnostics(
 
   win.webContents.on('did-frame-finish-load', (_event, isMainFrame) => {
     if (!isMainFrame) return;
+    mainFrameLoadFailedWindows.set(win, false);
     appendWindowLifecycleLog(win, deps.debugWindowLifecycle, 'did-frame-finish-load');
   });
 
@@ -106,6 +112,9 @@ export function attachMainWindowDiagnostics(
     'did-fail-load',
     (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame) return;
+      if (errorCode !== -3) {
+        mainFrameLoadFailedWindows.set(win, true);
+      }
       const msg = `did-fail-load code=${errorCode} desc=${errorDescription} url=${redactUrlForLog(validatedURL)} ${windowStateForLog(win)}`;
       console.error(
         `[main] Window failed to load (${errorCode} ${errorDescription}): ${validatedURL}`,

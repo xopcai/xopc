@@ -423,6 +423,7 @@ export interface ElectronGatewayShellAPI {
   >;
   getCredential(): Promise<string | undefined>;
   onExited(callback: (detail: { code: number | null; signal: string | null }) => void): () => void;
+  onRecovered?(callback: () => void): () => void;
   restart(): Promise<{
     ok: boolean;
     message?: string;

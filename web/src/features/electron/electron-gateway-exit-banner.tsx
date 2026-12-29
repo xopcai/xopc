@@ -15,8 +15,12 @@ export function ElectronGatewayExitBanner() {
   useEffect(() => {
     if (!isElectron()) return;
     const api = window.electronAPI?.gateway;
-    if (!api?.onExited) return;
-    return api.onExited((d) => setDetail(d));
+    const stopExited = api?.onExited?.((d) => setDetail(d));
+    const stopRecovered = api?.onRecovered?.(() => setDetail(null));
+    return () => {
+      stopExited?.();
+      stopRecovered?.();
+    };
   }, []);
 
   if (!detail) return null;

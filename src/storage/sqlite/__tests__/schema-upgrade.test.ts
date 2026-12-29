@@ -702,3 +702,39 @@ it('upgrades v338 to v339 and backfills only active explicit global profile asse
     expect(retired).toEqual([]);
   } finally { db.close(); }
 });
+
+it('upgrades v344 to v345 and backfills transcript_narrow_markers and idx_memory_entries_source_ref', () => {
+  const db = historicalDatabase(344);
+  try {
+    db.exec(`
+      INSERT INTO transcript_entries(entry_id, transcript_id, seq, entry_kind, role, payload_json, created_at)
+        VALUES
+          ('entry-narrow-cn', 'transcript-1', 2, 'message', 'user', '{"role":"user","content":"仅当前会话记住"}', 2),
+          ('entry-narrow-en', 'transcript-1', 3, 'message', 'user', '{"role":"user","content":"ONLY in THIS CHAT please"}', 3),
+          ('entry-narrow-asst', 'transcript-1', 4, 'message', 'assistant', '{"role":"assistant","content":"only this chat echo"}', 4),
+          ('entry-normal', 'transcript-1', 5, 'message', 'user', '{"role":"user","content":"regular user note"}', 5);
+      INSERT INTO transcript_fts(content, conversation_id, transcript_id, entry_id)
+        VALUES
+          ('仅当前会话记住', 'conversation-1', 'transcript-1', 'entry-narrow-cn'),
+          ('ONLY in THIS CHAT please', 'conversation-1', 'transcript-1', 'entry-narrow-en'),
+          ('only this chat echo', 'conversation-1', 'transcript-1', 'entry-narrow-asst'),
+          ('regular user note', 'conversation-1', 'transcript-1', 'entry-normal');
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const markers = db
+      .prepare('SELECT entry_id, conversation_id, transcript_id FROM transcript_narrow_markers ORDER BY entry_id')
+      .all();
+    expect(markers).toEqual([
+      { entry_id: 'entry-narrow-cn', conversation_id: 'conversation-1', transcript_id: 'transcript-1' },
+      { entry_id: 'entry-narrow-en', conversation_id: 'conversation-1', transcript_id: 'transcript-1' },
+    ]);
+
+    const idx = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'idx_memory_entries_source_ref'")
+      .get();
+    expect(idx).toEqual({ name: 'idx_memory_entries_source_ref' });
+  } finally { db.close(); }
+});

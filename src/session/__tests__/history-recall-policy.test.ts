@@ -11,13 +11,23 @@ import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { listSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { appendTranscriptEntry, readSessionTranscriptEntries } from '../../storage/sqlite/transcript-repository.js';
+import {
+  appendTranscriptEntry,
+  readSessionTranscriptEntries,
+  replaceTranscriptRows,
+} from '../../storage/sqlite/transcript-repository.js';
+import { deleteSessionRecord } from '../../storage/sqlite/session-repository.js';
+import { updateExternalTranscriptEntry } from '../../agent/external/session-binding.js';
 import { VOICE_TRANSCRIPT_TYPE } from '../voice-transcript.js';
 import {
   canRecallConversation,
   canSearchConversation,
   canSearchHistoryEntry,
+  canShareConversationHistory,
+  filterSearchableConversations,
+  filterShareableConversationHistory,
 } from '../history-recall-policy.js';
+import { bindOwnerIdentity } from '../../user-context/identity-bindings.js';
 
 const uuid = (label: string) => {
   const h = createHash('sha256').update(label).digest('hex');
@@ -171,5 +181,156 @@ describe('cross-session history recall vs active search policy', () => {
     expect(paged.total).toBe(4);
     expect(paged.hasMore).toBe(true);
     expect(paged.entries).toHaveLength(2);
+  });
+
+  it('matches canShareConversationHistory exactly in batch mode across SQL LIKE rules, roles, bindings, and exceptions', () => {
+    const config = structuredClone(ConfigSchema.parse({}));
+    const sourceId = createConversation({ agentId: 'main', sourceChannel: 'webchat' }, '/ws', uuid('batch-source')).key;
+    const okId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-ok')).key;
+    const cnOnlyLongGapId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-cn-gap')).key;
+    const cnZhiId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-cn-zhi')).key;
+    const cnBenciId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-cn-benci')).key;
+    const enChatLongGapId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-en-chat')).key;
+    const enSessionId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-en-session')).key;
+    const regexOnlyNotSqlId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-regex-only')).key;
+    const assistantMarkerId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-assistant-marker')).key;
+    const tempId = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('batch-temp')).key;
+    const groupId = createConversation({
+      agentId: 'coder',
+      sourceChannel: 'telegram',
+      routing: { agentId: 'coder', source: 'telegram', accountId: 'default', peerKind: 'group', peerId: 'grp-batch' },
+    }, '/ws', uuid('batch-group')).key;
+    const unboundDmId = createConversation({
+      agentId: 'coder',
+      sourceChannel: 'telegram',
+      sourceChatId: 'peer-unbound',
+      routing: { agentId: 'coder', source: 'telegram', accountId: 'acct-1', peerKind: 'direct', peerId: 'peer-unbound' },
+    }, '/ws', uuid('batch-unbound-dm')).key;
+    const boundDmId = createConversation({
+      agentId: 'coder',
+      sourceChannel: 'telegram',
+      sourceChatId: 'peer-bound',
+      routing: { agentId: 'coder', source: 'telegram', accountId: 'acct-1', peerKind: 'direct', peerId: 'peer-bound' },
+    }, '/ws', uuid('batch-bound-dm')).key;
+
+    bindOwnerIdentity({ channel: 'telegram', accountId: 'acct-1', peerId: 'peer-bound' });
+    setSessionConfig(tempId, { userContextMode: 'temporary' }, '/ws');
+
+    // Source conversation has a narrow marker but must still be allowed via current-session exception.
+    appendTranscriptEntry(sourceId, { role: 'user', content: 'only this chat secret', timestamp: Date.now() });
+    appendTranscriptEntry(okId, { role: 'user', content: 'normal shareable note', timestamp: Date.now() });
+    // Long gaps match SQL LIKE '%仅%当前会话%' and '%only%this%chat%' even though they exceed NARROW_SESSION_TEXT_RE distance.
+    appendTranscriptEntry(cnOnlyLongGapId, { role: 'user', content: '仅在这段很长的上下文说明里提到当前会话生效', timestamp: Date.now() });
+    appendTranscriptEntry(cnZhiId, { role: 'user', content: '只在当前会话记录这条', timestamp: Date.now() });
+    appendTranscriptEntry(cnBenciId, { role: 'user', content: '仅限本次会话可见', timestamp: Date.now() });
+    appendTranscriptEntry(enChatLongGapId, { role: 'user', content: 'ONLY keep this secret inside a very long note for THIS specific CHAT', timestamp: Date.now() });
+    appendTranscriptEntry(enSessionId, { role: 'user', content: 'Only in this session please', timestamp: Date.now() });
+    // Matches NARROW_SESSION_TEXT_RE ('仅这个对话') but NOT the original SQL LIKE branches; batch must preserve SQL semantics.
+    appendTranscriptEntry(regexOnlyNotSqlId, { role: 'user', content: '仅这个对话使用', timestamp: Date.now() });
+    // Assistant message containing narrow marker must NOT block conversation sharing (only user role counts).
+    appendTranscriptEntry(assistantMarkerId, { role: 'assistant', content: 'only this chat echoed by assistant', timestamp: Date.now() });
+
+    const allIds = [
+      sourceId, okId, cnOnlyLongGapId, cnZhiId, cnBenciId,
+      enChatLongGapId, enSessionId, regexOnlyNotSqlId, assistantMarkerId,
+      tempId, groupId, unboundDmId, boundDmId,
+    ];
+
+    const batchWithSource = filterShareableConversationHistory(config, allIds, sourceId);
+    for (const id of allIds) {
+      expect(batchWithSource.has(id), `with sourceId: ${id}`).toBe(canShareConversationHistory(config, id, sourceId));
+    }
+    expect(batchWithSource.has(sourceId)).toBe(true);
+    expect(batchWithSource.has(okId)).toBe(true);
+    expect(batchWithSource.has(regexOnlyNotSqlId)).toBe(true);
+    expect(batchWithSource.has(assistantMarkerId)).toBe(true);
+    expect(batchWithSource.has(boundDmId)).toBe(true);
+    expect(batchWithSource.has(cnOnlyLongGapId)).toBe(false);
+    expect(batchWithSource.has(cnZhiId)).toBe(false);
+    expect(batchWithSource.has(cnBenciId)).toBe(false);
+    expect(batchWithSource.has(enChatLongGapId)).toBe(false);
+    expect(batchWithSource.has(enSessionId)).toBe(false);
+    expect(batchWithSource.has(tempId)).toBe(false);
+    expect(batchWithSource.has(groupId)).toBe(false);
+    expect(batchWithSource.has(unboundDmId)).toBe(false);
+
+    // Without sourceConversationId, even sourceId is subject to narrow-marker filtering.
+    const batchWithoutSource = filterShareableConversationHistory(config, allIds);
+    for (const id of allIds) {
+      expect(batchWithoutSource.has(id), `without sourceId: ${id}`).toBe(canShareConversationHistory(config, id));
+    }
+    expect(batchWithoutSource.has(sourceId)).toBe(false);
+
+    // When userContext.enabled is false, nothing is shareable.
+    const disabledConfig = structuredClone(config);
+    disabledConfig.userContext.enabled = false;
+    expect(filterShareableConversationHistory(disabledConfig, allIds, sourceId).size).toBe(0);
+
+    // Verify idx_memory_entries_source_ref and idx_transcript_narrow_markers_conv indexes are used by SQLite query planner.
+    const plan = getSqliteDatabase().prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT d.scope_type FROM memory_entries e
+      JOIN memory_docs d ON d.doc_id = e.doc_id
+      WHERE e.source_ref = ?
+    `).all(`xopc://chat/${okId}`) as Array<{ detail: string }>;
+    expect(plan.some(row => row.detail.includes('idx_memory_entries_source_ref'))).toBe(true);
+
+    const markerPlan = getSqliteDatabase().prepare(`
+      EXPLAIN QUERY PLAN
+      SELECT 1 FROM transcript_narrow_markers WHERE conversation_id = ? LIMIT 1
+    `).all(okId) as Array<{ detail: string }>;
+    expect(markerPlan.some(row => row.detail.includes('idx_transcript_narrow_markers_conv'))).toBe(true);
+
+    // filterSearchableConversations matches canSearchConversation.
+    const callerCtx = { agentId: 'main', workspaceId: '/ws', conversationId: sourceId };
+    const searchableBatch = filterSearchableConversations(config, callerCtx, allIds);
+    for (const id of allIds) {
+      expect(searchableBatch.has(id), `searchableBatch: ${id}`).toBe(canSearchConversation(config, callerCtx, id));
+    }
+  });
+
+  it('keeps transcript_narrow_markers consistent across insert, external update, replace, delete, and session delete', () => {
+    const config = structuredClone(ConfigSchema.parse({}));
+    const sourceId = createConversation({ agentId: 'main', sourceChannel: 'webchat' }, '/ws', uuid('sync-src')).key;
+    const conv = createConversation({ agentId: 'coder', sourceChannel: 'webchat' }, '/ws', uuid('sync-target'));
+    const targetId = conv.key;
+    const transcriptId = conv.transcriptId!;
+
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(true);
+
+    // 1. Insert user narrow marker -> blocked.
+    const inserted = appendTranscriptEntry(targetId, { role: 'user', content: 'only this chat secret', timestamp: 1_000 });
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(false);
+
+    // 2. External update removes marker -> unblocked; re-adding marker -> blocked again.
+    expect(updateExternalTranscriptEntry(
+      { conversationId: targetId, transcriptId },
+      inserted.entry_id,
+      { role: 'user', content: 'sanitized normal message', timestamp: 1_000 },
+    )).toBe(true);
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(true);
+
+    expect(updateExternalTranscriptEntry(
+      { conversationId: targetId, transcriptId },
+      inserted.entry_id,
+      { role: 'user', content: '仅当前会话保留', timestamp: 1_000 },
+    )).toBe(true);
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(false);
+
+    // 3. replaceTranscriptRows removes marker -> unblocked.
+    replaceTranscriptRows(targetId, [{ role: 'user', content: 'fresh clean transcript', timestamp: 2_000 }]);
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(true);
+
+    // 4. Deleting the marked entry directly fires trigger -> unblocked.
+    const markedAgain = appendTranscriptEntry(targetId, { role: 'user', content: 'Only in this session', timestamp: 3_000 });
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(false);
+    getSqliteDatabase().prepare('DELETE FROM transcript_entries WHERE entry_id = ?').run(markedAgain.entry_id);
+    expect(canShareConversationHistory(config, targetId, sourceId)).toBe(true);
+
+    // 5. Deleting the session fires trigger -> removes marker rows cleanly.
+    appendTranscriptEntry(targetId, { role: 'user', content: '只限当前会话', timestamp: 4_000 });
+    expect(getSqliteDatabase().prepare('SELECT COUNT(*) AS n FROM transcript_narrow_markers WHERE conversation_id = ?').get(targetId)?.n).toBe(1);
+    expect(deleteSessionRecord(targetId)).toBe(true);
+    expect(getSqliteDatabase().prepare('SELECT COUNT(*) AS n FROM transcript_narrow_markers WHERE conversation_id = ?').get(targetId)?.n).toBe(0);
   });
 });

@@ -542,6 +542,8 @@ export function searchSessionsFast(
     limit: number;
     projectId?: string;
     canRead: (id: string) => boolean;
+    /** Optional batch pre-filter for candidate conversation IDs to avoid per-session policy checks. */
+    filterReadable?: (ids: readonly string[]) => Set<string>;
     canReadEntry?: (id: string, entryId: string, text: string) => boolean;
   },
 ): { items: FastSessionHit[]; truncated: boolean } {
@@ -552,6 +554,23 @@ export function searchSessionsFast(
   const candidateLimit = Math.max(options.limit * 5, 48);
 
   const byConversation = new Map<string, FastSessionHit>();
+  const canReadCache = new Map<string, boolean>();
+  const primeCanReadCache = (conversationIds: readonly string[]) => {
+    if (!options.filterReadable) return;
+    const uncached = [...new Set(conversationIds)].filter(id => !canReadCache.has(id));
+    if (uncached.length === 0) return;
+    const allowed = options.filterReadable(uncached);
+    for (const id of uncached) {
+      canReadCache.set(id, allowed.has(id));
+    }
+  };
+  const canReadConversation = (conversationId: string): boolean => {
+    const cached = canReadCache.get(conversationId);
+    if (cached !== undefined) return cached;
+    const allowed = options.canRead(conversationId);
+    canReadCache.set(conversationId, allowed);
+    return allowed;
+  };
 
   // 1. Metadata matches (session title, tags, channel, conversation_id) via global_search_fts + trigram
   const metaCandidates = queryGlobalDocsByKind('session', rawQuery, candidateLimit);
@@ -576,8 +595,9 @@ export function searchSessionsFast(
       updated_at: number;
     }>;
 
+    primeCanReadCache(rows.map(row => row.conversation_id));
     for (const row of rows) {
-      if (!options.canRead(row.conversation_id)) continue;
+      if (!canReadConversation(row.conversation_id)) continue;
       const match = metaCandidates.get(row.conversation_id)!;
       const title = row.name?.trim() || 'Untitled conversation';
       byConversation.set(row.conversation_id, {
@@ -630,8 +650,9 @@ export function searchSessionsFast(
       rank: number;
     }>;
 
+    primeCanReadCache(rows.map(row => row.conversationId));
     for (const row of rows) {
-      if (!options.canRead(row.conversationId)) continue;
+      if (!canReadConversation(row.conversationId)) continue;
       let rawText = '';
       try {
         rawText = extractFtsContent(JSON.parse(row.payloadJson) as TranscriptStoredRow);
