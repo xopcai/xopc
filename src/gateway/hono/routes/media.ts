@@ -7,7 +7,7 @@ import { issueMediaPlaybackTicket } from '../../security/media-playback-ticket.j
 
 import { resolveScopedMediaReference } from '../../media-access.js';
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../../chat-limits.js';
-import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../infra/http/file-response.js';
 import {
   createS3PresignedGetUrl,
   getS3MediaObject,

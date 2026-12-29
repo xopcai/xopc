@@ -23,7 +23,7 @@ import {
   ProviderHttpError,
   fetchWithTimeoutGuarded,
   postJsonRequest,
-} from '../../../media-shared/http/index.js';
+} from '../../../infra/http/index.js';
 import { createLogger } from '../../../utils/logger.js';
 import { openDashScopeStreamingTts } from '../../dashscope/streaming-tts-stream.js';
 import { registerSpeechProvider } from '../speech-registry.js';

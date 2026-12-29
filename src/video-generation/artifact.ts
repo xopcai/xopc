@@ -10,7 +10,7 @@ import {
   type AigcCreationKind,
 } from '../compliance/aigc-metadata.js';
 import type { ResolvedCompliancePolicy } from '../compliance/profiles.js';
-import { fileRangeResponse } from '../media-shared/http/file-response.js';
+import { fileRangeResponse } from '../infra/http/file-response.js';
 import { deleteMediaUris } from '../media/session-references.js';
 import { buildMediaUri } from '../media/uri.js';
 import { resolveMediaBufferPath } from '../media/store.js';

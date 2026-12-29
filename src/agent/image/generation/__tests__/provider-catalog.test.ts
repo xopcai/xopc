@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModelsJsonConfig } from '../../../../config/models-json.js';
 import type { AuthProfileStore } from '../../../../providers/auth-runtime.js';
-import * as providerHttp from '../../../../media-shared/http/index.js';
+import * as providerHttp from '../../../../infra/http/index.js';
 import {
   getModelCatalogStore,
   resetModelCatalogStore,

@@ -8,7 +8,7 @@ import { AgentCatalogService } from '../agent-catalog/service.js';
 import { normalizeAgentId } from '../agent/agent-scope.js';
 import { resolveEffectiveAgentConfigForAgent } from '../config/agent-profile.js';
 import { ConfigSchema, type Config, type ProviderAuthConfig } from '../config/schema.js';
-import { fetchWithTimeoutGuarded } from '../media-shared/http/index.js';
+import { fetchWithTimeoutGuarded } from '../infra/http/index.js';
 
 export type ImageGenerationSetupInput = {
   providerId: string;

@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { FileServiceError, type FileSpaceService, fileResourceFromPath, fileResourceId, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
 import { listFileVersions, loadFileVersion, resolveFileVersion, saveFileVersion } from '../../../files/file-versions.js';
-import { fileRangeResponse, isAudioVideoMime } from '../../../media-shared/http/file-response.js';
+import { fileRangeResponse, isAudioVideoMime } from '../../../infra/http/file-response.js';
 import { readSpaceContent } from '../../../space/repository.js';
 import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';

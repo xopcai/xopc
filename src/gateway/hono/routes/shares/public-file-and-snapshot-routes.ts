@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 
 import { applyAigcComplianceToMediaBuffer } from '../../../../compliance/aigc-metadata.js';
 import { resolveCompliancePolicy, type ResolvedCompliancePolicy } from '../../../../compliance/profiles.js';
-import { fileRangeResponse } from '../../../../media-shared/http/file-response.js';
+import { fileRangeResponse } from '../../../../infra/http/file-response.js';
 import { issueShareAssetTicket, verifyShareAssetTicket } from '../../../../share/share-asset-ticket.js';
 import { logShareAudit } from '../../../../share/share-audit.js';
 import {

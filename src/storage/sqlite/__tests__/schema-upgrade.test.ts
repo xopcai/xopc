@@ -738,3 +738,28 @@ it('upgrades v344 to v345 and backfills transcript_narrow_markers and idx_memory
     expect(idx).toEqual({ name: 'idx_memory_entries_source_ref' });
   } finally { db.close(); }
 });
+
+it('upgrades v345 to v346 retiring write-only knowledge_chunks_fts while preserving knowledge_source_chunks', () => {
+  const db = historicalDatabase(345);
+  try {
+    db.exec(`
+      INSERT INTO knowledge_source_items(
+        item_id, source_instance_id, collection_scope, external_id, item_type, content_hash, created_at, updated_at
+      ) VALUES (
+        'item-1', 'source-1', 'default', 'ext-1', 'document', 'hash-1', 100, 100
+      );
+      INSERT INTO knowledge_source_chunks(chunk_id, source_item_id, source_version, ordinal, locator, text)
+        VALUES ('chunk-1', 'item-1', 'v1', 0, 'L1', 'Preserved chunk text');
+    `);
+
+    ensureXopcDatabaseSchema(db);
+    expectPreserved(db);
+
+    const retired = db.prepare(`SELECT name FROM sqlite_schema WHERE type IN ('table', 'trigger') AND name IN (
+      'knowledge_chunks_fts', 'knowledge_chunk_insert', 'knowledge_chunk_delete'
+    )`).all();
+    expect(retired).toEqual([]);
+    expect(db.prepare('SELECT chunk_id, text FROM knowledge_source_chunks WHERE chunk_id = ?').get('chunk-1'))
+      .toEqual({ chunk_id: 'chunk-1', text: 'Preserved chunk text' });
+  } finally { db.close(); }
+});

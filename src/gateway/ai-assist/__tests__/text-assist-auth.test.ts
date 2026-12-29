@@ -1,19 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../providers/index.js', () => ({
+vi.mock('../../../providers/index.js', () => ({
   getApiKey: vi.fn(),
   getDefaultModelSync: vi.fn(),
   resolveModel: vi.fn(),
 }));
 
-vi.mock('../../providers/extension-stream-bridge.js', () => ({
+vi.mock('../../../providers/extension-stream-bridge.js', () => ({
   createExtensionAwareStreamFn: vi.fn(),
 }));
 
 import type { Model, Api } from '@earendil-works/pi-ai';
 
-import { createExtensionAwareStreamFn } from '../../providers/extension-stream-bridge.js';
-import { getApiKey, getDefaultModelSync, resolveModel } from '../../providers/index.js';
+import { createExtensionAwareStreamFn } from '../../../providers/extension-stream-bridge.js';
+import { getApiKey, getDefaultModelSync, resolveModel } from '../../../providers/index.js';
 import { isLocalModelBaseUrl, resolveTextAssistApiKey, streamTextAssist } from '../text-assist.js';
 
 const mockedGetApiKey = vi.mocked(getApiKey);

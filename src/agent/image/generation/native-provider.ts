@@ -1,7 +1,7 @@
 import { executeImageProvider, getImageProviderSpec } from '@xopcai/image-providers';
 
 import { isProviderApiKeyConfigured, resolveApiKeyForProvider } from '../../../providers/auth-runtime.js';
-import { fetchWithTimeoutGuarded, privateNetworkPolicyToSsrfGuardOptions, resolveProviderHttpRequestConfig } from '../../../media-shared/http/index.js';
+import { fetchWithTimeoutGuarded, privateNetworkPolicyToSsrfGuardOptions, resolveProviderHttpRequestConfig } from '../../../infra/http/index.js';
 import type { ImageGenerationProvider } from './types.js';
 
 export function buildNativeImageProvider(providerId: string): ImageGenerationProvider {

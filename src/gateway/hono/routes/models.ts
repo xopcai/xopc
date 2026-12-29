@@ -54,7 +54,7 @@ import { getProviderRegistry } from '../../../providers/plugin-registry.js';
 import type { ProviderModelDefinition } from '../../../extensions/types/providers.js';
 import type { GatewayService } from '../../service.js';
 import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from '../../../auth/oauth/registry.js';
-import { assertSafeUrl, SsrfBlockedError } from '../../../media-shared/http/ssrf-guard.js';
+import { assertSafeUrl, SsrfBlockedError } from '../../../infra/http/ssrf-guard.js';
 import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { respondStartupUnavailable } from '../lib/startup-unavailable.js';

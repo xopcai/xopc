@@ -2220,8 +2220,6 @@ CREATE TABLE knowledge_source_chunks (
   UNIQUE(source_item_id, ordinal)
 );
 
-CREATE VIRTUAL TABLE knowledge_chunks_fts USING fts5(search_text, chunk_id UNINDEXED, tokenize='unicode61');
-
 CREATE TABLE next_turn_suggestions (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   locale TEXT NOT NULL CHECK (locale IN ('zh', 'en')),
@@ -2934,14 +2932,6 @@ CREATE TRIGGER session_creation_tombstone BEFORE DELETE ON sessions BEGIN
   FROM session_preparations WHERE conversation_id=OLD.conversation_id
     AND json_extract(creation_json, '$.execution.mode')='managed_worktree'
   ON CONFLICT(environment_id) DO NOTHING;
-END;
-
-CREATE TRIGGER knowledge_chunk_insert AFTER INSERT ON knowledge_source_chunks BEGIN
-  INSERT INTO knowledge_chunks_fts(search_text, chunk_id) VALUES (xopc_memory_search_text(NEW.text), NEW.chunk_id);
-END;
-
-CREATE TRIGGER knowledge_chunk_delete AFTER DELETE ON knowledge_source_chunks BEGIN
-  DELETE FROM knowledge_chunks_fts WHERE chunk_id = OLD.chunk_id;
 END;
 
 INSERT INTO connector_runtime_identity VALUES (1,lower(hex(randomblob(16))));

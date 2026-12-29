@@ -1,5 +1,5 @@
-export const loadUsagePage = () => import('@/pages/usage-page');
-export const loadAutomationsPage = () => import('@/pages/automations-page');
+export const loadUsagePage = () => import('@/features/usage/usage-settings-page');
+export const loadAutomationsPage = () => import('@/features/automations/automations-page');
 export const loadCalendarPage = () => import('@/pages/calendar-page');
 export const loadTasksPage = () => import('@/pages/tasks-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
@@ -7,10 +7,10 @@ export const loadTaskDetailView = () => import('@/features/tasks/task-detail-vie
 export const loadProjectsPage = () => import('@/pages/projects-page');
 export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
 export const loadSpacePage = () => import('@/features/space/space-page');
-export const loadNotesPage = () => import('@/pages/notes-page');
+export const loadNotesPage = () => import('@/features/notes/notes-page');
 export const loadCapabilitiesPage = () => import('@/features/capabilities/capabilities-page');
 export const loadUserModelPage = () => import('@/features/memory-v2/memory-center-page');
-export const loadLogsPage = () => import('@/pages/logs-page');
+export const loadLogsPage = () => import('@/features/logs/logs-page');
 export const loadSettingsPage = () => import('@/pages/settings-page');
 export const loadAgentBrowserSettingsPage = () => import('@/features/settings/browser/browser-settings-page');
 export const loadExtensionPage = () => import('@/features/extensions/extension-page');

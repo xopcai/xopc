@@ -13,7 +13,7 @@ import { readMusicArtifact } from '../artifact.js';
 import { enqueueMusicJob, getMusicJob, listMusicJobs } from '../repository.js';
 import { MusicGenerationWorker } from '../worker.js';
 
-vi.mock('../../media-shared/http/ssrf-guard.js', () => ({ assertSafeUrl: vi.fn() }));
+vi.mock('../../infra/http/ssrf-guard.js', () => ({ assertSafeUrl: vi.fn() }));
 
 let directory: string;
 let database: string;

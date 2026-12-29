@@ -29,7 +29,7 @@ import {
   fetchWithTimeoutGuarded,
   normalizeBaseUrl as normalizeBaseUrlGeneric,
   postJsonRequest,
-} from '../../media-shared/http/index.js';
+} from '../../infra/http/index.js';
 import { createLogger } from '../../utils/logger.js';
 
 import type {

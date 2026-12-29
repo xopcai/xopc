@@ -76,7 +76,7 @@ export {
   SsrfBlockedError,
   assertSafeUrl,
   isPrivateIpAddress,
-} from '../../media-shared/http/index.js';
+} from '../../infra/http/index.js';
 
 export type {
   ApiKeyRetryParams,
@@ -90,4 +90,4 @@ export type {
   ProviderOperationDeadline,
   ResolvedSsrfTarget,
   SsrfGuardOptions,
-} from '../../media-shared/http/index.js';
+} from '../../infra/http/index.js';

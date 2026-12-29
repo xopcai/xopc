@@ -21,7 +21,6 @@ const componentTests = [
   'src/gateway/**/*.{test,spec}.{ts,tsx}',
   'src/session/history/**/*.{test,spec}.{ts,tsx}',
   'src/knowledge/**/*.{test,spec}.{ts,tsx}',
-  'src/knowledge-memory/**/*.{test,spec}.{ts,tsx}',
   'src/local-apps/**/*.{test,spec}.{ts,tsx}',
   'src/notifications/**/*.{test,spec}.{ts,tsx}',
   'src/projects/**/*.{test,spec}.{ts,tsx}',

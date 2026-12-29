@@ -18,7 +18,7 @@ vi.mock('node:fs/promises', async importOriginal => {
     return file;
   } };
 });
-vi.mock('../../media-shared/http/ssrf-guard.js', () => ({ assertSafeUrl: vi.fn() }));
+vi.mock('../../infra/http/ssrf-guard.js', () => ({ assertSafeUrl: vi.fn() }));
 
 let directory: string;
 beforeEach(async () => {

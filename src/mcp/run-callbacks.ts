@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { request } from 'node:https';
 import { isIP } from 'node:net';
 
-import { assertSafeUrl } from '../media-shared/http/ssrf-guard.js';
+import { assertSafeUrl } from '../infra/http/ssrf-guard.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
 import { createLogger } from '../utils/logger.js';

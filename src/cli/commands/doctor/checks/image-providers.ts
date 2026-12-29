@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 
 import { CredentialResolver } from '../../../../auth/credentials.js';
 import { getModelsJsonPath, loadModelsJson } from '../../../../config/models-json.js';
-import { classifyHost } from '../../../../media-shared/http/index.js';
+import { classifyHost } from '../../../../infra/http/index.js';
 import type { CheckResult, DoctorContext } from '../types.js';
 
 export async function checkImageProviders(_ctx: DoctorContext): Promise<CheckResult> {

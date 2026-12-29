@@ -18,7 +18,7 @@
  *     forward-compat slot for the enterprise account tier.
  */
 
-import { ProviderHttpError, fetchWithTimeoutGuarded } from '../../../media-shared/http/index.js';
+import { ProviderHttpError, fetchWithTimeoutGuarded } from '../../../infra/http/index.js';
 import { createLogger } from '../../../utils/logger.js';
 import { registerSpeechProvider } from '../speech-registry.js';
 import type {

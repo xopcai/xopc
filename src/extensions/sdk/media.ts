@@ -36,11 +36,11 @@ export {
   postMultipartRequest,
   SsrfBlockedError,
   assertSafeUrl,
-} from '../../media-shared/http/index.js';
+} from '../../infra/http/index.js';
 
 export type {
   FetchWithGuardOptions,
   PostMultipartRequestOptions,
   ProviderHttpErrorParts,
   ProviderHttpRequestConfig,
-} from '../../media-shared/http/index.js';
+} from '../../infra/http/index.js';

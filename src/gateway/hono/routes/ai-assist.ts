@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 
-import { assistText, streamTextAssist, type TextAssistRequest } from '../../../ai-assist/text-assist.js';
+import { assistText, streamTextAssist, type TextAssistRequest } from '../../ai-assist/text-assist.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { createGatewayRouteLogger, logRouteError } from '../lib/route-logger.js';
 import { stringifySSEData } from '../sse-json.js';

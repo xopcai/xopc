@@ -1,4 +1,4 @@
-import { postJsonRequest } from '../../../media-shared/http/index.js';
+import { postJsonRequest } from '../../../infra/http/index.js';
 import { registerMediaUnderstandingProvider } from '../../../media-understanding/registry.js';
 import type {
   AudioTranscriptionRequest,
