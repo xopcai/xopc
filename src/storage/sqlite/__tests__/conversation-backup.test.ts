@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { requireNodeSqlite } from '../../../infra/node-sqlite.js';
 import {
   assertDatabaseOffline,
+  filterBlockingDatabaseOwners,
   flushBackupFile,
 } from '../offline-access.js';
 
@@ -34,6 +35,15 @@ it('closes the backup handle when flushing fails', () => {
 
   expect(() => flushBackupFile('xopc.db.test.bak', operations)).toThrow('flush failed');
   expect(operations.close).toHaveBeenCalledWith(42);
+});
+
+it('ignores read-only litestream WAL replicator processes while still blocking other owners', () => {
+  expect(
+    filterBlockingDatabaseOwners(['612'], (pid) => pid === '612'),
+  ).toEqual([]);
+  expect(
+    filterBlockingDatabaseOwners(['612', '1999'], (pid) => pid === '612'),
+  ).toEqual(['1999']);
 });
 
 it('refuses offline backup while another process holds the database and succeeds after it exits', async () => {

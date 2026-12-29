@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -7,6 +7,7 @@ import { resolveStateDir } from '../config/paths-state.js';
 import {
   buildResticExcludeFileContent,
   CLOUD_CELL_STATE_INITIALIZED_MARKER,
+  CLOUD_CELL_STATE_LAST_PRUNE_MARKER,
 } from '../storage/state-sync-exclusions.js';
 import { createLogger } from '../utils/logger.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
@@ -254,6 +255,7 @@ export class CloudStateSyncService {
     this.runner = options.runner ?? defaultResticRunner(this.config.resticBinary);
     this.now = options.now ?? (() => Date.now());
     this.startedOrCreatedAtMs = this.now();
+    this.lastPruneAtMs = this.readPersistedLastPruneAtMs();
     this.ownsExcludeFile = !options.excludeFilePath;
     this.excludeFilePath = options.excludeFilePath ?? join(tmpdir(), `xopc-state-sync-${process.pid}.exclude`);
   }
@@ -424,6 +426,7 @@ export class CloudStateSyncService {
       const durationMs = Math.max(0, this.now() - startedAt);
       if (res.code === 0) {
         this.lastPruneAtMs = this.now();
+        this.writePersistedLastPruneAtMs(this.lastPruneAtMs);
         log.info({ durationMs }, 'Pruned old Cloud Cell state snapshots');
         return { ok: true, durationMs };
       }
@@ -527,7 +530,7 @@ export class CloudStateSyncService {
         );
       }
 
-      const lastPruneAnchor = this.lastPruneAtMs ?? this.startedOrCreatedAtMs;
+      const lastPruneAnchor = this.lastPruneAtMs ?? this.readInitializedAnchorAtMs() ?? this.startedOrCreatedAtMs;
       if (
         opts.reason !== 'quiesce'
         && !this.stopped
@@ -560,6 +563,41 @@ export class CloudStateSyncService {
       `Cloud Cell state file sync failed: ${error}`,
     );
     return { ok: false, snapshotId: this.lastSnapshotId, durationMs, error };
+  }
+
+  private readPersistedLastPruneAtMs(): number | null {
+    try {
+      const raw = readFileSync(join(this.config.stateDir, CLOUD_CELL_STATE_LAST_PRUNE_MARKER), 'utf8').trim();
+      const parsed = Number.parseInt(raw, 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writePersistedLastPruneAtMs(tsMs: number): void {
+    try {
+      writeFileSync(join(this.config.stateDir, CLOUD_CELL_STATE_LAST_PRUNE_MARKER), `${Math.trunc(tsMs)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch {
+      /* best-effort local persistence */
+    }
+  }
+
+  private readInitializedAnchorAtMs(): number | null {
+    try {
+      const markerPath = join(this.config.stateDir, CLOUD_CELL_STATE_INITIALIZED_MARKER);
+      const raw = readFileSync(markerPath, 'utf8').trim();
+      const parsedSec = Number.parseInt(raw, 10);
+      if (Number.isFinite(parsedSec) && parsedSec > 1_000_000_000) {
+        return parsedSec * 1_000;
+      }
+      return Math.trunc(statSync(markerPath).mtimeMs);
+    } catch {
+      return null;
+    }
   }
 
   private ensureExcludeFile(): void {
