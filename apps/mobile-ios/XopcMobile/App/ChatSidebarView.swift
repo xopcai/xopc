@@ -80,7 +80,9 @@ struct ChatSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("chat-sidebar-list")
-            if let workspaceSwitcher { SidebarWorkspaceSwitcherPill(workspace: workspaceSwitcher) }
+            if let workspaceSwitcher {
+                SidebarWorkspaceSwitcherPill(workspace: workspaceSwitcher)
+            }
             bottomToolbar
         }
         .padding(.horizontal, 14)
