@@ -12,11 +12,11 @@ import {
 import type { ChannelManager } from '../../channels/manager.js';
 import type { Config } from '../../config/schema.js';
 import { ManagedComposioEventPoller } from '../../connectors/composio-managed-events.js';
-import { synthesizeConnectedSources } from '../../connectors/cross-source-synthesis.js';
+import { synthesizeConnectedSources } from '../../connectors/understanding/cross-source-synthesis.js';
 import {
   startConnectorLearningCoordinator,
   type ConnectorLearningCoordinator,
-} from '../../connectors/learning-coordinator.js';
+} from '../../connectors/understanding/learning-coordinator.js';
 import { startConnectorSupervisor, type ConnectorSupervisor } from '../../connectors/supervisor.js';
 import {
   startConnectedKnowledgeCoordinator,

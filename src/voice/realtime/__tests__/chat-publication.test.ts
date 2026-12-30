@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { learningTranscriptMessage } from '../../../memory-learning/transcript-source.js';
+import { learningTranscriptMessage } from '../../../memory-store/learning/transcript-source.js';
 import { transcriptRowsToClientHistory } from '../../../session/client-history.js';
 import { buildSessionContextForLlm, buildSessionDisplayMessages } from '../../../session/session-context-for-llm.js';
 import { storedRowsToFileEntries } from '../../../session/stored-rows-to-file-entries.js';

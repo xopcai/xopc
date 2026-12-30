@@ -19,7 +19,7 @@ import {
   stripUserTurnDocumentTokens,
 } from '@xopcai/gateway-contract';
 
-import { readAgentMessageContent } from '../agent/memory/agent-message-access.js';
+import { readAgentMessageContent } from '../agent/compaction/agent-message-access.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { getAgentDefaultModelRef, type Config } from '../config/schema.js';
 import { resolveModel } from '../providers/index.js';

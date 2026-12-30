@@ -1,6 +1,6 @@
 import { COMPOSIO_AGENT_READY_TOOLKITS } from './composio-toolkits.js';
 import { isToolInputSchema } from './connection-capabilities.js';
-import { getConnectorLearningPlan } from './learning-recipes.js';
+import { getConnectorLearningPlan } from './understanding/learning-recipes.js';
 import type { ConnectorActionMetadata, ConnectorScope } from './types.js';
 
 const CLASSIFICATION_VERSION = 'composio-action-v1';

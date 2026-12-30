@@ -13,7 +13,7 @@ import {
   originalReadAuthorizationNotice,
   projectForgottenHistoryMessages,
   projectSuppressedMemoryBlocks,
-} from '../../memory-learning/forgotten-history.js';
+} from '../../memory-store/learning/forgotten-history.js';
 import { recordTraceLatency } from '../../observability/runtime.js';
 import { buildGenerationDebugAttributes } from '../../observability/workbench-capture.js';
 import { isPromptCacheExpired } from '../../providers/prompt-cache-lifecycle.js';
@@ -28,10 +28,10 @@ import { continuesAfterTool, trackAiUsageStream } from '../../usage/recorder.js'
 import type { ContextualLogger } from '../../utils/logger.js';
 import type { ScopedInstructionReader } from '../../brain/context-source.js';
 import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
-import type { ResolvedCompactionPolicy } from '../memory/compaction-policy.js';
-import { projectContextForModel } from '../memory/context-budget.js';
-import { assessContext } from '../memory/context-recovery.js';
-import { projectUnchangedBrowserReads } from '../memory/repeated-read-projection.js';
+import type { ResolvedCompactionPolicy } from '../compaction/compaction-policy.js';
+import { projectContextForModel } from '../compaction/context-budget.js';
+import { assessContext } from '../compaction/context-recovery.js';
+import { projectUnchangedBrowserReads } from '../compaction/repeated-read-projection.js';
 import { detectToolLoops, type RecentToolCall } from '../orchestration/loop-guard.js';
 import { projectSourceContextsForLlm } from '../source-context/source-context-projection.js';
 import { tryApplySessionTranscriptHygiene } from '../transcript/transcript-hygiene.js';

@@ -10,7 +10,7 @@
   "include": [
     "src/types/**/*.d.ts",
     "src/assistant/__tests__/reply-result.test.ts",
-    "src/memory-learning/__tests__/**/*.test.ts",
+    "src/memory-store/learning/__tests__/**/*.test.ts",
     "src/memory-store/__tests__/**/*.test.ts",
     "src/tasks/result-reader/__tests__/**/*.test.ts",
     "src/tasks/__tests__/task-result-delivery.test.ts",

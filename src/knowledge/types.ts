@@ -1,4 +1,4 @@
-import type { MemorySensitivity } from '../agent/memory/types.js';
+import type { MemorySensitivity } from '../memory-store/sensitivity.js';
 
 export type KnowledgeSyncRunStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'cancelled';
 export type KnowledgeSynthesisStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'ignored';

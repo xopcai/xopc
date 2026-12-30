@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { type UserMessage } from '@earendil-works/pi-ai/compat';
 
-import { readAgentMessageContent } from '../memory/agent-message-access.js';
+import { readAgentMessageContent } from '../compaction/agent-message-access.js';
 import type { SessionStore } from '../../session/index.js';
 import type { CredentialResolverOptions } from '../../auth/credentials.js';
 import { resolveModel } from '../../providers/index.js';

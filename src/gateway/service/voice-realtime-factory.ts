@@ -2,7 +2,7 @@ import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profi
 import type { Config } from '../../config/schema.js';
 import { resumeApprovedConnectorAction } from '../../connectors/approval-resume.js';
 import type { ConnectionRecoveryService } from '../../connectors/connection-recovery-service.js';
-import { projectForgottenHistoryMessages } from '../../memory-learning/forgotten-history.js';
+import { projectForgottenHistoryMessages } from '../../memory-store/learning/forgotten-history.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import type { SessionIndex } from '../../session/index.js';
 import { buildSessionDisplayMessages, isTranscriptCustomMessageEntry } from '../../session/session-context-for-llm.js';

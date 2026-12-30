@@ -28,7 +28,7 @@ import { getSecretResumeInput } from '../../storage/sqlite/secret-request-reposi
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
 import type { Config } from '../../config/schema.js';
 import type { InboundAttachmentInput, MediaRef } from '../../channels/attachments/inbound-persist.js';
-import { readAgentMessageContent } from '../memory/agent-message-access.js';
+import { readAgentMessageContent } from '../compaction/agent-message-access.js';
 import {
   isVoiceLikeAttachment,
   mergeVoiceTranscriptsIntoUserText,

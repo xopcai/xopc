@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Api, Model } from '@earendil-works/pi-ai';
 
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from './sensitivity.js';
 import type { Config } from '../config/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { getMemoryFileStore, type MemoryFileStore } from './file-store.js';

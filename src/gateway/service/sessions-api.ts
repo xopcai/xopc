@@ -16,7 +16,7 @@ import { withModelConfigLock } from '../../session/model-config-lock.js';
 import { randomUUID } from 'node:crypto';
 
 import type { AgentService } from '../../agent/service.js';
-import type { CompactionResult } from '../../agent/memory/compaction.js';
+import type { CompactionResult } from '../../agent/compaction/compaction.js';
 import { SessionIndex } from '../../session/index.js';
 import type { ExportFormat, SessionListQuery } from '../../session/types.js';
 import { transcriptRowsToClientHistory } from '../../session/client-history.js';

@@ -1,5 +1,5 @@
-import type { ContextBudgetEvaluation, ContextProjectionReason } from '../agent/memory/context-budget.js';
-import { estimateTextTokens } from '../agent/memory/context-budget.js';
+import type { ContextBudgetEvaluation, ContextProjectionReason } from '../agent/compaction/context-budget.js';
+import { estimateTextTokens } from '../agent/compaction/context-budget.js';
 import { splitPromptCacheBoundary, stripPromptCacheBoundary } from '../agent/prompt/cache-boundary.js';
 import type { PromptCacheChangeReason, PromptCacheSnapshot } from '../providers/prompt-cache-observability.js';
 import { isWorkbenchCaptureEnabled, storeDebugBlobs } from './runtime.js';

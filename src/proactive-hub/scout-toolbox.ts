@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Type } from '@sinclair/typebox';
 import type { Tool } from '@earendil-works/pi-ai/compat';
 
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import type { Config } from '../config/schema.js';
 import { canAccessConnectorAccount, currentAccountConnections } from '../connectors/account-access.js';

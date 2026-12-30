@@ -47,7 +47,7 @@ import { resolveConfigPath, resolveStateDir } from '../config/paths.js';
 import { getAgentDefaultModelRef, type Config } from '../config/schema.js';
 import { getWorkspacePath } from '../config/workspace-path-helpers.js';
 import { ConnectionRecoveryService } from '../connectors/connection-recovery-service.js';
-import type { ConnectorLearningCoordinator } from '../connectors/learning-coordinator.js';
+import type { ConnectorLearningCoordinator } from '../connectors/understanding/learning-coordinator.js';
 import {
   NoteRecordingLiveStreamGateway,
   NoteRecordingsService,

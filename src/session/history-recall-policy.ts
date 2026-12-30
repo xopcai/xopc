@@ -6,7 +6,7 @@ import { getSessionConfig } from '../storage/sqlite/config-repository.js';
 import { getConversationRouting } from '../routing/session-key.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { isOwnerIdentity } from '../user-context/identity-bindings.js';
-import { OWNER_LEARNING_SESSION_SQL } from '../memory-learning/transcript-source.js';
+import { OWNER_LEARNING_SESSION_SQL } from '../memory-store/learning/transcript-source.js';
 
 const NARROW_SESSION_TEXT_RE = /仅.{0,8}(?:当前|本次|这个)(?:会话|对话)|只.{0,8}(?:当前|本次|这个)(?:会话|对话)|\bonly\b.{0,12}\bthis\b.{0,8}\b(?:chat|session)\b/iu;
 

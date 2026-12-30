@@ -10,7 +10,7 @@ import { isLoopbackModel } from '../providers/local-model.js';
 import { withModelUsageOrigin } from '../providers/model-usage.js';
 import { trackAiUsageStream } from '../usage/recorder.js';
 import { extractTextContent } from '../agent/context/workspace.js';
-import { readAgentMessageContent } from '../agent/memory/agent-message-access.js';
+import { readAgentMessageContent } from '../agent/compaction/agent-message-access.js';
 import { runAgentTurnWithTimeout } from '../agent/orchestration/run-agent-turn-with-timeout.js';
 import { createLogger } from '../utils/logger.js';
 

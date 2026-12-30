@@ -71,7 +71,7 @@ export type RunXopcEmbeddedTurnParams = {
   tools: import('@earendil-works/pi-agent-core').AgentTool[];
   systemPrompt: string;
   thinkingLevel?: ThinkingLevel;
-  compactionPolicy?: import('../memory/compaction-policy.js').ResolvedCompactionPolicy;
+  compactionPolicy?: import('../compaction/compaction-policy.js').ResolvedCompactionPolicy;
   promptCachePolicy?: import('../../providers/prompt-cache-plan.js').PromptCachePolicy;
   codemode?: import('./codemode-extension.js').CodemodePolicy;
   mcp?: import('@earendil-works/pi-coding-agent').LoadedMcpConfig;

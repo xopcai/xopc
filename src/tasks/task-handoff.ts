@@ -13,7 +13,7 @@ import { createWorkspaceFileSpaceService } from '../files/workspace-file-spaces.
 import { resolveMediaReference } from '../media/media-reference.js';
 import { NotesStore } from '../notes/store.js';
 import { getProjectForSession } from '../projects/workspace.js';
-import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../memory-learning/forgotten-history.js';
+import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../memory-store/learning/forgotten-history.js';
 import { canRecallHistoryEntry } from '../session/history-recall-policy.js';
 import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';

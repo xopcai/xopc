@@ -5,8 +5,8 @@ import { extractProfileAgentId } from '../../config/agent-profile.js';
 import { resolveModelIntentRef, resolveModelRouteForRole } from '../../config/agent-model-intents.js';
 import type { Config } from '../../config/schema.js';
 import { extractMarkdownMemoryFromTranscript } from '../../memory-store/index.js';
-import { failLearningJob, finishLearningJob, learningPolicyHash, type LearningJob } from '../../memory-learning/repository.js';
-import { learningTranscriptMessage } from '../../memory-learning/transcript-source.js';
+import { failLearningJob, finishLearningJob, learningPolicyHash, type LearningJob } from '../../memory-store/learning/repository.js';
+import { learningTranscriptMessage } from '../../memory-store/learning/transcript-source.js';
 import { isLoopbackModel } from '../../providers/local-model.js';
 import { resolveModel } from '../../providers/index.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
@@ -16,7 +16,7 @@ import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { createLogger } from '../../utils/logger.js';
 import { extractTextContent } from '../context/workspace.js';
-import { readAgentMessageContent } from '../memory/agent-message-access.js';
+import { readAgentMessageContent } from '../compaction/agent-message-access.js';
 
 const log = createLogger('MemoryLearningWorker');
 

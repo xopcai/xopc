@@ -9,7 +9,7 @@ import { runDreamingConsolidation } from '../dreaming.js';
 import { runMemoryJsonCompletion } from '../llm-helper.js';
 import { MemorySidecarCache, verifyRecallItemsFreshness } from '../sidecar-cache.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
-import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../sensitivity.js';
 import { MemoryFileStore, resetMemoryFileStoreForTest } from '../index.js';
 
 vi.mock('../llm-helper.js', () => ({ runMemoryJsonCompletion: vi.fn() }));
