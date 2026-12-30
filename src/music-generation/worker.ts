@@ -1,5 +1,6 @@
 import { resolveCompliancePolicy } from '../compliance/profiles.js';
 import type { Config } from '../config/schema.js';
+import { PollingJobWorker } from '../media/generation/polling-worker.js';
 import { createLogger } from '../utils/logger.js';
 import { deleteMusicArtifact, musicArtifactExists, saveMusicArtifact } from './artifact.js';
 import { MusicRequestRejected } from './provider.js';
@@ -12,28 +13,22 @@ const retryMs = 20_000;
 const lifetimeMs = 12 * 60 * 60_000;
 
 export class MusicGenerationWorker {
-  private timer?: ReturnType<typeof setInterval>;
-  private work?: Promise<void>;
+  private readonly runner: PollingJobWorker;
 
-  constructor(private readonly getConfig?: () => Config | undefined) {}
+  constructor(private readonly getConfig?: () => Config | undefined) {
+    this.runner = new PollingJobWorker({
+      loggerName: 'MusicGeneration',
+      failureMessage: 'Music worker iteration failed',
+      runNext: () => this.runNext(),
+    });
+  }
 
   start(): void {
-    if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), 1_000);
-    this.timer.unref();
-    this.tick();
+    this.runner.start();
   }
 
   async stop(): Promise<void> {
-    clearInterval(this.timer);
-    this.timer = undefined;
-    await this.work;
-  }
-
-  private tick(): void {
-    if (this.work) return;
-    this.work = this.runNext().catch(err => log.error({ err }, 'Music worker iteration failed'))
-      .finally(() => { this.work = undefined; });
+    await this.runner.stop();
   }
 
   private async runNext(): Promise<void> {
