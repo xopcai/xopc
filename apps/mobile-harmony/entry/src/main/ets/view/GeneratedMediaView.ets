@@ -2,6 +2,8 @@ import { XopcPreviewVideo } from './ChatMediaView';
 import { xopcToast } from '../common/dialogActions';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { XopcAigcCreationKind } from '../model/compliance';
+import { XopcAigcBadgePill } from './ComplianceDisclosure';
 import { formatGeneratedMediaCreditEstimate, generatedMediaTime, isGeneratedMediaInProgress } from '../common/generatedMedia';
 import { parseVideoAspectRatio } from '../common/videoPreview';
 import { XopcGeneratedMediaCard, XopcGeneratedMediaKind } from '../model/generatedMedia';
@@ -86,6 +88,13 @@ export struct XopcGeneratedMediaRow {
     return this.card.kind === 'music' && this.music.matches(this.conversationId, this.card.item.id);
   }
 
+  private aigcKind(): XopcAigcCreationKind {
+    if (this.card.kind === 'video' && this.card.item.imageName && this.card.item.imageName.trim().length > 0) {
+      return 'synthesize';
+    }
+    return 'generate';
+  }
+
   private cardSubtitle(): string {
     const status = mediaStatus(this.card, this.zh);
     if (this.card.kind === 'video') return status;
@@ -108,9 +117,13 @@ export struct XopcGeneratedMediaRow {
         }
       }.width(42).height(42).flexShrink(0).borderRadius(this.colors.corner(13)).backgroundColor(this.colors.chat.canvas)
       Column({ space: 3 }) {
-        Text(mediaTitle(this.card, this.zh)).width('100%').textAlign(TextAlign.Start)
-          .fontSize(16).fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 6 }) {
+          Text(mediaTitle(this.card, this.zh)).textAlign(TextAlign.Start)
+            .fontSize(16).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          XopcAigcBadgePill({ variant: 'media', kind: this.aigcKind() })
+        }.width('100%').alignItems(VerticalAlign.Center)
         Text(this.cardSubtitle()).width('100%').textAlign(TextAlign.Start)
           .fontSize(12)
           .fontColor(this.card.item.state === 'completed' ? this.colors.success : this.colors.chat.secondary)

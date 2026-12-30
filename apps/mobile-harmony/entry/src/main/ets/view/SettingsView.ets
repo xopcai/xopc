@@ -25,6 +25,8 @@ import { formatCacheBytes } from '../common/mobileCacheCore';
 import { mobileCacheService, XopcMobileCacheService } from '../service/mobileCacheService';
 import { XopcStorageSettingsView } from './StorageSettingsView';
 import { XopcBrowserVaultSettingsView } from './BrowserVaultSettingsView';
+import { XopcComplianceSettingsView } from './ComplianceSettingsView';
+import { complianceStore, XopcComplianceStore } from '../service/complianceStore';
 
 @ComponentV2
 struct XopcPreferenceOption {
@@ -64,6 +66,7 @@ export struct XopcSettingsView {
   @Local selectedScheme: XopcColorScheme = 'default';
   @Local error: string = '';
   @Local push: XopcPushNotifications = pushNotifications;
+  @Local compliance: XopcComplianceStore = complianceStore;
   @Local cache: XopcMobileCacheService = mobileCacheService;
   @Local connection: XopcConnectionViewModel = connectionModel;
   @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
@@ -76,6 +79,7 @@ export struct XopcSettingsView {
     this.selectedTheme = this.preferences.theme;
     this.selectedScheme = this.preferences.colorScheme;
     if (this.section === 'notifications') void this.push.restore();
+    if (!this.section || this.section === 'compliance') void this.compliance.refresh();
     if (!this.section || this.section === 'account') {
       if (this.cloudProfile()) {
         void connectionModel.refreshCloudBootstrap();
@@ -136,13 +140,15 @@ export struct XopcSettingsView {
     return this.selectedTheme === 'dark' ? $r('app.string.dark') : this.selectedTheme === 'light' ? $r('app.string.light') : $r('app.string.system');
   }
 
-  private sectionTitle(): Resource {
+  private sectionTitle(): ResourceStr {
+    const zh = appSettings.effectiveLanguage().toLowerCase().startsWith('zh');
     switch (this.section) {
       case 'account': return $r('app.string.cloud_account_section');
       case 'about': return $r('app.string.settings_about_xopc');
       case 'language': return $r('app.string.language');
       case 'appearance': return $r('app.string.appearance');
       case 'notifications': return $r('app.string.notifications');
+      case 'compliance': return zh ? '内容标识与合规' : 'Content Compliance';
       case 'storage': return $r('app.string.settings_storage_cache');
       case 'browser-vault': return $r('app.string.browser_vault_title');
       default: return $r('app.string.settings');
@@ -498,6 +504,12 @@ export struct XopcSettingsView {
         onOpen: (): void => { this.onOpenSection('browser-vault'); } }).id('settings-browser-vault')
       XopcHubRow({ heading: $r('app.string.notifications'), trailingValue: this.notificationStatus(),
         symbol: $r('sys.symbol.bell'), onOpen: (): void => { this.onOpenSection('notifications'); } }).id('settings-notifications')
+      XopcHubRow({
+        heading: appSettings.effectiveLanguage().toLowerCase().startsWith('zh') ? '内容标识与合规' : 'Content Compliance',
+        trailingValue: this.compliance.policy.profile,
+        symbol: $r('sys.symbol.checkmark_shield_fill'),
+        onOpen: (): void => { this.onOpenSection('compliance'); },
+      }).id('settings-compliance')
     }
     XopcSectionLabel({ heading: $r('app.string.settings_data_sharing') })
     if (this.useNavigation) {
@@ -576,6 +588,8 @@ export struct XopcSettingsView {
             }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).height(180).width('100%')
           } else if (this.section === 'notifications') {
             this.notificationPreferences()
+          } else if (this.section === 'compliance') {
+            XopcComplianceSettingsView()
           } else if (this.section === 'storage') {
             XopcStorageSettingsView()
           } else if (this.section === 'browser-vault') {

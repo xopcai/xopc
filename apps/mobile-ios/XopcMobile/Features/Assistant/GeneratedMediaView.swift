@@ -19,6 +19,7 @@ struct GeneratedMediaPayload: Decodable, Equatable, Sendable {
     let error: String?
     let errorCode: String?
     let modelRef: String?
+    let imageName: String?
     let createdAt: Double
     let draftCreatedAt: Double?
 }
@@ -81,6 +82,13 @@ struct GeneratedMediaCard: Identifiable, Equatable, Sendable {
         let version = item.versionNumber.map { AppLocalization.resolve("第 \($0) 版") }
         let length = item.durationMs.map { formatGeneratedMediaTime(Double($0) / 1000) }
         return [status, version, length].compactMap(\.self).joined(separator: " · ")
+    }
+
+    var aigcKind: AigcCreationKind {
+        if kind == .video, let imageName = item.imageName?.trimmingCharacters(in: .whitespacesAndNewlines), !imageName.isEmpty {
+            return .synthesize
+        }
+        return .generate
     }
 
     func jobsPath(_ conversationID: String) -> String {
@@ -325,9 +333,12 @@ struct GeneratedMediaRow: View {
                 .background(.tint.opacity(0.12), in: .rect(cornerRadius: mobileTheme.corner(12)))
                 .foregroundStyle(.tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: card.isDraft ? AppLocalization.resolve("视频草稿") : card.title)
-                    .font(.subheadline.weight(.semibold)).lineLimit(2)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: card.isDraft ? AppLocalization.resolve("视频草稿") : card.title)
+                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    AigcBadgePill(variant: .media, kind: card.aigcKind)
+                }
                 Text(verbatim: card.cardSubtitle)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(card.kind == .video ? 1 : 2)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)

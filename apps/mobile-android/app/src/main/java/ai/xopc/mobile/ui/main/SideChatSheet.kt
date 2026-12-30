@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import android.graphics.Bitmap
+import ai.xopc.mobile.ui.compliance.ChatComplianceNotice
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -885,6 +886,7 @@ private fun SideChatComposerBar(
         )
       },
     )
+    ChatComplianceNotice(compact = true)
   }
 }
 

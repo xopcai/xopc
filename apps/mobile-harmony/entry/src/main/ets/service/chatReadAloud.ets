@@ -12,7 +12,12 @@ import { XopcChatSpeechReply } from '../common/chatAutoRead';
 import { XopcTransientNotice } from '../common/transientNotice';
 import { XopcChatRow } from '../model/chat';
 
-interface XopcSpeechBody { text: string; language: string; }
+interface XopcSpeechBody {
+  text: string;
+  language: string;
+  audioOnlyContext?: boolean;
+  chunkIndex?: number;
+}
 interface XopcSpeechHeaders { Authorization: string; 'Content-Type': string; }
 interface XopcSpeechPosition { chunk: number; offset: number; autoplay: boolean; }
 interface XopcSpeechQueue {
@@ -199,7 +204,9 @@ export class XopcChatReadAloud {
     const request = http.createHttp();
     if (prefetch) this.prefetchRequest = request;
     else this.request = request;
-    const body: XopcSpeechBody = { text: this.chunks[index], language: this.language };
+    const body: XopcSpeechBody = this.backgroundRunning
+      ? { text: this.chunks[index], language: this.language, audioOnlyContext: true, chunkIndex: index }
+      : { text: this.chunks[index], language: this.language };
     const headers: XopcSpeechHeaders = { Authorization: 'Bearer ' + auth.token, 'Content-Type': 'application/json' };
     try {
       const response = await signedHttpRequest(request, auth.origin + '/api/voice/speech', { method: http.RequestMethod.POST, header: headers,

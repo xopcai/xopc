@@ -59,6 +59,7 @@ import { XopcChatTextSelectionSheet } from './ChatSelectableText';
 import { XopcChatStepsView } from './ChatStepsView';
 import { XopcClarificationCard } from './ClarificationCard';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
+import { XopcChatComplianceNotice } from './ComplianceDisclosure';
 
 @ComponentV2
 export struct XopcSideChatSheet {
@@ -791,6 +792,7 @@ export struct XopcSideChatSheet {
             input: () => { this.composerInputSlot(); },
             trailing: () => { this.composerRightActions(); },
           })
+          XopcChatComplianceNotice({ compact: true })
         }.width('100%').padding({
           left: ROOT_DOCK_HORIZONTAL_PADDING_VP,
           right: ROOT_DOCK_HORIZONTAL_PADDING_VP,

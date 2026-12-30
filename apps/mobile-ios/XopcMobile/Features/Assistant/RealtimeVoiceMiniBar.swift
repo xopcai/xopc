@@ -47,6 +47,7 @@ struct RealtimeVoiceMiniBar: View {
                                     .foregroundStyle(mobileTheme.tertiary)
                                     .contentTransition(.numericText())
                             }
+                            AigcBadgePill(variant: .tag)
                         }
                         Text(AppLocalization.string(
                             call.phase == .paused ? "通话已暂停 · 点击重新连上"

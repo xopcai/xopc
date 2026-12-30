@@ -187,6 +187,7 @@ internal fun HomeTab.toNavSnapshot(): MobileNavSnapshot = when (this) {
 internal fun MainScreen(
   modifier: Modifier = Modifier,
   connection: ConnectionUiState = ConnectionUiState(),
+  gatewaySession: ai.xopc.mobile.gateway.GatewaySession? = null,
   browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess? = null,
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
@@ -411,6 +412,12 @@ internal fun MainScreen(
   appUpdateActions: AppUpdateActions = AppUpdateActions(),
 ) {
   val context = LocalContext.current
+  LaunchedEffect(connection.profile?.gatewayId, gatewaySession) {
+    val activeGatewayId = connection.profile?.gatewayId
+    if (activeGatewayId != null && gatewaySession != null) {
+      ai.xopc.mobile.gateway.ComplianceStore.refresh(context, gatewaySession, activeGatewayId)
+    }
+  }
   val gatewayVm: GatewayViewModel? =
     if (mobilePush != null && LocalViewModelStoreOwner.current != null) viewModel() else null
   val resolvedRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean =
@@ -803,6 +810,7 @@ internal fun MainScreen(
     appUpdateState = appUpdateState,
     appUpdateActions = appUpdateActions,
     onRememberChatTab = { gatewayVm?.rememberChatTab(it) },
+    gatewaySession = gatewaySession,
     modifier = modifier)
   }
   }
@@ -850,6 +858,7 @@ internal fun MainContent(
   selectedTab: HomeTab? = null,
   onSelectTab: (HomeTab) -> Unit = {},
   connection: ConnectionUiState = ConnectionUiState(),
+  gatewaySession: ai.xopc.mobile.gateway.GatewaySession? = null,
   onRememberChatTab: (MobileTab) -> Unit = {},
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
@@ -1079,6 +1088,7 @@ internal fun MainContent(
     selectedTab = selectedTab,
     onSelectTab = onSelectTab,
     connection = connection,
+    gatewaySession = gatewaySession,
     onRememberChatTab = onRememberChatTab,
     mobilePush = mobilePush,
     onPair = onPair,
@@ -1297,6 +1307,7 @@ private class MainContentScope(
   val selectedTab: HomeTab?,
   val onSelectTab: (HomeTab) -> Unit = {},
   val connection: ConnectionUiState,
+  val gatewaySession: ai.xopc.mobile.gateway.GatewaySession?,
   val onRememberChatTab: (MobileTab) -> Unit = {},
   val mobilePush: ai.xopc.mobile.gateway.MobilePushClient?,
   val onPair: (String) -> Unit = {},
@@ -4002,6 +4013,15 @@ private class MainContentScope(
                     } else null,
                     notifications = {
                       if (profile != null && mobilePush != null) MobilePushSettings(profile, mobilePush)
+                    },
+                    onOpenCompliance = if (profile != null && gatewaySession != null) {
+                      { navState.push(MobileRoute.Settings("compliance")) }
+                    } else null,
+                    compliance = {
+                      ai.xopc.mobile.ui.compliance.ComplianceSettingsSection(
+                        gatewayId = profile?.gatewayId,
+                        session = gatewaySession,
+                      )
                     },
                     onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "overview")) },
                     assistantSettings = {

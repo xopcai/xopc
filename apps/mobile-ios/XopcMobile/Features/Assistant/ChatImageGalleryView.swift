@@ -1,5 +1,6 @@
 // swiftlint:disable file_length
 import ImageIO
+import Photos
 import SwiftUI
 
 struct ChatImageGalleryItem: Identifiable {
@@ -22,6 +23,9 @@ struct ChatImageGalleryView: View {
     @State private var scrollIndex: Int?
     @State private var zoom: CGFloat = 1
     @State private var activeImage: UIImage?
+    @State private var activeRawData: Data?
+    @State private var exportItem: FileShareItem?
+    @State private var savedToPhotos = false
     @State private var dismissDragY: CGFloat = 0
     @State private var verticalDismissLocked = false
     @State private var horizontalSwipeRejected = false
@@ -33,6 +37,12 @@ struct ChatImageGalleryView: View {
 
     private var activeTitle: String {
         items.indices.contains(index) ? items[index].title : AppLocalization.resolve("图片")
+    }
+
+    private var isActiveImageUserInbound: Bool {
+        guard items.indices.contains(index) else { return false }
+        let src = items[index].source.lowercased()
+        return src.contains("media://inbound") || src.contains("media%3a%2f%2finbound")
     }
 
     init(items: [ChatImageGalleryItem], initialSource: String, configuration: GatewayConfiguration, conversationID: String?) {
@@ -67,6 +77,7 @@ struct ChatImageGalleryView: View {
             }
             .onChange(of: scrollIndex) { _, _ in
                 zoom = 1
+                savedToPhotos = false
             }
             .onChange(of: isDismissDragging) { _, dragging in
                 if !dragging {
@@ -82,6 +93,18 @@ struct ChatImageGalleryView: View {
             .navigationTitle("图片")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { galleryToolbar }
+            .overlay(alignment: .topLeading) {
+                if activeImage != nil, !isActiveImageUserInbound {
+                    AigcBadgePill(variant: .media, overlayDark: true)
+                        .padding(.leading, 14)
+                        .padding(.top, 10)
+                }
+            }
+            .sheet(item: $exportItem) { item in
+                FileShareSheet(url: item.url).onDisappear {
+                    try? FileManager.default.removeItem(at: item.url.deletingLastPathComponent())
+                }
+            }
             .background(mobileTheme.canvas.opacity(dismissBackdropOpacity).ignoresSafeArea())
         }
     }
@@ -97,7 +120,8 @@ struct ChatImageGalleryView: View {
                         active: position == index,
                         prefetch: abs(position - index) <= 1,
                         requestedZoom: $zoom,
-                        activeImage: $activeImage
+                        activeImage: $activeImage,
+                        activeRawData: $activeRawData
                     )
                     .containerRelativeFrame(.horizontal)
                     .id(position)
@@ -128,7 +152,21 @@ struct ChatImageGalleryView: View {
                     .disabled(index == items.count - 1)
             }
             Spacer()
-            if let activeImage {
+            if let rawData = activeRawData {
+                Button {
+                    shareRawImage(rawData)
+                } label: {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("chat-image-share")
+
+                Button {
+                    Task { await saveRawImageToPhotos(rawData) }
+                } label: {
+                    Label(savedToPhotos ? "已保存" : "保存", systemImage: savedToPhotos ? "checkmark" : "square.and.arrow.down")
+                }
+                .accessibilityIdentifier("chat-image-save-raw")
+            } else if let activeImage {
                 ShareLink(
                     item: Image(uiImage: activeImage),
                     preview: SharePreview(activeTitle, image: Image(uiImage: activeImage))
@@ -196,7 +234,56 @@ struct ChatImageGalleryView: View {
         let next = index + offset
         guard items.indices.contains(next) else { return }
         zoom = 1
+        savedToPhotos = false
         MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scrollIndex = next }
+    }
+
+    private func inferredImageExtension(for data: Data) -> String {
+        if data.count >= 8, data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            return "png"
+        }
+        if data.count >= 12,
+           data.prefix(4) == Data("RIFF".utf8),
+           data.subdata(in: 8 ..< 12) == Data("WEBP".utf8)
+        {
+            return "webp"
+        }
+        return "jpg"
+    }
+
+    /// Writes original Gateway bytes to a temporary file so GB 45438 implicit metadata is never stripped by UIImage re-encoding.
+    private func shareRawImage(_ rawData: Data) {
+        let ext = inferredImageExtension(for: rawData)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xopc-image-export-\(UUID().uuidString)", isDirectory: true)
+        let safeBase = activeTitle
+            .replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = safeBase.isEmpty ? "xopc-image" : safeBase
+        let fileName = baseName.lowercased().hasSuffix(".\(ext)") ? baseName : "\(baseName).\(ext)"
+        let target = dir.appendingPathComponent(fileName)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try rawData.write(to: target, options: .atomic)
+            exportItem = FileShareItem(url: target)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    /// Saves original Gateway bytes directly via PHAssetCreationRequest so PNG iTXt / JPEG XMP AIGC metadata stays intact.
+    @MainActor
+    private func saveRawImageToPhotos(_ rawData: Data) async {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return }
+        let ext = inferredImageExtension(for: rawData)
+        let options = PHAssetResourceCreationOptions()
+        options.originalFilename = "xopc-image.\(ext)"
+        do {
+            try await PHPhotoLibrary.shared().performChanges { @Sendable in
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: rawData, options: options)
+            }
+            savedToPhotos = true
+        } catch {}
     }
 }
 
@@ -304,8 +391,10 @@ private struct ChatGalleryImagePage: View {
     let prefetch: Bool
     @Binding var requestedZoom: CGFloat
     @Binding var activeImage: UIImage?
+    @Binding var activeRawData: Data?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
+    @State private var rawData: Data?
     @State private var error: String?
     @State private var zoom: CGFloat = 1
     @State private var imageOffset: CGSize = .zero
@@ -335,12 +424,14 @@ private struct ChatGalleryImagePage: View {
                 }
             } else {
                 image = nil
+                rawData = nil
             }
         }
         .onChange(of: active) { _, nowActive in
             zoom = 1; imageOffset = .zero; pinchStartZoom = nil; dragStartOffset = nil
             if nowActive {
                 activeImage = image
+                activeRawData = rawData
             }
         }
         .onChange(of: requestedZoom) { _, next in
@@ -473,8 +564,10 @@ private struct ChatGalleryImagePage: View {
 
     @MainActor private func load() async {
         image = nil
+        rawData = nil
         if active {
             activeImage = nil
+            activeRawData = nil
         }
         error = nil
         zoom = 1
@@ -495,8 +588,10 @@ private struct ChatGalleryImagePage: View {
             guard let decoded else { throw ChatImageError.invalidResponse }
             let loaded = UIImage(cgImage: decoded)
             image = loaded
+            rawData = data
             if active {
                 activeImage = loaded
+                activeRawData = data
             }
         } catch is CancellationError {
         } catch {

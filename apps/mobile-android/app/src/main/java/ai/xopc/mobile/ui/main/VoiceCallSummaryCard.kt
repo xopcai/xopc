@@ -8,6 +8,8 @@ import ai.xopc.mobile.gateway.VoiceCallSummaryTask
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalStatusColors
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.ui.compliance.AigcBadgePill
+import ai.xopc.mobile.ui.compliance.AigcBadgeVariant
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,6 +143,7 @@ internal fun VoiceCallSummaryCard(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
+      AigcBadgePill(variant = AigcBadgeVariant.CallSummary)
     }
 
     if (sectionCount > 0) {

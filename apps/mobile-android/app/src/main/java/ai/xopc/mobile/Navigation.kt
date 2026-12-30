@@ -66,7 +66,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
               deleteCloudAccount = gateway::deleteCloudAccount,
             ),
           ) {
-          MainScreen(browserPreviewAccess = gateway.browserPreview,
+          MainScreen(gatewaySession = gateway.session, browserPreviewAccess = gateway.browserPreview,
             mobilePush = gateway.mobilePush, connection = connection, onPair = gateway::pair,
             onCancelPairing = gateway::cancelPairing,
             onSearchExternalConversations = gateway::searchExternalConversations,

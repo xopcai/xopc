@@ -63,6 +63,21 @@ struct AppSettingsView: View {
                 } label: {
                     Label("通知", systemImage: "bell")
                 }
+                NavigationLink {
+                    ComplianceSettingsView(configuration: configuration)
+                } label: {
+                    LabeledContent {
+                        Text(verbatim: ComplianceStore.shared.policy.profile)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label(
+                            locale.language.languageCode?.identifier == "zh" ? "内容标识与合规" : "Content Compliance",
+                            systemImage: "checkmark.shield"
+                        )
+                    }
+                }
+                .accessibilityIdentifier("settings-compliance")
             }
             Section("数据与分享") {
                 NavigationLink {
@@ -141,6 +156,9 @@ struct AppSettingsView: View {
         .mobilePageTitle(Text(verbatim: AppLocalization.string("设置", locale: locale)))
         .onAppear {
             Task { await refreshCacheSummary() }
+        }
+        .task(id: configuration) {
+            await ComplianceStore.shared.refresh(configuration: configuration)
         }
     }
 

@@ -47,6 +47,9 @@ struct RealtimeVoiceCallView: View {
         VStack(spacing: 0) {
             headerBar
 
+            AigcBadgePill(variant: .voice)
+                .padding(.top, 6)
+
             if call.phase == .connected, call.networkQuality != "good" {
                 networkBanner
                     .padding(.top, 10)

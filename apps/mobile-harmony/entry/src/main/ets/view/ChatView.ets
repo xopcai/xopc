@@ -151,6 +151,8 @@ import { XopcSideChatSelection, XopcSideChatView } from '../model/sideChat';
 import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import { XopcSideChatSettingsSheet } from './SideChatSettingsSheet';
 import { XopcSideChatSheet } from './SideChatSheet';
+import { XopcChatComplianceNotice } from './ComplianceDisclosure';
+import { complianceStore } from '../service/complianceStore';
 import {
   XopcChatContextStripBar,
   XopcDesktopTargetCollarChip,
@@ -1907,6 +1909,7 @@ export struct XopcChatView {
     if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
     this.onStarterScopeChange();
     if (this.taskId && this.activePage) this.startTaskRefresh();
+    void complianceStore.refresh();
   }
 
   private startTaskRefresh(): void {
@@ -3960,6 +3963,7 @@ export struct XopcChatView {
         input: () => { this.composerInputSlot(); },
         trailing: () => { this.composerRightActions(); },
       })
+      XopcChatComplianceNotice()
       XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       showSchedule: this.canManageSchedule,
       showSideChat: this.canOpenSideChat,
