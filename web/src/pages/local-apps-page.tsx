@@ -2,11 +2,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowUp,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   ImagePlus,
   Layers,
   Loader2,
   Pin,
   Play,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -43,13 +46,13 @@ import {
   type LocalApp,
   type StoreAppCatalogItem,
 } from '@/features/local-apps/api';
-import storeAppCategories from '@/features/local-apps/store-app-categories.json';
 import {
   APP_STARTER_TEMPLATES,
   deriveAppName,
   type AppStarterTemplate,
 } from '@/features/local-apps/app-templates';
 import { localAppOpenRoute } from '@/features/local-apps/open-route';
+import storeAppCategories from '@/features/local-apps/store-app-categories.json';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -61,24 +64,14 @@ export interface LocalAppStudioNavigationState {
   fromTemplateId?: string;
 }
 
+const MY_APPS_COLLAPSED_LIMIT = 6;
+
 const FALLBACK_ICON_TONES = [
   'bg-accent-soft text-accent-fg',
   'bg-surface-active text-fg',
   'bg-surface-inset text-fg-muted',
   'bg-surface-hover text-fg',
   'bg-surface-grouped text-fg-muted',
-] as const;
-
-const SPOTLIGHT_SURFACES = [
-  'bg-gradient-to-br from-accent-soft via-surface-grouped to-transparent',
-  'bg-gradient-to-br from-surface-hover via-surface-grouped to-transparent',
-  'bg-gradient-to-br from-surface-inset via-surface-grouped to-transparent',
-] as const;
-
-const SPOTLIGHT_KICKER_COLORS = [
-  'text-accent-fg',
-  'text-fg-muted',
-  'text-fg-subtle',
 ] as const;
 
 function toneForSeed(seed: string): string {
@@ -93,12 +86,28 @@ function categoryLabel(category: string | undefined, zh: boolean): string {
   const key = category?.toLowerCase();
   if (key === 'all') return zh ? '全部' : 'All';
   if (!key) return zh ? '未分类' : 'Uncategorized';
-  const aliases: Record<string, string> = { efficiency: 'productivity', lifestyle: 'life', reading: 'learning', tools: 'utility' };
+  const aliases: Record<string, string> = {
+    efficiency: 'productivity',
+    lifestyle: 'life',
+    reading: 'learning',
+    tools: 'utility',
+  };
   const normalized = aliases[key] ?? key;
   const label = Object.hasOwn(storeAppCategories, normalized)
     ? storeAppCategories[normalized as keyof typeof storeAppCategories]
     : undefined;
   return label?.[zh ? 'zh-CN' : 'en'] ?? category ?? key;
+}
+
+function localizedStoreCopy(item: StoreAppCatalogItem, zh: boolean): { title: string; desc: string } {
+  return {
+    title: zh
+      ? (item.localizations?.['zh-CN']?.displayName ?? item.displayName)
+      : (item.localizations?.en?.displayName ?? item.displayName),
+    desc: zh
+      ? (item.localizations?.['zh-CN']?.description ?? item.description)
+      : (item.localizations?.en?.description ?? item.description),
+  };
 }
 
 function AppSquircleIcon({
@@ -147,19 +156,28 @@ export function LocalAppsPage() {
   const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
 
   const [filter, setFilter] = useState<AppsHubFilter>('all');
+  const [myAppsExpanded, setMyAppsExpanded] = useState(false);
+
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [idea, setIdea] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [referenceImage, setReferenceImage] = useState<{ file: File; previewUrl: string } | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [previewTemplate, setPreviewTemplate] = useState<AppStarterTemplate | null>(null);
+
   const [storeCategory, setStoreCategory] = useState<string>('all');
+  const [storeQuery, setStoreQuery] = useState('');
+  const [selectedStorePkg, setSelectedStorePkg] = useState<string | null>(null);
   const [installingPkgs, setInstallingPkgs] = useState<Set<string>>(() => new Set());
   const [storeError, setStoreError] = useState<string | null>(null);
+
+  const [previewTemplate, setPreviewTemplate] = useState<AppStarterTemplate | null>(null);
   const [removingApp, setRemovingApp] = useState<LocalApp | null>(null);
   const [removeDeleteRecords, setRemoveDeleteRecords] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
+
   const [importingBlueprint, setImportingBlueprint] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -175,7 +193,15 @@ export function LocalAppsPage() {
       void mutate('local-apps-store');
     };
     const refreshLayout = () => { void mutate('spaces-layout'); };
-    const appEvents = ['local_app-created', 'local_app-updated', 'local_app-deleted', 'local_app-installed', 'local_app-uninstalled', 'local_app-enabled', 'local_app-disabled'];
+    const appEvents = [
+      'local_app-created',
+      'local_app-updated',
+      'local_app-deleted',
+      'local_app-installed',
+      'local_app-uninstalled',
+      'local_app-enabled',
+      'local_app-disabled',
+    ];
     for (const evt of appEvents) window.addEventListener(evt, refreshApps);
     window.addEventListener('spaces-layout-updated', refreshLayout);
     return () => {
@@ -186,7 +212,7 @@ export function LocalAppsPage() {
 
   useEffect(() => {
     if (searchParams.get('focusCreate') === '1') {
-      textareaRef.current?.focus();
+      setCreateDialogOpen(true);
       const next = new URLSearchParams(searchParams);
       next.delete('focusCreate');
       setSearchParams(next, { replace: true });
@@ -194,10 +220,26 @@ export function LocalAppsPage() {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
+    if (!createDialogOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [createDialogOpen]);
+
+  useEffect(() => {
     return () => {
       if (referenceImage?.previewUrl) URL.revokeObjectURL(referenceImage.previewUrl);
     };
   }, [referenceImage]);
+
+  function openCreateDialog(initialIdea?: string) {
+    setCreateError(null);
+    if (initialIdea !== undefined) {
+      setIdea(initialIdea);
+    }
+    setCreateDialogOpen(true);
+  }
 
   useLayoutEffect(() => {
     setPageHeader({
@@ -219,10 +261,7 @@ export function LocalAppsPage() {
           <Button
             variant="primary"
             className="h-8 rounded-full px-3.5 text-xs"
-            onClick={() => {
-              textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              textareaRef.current?.focus();
-            }}
+            onClick={() => openCreateDialog()}
           >
             <Sparkles className="size-3.5" />
             {zh ? '新建应用' : 'New app'}
@@ -242,30 +281,61 @@ export function LocalAppsPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, importingBlueprint, setPageHeader, zh]);
 
+  const myApps = useMemo(() => data ?? [], [data]);
   const storeItems = useMemo(() => storeCatalog ?? [], [storeCatalog]);
 
-  const featuredStoreItems = useMemo(() => {
-    const verified = storeItems.filter((item) => item.verified);
-    return (verified.length ? verified : storeItems).slice(0, 3);
-  }, [storeItems]);
+  const selectedStoreItem = useMemo(
+    () => (selectedStorePkg ? storeItems.find((item) => item.name === selectedStorePkg) ?? null : null),
+    [selectedStorePkg, storeItems],
+  );
 
   const availableCategories = useMemo(() => {
-    const keys = new Set(storeItems.flatMap(({ category, categories }) => [category, ...categories])
-      .filter((key): key is string => Boolean(key?.trim())));
+    const keys = new Set(
+      storeItems
+        .flatMap(({ category, categories }) => [category, ...categories])
+        .filter((key): key is string => Boolean(key?.trim())),
+    );
     return ['all', ...Object.keys(storeAppCategories).filter((key) => keys.delete(key)), ...[...keys].sort()];
   }, [storeItems]);
 
   const filteredStoreItems = useMemo(() => {
-    if (storeCategory === 'all') return storeItems;
-    return storeItems.filter((item) => item.category === storeCategory || item.categories.includes(storeCategory));
-  }, [storeItems, storeCategory]);
+    const query = storeQuery.trim().toLowerCase();
+    return storeItems.filter((item) => {
+      if (storeCategory !== 'all' && item.category !== storeCategory && !item.categories.includes(storeCategory)) {
+        return false;
+      }
+      if (!query) return true;
+      const { title, desc } = localizedStoreCopy(item, zh);
+      const categoryText = categoryLabel(item.category, zh);
+      const haystack = [
+        title,
+        desc,
+        item.displayName,
+        item.description,
+        item.name,
+        categoryText,
+        ...item.tags,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [storeItems, storeCategory, storeQuery, zh]);
 
-  const filtered = useMemo(() => {
-    const items = data ?? [];
-    if (filter === 'active') return items.filter((item) => item.installationState === 'installed' && item.enabled);
-    if (filter === 'drafts') return items.filter((item) => item.installationState !== 'installed' || !item.enabled);
-    return items;
-  }, [data, filter]);
+  const filteredMyApps = useMemo(() => {
+    if (filter === 'active') return myApps.filter((item) => item.installationState === 'installed' && item.enabled);
+    if (filter === 'drafts') return myApps.filter((item) => item.installationState !== 'installed' || !item.enabled);
+    return myApps;
+  }, [myApps, filter]);
+
+  const visibleMyApps = useMemo(() => {
+    if (myAppsExpanded || filteredMyApps.length <= MY_APPS_COLLAPSED_LIMIT) {
+      return filteredMyApps;
+    }
+    return filteredMyApps.slice(0, MY_APPS_COLLAPSED_LIMIT);
+  }, [filteredMyApps, myAppsExpanded]);
+
+  const hiddenMyAppsCount = Math.max(0, filteredMyApps.length - visibleMyApps.length);
 
   function resolveAppIconUrl(app: LocalApp): string | undefined {
     for (const item of storeItems) {
@@ -279,17 +349,6 @@ export function LocalAppsPage() {
       if (item.displayName === app.name || localized === app.name) return item.iconUrl;
     }
     return undefined;
-  }
-
-  function localizedStoreCopy(item: StoreAppCatalogItem): { title: string; desc: string } {
-    return {
-      title: zh
-        ? (item.localizations?.['zh-CN']?.displayName ?? item.displayName)
-        : (item.localizations?.en?.displayName ?? item.displayName),
-      desc: zh
-        ? (item.localizations?.['zh-CN']?.description ?? item.description)
-        : (item.localizations?.en?.description ?? item.description),
-    };
   }
 
   function addInstallingPkg(name: string) {
@@ -321,6 +380,7 @@ export function LocalAppsPage() {
         mutate('gateway-extensions-list'),
       ]);
       if (remix) {
+        setSelectedStorePkg(null);
         navigate(`/apps/${encodeURIComponent(res.app.id)}`);
       }
     } catch (err) {
@@ -372,7 +432,7 @@ export function LocalAppsPage() {
   async function handleImportBlueprintFile(file: File) {
     if (importingBlueprint) return;
     setImportingBlueprint(true);
-    setCreateError(null);
+    setImportError(null);
     try {
       const rawText = await file.text();
       const parsed = JSON.parse(rawText) as unknown;
@@ -401,7 +461,7 @@ export function LocalAppsPage() {
       ]);
       navigate(imported.openRoute);
     } catch (cause) {
-      setCreateError(cause instanceof Error ? cause.message : String(cause));
+      setImportError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setImportingBlueprint(false);
     }
@@ -458,6 +518,7 @@ export function LocalAppsPage() {
         fromTemplateId: options.templateId,
       };
       setPreviewTemplate(null);
+      setCreateDialogOpen(false);
       navigate(`/apps/${encodeURIComponent(created.id)}`, { state: navState });
     } catch (cause) {
       setCreateError(cause instanceof Error ? cause.message : String(cause));
@@ -466,16 +527,17 @@ export function LocalAppsPage() {
     }
   }
 
-  function onSubmitHero(event: FormEvent) {
+  function onSubmitCreateDialog(event: FormEvent) {
     event.preventDefault();
     void startAppCreation({ ideaText: idea, includeImage: true });
   }
 
-  function renderStorePill(item: StoreAppCatalogItem) {
+  function renderStorePill(item: StoreAppCatalogItem, variant: 'list' | 'modal' = 'list') {
     const busy = installingPkgs.has(item.name);
     const installedApp = item.installedAppId
-      ? (data ?? []).find((a) => a.id === item.installedAppId)
+      ? myApps.find((a) => a.id === item.installedAppId)
       : undefined;
+    const heightClass = variant === 'modal' ? 'h-9 px-4' : 'h-8 min-w-[66px] px-4';
 
     if (installedApp && item.updateAvailable) {
       return (
@@ -483,7 +545,7 @@ export function LocalAppsPage() {
           type="button"
           disabled={busy}
           onClick={(e) => { e.stopPropagation(); void handleStoreUpgrade(item); }}
-          className="inline-flex h-8 min-w-[66px] shrink-0 items-center justify-center rounded-full bg-accent px-4 text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-70"
+          className={`inline-flex ${heightClass} shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-70`}
         >
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : (zh ? '更新' : 'Update')}
         </button>
@@ -493,8 +555,11 @@ export function LocalAppsPage() {
       return (
         <Link
           to={localAppOpenRoute(installedApp)}
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex h-8 min-w-[66px] shrink-0 items-center justify-center rounded-full bg-surface-hover px-4 text-xs font-semibold text-fg transition-colors hover:bg-surface-active"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (variant === 'modal') setSelectedStorePkg(null);
+          }}
+          className={`inline-flex ${heightClass} shrink-0 items-center justify-center rounded-full bg-surface-hover text-xs font-semibold text-fg transition-colors hover:bg-surface-active`}
         >
           {zh ? '打开' : 'Open'}
         </Link>
@@ -505,7 +570,11 @@ export function LocalAppsPage() {
         type="button"
         disabled={busy}
         onClick={(e) => { e.stopPropagation(); void handleStoreInstall(item, false); }}
-        className="inline-flex h-8 min-w-[66px] shrink-0 items-center justify-center rounded-full bg-accent-soft px-4 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-85 disabled:opacity-70"
+        className={
+          variant === 'modal'
+            ? `inline-flex ${heightClass} shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-70`
+            : `inline-flex ${heightClass} shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-fg transition-opacity hover:opacity-85 disabled:opacity-70`
+        }
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : (zh ? '获取' : 'Get')}
       </button>
@@ -516,215 +585,323 @@ export function LocalAppsPage() {
     ? ['晨间简报', '订阅账单', '习惯热力图', '专注复盘', '阅读摘录']
     : ['Morning Brief', 'Subscriptions', 'Habit Streak', 'Daily Review', 'Reading List'];
 
+  const hasActiveStoreFilter = storeCategory !== 'all' || storeQuery.trim().length > 0;
+  const selectedStoreCopy = selectedStoreItem ? localizedStoreCopy(selectedStoreItem, zh) : null;
+  const selectedStoreInstalledApp = selectedStoreItem?.installedAppId
+    ? myApps.find((a) => a.id === selectedStoreItem.installedAppId)
+    : undefined;
+
   return (
     <div className="flex-1">
       <div className="workbench-content-width pb-14 pt-4 lg:pt-6">
-        {/* Compact Prompt-First AI Studio Composer */}
-        <section>
-          <form
-            onSubmit={onSubmitHero}
-            onDragOver={(event) => { event.preventDefault(); setDragActive(true); }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={onDrop}
-            className={`rounded-2xl border bg-surface-panel px-5 py-4 transition-colors ${
-              dragActive ? 'border-accent bg-accent-soft/20' : 'border-edge-subtle focus-within:border-accent/60'
-            }`}
-          >
-            <textarea
-              ref={textareaRef}
-              value={idea}
-              onChange={(event) => setIdea(event.target.value)}
-              onPaste={onPaste}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void startAppCreation({ ideaText: idea, includeImage: true });
-                }
-              }}
-              rows={2}
-              aria-label={zh ? '描述你想创建的应用' : 'Describe an app to create'}
-              placeholder={zh ? '描述你想做的应用，或直接粘贴参考截图…' : 'Describe the app you want to build, or paste a reference screenshot…'}
-              className="min-h-[60px] w-full resize-none bg-transparent text-[15px] leading-6 text-fg placeholder:text-fg-subtle focus:outline-none"
-            />
-
-            {referenceImage ? (
-              <div className="mt-2 inline-flex items-center gap-2 rounded-xl border border-edge-subtle bg-surface-base p-1.5 pr-2.5">
-                <img
-                  src={referenceImage.previewUrl}
-                  alt={referenceImage.file.name}
-                  className="size-9 rounded-lg object-cover"
-                />
-                <span className="max-w-48 truncate text-xs text-fg">{referenceImage.file.name}</span>
-                <button
-                  type="button"
-                  onClick={clearReferenceImage}
-                  aria-label={zh ? '移除参考图' : 'Remove reference image'}
-                  className="rounded-md p-0.5 text-fg-muted hover:bg-surface-hover hover:text-fg"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            ) : null}
-
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-edge-subtle/60 pt-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(event) => {
-                    attachImageFile(event.target.files?.[0]);
-                    event.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title={zh ? '附参考截图' : 'Attach screenshot'}
-                  aria-label={zh ? '附参考截图' : 'Attach screenshot'}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-                >
-                  <ImagePlus className="size-3.5" />
-                  <span>{zh ? '参考图' : 'Image'}</span>
-                </button>
-                <span className="mx-1 h-3.5 w-px bg-edge-subtle" aria-hidden="true" />
-                {quickIdeas.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => {
-                      setIdea(zh ? `帮我做一个「${chip}」个人应用` : `Build a personal ${chip} app`);
-                      textareaRef.current?.focus();
-                    }}
-                    className="rounded-full bg-surface-hover px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2.5">
-                {idea.trim() ? (
-                  <span className="hidden text-xs text-fg-subtle sm:inline">
-                    {deriveAppName(idea, zh)}
-                  </span>
-                ) : null}
-                <button
-                  type="submit"
-                  disabled={creating || !idea.trim()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-35"
-                >
-                  {creating ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
-                  {zh ? '生成' : 'Build'}
-                </button>
-              </div>
-            </div>
-            {createError ? <p className="mt-2 text-xs text-danger" role="alert">{createError}</p> : null}
-          </form>
-        </section>
-
-        {/* Apple App Store: Featured Editorial Spotlight */}
-        {storeLoading ? (
-          <section className="mt-7">
-            <Skeleton className="mb-3 h-5 w-24 rounded-md" />
-            <div className="grid gap-4 md:grid-cols-3">
-              {Array.from({ length: 3 }).map((_, idx) => (
-                <Skeleton key={idx} className="h-44 rounded-2xl" />
-              ))}
-            </div>
-          </section>
-        ) : featuredStoreItems.length > 0 ? (
-          <section className="mt-7">
-            <div className="mb-3 flex items-baseline justify-between">
-              <h2 className="text-base font-semibold tracking-tight text-fg">
-                {zh ? '精选推荐' : 'Featured'}
-              </h2>
-              <span className="text-xs text-fg-subtle">{zh ? '编辑严选' : 'Editors’ Choice'}</span>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-3">
-              {featuredStoreItems.map((item, idx) => {
-                const { title, desc } = localizedStoreCopy(item);
-                const kickerPrefix = idx === 0
-                  ? (zh ? '今日推荐' : 'TODAY')
-                  : idx === 1
-                    ? (zh ? '编辑精选' : 'FEATURED')
-                    : (zh ? '人气应用' : 'POPULAR');
-                const surfaceClass = SPOTLIGHT_SURFACES[idx % SPOTLIGHT_SURFACES.length];
-                const kickerClass = SPOTLIGHT_KICKER_COLORS[idx % SPOTLIGHT_KICKER_COLORS.length];
-
-                return (
-                  <div
-                    key={`spot:${item.name}`}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-edge-subtle bg-surface-panel transition-colors hover:border-edge"
-                  >
-                    <div className={`${surfaceClass} flex-1 px-5 pb-4 pt-5`}>
-                      <p className={`text-[11px] font-semibold tracking-wide ${kickerClass}`}>
-                        {kickerPrefix} · {categoryLabel(item.category, zh)}
-                      </p>
-                      <h3 className="mt-1.5 truncate text-lg font-semibold tracking-tight text-fg">
-                        {title}
-                      </h3>
-                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-fg-muted">
-                        {desc}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-3 border-t border-edge-subtle/70 bg-surface-panel px-4 py-3">
-                      <AppSquircleIcon iconUrl={item.iconUrl} title={title} seed={item.name} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <span className="truncate text-xs font-semibold text-fg">{title}</span>
-                          {item.verified ? <ShieldCheck className="size-3.5 shrink-0 text-accent-fg" /> : null}
-                        </div>
-                        <p className="truncate text-[11px] text-fg-subtle">
-                          {zh ? '官方认证 · 离线可用' : 'Verified · Offline'}
-                        </p>
-                      </div>
-                      {renderStorePill(item)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+        {importError ? (
+          <div className="mb-5 flex items-center justify-between rounded-xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger" role="alert">
+            <span>{importError}</span>
+            <button
+              type="button"
+              onClick={() => setImportError(null)}
+              aria-label={zh ? '关闭错误提示' : 'Dismiss error'}
+              className="ml-2 rounded p-0.5 hover:opacity-75"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
         ) : null}
 
-        {/* Apple App Store: Categorized App Shelf */}
-        <section className="mt-8">
+        {/* Section 1: My Apps (Top priority for frequent access & management) */}
+        <section aria-labelledby="my-apps-heading">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold tracking-tight text-fg">
-              {zh ? '探索全部' : 'Discover'}
-            </h2>
-            {availableCategories.length > 1 ? (
-              <div role="group" aria-label={zh ? '应用分类' : 'App categories'} className="flex flex-wrap items-center gap-1.5">
-                {availableCategories.map((key) => {
-                  const active = storeCategory === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setStoreCategory(key)}
-                      aria-pressed={active}
-                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'bg-fg text-surface-base'
-                          : 'border border-edge-subtle bg-surface-panel text-fg-muted hover:text-fg'
-                      }`}
-                    >
-                      {categoryLabel(key, zh)}
-                    </button>
-                  );
-                })}
+            <div className="flex items-center gap-2">
+              <h2 id="my-apps-heading" className="text-base font-semibold tracking-tight text-fg">
+                {zh ? '我的应用' : 'My Apps'}
+              </h2>
+              {myApps.length > 0 ? (
+                <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+                  {myApps.length}
+                </span>
+              ) : null}
+            </div>
+
+            {myApps.length > 0 ? (
+              <div
+                role="group"
+                aria-label={zh ? '筛选我的应用' : 'Filter my apps'}
+                className="inline-flex rounded-full border border-edge-subtle bg-surface-panel p-0.5 text-xs"
+              >
+                {([
+                  ['all', zh ? '全部' : 'All'],
+                  ['active', zh ? '已启用' : 'Active'],
+                  ['drafts', zh ? '草稿' : 'Drafts'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={filter === key}
+                    onClick={() => {
+                      setFilter(key);
+                      setMyAppsExpanded(false);
+                    }}
+                    className={`rounded-full px-3 py-1 font-medium transition-colors ${
+                      filter === key ? 'bg-surface-hover text-fg' : 'text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             ) : null}
           </div>
 
+          {isLoading ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-28 rounded-2xl" />)}
+            </div>
+          ) : error ? (
+            <p className="rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
+              {error instanceof Error ? error.message : String(error)}
+            </p>
+          ) : visibleMyApps.length > 0 ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleMyApps.map((app) => {
+                  const desktopPinned = layout?.desktopPins.includes(app.extensionId) ?? false;
+                  const mobilePinned = layout?.mobilePins.some((item) => item.extensionId === app.extensionId) ?? false;
+                  const hasSchedule = (layout?.schedules[app.extensionId]?.length ?? 0) > 0;
+                  const isUsable = app.installationState === 'installed' && app.enabled && app.status === 'installed';
+                  const iconUrl = resolveAppIconUrl(app);
+                  const statusDot = app.installationState === 'not_installed'
+                    ? 'bg-warning-solid'
+                    : app.enabled
+                      ? 'bg-success-solid'
+                      : 'bg-fg-subtle';
+                  const statusLabel = app.installationState === 'not_installed'
+                    ? (zh ? '预览草稿' : 'Draft')
+                    : app.enabled
+                      ? (zh ? '已就绪' : 'Ready')
+                      : (zh ? '已停用' : 'Paused');
+
+                  return (
+                    <div
+                      key={app.id}
+                      className="group flex flex-col justify-between gap-3 rounded-2xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
+                    >
+                      <div className="flex items-start gap-3">
+                        <AppSquircleIcon iconUrl={iconUrl} title={app.name} seed={app.extensionId || app.id} size="md" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="truncate text-sm font-semibold text-fg">{app.name}</h3>
+                            <div className="flex shrink-0 items-center gap-1 text-fg-subtle">
+                              {desktopPinned ? (
+                                <span title={zh ? '已固定桌面' : 'Pinned on desktop'} className="rounded-md bg-surface-hover p-1">
+                                  <Pin className="size-3" />
+                                </span>
+                              ) : null}
+                              {mobilePinned ? (
+                                <span title={zh ? '已固定手机底栏' : 'Pinned on mobile'} className="rounded-md bg-accent-soft p-1 text-accent-fg">
+                                  <Smartphone className="size-3" />
+                                </span>
+                              ) : null}
+                              {hasSchedule ? (
+                                <span title={zh ? '定时展示' : 'Scheduled'} className="rounded-md bg-surface-hover p-1">
+                                  <CalendarClock className="size-3" />
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                          <p className="mt-0.5 line-clamp-1 text-xs text-fg-muted">{app.description || app.idea}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-muted">
+                          <span className={`size-1.5 rounded-full ${statusDot}`} />
+                          {statusLabel}
+                        </span>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRemoveDeleteRecords(false);
+                              setRemovingApp(app);
+                            }}
+                            title={app.installationState === 'installed' ? (zh ? '卸载应用' : 'Uninstall app') : (zh ? '删除草稿' : 'Delete draft')}
+                            aria-label={app.installationState === 'installed' ? (zh ? `卸载 ${app.name}` : `Uninstall ${app.name}`) : (zh ? `删除 ${app.name}` : `Delete ${app.name}`)}
+                            className="flex size-7 items-center justify-center rounded-full text-fg-subtle opacity-60 transition-[background-color,color,opacity] hover:bg-danger-soft hover:text-danger hover:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+
+                          {isUsable ? (
+                            <>
+                              <Link
+                                to={`/apps/${encodeURIComponent(app.id)}`}
+                                title={zh ? '编辑应用' : 'Edit app'}
+                                className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+                              >
+                                <SlidersHorizontal className="size-3" />
+                                {zh ? '工坊' : 'Edit'}
+                              </Link>
+                              <Link
+                                to={localAppOpenRoute(app)}
+                                className="inline-flex h-7 items-center rounded-full bg-accent-soft px-3.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-85"
+                              >
+                                {zh ? '打开' : 'Open'}
+                              </Link>
+                            </>
+                          ) : (
+                            <Link
+                              to={`/apps/${encodeURIComponent(app.id)}`}
+                              className="inline-flex h-7 items-center gap-1 rounded-full bg-surface-hover px-3 text-xs font-semibold text-fg transition-colors hover:bg-surface-active"
+                            >
+                              <SlidersHorizontal className="size-3" />
+                              {zh ? '继续编辑' : 'Continue'}
+                            </Link>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {filteredMyApps.length > MY_APPS_COLLAPSED_LIMIT ? (
+                <div className="mt-3 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setMyAppsExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-full border border-edge-subtle bg-surface-panel px-3.5 py-1.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+                  >
+                    {myAppsExpanded ? (
+                      <>
+                        <ChevronUp className="size-3.5" />
+                        {zh ? '收起' : 'Show less'}
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="size-3.5" />
+                        {zh ? `展开其余 ${hiddenMyAppsCount} 个应用` : `Show ${hiddenMyAppsCount} more`}
+                      </>
+                    )}
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : myApps.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-edge-subtle bg-surface-panel px-5 py-4">
+              <p className="text-xs text-fg-muted">
+                {zh ? '当前筛选下暂无应用。' : 'No apps match this filter.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className="rounded-full bg-surface-hover px-3 py-1 text-xs font-medium text-fg transition-colors hover:bg-surface-active"
+              >
+                {zh ? '查看全部' : 'Show all'}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-edge-subtle bg-surface-panel px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-hover text-fg-muted">
+                  <Layers className="size-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-fg">{zh ? '还没有应用' : 'No apps yet'}</p>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    {zh
+                      ? '点击「新建应用」用 AI 描述生成，或直接从下方挑选现成应用。'
+                      : 'Click "New app" to build one with AI, or install a ready-made app below.'}
+                  </p>
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                className="h-8 rounded-full px-3.5 text-xs"
+                onClick={() => openCreateDialog()}
+              >
+                <Sparkles className="size-3.5" />
+                {zh ? '新建应用' : 'New app'}
+              </Button>
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: Discover Store Apps (Search + Single-row Category Shelf + Detail Preview) */}
+        <section className="mt-8" aria-labelledby="discover-apps-heading">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <h2 id="discover-apps-heading" className="text-base font-semibold tracking-tight text-fg">
+                {zh ? '发现应用' : 'Discover'}
+              </h2>
+              {!storeLoading && storeItems.length > 0 ? (
+                <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+                  {filteredStoreItems.length}
+                </span>
+              ) : null}
+            </div>
+
+            {storeItems.length > 0 ? (
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
+                <input
+                  type="search"
+                  value={storeQuery}
+                  onChange={(event) => setStoreQuery(event.target.value)}
+                  placeholder={zh ? '搜索应用名称或用途…' : 'Search apps…'}
+                  aria-label={zh ? '搜索应用' : 'Search apps'}
+                  className="h-8 w-full rounded-full border border-edge-subtle bg-surface-panel pl-8 pr-7 text-xs text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                />
+                {storeQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setStoreQuery('')}
+                    aria-label={zh ? '清除搜索' : 'Clear search'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-fg-subtle hover:bg-surface-hover hover:text-fg"
+                  >
+                    <X className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {availableCategories.length > 1 ? (
+            <div
+              role="group"
+              aria-label={zh ? '应用分类' : 'App categories'}
+              className="mb-3.5 flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {availableCategories.map((key) => {
+                const active = storeCategory === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStoreCategory(key)}
+                    aria-pressed={active}
+                    className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? 'bg-fg text-surface-base'
+                        : 'border border-edge-subtle bg-surface-panel text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    {categoryLabel(key, zh)}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
           {storeError ? (
             <div className="mb-3 flex items-center justify-between rounded-xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger" role="alert">
               <span>{storeError}</span>
-              <button type="button" onClick={() => setStoreError(null)} className="ml-2 rounded p-0.5 hover:opacity-75">
+              <button
+                type="button"
+                onClick={() => setStoreError(null)}
+                aria-label={zh ? '关闭错误提示' : 'Dismiss error'}
+                className="ml-2 rounded p-0.5 hover:opacity-75"
+              >
                 <X className="size-3.5" />
               </button>
             </div>
@@ -739,50 +916,83 @@ export function LocalAppsPage() {
           ) : filteredStoreItems.length > 0 ? (
             <div className="grid overflow-hidden rounded-2xl border border-edge-subtle bg-surface-panel md:grid-cols-2">
               {filteredStoreItems.map((item, idx) => {
-                const { title, desc } = localizedStoreCopy(item);
+                const { title, desc } = localizedStoreCopy(item, zh);
                 const installedApp = item.installedAppId
-                  ? (data ?? []).find((a) => a.id === item.installedAppId)
+                  ? myApps.find((a) => a.id === item.installedAppId)
                   : undefined;
                 return (
                   <div
                     key={item.name}
-                    className={`group flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-surface-hover/60 ${
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedStorePkg(item.name)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedStorePkg(item.name);
+                      }
+                    }}
+                    className={`group flex cursor-pointer items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-surface-hover/60 focus-visible:bg-surface-hover/60 focus-visible:outline-none ${
                       idx >= 2 ? 'md:border-t md:border-edge-subtle/70' : ''
                     } ${idx > 0 ? 'border-t border-edge-subtle/70 md:border-t-0' : ''} ${
                       idx % 2 === 1 ? 'md:border-l md:border-edge-subtle/70' : ''
                     }`}
                   >
-                    <AppSquircleIcon iconUrl={item.iconUrl} title={title} seed={item.name} size="lg" />
+                    <AppSquircleIcon iconUrl={item.iconUrl} title={title} seed={item.name} size="md" />
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <h3 className="truncate text-sm font-semibold text-fg">{title}</h3>
-                        {item.verified ? <ShieldCheck className="size-3.5 shrink-0 text-accent-fg" /> : null}
-                      </div>
+                      <h3 className="truncate text-sm font-semibold text-fg">{title}</h3>
                       <p className="mt-0.5 line-clamp-1 text-xs text-fg-muted">{desc}</p>
                       <p className="mt-1 text-[11px] text-fg-subtle">
-                        {installedApp && item.updateAvailable
-                          ? <span className="font-medium text-accent-fg">{zh ? `有新版本 v${item.latestVersion}` : `v${item.latestVersion} available`}</span>
-                          : `${categoryLabel(item.category, zh)} · ${zh ? '离线可用' : 'Offline'}`}
+                        {installedApp && item.updateAvailable ? (
+                          <span className="font-medium text-accent-fg">
+                            {zh ? `有新版本 v${item.latestVersion}` : `v${item.latestVersion} available`}
+                          </span>
+                        ) : (
+                          categoryLabel(item.category, zh)
+                        )}
                       </p>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={installingPkgs.has(item.name)}
-                        onClick={() => void handleStoreInstall(item, true)}
-                        title={zh ? '基于此改版' : 'Remix this app'}
-                        aria-label={zh ? `基于 ${title} 改版` : `Remix ${title}`}
-                        className="flex size-8 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-[background-color,color,opacity] hover:bg-surface-hover hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
-                      >
-                        <Sparkles className="size-3.5" />
-                      </button>
-                      {renderStorePill(item)}
+                      {renderStorePill(item, 'list')}
                     </div>
                   </div>
                 );
               })}
+            </div>
+          ) : storeItems.length > 0 && hasActiveStoreFilter ? (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-edge-subtle bg-surface-panel px-5 py-6">
+              <div>
+                <p className="text-sm font-medium text-fg">
+                  {zh ? '没有找到匹配的应用' : 'No matching apps found'}
+                </p>
+                <p className="mt-0.5 text-xs text-fg-muted">
+                  {zh
+                    ? '可以切换分类，或直接让 AI 按你的想法生成一个专属应用。'
+                    : 'Try another category, or build a custom app with AI.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  className="h-8 rounded-full px-3 text-xs"
+                  onClick={() => {
+                    setStoreCategory('all');
+                    setStoreQuery('');
+                  }}
+                >
+                  {zh ? '重置筛选' : 'Reset filters'}
+                </Button>
+                <Button
+                  variant="primary"
+                  className="h-8 rounded-full px-3.5 text-xs"
+                  onClick={() => openCreateDialog(storeQuery.trim() ? (zh ? `帮我做一个「${storeQuery.trim()}」个人应用` : `Build a personal ${storeQuery.trim()} app`) : '')}
+                >
+                  <Sparkles className="size-3.5" />
+                  {zh ? '用 AI 生成' : 'Build with AI'}
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -824,148 +1034,300 @@ export function LocalAppsPage() {
             </div>
           )}
         </section>
+      </div>
 
-        {/* My Apps: Launchpad-style Grid with Real Icons */}
-        <section className="mt-9">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold tracking-tight text-fg">
-                {zh ? '我的应用' : 'My Apps'}
-              </h2>
-              {(data?.length ?? 0) > 0 ? (
-                <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
-                  {data?.length}
-                </span>
-              ) : null}
+      {/* Create App Modal (Triggered from top-right "New app" button) */}
+      <Dialog.Root
+        open={createDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && creating) return;
+          setCreateDialogOpen(open);
+          if (!open) setDragActive(false);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-50 bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-50 flex h-[min(460px,calc(100vh-32px))] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-2xl focus:outline-none">
+            <div className="flex items-start justify-between gap-3 border-b border-edge-subtle px-5 py-4">
+              <div className="min-w-0">
+                <Dialog.Title className="text-base font-semibold text-fg">
+                  {zh ? '新建应用' : 'New app'}
+                </Dialog.Title>
+                <Dialog.Description className="mt-0.5 text-xs text-fg-muted">
+                  {zh
+                    ? '描述你想做的个人应用，或直接粘贴/拖入参考截图。'
+                    : 'Describe the personal app you want, or paste/drop a reference screenshot.'}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close
+                disabled={creating}
+                aria-label={zh ? '关闭' : 'Close'}
+                className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-hover hover:text-fg disabled:opacity-40"
+              >
+                <X className="size-4" />
+              </Dialog.Close>
             </div>
-            <div className="inline-flex rounded-full border border-edge-subtle bg-surface-panel p-0.5 text-xs">
-              {([
-                ['all', zh ? '全部' : 'All'],
-                ['active', zh ? '已启用' : 'Active'],
-                ['drafts', zh ? '草稿' : 'Drafts'],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setFilter(key)}
-                  className={`rounded-full px-3 py-1 font-medium transition-colors ${
-                    filter === key ? 'bg-surface-hover text-fg' : 'text-fg-muted hover:text-fg'
+
+            <form
+              onSubmit={onSubmitCreateDialog}
+              onDragOver={(event) => { event.preventDefault(); setDragActive(true); }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={onDrop}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                <div
+                  className={`rounded-xl border bg-surface-panel p-3.5 transition-colors ${
+                    dragActive ? 'border-accent bg-accent-soft/20' : 'border-edge-subtle focus-within:border-accent/60'
                   }`}
                 >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
+                  <textarea
+                    ref={textareaRef}
+                    value={idea}
+                    onChange={(event) => setIdea(event.target.value)}
+                    onPaste={onPaste}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        void startAppCreation({ ideaText: idea, includeImage: true });
+                      }
+                    }}
+                    rows={4}
+                    aria-label={zh ? '描述你想创建的应用' : 'Describe an app to create'}
+                    placeholder={zh ? '例如：帮我做一个订阅账单管理，按月汇总扣款并在续费前提醒我…' : 'e.g., Build a subscription tracker that summarizes monthly costs and warns before renewal…'}
+                    className="min-h-[104px] w-full resize-none bg-transparent text-sm leading-6 text-fg placeholder:text-fg-subtle focus:outline-none"
+                  />
 
-          {isLoading ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-28 rounded-2xl" />)}
-            </div>
-          ) : error ? (
-            <p className="rounded-2xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
-              {error instanceof Error ? error.message : String(error)}
-            </p>
-          ) : filtered.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {filtered.map((app) => {
-                const desktopPinned = layout?.desktopPins.includes(app.extensionId) ?? false;
-                const mobilePinned = layout?.mobilePins.some((item) => item.extensionId === app.extensionId) ?? false;
-                const hasSchedule = (layout?.schedules[app.extensionId]?.length ?? 0) > 0;
-                const isUsable = app.installationState === 'installed' && app.enabled && app.status === 'installed';
-                const iconUrl = resolveAppIconUrl(app);
-                const statusDot = app.installationState === 'not_installed'
-                  ? 'bg-warning-solid'
-                  : app.enabled
-                    ? 'bg-success-solid'
-                    : 'bg-fg-subtle';
-                const statusLabel = app.installationState === 'not_installed'
-                  ? (zh ? '预览草稿' : 'Draft')
-                  : app.enabled
-                    ? (zh ? '已就绪' : 'Ready')
-                    : (zh ? '已停用' : 'Paused');
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle/60 pt-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(event) => {
+                          attachImageFile(event.target.files?.[0]);
+                          event.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        title={zh ? '附参考截图' : 'Attach screenshot'}
+                        aria-label={zh ? '附参考截图' : 'Attach screenshot'}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-edge-subtle bg-surface-base px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+                      >
+                        <ImagePlus className="size-3.5" />
+                        <span>{zh ? '参考图' : 'Image'}</span>
+                      </button>
 
-                return (
-                  <div
-                    key={app.id}
-                    className="group flex flex-col justify-between gap-3 rounded-2xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
-                  >
-                    <div className="flex items-start gap-3">
-                      <AppSquircleIcon iconUrl={iconUrl} title={app.name} seed={app.extensionId || app.id} size="md" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="truncate text-sm font-semibold text-fg">{app.name}</h3>
-                          <div className="flex shrink-0 items-center gap-1 text-fg-subtle">
-                            {desktopPinned ? (
-                              <span title={zh ? '已固定桌面' : 'Pinned on desktop'} className="rounded-md bg-surface-hover p-1">
-                                <Pin className="size-3" />
-                              </span>
-                            ) : null}
-                            {mobilePinned ? (
-                              <span title={zh ? '已固定手机底栏' : 'Pinned on mobile'} className="rounded-md bg-accent-soft p-1 text-accent-fg">
-                                <Smartphone className="size-3" />
-                              </span>
-                            ) : null}
-                            {hasSchedule ? (
-                              <span title={zh ? '定时展示' : 'Scheduled'} className="rounded-md bg-surface-hover p-1">
-                                <CalendarClock className="size-3" />
-                              </span>
-                            ) : null}
-                          </div>
+                      {referenceImage ? (
+                        <div className="inline-flex items-center gap-2 rounded-full border border-edge-subtle bg-surface-base py-0.5 pl-1 pr-2">
+                          <img
+                            src={referenceImage.previewUrl}
+                            alt={referenceImage.file.name}
+                            className="size-6 rounded-full object-cover"
+                          />
+                          <span className="max-w-36 truncate text-xs text-fg">{referenceImage.file.name}</span>
+                          <button
+                            type="button"
+                            onClick={clearReferenceImage}
+                            aria-label={zh ? '移除参考图' : 'Remove reference image'}
+                            className="rounded-full p-0.5 text-fg-muted hover:bg-surface-hover hover:text-fg"
+                          >
+                            <X className="size-3" />
+                          </button>
                         </div>
-                        <p className="mt-0.5 line-clamp-1 text-xs text-fg-muted">{app.description || app.idea}</p>
-                      </div>
+                      ) : null}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-muted">
-                        <span className={`size-1.5 rounded-full ${statusDot}`} />
-                        {statusLabel}
+                    {idea.trim() ? (
+                      <span className="max-w-44 truncate text-xs text-fg-subtle">
+                        {deriveAppName(idea, zh)}
                       </span>
+                    ) : null}
+                  </div>
+                </div>
 
+                <div className="mt-4">
+                  <p className="mb-2 text-[11px] font-medium text-fg-subtle">
+                    {zh ? '快捷灵感' : 'Quick ideas'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {quickIdeas.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          setIdea(zh ? `帮我做一个「${chip}」个人应用` : `Build a personal ${chip} app`);
+                          textareaRef.current?.focus();
+                        }}
+                        className="rounded-full bg-surface-hover px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-active hover:text-fg"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {createError ? (
+                  <p className="mt-3 rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
+                    {createError}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-t border-edge-subtle px-5 py-3.5">
+                <span className="text-[11px] text-fg-subtle">
+                  {zh ? 'Enter 生成 · Shift+Enter 换行' : 'Enter to build · Shift+Enter for new line'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Dialog.Close asChild>
+                    <Button type="button" variant="ghost" disabled={creating} className="h-8 rounded-full px-3 text-xs">
+                      {zh ? '取消' : 'Cancel'}
+                    </Button>
+                  </Dialog.Close>
+                  <button
+                    type="submit"
+                    disabled={creating || !idea.trim()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-on-accent transition-opacity hover:opacity-90 disabled:opacity-35"
+                  >
+                    {creating ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
+                    {zh ? '生成' : 'Build'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Store App Detail Modal */}
+      <Dialog.Root
+        open={selectedStoreItem !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedStorePkg(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-50 bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-50 flex h-[min(480px,calc(100vh-32px))] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-2xl focus:outline-none">
+            {selectedStoreItem && selectedStoreCopy ? (
+              <>
+                <div className="flex items-start justify-between gap-3 border-b border-edge-subtle px-5 py-4">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <AppSquircleIcon
+                      iconUrl={selectedStoreItem.iconUrl}
+                      title={selectedStoreCopy.title}
+                      seed={selectedStoreItem.name}
+                      size="lg"
+                    />
+                    <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRemoveDeleteRecords(false);
-                            setRemovingApp(app);
-                          }}
-                          title={app.installationState === 'installed' ? (zh ? '卸载应用' : 'Uninstall app') : (zh ? '删除草稿' : 'Delete draft')}
-                          aria-label={app.installationState === 'installed' ? (zh ? `卸载 ${app.name}` : `Uninstall ${app.name}`) : (zh ? `删除 ${app.name}` : `Delete ${app.name}`)}
-                          className="flex size-7 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-[background-color,color,opacity] hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                        <Link
-                          to={`/apps/${encodeURIComponent(app.id)}`}
-                          title={zh ? '编辑应用' : 'Edit app'}
-                          className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
-                        >
-                          <SlidersHorizontal className="size-3" />
-                          {zh ? '工坊' : 'Edit'}
-                        </Link>
-                        {isUsable ? (
-                          <Link
-                            to={localAppOpenRoute(app)}
-                            className="inline-flex h-7 items-center rounded-full bg-accent-soft px-3.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-85"
-                          >
-                            {zh ? '打开' : 'Open'}
-                          </Link>
+                        <Dialog.Title className="truncate text-base font-semibold text-fg">
+                          {selectedStoreCopy.title}
+                        </Dialog.Title>
+                        {selectedStoreItem.verified ? (
+                          <ShieldCheck
+                            className="size-4 shrink-0 text-accent-fg"
+                            aria-label={zh ? '官方认证' : 'Verified'}
+                          />
                         ) : null}
                       </div>
+                      <Dialog.Description className="mt-0.5 text-xs text-fg-muted">
+                        {categoryLabel(selectedStoreItem.category, zh)} · v{selectedStoreItem.latestVersion}
+                        {selectedStoreItem.author ? ` · ${selectedStoreItem.author}` : ''}
+                      </Dialog.Description>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-edge-subtle bg-surface-panel px-6 py-10 text-center">
-              <Layers className="size-7 text-fg-subtle" />
-              <p className="mt-2.5 text-sm font-medium text-fg">{zh ? '暂无应用' : 'No apps yet'}</p>
-            </div>
-          )}
-        </section>
-      </div>
+                  <Dialog.Close
+                    aria-label={zh ? '关闭' : 'Close'}
+                    className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-hover hover:text-fg"
+                  >
+                    <X className="size-4" />
+                  </Dialog.Close>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                  <p className="text-sm leading-6 text-fg">
+                    {selectedStoreCopy.desc}
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {selectedStoreItem.verified ? (
+                      <span className="rounded-full bg-surface-hover px-2.5 py-1 text-[11px] font-medium text-fg-muted">
+                        {zh ? '官方认证' : 'Verified'}
+                      </span>
+                    ) : null}
+                    {selectedStoreItem.riskTier === 'local-only' ? (
+                      <span className="rounded-full bg-surface-hover px-2.5 py-1 text-[11px] font-medium text-fg-muted">
+                        {zh ? '本地离线可用' : 'Works offline'}
+                      </span>
+                    ) : null}
+                    {selectedStoreItem.hasSampleData ? (
+                      <span className="rounded-full bg-surface-hover px-2.5 py-1 text-[11px] font-medium text-fg-muted">
+                        {zh ? '内置示例数据' : 'Includes sample data'}
+                      </span>
+                    ) : null}
+                    {selectedStoreItem.tags.slice(0, 6).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full border border-edge-subtle px-2.5 py-1 text-[11px] text-fg-subtle"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+
+                  {selectedStoreItem.collections.length > 0 ? (
+                    <div className="mt-5 rounded-xl border border-edge-subtle bg-surface-panel p-3.5">
+                      <p className="text-[11px] font-medium text-fg-subtle">
+                        {zh ? '数据集合' : 'Data collections'}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {selectedStoreItem.collections.map((collection) => (
+                          <span
+                            key={collection}
+                            className="rounded-md bg-surface-hover px-2 py-0.5 text-xs text-fg-muted"
+                          >
+                            {collection}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {selectedStoreInstalledApp ? (
+                    <div className="mt-4 rounded-xl border border-edge-subtle bg-surface-grouped px-3.5 py-2.5 text-xs text-fg-muted">
+                      {selectedStoreItem.updateAvailable
+                        ? (zh
+                          ? `当前已安装 v${selectedStoreItem.installedVersion ?? '旧版'}，可更新至 v${selectedStoreItem.latestVersion}。`
+                          : `Installed v${selectedStoreItem.installedVersion ?? 'older'}. Version v${selectedStoreItem.latestVersion} is available.`)
+                        : (zh ? '该应用已安装在「我的应用」中。' : 'Already installed in My Apps.')}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-edge-subtle px-5 py-3.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={installingPkgs.has(selectedStoreItem.name)}
+                    onClick={() => void handleStoreInstall(selectedStoreItem, true)}
+                    className="h-9 rounded-full px-3.5 text-xs"
+                  >
+                    <Sparkles className="size-3.5" />
+                    {zh ? '基于此改版' : 'Remix this app'}
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    {renderStorePill(selectedStoreItem, 'modal')}
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {/* Interactive Template Preview & Remix Modal */}
       <Dialog.Root open={previewTemplate !== null} onOpenChange={(open) => { if (!open) setPreviewTemplate(null); }}>
@@ -1001,9 +1363,9 @@ export function LocalAppsPage() {
                 variant="ghost"
                 onClick={() => {
                   if (!previewTemplate) return;
-                  setIdea(zh ? previewTemplate.ideaZh : previewTemplate.ideaEn);
+                  const nextIdea = zh ? previewTemplate.ideaZh : previewTemplate.ideaEn;
                   setPreviewTemplate(null);
-                  textareaRef.current?.focus();
+                  openCreateDialog(nextIdea);
                 }}
               >
                 {zh ? '调整想法' : 'Customize idea'}
