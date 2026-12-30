@@ -4,6 +4,8 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.AutomationRunSummary
 import ai.xopc.mobile.gateway.AutomationSummary
 import ai.xopc.mobile.theme.themedCorners
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,26 +16,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,15 +50,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -159,7 +170,8 @@ internal fun AutomationsTabScreen(
   gatewayId: String?,
   insets: PaddingValues,
   bottomChromeInset: Dp,
-  dockSearchQuery: String,
+  isTabActive: Boolean = true,
+  onSearchOpenChange: (Boolean) -> Unit = {},
   scrollToTopRevision: Int,
   sidebarGesture: Modifier,
   onOpenSidebar: () -> Unit,
@@ -174,10 +186,32 @@ internal fun AutomationsTabScreen(
   var filter by rememberSaveable(gatewayId) {
     mutableStateOf(navigation.selection("automation-filter", listOf("all", "enabled", "paused", "attention"), "all"))
   }
+  var searchOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
+  var searchActive by rememberSaveable(gatewayId) { mutableStateOf(false) }
+  var searchResetRevision by rememberSaveable(gatewayId) { mutableStateOf(0) }
+  LaunchedEffect(isTabActive) {
+    if (!isTabActive && searchOpen) {
+      searchOpen = false
+    }
+  }
+  LaunchedEffect(searchOpen, isTabActive) {
+    if (isTabActive) onSearchOpenChange(searchOpen)
+  }
+  DisposableEffect(Unit) {
+    onDispose { onSearchOpenChange(false) }
+  }
+  BackHandler(enabled = isTabActive && (searchOpen || searchActive)) {
+    if (searchOpen) {
+      searchOpen = false
+    } else {
+      searchResetRevision++
+    }
+  }
   fun updateFilter(next: String) {
     filter = next
     navigation.rememberSelection("automation-filter", next)
   }
+  val effectiveBottomInset = if (searchOpen) 0.dp else bottomChromeInset
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).then(sidebarGesture),
     header = {
@@ -192,18 +226,6 @@ internal fun AutomationsTabScreen(
         modifier = Modifier.testTag("automations-header"),
       ) {
         AutomationFilterMenuButton(state.items, filter, ::updateFilter)
-        XopcHeaderIconButton(
-          onClick = { onSchedule("") },
-          accent = true,
-          modifier = Modifier.testTag("automation-create"),
-        ) {
-          ActionIcon(
-            R.drawable.action_add,
-            contentDescription = stringResource(R.string.automation_new),
-            color = MaterialTheme.colorScheme.primary,
-            size = XopcDesignTokens.IconHeader,
-          )
-        }
       }
     },
   ) {
@@ -212,14 +234,18 @@ internal fun AutomationsTabScreen(
       gatewayId = gatewayId,
       onRefresh = onRefresh,
       onOpen = onOpen,
-      searchOpen = false,
+      searchOpen = searchOpen,
       filter = filter,
       onFilter = ::updateFilter,
       onEdit = onEdit,
       onToggle = onToggle,
       onDelete = onDelete,
-      dockSearchQuery = dockSearchQuery,
-      bottomContentPadding = bottomChromeInset + 16.dp,
+      onSearchOpenChange = { searchOpen = it },
+      searchResetRevision = searchResetRevision,
+      onSearchActiveChange = { searchActive = it },
+      bottomInset = effectiveBottomInset,
+      hasTabBarBelow = true,
+      bottomContentPadding = 84.dp + effectiveBottomInset,
       scrollToTopRevision = scrollToTopRevision,
       onSchedule = onSchedule,
     )
@@ -235,9 +261,12 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
   searchResetRevision: Int = 0,
   onSearchActiveChange: (Boolean) -> Unit = {},
   dockSearchQuery: String? = null,
-  bottomContentPadding: Dp = BOTTOM_SEARCH_CLEARANCE,
+  bottomInset: Dp = 0.dp,
+  hasTabBarBelow: Boolean = false,
+  bottomContentPadding: Dp = 84.dp + bottomInset,
   scrollToTopRevision: Int = 0,
   onSchedule: (String) -> Unit = {}) {
+  val focusManager = LocalFocusManager.current
   var search by rememberSaveable(gatewayId) { mutableStateOf("") }
   LaunchedEffect(searchResetRevision) {
     if (searchResetRevision > 0) search = ""
@@ -246,7 +275,7 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
     onSearchActiveChange(search.isNotBlank())
   }
   val query = (dockSearchQuery ?: search).trim()
-  var ideasOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
+  var examplesSheetOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
   LaunchedEffect(scrollToTopRevision) {
@@ -265,6 +294,15 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
       verticalArrangement = Arrangement.spacedBy(8.dp),
       contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomContentPadding),
     ) {
+      if (!searchOpen && query.isNotEmpty() && dockSearchQuery == null) item {
+        ActiveSearchChip(
+          query = query,
+          onEdit = { onSearchOpenChange(true) },
+          onClear = { search = "" },
+          chipTag = "automation-active-search-chip",
+          clearTag = "automation-active-search-clear",
+        )
+      }
       if (state.listLoading && state.items.isEmpty()) item {
         XopcListSkeleton(modifier = Modifier.testTag("automation-list-loading"), rows = 4)
       }
@@ -283,44 +321,213 @@ internal fun AutomationListContent(state: AutomationUiState, gatewayId: String?,
         )
       }
       items(shown, key = { it.id }) { item ->
-        AutomationCard(item, onOpen, onEdit, onToggle, onDelete, state.actionBusy || state.deleteBusy)
+        AutomationCard(
+          item = item,
+          onOpen = { id ->
+            if (searchOpen) {
+              focusManager.clearFocus(force = true)
+              if (search.isBlank()) search = ""
+              onSearchOpenChange(false)
+            }
+            onOpen(id)
+          },
+          onEdit = { id ->
+            if (searchOpen) {
+              focusManager.clearFocus(force = true)
+              if (search.isBlank()) search = ""
+              onSearchOpenChange(false)
+            }
+            onEdit(id)
+          },
+          onToggle = onToggle,
+          onDelete = onDelete,
+          busy = state.actionBusy || state.deleteBusy,
+        )
       }
       if (state.listLoaded && !state.listError) {
-        if (filter == "all" && query.isBlank()) item {
-          if (state.items.isNotEmpty()) {
-            TextButton(onClick = { ideasOpen = !ideasOpen }, modifier = Modifier.testTag("automation-ideas-toggle")) {
-              Text(stringResource(R.string.automation_ideas_title))
-              ActionIcon(R.drawable.action_chevron_down, modifier = Modifier.rotate(if (ideasOpen) 180f else 0f), size = 14.dp)
-            }
-          }
-          if (state.items.isEmpty() || ideasOpen) AutomationIdeas(showIntro = state.items.isEmpty(), showHeading = state.items.isEmpty(), onSelect = onSchedule)
+        if (filter == "all" && query.isBlank() && state.items.isEmpty()) item {
+          AutomationEmptyState(
+            onBrowseExamples = { examplesSheetOpen = true },
+            onCreate = { onSchedule("") },
+          )
         } else if (shown.isEmpty()) item {
-          XopcEmptyState(message = stringResource(R.string.progress_no_matches),
-            actionLabel = stringResource(R.string.clear_filters), onAction = { search = ""; onFilter("all") })
+          XopcEmptyState(
+            message = stringResource(R.string.progress_no_matches),
+            actionLabel = stringResource(R.string.clear_filters),
+            onAction = { search = ""; onFilter("all") },
+          )
         }
       }
     }
     if (dockSearchQuery == null) {
-      PageBottomSearchBar(
+      BottomActionSearchBar(
         label = stringResource(R.string.automation_search),
         expanded = searchOpen,
         query = search,
         onOpen = { onSearchOpenChange(true) },
         onChange = { search = it },
+        onSubmit = {
+          focusManager.clearFocus(force = true)
+          if (search.isBlank()) search = ""
+          onSearchOpenChange(false)
+        },
         onCollapse = {
+          focusManager.clearFocus(force = true)
           if (search.isBlank()) search = ""
           onSearchOpenChange(false)
         },
         onClose = {
+          focusManager.clearFocus(force = true)
           search = ""
           onSearchOpenChange(false)
         },
-        openTag = "automation-open-search",
+        bottomInset = bottomInset,
+        hasTabBarBelow = hasTabBarBelow,
+        searchButtonTag = "automation-open-search",
         inputTag = "automation-search",
-        clearTag = "automation-search-clear",
-        closeTag = "automation-open-search-close",
+        closeButtonTag = "automation-open-search-close",
         modifier = Modifier.align(Alignment.BottomCenter),
+      ) {
+        Surface(
+          modifier = Modifier
+            .height(ROOT_DOCK_CONTROL_HEIGHT)
+            .testTag("automation-capture-actions"),
+          shape = CircleShape,
+          color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+        ) {
+          Row(
+            Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(
+              onClick = {
+                focusManager.clearFocus(force = true)
+                examplesSheetOpen = true
+              },
+              modifier = Modifier
+                .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+                .testTag("automation-ideas-toggle"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            ) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                ActionIcon(R.drawable.action_lightbulb, size = 17.dp)
+                Text(
+                  stringResource(R.string.automation_examples_action),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            Button(
+              onClick = {
+                focusManager.clearFocus(force = true)
+                onSchedule("")
+              },
+              modifier = Modifier
+                .height(ROOT_DOCK_CONTROL_HEIGHT - 8.dp)
+                .testTag("automation-create"),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+              shape = CircleShape,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              ),
+            ) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                ActionIcon(R.drawable.action_add, size = 17.dp)
+                Text(
+                  stringResource(R.string.automation_new_short),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (examplesSheetOpen) {
+    AutomationExamplesSheet(
+      onDismiss = { examplesSheetOpen = false },
+      onSelectPrompt = onSchedule,
+      onCreateCustom = { onSchedule("") },
+    )
+  }
+}
+
+@Composable
+private fun AutomationEmptyState(
+  onBrowseExamples: () -> Unit,
+  onCreate: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 24.dp, vertical = 48.dp)
+      .testTag("automation-empty-state"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(52.dp)
+        .clip(themedCorners(16))
+        .background(scheme.surface),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        painterResource(R.drawable.action_clock),
+        contentDescription = null,
+        modifier = Modifier.size(24.dp),
+        tint = scheme.onSurfaceVariant,
       )
+    }
+    Text(
+      text = stringResource(R.string.automation_empty_title),
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.SemiBold,
+      color = scheme.onSurface,
+      textAlign = TextAlign.Center,
+    )
+    Text(
+      text = stringResource(R.string.automation_empty_desc),
+      style = MaterialTheme.typography.bodySmall,
+      color = scheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+    )
+    Row(
+      modifier = Modifier.padding(top = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      OutlinedButton(
+        onClick = onBrowseExamples,
+        shape = CircleShape,
+        modifier = Modifier.testTag("automation-empty-browse-examples"),
+      ) {
+        Text(stringResource(R.string.automation_browse_examples))
+      }
+      Button(
+        onClick = onCreate,
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = scheme.primaryContainer,
+          contentColor = scheme.onPrimaryContainer,
+        ),
+        modifier = Modifier.testTag("automation-empty-create"),
+      ) {
+        Text(stringResource(R.string.automation_new))
+      }
     }
   }
 }

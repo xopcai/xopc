@@ -162,16 +162,17 @@ class UiArchitectureGuardTest {
   fun unifiedSearchFieldAndHorizontalPagerAdoptedAcrossCoreScreens() {
     for (file in listOf(
       "NotesScreen.kt", "CapabilitiesScreen.kt", "SpaceLibraryScreen.kt",
-      "AutomationScreens.kt", "ProgressScreen.kt", "AboutYouScreen.kt", "MobileMoreScreen.kt",
+      "ProgressScreen.kt", "AboutYouScreen.kt", "MobileMoreScreen.kt",
     )) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt PageBottomSearchBar for bottom-docked search", text.contains("PageBottomSearchBar("))
       assertTrue("$file must not render top-expanded XopcPageSearchField", !text.contains("XopcPageSearchField("))
     }
-    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt")) {
+    for (file in listOf("NotesScreen.kt", "ConversationsScreen.kt", "AutomationScreens.kt")) {
       val text = File(uiMainDir(), file).readText()
       assertTrue("$file must adopt BottomActionSearchBar", text.contains("BottomActionSearchBar("))
       assertTrue("$file must adopt ActiveSearchChip", text.contains("ActiveSearchChip("))
+      assertTrue("$file must not render top-expanded XopcPageSearchField", !text.contains("XopcPageSearchField("))
     }
     val dockSearchBar = File(uiMainDir(), "DockSearchBar.kt").readText()
     val bottomActionSearchBar = dockSearchBar.substringAfter("internal fun BottomActionSearchBar(")

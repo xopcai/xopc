@@ -250,6 +250,7 @@ export struct XopcHomeView {
   @Local dockSearchOpen: boolean = false;
   @Local dockSearchQuery: string = '';
   @Local notesSearchOpen: boolean = false;
+  @Local automationsSearchOpen: boolean = false;
   @Local moreMenuCardKey: string = '';
   private moreMenuAction?: () => void;
   @Local moreEditing: boolean = false;
@@ -304,6 +305,7 @@ export struct XopcHomeView {
   @Local libraryDetailOpen: boolean = false;
   private notesBackHandler?: () => boolean;
   private notesListBackHandler?: () => boolean;
+  private automationsBackHandler?: () => boolean;
   private libraryBackHandler?: () => boolean;
   @Local music: XopcGeneratedMusicPlayback = generatedMusicPlayback;
   @Local call: XopcVoiceCall = voiceCall;
@@ -359,13 +361,14 @@ export struct XopcHomeView {
 
   @Computed get showDockSearch(): boolean {
     return this.activeStackDepth === 0 && this.selectedTab !== 'conversations' && this.selectedTab !== 'ada' &&
-      this.selectedTab !== 'notes' &&
+      this.selectedTab !== 'notes' && this.selectedTab !== 'automations' &&
       !this.moreEditing && !this.fullScreenOverlayActive && !this.sidebarMounted &&
       (this.dockSearchOpen || !this.layout.keyboardVisible);
   }
 
   @Computed get showBottomTabBar(): boolean {
     return !this.dockSearchOpen && !(this.selectedTab === 'notes' && this.notesSearchOpen) &&
+      !(this.selectedTab === 'automations' && this.automationsSearchOpen) &&
       shouldShowBottomTabBar(this.activeStackDepth, this.layout.keyboardVisible, this.fullScreenOverlayActive);
   }
 
@@ -398,6 +401,12 @@ export struct XopcHomeView {
     return bottomChromeInsetFor(tabBarVisible);
   }
 
+  @Computed get automationsTabBottomInset(): number {
+    const tabBarVisible = this.automationsDepth === 0 && !this.automationsSearchOpen && !this.layout.keyboardVisible
+      && !this.fullScreenOverlayActive;
+    return bottomChromeInsetFor(tabBarVisible);
+  }
+
   @Computed get pinnedSpaceBottomInset(): number {
     const baseTabBar = bottomChromeInsetFor(!this.dockSearchOpen && !this.layout.keyboardVisible && !this.fullScreenOverlayActive);
     const searchAllowance = !this.fullScreenOverlayActive && (this.dockSearchOpen || !this.layout.keyboardVisible)
@@ -416,6 +425,7 @@ export struct XopcHomeView {
 
   @Computed get allowSidebarEdgeSwipe(): boolean {
     return !this.moreEditing && !this.dockSearchOpen && !(this.selectedTab === 'notes' && this.notesSearchOpen) &&
+      !(this.selectedTab === 'automations' && this.automationsSearchOpen) &&
       shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
   }
 
@@ -994,6 +1004,7 @@ export struct XopcHomeView {
     if (this.activeStackDepth > 0 || this.fullScreenOverlayActive) {
       this.closeDockSearch();
       this.notesSearchOpen = false;
+      this.automationsSearchOpen = false;
     }
   }
 
@@ -1014,6 +1025,7 @@ export struct XopcHomeView {
     const hasOverlay = this.layout.keyboardVisible
       || (layoutState.dismissChatOverlay?.() ?? false)
       || (this.selectedTab === 'notes' && this.notesDepth === 0 && (this.notesBackHandler?.() ?? false))
+      || (this.selectedTab === 'automations' && this.automationsDepth === 0 && (this.automationsBackHandler?.() ?? false))
       || (this.selectedTab === 'library' && this.libraryDepth === 0 && (this.libraryBackHandler?.() ?? false));
     if (hasOverlay) {
       if (this.layout.keyboardVisible) this.getUIContext().getFocusController().clearFocus();
@@ -2502,10 +2514,11 @@ export struct XopcHomeView {
         heading: $r('app.string.automations'),
         rootTab: true,
         activePage: this.selectedTab === 'automations' && this.automationsDepth === 0 && this.layout.foreground,
-        bottomChromeInset: this.tabContentBottomInset,
-        dockSearchQuery: this.selectedTab === 'automations' ? this.dockSearchQuery : '',
+        bottomChromeInset: this.automationsTabBottomInset,
         scrollTopRevision: this.automationsScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
+        onSearchOpenChange: (open: boolean): void => { this.automationsSearchOpen = open; },
+        onBackHandler: (handler?: () => boolean): void => { this.automationsBackHandler = handler; },
         onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
       })
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
