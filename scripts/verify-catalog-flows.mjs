@@ -219,7 +219,7 @@ try {
     if (child.exitCode !== null || child.signalCode) continue;
     const done = once(child, 'exit');
     // Stop the dev launcher and its pnpm/Vite descendants, never another development server.
-    process.kill(-child.pid, 'SIGTERM');
+    try { process.kill(-child.pid, 'SIGTERM'); } catch { continue; }
     const timeout = setTimeout(() => {
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already exited. */ }
     }, 12000);

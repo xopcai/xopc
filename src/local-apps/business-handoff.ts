@@ -73,14 +73,16 @@ export function businessHandoff(service: LocalAppService, extensionId: string, i
     const minutes = z.number().int().positive().max(1440).parse(data.minutes);
     const rate = z.number().nonnegative().max(99999999).parse(data.rate);
     return { ...delivery, amount: Math.round(Math.round(rate * 100) * minutes / 60) / 100,
-      note: [data.date, minutes + ' 分钟', rate + ' 元/小时'].join(' · ') };
+      note: [typeof data.date === 'string' ? data.date : '', minutes + ' 分钟', rate + ' 元/小时'].filter(Boolean).join(' · ') };
   }
   const record = buildRecord();
   const key = 'business:' + createHash('sha256').update(JSON.stringify([source.id, sourceRef, input.target])).digest('hex');
   // Respect the source identifiers already attached to records created in 2.1.
   let existing = service.records.findByFeedDedupeKey(target.extensionId, input.target, key);
   for (let offset = 0; !existing;) {
-    const page = service.records.list(target.extensionId, input.target, { offset, limit: 500 });
+    const page = service.records.list(target.extensionId, input.target, {
+      offset, limit: 500, includeDeleted: true, reviewState: 'all',
+    });
     existing = page.records.find(r => r.data.sourceRef === sourceRef && !r.feedDedupeKey) ?? null;
     if (!page.hasMore || !page.nextOffset) break;
     offset = page.nextOffset;
