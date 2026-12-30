@@ -51,4 +51,16 @@ describe('periodic-check-runner shared proactive core', () => {
     shutdown.abort(new Error('shutdown-now'));
     await expect(promise).rejects.toThrow('shutdown-now');
   });
+
+  it('uses custom missingModelError when no model ref resolves', async () => {
+    await expect(executeBoundedProactiveModelCall({
+      operation: 'proactive.fast_triage',
+      prompt: 'hi',
+      now: Date.now(),
+      timeoutMs: 10_000,
+      maxTokens: 100,
+      missingModelError: 'Proactive model is unavailable',
+      resolveModelRef: () => undefined,
+    })).rejects.toThrow('Proactive model is unavailable');
+  });
 });

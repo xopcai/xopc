@@ -196,7 +196,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     prefix('/api/proactivity'),
     async () => {
       const [{ registerProactivityRoutes }, { getAssistantOwnerId }] = await Promise.all([
-        import('../../../proactive-hub/proactivity/routes.js'),
+        import('./proactivity.js'),
         import('../../security/gateway-principal.js'),
       ]);
       return (authenticated, deps) => registerProactivityRoutes(authenticated, deps, getAssistantOwnerId);

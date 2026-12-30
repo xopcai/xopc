@@ -7,29 +7,28 @@ import {
 } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
-import type { AuthenticatedRouteDeps } from '../../gateway/hono/routes/deps.js';
-import { getGatewayPrincipal } from '../../gateway/security/gateway-principal.js';
-import { hasGatewayScope } from '../../gateway/security/gateway-scopes.js';
-import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
-import { getAssistant } from '../../assistant/repository.js';
-import { normalizeAndValidateScheduleRule, ScheduleValidationError } from '../../infra/schedule-rule.js';
+import { getAssistant } from '../../../assistant/repository.js';
+import { normalizeAndValidateScheduleRule, ScheduleValidationError } from '../../../infra/schedule-rule.js';
 import {
-  countRecurringTasks,
-  createTaskTrigger,
-  endRecurringTask,
-  getRecurringTask,
-  listRecurringTasks,
-  listTaskTriggers,
-  reopenRecurringTask,
-  takeoverRecurringTask,
-  type TrackedMatterRecord,
-  type TaskTriggerRecord,
-} from '../recurring-task-repository.js';
+  CreateProactiveFocusRuleSchema,
+  PatchProactiveFocusRuleSchema,
+  createFocusRule,
+  deleteFocusRule,
+  listFocusRules,
+  patchFocusRule,
+} from '../../../proactive-hub/focus-rules.js';
+import {
+  acceptAutonomyPromotion,
+  dismissAutonomyPromotion,
+  listAutonomyPromotions,
+  rollbackAutonomyPromotion,
+} from '../../../proactive-hub/graduated-autonomy.js';
+import { getProactivityObservabilitySnapshot } from '../../../proactive-hub/metrics.js';
 import {
   getOneShotFollowUpDto,
   OneShotFollowUpConflictError,
   stopOneShotFollowUp,
-} from './one-shot-follow-up.js';
+} from '../../../proactive-hub/proactivity/one-shot-follow-up.js';
 import {
   applyThreadFeedback,
   getAttention,
@@ -42,23 +41,24 @@ import {
   recordFeedback,
   rollbackStrategy,
   strategyState,
-} from './repository.js';
-import { getProactiveHubMetrics } from '../repository.js';
+} from '../../../proactive-hub/proactivity/repository.js';
 import {
-  CreateProactiveFocusRuleSchema,
-  PatchProactiveFocusRuleSchema,
-  createFocusRule,
-  deleteFocusRule,
-  listFocusRules,
-  patchFocusRule,
-} from '../focus-rules.js';
-import {
-  acceptAutonomyPromotion,
-  dismissAutonomyPromotion,
-  listAutonomyPromotions,
-  rollbackAutonomyPromotion,
-} from '../graduated-autonomy.js';
-import { getProactivityObservabilitySnapshot } from '../metrics.js';
+  countRecurringTasks,
+  createTaskTrigger,
+  endRecurringTask,
+  getRecurringTask,
+  listRecurringTasks,
+  listTaskTriggers,
+  reopenRecurringTask,
+  takeoverRecurringTask,
+  type TrackedMatterRecord,
+  type TaskTriggerRecord,
+} from '../../../proactive-hub/recurring-task-repository.js';
+import { getProactiveHubMetrics } from '../../../proactive-hub/repository.js';
+import { resolveUserContextSessionAccess } from '../../../user-context/access-policy.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
 
 const AttentionPatch = z.object({ revision: z.number().int().positive(), status: z.enum(['active', 'paused', 'completed']).optional(),
   nextCheckAt: z.number().int().positive().optional() }).strict();

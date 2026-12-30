@@ -1,20 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import {
-  PROACTIVE_MESSAGE_TYPE,
-  ProactiveMessageSchema,
-  type OneShotDestination,
-  type OneShotTerminalReason,
-} from '@xopcai/gateway-contract';
+import type { OneShotDestination, OneShotTerminalReason } from '@xopcai/gateway-contract';
 
 import type { Config } from '../../../config/schema.js';
 import { emitSessionTranscriptUpdate } from '../../../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../../../storage/sqlite/session-instance-repository.js';
-import { appendTranscriptEntry } from '../../../storage/sqlite/transcript-repository.js';
 import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { createLogger } from '../../../utils/logger.js';
 import { assistantConversationState } from '../../../assistant/conversation-state.js';
+import { appendProactiveTranscriptMessage } from '../../periodic-check-runner.js';
 import { sourceFingerprint } from '../attention-repository.js';
 import {
   cancelOneShotWakeup,
@@ -349,8 +344,7 @@ export function publishOneShotOutreach(
       const provenance = JSON.parse(current.provenance_json) as {
         display: { outreachId: string; reasonKind: 'follow_up'; authority: 'user_explicit' };
       };
-      const message = ProactiveMessageSchema.parse({
-        version: 1,
+      const delivered = appendProactiveTranscriptMessage({
         outreachId: current.id,
         threadId: thread.id,
         conversationId: current.conversation_id,
@@ -358,23 +352,12 @@ export function publishOneShotOutreach(
         text: current.text ?? check.task.title,
         provenance: provenance.display,
         createdAt: now,
-      });
-      const entry = appendTranscriptEntry(
-        current.conversation_id,
-        {
-          role: 'custom',
-          customType: PROACTIVE_MESSAGE_TYPE,
-          content: message.text,
-          details: message,
-          display: true,
-          timestamp: now,
-        },
-        {
+        entryOptions: {
           transcriptId: current.origin_transcript_id,
           entryId: `one-shot-outreach:${current.id}`,
         },
-      );
-      const messageEntryId = entry.entry_id;
+      });
+      const messageEntryId = delivered.entryId;
 
       markOneShotOutreachPublished(txDb, current.id, messageEntryId, now);
 

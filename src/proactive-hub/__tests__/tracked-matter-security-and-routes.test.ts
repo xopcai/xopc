@@ -24,7 +24,7 @@ import {
   endRecurringTask,
   getRecurringTask,
 } from '../recurring-task-repository.js';
-import { registerProactivityRoutes } from '../proactivity/routes.js';
+import { registerProactivityRoutes } from '../../gateway/hono/routes/proactivity.js';
 
 describe('Tracked security, policy boundaries, HTTP redaction/validation, and task isolation', () => {
   let stateDir: string;
