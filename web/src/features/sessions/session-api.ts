@@ -16,6 +16,7 @@ import {
 
 import { apiFetchWithStartupRetry } from '@/lib/gateway-startup-retry';
 import { fetchJson } from '@/lib/fetch';
+import { formatApiHttpError } from '@/lib/http-error-message';
 import { apiUrl } from '@/lib/url';
 import type { Project } from '@/features/projects/api';
 
@@ -73,9 +74,24 @@ export async function fetchSidebarChatList(query?: {
   includeConversationId?: string;
   sidebarFilter?: SidebarSessionFilter;
 }): Promise<SidebarChatListResponse> {
-  return parseSidebarChatListResponse(
-    await fetchJson<unknown>(apiUrl(buildSidebarChatListPath(query))),
-  ) as SidebarChatListResponse;
+  const url = apiUrl(buildSidebarChatListPath(query));
+  const res = await apiFetchWithStartupRetry(url);
+  if (!res.ok) {
+    const errorBody = (await res.json().catch(() => ({}))) as {
+      error?: string | { message?: string };
+    };
+    const serverMessage =
+      typeof errorBody.error === 'string' ? errorBody.error : errorBody.error?.message;
+    const msg = formatApiHttpError(res.status, res.statusText, serverMessage);
+    const retryAfterHeader = res.headers.get('Retry-After');
+    const retryAfter = retryAfterHeader == null ? Number.NaN : Number(retryAfterHeader);
+    throw Object.assign(new Error(msg), {
+      status: res.status,
+      body: errorBody,
+      ...(Number.isFinite(retryAfter) && retryAfter >= 0 ? { retryAfterMs: retryAfter * 1_000 } : {}),
+    });
+  }
+  return parseSidebarChatListResponse(await res.json()) as SidebarChatListResponse;
 }
 
 export async function saveSidebarLayout(input: {

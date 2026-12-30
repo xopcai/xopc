@@ -610,7 +610,7 @@ export const sidebarChatListResponseSchema = z
       items: z.array(z.object({
         taskId: z.string(),
         title: z.string(),
-        phase: z.string(),
+        status: z.string(),
         runStatus: z.string().optional(),
         activeConversationId: z.string().optional(),
       })),

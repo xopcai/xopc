@@ -164,6 +164,8 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
 
   const {
     data,
+    projectsError,
+    mutateProjects,
     recentPages,
     recentError,
     recentSize,
@@ -639,6 +641,9 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
     if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
     previousScrollTop.current = 0;
     setView(next);
+    if (next === 'projects' && !data && projectsError) {
+      void mutateProjects();
+    }
     try {
       globalThis.localStorage?.setItem(SESSION_VIEW_STORAGE_KEY, next);
     } catch {
@@ -666,7 +671,7 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
   }, [inboxItems]);
   const renderRecentRows = (sessions: SessionMetadata[]) => (
     <div className="flex flex-col gap-0.5">
-      <SidebarSessionRows sessions={sessions} projectNames={projectNames}>{(session) => (
+      <SidebarSessionRows sessions={sessions}>{(session) => (
         <SidebarTaskRow
           key={session.key}
           session={session}
@@ -872,6 +877,11 @@ const SidebarTaskListContent = memo(function SidebarTaskListContent({
                     </div>
                     {loadingFirst ? (
                       <SidebarTaskListSkeleton />
+                    ) : projectsError && !data ? (
+                      <div role="alert" className="space-y-2 px-4 py-2 text-xs text-fg-muted">
+                        <p>{sb.sessionFilters.error}</p>
+                        <Button variant="secondary" onClick={() => void mutateProjects()}>{sb.sessionFilters.retry}</Button>
+                      </div>
                     ) : hasGroupedItems ? (
                       <div className="flex flex-col px-2">
                         {projectGroups.length > 0 ? (

@@ -28,7 +28,7 @@ it('windows large lists with a shared observer and keeps interactive batches mou
       key: String(index), projectId: index < 12 ? 'project' : undefined,
     }) as SessionMetadata);
     await act(async () => root.render(
-      <SidebarSessionRows sessions={sessions} projectNames={new Map([['project', 'Project']])}>
+      <SidebarSessionRows sessions={sessions}>
         {row => <button key={row.key}>{row.key}</button>}
       </SidebarSessionRows>,
     ));
@@ -47,7 +47,7 @@ it('windows large lists with a shared observer and keeps interactive batches mou
     expect(batches[9].lastElementChild?.textContent).toBe('119');
     batches[0].querySelector('button')!.blur();
     await act(async () => leave());
-    expect(batches[0].style.height).toBe('32.875rem');
+    expect(batches[0].style.height).toBe('23.875rem');
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -138,4 +138,28 @@ describe('chat run state bridge', () => {
     expect(useChatRunPresenceStore.getState().runs[conversationId]?.status).toBe('running');
   });
 
+  it('does not re-dispatch run-started on subsequent polls for an already-tracked active run', async () => {
+    vi.mocked(apiFetch).mockImplementation(async () => Response.json({
+      ok: true,
+      payload: { runs: [{ conversationId, runId: 'run-steady' }] },
+    }));
+    const started = vi.fn();
+    window.addEventListener('run-started', started);
+    const cleanup = startChatRunStateBridge();
+    cleanups.push(() => {
+      cleanup();
+      window.removeEventListener('run-started', started);
+    });
+
+    await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+    const presenceBefore = useChatRunPresenceStore.getState().runs[conversationId];
+
+    // Trigger another reconcile via reconnect while the same run is still active.
+    window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
+    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(useChatRunPresenceStore.getState().runs[conversationId]).toBe(presenceBefore);
+  });
+
 });
