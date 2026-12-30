@@ -1,6 +1,6 @@
 import type { TaskCommand } from '@xopcai/gateway-contract';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { CalendarClock, Eye, MessageSquare, MoreHorizontal, Pause, Play, RefreshCw, RotateCcw, SlidersHorizontal, Trash2, XCircle } from 'lucide-react';
+import { CalendarClock, Check, Eye, MessageSquare, MoreHorizontal, Pause, Play, RefreshCw, RotateCcw, SlidersHorizontal, Trash2, XCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import type { Automation } from '@/features/automations/automation-api';
@@ -167,6 +167,17 @@ export function TaskDetailToolbar({
           >
             {ActionIcon ? <ActionIcon className="size-3.5 shrink-0" aria-hidden /> : null}
             {actionButton.label}
+          </Button>
+        ) : null}
+        {detail.status === 'queued' && !activeRun && !activeWait && detail.allowedCommands.includes('complete') ? (
+          <Button
+            variant="secondary"
+            className="min-h-8 rounded-lg px-3.5 py-1.5 text-xs font-medium"
+            disabled={commandPending}
+            onClick={() => onExecute({ type: 'complete' })}
+          >
+            <Check className="size-3.5 shrink-0" aria-hidden />
+            {zh ? '标记完成' : 'Mark complete'}
           </Button>
         ) : null}
         {canReopen ? (

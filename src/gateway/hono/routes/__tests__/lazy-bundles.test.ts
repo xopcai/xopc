@@ -244,6 +244,7 @@ describe('lazy route bundles', () => {
       '/api/local-apps/app-1/records/expenses',
       '/api/local-apps/app-1/records/expenses/rec-1',
       '/api/local-apps/app-1/records/expenses/rec-1/review',
+      '/api/local-apps/app-1/business-handoff',
       '/api/local-apps/app-1/records/sync',
       '/api/local-apps/app-1/records/seed',
       '/api/local-apps/app-1/memory-slices',
@@ -270,6 +271,7 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/share/extra/deep')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/business-handoff/extra')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/feeds')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/recipes')?.id).not.toBe('local-app-spaces');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/decision-packs')?.id).not.toBe('local-app-spaces');

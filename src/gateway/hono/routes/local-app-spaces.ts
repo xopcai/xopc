@@ -19,6 +19,7 @@ import {
 
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/errors.js';
+import { businessHandoff, HandoffInput } from '../../../local-apps/business-handoff.js';
 import { readScopedSpaceMemorySlices } from '../../../local-apps/memory-slice.js';
 import {
   readCollectionsFromWorkspace,
@@ -211,6 +212,26 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       if (error instanceof SpaceRecordQuotaExceededError) {
         return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
       }
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/business-handoff', async c => {
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ error: 'Owner access required' }, 403);
+    const parsed = HandoffInput.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: '交接参数无效' }, 400);
+    try {
+      const id = c.req.param('appId');
+      deps.service.localApps.assertUiPermission(id, c.req.header('X-Xopc-Extension-Manifest'), c.req.header('X-Xopc-Extension-Grant'), 'storage');
+      const result = businessHandoff(deps.service.localApps, id, parsed.data);
+      if (result.preview) return c.json(result.preview);
+      const { target, record, deduplicated } = result;
+      if (!deduplicated) deps.service.emit('local_app.records.delta', {
+        appId: target.id, extensionId: target.extensionId, collection: record.collection, records: [record],
+      });
+      return c.json({ extensionId: target.extensionId, recordId: record.recordId, deduplicated });
+    } catch (error) {
+      if (error instanceof z.ZodError) return c.json({ error: '请核对项目、费率及验收金额' }, 400);
       return capabilityHttpError(c, error);
     }
   });
