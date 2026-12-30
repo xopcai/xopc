@@ -13,6 +13,7 @@ import { join } from 'path';
 import { listSessions } from './agent/sessions.js';
 import { startInteractiveChat } from './agent/interactive.js';
 import { renderStreamToTerminal } from './agent/stream-renderer.js';
+import { refreshUnboundCatalog } from '../../providers/unbound-catalog.js';
 import { getXopcCloudCatalogCoordinator } from '../../providers/xopc-cloud-catalog-coordinator.js';
 
 const log = createLogger('AgentCommand');
@@ -56,6 +57,7 @@ function createAgentCommand(_ctx: CLIContext): Command {
 
       const modelFromConfig = getAgentDefaultModelRef();
       const modelId = (options.model?.trim() || modelFromConfig) as string | undefined;
+      if (modelId?.startsWith('unbound/')) await refreshUnboundCatalog();
       if (modelId?.startsWith('xopc-cloud/')) {
         const readiness = await getXopcCloudCatalogCoordinator().ensure({
           reason: 'agent-run',

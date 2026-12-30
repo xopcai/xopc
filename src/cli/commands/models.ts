@@ -1,5 +1,5 @@
 import { listImageProviderSpecs } from '@xopcai/image-providers';
-import { input } from '@inquirer/prompts';
+import { input, password } from '@inquirer/prompts';
 import { Command } from 'commander';
 
 import { CredentialResolver } from '../../auth/credentials.js';
@@ -24,6 +24,7 @@ import { getContextWithOpts } from '../context.js';
 import { register, formatExamples, type CLIContext } from '../registry.js';
 import { colors } from '../utils/colors.js';
 import { runCliOAuthLogin } from '../utils/oauth-login.js';
+import { refreshUnboundCatalog } from '../../providers/unbound-catalog.js';
 import { disconnectProvider } from '../../providers/provider-disconnect.js';
 import { isRetiredModelProvider } from '../../providers/provider-policy.js';
 import { XopcCloudAccountService } from '../../providers/xopc-cloud-account-service.js';
@@ -95,6 +96,14 @@ async function runModelsList(options: ModelsListOptions): Promise<void> {
   const config = loadConfig(ctx.configPath);
   const configuredProviders = await getConfiguredProviders();
   const providerFilter = options.provider?.trim();
+  if ((!providerFilter || providerFilter === 'unbound') && configuredProviders.includes('unbound')) {
+    try {
+      await refreshUnboundCatalog();
+    } catch (err) {
+      if (providerFilter) throw err;
+      console.warn('Unbound AI catalog unavailable. Run xopc models list --provider unbound for details.');
+    }
+  }
   const models = (options.all ? getAllModels() : await getAvailableModels()).filter((m) =>
     providerFilter ? m.provider === providerFilter : true,
   );
@@ -136,8 +145,8 @@ async function runModelsList(options: ModelsListOptions): Promise<void> {
     console.log(`  [${provider}] ${available ? colors.green('configured') : colors.gray('not configured')}`);
     for (const model of providerModels) {
       const badges: string[] = [];
-      if (IMAGE_GENERATION_IDS.has(model.id)) badges.push('gen');
-      if (model.input?.includes('image') || VISION_IDS.has(model.id)) badges.push('vision');
+      if (model.provider !== 'unbound' && IMAGE_GENERATION_IDS.has(model.id)) badges.push('gen');
+      if (model.input?.includes('image') || (model.provider !== 'unbound' && VISION_IDS.has(model.id))) badges.push('vision');
       const badgeStr = badges.length > 0 ? ` [${badges.join(', ')}]` : '';
       console.log(`    ${available ? '✓' : '○'} ${modelRef(model.provider, model.id)}${badgeStr}`);
     }
@@ -152,7 +161,7 @@ async function runModelsList(options: ModelsListOptions): Promise<void> {
 async function runModelsStatus(options: { json?: boolean }): Promise<void> {
   const ctx = getContextWithOpts();
   const config = loadConfig(ctx.configPath);
-  const providers = Array.from(new Set(getAllModels().map((m) => m.provider))).sort();
+  const providers = Array.from(new Set(['unbound', ...getAllModels().map((m) => m.provider)])).sort();
   const auth = [];
   for (const provider of providers) {
     const state = await getProviderAuthState(provider);
@@ -180,6 +189,9 @@ async function runModelsStatus(options: { json?: boolean }): Promise<void> {
 }
 
 async function runModelsSet(model: string): Promise<void> {
+  if (model.startsWith('unbound/') && !getAllModels().some(m => m.provider === 'unbound')) {
+    await refreshUnboundCatalog();
+  }
   const resolved = resolveModel(model);
   const ref = modelRef(resolved.provider, resolved.id);
   setDefaultModel(ref);
@@ -218,7 +230,8 @@ async function runAuthPasteApiKey(provider: string): Promise<void> {
   if (!providerSupportsApiKey(provider)) {
     throw new Error(`Provider ${provider} does not support API key auth`);
   }
-  const key = await input({
+  const prompt = provider === 'unbound' ? password : input;
+  const key = await prompt({
     message: `API key for ${provider}:`,
     validate: (value: string) => value.trim().length > 0 || 'Required',
   });
@@ -248,6 +261,7 @@ async function runAuthLogin(provider: string, options: ModelsAuthLoginOptions): 
   }
 
   if (options.setDefault) {
+    if (provider === 'unbound') await refreshUnboundCatalog();
     const first = getAllModels().find((model) => model.provider === provider);
     if (!first) throw new Error(`No models found for provider ${provider}`);
     await runModelsSet(modelRef(first.provider, first.id));
