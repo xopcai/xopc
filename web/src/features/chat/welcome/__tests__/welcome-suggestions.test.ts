@@ -74,8 +74,7 @@ describe('buildWelcomeSpotlight', () => {
       kind: 'task',
       taskId: 't1',
       taskTitle: '发布应用',
-      phase: 'active',
-      operationalState: 'waiting',
+      status: 'waiting_user',
       attentionSummary: '需要确认发布日期',
       recentFailure: '构建失败',
       nextAction: '上传产物',
@@ -85,16 +84,16 @@ describe('buildWelcomeSpotlight', () => {
     expect(spotlight.recommendation?.prompt).toContain('需要确认发布日期');
   });
 
-  it('recommends review when a task is verifying', () => {
+  it('recommends recovery when a task failed', () => {
     const spotlight = build({
       kind: 'task',
       taskId: 't1',
       taskTitle: '欢迎页改版',
-      phase: 'active',
-      operationalState: 'verifying',
+      status: 'failed',
+      recentFailure: '构建超时',
     });
 
-    expect(spotlight.recommendation?.id).toBe('task-review');
+    expect(spotlight.recommendation?.id).toBe('task-failure');
   });
 
   it.each(['loading', 'degraded'] as const)('suppresses recommendations while context is %s', (status) => {

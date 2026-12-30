@@ -6,8 +6,7 @@ export function buildTaskAgentContext(task: TaskAggregate | undefined, expectedV
   const text = JSON.stringify({
     title: task.title,
     body: task.body,
-    phase: task.phase,
-    resolution: task.resolution,
+    status: task.status,
     priority: task.priority,
     dueAt: task.dueAt,
     contract: task.contract,

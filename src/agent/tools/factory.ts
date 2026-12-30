@@ -908,10 +908,9 @@ export class AgentToolsFactory {
                   } catch (error) {
                     log.debug({ err: error, agentId: resolvedAgentId }, 'Browser subagent model intent resolution fell back to primary model');
                   }
-                } else if (delegationMode === 'review' || delegationMode === 'implement') {
+                } else if (delegationMode === 'coding') {
                   try {
-                    const role = delegationMode === 'review' ? 'review' : 'coding';
-                    const route = resolveModelRouteForRole(cfg, resolvedAgentId, role);
+                    const route = resolveModelRouteForRole(cfg, resolvedAgentId, 'coding');
                     const resolved = resolveModel(route.primary);
                     if (resolved) return resolved;
                   } catch (error) {

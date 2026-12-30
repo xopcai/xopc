@@ -23,13 +23,14 @@ export const TaskSessionBanner = memo(function TaskSessionBanner({
 
   if (!data) return null;
 
-  const { task, operationalState } = data;
+  const { task, status } = data;
   const latestReceipt = currentTaskReceipt(data);
-  const needsUser = data.attention.length > 0;
-  const isActive = task.phase !== 'closed' && ['queued', 'running', 'verifying'].includes(operationalState);
+  const needsUser = data.attention.length > 0 || status === 'waiting_user';
+  const isActive = status === 'queued' || status === 'running';
+  const isTerminal = status === 'completed' || status === 'cancelled';
   const detail = needsUser
     ? data.attention[0]?.summary ?? latestReceipt?.nextAction ?? latestReceipt?.summary
-    : task.phase === 'closed'
+    : isTerminal
       ? latestReceipt?.summary
       : latestReceipt?.nextAction ?? latestReceipt?.summary ?? copy.noDecisionNeeded;
   const verifiedEvidenceCount = latestReceipt?.evidence

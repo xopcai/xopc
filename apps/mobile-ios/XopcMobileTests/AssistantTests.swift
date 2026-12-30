@@ -205,10 +205,10 @@ struct AssistantTests {
     @Test func filtersWorkingTasksAndAdvancesCarouselSlides() throws {
         let items = try JSONDecoder().decode([AssistantOverviewWork].self, from: Data(#"""
         [
-          {"id":"t-run","title":"Compare Android foldables","phase":"active","operationalState":"running","updatedAt":1,"presentation":{"status":"running"}},
-          {"id":"t-queue","title":"Draft summary","phase":"active","operationalState":"queued","updatedAt":2,"presentation":{"status":"queued"}},
-          {"id":"t-attn","title":"Approve plan","phase":"active","operationalState":"running","updatedAt":3,"attention":{"kind":"approval"},"presentation":{"status":"needsUser"}},
-          {"id":"t-done","title":"Done task","phase":"closed","operationalState":"completed","updatedAt":4,"presentation":{"status":"completed"}}
+          {"id":"t-run","title":"Compare Android foldables","status":"running","updatedAt":1,"presentation":{"status":"running"}},
+          {"id":"t-queue","title":"Draft summary","status":"queued","updatedAt":2,"presentation":{"status":"queued"}},
+          {"id":"t-attn","title":"Approve plan","status":"waiting_user","updatedAt":3,"attention":{"kind":"approval"},"presentation":{"status":"waiting_user"}},
+          {"id":"t-done","title":"Done task","status":"completed","updatedAt":4,"presentation":{"status":"completed"}}
         ]
         """#.utf8))
 

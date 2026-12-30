@@ -166,7 +166,7 @@ struct TasksView: View {
                 state: taskPresentationLabel(item.displayStatus),
                 date: item.task.updatedAt.millisecondsDate,
                 symbol: "checkmark.circle", workspaceStyle: true,
-                active: ["ready", "active", "running", "in_progress"].contains(item.displayStatus),
+                active: ["queued", "running"].contains(item.displayStatus),
                 priority: item.task.priority
             )
         }
@@ -182,9 +182,9 @@ struct TasksView: View {
         return items.filter { item in
             switch pageFilter {
             case "all": true
-            case "closed": item.task.phase == "closed"
-            case "attention": item.task.phase != "closed" && item.needsUserAttention
-            default: item.task.phase != "closed"
+            case "closed": item.isClosed
+            case "attention": !item.isClosed && item.needsUserAttention
+            default: !item.isClosed
             }
         }
     }

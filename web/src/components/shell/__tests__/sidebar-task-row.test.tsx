@@ -63,7 +63,7 @@ function makeSession(overrides: Partial<SessionMetadata> = {}): SessionMetadata 
 function renderRow(
   session: SessionMetadata,
   options: {
-    taskGroups?: Record<string, { items: Array<{ taskId: string; title: string; phase: string; activeConversationId?: string }> }>;
+    taskGroups?: Record<string, { items: Array<{ taskId: string; title: string; status: string; activeConversationId?: string }> }>;
     agents?: { defaultId: string; items: ChatAgentOption[] };
     projectDefaultAgentId?: string | null;
     contextLabel?: string;
@@ -138,7 +138,7 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
       {
         taskGroups: {
           'sess-expand': {
-            items: [{ taskId: 'task-1', title: 'Child task', phase: 'running', activeConversationId: 'child-conv-1' }],
+            items: [{ taskId: 'task-1', title: 'Child task', status: 'running', activeConversationId: 'child-conv-1' }],
           },
         },
       },

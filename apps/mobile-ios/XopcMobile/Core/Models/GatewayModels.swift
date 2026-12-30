@@ -128,7 +128,7 @@ struct SidebarTaskGroup: Decodable, Equatable, Sendable {
 struct SidebarTask: Decodable, Equatable, Identifiable, Sendable {
     let taskId: String
     let title: String
-    let phase: String
+    let status: String
     let runStatus: String?
     let activeConversationId: String?
     var id: String {

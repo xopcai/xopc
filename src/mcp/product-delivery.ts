@@ -210,7 +210,7 @@ export function deliveryForMcpCapabilityResult(
           if (!taskObj) return [];
           const ref = deliveryForXopcResult('task', 'get', {
             task: taskObj,
-            ...(rowRec?.operationalState ? { operationalState: rowRec.operationalState } : {}),
+            ...(rowRec?.status ? { status: rowRec.status } : {}),
           }, false)?.primary;
           return ref ? [{ ...ref, capabilities: ['open' as const] }] : [];
         });

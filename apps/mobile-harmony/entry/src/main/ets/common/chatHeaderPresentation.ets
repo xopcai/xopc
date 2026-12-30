@@ -23,8 +23,8 @@ export interface XopcChatContextStrip {
   summaryText: string;
 }
 
-const ATTENTION_STATES: string[] = ['review', 'failed', 'blocked', 'needsuser', 'needs_user', 'waiting_for_user'];
-const ACTIVE_STATES: string[] = ['running', 'active', 'in_progress', 'verifying', 'queued', 'allocating'];
+const ATTENTION_STATES: string[] = ['waiting_user', 'failed'];
+const ACTIVE_STATES: string[] = ['running', 'queued'];
 
 export function shortThinkingLabel(level: string, isZh: boolean): string {
   const normalized = level.trim().toLowerCase();
@@ -185,26 +185,14 @@ export function chatHeaderIdentity(
   };
 }
 
-export function localizedTaskPhase(phase: string | undefined, isZh: boolean): string {
-  const normalized = (phase ?? '').trim().toLowerCase();
+export function localizedTaskStatus(status: string | undefined, isZh: boolean): string {
+  const normalized = (status ?? '').trim().toLowerCase();
   if (!normalized) return '';
-  if (normalized === 'review') return isZh ? '待验收' : 'Review';
-  if (normalized === 'failed') return isZh ? '失败' : 'Failed';
-  if (normalized === 'blocked') return isZh ? '受阻' : 'Blocked';
-  if (normalized === 'needsuser' || normalized === 'needs_user' || normalized === 'waiting_for_user') {
-    return isZh ? '待处理' : 'Needs you';
-  }
-  if (normalized === 'running' || normalized === 'active' || normalized === 'in_progress') {
-    return isZh ? '进行中' : 'Active';
-  }
-  if (normalized === 'verifying') return isZh ? '验证中' : 'Verifying';
   if (normalized === 'queued') return isZh ? '排队中' : 'Queued';
-  if (normalized === 'ready') return isZh ? '待开始' : 'Ready';
-  if (normalized === 'backlog' || normalized === 'captured') return isZh ? '待规划' : 'Backlog';
-  if (normalized === 'waiting') return isZh ? '等待中' : 'Waiting';
-  if (normalized === 'paused') return isZh ? '已暂停' : 'Paused';
-  if (normalized === 'completed' || normalized === 'done') return isZh ? '已完成' : 'Done';
-  if (normalized === 'closed' || normalized === 'ended') return isZh ? '已结束' : 'Closed';
+  if (normalized === 'running') return isZh ? '进行中' : 'Running';
+  if (normalized === 'waiting_user') return isZh ? '待处理' : 'Needs you';
+  if (normalized === 'completed') return isZh ? '已完成' : 'Completed';
+  if (normalized === 'failed') return isZh ? '失败' : 'Failed';
   if (normalized === 'cancelled') return isZh ? '已取消' : 'Cancelled';
   return '';
 }
@@ -216,7 +204,7 @@ export function chatContextStrip(
 ): XopcChatContextStrip | undefined {
   const projectTitle = (summary?.work.project?.title || scopedProjectName || '').trim();
   const taskTitle = (summary?.work.task?.title || '').trim();
-  const taskPhase = (summary?.work.task?.phase || '').trim();
+  const taskStatus = (summary?.work.task?.status || '').trim();
   const delegatedTasks: XopcContextDelegatedTask[] = summary?.work.delegatedTasks ?? [];
   const delegatedCount = Math.max(summary?.work.delegatedTaskCount ?? 0, delegatedTasks.length);
 
@@ -230,21 +218,21 @@ export function chatContextStrip(
   let isTaskActive = false;
 
   if (taskTitle) {
-    const phaseLabel = localizedTaskPhase(taskPhase, isZh);
-    taskText = phaseLabel ? `${taskTitle} · ${phaseLabel}` : taskTitle;
-    const lower = taskPhase.toLowerCase();
+    const statusLabel = localizedTaskStatus(taskStatus, isZh);
+    taskText = statusLabel ? `${taskTitle} · ${statusLabel}` : taskTitle;
+    const lower = taskStatus.toLowerCase();
     needsAttention = ATTENTION_STATES.includes(lower);
     isTaskActive = ACTIVE_STATES.includes(lower);
   } else if (delegatedCount > 0) {
     const attentionCount = delegatedTasks.filter((item: XopcContextDelegatedTask): boolean => {
-      const phaseLower = (item.phase || '').toLowerCase();
+      const statusLower = (item.status || '').toLowerCase();
       const runLower = (item.runStatus || '').toLowerCase();
-      return ATTENTION_STATES.includes(phaseLower) || ATTENTION_STATES.includes(runLower);
+      return ATTENTION_STATES.includes(statusLower) || ATTENTION_STATES.includes(runLower);
     }).length;
     const activeCount = delegatedTasks.filter((item: XopcContextDelegatedTask): boolean => {
-      const phaseLower = (item.phase || '').toLowerCase();
+      const statusLower = (item.status || '').toLowerCase();
       const runLower = (item.runStatus || '').toLowerCase();
-      return ACTIVE_STATES.includes(phaseLower) || ACTIVE_STATES.includes(runLower);
+      return ACTIVE_STATES.includes(statusLower) || ACTIVE_STATES.includes(runLower);
     }).length;
     needsAttention = attentionCount > 0;
     isTaskActive = activeCount > 0;

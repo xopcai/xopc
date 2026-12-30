@@ -106,7 +106,6 @@ export function createMcpProjectScopeAuthorizer(
     }
     if (
       capabilityId === 'xopc.task_runs.get'
-      || capabilityId === 'xopc.task_runs.feedback'
       || capabilityId === 'xopc.task_runs.cancel'
     ) {
       const runId = stringField(input, 'id') ?? stringField(input, 'runId');

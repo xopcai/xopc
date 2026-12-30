@@ -1,89 +1,37 @@
-import {
-  taskPresentationStage,
-  type TaskOperationalState,
-  type TaskPhase,
-  type TaskPresentation,
-  type TaskPresentationStage,
-  type TaskResolution,
-} from '@xopcai/gateway-contract';
+import type { TaskPresentation, TaskStatus } from '@xopcai/gateway-contract';
 
 import { taskCopy } from './task-copy';
 
-export { taskPresentationStage };
-export type { TaskPresentationStage };
-
 export type TaskStatusInput =
+  | TaskStatus
   | TaskPresentation['status']
-  | TaskPhase
-  | TaskOperationalState
-  | TaskResolution
   | 'succeeded'
+  | 'verifying'
+  | 'waiting'
   | 'timeout'
   | (string & {});
 
-const PHASE_LABELS: Record<'zh' | 'en', Record<TaskPhase, string>> = {
+const STATUS_LABELS: Record<'zh' | 'en', Record<TaskStatus, string>> = {
   zh: {
-    backlog: '待规划',
-    ready: '就绪',
-    active: '进行中',
-    review: '待验收',
-    closed: '已关闭',
-  },
-  en: {
-    backlog: 'Backlog',
-    ready: 'Ready',
-    active: 'Active',
-    review: 'Review',
-    closed: 'Closed',
-  },
-};
-
-const RESOLUTION_LABELS: Record<'zh' | 'en', Record<TaskResolution, string>> = {
-  zh: {
-    done: '已完成',
-    cancelled: '已取消',
-    duplicate: '重复',
-    wont_do: '不做',
-  },
-  en: {
-    done: 'Done',
-    cancelled: 'Cancelled',
-    duplicate: 'Duplicate',
-    wont_do: "Won't do",
-  },
-};
-
-const STAGE_LABELS: Record<'zh' | 'en', Record<TaskPresentationStage, string>> = {
-  zh: {
-    backlog: '待规划',
-    ready: '待开始',
-    in_progress: '推进中',
-    needs_user: '需你处理',
-    review: '待验收',
+    queued: '排队中',
+    running: '执行中',
+    waiting_user: '需你处理',
     completed: '已完成',
-    ended: '已结束',
+    failed: '已失败',
+    cancelled: '已取消',
   },
   en: {
-    backlog: 'Backlog',
-    ready: 'Ready',
-    in_progress: 'In progress',
-    needs_user: 'Needs attention',
-    review: 'Review',
+    queued: 'Queued',
+    running: 'Running',
+    waiting_user: 'Waiting for you',
     completed: 'Completed',
-    ended: 'Ended',
+    failed: 'Failed',
+    cancelled: 'Cancelled',
   },
 };
 
-export function formatTaskPhase(phase: TaskPhase, language: 'zh' | 'en'): string {
-  return PHASE_LABELS[language][phase];
-}
-
-export function formatTaskResolution(resolution: TaskResolution, language: 'zh' | 'en'): string {
-  return RESOLUTION_LABELS[language][resolution];
-}
-
-export function formatTaskStage(stage: TaskPresentationStage, language: 'zh' | 'en'): string {
-  return STAGE_LABELS[language][stage];
+export function formatTaskStatus(status: TaskStatus, language: 'zh' | 'en'): string {
+  return STATUS_LABELS[language][status];
 }
 
 export function formatTaskPresentationStatus(
@@ -94,33 +42,30 @@ export function formatTaskPresentationStatus(
 }
 
 /**
- * Normalize any presentation status, phase, run status, or operational state into a localized label.
+ * Normalize any task or run status string into a localized label.
  * Never leaks raw backend enum identifiers to the UI.
  */
 export function formatTaskRawStatus(
   raw: TaskStatusInput | undefined,
   language: 'zh' | 'en',
-  resolution?: TaskResolution,
 ): string {
-  const copy = taskCopy(language).detailStatuses;
-  if (!raw) return copy.ready;
-  if (raw === 'closed') {
-    return resolution ? formatTaskResolution(resolution, language) : formatTaskPhase('closed', language);
-  }
-  if (raw in copy) return copy[raw as TaskPresentation['status']];
-  if (raw in PHASE_LABELS[language]) return PHASE_LABELS[language][raw as TaskPhase];
-  if (raw in RESOLUTION_LABELS[language]) return RESOLUTION_LABELS[language][raw as TaskResolution];
-  if (raw === 'succeeded' || raw === 'done') return copy.completed;
-  if (raw === 'idle') return copy.ready;
+  const labels = STATUS_LABELS[language];
+  if (!raw) return labels.queued;
+  if (raw in labels) return labels[raw as TaskStatus];
+  if (raw === 'succeeded' || raw === 'done') return labels.completed;
+  if (raw === 'waiting' || raw === 'needsUser' || raw === 'paused' || raw === 'blocked') return labels.waiting_user;
+  if (raw === 'verifying' || raw === 'active') return labels.running;
   if (raw === 'timeout') return language === 'zh' ? '执行超时' : 'Timed out';
-  return copy.ready;
+  return labels.queued;
 }
 
 export function taskStatusBadgeTone(status: TaskStatusInput | undefined): string {
   if (status === 'failed' || status === 'timeout') return 'bg-danger-soft text-danger-fg';
-  if (status === 'needsUser' || status === 'blocked' || status === 'paused') return 'bg-warning-soft text-warning-fg';
-  if (status === 'completed' || status === 'succeeded' || status === 'done') return 'bg-success-soft text-success-fg';
-  if (status === 'running' || status === 'verifying' || status === 'review' || status === 'active' || status === 'allocating' || status === 'queued') {
+  if (status === 'waiting_user' || status === 'waiting' || status === 'paused' || status === 'needsUser') {
+    return 'bg-warning-soft text-warning-fg';
+  }
+  if (status === 'completed' || status === 'succeeded') return 'bg-success-soft text-success-fg';
+  if (status === 'running' || status === 'queued' || status === 'verifying') {
     return 'bg-accent-soft text-accent-fg';
   }
   return 'bg-surface-inset text-fg-muted';
@@ -128,9 +73,11 @@ export function taskStatusBadgeTone(status: TaskStatusInput | undefined): string
 
 export function taskStatusDotTone(status: TaskStatusInput | undefined): string {
   if (status === 'failed' || status === 'timeout') return 'bg-danger';
-  if (status === 'needsUser' || status === 'blocked' || status === 'paused') return 'bg-warning';
-  if (status === 'completed' || status === 'succeeded' || status === 'done') return 'bg-success';
-  if (status === 'running' || status === 'verifying' || status === 'review' || status === 'active' || status === 'allocating' || status === 'queued') {
+  if (status === 'waiting_user' || status === 'waiting' || status === 'paused' || status === 'needsUser') {
+    return 'bg-warning';
+  }
+  if (status === 'completed' || status === 'succeeded') return 'bg-success';
+  if (status === 'running' || status === 'queued' || status === 'verifying') {
     return 'bg-accent';
   }
   return 'bg-fg-subtle';

@@ -3,19 +3,17 @@ import type { TaskPriority } from '@xopcai/gateway-contract';
 import {
   AlertCircle,
   Bot,
-  Check,
   Circle,
   CircleDashed,
   FolderKanban,
   Loader2,
-  Plus,
   SignalHigh,
   SignalLow,
   SignalMedium,
   Sparkles,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover-select';
@@ -40,7 +38,6 @@ export interface DefineTaskChatDraft {
   projectId?: string;
   projectName?: string;
   priority: TaskPriority;
-  criteria: string[];
 }
 
 export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'zh' | 'en'): string {
@@ -63,21 +60,14 @@ export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'z
   if (draft.priority !== 'normal') {
     parts.push(zh ? `优先级：${draft.priority}` : `Priority: ${draft.priority}`);
   }
-  if (draft.criteria.length > 0) {
-    parts.push(
-      zh
-        ? `已有验收想法：${draft.criteria.join('；')}`
-        : `Initial criteria: ${draft.criteria.join('; ')}`,
-    );
-  }
 
   const prompt = parts.length > 0
     ? (zh
-      ? `帮我把这个想法完善成一个可验证的任务（补齐目标、边界和验收标准）再创建：${parts.join('｜')}`
-      : `Help refine this into a verifiable task with clear scope and acceptance criteria before creating it: ${parts.join(' | ')}`)
+      ? `帮我把这个想法完善成一个清晰可执行的任务再创建：${parts.join('｜')}`
+      : `Help refine this into a clear executable task before creating it: ${parts.join(' | ')}`)
     : (zh
-      ? '帮我通过对话梳理一个新任务的目标、约束条件与验收标准，确认后再创建。'
-      : 'Help me define a new task in chat with a clear goal, constraints, and acceptance criteria before creating it.');
+      ? '帮我通过对话梳理一个新任务的目标和上下文，确认后再创建。'
+      : 'Help me define a new task in chat with a clear goal and context before creating it.');
 
   params.set('draft', prompt);
   return `/chat/new?${params.toString()}`;
@@ -128,13 +118,6 @@ function priorityChipTone(priority: TaskPriority): string | undefined {
   return undefined;
 }
 
-function parseCriteriaLines(raw: string): string[] {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^[-*•]\s*/, '').trim())
-    .filter(Boolean);
-}
-
 export function CreateTaskDialog({
   open,
   onOpenChange,
@@ -151,32 +134,25 @@ export function CreateTaskDialog({
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [phase, setPhase] = useState<'ready' | 'backlog'>('ready');
+  const [activationMode, setActivationMode] = useState<'start' | 'capture'>('start');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [agentId, setAgentId] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
-  const [criteriaOpen, setCriteriaOpen] = useState(false);
-  const [criteriaItems, setCriteriaItems] = useState<string[]>([]);
-  const [criterionDraft, setCriterionDraft] = useState('');
   const [creating, setCreating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const criterionInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetForm = (nextProjectId: string) => {
     setTitle('');
     setBody('');
-    setPhase('ready');
+    setActivationMode('start');
     setPriority('normal');
     setProjectId(nextProjectId);
     setAgentId('');
     setProjectSearch('');
-    setCriteriaOpen(false);
-    setCriteriaItems([]);
-    setCriterionDraft('');
     setErrorMessage(null);
   };
 
@@ -203,16 +179,16 @@ export function CreateTaskDialog({
     [projectId, projects],
   );
 
-  const stageOptions = useMemo<PopoverSelectOption[]>(
+  const activationOptions = useMemo<PopoverSelectOption[]>(
     () => [
       {
-        value: 'ready',
-        label: zh ? '待开始' : 'Ready',
+        value: 'start',
+        label: zh ? '创建并立即执行' : 'Start immediately',
         icon: <Circle className="size-3.5 shrink-0 text-accent-fg" aria-hidden />,
       },
       {
-        value: 'backlog',
-        label: zh ? '待规划' : 'Backlog',
+        value: 'capture',
+        label: zh ? '仅加入队列' : 'Queue only',
         icon: <CircleDashed className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />,
       },
     ],
@@ -256,47 +232,14 @@ export function CreateTaskDialog({
     [agents, agentsSettings],
   );
 
-  const commitCriterionDraft = () => {
-    const parsed = parseCriteriaLines(criterionDraft);
-    if (parsed.length === 0) return;
-    setCriteriaItems((prev) => [...prev, ...parsed]);
-    setCriterionDraft('');
-  };
-
-  const handleCriterionKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      commitCriterionDraft();
-    } else if (event.key === 'Backspace' && !criterionDraft && criteriaItems.length > 0) {
-      setCriteriaItems((prev) => prev.slice(0, -1));
-    }
-  };
-
-  const handleCriterionPaste = (event: ClipboardEvent<HTMLInputElement>) => {
-    const text = event.clipboardData.getData('text');
-    if (!text.includes('\n')) return;
-    const lines = parseCriteriaLines(text);
-    if (lines.length <= 1) return;
-    event.preventDefault();
-    setCriteriaItems((prev) => [...prev, ...lines]);
-    setCriterionDraft('');
-  };
-
-  const openCriteriaSection = () => {
-    setCriteriaOpen(true);
-    window.setTimeout(() => criterionInputRef.current?.focus(), 20);
-  };
-
   const handleDefineInChat = () => {
     if (!onDefineInChat || creating) return;
-    const allCriteria = [...criteriaItems, ...parseCriteriaLines(criterionDraft)];
     const payload: DefineTaskChatDraft = {
       title: title.trim(),
       body: body.trim(),
       ...(projectId ? { projectId } : {}),
       ...(selectedProjectName ? { projectName: selectedProjectName } : {}),
       priority,
-      criteria: allCriteria,
     };
     resetForm(defaultProjectId);
     onOpenChange(false);
@@ -310,8 +253,6 @@ export function CreateTaskDialog({
       return;
     }
 
-    const pendingCriteria = parseCriteriaLines(criterionDraft);
-    const allCriteria = [...criteriaItems, ...pendingCriteria];
     const trimmedBody = body.trim();
 
     setCreating(true);
@@ -327,18 +268,13 @@ export function CreateTaskDialog({
         contract: {
           objective: trimmedBody || trimmedTitle,
           expectedOutputs: [],
-          acceptanceCriteria: allCriteria,
           constraints: [],
-          approvalRequired: [],
-          assumptions: [],
-          risks: [],
-          acceptancePolicy: allCriteria.length > 0 ? 'verified_then_review' : 'manual',
           outputDestinations: [],
         },
-        dependencies: [],
         context: [],
-        authorityGrants: [],
-        activation: { mode: 'capture', phase },
+        activation: activationMode === 'capture'
+          ? { mode: 'capture' }
+          : { mode: 'start', ...(agentId ? { executor: { kind: 'agent', agentId } } : {}) },
       });
       resetForm(defaultProjectId);
       onOpenChange(false);
@@ -438,14 +374,14 @@ export function CreateTaskDialog({
               {/* Compact Linear-style property chips */}
               <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={copy.taskProperties}>
                 <PopoverSelect
-                  value={phase}
-                  options={stageOptions}
-                  placeholder={zh ? '阶段' : 'Stage'}
+                  value={activationMode}
+                  options={activationOptions}
+                  placeholder={zh ? '执行方式' : 'Run mode'}
                   allowEmpty={false}
-                  ariaLabel={zh ? '初始阶段' : 'Initial stage'}
-                  onChange={(value) => setPhase(value === 'backlog' ? 'backlog' : 'ready')}
+                  ariaLabel={zh ? '执行方式' : 'Execution mode'}
+                  onChange={(value) => setActivationMode(value === 'capture' ? 'capture' : 'start')}
                   triggerIcon={
-                    phase === 'backlog'
+                    activationMode === 'capture'
                       ? <CircleDashed className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                       : <Circle className="size-3.5 shrink-0 text-accent-fg" aria-hidden />
                   }
@@ -499,117 +435,18 @@ export function CreateTaskDialog({
                 />
               </div>
 
-              {/* Progressive disclosure: structured acceptance criteria or conversational define-task handoff */}
-              <div className="mt-4 border-t border-edge-subtle pt-3">
-                {!criteriaOpen && criteriaItems.length === 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={openCriteriaSection}
-                      className="-ml-1.5 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      <Plus className="size-3.5" aria-hidden />
-                      <span>{zh ? '添加验收标准' : 'Add acceptance criteria'}</span>
-                    </button>
-                    {onDefineInChat ? (
-                      <button
-                        type="button"
-                        onClick={handleDefineInChat}
-                        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                      >
-                        <Sparkles className="size-3.5" aria-hidden />
-                        <span>{zh ? '复杂任务？在对话中完善' : 'Define with AI in chat'}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted">
-                        <span>{zh ? '验收标准' : 'Acceptance criteria'}</span>
-                        {criteriaItems.length > 0 ? (
-                          <span className="tabular-nums text-[11px] text-fg-subtle">
-                            {criteriaItems.length}
-                          </span>
-                        ) : null}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {onDefineInChat ? (
-                          <button
-                            type="button"
-                            onClick={handleDefineInChat}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-accent-fg transition-colors hover:bg-surface-hover"
-                          >
-                            <Sparkles className="size-3" aria-hidden />
-                            <span>{zh ? '交给对话补全' : 'Refine in chat'}</span>
-                          </button>
-                        ) : null}
-                        {criteriaItems.length === 0 && !criterionDraft.trim() ? (
-                          <button
-                            type="button"
-                            onClick={() => setCriteriaOpen(false)}
-                            className="rounded px-1.5 py-0.5 text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg"
-                          >
-                            {zh ? '收起' : 'Hide'}
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {criteriaItems.length > 0 ? (
-                      <ul className="space-y-1">
-                        {criteriaItems.map((item, index) => (
-                          <li
-                            key={`${index}-${item}`}
-                            className="group flex items-start gap-2 rounded-lg bg-surface-grouped/70 px-2.5 py-1.5 text-xs text-fg"
-                          >
-                            <span
-                              className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded border border-edge-strong bg-surface-panel text-fg-disabled"
-                              aria-hidden
-                            >
-                              <Check className="size-2.5 opacity-0" />
-                            </span>
-                            <span className="min-w-0 flex-1 break-words leading-relaxed">{item}</span>
-                            <button
-                              type="button"
-                              onClick={() => setCriteriaItems((prev) => prev.filter((_, i) => i !== index))}
-                              aria-label={zh ? `移除验收标准：${item}` : `Remove criterion: ${item}`}
-                              className="shrink-0 rounded p-0.5 text-fg-disabled opacity-70 transition-colors hover:bg-surface-hover hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                            >
-                              <X className="size-3" aria-hidden />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-
-                    <div className="flex items-center gap-2 rounded-lg border border-edge-subtle bg-surface-grouped/50 px-2.5 py-1.5 transition-colors focus-within:border-accent/60 focus-within:bg-surface-panel">
-                      <Plus className="size-3.5 shrink-0 text-fg-disabled" aria-hidden />
-                      <input
-                        ref={criterionInputRef}
-                        type="text"
-                        autoComplete="off"
-                        value={criterionDraft}
-                        onChange={(event) => setCriterionDraft(event.target.value)}
-                        onKeyDown={handleCriterionKeyDown}
-                        onPaste={handleCriterionPaste}
-                        aria-label={zh ? '新增验收标准' : 'New acceptance criterion'}
-                        placeholder={zh ? '输入验收标准，回车添加（支持粘贴多行）…' : 'Add a criterion and press Enter…'}
-                        className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-disabled"
-                      />
-                      {criterionDraft.trim() ? (
-                        <button
-                          type="button"
-                          onClick={commitCriterionDraft}
-                          className="shrink-0 rounded-md bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-surface-active"
-                        >
-                          {zh ? '添加' : 'Add'}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {onDefineInChat ? (
+                <div className="mt-4 border-t border-edge-subtle pt-3">
+                  <button
+                    type="button"
+                    onClick={handleDefineInChat}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-accent-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Sparkles className="size-3.5" aria-hidden />
+                    <span>{zh ? '复杂任务？在对话中完善' : 'Define with AI in chat'}</span>
+                  </button>
+                </div>
+              ) : null}
 
               {errorMessage ? (
                 <p

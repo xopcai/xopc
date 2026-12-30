@@ -56,7 +56,6 @@ const GROUPS: Record<Exclude<ToolGroupId, 'other'>, readonly string[]> = {
     'delegate_subagent',
     'delegate_task',
     'task_collaboration',
-    'research_checkpoint',
     'clarify',
     'request_secret',
   ],

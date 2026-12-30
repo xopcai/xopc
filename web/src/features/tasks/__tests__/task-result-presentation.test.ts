@@ -30,15 +30,15 @@ describe('task result presentation', () => {
     });
   });
 
-  it('distinguishes execution errors from incomplete and failed acceptance on older receipts', () => {
-    const acceptance = { ...receipt, status: 'failed' as const,
+  it('distinguishes execution errors from verification failures on receipts', () => {
+    const failedRun = { ...receipt, status: 'failed' as const,
       failure: { code: 'acceptance_incomplete', phase: 'execution', recoveryAction: 'Retry' } };
     const failedVerification = { status: 'failed' as const, checks: [] };
-    expect(taskRunResultKind(acceptance)).toBe('verification_unverified');
-    expect(taskRunResultKind({ ...acceptance, verification: failedVerification })).toBe('verification_failed');
-    expect(taskRunResultKind({ ...acceptance, verification: failedVerification,
-      failure: { ...acceptance.failure, code: 'tool_outcome_unconfirmed' } })).toBe('execution_failed');
-    expect(presentTaskRunResult(acceptance, 'zh').issue).toBeUndefined();
+    expect(taskRunResultKind(failedRun)).toBe('execution_failed');
+    expect(taskRunResultKind({ ...receipt, status: 'succeeded' as const, verification: failedVerification })).toBe('verification_failed');
+    expect(taskRunResultKind({ ...failedRun, verification: failedVerification,
+      failure: { ...failedRun.failure, code: 'tool_outcome_unconfirmed' } })).toBe('execution_failed');
+    expect(presentTaskRunResult(failedRun, 'zh').issue?.title).toBe('结果尚未达到验收要求');
   });
 
   it('gives unconfirmed external changes priority over retry guidance from an error', () => {

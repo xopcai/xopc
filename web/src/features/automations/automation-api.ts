@@ -5,7 +5,7 @@ import type {
   AutomationAction,
   AutomationRunStatus,
   AutomationTrigger,
-  TaskPhase,
+  TaskStatus,
 } from '@xopcai/gateway-contract';
 
 export type {
@@ -19,7 +19,7 @@ export interface AutomationTaskOption {
   id: string;
   title: string;
   projectId?: string;
-  phase: TaskPhase;
+  status: TaskStatus;
 }
 
 export type AutomationConversationMode = 'new_session' | 'continuous';

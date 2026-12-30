@@ -155,7 +155,7 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
     throw new OneShotFollowUpValidationError('access_denied', 'You do not have permission to inspect this task');
   }
   const task = new TaskRepository().get(input.taskId);
-  if (!task || task.phase === 'closed') {
+  if (!task || task.status === 'completed' || task.status === 'cancelled') {
     throw new OneShotFollowUpValidationError('task_unavailable', 'Target task is unavailable or already closed');
   }
   const wait = new TaskRunRepository().getWait(input.waitId);

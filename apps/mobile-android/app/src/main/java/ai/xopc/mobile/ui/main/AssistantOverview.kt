@@ -470,7 +470,7 @@ internal fun AssistantOverviewContent(
   val needsAttention = current.filter { it.needsAttention }
   val active = current.filter { !it.needsAttention && !it.ended }
   val attention = needsAttention.size + proactive.value.orEmpty().size + (if (clarification != null) 1 else 0)
-  val running = active.count { it.operationalState in setOf("running", "verifying") }
+  val running = active.count { it.displayStatus == "running" }
   val followingBadge = ProactivityRepository.followingBadgeCount(following.value, promotions.value, schedules.value)
 
   val taskPrefill = stringResource(R.string.assistant_overview_prefill_task)
@@ -1615,9 +1615,7 @@ private fun OverviewSection(title: String) {
 
 @Composable
 private fun OverviewTaskRow(task: AssistantWork, onTask: (String) -> Unit) {
-  val status = taskPresentationLabel(
-    task.status.ifBlank { task.operationalState.takeIf { it != "idle" && it.isNotBlank() } ?: task.phase },
-  )
+  val status = taskPresentationLabel(task.displayStatus)
   val stamp = task.updatedAt.takeIf { it > 0 }?.let { DateFormat.getDateInstance(DateFormat.SHORT).format(Date(it)) }
   OverviewRow(
     title = task.title,

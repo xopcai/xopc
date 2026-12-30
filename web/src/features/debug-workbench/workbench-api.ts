@@ -146,7 +146,7 @@ export interface WorkbenchChildRun {
 export interface WorkbenchDelegatedTask {
   taskId: string;
   title: string;
-  phase: string;
+  status: string;
   agentId?: string;
   taskConversationId?: string;
   sessionStatus?: string;

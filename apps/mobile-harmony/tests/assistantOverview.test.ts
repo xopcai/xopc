@@ -39,15 +39,14 @@ beforeEach(() => {
 
 it('uses the current assistant task snapshot for the chat header and refreshes it only while active', async () => {
   const model = new XopcAssistantChatActivityViewModel();
-  const task = (id: string, status: string) => ({ id, title: id, phase: 'active', presentation: { status }, updatedAt: 1 });
-  const approval = { ...task('approval', 'needsUser'), prompt: { id: 'shared' } };
-  const working = [task('allocate', 'allocating'), task('queued', 'queued'), task('run', 'running'),
-    task('verify', 'verifying'), task('wait', 'waiting')];
-  const inactive = [task('ready', 'ready'), task('done', 'completed'), task('blocked', 'blocked'), task('paused', 'paused')];
+  const task = (id: string, status: string) => ({ id, title: id, status, presentation: { status }, updatedAt: 1 });
+  const approval = { ...task('approval', 'waiting_user'), prompt: { id: 'shared' } };
+  const working = [task('queued', 'queued'), task('run', 'running')];
+  const inactive = [task('done', 'completed'), task('failed', 'failed'), task('cancelled', 'cancelled')];
   vi.useFakeTimers();
   try {
     request.mockResolvedValueOnce(JSON.stringify({ payload: { current: [approval, ...working, ...inactive],
-      items: [task('history', 'review')], total: 1 } }));
+      items: [task('history', 'completed')], total: 1 } }));
     model.observe('assistant-chat', true);
     await vi.advanceTimersByTimeAsync(0);
     expect(request).toHaveBeenCalledExactlyOnceWith('/api/assistant/activity?view=work&limit=1&offset=0');
@@ -56,9 +55,9 @@ it('uses the current assistant task snapshot for the chat header and refreshes i
     expect(assistantPromptNeedsAttention('direct', model.attention)).toBe(true);
     expect(model.working).toEqual(working);
 
-    request.mockResolvedValueOnce(JSON.stringify({ payload: { current: [task('run', 'verifying')], items: [], total: 0 } }));
+    request.mockResolvedValueOnce(JSON.stringify({ payload: { current: [task('run', 'running')], items: [], total: 0 } }));
     await vi.advanceTimersByTimeAsync(10000);
-    expect(model.working).toEqual([task('run', 'verifying')]);
+    expect(model.working).toEqual([task('run', 'running')]);
     expect(model.attention).toEqual([]);
 
     model.observe('assistant-chat', false);
@@ -80,7 +79,7 @@ it('drops a stale response when the Assistant scope is replaced', async () => {
     model.observe('first-chat', true);
     connectionRevision.mockReturnValue(2);
     model.observe('replacement-chat', true);
-    resolvePrevious(JSON.stringify({ payload: { current: [{ id: 'stale', phase: 'active', operationalState: 'running' }],
+    resolvePrevious(JSON.stringify({ payload: { current: [{ id: 'stale', status: 'running', presentation: { status: 'running' }, updatedAt: 1 }],
       items: [], total: 0 } }));
     await vi.advanceTimersByTimeAsync(0);
     expect(model.working).toEqual([]);
@@ -93,10 +92,10 @@ it('drops a stale response when the Assistant scope is replaced', async () => {
 it('uses the Assistant work feed and counts a shared clarification only once', async () => {
   const model = new XopcAssistantOverviewViewModel();
   const now = Date.now();
-  const waiting = { id: 'waiting', title: 'Review', phase: 'review', presentation: { status: 'needsUser' },
+  const waiting = { id: 'waiting', title: 'Review', status: 'waiting_user', presentation: { status: 'waiting_user' },
     prompt: { id: 'prompt' }, updatedAt: now };
-  const running = { id: 'running', title: 'Running', phase: 'active', operationalState: 'running', updatedAt: now };
-  const failed = { id: 'failed', title: 'Ended', phase: 'active', operationalState: 'failed', updatedAt: now };
+  const running = { id: 'running', title: 'Running', status: 'running', presentation: { status: 'running' }, updatedAt: now };
+  const failed = { id: 'failed', title: 'Ended', status: 'failed', presentation: { status: 'failed' }, updatedAt: now };
   request.mockResolvedValueOnce(JSON.stringify({ payload: { current: [waiting, running, failed], items: [failed], total: 2 } }));
   request.mockResolvedValueOnce(JSON.stringify({ payload: { clarification: { id: 'prompt', status: 'open', question: 'Review' } } }));
   await model.work();

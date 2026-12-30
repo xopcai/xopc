@@ -32,6 +32,6 @@ export interface VoiceEngine {
   }): boolean;
   activeResponseId?(): string | undefined;
   isConversationIdle?(): boolean;
-  offerReply?(input: { deliveryId: string; text: string }): Promise<boolean>;
+  offerReply?(input: { deliveryId: string; text: string; taskRunId?: string }): Promise<boolean>;
   close(): void | Promise<void>;
 }

@@ -20,16 +20,15 @@ describe('task detail synchronization', () => {
         id: 'task-1',
         title: 'Original',
         body: 'Body',
-        phase: 'ready',
+        status: 'queued',
         priority: 'normal',
         source: 'api',
         latestContractVersion: 1,
-        boardRank: 1,
         version: 3,
         createdAt: 1,
         updatedAt: 1,
       },
-    } as TaskDetail;
+    } as unknown as TaskDetail;
     const updated = optimisticallyPatchTask(detail, { title: 'Updated', body: null });
 
     expect(updated.task).toMatchObject({ title: 'Updated', version: 4 });

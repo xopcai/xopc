@@ -19,12 +19,12 @@ it('loads the first and subsequent task pages through the strict read contract',
   const requests: unknown[] = [];
   const items = Array.from({ length: 101 }, (_, index) => ({
     task: {
-      id: `task-${index}`, title: `Task #${index}`, phase: 'ready', priority: 'normal',
+      id: `task-${index}`, title: `Task #${index}`, status: 'queued', priority: 'normal',
       source: 'api', version: 1, latestContractVersion: 1, createdAt: 1, updatedAt: 1,
     },
-    operationalState: 'idle',
+    status: 'queued',
     attention: [],
-    presentation: { status: 'ready' },
+    presentation: { status: 'queued' },
   }));
   vi.mocked(fetchJson).mockImplementation(async (url) => {
     const parsed = new URL(String(url), 'http://localhost');
@@ -96,26 +96,26 @@ it('registers its title and create action in the primary page header instead of 
   }
 });
 
-it('groups open tasks by stage with collapsible sections and flattens single-stage tabs', async () => {
+it('groups open tasks by status with collapsible sections and flattens single-status tabs', async () => {
   const now = Date.now();
   const items = [
     {
       task: {
-        id: 'task-attn', title: 'Review deployment checklist', phase: 'active', priority: 'high',
+        id: 'task-attn', title: 'Review deployment checklist', status: 'waiting_user', priority: 'high',
         source: 'api', version: 1, latestContractVersion: 1, createdAt: now, updatedAt: now,
       },
-      operationalState: 'waiting',
+      status: 'waiting_user',
       attention: [],
-      presentation: { status: 'needsUser', reason: 'Waiting for confirmation' },
+      presentation: { status: 'waiting_user', reason: 'Waiting for confirmation' },
     },
     {
       task: {
-        id: 'task-ready', title: 'Prepare weekly digest', phase: 'ready', priority: 'normal',
+        id: 'task-queued', title: 'Prepare weekly digest', status: 'queued', priority: 'normal',
         source: 'api', version: 1, latestContractVersion: 1, createdAt: now, updatedAt: now,
       },
-      operationalState: 'idle',
+      status: 'queued',
       attention: [],
-      presentation: { status: 'ready' },
+      presentation: { status: 'queued' },
     },
   ];
   vi.mocked(fetchJson).mockImplementation(async () => ({ ok: true, items, total: items.length }));
@@ -133,7 +133,7 @@ it('groups open tasks by stage with collapsible sections and flattens single-sta
     expect(container.textContent).toContain('Prepare weekly digest');
 
     const groupToggles = [...container.querySelectorAll<HTMLButtonElement>('section button[aria-expanded]')];
-    expect(groupToggles.map((button) => button.textContent)).toEqual(['Needs attention1', 'Ready & Backlog1']);
+    expect(groupToggles.map((button) => button.textContent)).toEqual(['Waiting for you1', 'Queued1']);
 
     await act(async () => groupToggles[0].click());
     expect(groupToggles[0].getAttribute('aria-expanded')).toBe('false');
@@ -141,7 +141,7 @@ it('groups open tasks by stage with collapsible sections and flattens single-sta
     expect(container.textContent).toContain('Prepare weekly digest');
 
     const needsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((tab) => tab.textContent?.includes('Needs attention'))!;
+      .find((tab) => tab.textContent?.includes('Waiting for you'))!;
     await act(async () => needsTab.click());
     expect(container.querySelectorAll('section button[aria-expanded]')).toHaveLength(0);
     expect(container.textContent).toContain('Review deployment checklist');

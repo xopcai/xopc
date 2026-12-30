@@ -20,7 +20,7 @@ class TaskChatHeaderTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   @Test fun taskConversationKeepsSearchAndSettingsAccessible() {
-    val task = ProgressTask("header-task", "Header task", "", "ready", null, 0, null, null, version = 1, allowedCommands = listOf("close"))
+    val task = ProgressTask("header-task", "Header task", "", "queued", 0, null, null, version = 1, allowedCommands = listOf("complete", "cancel"))
     val conversationId = "11111111-2222-4333-8444-555555555555"
     val state = mutableStateOf(ConnectionUiState(
       profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),

@@ -1020,12 +1020,12 @@ class GatewaySessionTest {
         assertEquals("Changed task", progress.updateTask(task, " Changed task ", "Edited body", "").title)
         assertEquals(listOf("/api/tasks/task-2"), fake.progressEditPaths)
         assertThrows(IllegalArgumentException::class.java) { progress.command(task, "reopen", "invalid") }
-        assertEquals("closed", progress.command(task.copy(criteria = listOf(TaskCriterion("Works", "passed", true))), "close", "fixed-test-command-key").phase)
+        assertEquals("completed", progress.command(task, "complete", "fixed-test-command-key").status)
         val startTask = progress.task("task-start")
         assertThrows(IllegalArgumentException::class.java) {
           progress.command(startTask, "start", "invalid", " ")
         }
-        assertEquals("active", progress.command(startTask, "start", "fixed-start-command-key", " research ").phase)
+        assertEquals("running", progress.command(startTask, "start", "fixed-start-command-key", " research ").status)
         assertEquals(listOf("/api/tasks/task-2/commands", "/api/tasks/task-start/commands"), fake.progressCommandPaths)
         assertEquals(listOf("/api/tasks?limit=50&offset=0",
           "/api/tasks?limit=50&offset=0&search=alpha+beta", "/api/tasks/task-2", "/api/tasks/task-2",
@@ -1534,8 +1534,8 @@ class GatewaySessionTest {
             "action":{"kind":"agent","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
         }
         path == "/api/assistant/activity?view=work&limit=10&offset=0" && method == "GET" ->
-          """{"ok":true,"payload":{"current":[{"id":"task-1","title":"Assistant reading","phase":"active",
-             "operationalState":"running","updatedAt":300}],"items":[],"total":0}}"""
+          """{"ok":true,"payload":{"current":[{"id":"task-1","title":"Assistant reading","status":"running",
+             "presentation":{"status":"running"},"updatedAt":300}],"items":[],"total":0}}"""
         path == "/api/assistant/activity?view=deliverables&limit=15&offset=0" && method == "GET" ->
           """{"ok":true,"payload":{"items":[{"id":"deliverable","artifact":{"title":"Assistant report"}}],"nextOffset":null}}"""
         path == "/api/assistant/schedules" && method == "GET" ->
@@ -1726,12 +1726,12 @@ class GatewaySessionTest {
         path == "/api/tasks?limit=50&offset=0" && method == "GET" -> {
           progressReadPaths += path
           """{"ok":true,"total":1,"items":[{"task":{"id":"task-2","title":"Review task",
-            "phase":"review","updatedAt":42,"version":2}}]}"""
+            "status":"waiting_user","updatedAt":42,"version":2},"status":"waiting_user"}]}"""
         }
         path == "/api/tasks?projectId=project-1&limit=30&offset=0" && method == "GET" -> {
           progressProjectPaths += path
           """{"ok":true,"total":1,"items":[{"task":{"id":"task-project","title":"Project task",
-            "phase":"backlog","projectId":"project-1","updatedAt":42,"version":1}}]}"""
+            "status":"queued","projectId":"project-1","updatedAt":42,"version":1},"status":"queued"}]}"""
         }
         path == "/api/tasks" && method == "POST" -> {
           progressCreatePaths += path
@@ -1741,27 +1741,25 @@ class GatewaySessionTest {
           assertEquals("project-1", input.getString("projectId"))
           val contract = input.getJSONObject("contract")
           assertEquals("Description", contract.getString("objective"))
-          assertEquals("manual", contract.getString("acceptancePolicy"))
           assertEquals(0, contract.getJSONArray("expectedOutputs").length())
           assertEquals("capture", input.getJSONObject("activation").getString("mode"))
-          assertEquals("backlog", input.getJSONObject("activation").getString("phase"))
           """{"ok":true,"task":{"id":"task-created","title":"New task","body":"Description",
-            "phase":"backlog","projectId":"project-1","updatedAt":44,"version":1}}"""
+            "status":"queued","projectId":"project-1","updatedAt":44,"version":1}}"""
         }
         path == "/api/tasks?limit=50&offset=0&search=alpha+beta" && method == "GET" -> {
           progressReadPaths += path
           """{"ok":true,"total":1,"items":[{"task":{"id":"task-2","title":"Review task",
-            "phase":"review","updatedAt":42,"version":2}}]}"""
+            "status":"waiting_user","updatedAt":42,"version":2},"status":"waiting_user"}]}"""
         }
         path == "/api/tasks/task-2" && method == "GET" -> {
           progressReadPaths += path
           if ("/api/tasks/task-2/commands" in progressCommandPaths) {
-            """{"ok":true,"task":{"id":"task-2","title":"Review task","phase":"closed",
-              "resolution":"done","priority":"high","updatedAt":44,"closedAt":44,"version":3},
+            """{"ok":true,"status":"completed","task":{"id":"task-2","title":"Review task","status":"completed",
+              "priority":"high","updatedAt":44,"closedAt":44,"version":3},
               "allowedCommands":["reopen"]}"""
           } else {
-            """{"ok":true,"task":{"id":"task-2","title":"Review task","phase":"review",
-              "priority":"high","updatedAt":43,"version":2},"allowedCommands":["close"]}"""
+            """{"ok":true,"status":"waiting_user","task":{"id":"task-2","title":"Review task","status":"waiting_user",
+              "priority":"high","updatedAt":43,"version":2},"allowedCommands":["complete","cancel"]}"""
           }
         }
         path == "/api/tasks/task-2/conversation" && method == "POST" ->
@@ -1820,10 +1818,10 @@ class GatewaySessionTest {
         path == "/api/tasks/task-start" && method == "GET" -> {
           progressReadPaths += path
           if ("/api/tasks/task-start/commands" in progressCommandPaths) {
-            """{"ok":true,"task":{"id":"task-start","title":"Start task","phase":"active",
+            """{"ok":true,"status":"running","task":{"id":"task-start","title":"Start task","status":"running",
               "updatedAt":44,"version":6},"allowedCommands":[]}"""
           } else {
-            """{"ok":true,"task":{"id":"task-start","title":"Start task","phase":"ready",
+            """{"ok":true,"status":"queued","task":{"id":"task-start","title":"Start task","status":"queued",
               "updatedAt":43,"version":5},"allowedCommands":["start"]}"""
           }
         }
@@ -1834,16 +1832,15 @@ class GatewaySessionTest {
           assertEquals("Edited body", input.getString("body"))
           assertEquals(true, input.isNull("projectId"))
           """{"ok":true,"task":{"id":"task-2","title":"Changed task","body":"Edited body",
-            "phase":"review","updatedAt":44,"version":3}}"""
+            "status":"waiting_user","updatedAt":44,"version":3}}"""
         }
         path == "/api/tasks/task-2/commands" && method == "POST" -> {
           progressCommandPaths += path
           assertEquals("fixed-test-command-key", input.getString("idempotencyKey"))
           assertEquals(2, input.getInt("expectedVersion"))
-          assertEquals("close", input.getJSONObject("command").getString("type"))
-          assertEquals("done", input.getJSONObject("command").getString("resolution"))
-          """{"ok":true,"task":{"id":"task-2","title":"Review task","phase":"closed",
-            "resolution":"done","priority":"high","updatedAt":44,"closedAt":44,"version":3},
+          assertEquals("complete", input.getJSONObject("command").getString("type"))
+          """{"ok":true,"status":"completed","task":{"id":"task-2","title":"Review task","status":"completed",
+            "priority":"high","updatedAt":44,"closedAt":44,"version":3},
             "allowedCommands":["reopen"]}"""
         }
         path == "/api/tasks/task-start/commands" && method == "POST" -> {
@@ -1854,7 +1851,7 @@ class GatewaySessionTest {
           assertEquals("start", command.getString("type"))
           assertEquals("agent", command.getJSONObject("executor").getString("kind"))
           assertEquals("research", command.getJSONObject("executor").getString("agentId"))
-          """{"ok":true,"task":{"id":"task-start","title":"Start task","phase":"active",
+          """{"ok":true,"status":"running","task":{"id":"task-start","title":"Start task","status":"running",
             "updatedAt":44,"version":6},"allowedCommands":[]}"""
         }
         path == "/api/agents" -> JSONObject().put("ok", true).put("payload", JSONObject()

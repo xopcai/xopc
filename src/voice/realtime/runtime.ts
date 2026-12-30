@@ -45,6 +45,7 @@ import { mergeSttConfigFromAppConfig } from '../stt/config.js';
 import { resolveSTTProviderChain, resolveSTTProviderConfig } from '../stt/factory.js';
 import {
   buildVoiceCallSummaryPublication,
+  summarizeVoiceTaskTitle,
   type VoiceCallSummaryApproval,
   type VoiceCallSummaryArtifact,
   type VoiceCallSummaryTask,
@@ -453,7 +454,7 @@ export class VoiceRealtimeRuntime {
     if (id) void this.activeSessions.get(id)?.refreshContext?.();
   }
 
-  async offerReply(input: { conversationId: string; deliveryId: string; text: string }): Promise<boolean> {
+  async offerReply(input: { conversationId: string; deliveryId: string; text: string; taskRunId?: string }): Promise<boolean> {
     const sessionId = this.conversationReservations.get(input.conversationId);
     const session = sessionId ? this.activeSessions.get(sessionId) : undefined;
     return session?.engine?.offerReply?.(input) ?? false;
@@ -819,9 +820,19 @@ export class VoiceRealtimeRuntime {
           !claim.request.testHiggsVoice &&
           this.options.publishConversationContent
         ) {
+          const requestedLang = claim.request.language?.trim().toLowerCase();
+          const configuredLang = this.options.getConfig().voice?.language;
+          const summaryLanguage: 'zh' | 'en' | undefined = requestedLang?.startsWith('en')
+            ? 'en'
+            : requestedLang?.startsWith('zh')
+              ? 'zh'
+              : configuredLang === 'en' || configuredLang === 'zh'
+                ? configuredLang
+                : undefined;
           const summaryPublication = buildVoiceCallSummaryPublication({
             callId: claim.sessionId,
             durationMs: Math.max(0, Date.now() - claim.createdAt),
+            ...(summaryLanguage ? { language: summaryLanguage } : {}),
             tasks: [...summaryTasks.values()],
             approvals: [...summaryApprovals.values()],
             artifacts: [...summaryArtifacts.values()],
@@ -1342,6 +1353,20 @@ export class VoiceRealtimeRuntime {
                 ...(this.options.fastPath ? { fastPath: this.options.fastPath } : {}),
                 conversationId,
                 transcriptId: consumed.conversationSessionId,
+                taskCreated: ({ taskId, title }) => {
+                  const normalizedTitle = summarizeVoiceTaskTitle(title);
+                  const existing = summaryTasks.get(taskId);
+                  if (existing) {
+                    if (normalizedTitle && !existing.title) existing.title = normalizedTitle;
+                  } else {
+                    summaryTasks.set(taskId, {
+                      taskId,
+                      ...(normalizedTitle ? { title: normalizedTitle } : {}),
+                      status: 'running',
+                      tools: [],
+                    });
+                  }
+                },
                 publish: publication => this.options.publishConversationContent?.(conversationId, consumed.conversationSessionId!, publication)
                   ?? Promise.reject(new Error('Chat publication is unavailable')),
               },

@@ -29,8 +29,8 @@ describe('welcome context enrichment', () => {
 
   it('prioritizes explicit task attention without mutating server state', async () => {
     mocks.request.mockResolvedValue(JSON.stringify({
-      task: { title: 'Task', phase: 'active' },
-      operationalState: 'waiting',
+      task: { title: 'Task', status: 'waiting_user' },
+      status: 'waiting_user',
       attention: [{ summary: 'Choose the exact scope' }],
       receipts: [],
     }));

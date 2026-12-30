@@ -331,6 +331,7 @@ export class GatewayService {
     getConfig: () => this.config,
     getAgentRunner: () => this.agentRunner,
     getConnectionRecovery: () => this.connectionRecovery,
+    dispatchTaskRuns: () => this.dispatchTaskRuns(),
     realtime: this.realtime,
     isPrincipalActive: this.isRealtimePrincipalActive,
     emit: (type, payload) => this.emit(type, payload),

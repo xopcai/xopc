@@ -46,14 +46,14 @@ describe('product-search Phase 2 coverage & latency regression', () => {
     }
 
     const insTask = db.prepare(
-      'INSERT INTO tasks(task_id, title, body, phase, priority, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO tasks(task_id, title, body, status, priority, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     );
     for (let i = 0; i < 120; i += 1) {
       insTask.run(
         `task-${i}`,
         i === 18 ? '星辰性能压测任务' : `Backlog Task ${i}`,
         i === 18 ? '验证全局搜索 P95 < 50ms' : `Task body ${i}`,
-        'ready',
+        'queued',
         'normal',
         'user',
         now - i * 1000,

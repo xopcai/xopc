@@ -107,7 +107,7 @@ type WorkbenchChildRun = ChildRunView & {
 type WorkbenchDelegatedTask = {
   taskId: string;
   title: string;
-  phase: string;
+  status: string;
   agentId?: string;
   taskConversationId?: string;
   sessionStatus?: string;
@@ -151,7 +151,7 @@ async function collectConversationDispatchedAgents(conversationId: string): Prom
       const rows = db.prepare(`SELECT
           t.task_id AS taskId,
           t.title AS title,
-          t.phase AS phase,
+          t.status AS status,
           t.updated_at AS updatedAt,
           COALESCE(ts.conversation_id, tc.active_conversation_id) AS taskConversationId,
           COALESCE(ts.agent_id, tc.current_executor_agent_id) AS agentId,
@@ -169,7 +169,7 @@ async function collectConversationDispatchedAgents(conversationId: string): Prom
         LIMIT 15`).all(conversationId) as Array<{
         taskId: string;
         title: string;
-        phase: string;
+        status: string;
         updatedAt: number;
         taskConversationId: string | null;
         agentId: string | null;
@@ -186,7 +186,7 @@ async function collectConversationDispatchedAgents(conversationId: string): Prom
         return {
           taskId: row.taskId,
           title: row.title,
-          phase: row.phase,
+          status: row.status,
           updatedAt: row.updatedAt,
           ...(row.agentId ? { agentId: row.agentId } : {}),
           ...(row.taskConversationId ? { taskConversationId: row.taskConversationId } : {}),

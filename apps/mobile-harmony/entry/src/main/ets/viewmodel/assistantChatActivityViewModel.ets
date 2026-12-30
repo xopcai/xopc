@@ -18,9 +18,8 @@ export class XopcAssistantChatActivityViewModel {
   @Computed get attention(): XopcAssistantWorkItem[] { return this.current.filter(assistantWorkNeedsAttention); }
 
   @Computed get working(): XopcAssistantWorkItem[] {
-    return this.current.filter((item: XopcAssistantWorkItem): boolean => item.phase !== 'closed' &&
-      !assistantWorkNeedsAttention(item) && ['allocating', 'queued', 'running', 'verifying', 'waiting', 'in_progress']
-        .includes(assistantWorkStatus(item)));
+    return this.current.filter((item: XopcAssistantWorkItem): boolean =>
+      !assistantWorkNeedsAttention(item) && ['queued', 'running'].includes(assistantWorkStatus(item)));
   }
 
   observe(conversationId: string, active: boolean): void {

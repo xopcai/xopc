@@ -31,7 +31,7 @@ function median(values: number[]): number | undefined {
 export function getTaskOrchestrationMetrics(since = Date.now() - 7 * 24 * 60 * 60 * 1000): TaskOrchestrationMetrics {
   const db = getSqliteDatabase();
   const counts = db.prepare(`SELECT count(*) AS delegatedTasks,
-    sum(CASE WHEN task.phase != 'closed' THEN 1 ELSE 0 END) AS activeTasks
+    sum(CASE WHEN task.status NOT IN ('completed', 'cancelled') THEN 1 ELSE 0 END) AS activeTasks
     FROM task_origin_links origin JOIN tasks task ON task.task_id = origin.task_id
     WHERE origin.created_at >= ?`).get(since) as { delegatedTasks: number; activeTasks: number | null };
   const messages = db.prepare(`SELECT

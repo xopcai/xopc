@@ -95,7 +95,7 @@ extension AssistantView {
         return ChatHeaderPresentation.contextStrip(.init(
             projectTitle: currentProjectTitle,
             taskTitle: work?.task?.title,
-            taskPhase: work?.task?.phase,
+            taskStatus: work?.task?.status,
             delegatedTaskCount: work?.delegatedTaskCount ?? 0,
             delegatedTasks: work?.delegatedTasks,
             environmentKind: env?.kind ?? conversation?.executionMode,

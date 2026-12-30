@@ -38,7 +38,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
 
   if (tools.has('delegate_task')) {
     lines.push(
-      '- Use `delegate_task(command="submit")` for background, durable, multi-step specialist, or external coding agent work (keep quick direct checks, interactive browsing, permission handoffs, and routine config here; never sleep/poll). When the request clearly calls for background delegation or an external coding runtime, dispatch directly without multi-step foreground probing. Pass `useOriginalRequest=true` + short `objective`, set `requirements.requestedAgentId` directly when a specialist clearly fits (including external coding agents), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
+      '- Use `delegate_task(command="submit")` for background, durable, multi-step specialist, or external coding agent work (keep quick direct checks, interactive browsing, permission handoffs, and routine config here; never sleep/poll). When the request clearly calls for background delegation or an external coding runtime, dispatch directly without multi-step foreground probing. Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`), reply in 1 brief first-person sentence without links or internal handoff jargon, and end the turn. Continue via `delegate_task(command="follow_up")`.',
       `- ${PERSONAL_FILE_DELIVERY_RULE}`,
     );
   }

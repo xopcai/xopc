@@ -1,4 +1,4 @@
-import type { TaskPriority } from '@xopcai/gateway-contract';
+import type { TaskPriority, TaskStatus } from '@xopcai/gateway-contract';
 import { AlertCircle, ChevronDown, Plus, RotateCcw, Search, Target, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,45 +19,40 @@ import { listTasks, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { TaskListRow } from '@/features/tasks/task-list-row';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
-import {
-  formatTaskStage,
-  taskPresentationStage,
-  type TaskPresentationStage,
-} from '@/features/tasks/task-status';
+import { formatTaskStatus } from '@/features/tasks/task-status';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
-type TaskStageFilter = 'open' | 'needs_user' | 'in_progress' | 'review' | 'ready' | 'closed' | 'all';
-type TaskGroupKey = 'needs_user' | 'review' | 'in_progress' | 'ready' | 'closed';
+type TaskStatusFilter = 'open' | 'waiting_user' | 'running' | 'queued' | 'failed' | 'ended' | 'all';
+type TaskGroupKey = 'waiting_user' | 'running' | 'queued' | 'failed' | 'ended';
 
 const TASK_PAGE_SIZE = 100;
 
-const GROUP_ORDER: readonly TaskGroupKey[] = ['needs_user', 'review', 'in_progress', 'ready', 'closed'];
+const GROUP_ORDER: readonly TaskGroupKey[] = ['waiting_user', 'running', 'queued', 'failed', 'ended'];
 
 const GROUP_DOT_TONES: Record<TaskGroupKey, string> = {
-  needs_user: 'bg-warning-solid',
-  review: 'bg-accent',
-  in_progress: 'bg-accent',
-  ready: 'bg-fg-subtle',
-  closed: 'bg-success-solid',
+  waiting_user: 'bg-warning-solid',
+  running: 'bg-accent',
+  queued: 'bg-fg-subtle',
+  failed: 'bg-danger-solid',
+  ended: 'bg-success-solid',
 };
 
-function matchesStageFilter(item: TaskListItem, filter: TaskStageFilter): boolean {
-  const stage: TaskPresentationStage = taskPresentationStage(item.presentation.status);
+function matchesStatusFilter(item: TaskListItem, filter: TaskStatusFilter): boolean {
+  const status: TaskStatus = item.status;
   if (filter === 'all') return true;
-  if (filter === 'open') return stage !== 'completed' && stage !== 'ended';
-  if (filter === 'closed') return stage === 'completed' || stage === 'ended';
-  if (filter === 'ready') return stage === 'ready' || stage === 'backlog';
-  return stage === filter;
+  if (filter === 'open') return status !== 'completed' && status !== 'cancelled';
+  if (filter === 'ended') return status === 'completed' || status === 'cancelled';
+  return status === filter;
 }
 
-function groupKeyForStage(stage: TaskPresentationStage): TaskGroupKey {
-  if (stage === 'needs_user') return 'needs_user';
-  if (stage === 'review') return 'review';
-  if (stage === 'in_progress') return 'in_progress';
-  if (stage === 'completed' || stage === 'ended') return 'closed';
-  return 'ready';
+function groupKeyForStatus(status: TaskStatus): TaskGroupKey {
+  if (status === 'waiting_user') return 'waiting_user';
+  if (status === 'running') return 'running';
+  if (status === 'failed') return 'failed';
+  if (status === 'completed' || status === 'cancelled') return 'ended';
+  return 'queued';
 }
 
 function TasksListSkeleton() {
@@ -96,7 +91,7 @@ export function TasksPage() {
   const navigate = useNavigate();
   const returnTo = `${location.pathname}${location.search}`;
 
-  const [filter, setFilter] = useState<TaskStageFilter>('open');
+  const [filter, setFilter] = useState<TaskStatusFilter>('open');
   const [search, setSearch] = useState('');
   const [projectId, setProjectId] = useState('');
   const [priority, setPriority] = useState<TaskPriority | ''>('');
@@ -157,50 +152,51 @@ export function TasksPage() {
   const hasActiveSecondaryFilters = Boolean(search.trim() || projectId || priority);
 
   const counts = useMemo(() => {
-    const map: Record<TaskStageFilter, number> = {
+    const map: Record<TaskStatusFilter, number> = {
       open: 0,
-      needs_user: 0,
-      in_progress: 0,
-      review: 0,
-      ready: 0,
-      closed: 0,
+      waiting_user: 0,
+      running: 0,
+      queued: 0,
+      failed: 0,
+      ended: 0,
       all: allItems.length,
     };
     for (const item of allItems) {
-      const stage = taskPresentationStage(item.presentation.status);
-      if (stage === 'completed' || stage === 'ended') {
-        map.closed += 1;
+      const status = item.status;
+      if (status === 'completed' || status === 'cancelled') {
+        map.ended += 1;
       } else {
         map.open += 1;
-        if (stage === 'needs_user') map.needs_user += 1;
-        else if (stage === 'in_progress') map.in_progress += 1;
-        else if (stage === 'review') map.review += 1;
-        else map.ready += 1;
+        if (status === 'waiting_user') map.waiting_user += 1;
+        else if (status === 'running') map.running += 1;
+        else if (status === 'failed') map.failed += 1;
+        else map.queued += 1;
       }
     }
     return map;
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
-    const list = allItems.filter((item) => matchesStageFilter(item, filter));
+    const list = allItems.filter((item) => matchesStatusFilter(item, filter));
     const rank = (item: TaskListItem) => {
-      const stage = taskPresentationStage(item.presentation.status);
-      if (stage === 'needs_user') return 0;
-      if (stage === 'review') return 1;
-      if (stage === 'in_progress') return 2;
-      if (stage === 'ready') return 3;
-      if (stage === 'backlog') return 4;
-      return 5;
+      switch (item.status) {
+        case 'waiting_user': return 0;
+        case 'running': return 1;
+        case 'failed': return 2;
+        case 'queued': return 3;
+        case 'completed': return 4;
+        case 'cancelled': return 5;
+      }
     };
     return [...list].sort((a, b) => rank(a) - rank(b) || b.task.updatedAt - a.task.updatedAt);
   }, [allItems, filter]);
 
   const groupLabels: Record<TaskGroupKey, string> = useMemo(() => ({
-    needs_user: formatTaskStage('needs_user', language),
-    review: formatTaskStage('review', language),
-    in_progress: formatTaskStage('in_progress', language),
-    ready: zh ? '待开始' : 'Ready & Backlog',
-    closed: zh ? '已关闭' : 'Closed',
+    waiting_user: formatTaskStatus('waiting_user', language),
+    running: formatTaskStatus('running', language),
+    queued: formatTaskStatus('queued', language),
+    failed: formatTaskStatus('failed', language),
+    ended: zh ? '已结束' : 'Completed & Cancelled',
   }), [language, zh]);
 
   const shouldGroup = filter === 'open' || filter === 'all';
@@ -208,14 +204,14 @@ export function TasksPage() {
   const groupedItems = useMemo(() => {
     if (!shouldGroup) return [];
     const buckets: Record<TaskGroupKey, TaskListItem[]> = {
-      needs_user: [],
-      review: [],
-      in_progress: [],
-      ready: [],
-      closed: [],
+      waiting_user: [],
+      running: [],
+      queued: [],
+      failed: [],
+      ended: [],
     };
     for (const item of filteredItems) {
-      const key = groupKeyForStage(taskPresentationStage(item.presentation.status));
+      const key = groupKeyForStatus(item.status);
       buckets[key].push(item);
     }
     return GROUP_ORDER
@@ -223,14 +219,14 @@ export function TasksPage() {
       .map((key) => ({ key, label: groupLabels[key], items: buckets[key] }));
   }, [filteredItems, groupLabels, shouldGroup]);
 
-  const tabItems = useMemo<PageTabItem<TaskStageFilter>[]>(() => {
-    const definitions: Array<{ id: TaskStageFilter; label: string }> = [
+  const tabItems = useMemo<PageTabItem<TaskStatusFilter>[]>(() => {
+    const definitions: Array<{ id: TaskStatusFilter; label: string }> = [
       { id: 'open', label: zh ? '进行中与待办' : 'Open' },
-      { id: 'needs_user', label: formatTaskStage('needs_user', language) },
-      { id: 'in_progress', label: formatTaskStage('in_progress', language) },
-      { id: 'review', label: formatTaskStage('review', language) },
-      { id: 'ready', label: zh ? '待开始' : 'Ready & Backlog' },
-      { id: 'closed', label: zh ? '已关闭' : 'Closed' },
+      { id: 'waiting_user', label: formatTaskStatus('waiting_user', language) },
+      { id: 'running', label: formatTaskStatus('running', language) },
+      { id: 'queued', label: formatTaskStatus('queued', language) },
+      { id: 'failed', label: formatTaskStatus('failed', language) },
+      { id: 'ended', label: zh ? '已结束' : 'Ended' },
       { id: 'all', label: zh ? '全部' : 'All' },
     ];
     return definitions.map((tab) => {

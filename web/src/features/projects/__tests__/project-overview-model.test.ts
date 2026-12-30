@@ -8,12 +8,9 @@ function task(overrides: Partial<ProjectTaskCard> & Pick<ProjectTaskCard, 'id'>)
   return {
     id,
     title: id,
-    phase: 'backlog',
-    operationalState: 'idle',
+    status: 'queued',
     priority: 'normal',
-    acceptanceCriteriaCount: 0,
     attention: [],
-    blockedBy: [],
     allowedCommands: [],
     updatedAt: 1,
     ...rest,
@@ -21,17 +18,17 @@ function task(overrides: Partial<ProjectTaskCard> & Pick<ProjectTaskCard, 'id'>)
 }
 
 describe('selectOverviewTasks', () => {
-  it('prioritizes attention and moving work, excludes closed tasks, and limits the result', () => {
+  it('prioritizes attention and active work, excludes completed and cancelled tasks, and limits the result', () => {
     const selected = selectOverviewTasks([
-      task({ id: 'backlog-new', updatedAt: 20 }),
-      task({ id: 'paused', phase: 'active', operationalState: 'waiting', updatedAt: 100 }),
-      task({ id: 'closed', phase: 'closed', updatedAt: 100 }),
-      task({ id: 'running', phase: 'active', operationalState: 'running' }),
-      task({ id: 'blocked', operationalState: 'blocked', attention: [{ kind: 'input_required', summary: 'Need input' }] }),
-      task({ id: 'ready-high', phase: 'ready', priority: 'high' }),
-      task({ id: 'backlog-old', updatedAt: 2 }),
+      task({ id: 'queued-new', status: 'queued', updatedAt: 20 }),
+      task({ id: 'cancelled', status: 'cancelled', updatedAt: 100 }),
+      task({ id: 'completed', status: 'completed', updatedAt: 100 }),
+      task({ id: 'running', status: 'running' }),
+      task({ id: 'waiting', status: 'waiting_user', attention: [{ kind: 'input_required', summary: 'Need input' }] }),
+      task({ id: 'queued-high', status: 'queued', priority: 'high' }),
+      task({ id: 'queued-old', status: 'queued', updatedAt: 2 }),
     ], 4);
 
-    expect(selected.map((item) => item.id)).toEqual(['blocked', 'running', 'ready-high', 'backlog-new']);
+    expect(selected.map((item) => item.id)).toEqual(['waiting', 'running', 'queued-high', 'queued-new']);
   });
 });

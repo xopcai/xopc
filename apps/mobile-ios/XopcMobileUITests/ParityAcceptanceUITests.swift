@@ -869,7 +869,7 @@ final class ParityAcceptanceUITests: XCTestCase {
             "action": [
                 "kind": "task_command",
                 "taskId": "missing-ios-isolated-task",
-                "command": ["type": "mark_ready"]
+                "command": ["type": "start"]
             ]
         ])
         let (_, createdResponse) = try await URLSession.shared.data(for: create)
@@ -4088,11 +4088,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.buttons["task-chat-details-tip"].tap()
         app.buttons["task-chat-status"].tap()
         XCTAssertTrue(app.navigationBars["调整状态"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["task-phase-active"].isEnabled)
         let complete = app.buttons["task-complete"]
         XCTAssertTrue(complete.exists)
         XCTAssertTrue(complete.isEnabled)
-        XCTAssertTrue(app.buttons["task-phase-closed"].isEnabled)
         let cancel = app.buttons["task-cancel"]
         if !cancel.isHittable {
             app.swipeUp()

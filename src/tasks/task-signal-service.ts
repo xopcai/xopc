@@ -40,7 +40,7 @@ export class TaskSignalService {
       if (activeRun) continue;
       const task = this.#tasks.get(taskId);
       const executor = TaskExecutorSelectionSchema.safeParse(rawExecutor);
-      if (!task || task.phase === 'closed' || !executor.success) continue;
+      if (!task || task.status === 'completed' || task.status === 'cancelled' || !executor.success) continue;
       const result = this.#application.execute({
         taskId,
         expectedVersion: task.version,

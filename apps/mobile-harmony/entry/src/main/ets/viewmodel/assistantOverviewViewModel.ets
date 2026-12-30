@@ -2,6 +2,7 @@ import { XopcClarification } from '../model/clarification';
 import {
   assistantPromptNeedsAttention,
   assistantWorkNeedsAttention,
+  assistantWorkStatus,
   countFollowingBadge,
   XopcAssistantDelivery,
   XopcAssistantWorkGroup,
@@ -17,7 +18,8 @@ import { XopcAutomation } from '../model/workspace';
 import { XopcAssistantOverviewRepository, XopcAssistantPendingItem } from '../repository/assistantOverviewRepository';
 
 function ended(item: XopcAssistantWorkItem): boolean {
-  return item.phase === 'closed' || item.operationalState === 'failed' || item.operationalState === 'cancelled';
+  const status = assistantWorkStatus(item);
+  return status === 'completed' || status === 'failed' || status === 'cancelled';
 }
 
 function sortSchedules(items: XopcAutomation[]): XopcAutomation[] {
@@ -83,7 +85,7 @@ export class XopcAssistantOverviewViewModel {
   @Computed get attentionCount(): number { return this.attention.length + this.pendingItems.length + (this.prompt ? 1 : 0); }
   @Computed get runningCount(): number {
     return this.active.filter((item: XopcAssistantWorkItem): boolean =>
-      item.operationalState === 'running' || item.operationalState === 'verifying').length;
+      assistantWorkStatus(item) === 'running').length;
   }
   @Computed get moreWork(): boolean { return this.historyOffset > 0 && this.historyOffset < this.historyTotal; }
   @Computed get groups(): XopcAssistantWorkGroup[] {

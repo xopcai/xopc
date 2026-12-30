@@ -418,8 +418,8 @@ describe('project association routes', () => {
       href: `/tasks/${encodeURIComponent(created.model.task.id)}`,
       payload: {
         task: { id: created.model.task.id },
-        operationalState: 'idle',
-        presentation: { status: 'ready' },
+        status: 'queued',
+        presentation: { status: 'queued' },
       },
     });
   });
@@ -456,7 +456,7 @@ describe('project association routes', () => {
     };
     expect(body.items.find((item) => item.id === project.id)?.operating).toEqual(expect.objectContaining({
       health: 'empty',
-      counts: { ready: 0, moving: 0, waiting: 0, needsUser: 0, done: 0 },
+      counts: { queued: 0, running: 0, waitingUser: 0, completed: 0, failed: 0 },
     }));
   });
 

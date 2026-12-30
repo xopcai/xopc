@@ -20,38 +20,32 @@ struct TaskStatusView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let resultID = detail.signoffResultID {
-                    Button("确认验收") { Task { await apply("signoff", resultID: resultID) } }
-                        .accessibilityIdentifier("task-status-signoff")
-                }
-                Section {
-                    ForEach(["backlog", "ready", "active", "review", "closed"], id: \.self) { phase in
-                        Button {
-                            if let command = detail.phaseCommand(for: phase) {
-                                Task { await apply(command, phase: phase) }
-                            }
-                        } label: {
-                            HStack {
-                                Text(LocalizedStringKey(phase))
-                                Spacer()
-                                if phase == detail.task.phase {
-                                    Image(systemName: "checkmark")
-                                }
-                            }.frame(minHeight: 44)
-                        }
-                        .disabled(isWorking || detail.phaseCommand(for: phase) == nil)
-                        .accessibilityIdentifier("task-phase-\(phase)")
+                Section("状态") {
+                    LabeledContent("当前状态") {
+                        Text(taskPresentationLabel(detail.displayStatus))
                     }
-                    if detail.task.phase != "closed", !allowed.contains("move") {
-                        Text("任务正在执行或等待条件满足，请先处理当前执行或等待事项。")
+                    if let reason = detail.presentation?.reason?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !reason.isEmpty
+                    {
+                        Text(reason)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                } header: { Text("阶段") } footer: {
-                    Text("调整阶段不会启动或停止执行，每次变更都会记录。")
                 }
-                if allowed.contains("mark_ready"), !allowed.contains("move") {
+                if allowed.contains("resume") {
                     Section {
-                        Button("设为可开始") { Task { await apply("mark_ready") } }
+                        Button("继续任务") { Task { await resumeTask() } }
+                            .accessibilityIdentifier("task-resume")
+                    }
+                } else if let pausedWaitID = detail.pausedWaitID, allowed.contains("resolve_wait") {
+                    Section {
+                        Button("继续任务") { Task { await resolveWait(pausedWaitID) } }
+                            .accessibilityIdentifier("task-resume")
+                    }
+                } else if !detail.isClosed, allowed.contains("add_wait") {
+                    Section {
+                        Button("暂停任务") { Task { await apply("add_wait") } }
+                            .accessibilityIdentifier("task-pause")
                     }
                 }
                 if allowed.contains("start") {
@@ -66,19 +60,15 @@ struct TaskStatusView: View {
                         }
                         Button("开始执行") { Task { await apply("start", agentID: agentID) } }
                             .disabled(!agents.contains(where: { $0.id == agentID }))
+                            .accessibilityIdentifier("task-start")
                     } header: { Text("执行任务") } footer: {
                         Text("选择 Agent 后开始执行，将创建一次任务运行。")
                     }
                 }
-                if let pausedWaitID = detail.pausedWaitID, allowed.contains("resolve_wait") {
+                if allowed.contains("reopen") {
                     Section {
-                        Button("继续任务") { Task { await apply("resolve_wait", waitID: pausedWaitID) } }
-                            .accessibilityIdentifier("task-resume")
-                    }
-                } else if detail.task.phase != "closed", allowed.contains("add_wait") {
-                    Section {
-                        Button("暂停任务") { Task { await apply("add_wait") } }
-                            .accessibilityIdentifier("task-pause")
+                        Button("重新打开") { Task { await apply("reopen") } }
+                            .accessibilityIdentifier("task-reopen")
                     }
                 }
                 if let activeRun = detail.activeRootRun, activeRun.version != nil {
@@ -87,22 +77,16 @@ struct TaskStatusView: View {
                             .accessibilityIdentifier("task-stop-run")
                     }
                 }
-                if allowed.contains("close") {
+                if allowed.contains("complete") || allowed.contains("cancel") {
                     Section {
-                        if detail.runs?.isEmpty == true {
-                            Button("完成任务") { Task { await apply("close") } }
+                        if allowed.contains("complete") {
+                            Button("完成任务") { Task { await apply("complete") } }
                                 .accessibilityIdentifier("task-complete")
-                        } else if detail.signoffResultID == nil, let block = TaskAcceptanceStatus.completionBlock(in: detail) {
-                            Text(block == "execution"
-                                ? "任务仍在执行或等待处理，请先完成当前运行或等待项。"
-                                : block == "acceptance"
-                                ? "尚有未通过的验收项，请先完成逐项验收后再签收。"
-                                : "当前任务结果尚未达到签收条件，请查看执行结果。")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
                         }
-                        Button("取消任务", role: .destructive) { confirmsCancel = true }
-                            .accessibilityIdentifier("task-cancel")
+                        if allowed.contains("cancel") {
+                            Button("取消任务", role: .destructive) { confirmsCancel = true }
+                                .accessibilityIdentifier("task-cancel")
+                        }
                     }
                 }
             }
@@ -122,7 +106,7 @@ struct TaskStatusView: View {
                 }
             }
             .confirmationDialog("取消任务？", isPresented: $confirmsCancel, titleVisibility: .visible) {
-                Button("取消任务", role: .destructive) { Task { await apply("close", resolution: "cancelled") } }
+                Button("取消任务", role: .destructive) { Task { await cancelTask() } }
                 Button("保留任务", role: .cancel) {}
             } message: { Text("结束此任务，不标记为完成。之后可以重新打开。") }
             .confirmationDialog("停止当前执行？", isPresented: $confirmsStopRun, titleVisibility: .visible) {
@@ -152,19 +136,44 @@ struct TaskStatusView: View {
         } catch { agentsError = error.localizedDescription }
     }
 
-    @MainActor private func apply(_ command: String, phase: String? = nil,
-                                  resolution: String = "done", agentID: String? = nil,
-                                  resultID: String? = nil, waitID: String? = nil) async
-    {
-        guard !isWorking, allowed.contains(command) || (command == "signoff" && resultID == detail.signoffResultID && resultID != nil)
-        else { return }
+    @MainActor private func apply(_ command: String, agentID: String? = nil, waitID: String? = nil) async {
+        guard !isWorking, allowed.contains(command) else { return }
         isWorking = true
         defer { isWorking = false }
         do {
             try await GatewayClient(configuration: configuration).commandTask(
-                detail.task, command: command, phase: phase, resolution: resolution,
-                agentID: agentID, resultID: resultID, waitID: waitID
+                detail.task, command: command, agentID: agentID, waitID: waitID
             )
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    @MainActor private func resumeTask() async {
+        guard !isWorking, allowed.contains("resume") else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await GatewayClient(configuration: configuration).resumeTask(id: detail.task.id)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    @MainActor private func cancelTask() async {
+        guard !isWorking, allowed.contains("cancel") else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await GatewayClient(configuration: configuration).cancelTask(id: detail.task.id)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    @MainActor private func resolveWait(_ waitID: String) async {
+        guard !isWorking, allowed.contains("resolve_wait") else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await GatewayClient(configuration: configuration).resolveTaskWait(taskID: detail.task.id, waitID: waitID)
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

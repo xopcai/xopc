@@ -147,7 +147,9 @@
 "目标" = "Goal";
 "任务详情" = "Task Details";
 "运行状态" = "Run Status";
-"阶段" = "Phase";
+"状态" = "Status";
+"当前状态" = "Current Status";
+"执行记录" = "Runs";
 "优先级" = "Priority";
 "执行结果" = "Results";
 "已启用" = "Enabled";

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
-import type { TaskOperationalState, TaskPresentation, TaskResolution, TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
+import type { TaskPresentation, TaskStatus, TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
 import { taskCopy } from '@/features/tasks/task-copy';
@@ -17,10 +17,8 @@ import { useProactiveFollowing } from '../proactive/proactive-following';
 export type AssistantWorkItem = {
   id: string;
   title: string;
-  phase: string;
-  operationalState?: TaskOperationalState;
+  status: TaskStatus;
   presentation: TaskPresentation;
-  resolution?: TaskResolution | null;
   updatedAt: number;
   attention?: { kind: string; summary: string };
   prompt?: { id: string; conversationId: string };
@@ -92,7 +90,7 @@ export function useAssistantPrompt(conversationId: string | undefined) {
 }
 
 export function needsAssistantWorkAttention(item: AssistantWorkItem): boolean {
-  return Boolean(item.attention) || item.presentation.status === 'needsUser' || item.presentation.status === 'review';
+  return Boolean(item.attention) || item.presentation.status === 'waiting_user' || item.status === 'waiting_user';
 }
 
 export function useRefreshAssistantWork(conversationId: string | undefined, refreshWork: () => Promise<unknown>, refreshPrompt?: () => Promise<unknown>) {
@@ -174,9 +172,9 @@ export function useAssistantWorkOverview(conversationId: string | undefined, zh:
     + (work?.inboxPendingCount ?? 0);
   const activeFollowingCount = (typeof following?.activeCount === 'number' ? following.activeCount : 0) + activeChatWatchCount;
   const attentionCount = taskAttentionCount;
-  const running = current.filter(item => item.operationalState === 'running' || item.operationalState === 'verifying');
-  const queued = current.filter(item => item.operationalState === 'queued' || item.operationalState === 'allocating');
-  const recentDeliveryAt = work?.items.find(item => item.resolution === 'done')?.updatedAt;
+  const running = current.filter(item => item.status === 'running');
+  const queued = current.filter(item => item.status === 'queued');
+  const recentDeliveryAt = work?.items.find(item => item.status === 'completed')?.updatedAt;
   const [deliveredAt, setDeliveredAt] = useState<number>();
   useEffect(() => {
     if (recentDeliveryAt === undefined) return;

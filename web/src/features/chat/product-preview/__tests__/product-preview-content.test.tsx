@@ -79,17 +79,17 @@ describe('chat product previews', () => {
 
 
   it('shows task counts, prioritizes user input and links tasks without losing the chat', async () => {
-    const task = (id: string, extra = {}) => ({ id, title: id, phase: 'ready', operationalState: 'idle', priority: 'normal', attention: [], blockedBy: [], updatedAt: 1, ...extra });
+    const task = (id: string, extra = {}) => ({ id, title: id, status: 'queued', priority: 'normal', attention: [], allowedCommands: [], updatedAt: 1, ...extra });
     mocks.operating.mockResolvedValueOnce({
       tasks: [
-        task('running', { phase: 'active', operationalState: 'running' }),
-        task('approval', { operationalState: 'waiting', attention: [{ kind: 'approval_required', summary: 'Approve deployment' }] }),
-        task('blocked', { operationalState: 'blocked' }),
-        task('todo'), task('done', { phase: 'closed', resolution: 'done' }),
-        task('cancelled', { phase: 'closed', resolution: 'cancelled' }),
+        task('running', { status: 'running' }),
+        task('approval', { status: 'waiting_user', attention: [{ kind: 'approval_required', summary: 'Approve deployment' }] }),
+        task('failed', { status: 'failed' }),
+        task('todo'), task('done', { status: 'completed' }),
+        task('cancelled', { status: 'cancelled' }),
       ],
       blockers: [
-        { id: 'b', taskId: 'blocked', kind: 'dependency_blocked', title: 'Dependency', detail: 'Waiting for service' },
+        { id: 'b', taskId: 'failed', kind: 'run_failed', title: 'Build', detail: 'Build failed' },
         { id: 'a', taskId: 'approval', kind: 'approval_required', title: 'Deployment', detail: 'Approve deployment' },
         { id: 'a2', taskId: 'approval', kind: 'input_required', title: 'Duplicate reminder', detail: 'Choose region' },
         { id: 'c', taskId: 'cancelled', kind: 'run_failed', title: 'Old failure' },

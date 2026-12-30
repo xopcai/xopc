@@ -31,7 +31,7 @@ export type ActivityEventType =
   | 'task.created'
   | 'task.created.v2'
   | 'task.commanded.v2'
-  | 'task.phase_changed.v2'
+  | 'task.status_changed.v2'
   | 'task.attention_required.v2'
   | 'automation.run_started'
   | 'automation.run_completed'

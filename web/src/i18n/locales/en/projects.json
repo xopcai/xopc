@@ -218,19 +218,15 @@
       "addingBlocker": "Adding"
     },
     "board": {
-      "title": "Task board",
-      "description": "Manage tasks across workflow phases. Status, waiting items, and attention indicators appear on each card.",
+      "title": "Tasks",
+      "description": "Track project tasks by execution state. Waiting items and attention indicators appear on each card.",
       "empty": "No tasks here",
-      "acceptanceCriteria": "{{count}} acceptance criteria",
-      "blockedBy": "Waiting for {{count}} dependencies",
-      "actionFailed": "The task changed or could not be updated. The board has been restored.",
-      "moved": "Task moved",
-      "undo": "Undo",
+      "actionFailed": "The task changed or could not be updated.",
       "create": "New task",
       "createTitle": "Create a task",
-      "createDescription": "Add work to track over time. It stays ready until you ask xopc to advance it.",
+      "createDescription": "Add work to track over time. It stays queued until you start it.",
       "objective": "Task objective",
-      "objectivePlaceholder": "For example: complete the customer research report and verify every conclusion.",
+      "objectivePlaceholder": "For example: complete the customer research report and summarize key findings.",
       "priority": "Priority",
       "priorityOptions": {
         "low": "Low",
@@ -241,25 +237,16 @@
       "dueDate": "Due date",
       "addFiles": "Add files",
       "attachmentsDescription": "Drop files here to add them as task context",
-      "dependencies": "Depends on",
-      "dependenciesDescription": "xopc starts this task after every selected task is complete.",
-      "linkDependencies": "Link dependencies",
-      "linkedDependencies": "Linked dependencies: {{count}}",
-      "dependencySearchPlaceholder": "Search tasks",
-      "noDependencyMatches": "No matching tasks",
-      "removeDependency": "Remove dependency: {{task}}",
-      "noDependencyCandidates": "There are no other tasks in this project yet.",
       "optional": "(optional)",
       "cancel": "Cancel",
       "creating": "Creating…",
       "createFailed": "The task could not be created.",
       "actions": {
-        "ready": "Mark ready",
         "run": "Start advancing",
         "resume": "Continue advancing",
         "pause": "Pause",
-        "review": "Request review",
         "complete": "Mark complete",
+        "cancel": "Cancel task",
         "reopen": "Reopen"
       },
       "verification": {
@@ -267,39 +254,13 @@
         "failed": "Verification failed",
         "unverified": "Not verified"
       },
-      "views": {
-        "board": "Board",
-        "graph": "Dependencies"
-      },
-      "graph": {
-        "showCompleted": "Show completed",
-        "hideCompleted": "Hide completed",
-        "blockedChains": "Blocked chains only",
-        "allTasks": "View all",
-        "locateTask": "Locate task",
-        "openTask": "Open task details",
-        "empty": "No tasks match the current filters",
-        "blockedBy": "Still waiting for {{count}} dependencies",
-        "connectHint": "Connect a prerequisite to the task it unlocks. Select a connection to remove it.",
-        "removeDependency": "Remove dependency"
-      },
-      "phases": {
-        "backlog": "Backlog",
-        "ready": "Ready",
-        "active": "Active",
-        "review": "Review",
-        "closed": "Closed"
-      },
-      "operationalStates": {
-        "allocating": "Allocating",
-        "failed": "Failed",
-        "cancelled": "Cancelled",
-        "idle": "Idle",
+      "statuses": {
         "queued": "Queued",
         "running": "Running",
-        "waiting": "Waiting",
-        "verifying": "Verifying",
-        "blocked": "Blocked"
+        "waiting_user": "Waiting for you",
+        "completed": "Completed",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
       }
     },
     "automations": {
@@ -333,7 +294,7 @@
         "session.attached_to_project": "Session attached",
         "session.detached_from_project": "Session detached",
         "task.created": "Task created",
-        "task.phase_changed": "Task phase changed",
+        "task.status_changed": "Task status changed",
         "automation.run_started": "Automation run started",
         "automation.run_completed": "Automation run completed"
       },

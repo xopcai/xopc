@@ -186,21 +186,19 @@ export function presentTaskRunResult(receipt: TaskRunReceipt, language: Language
   const summaryIssue = taskRunIssue(receipt.summary, language);
   const recoveryRequiresReview = failureCode === 'tool_outcome_unconfirmed' || failureCode === 'execution_interrupted';
   const issue = recoveryRequiresReview ? taskRunIssue(undefined, language, failureCode)
-    : summaryIssue ?? taskRunIssue(receipt.status === 'failed' ? terminalMessage : undefined, language,
-      resultKind === 'verification_unverified' ? undefined : failureCode);
+    : summaryIssue ?? taskRunIssue(receipt.status === 'failed' ? terminalMessage : undefined, language, failureCode);
   const summary = summaryIssue || failureCode === 'empty_agent_run' ? '' : readableRepairText(receipt.summary.trim(), language);
   const remainingWork = [...new Set(receipt.remainingWork.map(item => taskTextForDisplay(item, language)).filter(Boolean))];
   const nextAction = taskTextForDisplay(receipt.nextAction, language)
     || (!issue?.description ? taskTextForDisplay(receipt.failure?.recoveryAction, language) : '');
   const status = receipt.status === 'cancelled' ? (zh ? '本次执行已取消。' : 'This run was canceled.')
-    : resultKind === 'verification_failed' ? (zh ? '已有执行结果，验收未通过。' : 'A result is available. It did not pass acceptance.')
-      : resultKind === 'verification_unverified' ? (zh ? '验收尚未完成，仍有要求待核验。' : 'Acceptance is pending verification.')
+    : resultKind === 'verification_failed' ? (zh ? '已有执行结果，校验未通过。' : 'A result is available. Verification checks failed.')
       : resultKind === 'execution_failed' || receipt.completionVerdict === 'not_achieved'
       ? (zh ? '本次执行未完成。' : 'This run did not complete.')
       : receipt.completionVerdict === 'achieved'
-        ? (zh ? '执行报告已达成目标，请结合依据验收。' : 'The run reports that it met the goal. Review the evidence before accepting.')
+        ? (zh ? '任务执行已完成。' : 'The run completed.')
         : receipt.completionVerdict === 'partial'
-          ? (zh ? '已有阶段性结果，仍有事项需要确认或完成。' : 'A partial result is available. Some work still needs review or completion.')
-          : (zh ? '本次执行已结束，请查看结果和依据。' : 'The run ended. Review the result and supporting evidence.');
+          ? (zh ? '已有阶段性结果，仍有事项待续。' : 'A partial result is available. Some work remains.')
+          : (zh ? '本次执行已结束，请查看结果。' : 'The run ended. Review the result.');
   return { issue, summary, remainingWork, nextAction, status };
 }

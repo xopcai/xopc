@@ -348,7 +348,7 @@ private extension AssistantOverview {
         NavigationLink {
             TaskConversationView(configuration: configuration, taskID: task.id)
         } label: {
-            row(task.title, subtitle: task.status, symbol: "checkmark.circle", attention: task.requiresAttention)
+            row(task.title, subtitle: task.statusLabel, symbol: "checkmark.circle", attention: task.requiresAttention)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("assistant-overview-task-\(task.id)")

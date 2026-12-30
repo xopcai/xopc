@@ -1,45 +1,46 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  formatTaskPhase,
   formatTaskPresentationStatus,
   formatTaskRawStatus,
-  formatTaskResolution,
-  taskPresentationStage,
+  formatTaskStatus,
   taskStatusBadgeTone,
   taskStatusDotTone,
 } from '@/features/tasks/task-status';
 
-describe('task-status unified presentation mapping', () => {
-  it('maps every presentation status to one of the 7 canonical stages', () => {
-    expect(taskPresentationStage('captured')).toBe('backlog');
-    expect(taskPresentationStage('ready')).toBe('ready');
-    expect(taskPresentationStage('active')).toBe('in_progress');
-    expect(taskPresentationStage('running')).toBe('in_progress');
-    expect(taskPresentationStage('needsUser')).toBe('needs_user');
-    expect(taskPresentationStage('failed')).toBe('needs_user');
-    expect(taskPresentationStage('review')).toBe('review');
-    expect(taskPresentationStage('completed')).toBe('completed');
-    expect(taskPresentationStage('ended')).toBe('ended');
+describe('task-status unified 6-state mapping', () => {
+  it('formats all 6 canonical task statuses cleanly in zh and en', () => {
+    expect(formatTaskStatus('queued', 'zh')).toBe('排队中');
+    expect(formatTaskStatus('running', 'zh')).toBe('执行中');
+    expect(formatTaskStatus('waiting_user', 'zh')).toBe('需你处理');
+    expect(formatTaskStatus('completed', 'zh')).toBe('已完成');
+    expect(formatTaskStatus('failed', 'zh')).toBe('已失败');
+    expect(formatTaskStatus('cancelled', 'zh')).toBe('已取消');
+
+    expect(formatTaskStatus('queued', 'en')).toBe('Queued');
+    expect(formatTaskStatus('running', 'en')).toBe('Running');
+    expect(formatTaskStatus('waiting_user', 'en')).toBe('Waiting for you');
+    expect(formatTaskStatus('completed', 'en')).toBe('Completed');
+    expect(formatTaskStatus('failed', 'en')).toBe('Failed');
+    expect(formatTaskStatus('cancelled', 'en')).toBe('Cancelled');
   });
 
   it('never leaks raw backend enums in localized labels', () => {
-    expect(formatTaskRawStatus('active', 'zh')).toBe('进行中');
-    expect(formatTaskRawStatus('verifying', 'zh')).toBe('正在验证');
-    expect(formatTaskRawStatus('review', 'zh')).toBe('等待验收');
-    expect(formatTaskRawStatus('cancelled', 'zh')).toBe('执行已取消');
-    expect(formatTaskRawStatus('closed', 'zh', 'cancelled')).toBe('已取消');
-    expect(formatTaskRawStatus('closed', 'en', 'done')).toBe('Done');
-    expect(formatTaskPhase('backlog', 'zh')).toBe('待规划');
-    expect(formatTaskResolution('wont_do', 'zh')).toBe('不做');
-    expect(formatTaskPresentationStatus('active', 'en')).toBe('In progress');
+    expect(formatTaskRawStatus('running', 'zh')).toBe('执行中');
+    expect(formatTaskRawStatus('waiting_user', 'zh')).toBe('需你处理');
+    expect(formatTaskRawStatus('cancelled', 'zh')).toBe('已取消');
+    expect(formatTaskRawStatus('succeeded', 'en')).toBe('Completed');
+    expect(formatTaskRawStatus('timeout', 'en')).toBe('Timed out');
+    expect(formatTaskPresentationStatus('running', 'en')).toBe('Running');
   });
 
-  it('keeps badge and dot tones semantically aligned across completed and review states', () => {
+  it('keeps badge and dot tones semantically aligned across statuses', () => {
     expect(taskStatusBadgeTone('completed')).toContain('success');
     expect(taskStatusDotTone('completed')).toBe('bg-success');
-    expect(taskStatusBadgeTone('review')).toContain('accent');
-    expect(taskStatusDotTone('review')).toBe('bg-accent');
+    expect(taskStatusBadgeTone('running')).toContain('accent');
+    expect(taskStatusDotTone('running')).toBe('bg-accent');
+    expect(taskStatusBadgeTone('waiting_user')).toContain('warning');
+    expect(taskStatusDotTone('waiting_user')).toBe('bg-warning');
     expect(taskStatusBadgeTone('failed')).toContain('danger');
     expect(taskStatusDotTone('failed')).toBe('bg-danger');
   });

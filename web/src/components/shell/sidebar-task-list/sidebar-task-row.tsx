@@ -102,7 +102,7 @@ const SidebarTaskChildRow = memo(function SidebarTaskChildRow({
           aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
         />
       ) : null}
-      <span className="shrink-0 text-xs text-fg-subtle">{formatTaskRawStatus(child.runStatus ?? child.phase, language)}</span>
+      <span className="shrink-0 text-xs text-fg-subtle">{formatTaskRawStatus(child.runStatus ?? child.status, language)}</span>
     </Link>
   );
 });

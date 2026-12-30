@@ -76,7 +76,7 @@ describe('session context summary', () => {
     const result = await getSessionContextSummary(config, conversationId, owner);
     expect(result?.work).toEqual({
       project: { id: projectId, title: 'Project' },
-      task: { id: task.id, title: task.title, phase: task.phase },
+      task: { id: task.id, title: task.title, status: task.status },
       delegatedTasks: [],
       delegatedTaskCount: 0,
     });

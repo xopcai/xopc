@@ -30,7 +30,7 @@ export class TaskCollaborationDelivery {
         ? activeWaits.find((item) => item.condition.collaborationEntryId === entry.causationId)
         : undefined;
       const answersExistingWait = Boolean(questionWait && (entry.kind === 'answer' || entry.kind === 'instruction'));
-      if (!task || (task.phase === 'closed' && (task.resolution !== 'done' || !answersExistingWait))) {
+      if (!task || task.status === 'cancelled' || (task.status === 'completed' && !answersExistingWait)) {
         this.#entries.markStale(entry.id);
         continue;
       }

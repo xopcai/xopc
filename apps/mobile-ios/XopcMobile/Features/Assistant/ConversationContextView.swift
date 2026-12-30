@@ -85,7 +85,7 @@ struct ConversationContextView: View {
                 )
             }
             if let task = summary?.work.task {
-                ContextRow(icon: "checkmark.circle", title: task.title, detail: task.phase)
+                ContextRow(icon: "checkmark.circle", title: task.title, detail: task.status.map(taskPresentationLabel))
             }
             if let count = summary?.work.delegatedTaskCount, count > 0 {
                 LabeledContent("派出任务", value: "\(count) 项")

@@ -34,10 +34,12 @@ export function assistantReplyNotification(conversationId: string, deliveryId: s
   const rawId = deliveryId.startsWith('reply:') ? deliveryId.slice(6) : deliveryId;
   const row = findDeliveredAssistantReplyRow(rawId, conversationId);
   if (!row || row.reply_status !== 'delivered') return null;
-  const delivery = JSON.parse(row.payload_json) as { outcome: { status: string } };
+  const delivery = JSON.parse(row.payload_json) as { taskId?: string; taskRunId?: string; outcome: { status: string } };
   return {
     conversationId,
     deliveryId,
+    ...(delivery.taskId ? { taskId: delivery.taskId } : {}),
+    ...(delivery.taskRunId ? { taskRunId: delivery.taskRunId } : {}),
     text: row.reply_text,
     displayName: personal.displayName,
     failed: delivery.outcome.status === 'failed' || delivery.outcome.status === 'partial',

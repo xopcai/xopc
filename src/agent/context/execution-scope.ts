@@ -47,9 +47,9 @@ function taskObjective(conversationId: string): ExecutionObjective | undefined {
     id: task.id,
     title: task.title,
     objective: contract?.objective.trim() || task.title,
-    status: `${task.phase}/${new TaskReadModelProjector().project(task).operationalState}`,
+    status: new TaskReadModelProjector().project(task).status,
     scopeBoundary: bounded(contract?.constraints.join('\n')),
-    acceptanceCriteria: contract?.acceptanceCriteria.slice(0, MAX_CRITERIA) ?? [],
+    acceptanceCriteria: [],
     expectedOutputs: contract?.expectedOutputs.slice(0, MAX_CRITERIA) ?? [],
   };
 }

@@ -9,7 +9,6 @@ import {
 } from '../storage/sqlite/ai-usage-repository.js';
 import { findSessionInputByRunId } from '../storage/sqlite/session-input-repository.js';
 import { createLogger } from '../utils/logger.js';
-import { getOvernightTemplateBudget } from './overnight-templates.js';
 import { resolveTaskLocale } from './task-language.js';
 import { recordTaskLiveBudget, type TaskLiveBudgetSnapshot } from './task-live-activity.js';
 import { TaskRepository } from './task-repository.js';
@@ -72,10 +71,16 @@ const RESERVE_BLOCKED_EXPLORE_TOOLS = new Set([
 
 /** Finalize-only tools permitted during Closing phase. */
 const HANDOFF_ALLOWED_TOOLS = new Set([
-  'research_checkpoint',
   'publish_artifacts',
   'task_collaboration',
 ]);
+
+/** Default safety & wind-down budget for ordinary background tasks so exploration converges instead of spiraling indefinitely. */
+export const DEFAULT_TASK_BUDGET: TaskBudgetSpec = {
+  maxDurationMs: 15 * 60 * 1000,
+  maxToolCalls: 60,
+  handoffRatio: 0.8,
+};
 
 const MAX_RESERVE_TOOL_TURNS = 2;
 const MAX_CLOSING_MODEL_REQUESTS = 3;
@@ -360,7 +365,7 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         return undefined;
       }
 
-      if (context.toolCall.name !== 'data_batch' && context.toolCall.name !== 'research_checkpoint') {
+      if (context.toolCall.name !== 'data_batch') {
         toolCalls += 1;
       }
       emitSnapshot(measured);
@@ -440,8 +445,9 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
 }
 
 /**
- * Resolves a TaskBudgetPolicy for an active task-bound session turn if the task contract
- * declares a budget or overnight execution policy. Returns `undefined` for ordinary tasks.
+ * Resolves a TaskBudgetPolicy for an active task-bound session turn.
+ * Honors explicit task budgets/deadlines and falls back to `DEFAULT_TASK_BUDGET`
+ * so ordinary background tasks smoothly enter a Closing synthesis phase before spiraling.
  */
 export function resolveTaskBudgetPolicyForSession(
   conversationId: string,
@@ -453,23 +459,16 @@ export function resolveTaskBudgetPolicyForSession(
   const run = new TaskRunRepository().get(input.taskRunId);
   if (!run) return undefined;
   const task = new TaskRepository().get(run.taskId);
-  const delegationPolicy = task?.contract?.delegationPolicy;
-  if (!task || !delegationPolicy) return undefined;
-
-  const isOvernight = delegationPolicy.executionMode === 'overnight';
-  const templateBudget = getOvernightTemplateBudget(delegationPolicy.templateId);
-  const limits: TaskBudgetSpec | undefined = delegationPolicy.budget
-    ? { ...(isOvernight ? templateBudget : undefined), ...delegationPolicy.budget }
-    : isOvernight
-      ? templateBudget
-      : undefined;
-
-  if (!limits && !task.dueAt) return undefined;
+  if (!task) return undefined;
+  const delegationPolicy = task.contract?.delegationPolicy;
+  const limits: TaskBudgetSpec = delegationPolicy?.budget
+    ? { ...DEFAULT_TASK_BUDGET, ...delegationPolicy.budget }
+    : DEFAULT_TASK_BUDGET;
 
   return createTaskBudgetPolicy({
     taskId: task.id,
     runId: run.id,
-    limits: limits ?? {},
+    limits,
     ...(task.dueAt ? { dueAt: task.dueAt } : {}),
     zh: resolveTaskLocale(task) === 'zh',
   });

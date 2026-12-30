@@ -883,10 +883,7 @@ export class AsyncHandleRegistry {
     const workspace = typeof details.workspace === 'string' ? details.workspace : undefined;
 
     let summary: string;
-    if (mode === 'research' && resumeId) {
-      details.resumable = true;
-      summary = `Sub-agent interrupted after restart. Research checkpoint ${resumeId} is saved; resume with delegate_subagent({ mode: "research", resumeId: "${resumeId}"${goal ? `, goal: ${JSON.stringify(goal)}` : ''} }).`;
-    } else if (mode === 'implement' && environmentId && workspace) {
+    if ((mode === 'coding' || mode === 'implement') && environmentId && workspace) {
       details.resumable = false;
       summary = `Sub-agent interrupted after restart. Partial changes may remain in worktree ${workspace} (${environmentId}); inspect before retrying.`;
     } else {

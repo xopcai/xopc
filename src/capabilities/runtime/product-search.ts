@@ -151,8 +151,7 @@ async function searchProducts(
         const fast = searchTasksFast(query, { limit, projectId });
         if (lite) {
           for (const task of fast.items) {
-            const status = task.phase === 'closed' && task.resolution ? task.resolution : task.phase;
-            add(task.id, task.title, task.summary, status, task.projectId, undefined, task.score, task.updatedAt);
+            add(task.id, task.title, task.summary, task.status, task.projectId, undefined, task.score, task.updatedAt);
           }
         } else {
           const taskRepo = new TaskRepository();
@@ -160,14 +159,14 @@ async function searchProducts(
           for (const hit of fast.items) {
             const fullTask = taskRepo.get(hit.id);
             if (!fullTask) continue;
-            const { task, operationalState, presentation } = projector.project(fullTask);
+            const { task, status, presentation } = projector.project(fullTask);
             add(
               task.id,
               task.title,
               task.contract?.objective || task.body || presentation.reason,
               presentation.status,
               task.projectId,
-              { task, operationalState, presentation },
+              { task, status, presentation },
               hit.score,
               hit.updatedAt,
             );
@@ -179,9 +178,9 @@ async function searchProducts(
           await dispatcher.call('xopc.tasks.list', { search: query, limit, projectId }, context),
         );
         for (const model of result.items) {
-          const { task, operationalState, presentation } = model;
+          const { task, status, presentation } = model;
           add(task.id, task.title, task.contract?.objective || task.body || presentation.reason,
-            presentation.status, task.projectId, { task, operationalState, presentation });
+            presentation.status, task.projectId, { task, status, presentation });
         }
         truncated = result.total > result.items.length;
       }

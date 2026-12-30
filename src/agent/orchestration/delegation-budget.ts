@@ -1,9 +1,9 @@
 import type { AgentTurnPolicy, AgentTurnPolicyOptions } from './agent-turn-policy.js';
 
 export const DELEGATION_BUDGETS = {
-  light: { maxToolCalls: 15, maxTotalTokens: 50_000, timeoutMs: 120_000 },
-  standard: { maxToolCalls: 30, maxTotalTokens: 100_000, timeoutMs: 300_000 },
-  deep: { maxToolCalls: 80, maxTotalTokens: 350_000, timeoutMs: 900_000 },
+  light: { maxToolCalls: 20, maxTotalTokens: 120_000, timeoutMs: 180_000 },
+  standard: { maxToolCalls: 50, maxTotalTokens: 300_000, timeoutMs: 600_000 },
+  deep: { maxToolCalls: 80, maxTotalTokens: 600_000, timeoutMs: 1_200_000 },
 } as const;
 
 /** Prompt cache reads typically cost ~10% of uncached tokens; discount them so cached turns do not prematurely exhaust subagent budgets. */
@@ -121,8 +121,8 @@ export function createDelegationBudgetPolicy(budget: ReturnType<typeof resolveDe
         return { block: true, terminate: true, reason: `Sub-agent budget exhausted: ${hard}.` };
       }
       if (now() - startedAt >= limits.timeoutMs * 0.8) requestHandoff('timeout');
-      if (handoffRequested && (context.toolCall.name !== 'research_checkpoint' || handoffRequestStarted)) return { block: true, reason: handoff() };
-      if (context.toolCall.name !== 'research_checkpoint') usage.toolCalls++;
+      if (handoffRequested) return { block: true, reason: handoff() };
+      usage.toolCalls++;
       const decision = await options.authorizeToolCall?.(context, signal);
       if (decision?.block && decision.terminate) { stopReason = 'parent_policy'; stopMessage = decision.reason; }
       return decision;

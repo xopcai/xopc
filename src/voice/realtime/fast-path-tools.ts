@@ -273,13 +273,12 @@ export function createGatewayVoiceFastPath(deps: GatewayVoiceFastPathDeps): Voic
             ...(query ? { search: query } : {}),
             ...(session?.projectId ? { projectId: session.projectId } : {}),
             limit,
-            order: 'recent',
           });
 
           const items: VoiceFastPathItem[] = rows.map((row) => ({
             title: row.title,
             ...(row.dueAt ? { time: formatDateTimeShort(row.dueAt, timezone) } : {}),
-            detail: row.priority !== 'normal' ? row.priority : row.phase,
+            detail: row.priority !== 'normal' ? row.priority : row.status,
             openUri: `xopc://open?kind=task&id=${encodeURIComponent(row.id)}`,
           }));
 
@@ -531,7 +530,7 @@ export function createGatewayVoiceFastPath(deps: GatewayVoiceFastPathDeps): Voic
             ...(content ? { body: content } : {}),
             ...(dueAt !== undefined ? { dueAt } : {}),
             ...(session?.projectId ? { projectId: session.projectId } : {}),
-            phase: 'backlog',
+            status: 'queued',
             source: 'channel',
             createdBy: { kind: 'user' },
           });

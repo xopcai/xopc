@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 
 import type {
   ActorRef,
-  TaskAuthorityGrant,
   TaskContextEdge,
   TaskContextRole,
 } from '@xopcai/gateway-contract';
@@ -24,17 +23,6 @@ type ContextEdgeRow = {
   updated_at: number;
 };
 
-type AuthorityGrantRow = {
-  grant_id: string;
-  task_id: string;
-  capability: string;
-  scope_json: string;
-  granted_by_json: string;
-  granted_at: number;
-  expires_at: number | null;
-  revoked_at: number | null;
-};
-
 function edgeFromRow(row: ContextEdgeRow): TaskContextEdge {
   return {
     id: row.edge_id,
@@ -49,19 +37,6 @@ function edgeFromRow(row: ContextEdgeRow): TaskContextEdge {
     createdBy: JSON.parse(row.created_by_json) as ActorRef,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  };
-}
-
-function grantFromRow(row: AuthorityGrantRow): TaskAuthorityGrant {
-  return {
-    id: row.grant_id,
-    taskId: row.task_id,
-    capability: row.capability,
-    scope: JSON.parse(row.scope_json) as Record<string, unknown>,
-    grantedBy: JSON.parse(row.granted_by_json) as ActorRef,
-    grantedAt: row.granted_at,
-    ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
-    ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
   };
 }
 
@@ -165,54 +140,5 @@ export class TaskContextRepository {
     return getSqliteDatabase().prepare(
       `DELETE FROM context_edges WHERE edge_id = ? AND owner_kind = 'task' AND owner_id = ?`,
     ).run(edgeId, taskId).changes > 0;
-  }
-
-  grant(input: {
-    taskId: string;
-    capability: string;
-    scope?: Record<string, unknown>;
-    grantedBy: ActorRef;
-    expiresAt?: number;
-    now?: number;
-  }): TaskAuthorityGrant {
-    const id = randomUUID();
-    const now = input.now ?? Date.now();
-    getSqliteDatabase().prepare(
-      `INSERT INTO task_authority_grants (
-        grant_id, task_id, capability, scope_json, granted_by_json,
-        granted_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      input.taskId,
-      input.capability,
-      JSON.stringify(input.scope ?? {}),
-      JSON.stringify(input.grantedBy),
-      now,
-      input.expiresAt ?? null,
-    );
-    return this.requireGrant(id);
-  }
-
-  listActiveGrants(taskId: string, now = Date.now()): TaskAuthorityGrant[] {
-    return (getSqliteDatabase().prepare(
-      `SELECT * FROM task_authority_grants WHERE task_id = ? AND revoked_at IS NULL
-       AND (expires_at IS NULL OR expires_at > ?) ORDER BY granted_at ASC`,
-    ).all(taskId, now) as AuthorityGrantRow[]).map(grantFromRow);
-  }
-
-  revoke(grantId: string, now = Date.now()): boolean {
-    return getSqliteDatabase().prepare(
-      `UPDATE task_authority_grants SET revoked_at = ?
-       WHERE grant_id = ? AND revoked_at IS NULL`,
-    ).run(now, grantId).changes > 0;
-  }
-
-  private requireGrant(id: string): TaskAuthorityGrant {
-    const row = getSqliteDatabase().prepare(
-      'SELECT * FROM task_authority_grants WHERE grant_id = ?',
-    ).get(id) as AuthorityGrantRow | undefined;
-    if (!row) throw new Error(`Task authority grant not found: ${id}`);
-    return grantFromRow(row);
   }
 }

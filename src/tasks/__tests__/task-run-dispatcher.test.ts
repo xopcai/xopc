@@ -16,9 +16,7 @@ import { getDelegationScope, withDelegationScope } from '../../agent/orchestrati
 import { getEmbeddedExecutionSession, runWithEmbeddedExecutionSession } from '../../agent/embedded/execution-context.js';
 import { TaskModelPreflightError } from '../../agent/models/turn-candidates.js';
 
-const contract = { objective: 'Do work', expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-  approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'verified_auto' as const,
-  outputDestinations: [] };
+const contract = { objective: 'Do work', expectedOutputs: [], constraints: [], outputDestinations: [] };
 
 describe('TaskRunDispatcher', () => {
   let stateDir: string;
@@ -38,7 +36,7 @@ describe('TaskRunDispatcher', () => {
 
   function queue(key: string, locale?: 'en' | 'zh') {
     const created = new TaskApplicationService().create({ idempotencyKey: key, title: key, locale,
-      priority: 'normal', contract, dependencies: [], context: [], authorityGrants: [],
+      priority: 'normal', contract, context: [],
       activation: { mode: 'start', executor: { kind: 'agent', agentId: 'main' } } });
     if (!created.ok || !created.runId) throw new Error('Expected queued TaskRun');
     return created.runId;
@@ -179,7 +177,7 @@ describe('TaskRunDispatcher', () => {
     const run = runs.require(runId);
     const task = new TaskRepository().require(run.taskId);
     const closed = new TaskApplicationService().execute({ taskId: run.taskId, expectedVersion: task.version,
-      actor: { kind: 'user' }, idempotencyKey: 'personal-cancel:legacy', command: { type: 'close', resolution: 'cancelled' } });
+      actor: { kind: 'user' }, idempotencyKey: 'personal-cancel:legacy', command: { type: 'cancel' } });
     expect(closed.ok).toBe(true);
     getSqliteDatabase().prepare(`UPDATE command_deduplication SET result_json = json_set(result_json, '$.cancellationRunId', ?)
       WHERE idempotency_key = 'personal-cancel:legacy'`).run(runId);

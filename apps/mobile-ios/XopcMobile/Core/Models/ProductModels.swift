@@ -172,24 +172,31 @@ struct TaskPage: Decodable, Sendable {
 
 struct TaskListItem: Decodable, Identifiable, Hashable, Sendable {
     let task: TaskRecord
-    let operationalState: String
+    let status: String
+    let attention: [TaskAttention]?
     let presentation: TaskDetailPresentation?
+    let activeConversationId: String?
+
     var id: String {
         task.id
     }
 
     var displayStatus: String {
-        if let status = presentation?.status, !status.isEmpty {
+        if let presented = presentation?.status, !presented.isEmpty {
+            return presented
+        }
+        if !status.isEmpty {
             return status
         }
-        if operationalState != "idle" {
-            return operationalState
-        }
-        return task.resolution ?? task.phase
+        return task.status
+    }
+
+    var isClosed: Bool {
+        ["completed", "cancelled"].contains(displayStatus)
     }
 
     var needsUserAttention: Bool {
-        ["needsUser", "review", "blocked", "failed", "paused"].contains(displayStatus)
+        ["waiting_user", "failed"].contains(displayStatus) || !(attention ?? []).isEmpty
     }
 }
 
@@ -198,30 +205,15 @@ func taskPresentationLabel(_ status: String) -> String {
 }
 
 private let taskPresentationLabels = [
-    "allocating": "正在分配",
-    "captured": "待规划",
-    "backlog": "待规划",
-    "ready": "等待开始",
     "queued": "排队中",
     "running": "进行中",
-    "active": "进行中",
-    "in_progress": "进行中",
-    "verifying": "验证中",
-    "waiting": "等待条件",
-    "paused": "已暂停",
-    "blocked": "被阻塞",
-    "needsUser": "需要你处理",
-    "needs_user": "需要你处理",
-    "waiting_for_user": "需要你处理",
-    "review": "等待验收",
+    "waiting_user": "需要你处理",
+    "completed": "已完成",
     "failed": "执行失败",
     "cancelled": "已取消",
-    "completed": "已完成",
-    "done": "已完成",
-    "ended": "已结束",
-    "closed": "已结束",
-    "duplicate": "已结束",
-    "wont_do": "已结束"
+    "succeeded": "已完成",
+    "waiting": "等待条件",
+    "verifying": "验证中"
 ]
 
 struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
@@ -229,11 +221,12 @@ struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     let version: Int
     let title: String
     let body: String?
-    let phase: String
-    let resolution: String?
+    let status: String
     let priority: String?
+    let source: String?
     let dueAt: Int64?
     let projectId: String?
+    let ownerId: String?
     let delegateAgentId: String?
     let createdAt: Int64
     let updatedAt: Int64
@@ -245,15 +238,13 @@ struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 struct TaskContract: Decodable, Hashable, Sendable {
     let objective: String?
     let expectedOutputs: [String]?
-    let acceptanceCriteria: [String]?
     let constraints: [String]?
-    let acceptancePolicy: String?
 }
 
 struct TaskDetailEnvelope: Decodable, Sendable {
     let ok: Bool
     let task: TaskRecord
-    let operationalState: String
+    let status: String
     let allowedCommands: [String]?
     let runs: [TaskRun]?
     let receipts: [TaskReceipt]?
@@ -261,12 +252,8 @@ struct TaskDetailEnvelope: Decodable, Sendable {
     let context: [TaskContextEdge]?
     let conversation: TaskConversation?
     let attention: [TaskAttention]?
-    let criterionReviews: [TaskCriterionReview]?
-    let acceptanceChecks: [TaskAcceptanceCheck]?
-    let acceptanceTarget: TaskAcceptanceTarget?
     let presentation: TaskDetailPresentation?
     let waits: [TaskWait]?
-    var phaseChanges: [TaskPhaseChange]?
 }
 
 struct TaskContextEdge: Decodable, Sendable, Identifiable {
@@ -309,17 +296,6 @@ struct TaskDeliverableItem: Decodable, Sendable, Identifiable {
     }
 }
 
-struct TaskAcceptanceCheck: Decodable, Sendable, Identifiable {
-    let id: String
-    let criterion: String
-}
-
-struct TaskAcceptanceTarget: Decodable, Sendable {
-    let id: String
-    let runId: String?
-    let canSignOff: Bool
-}
-
 struct TaskDetailPresentation: Decodable, Hashable, Sendable {
     let status: String?
     let reason: String?
@@ -327,23 +303,8 @@ struct TaskDetailPresentation: Decodable, Hashable, Sendable {
 
     struct Action: Decodable, Hashable, Sendable {
         let type: String
-        let resultId: String?
-    }
-}
-
-struct TaskPhaseChange: Decodable, Sendable, Identifiable {
-    let id: String
-    let fromPhase: String
-    let toPhase: String
-    let fromResolution: String?
-    let toResolution: String?
-    let actor: Actor
-    let source: String
-    let createdAt: Int64
-
-    struct Actor: Decodable, Sendable {
-        let kind: String
-        let id: String?
+        let waitId: String?
+        let runId: String?
     }
 }
 
@@ -351,18 +312,13 @@ struct TaskWait: Decodable, Sendable {
     let id: String
     let kind: String?
     let status: String
+    let reason: String?
 }
 
-struct TaskAttention: Decodable, Sendable {
+struct TaskAttention: Decodable, Hashable, Sendable {
     let kind: String
     let summary: String
-}
-
-struct TaskCriterionReview: Decodable, Sendable {
-    let checkId: String?
-    let contractVersion: Int
-    let criterionIndex: Int
-    let status: String
+    let sourceId: String?
 }
 
 struct TaskRun: Decodable, Identifiable, Sendable {
@@ -380,13 +336,17 @@ struct TaskRun: Decodable, Identifiable, Sendable {
 
 extension TaskDetailEnvelope {
     var displayStatus: String {
-        if let status = presentation?.status, !status.isEmpty {
+        if let presented = presentation?.status, !presented.isEmpty {
+            return presented
+        }
+        if !status.isEmpty {
             return status
         }
-        if operationalState != "idle", !operationalState.isEmpty {
-            return operationalState
-        }
-        return task.phase == "closed" ? (task.resolution ?? "closed") : task.phase
+        return task.status
+    }
+
+    var isClosed: Bool {
+        ["completed", "cancelled"].contains(displayStatus)
     }
 
     var pausedWaitID: String? {
@@ -408,7 +368,6 @@ struct TaskReceipt: Decodable, Identifiable, Sendable {
     let needsUser: Bool?
     let finalizedAt: Int64?
     let evidence: [TaskEvidence]?
-    let verification: TaskVerification?
     var id: String {
         runId
     }
@@ -421,17 +380,6 @@ struct TaskEvidence: Decodable, Sendable {
     let strength: String
     let provenance: String?
     let uri: String?
-}
-
-struct TaskVerification: Decodable, Sendable {
-    let checks: [TaskCriterionCheck]
-}
-
-struct TaskCriterionCheck: Decodable, Sendable {
-    let checkId: String?
-    let criterion: String
-    let status: String
-    let evidenceTitles: [String]
 }
 
 struct TaskConversation: Decodable, Sendable {

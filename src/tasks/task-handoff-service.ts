@@ -86,7 +86,7 @@ export class TaskHandoffService {
       };
     }
     if (task.version !== input.expectedVersion) throw new Error('Task changed');
-    if (task.phase === 'closed') throw new Error('Cannot hand off a closed task');
+    if (task.status === 'completed' || task.status === 'cancelled') throw new Error('Cannot hand off a finished task');
     const previousState = conversations.requireState(task.id);
     if (previousState.currentExecutorAgentId === toAgentId) {
       throw new Error('Executor is already active');
@@ -104,18 +104,10 @@ export class TaskHandoffService {
     const runs = new TaskRunRepository();
     const latestRun = runs.getLatestRoot(task.id);
     const latestReceipt = latestRun ? runs.getReceipt(latestRun.id) : undefined;
-    const remainingCriteria = latestReceipt?.verification.checks.length
-      ? latestReceipt.verification.checks
-        .filter((check) => check.status !== 'passed')
-        .map((check) => check.criterion)
-      : task.contract?.acceptanceCriteria ?? [];
     const payload: Record<string, unknown> = {
       objective: task.contract?.objective ?? task.title,
       expectedOutputs: task.contract?.expectedOutputs ?? [],
-      remainingCriteria,
       constraints: task.contract?.constraints ?? [],
-      risks: task.contract?.risks ?? [],
-      approvalRequired: task.contract?.approvalRequired ?? [],
       context: new TaskContextRepository().list(task.id),
       ...(latestReceipt ? {
         latestReceipt,

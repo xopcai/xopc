@@ -229,7 +229,7 @@ struct ProjectDetailView: View {
     }
 
     private var projectTasks: some View {
-        let shown = selection == .overview ? Array(tasks.filter { $0.task.phase != "closed" }.prefix(3)) : tasks
+        let shown = selection == .overview ? Array(tasks.filter { !$0.isClosed }.prefix(3)) : tasks
         return Section {
             if shown.isEmpty {
                 Text("暂无任务").foregroundStyle(.secondary)

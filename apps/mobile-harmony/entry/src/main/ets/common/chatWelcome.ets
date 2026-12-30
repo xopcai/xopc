@@ -29,8 +29,7 @@ export interface XopcWelcomeContext {
   kind: string;
   projectName?: string;
   taskTitle?: string;
-  phase?: string;
-  operationalState?: string;
+  status?: string;
   attentionSummary?: string;
   nextAction?: string;
   recentFailure?: string;
@@ -99,10 +98,7 @@ function taskRecommendation(context: XopcWelcomeContext,
   if (context.recentFailure?.trim()) {
     return recommendation('task-failure', copy.recommendations.taskFailure, vars);
   }
-  if (context.phase === 'review' || context.operationalState === 'verifying') {
-    return recommendation('task-review', copy.recommendations.taskReview, vars);
-  }
-  if (context.phase === 'closed') {
+  if (context.status === 'completed' || context.status === 'cancelled') {
     return recommendation('task-closed', copy.recommendations.taskClosed, vars);
   }
   if (context.nextAction?.trim()) {

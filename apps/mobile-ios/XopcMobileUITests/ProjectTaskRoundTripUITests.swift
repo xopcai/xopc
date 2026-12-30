@@ -62,11 +62,10 @@ final class ProjectTaskRoundTripUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["编辑任务"].waitForNonExistence(timeout: 10))
         app.buttons["task-chat-status"].tap()
         let close = app.buttons["task-cancel"]
-        XCTAssertTrue(app.buttons["task-phase-closed"].waitForExistence(timeout: 5))
-        if !close.exists || !close.isHittable {
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        if !close.isHittable {
             app.swipeUp()
         }
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
         XCTAssertTrue(close.isHittable, app.debugDescription)
         close.tap()
         let confirmClose = app.sheets.buttons["取消任务"]

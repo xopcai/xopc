@@ -74,8 +74,8 @@ internal data class ChatContextStripModel(
       .joinToString(" · ")
 }
 
-private val attentionStates = setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
-private val activeStates = setOf("running", "active", "in_progress", "verifying", "queued", "allocating")
+private val attentionStates = setOf("waiting_user", "failed")
+private val activeStates = setOf("running", "queued")
 
 internal fun shortThinkingLabel(level: String, isZh: Boolean): String? {
   return when (level.trim().lowercase()) {
@@ -232,21 +232,13 @@ internal fun chatHeaderIdentity(
   )
 }
 
-internal fun localizedTaskPhase(phase: String?, isZh: Boolean): String? {
-  return when (phase?.trim()?.lowercase().orEmpty()) {
-    "review" -> if (isZh) "待验收" else "Review"
-    "failed" -> if (isZh) "失败" else "Failed"
-    "blocked" -> if (isZh) "受阻" else "Blocked"
-    "needsuser", "needs_user", "waiting_for_user" -> if (isZh) "待处理" else "Needs you"
-    "running", "active", "in_progress" -> if (isZh) "进行中" else "Active"
-    "verifying" -> if (isZh) "验证中" else "Verifying"
+internal fun localizedTaskStatus(status: String?, isZh: Boolean): String? {
+  return when (status?.trim()?.lowercase().orEmpty()) {
     "queued" -> if (isZh) "排队中" else "Queued"
-    "ready" -> if (isZh) "待开始" else "Ready"
-    "backlog", "captured" -> if (isZh) "待规划" else "Backlog"
-    "waiting" -> if (isZh) "等待中" else "Waiting"
-    "paused" -> if (isZh) "已暂停" else "Paused"
-    "completed", "done" -> if (isZh) "已完成" else "Done"
-    "closed", "ended" -> if (isZh) "已结束" else "Closed"
+    "running" -> if (isZh) "运行中" else "Running"
+    "waiting_user" -> if (isZh) "待你处理" else "Needs you"
+    "completed" -> if (isZh) "已完成" else "Completed"
+    "failed" -> if (isZh) "失败" else "Failed"
     "cancelled" -> if (isZh) "已取消" else "Cancelled"
     else -> null
   }
@@ -260,7 +252,7 @@ internal fun chatContextStrip(
   val projectTitle = (context?.project?.title?.takeIf(String::isNotBlank)
     ?: fallbackProjectName?.takeIf(String::isNotBlank))?.trim()
   val taskTitle = context?.task?.title?.trim()?.takeIf(String::isNotEmpty)
-  val taskPhase = context?.task?.phase?.trim()
+  val taskStatus = context?.task?.status?.trim()
   val delegatedTasks: List<ContextDelegatedTask> = context?.delegatedTasks.orEmpty()
   val delegatedCount = maxOf(context?.delegatedTaskCount ?: 0, delegatedTasks.size)
 
@@ -273,17 +265,17 @@ internal fun chatContextStrip(
   var isTaskActive = false
 
   if (taskTitle != null) {
-    val phaseLabel = localizedTaskPhase(taskPhase, isZh)
-    taskText = if (phaseLabel != null) "$taskTitle · $phaseLabel" else taskTitle
-    val lower = taskPhase?.lowercase().orEmpty()
+    val statusLabel = localizedTaskStatus(taskStatus, isZh)
+    taskText = if (statusLabel != null) "$taskTitle · $statusLabel" else taskTitle
+    val lower = taskStatus?.lowercase().orEmpty()
     needsAttention = lower in attentionStates
     isTaskActive = lower in activeStates
   } else if (delegatedCount > 0) {
     val attentionCount = delegatedTasks.count { item ->
-      item.phase.lowercase() in attentionStates || (item.runStatus?.lowercase() in attentionStates)
+      item.status.lowercase() in attentionStates || (item.runStatus?.lowercase() in attentionStates)
     }
     val activeCount = delegatedTasks.count { item ->
-      item.phase.lowercase() in activeStates || (item.runStatus?.lowercase() in activeStates)
+      item.status.lowercase() in activeStates || (item.runStatus?.lowercase() in activeStates)
     }
     needsAttention = attentionCount > 0
     isTaskActive = activeCount > 0

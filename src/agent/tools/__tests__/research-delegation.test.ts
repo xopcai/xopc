@@ -1,83 +1,76 @@
 import { Type } from '@sinclair/typebox';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const embedded = vi.hoisted(() => ({ child: vi.fn() }));
 vi.mock('../../child-agent-factory.js', () => ({ createDelegateChildHandle: embedded.child }));
 
 import { createDelegateTool } from '../delegate-tool.js';
-import { closeXopcDatabase, ensureSessionRecord, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
-import { getResearchCheckpoint } from '../../../storage/sqlite/research-checkpoint-repository.js';
 
 const conversationId = 'aabf5ef6-72f6-4d10-8127-43ae78e9449e';
 const workspace = '/tmp/research';
-const finding = { id: 'price', subject: 'Vendor', field: 'price', status: 'not_disclosed', conclusion: 'Contact sales', sources: [] };
-const result = (stopReason: string, status = 'partial') => ({ summary: 'Collected source evidence', status, stopReason,
-  toolIterations: 2, budget: { tier: 'standard', usage: {}, limits: {} }, handoff: { requested: true, completed: true } });
+const childResult = (stopReason: string, status = 'success', summary = 'Collected verified findings with links.') => ({
+  summary,
+  status,
+  stopReason,
+  toolIterations: 2,
+  messages: [],
+  budget: { tier: 'standard', usage: { toolCalls: 2 }, limits: { maxToolCalls: 50, maxTotalTokens: 300_000, timeoutMs: 600_000 } },
+  handoff: { requested: false, completed: false, summary: '' },
+});
+
 function tool(owner = conversationId, allowed = ['web_fetch']) {
-  return createDelegateTool({ workspace, getCurrentContext: () => ({ conversationId: owner }), getConfig: () => undefined,
-    getSubagentModel: () => ({ id: 'test', provider: 'openai' }) as any, bus: {} as any,
-    getParentTools: () => allowed.map(name => ({ name, label: name, description: name, parameters: Type.Object({}), execute: vi.fn() })), buildChildTools: () => [],
+  return createDelegateTool({
+    workspace,
+    getCurrentContext: () => ({ conversationId: owner }),
+    getConfig: () => undefined,
+    getSubagentModel: () => ({ id: 'test', provider: 'openai' }) as any,
+    bus: {} as any,
+    getParentTools: () => allowed.map((name) => ({
+      name,
+      label: name,
+      description: name,
+      parameters: Type.Object({}),
+      execute: vi.fn(),
+    })),
+    buildChildTools: () => [],
   });
 }
-describe('research delegation resume', () => {
+
+describe('unshackled research subagent delegation', () => {
   beforeEach(() => {
-    resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' });
-    ensureSessionRecord(conversationId, workspace, { agentId: 'main' });
     embedded.child.mockReset();
   });
-  afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); });
-  it('continues budget exhaustion from saved findings and bounds automatic attempts', async () => {
-    embedded.child.mockImplementation(options => ({ abort() {}, run: async () => {
-      options.researchCheckpoint.save({ findings: [finding], nextSteps: ['Check concurrency'] });
-      return result('deadline_exceeded');
-    } }));
-    const output = await tool().execute('research', { goal: 'Research Vendor', maxAttempts: 2 });
-    expect(embedded.child).toHaveBeenCalledTimes(2);
-    expect(embedded.child.mock.calls[1]![0].context).toContain('Contact sales');
-    expect(embedded.child.mock.calls[1]![0].context).toContain('Check concurrency');
-    expect(output.details).toMatchObject({ status: 'partial', attempts: 2, totalAttempts: 2, checkpoint: { findings: [expect.objectContaining({ id: 'price' })] } });
-    expect(getResearchCheckpoint(output.details.resumeId, conversationId, workspace)?.status).toBe('partial');
-  });
-  it('resumes across calls, rechecks current access and returns completed research without rerunning', async () => {
-    embedded.child.mockImplementationOnce(options => ({ abort() {}, run: async () => {
-      options.researchCheckpoint.save({ findings: [finding], nextSteps: ['Check concurrency'] });
-      return result('deadline_exceeded');
-    } })).mockImplementationOnce(options => ({ abort() {}, run: async () => {
-      expect(options.allowedToolNames).toEqual(['memory_search']);
-      expect(options.context).toContain('Check concurrency');
-      options.researchCheckpoint.save({ findings: [], nextSteps: [] });
-      return result('completed', 'success');
-    } }));
-    const first = await tool().execute('first', { goal: 'Research Vendor', maxAttempts: 1 });
-    const input = { goal: 'Research Vendor', resumeId: first.details.resumeId };
-    expect((await tool(conversationId, ['memory_search']).execute('resume', input)).details.status).toBe('success');
-    const denied = await tool(conversationId, []).execute('denied', input);
-    expect(denied.details).toMatchObject({ status: 'failed', stopReason: 'parent_policy' });
-    expect(denied.details).not.toHaveProperty('checkpoint');
-    expect(JSON.stringify(denied.content)).not.toContain('Contact sales');
-    expect((await tool().execute('again', input)).details.status).toBe('success');
-    expect(embedded.child).toHaveBeenCalledTimes(2);
-    await expect(tool('other-conversation').execute('foreign', input)).rejects.toThrow('not found');
-    await expect(tool().execute('changed', { ...input, goal: 'Different goal' })).rejects.toThrow('original goal');
-  });
-  it.each(['parent_policy', 'credit_budget', 'provider_error', 'parent_cancelled'])('never automatically retries %s', async reason => {
-    embedded.child.mockImplementation(() => ({ abort() {}, run: async () => result(reason, reason === 'parent_cancelled' ? 'cancelled' : 'failed') }));
-    await tool().execute('research', { goal: 'Research', maxAttempts: 3 });
+
+  it('accepts natural language research answers directly as completed without checkpoint ceremony', async () => {
+    embedded.child.mockImplementation(() => ({
+      abort() {},
+      run: async () => childResult('completed', 'success', 'Official docs confirm Firecracker microVMs (https://fly.io/docs).'),
+    }));
+    const output = await tool().execute('research', { goal: 'Research Fly.io architecture' });
     expect(embedded.child).toHaveBeenCalledTimes(1);
+    expect(output.details).toMatchObject({ status: 'success', stopReason: 'completed', iterations: 2 });
+    expect(output.content[0]?.text).toContain('Firecracker microVMs');
   });
-  it('does not accept a final text response as a saved complete result', async () => {
-    embedded.child.mockImplementation(() => ({ abort() {}, run: async () => result('completed', 'success') }));
-    const output = await tool().execute('research', { goal: 'Research' });
-    expect(output.details).toMatchObject({ status: 'partial', stopReason: 'verification' });
+
+  it('rejects resumeId for non-browser modes', async () => {
+    await expect(
+      tool().execute('research-resume', {
+        goal: 'Research Fly.io',
+        mode: 'research',
+        resumeId: '11111111-1111-4111-8111-111111111111',
+      }),
+    ).rejects.toThrow('resumeId is only supported for browser');
+  });
+
+  it('reports runtime errors cleanly without automatic hidden retry loops', async () => {
+    embedded.child.mockImplementation(() => ({
+      abort() {},
+      run: async () => {
+        throw new Error('Provider disconnected');
+      },
+    }));
+    const output = await tool().execute('research', { goal: 'Research Vendor' });
+    expect(output.details).toMatchObject({ status: 'failed', stopReason: 'runtime_error' });
     expect(embedded.child).toHaveBeenCalledTimes(1);
-  });
-  it('preserves newly saved results when the runner throws', async () => {
-    embedded.child.mockImplementation(options => ({ abort() {}, run: async () => {
-      options.researchCheckpoint.save({ findings: [finding], nextSteps: ['Check concurrency'] });
-      throw new Error('Provider disconnected');
-    } }));
-    const output = await tool().execute('research', { goal: 'Research' });
-    expect(output.details).toMatchObject({ status: 'failed', checkpoint: { findings: [expect.objectContaining({ id: 'price' })] } });
-    expect(getResearchCheckpoint(output.details.resumeId, conversationId, workspace)?.checkpoint.findings).toHaveLength(1);
   });
 });

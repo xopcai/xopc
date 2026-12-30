@@ -133,6 +133,7 @@ export function createOmniVoiceEngine(options: {
   sendAudio: (responseId: string, bytes: Uint8Array) => void;
   onUserInput?: () => void;
   agent?: { broker: VoiceAgentBroker; fastPath?: VoiceFastPathService; conversationId: string; transcriptId: string;
+    taskCreated?: (info: { taskId: string; title?: string }) => void;
     publish?: (publication: import('./chat-publication.js').VoiceChatPublication) => Promise<void> };
   record: (entry: OmniTranscript) => Promise<void>;
   onClose: (reason: string, notify: boolean) => Promise<void>;
@@ -1016,6 +1017,10 @@ export function createOmniVoiceEngine(options: {
     },
     offerReply(input) {
       if (deliveredReplies.has(input.deliveryId)) return Promise.resolve(true);
+      if (input.taskRunId && agentTools?.ownedRunIds().has(input.taskRunId)) {
+        deliveredReplies.add(input.deliveryId);
+        return Promise.resolve(true);
+      }
       if (!engine.isConversationIdle?.() || !input.text.trim() || input.text.length > 32_000 || deliveredReplies.size >= 256) return Promise.resolve(false);
       deliveredReplies.add(input.deliveryId);
       const cleanText = formatVoiceReferenceText(input.text);

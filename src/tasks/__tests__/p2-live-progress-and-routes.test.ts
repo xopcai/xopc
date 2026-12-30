@@ -252,7 +252,7 @@ describe('P2: Durable live progress, worker history, parked superseding, and aut
     const activityRes = await tool.execute('call-1', {
       command: 'get',
       taskId,
-      section: 'activity',
+      view: 'activity',
     });
     const activityJson = JSON.parse((activityRes.content[0] as { text: string }).text);
     expect(activityJson.ok).toBe(true);
@@ -261,7 +261,7 @@ describe('P2: Durable live progress, worker history, parked superseding, and aut
     const historyRes = await tool.execute('call-2', {
       command: 'get',
       taskId,
-      section: 'history',
+      view: 'history',
       limit: 2,
     });
     const historyJson = JSON.parse((historyRes.content[0] as { text: string }).text);

@@ -373,7 +373,7 @@ function createProjectCommand(ctx: CLIContext): Command {
             return;
           }
           for (const task of tasks) {
-            console.log(`${task.id} [${task.phase}] ${task.title}`);
+            console.log(`${task.id} [${task.status}] ${task.title}`);
           }
         });
       }),
@@ -412,7 +412,7 @@ function createProjectCommand(ctx: CLIContext): Command {
             project: detailed,
             milestones,
             updates,
-            tasks: tasks.map((t) => ({ id: t.id, title: t.title, phase: t.phase, updatedAt: t.updatedAt })),
+            tasks: tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, updatedAt: t.updatedAt })),
             sessionKeys,
             counts: {
               milestones: milestones.length,
@@ -429,7 +429,7 @@ function createProjectCommand(ctx: CLIContext): Command {
           console.log(`\nMilestones (${milestones.length}):`);
           for (const m of milestones) console.log(`  - [${m.status}] ${m.title}`);
           console.log(`\nTasks (${tasks.length}):`);
-          for (const t of tasks) console.log(`  - ${t.id} [${t.phase}] ${t.title}`);
+          for (const t of tasks) console.log(`  - ${t.id} [${t.status}] ${t.title}`);
           console.log(`\nRecent Updates (${updates.length}):`);
           for (const u of updates) console.log(`  - [${u.health}] ${u.summary}`);
           console.log(`\nSessions (${sessionKeys.length}): ${sessionKeys.join(', ') || 'none'}`);

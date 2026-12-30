@@ -21,7 +21,7 @@ struct ContextWork: Decodable, Equatable, Sendable {
 struct ContextWorkItem: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
-    let phase: String?
+    let status: String?
 }
 
 struct ContextSource: Decodable, Equatable, Identifiable, Sendable {
@@ -40,7 +40,7 @@ struct ContextSourceOrigin: Decodable, Equatable, Sendable {
 struct ContextDelegatedTask: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
-    let phase: String
+    let status: String
     let runStatus: String?
 }
 

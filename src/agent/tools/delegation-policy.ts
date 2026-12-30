@@ -1,8 +1,17 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
-export const DELEGATION_CAPABILITIES = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read', 'local_write', 'command', 'browser'] as const;
+export const DELEGATION_CAPABILITIES = [
+  'local_read',
+  'web_read',
+  'knowledge_read',
+  'skills_read',
+  'external_read',
+  'local_write',
+  'command',
+  'browser',
+] as const;
 export type DelegationCapability = typeof DELEGATION_CAPABILITIES[number];
-export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'implement' | 'browser' | 'custom';
+export type DelegationMode = 'general' | 'readonly' | 'browser' | 'coding';
 
 /** Host-owned classifications. New tools fail closed until classified. */
 export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCapability>> = {
@@ -15,19 +24,29 @@ export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCap
   browser: 'browser',
 };
 
-const RESEARCH: DelegationCapability[] = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read'];
+const GENERAL: DelegationCapability[] = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read'];
+const READONLY: DelegationCapability[] = ['local_read', 'knowledge_read', 'skills_read'];
 
 export function delegationCapabilities(mode: DelegationMode, requested?: DelegationCapability[]): Set<DelegationCapability> {
-  const ceiling: DelegationCapability[] = mode === 'implement' ? [...RESEARCH, 'local_write', 'command', 'browser']
-    : mode === 'browser' ? ['browser']
-      : mode === 'custom' ? [...RESEARCH, 'browser']
-        : mode === 'research' ? RESEARCH : ['local_read'];
-  const defaults = mode === 'implement' ? ceiling.filter(capability => capability !== 'browser')
-    : mode === 'custom' ? [] : ceiling;
+  const ceiling: DelegationCapability[] = mode === 'coding'
+    ? [...GENERAL, 'local_write', 'command', 'browser']
+    : mode === 'browser'
+      ? ['browser']
+      : mode === 'readonly'
+        ? READONLY
+        : GENERAL;
+  const defaults = mode === 'coding'
+    ? ceiling.filter(capability => capability !== 'browser')
+    : ceiling;
   return new Set((requested ?? defaults).filter(capability => ceiling.includes(capability)));
 }
 
-export function resolveDelegationTools(parentNames: readonly string[], mode: DelegationMode, requested?: string[], capabilities?: DelegationCapability[]) {
+export function resolveDelegationTools(
+  parentNames: readonly string[],
+  mode: DelegationMode,
+  requested?: string[],
+  capabilities?: DelegationCapability[],
+) {
   const parent = new Set(parentNames);
   const allowed = delegationCapabilities(mode, capabilities);
   const granted: string[] = [];

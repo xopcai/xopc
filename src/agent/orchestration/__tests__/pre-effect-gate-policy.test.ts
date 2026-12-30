@@ -22,7 +22,7 @@ describe('PreEffectGatePolicy', () => {
         expectedConversationId: 'conv-1',
         expectedAssignmentEpoch: 1,
         readState: () => ({
-          task: { phase: 'closed', resolution: 'cancelled' },
+          task: { status: 'cancelled' },
           conversationState: { assignmentEpoch: 2, activeConversationId: 'conv-2' },
         }),
       },
@@ -48,7 +48,7 @@ describe('PreEffectGatePolicy', () => {
 
   it('blocks non-read-only tools when task assignmentEpoch changes (reassignment)', async () => {
     let state: TaskEffectLivenessState = {
-      task: { phase: 'active', resolution: null },
+      task: { status: 'running' },
       run: { status: 'running' },
       conversationState: { assignmentEpoch: 3, activeConversationId: 'conv-exec-1' },
     };
@@ -81,7 +81,7 @@ describe('PreEffectGatePolicy', () => {
         expectedConversationId: 'conv-9',
         expectedAssignmentEpoch: 1,
         readState: () => ({
-          task: { phase: 'closed', resolution: 'cancelled' },
+          task: { status: 'cancelled' },
           conversationState: { assignmentEpoch: 1, activeConversationId: 'conv-9' },
         }),
       },
@@ -89,7 +89,7 @@ describe('PreEffectGatePolicy', () => {
     const blockedTask = await cancelledTaskPolicy.beforeToolCall(beforeCtx('mcp__slack__post_message', { text: 'hi' }));
     expect(blockedTask?.block).toBe(true);
     expect(blockedTask?.terminate).toBe(true);
-    expect(blockedTask?.reason).toContain('closed:cancelled');
+    expect(blockedTask?.reason).toContain('cancelled');
 
     const cancelledRunPolicy = createPreEffectGatePolicy({
       taskGuard: {
@@ -98,7 +98,7 @@ describe('PreEffectGatePolicy', () => {
         expectedConversationId: 'conv-10',
         expectedAssignmentEpoch: 1,
         readState: () => ({
-          task: { phase: 'active', resolution: null },
+          task: { status: 'running' },
           run: { status: 'cancelled' },
           conversationState: { assignmentEpoch: 1, activeConversationId: 'conv-10' },
         }),
@@ -117,7 +117,7 @@ describe('PreEffectGatePolicy', () => {
         expectedConversationId: 'conv-old',
         expectedAssignmentEpoch: 2,
         readState: () => ({
-          task: { phase: 'active', resolution: null },
+          task: { status: 'running' },
           conversationState: { assignmentEpoch: 2, activeConversationId: 'conv-new' },
         }),
       },
@@ -137,7 +137,7 @@ describe('PreEffectGatePolicy', () => {
         expectedConversationId: 'conv-12',
         expectedAssignmentEpoch: 1,
         readState: () => ({
-          task: { phase: 'active', resolution: null },
+          task: { status: 'running' },
           run: { status: 'succeeded' },
           conversationState: { assignmentEpoch: 1, activeConversationId: 'conv-12' },
         }),

@@ -15,6 +15,7 @@ import { selectOverviewTasks } from '@/features/projects/project-overview-model'
 import { taskCopy } from '@/features/tasks/task-copy';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { taskTextForDisplay } from '@/features/tasks/task-result-presentation';
+import { formatTaskStatus } from '@/features/tasks/task-status';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { withDetailReturnTo } from '@/lib/navigation-return';
@@ -76,7 +77,7 @@ export function ProjectOverviewTab({
     updatedAt?: number;
   }> = operatingView?.blockers ?? [];
   const overviewTasks = selectOverviewTasks(operatingView?.tasks ?? []);
-  const movingTaskCount = operatingView?.tasks.filter((task) => ['queued', 'running', 'waiting', 'verifying'].includes(task.operationalState)).length ?? 0;
+  const movingTaskCount = operatingView?.tasks.filter((task) => task.status === 'queued' || task.status === 'running' || task.status === 'waiting_user').length ?? 0;
   const statusLabel = (status: string) => pm.statuses[status as keyof typeof pm.statuses] ?? status;
   const attentionKindLabel = (kind: string): string => {
     const known = pm.overview.attentionKinds[kind as keyof typeof pm.overview.attentionKinds];
@@ -176,9 +177,8 @@ export function ProjectOverviewTab({
                 >
                   <div className="flex min-w-0 items-center justify-between gap-3">
                     <span className="min-w-0 truncate text-sm font-medium text-fg">{item.title}</span>
-                    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', item.attention.length ? 'bg-warning/10 text-warning' : 'bg-surface-hover text-fg-muted')}>
-                      {pm.board.phases[item.phase]}
-                      {item.operationalState !== 'idle' ? ` · ${pm.board.operationalStates[item.operationalState]}` : ''}
+                    <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium', item.attention.length || item.status === 'waiting_user' || item.status === 'failed' ? 'bg-warning/10 text-warning' : 'bg-surface-hover text-fg-muted')}>
+                      {formatTaskStatus(item.status, language)}
                     </span>
                   </div>
                   {item.attention[0] ? <p className="mt-1 line-clamp-2 text-sm leading-5 text-fg-muted">{item.attention[0].summary}</p> : null}

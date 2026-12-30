@@ -97,7 +97,7 @@ type RecurringTaskRow = {
   project_id: string | null;
   title: string;
   body: string | null;
-  phase: string;
+  status: string;
   delegated: number;
   attention_status: RecurringAttentionStatus;
   ended_reason: RecurringEndedReason | null;
@@ -139,9 +139,9 @@ function mapRecurringRow(row: RecurringTaskRow): TrackedMatterRecord {
     title: row.title,
     objective: row.objective ?? row.title,
     summary: row.body ?? row.objective ?? row.title,
-    lifecycleStatus: resolveTwoStateLifecycle(row.phase),
+    lifecycleStatus: resolveTwoStateLifecycle(row.status),
     delegated: row.delegated !== 0,
-    attentionStatus: row.phase === 'closed' ? 'none' : row.attention_status,
+    attentionStatus: row.status === 'completed' || row.status === 'cancelled' ? 'none' : row.attention_status,
     ...(row.ended_reason ? { endedReason: row.ended_reason } : {}),
     ...(row.expires_at != null ? { expiresAt: row.expires_at } : {}),
     ...(row.resume_after != null ? { resumeAfter: row.resume_after } : {}),
@@ -183,7 +183,7 @@ function mapTriggerRow(row: TaskTriggerRow): TaskTriggerRecord {
 }
 
 const RECURRING_SELECT = `
-  SELECT t.task_id, t.owner_id, t.project_id, t.title, t.body, t.phase,
+  SELECT t.task_id, t.owner_id, t.project_id, t.title, t.body, t.status,
          t.delegated, t.attention_status, t.ended_reason, t.expires_at, t.resume_after,
          t.version, t.created_at, t.updated_at,
          c.objective,
@@ -233,10 +233,10 @@ export function createRecurringTask(input: {
 
     db.prepare(`
       INSERT INTO tasks (
-        task_id, creation_idempotency_key, project_id, title, body, phase, priority,
+        task_id, creation_idempotency_key, project_id, title, body, status, priority,
         owner_id, delegate_agent_id, source, latest_contract_version, version,
         created_at, updated_at, mode, delegated, expires_at, attention_status
-      ) VALUES (?, ?, ?, ?, ?, 'active', 'normal', ?, ?, ?, 1, 1, ?, ?, 'recurring', ?, ?, 'none')
+      ) VALUES (?, ?, ?, ?, ?, 'running', 'normal', ?, ?, ?, 1, 1, ?, ?, 'recurring', ?, ?, 'none')
     `).run(
       taskId,
       input.creationIdempotencyKey ?? null,
@@ -310,15 +310,15 @@ export function listRecurringTasks(
     clauses.push('t.delegated = 1');
   }
   if (options.status === 'active') {
-    clauses.push("t.phase <> 'closed'");
+    clauses.push("t.status NOT IN ('completed', 'cancelled')");
   } else if (options.status === 'ended') {
-    clauses.push("t.phase = 'closed'");
+    clauses.push("t.status IN ('completed', 'cancelled')");
   }
 
   const rows = getSqliteDatabase().prepare(`
     ${RECURRING_SELECT}
     WHERE ${clauses.join(' AND ')}
-    ORDER BY CASE WHEN t.attention_status = 'needs_user' AND t.phase <> 'closed' THEN 0 ELSE 1 END ASC,
+    ORDER BY CASE WHEN t.attention_status = 'needs_user' AND t.status NOT IN ('completed', 'cancelled') THEN 0 ELSE 1 END ASC,
              t.updated_at DESC
     LIMIT ?
   `).all(...params, limit) as RecurringTaskRow[];
@@ -335,9 +335,9 @@ export function countRecurringTasks(
     clauses.push('delegated = 1');
   }
   if (options.status === 'active') {
-    clauses.push("phase <> 'closed'");
+    clauses.push("status NOT IN ('completed', 'cancelled')");
   } else if (options.status === 'ended') {
-    clauses.push("phase = 'closed'");
+    clauses.push("status IN ('completed', 'cancelled')");
   }
   const row = getSqliteDatabase().prepare(
     `SELECT COUNT(*) AS cnt FROM tasks WHERE ${clauses.join(' AND ')}`,
@@ -403,18 +403,17 @@ export function endRecurringTask(input: {
     if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) {
       return { ok: false as const, reason: 'version_conflict' as const };
     }
-    const resolution = input.reason === 'user_stopped' ? 'cancelled' : 'done';
+    const terminalStatus = input.reason === 'user_stopped' ? 'cancelled' : 'completed';
     db.prepare(`
       UPDATE tasks
-      SET phase = 'closed',
-          resolution = ?,
+      SET status = ?,
           ended_reason = ?,
           attention_status = 'none',
           closed_at = ?,
           version = version + 1,
           updated_at = ?
       WHERE task_id = ?
-    `).run(resolution, input.reason, now, now, input.taskId);
+    `).run(terminalStatus, input.reason, now, now, input.taskId);
 
     db.prepare(`
       UPDATE task_triggers
@@ -463,8 +462,7 @@ export function reopenRecurringTask(input: {
 
     db.prepare(`
       UPDATE tasks
-      SET phase = 'active',
-          resolution = NULL,
+      SET status = 'running',
           ended_reason = NULL,
           closed_at = NULL,
           resume_after = ?,
@@ -508,7 +506,7 @@ export function reopenRecurringTask(input: {
 export function expireDueTrackedTasks(now = Date.now(), limit = 50): number {
   const rows = getSqliteDatabase().prepare(`
     SELECT task_id FROM tasks
-    WHERE mode = 'recurring' AND phase <> 'closed' AND expires_at IS NOT NULL AND expires_at <= ?
+    WHERE mode = 'recurring' AND status NOT IN ('completed', 'cancelled') AND expires_at IS NOT NULL AND expires_at <= ?
     ORDER BY expires_at ASC
     LIMIT ?
   `).all(now, Math.max(1, Math.min(limit, 200))) as Array<{ task_id: string }>;
@@ -582,7 +580,7 @@ export function listDueScheduleTaskTriggers(
 ): Array<{ trigger: TaskTriggerRecord; matter: TrackedMatterRecord }> {
   const rows = getSqliteDatabase().prepare(`
     SELECT tr.*, t.owner_id AS m_owner_id, t.project_id AS m_project_id, t.title AS m_title,
-           t.body AS m_body, t.phase AS m_phase, t.delegated AS m_delegated,
+           t.body AS m_body, t.status AS m_status, t.delegated AS m_delegated,
            t.attention_status AS m_attention_status, t.ended_reason AS m_ended_reason,
            t.expires_at AS m_expires_at, t.resume_after AS m_resume_after,
            t.version AS m_version, t.created_at AS m_created_at, t.updated_at AS m_updated_at,
@@ -595,7 +593,7 @@ export function listDueScheduleTaskTriggers(
       AND tr.consumed = 0
       AND tr.next_run_at_ms IS NOT NULL
       AND tr.next_run_at_ms <= ?
-      AND t.phase <> 'closed'
+      AND t.status NOT IN ('completed', 'cancelled')
     ORDER BY tr.next_run_at_ms ASC
     LIMIT ?
   `).all(now, Math.max(1, Math.min(limit, 100))) as Array<TaskTriggerRow & {
@@ -603,7 +601,7 @@ export function listDueScheduleTaskTriggers(
     m_project_id: string | null;
     m_title: string;
     m_body: string | null;
-    m_phase: string;
+    m_status: string;
     m_delegated: number;
     m_attention_status: RecurringAttentionStatus;
     m_ended_reason: RecurringEndedReason | null;
@@ -623,7 +621,7 @@ export function listDueScheduleTaskTriggers(
       project_id: row.m_project_id,
       title: row.m_title,
       body: row.m_body,
-      phase: row.m_phase,
+      status: row.m_status,
       delegated: row.m_delegated,
       attention_status: row.m_attention_status,
       ended_reason: row.m_ended_reason,
@@ -647,7 +645,7 @@ export function getNextDueScheduleTaskTriggerAtMs(): number | null {
       AND tr.enabled = 1
       AND tr.consumed = 0
       AND tr.next_run_at_ms IS NOT NULL
-      AND t.phase <> 'closed'
+      AND t.status NOT IN ('completed', 'cancelled')
   `).get() as { next_ms?: number | null } | undefined;
   return typeof row?.next_ms === 'number' ? row.next_ms : null;
 }
@@ -776,7 +774,7 @@ export function findMatchingEventTriggers(
     'tr.enabled = 1',
     'tr.consumed = 0',
     'tr.armed_at_ms < ?',
-    "t.phase <> 'closed'",
+    "t.status NOT IN ('completed', 'cancelled')",
   ];
   const params: Array<string | number> = [event.occurredAtMs];
   if (ownerId) {

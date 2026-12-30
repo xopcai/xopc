@@ -29,7 +29,6 @@ export const PURE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'fetch_text',
   'web_search',
   'wait_async',
-  'research_checkpoint',
   'update_plan',
   'companion_project_list',
   'companion_project_read',

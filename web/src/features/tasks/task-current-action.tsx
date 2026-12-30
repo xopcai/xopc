@@ -39,7 +39,7 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
       || (wait.kind === 'approval' && typeof wait.condition.capability === 'string'))
       && wait.condition.type !== 'connection')
     : [];
-  const needsAttention = detail.presentation.status === 'needsUser';
+  const needsAttention = detail.presentation.status === 'waiting_user';
   const receipt = currentTaskReceipt(detail);
   const activeRun = detail.runs.find((run) => !run.parentRunId && ['queued', 'running', 'waiting', 'verifying'].includes(run.status));
   const activeProgress: Partial<Record<TaskRunStatus, string>> = {
@@ -50,13 +50,14 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
     waiting: zh ? '任务正在等待继续。' : 'The task is waiting to resume.',
     verifying: zh ? '正在检查执行结果。' : 'Checking the result.',
   };
+  const isTerminal = detail.status === 'completed' || detail.status === 'cancelled';
   const summary = taskTextForDisplay(detail.presentation.reason ?? pausedWait?.reason ?? detail.waits[0]?.reason
-    ?? (detail.task.phase === 'closed'
-      ? receipt?.summary ?? (zh ? '任务已关闭，可查看交付物与执行结果。' : 'The task is closed. Review its deliverables and results.')
-      : detail.task.phase === 'review'
-        ? (zh ? '请检查交付物并勾选通过的验收项。' : 'Review the deliverables and check the criteria that pass.')
+    ?? (detail.status === 'cancelled'
+      ? receipt?.summary ?? (zh ? '任务已取消。' : 'The task was cancelled.')
+      : isTerminal
+        ? receipt?.summary ?? (zh ? '任务已完成，可查看交付物与执行结果。' : 'The task has completed. Review its deliverables and results.')
         : (activeRun && activeProgress[activeRun.status]) ?? receipt?.summary
-          ?? (zh ? '任务尚未开始，可开始执行或设置执行时间。' : 'Start the task or set an execution time.')), language);
+          ?? (zh ? '任务已排队，可立即开始执行或设置执行时间。' : 'The task is queued. Start it now or set an execution time.')), language);
 
   const primaryFollowUp = detail.oneShotFollowUps?.[0];
 
@@ -133,7 +134,7 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
       <h2 className="text-sm font-semibold text-fg">{needsAttention
         ? (zh ? '需要你处理' : 'Your action needed')
         : (zh ? '当前进展' : 'Current progress')}{actionableWaits.length > 1 ? ` · ${actionableWaits.length}` : ''}</h2>
-      {showDiscussAction && detail.task.phase !== 'closed' && (
+      {showDiscussAction && !isTerminal && (
         <Button
           type="button"
           variant="ghost"

@@ -119,49 +119,49 @@ describe('AsyncHandleRegistry', () => {
     const owner = `conv-restart-${crypto.randomUUID()}`;
     const firstInstance = new AsyncHandleRegistry();
     firstInstance.register({
-      id: 'sub-research-1',
+      id: 'sub-general-1',
       owner,
       kind: 'subagent',
-      label: 'research: inspect pricing',
+      label: 'general: inspect pricing',
       detached: true,
-      details: { mode: 'research', goal: 'inspect pricing', resumeId: 'ckpt-123' },
+      details: { mode: 'general', goal: 'inspect pricing' },
     });
     firstInstance.register({
-      id: 'sub-impl-1',
+      id: 'sub-coding-1',
       owner,
       kind: 'subagent',
-      label: 'implement: refactor api',
+      label: 'coding: refactor api',
       detached: true,
-      details: { mode: 'implement', goal: 'refactor api', environmentId: 'env-9', workspace: '/tmp/wt-9' },
+      details: { mode: 'coding', goal: 'refactor api', environmentId: 'env-9', workspace: '/tmp/wt-9' },
     });
 
     // Simulate process restart with a fresh AsyncHandleRegistry instance backed by the same SQLite DB.
     const restarted = new AsyncHandleRegistry();
-    const research = restarted.get(owner, 'sub-research-1');
-    expect(research).toMatchObject({
-      id: 'sub-research-1',
+    const general = restarted.get(owner, 'sub-general-1');
+    expect(general).toMatchObject({
+      id: 'sub-general-1',
       status: 'interrupted',
       acknowledged: true,
-      details: expect.objectContaining({ mode: 'research', resumeId: 'ckpt-123', resumable: true }),
+      details: expect.objectContaining({ mode: 'general', resumable: false }),
     });
-    expect(research?.summary).toContain('Research checkpoint ckpt-123 is saved');
+    expect(general?.summary).toContain('Sub-agent interrupted after restart');
 
-    const impl = restarted.get(owner, 'sub-impl-1');
-    expect(impl).toMatchObject({
-      id: 'sub-impl-1',
+    const coding = restarted.get(owner, 'sub-coding-1');
+    expect(coding).toMatchObject({
+      id: 'sub-coding-1',
       status: 'interrupted',
-      details: expect.objectContaining({ mode: 'implement', environmentId: 'env-9', resumable: false }),
+      details: expect.objectContaining({ mode: 'coding', environmentId: 'env-9', resumable: false }),
     });
-    expect(impl?.summary).toContain('/tmp/wt-9');
+    expect(coding?.summary).toContain('/tmp/wt-9');
 
     const snapshot = restarted.snapshotForSession(owner);
     expect(snapshot.activeCount).toBe(0);
-    expect(snapshot.interrupted.map((item) => item.id).sort()).toEqual(['sub-impl-1', 'sub-research-1']);
+    expect(snapshot.interrupted.map((item) => item.id).sort()).toEqual(['sub-coding-1', 'sub-general-1']);
 
     // Dismissing an interrupted handle removes it from the active interrupted banner durably.
-    restarted.dismiss(owner, 'sub-impl-1');
+    restarted.dismiss(owner, 'sub-coding-1');
     const afterDismiss = new AsyncHandleRegistry().snapshotForSession(owner);
-    expect(afterDismiss.interrupted.map((item) => item.id)).toEqual(['sub-research-1']);
+    expect(afterDismiss.interrupted.map((item) => item.id)).toEqual(['sub-general-1']);
   });
 });
 

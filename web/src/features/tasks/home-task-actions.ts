@@ -4,8 +4,7 @@ export function taskRetryMessage(result: TaskRetryResult, language: 'zh' | 'en')
   const zh = language === 'zh';
   switch (result.status) {
     case 'queued': return zh ? '任务已排队。' : 'Task queued.';
-    case 'running':
-    case 'verifying': return zh ? '任务正在处理。' : 'Task is in progress.';
+    case 'running': return zh ? '任务正在处理。' : 'Task is in progress.';
     case 'waiting': return zh ? '任务正在等待所需操作。' : 'The task is waiting for a required action.';
     case 'succeeded': return zh ? '任务已完成。' : 'Task completed.';
     case 'failed': return zh ? '这次重试未完成，请查看任务详情。' : 'The retry failed. Review the task details.';

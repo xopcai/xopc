@@ -36,8 +36,8 @@ describe('MCP product delivery and clickable links', () => {
       ok: true,
       runId: 'run-9',
       model: {
-        operationalState: 'running',
-        task: { id: 'task-42', title: 'Ship feature', phase: 'ready', version: 2 },
+        status: 'running',
+        task: { id: 'task-42', title: 'Ship feature', status: 'running', version: 2 },
       },
     };
     const taskDelivery = deliveryForMcpCapabilityResult('xopc.tasks.create', taskPayload);
@@ -52,8 +52,8 @@ describe('MCP product delivery and clickable links', () => {
     // Tasks list unwraps items[].task
     const taskList = deliveryForMcpCapabilityResult('xopc.tasks.list', {
       items: [
-        { task: { id: 't1', title: 'Alpha', phase: 'ready' } },
-        { task: { id: 't2', title: 'Beta', phase: 'backlog' } },
+        { task: { id: 't1', title: 'Alpha', status: 'queued' } },
+        { task: { id: 't2', title: 'Beta', status: 'running' } },
       ],
     });
     expect(taskList?.presentation).toMatchObject({

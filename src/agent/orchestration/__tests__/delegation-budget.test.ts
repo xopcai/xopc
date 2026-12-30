@@ -11,27 +11,27 @@ const turn = { toolResults: [{}] } as any;
 
 describe('delegation budgets', () => {
   it('preserves standard defaults and lets call overrides retain tier token/time limits', () => {
-    expect(resolveDelegationBudget().limits).toMatchObject({ maxToolCalls: 30, maxTotalTokens: 100000, timeoutMs: 300000 });
-    expect(resolveDelegationBudget('deep', 40).limits).toMatchObject({ maxToolCalls: 40, maxTotalTokens: 350000, timeoutMs: 900000 });
-    expect(resolveDelegationBudget('light', 100, 500000).limits).toMatchObject({ maxToolCalls: 80, timeoutMs: 120000 });
+    expect(resolveDelegationBudget().limits).toMatchObject({ maxToolCalls: 50, maxTotalTokens: 300000, timeoutMs: 600000 });
+    expect(resolveDelegationBudget('deep', 40).limits).toMatchObject({ maxToolCalls: 40, maxTotalTokens: 600000, timeoutMs: 1200000 });
+    expect(resolveDelegationBudget('light', 100, 500000).limits).toMatchObject({ maxToolCalls: 80, timeoutMs: 180000 });
   });
 
   it('warns browser tasks once while there is still room to act and verify', async () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
     for (let n = 0; n < 4; n++) {
-      budget.addTokens(10_000);
+      budget.addTokens(30_000);
       budget.policy.shouldStopAfterTurn(turn);
       expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
     }
-    budget.addTokens(10_000);
+    budget.addTokens(30_000);
     expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
     expect(budget.policy.takeContinuationMessage?.()).toContain('leave room to verify');
     expect(budget.snapshot().handoffRequested).toBe(false);
     expect(await budget.policy.beforeToolCall(call)).toBeUndefined();
-    budget.addTokens(10_000);
+    budget.addTokens(30_000);
     budget.policy.shouldStopAfterTurn(turn);
     expect(budget.policy.takeContinuationMessage?.()).toBeUndefined();
-    budget.addTokens(20_000);
+    budget.addTokens(60_000);
     budget.policy.shouldStopAfterTurn(turn);
     expect(budget.policy.takeContinuationMessage?.()).toContain('Do not call more tools');
     expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
@@ -61,18 +61,18 @@ describe('delegation budgets', () => {
 
   it('distinguishes cumulative tokens from context size and stops at the hard limit', async () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    budget.addTokens(45000);
-    budget.addTokens(45000);
+    budget.addTokens(135000);
+    budget.addTokens(135000);
     expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
-    expect(budget.snapshot()).toMatchObject({ usage: { totalTokens: 90000 }, handoffReason: 'total_tokens' });
-    budget.addTokens(12000);
+    expect(budget.snapshot()).toMatchObject({ usage: { totalTokens: 270000 }, handoffReason: 'total_tokens' });
+    budget.addTokens(36000);
     expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true, terminate: true });
     expect(budget.snapshot().stopReason).toBe('total_tokens');
   });
 
   it('lets a browser report its observed result in the reserved reply while enforcing the same limits', async () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
-    budget.addTokens(85000);
+    budget.addTokens(255000);
     expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
     const message = budget.policy.takeContinuationMessage?.();
     expect(message).toContain('the format requested by the task');
@@ -86,10 +86,10 @@ describe('delegation budgets', () => {
   it('distinguishes elapsed time, failed tools and model turns', async () => {
     let time = 0;
     const timed = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {}, () => time);
-    time = 100000;
+    time = 150000;
     timed.policy.shouldStopAfterTurn(turn);
     expect(timed.snapshot().handoffReason).toBe('timeout');
-    time = 120000;
+    time = 180000;
     expect(await timed.policy.beforeToolCall(call)).toMatchObject({ terminate: true });
     expect(timed.snapshot().stopReason).toBe('timeout');
     const failed = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
@@ -109,7 +109,7 @@ describe('delegation budgets', () => {
     await blocked.policy.beforeToolCall(call);
     expect(blocked.snapshot()).toMatchObject({ stopReason: 'parent_policy', stopMessage: 'Parent call limit reached' });
     const complete = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    complete.addTokens(85000);
+    complete.addTokens(255000);
     expect(complete.policy.shouldStopAfterTurn({ toolResults: [] } as any)).toBe(false);
     expect(complete.snapshot().handoffRequested).toBe(false);
   });
@@ -117,17 +117,17 @@ describe('delegation budgets', () => {
   it('rechecks elapsed limits at dispatch after a handoff has been queued', () => {
     let time = 0;
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {}, () => time);
-    time = 100000;
+    time = 150000;
     budget.policy.shouldStopAfterTurn(turn);
     expect(budget.policy.takeContinuationMessage?.()).toContain('handoff');
-    time = 120000;
+    time = 180000;
     expect(budget.policy.beforeModelRequest?.()).toContain('timeout');
     expect(budget.snapshot().stopReason).toBe('timeout');
   });
 
   it('allows only one handoff dispatch even if recovery retries before a finish hook', () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    budget.addTokens(85000);
+    budget.addTokens(255000);
     budget.policy.shouldStopAfterTurn(turn);
     expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
     expect(budget.policy.beforeModelRequest?.()).toContain('already attempted');
@@ -135,12 +135,12 @@ describe('delegation budgets', () => {
 
   it('rejects dispatch after a queued handoff reaches tokens or Credit exhaustion', () => {
     const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    budget.addTokens(85000);
+    budget.addTokens(255000);
     budget.policy.shouldStopAfterTurn(turn);
-    budget.addTokens(15000);
+    budget.addTokens(45000);
     expect(budget.policy.beforeModelRequest?.()).toContain('total_tokens');
     const credit = createDelegationBudgetPolicy(resolveDelegationBudget(), {});
-    credit.addTokens(85000);
+    credit.addTokens(255000);
     credit.policy.shouldStopAfterTurn(turn);
     credit.stop('credit_budget', 'credit_budget_exhausted');
     expect(credit.policy.beforeModelRequest?.()).toBe('credit_budget_exhausted');
@@ -150,9 +150,9 @@ describe('delegation budgets', () => {
 it('queues a handoff at tool admission before a long read can start, without stopping the summary', async () => {
   let time = 0;
   const budget = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {}, () => time);
-  time = 96_000;
+  time = 144_000;
   expect(budget.researchRemainingMs()).toBe(0);
-  expect(budget.remainingMs()).toBe(24_000);
+  expect(budget.remainingMs()).toBe(36_000);
   expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
   expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
   expect(budget.policy.takeContinuationMessage?.()).toContain('handoff');
@@ -160,20 +160,9 @@ it('queues a handoff at tool admission before a long read can start, without sto
   expect(budget.policy.shouldStopAfterTurn({ toolResults: [] } as any)).toBe(true);
 });
 
-it('allows a final checkpoint before handoff dispatch but no tools during the summary', async () => {
-  let time = 0;
-  const budget = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {}, () => time);
-  time = 96_000;
-  const checkpoint = { ...call, toolCall: { ...call.toolCall, name: 'research_checkpoint' } };
-  expect(await budget.policy.beforeToolCall(checkpoint)).toBeUndefined();
-  expect(budget.snapshot().usage.toolCalls).toBe(0);
-  budget.policy.beforeModelRequest?.();
-  expect(await budget.policy.beforeToolCall(checkpoint)).toMatchObject({ block: true });
-});
-
 it('reserves a final response before another expensive turn would overshoot', async () => {
   const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
-  for (const tokens of [12_000, 15_000, 17_000, 20_000]) budget.addTokens(tokens);
+  for (const tokens of [40_000, 50_000, 50_000, 60_000]) budget.addTokens(tokens);
   expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
   expect(budget.snapshot().handoffReason).toBe('total_tokens');
   expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
@@ -225,8 +214,8 @@ it('discounts prompt cacheRead tokens so cached multi-turn research does not exh
     usage: { totalTokens: 25_000, rawTotalTokens: 115_000, cacheReadTokens: 100_000 },
   });
 
-  // Still stops runaway cache-only loops once discounted cacheRead reaches the hard cap.
-  budget.addTokens({ input: 0, output: 0, cacheRead: 300_000, totalTokens: 300_000 });
+  // Still stops runaway cache-only loops once discounted cacheRead reaches the hard cap (120k light limit).
+  budget.addTokens({ input: 0, output: 0, cacheRead: 1_000_000, totalTokens: 1_000_000 });
   expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true, terminate: true });
   expect(budget.snapshot().stopReason).toBe('total_tokens');
 });

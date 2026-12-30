@@ -18,8 +18,8 @@ describe('mobile project space', () => {
       ] });
       if (path.startsWith('/api/projects/')) return JSON.stringify({ project: { id: 'project 1', name: 'Project', status: 'active' } });
       if (path.startsWith('/api/tasks?')) return JSON.stringify({ total: 1, items: [{ task: {
-        id: 'task-1', title: 'Task', phase: 'ready', version: 1, projectId: 'project 1', priority: 'normal'
-      } }] });
+        id: 'task-1', title: 'Task', status: 'queued', version: 1, projectId: 'project 1', priority: 'normal'
+      }, status: 'queued' }] });
       if (path.startsWith('/api/notes?')) return JSON.stringify({ total: 1, items: [{
         id: 'note-1', title: 'Note', kind: 'thought', status: 'inbox', createdAt: 1, updatedAt: 2
       }] });

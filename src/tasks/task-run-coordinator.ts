@@ -1,6 +1,5 @@
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { TaskEvidence, TaskRunReceipt, ToolActivity, TurnOutcome } from '@xopcai/gateway-contract';
-import { taskCheckId } from '@xopcai/gateway-contract';
 
 import type { ExecutionContext } from './execution-context.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
@@ -32,6 +31,12 @@ import {
 } from '../agent/orchestration/turn-recovery.js';
 import { getExternalAgent } from '../agent/external/index.js';
 import { isTransientProviderErrorMessage } from '../providers/model-response.js';
+
+const RECOVERABLE_TIMEOUT_OR_ABORT_RE = /Model request was interrupted|Request was aborted|timed out|deadline expired|ECONNRESET|ETIMEDOUT/i;
+
+function isRecoverableTimeoutOrAbortMessage(summary: string): boolean {
+  return RECOVERABLE_TIMEOUT_OR_ABORT_RE.test(summary);
+}
 
 export class TaskRunCoordinator {
   readonly #evidence: TaskEvidence[] = [];
@@ -66,23 +71,24 @@ export class TaskRunCoordinator {
     if (!input.context.taskId) return undefined;
     const tasks = new TaskRepository();
     const task = tasks.get(input.context.taskId);
-    if (!task || (task.phase === 'closed' && task.resolution !== 'done')) return undefined;
+    if (!task || task.status === 'cancelled') return undefined;
     const runs = new TaskRunRepository();
     if (runs.listActiveWaits(task.id).length > 0) return undefined;
     let run = runs.get(input.runId);
     if (run && (run.taskId !== task.id || run.parentRunId
       || (run.conversationId && run.conversationId !== input.context.conversationId))) return undefined;
     if (!run) {
-      if (task.phase === 'closed') return undefined;
+      if (task.status === 'completed') return undefined;
       if (runs.getActiveRoot(task.id)) return undefined;
+      const isNonUserSystemOrigin = input.inputOrigin !== undefined
+        && input.inputOrigin.type !== 'endpoint'
+        && input.inputOrigin.type !== 'channel'
+        && !(input.inputOrigin.type === 'system' && input.inputOrigin.source === 'cli');
+      if (isNonUserSystemOrigin) return undefined;
       const agentId = task.delegateAgentId ?? input.context.agentId;
       if (!agentId) return undefined;
       run = runSqliteWriteTransaction(() => {
         if (tasks.require(task.id).version !== task.version) return undefined;
-        const userInitiated = input.inputOrigin?.type === 'endpoint' || input.inputOrigin?.type === 'channel'
-          || (input.inputOrigin?.type === 'system' && input.inputOrigin.source === 'cli');
-        if (userInitiated) tasks.authorizeAutomaticPhase(task.id);
-        else if (!tasks.automaticStartAllowed(task.id)) return undefined;
         const created = runs.create({
           id: input.runId,
           taskId: task.id,
@@ -95,8 +101,8 @@ export class TaskRunCoordinator {
           conversationId: input.context.conversationId,
           retryPolicy: { maxAttempts: 3 },
         });
-        if (task.phase !== 'active') {
-          tasks.setLifecycle({ taskId: task.id, expectedVersion: task.version, phase: 'active', runId: created.id });
+        if (task.status !== 'running') {
+          tasks.setStatus({ taskId: task.id, expectedVersion: task.version, status: 'running' });
         }
         return created;
       });
@@ -111,7 +117,6 @@ export class TaskRunCoordinator {
         conversationId: input.context.conversationId,
         query: task.contract?.objective ?? input.fallbackObjective,
         selectedItems: context.list(task.id),
-        authorizationSnapshot: { grants: context.listActiveGrants(task.id) },
       });
       const startNow = Date.now();
       const budgetDurationMs = task.contract?.delegationPolicy?.budget?.maxDurationMs;
@@ -255,18 +260,26 @@ export class TaskRunCoordinator {
       ? findUnconfirmedToolEffect(loadTranscriptRowsForSession(run.conversationId), recoveryOptions)
       : undefined;
 
+    const timeoutOrAbortFailure = status === 'failed' && !emptySuccess && isRecoverableTimeoutOrAbortMessage(input.summary);
     const safelyRetryable = isTransientProviderErrorMessage(input.summary)
-      || (emptySuccess && !selection?.incomplete && !this.#incompleteOutcome && task.contract?.acceptancePolicy === 'verified_auto' && isAssistantDelegatedTask(task.id));
+      || timeoutOrAbortFailure
+      || (emptySuccess && !selection?.incomplete && !this.#incompleteOutcome && isAssistantDelegatedTask(task.id));
     if (status === 'failed' && safelyRetryable && !unconfirmedEffects
       && this.#runs.scheduleContinuation({
         runId: run.id,
         expectedVersion: run.version,
         reason: 'model_failure',
-        message: [
-          emptySuccess ? 'The previous turn did not produce a result.' : 'The previous model request failed transiently.',
-          'Continue this same task from recorded completed operations. Do not replay external effects.',
-          'Finish only the remaining work.',
-        ].join('\n'),
+        message: timeoutOrAbortFailure
+          ? [
+              'The previous model request was interrupted or timed out before finishing the final answer.',
+              'Do NOT start new web searches, web fetches, or sub-agents unless a critical fact is completely missing.',
+              'Synthesize a clear, concise, well-cited Markdown final answer directly from the evidence already collected in this session.',
+            ].join('\n')
+          : [
+              emptySuccess ? 'The previous turn did not produce a result.' : 'The previous model request failed transiently.',
+              'Continue this same task from recorded completed operations. Do not replay external effects.',
+              'Finish only the remaining work.',
+            ].join('\n'),
       })) {
       return;
     }
@@ -285,16 +298,7 @@ export class TaskRunCoordinator {
       : zh ? (systemSummaries[resultSummary] ?? resultSummary) : resultSummary;
 
     const achieved = status === 'succeeded' && !unpublished && !selection?.incomplete && !this.#incompleteOutcome && !this.#failedChecks.size;
-    const criteria = task.contract?.acceptanceCriteria ?? [];
-    const checks: TaskRunReceipt['verification']['checks'] = criteria.map((criterion, index) => {
-      const checkId = taskCheckId(task.id, run.contractVersion, index);
-      const evidence = this.#evidence.filter(item => item.strength === 'verified' && (item.verifies?.includes(checkId)
-        || (criteria.indexOf(criterion) === criteria.lastIndexOf(criterion)
-          && (item.verifies?.includes(criterion) || (item.kind === 'test' && item.title === criterion)))));
-      return { criterion, checkId, evidenceTitles: evidence.map(item => item.title),
-        status: this.#failedChecks.has(criterion) ? 'failed' : evidence.length ? 'passed' : 'unverified',
-        method: evidence.length ? 'tool_verified' : 'unverified' };
-    });
+    const checks: TaskRunReceipt['verification']['checks'] = [];
 
     this.#application.completeRun({
       runId: run.id,

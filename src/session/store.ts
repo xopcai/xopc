@@ -873,6 +873,7 @@ export class SessionStore {
     key: string,
     result: CompactionResult,
     expectedSnapshot = loadCompactionSourceSnapshot(key),
+    options?: { allowTailAppends?: boolean },
   ): Promise<AgentMessage[]> {
     if (!expectedSnapshot) throw new Error(`Session not found: ${key}`);
     if (!result.compacted || !result.handover || !result.audit) {
@@ -904,15 +905,29 @@ export class SessionStore {
         firstKeptIndex: result.firstKeptIndex,
         tokensBefore: result.tokensBefore,
         tokensAfter: result.tokensAfter,
-      });
+      }, options);
       if (!appended) {
         throw new Error(`Session changed while compaction was running: ${key}`);
       }
+      const persisted = options?.allowTailAppends
+        ? (JSON.parse(appended.payload_json) as { messages: AgentMessage[]; tokensAfter: number })
+        : undefined;
+      const finalMessages = persisted?.messages ?? compacted;
+      if (persisted) {
+        result.messages = persisted.messages;
+        result.tokensAfter = persisted.tokensAfter;
+      }
       log.info(
-        { key, tokensBefore: result.tokensBefore, tokensAfter: result.tokensAfter, keptMessages: compacted.length },
+        {
+          key,
+          tokensBefore: result.tokensBefore,
+          tokensAfter: result.tokensAfter,
+          keptMessages: finalMessages.length,
+          carriedTailMessages: Math.max(0, finalMessages.length - compacted.length),
+        },
         'Session compacted',
       );
-      return compacted;
+      return finalMessages;
     });
   }
 
@@ -970,7 +985,7 @@ export class SessionStore {
       });
       executionOptions?.signal?.throwIfAborted();
       if (result.compacted) {
-        const compacted = await this.applyCompaction(key, result, snapshot);
+        const compacted = await this.applyCompaction(key, result, snapshot, { allowTailAppends: true });
         this.clearCompactionCheckpoint(key, checkpoint);
         await this.runCompactionHook('after', {
           conversationId: key,

@@ -218,19 +218,15 @@
       "addingBlocker": "添加中"
     },
     "board": {
-      "title": "任务看板",
-      "description": "按阶段管理任务；运行状态、等待条件和需要你处理的事项都会显示在卡片上。",
+      "title": "任务",
+      "description": "按执行状态查看项目任务；等待事项和需你处理的状态都会显示在卡片上。",
       "empty": "这里还没有任务",
-      "acceptanceCriteria": "{{count}} 条验收标准",
-      "blockedBy": "等待 {{count}} 个前置任务",
-      "actionFailed": "任务已发生变化或无法更新，看板已恢复。",
-      "moved": "任务已移动",
-      "undo": "撤销",
+      "actionFailed": "任务已发生变化或无法更新。",
       "create": "新建任务",
       "createTitle": "创建任务",
-      "createDescription": "把需要长期跟进的事情放进项目；创建后先留在「就绪」列，直到你让 xopc 开始。",
+      "createDescription": "把需要持续跟进的事情放进项目；创建后先处于「排队中」，随时可让 xopc 开始执行。",
       "objective": "任务目标",
-      "objectivePlaceholder": "例如：完成客户研究报告，并验证每一项结论。",
+      "objectivePlaceholder": "例如：完成客户研究报告，并整理关键结论。",
       "priority": "优先级",
       "priorityOptions": {
         "low": "低",
@@ -241,65 +237,30 @@
       "dueDate": "截止日期",
       "addFiles": "添加文件",
       "attachmentsDescription": "可拖拽文件，创建后会作为任务上下文",
-      "dependencies": "前置任务",
-      "dependenciesDescription": "所选任务全部完成后，xopc 才会开始推进当前任务。",
-      "linkDependencies": "关联前置任务",
-      "linkedDependencies": "已关联 {{count}} 个前置任务",
-      "dependencySearchPlaceholder": "搜索任务名称",
-      "noDependencyMatches": "没有匹配的任务",
-      "removeDependency": "移除前置任务：{{task}}",
-      "noDependencyCandidates": "项目中还没有可选的其他任务。",
       "optional": "（可选）",
       "cancel": "取消",
       "creating": "创建中…",
       "createFailed": "任务创建失败。",
       "actions": {
-        "ready": "标记就绪",
         "run": "开始推进",
         "resume": "继续推进",
         "pause": "暂停推进",
-        "review": "发起验收",
         "complete": "确认完成",
+        "cancel": "取消任务",
         "reopen": "重新打开"
       },
       "verification": {
-        "passed": "验收通过",
-        "failed": "验收未通过",
-        "unverified": "尚未验收"
+        "passed": "验证通过",
+        "failed": "验证未通过",
+        "unverified": "尚未验证"
       },
-      "views": {
-        "board": "看板",
-        "graph": "依赖图"
-      },
-      "graph": {
-        "showCompleted": "显示已完成",
-        "hideCompleted": "隐藏已完成",
-        "blockedChains": "只看阻塞链",
-        "allTasks": "查看全部",
-        "locateTask": "定位任务",
-        "openTask": "打开任务详情",
-        "empty": "当前筛选下没有可展示的任务",
-        "blockedBy": "仍在等待 {{count}} 个前置任务",
-        "connectHint": "从前置任务拖出连线到后续任务；选择连线可移除。",
-        "removeDependency": "移除依赖"
-      },
-      "phases": {
-        "backlog": "待规划",
-        "ready": "就绪",
-        "active": "进行中",
-        "review": "待验收",
-        "closed": "已关闭"
-      },
-      "operationalStates": {
-        "allocating": "正在分配",
-        "failed": "执行失败",
-        "cancelled": "执行已取消",
-        "idle": "空闲",
+      "statuses": {
         "queued": "排队中",
-        "running": "正在运行",
-        "waiting": "等待条件",
-        "verifying": "正在验证",
-        "blocked": "被阻塞"
+        "running": "执行中",
+        "waiting_user": "需你处理",
+        "completed": "已完成",
+        "failed": "已失败",
+        "cancelled": "已取消"
       }
     },
     "automations": {
@@ -333,7 +294,7 @@
         "session.attached_to_project": "会话已绑定",
         "session.detached_from_project": "会话已解绑",
         "task.created": "任务已创建",
-        "task.phase_changed": "任务阶段已变更",
+        "task.status_changed": "任务状态已变更",
         "automation.run_started": "自动化运行已启动",
         "automation.run_completed": "自动化运行已完成"
       },

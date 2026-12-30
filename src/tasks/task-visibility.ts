@@ -128,18 +128,12 @@ export function resolvePersonalSubmitVisibility(input: {
   ephemeral?: boolean;
   dueAt?: number;
   workspaceOutputs?: readonly string[];
-  expectedOutputs?: readonly string[];
-  acceptancePolicy?: string;
-  requiredSkills?: readonly string[];
   requestedAgentId?: string;
 }): TaskVisibility {
   if (!input.ephemeral) return 'durable';
   if (
     input.dueAt !== undefined
     || (input.workspaceOutputs?.length ?? 0) > 0
-    || (input.expectedOutputs?.length ?? 0) > 0
-    || input.acceptancePolicy === 'manual'
-    || (input.requiredSkills?.length ?? 0) > 0
     || Boolean(input.requestedAgentId?.trim())
   ) {
     return 'durable';

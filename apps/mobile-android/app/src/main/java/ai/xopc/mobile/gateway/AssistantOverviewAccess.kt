@@ -5,14 +5,12 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 internal data class AssistantWork(
-  val id: String, val title: String, val phase: String, val status: String,
-  val operationalState: String, val needsAttention: Boolean, val updatedAt: Long,
+  val id: String, val title: String, val status: String,
+  val presentationStatus: String, val needsAttention: Boolean, val updatedAt: Long,
 ) {
-  val ended: Boolean get() = phase == "closed" || operationalState in setOf("failed", "cancelled")
-  val isWorking: Boolean get() = !ended && !needsAttention &&
-    (status.ifBlank { operationalState.ifBlank { phase } } in setOf(
-      "allocating", "queued", "running", "verifying", "waiting", "in_progress",
-    ))
+  val displayStatus: String get() = presentationStatus.ifBlank { status }
+  val ended: Boolean get() = status in setOf("completed", "cancelled")
+  val isWorking: Boolean get() = !ended && !needsAttention && displayStatus in setOf("queued", "running")
 }
 internal data class AssistantWorkPage(val current: List<AssistantWork>, val history: List<AssistantWork>, val total: Int,
   val inboxPendingCount: Int = 0)
@@ -114,10 +112,17 @@ class AssistantOverviewAccess internal constructor(private val gateway: GatewayS
   private fun payload(path: String): JSONObject = JSONObject(gateway.request(path)).getJSONObject("payload")
 
   private fun tasks(rows: JSONArray) = rows.objects().map { row ->
-    val status = row.optJSONObject("presentation")?.optString("status").orEmpty()
-    AssistantWork(row.getString("id"), row.getString("title"), row.optString("phase"), status,
-      row.optString("operationalState"), row.optJSONObject("attention") != null || status in setOf("needsUser", "review"),
-      row.optLong("updatedAt"))
+    val status = row.optString("status")
+    val presentationStatus = row.optJSONObject("presentation")?.optString("status").orEmpty()
+    val effective = presentationStatus.ifBlank { status }
+    AssistantWork(
+      id = row.getString("id"),
+      title = row.getString("title"),
+      status = status,
+      presentationStatus = presentationStatus,
+      needsAttention = row.optJSONObject("attention") != null || effective in setOf("waiting_user", "failed"),
+      updatedAt = row.optLong("updatedAt"),
+    )
   }
 
   private fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)

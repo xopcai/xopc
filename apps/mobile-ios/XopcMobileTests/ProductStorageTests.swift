@@ -9,7 +9,7 @@ extension ProductStateTests {
                                 updatedAt: "2026-10-09T00:00:00Z", messageCount: count, projectId: nil, transcriptId: nil)
         }
         let group = SidebarTaskGroup(total: 1, activeCount: 1,
-                                     items: [SidebarTask(taskId: "task-1", title: "Research", phase: "active",
+                                     items: [SidebarTask(taskId: "task-1", title: "Research", status: "running",
                                                          runStatus: "running", activeConversationId: "child-1")])
         var gateway = GatewayStub()
         gateway.conversationPages = [
@@ -38,7 +38,7 @@ extension ProductStateTests {
         }
         let pinned = row("older-pinned", status: "pinned")
         let pinnedGroup = SidebarTaskGroup(total: 1, activeCount: 1,
-                                           items: [SidebarTask(taskId: "task-p", title: "Pinned Task", phase: "active",
+                                           items: [SidebarTask(taskId: "task-p", title: "Pinned Task", status: "running",
                                                                runStatus: "running", activeConversationId: "child-p")])
         var gateway = GatewayStub()
         gateway.pinnedConversationPages = [

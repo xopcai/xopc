@@ -185,15 +185,15 @@ describe('Personal AI header', () => {
       if (!String(url).includes('/activity')) return fetchPersonal(url, options);
       const task = { id: 'task-1', title: 'Research', updatedAt: Date.now() };
       return { ok: true, payload: finished
-        ? { current: [], items: [{ ...task, phase: 'closed', resolution: 'done', presentation: { status: 'completed' } }], total: 1 }
-        : { current: [{ ...task, phase: 'active', operationalState: 'running', presentation: { status: 'running' } }], items: [], total: 0 } };
+        ? { current: [], items: [{ ...task, status: 'completed', presentation: { status: 'completed' } }], total: 1 }
+        : { current: [{ ...task, status: 'running', presentation: { status: 'running' } }], items: [], total: 0 } };
     });
     await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter><AssistantPage /><TaskPanelHost /></MemoryRouter></SWRConfig>));
     act(() => headerRoot.render(usePageHeaderStore.getState().main));
     expect(headerContainer.textContent).toContain('Working · Research');
     expect(container.querySelector('aside')).toBeNull();
     await act(async () => headerContainer.querySelector<HTMLButtonElement>('[data-personal-tasks-trigger]')!.click());
-    expect(container.querySelector('aside')?.textContent).toContain('In progress');
+    expect(container.querySelector('aside')?.textContent).toContain('Running');
 
     finished = true;
     await act(async () => {

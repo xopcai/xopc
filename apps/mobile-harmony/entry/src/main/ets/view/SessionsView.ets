@@ -65,12 +65,14 @@ interface XopcSessionDisplayRow {
 }
 
 function xopcTaskStatus(task: XopcSidebarTaskChild): string {
-  const status = task.runStatus ?? task.phase;
+  const status = task.status;
   if (appSettings.effectiveLanguage() === 'zh') {
-    if (status === 'running' || status === 'active' || status === 'verifying') return '进行中';
-    if (status === 'completed' || status === 'succeeded' || status === 'closed') return '已完成';
+    if (status === 'queued') return '排队中';
+    if (status === 'running') return '进行中';
+    if (status === 'waiting_user') return '待处理';
+    if (status === 'completed') return '已完成';
     if (status === 'failed') return '失败';
-    if (status === 'backlog' || status === 'ready' || status === 'queued' || status === 'waiting') return '待开始';
+    if (status === 'cancelled') return '已取消';
   }
   return status;
 }

@@ -143,8 +143,8 @@ it.each(['tokens', 'cancel'] as const)('does not start a summary after a hard st
     rounds++;
     const message: AssistantMessage = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: model.id,
       content: [{ type: 'toolCall', id: 'read', name: 'read_file', arguments: {} }], stopReason: 'toolUse', timestamp: Date.now(),
-      usage: { input: stop === 'tokens' ? 100000 : 100, output: 100, cacheRead: 0, cacheWrite: 0,
-        totalTokens: stop === 'tokens' ? 100100 : 200, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+      usage: { input: stop === 'tokens' ? 300000 : 100, output: 100, cacheRead: 0, cacheWrite: 0,
+        totalTokens: stop === 'tokens' ? 300100 : 200, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
     const stream = createAssistantMessageEventStream();
     stream.push({ type: 'done', reason: 'toolUse', message });
     return stream;
@@ -184,8 +184,8 @@ it.each(['handoff', 'credit', 'retry'] as const)('retains parent Credit scope an
       : [{ type: 'toolCall', id: `read-${round}`, name: 'read_file', arguments: {} }];
     const message: AssistantMessage = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: model.id,
       content, stopReason: handoff ? 'stop' : 'toolUse', timestamp: Date.now(),
-      usage: { input: handoff ? 100 : 85000, output: 100, cacheRead: 0, cacheWrite: 0,
-        totalTokens: handoff ? 200 : 85100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+      usage: { input: handoff ? 100 : 245000, output: 100, cacheRead: 0, cacheWrite: 0,
+        totalTokens: handoff ? 200 : 245100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
     const stream = createAssistantMessageEventStream();
     if (handoff && scenario === 'retry') {
       stream.push({ type: 'error', reason: 'error', error: {
@@ -206,14 +206,14 @@ it.each(['handoff', 'credit', 'retry'] as const)('retains parent Credit scope an
     });
     if (exhaustCredit) {
       expect(result.details).toMatchObject({ status: 'failed', stopReason: 'credit_budget',
-        budget: { usage: { totalTokens: 85100, modelTurns: 1 } }, handoff: { requested: false, completed: false } });
+        budget: { usage: { totalTokens: 245100, modelTurns: 1 } }, handoff: { requested: false, completed: false } });
     } else if (scenario === 'retry') {
       expect(result.details).toMatchObject({ status: 'failed', stopReason: 'total_tokens',
         handoff: { requested: true, completed: false, summary: expect.stringContaining('Delegation stopped: total_tokens.') } });
       expect((result.details as any).summary).not.toContain('fetch failed');
     } else {
       expect(result.details).toMatchObject({ status: 'partial', stopReason: 'total_tokens', iterations: 1,
-        budget: { tier: 'standard', usage: { totalTokens: 85300, modelTurns: 2 } },
+        budget: { tier: 'standard', usage: { totalTokens: 245300, modelTurns: 2 } },
         handoff: { requested: true, completed: true, summary: expect.stringContaining('Next: search inbound references') } });
     }
     expect(round).toBe(exhaustCredit ? 1 : 2);

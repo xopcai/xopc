@@ -37,7 +37,7 @@ class AssistantOverviewTest {
 
   @Test fun avatarFollowsScrollingAndThreeTabsSwitchBetweenTasksFollowingAndLibrary() {
     val work = List(20) { index ->
-      AssistantWork("task-$index", "Task $index", "active", "running", "running", index == 0, 123L)
+      AssistantWork("task-$index", "Task $index", if (index == 0) "waiting_user" else "running", if (index == 0) "waiting_user" else "running", index == 0, 123L)
     }
     val file = AssistantDelivery("delivery", "Weekly report", "Reporting", "source", null, null, null)
     val tab = mutableStateOf(AssistantOverviewTab.Tasks)

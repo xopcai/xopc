@@ -23,6 +23,8 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { claimNextSessionInput, finishSessionInputRun, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
 import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
+import { TaskApplicationService } from '../task-application-service.js';
+import { DEFAULT_TASK_BUDGET, resolveTaskBudgetPolicyForSession } from '../task-budget-policy.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { TaskMainUpdateDecisionService } from '../task-main-update-decision-service.js';
@@ -185,9 +187,9 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     });
     const submitted = await tool.execute('submit-1', {
       command: 'submit',
-      objective: '统计 Q3 各渠道核心转化率并列出异常波动',
-      useOriginalRequest: true,
-      requirements: { requestedAgentId: 'analyst' },
+      goal: '统计 Q3 各渠道核心转化率并列出异常波动',
+      context: '请统计 Q3 各渠道核心转化率并列出异常波动。',
+      agentId: 'analyst',
     });
     finishSessionInputRun(conversationId, 'main-turn-1', 'completed');
 
@@ -250,12 +252,115 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       summary: verifiedOutput,
       assistantText: verifiedOutput,
     });
-    expect(new TaskRepository().require(taskId)).toMatchObject({ phase: 'closed', resolution: 'done' });
+    expect(new TaskRepository().require(taskId)).toMatchObject({ status: 'completed' });
 
     await new TaskResultDeliveryService().drain(vi.fn());
 
     const mainTranscript = JSON.stringify(loadTranscriptRowsForSession(conversationId));
     expect(mainTranscript).toContain('4.8%');
     expect(modelSpy).not.toHaveBeenCalled();
+  });
+
+  it('applies DEFAULT_TASK_BUDGET wind-down guardrails to ordinary background tasks', () => {
+    seedTestAgentCatalog();
+    const app = new TaskApplicationService();
+    const created = app.create(
+      {
+        title: 'Ordinary research task',
+        idempotencyKey: 'budget-default-create',
+        delegateAgentId: 'main',
+        contract: {
+          objective: 'Research Fly.io architecture',
+          expectedOutputs: [],
+          acceptanceCriteria: [],
+          constraints: [],
+          approvalRequired: [],
+          assumptions: [],
+          risks: [],
+        },
+        activation: { mode: 'start', executor: { kind: 'agent', agentId: 'main' } },
+        dependencies: [],
+        context: [],
+        authorityGrants: [],
+      },
+      { kind: 'user', id: 'owner' },
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok || !created.runId) return;
+    const workerSession = createConversation({ agentId: 'main' }, '/tmp');
+    insertSessionInput({
+      id: 'budget-default-input',
+      conversationId: workerSession.key,
+      clientMessageId: 'budget-default-input',
+      requestedDelivery: 'next',
+      effectiveDelivery: 'next',
+      status: 'queued',
+      content: 'Research Fly.io architecture',
+      origin: { type: 'system', source: 'task' },
+      taskRunId: created.runId,
+    });
+    claimNextSessionInput(workerSession.key, 'budget-default-agent-run');
+
+    const resolved = resolveTaskBudgetPolicyForSession(workerSession.key, 'budget-default-agent-run');
+    expect(resolved).toBeDefined();
+    expect(resolved!.snapshot().limits).toEqual(DEFAULT_TASK_BUDGET);
+  });
+
+  it('schedules a closing continuation turn instead of failing when a task hits a model request timeout or abort', () => {
+    seedTestAgentCatalog();
+    const app = new TaskApplicationService();
+    const created = app.create(
+      {
+        title: 'Fly.io deep research',
+        idempotencyKey: 'timeout-closing-create',
+        delegateAgentId: 'main',
+        contract: {
+          objective: 'Compare Fly.io with alternatives',
+          expectedOutputs: [],
+          acceptanceCriteria: [],
+          constraints: [],
+          approvalRequired: [],
+          assumptions: [],
+          risks: [],
+        },
+        activation: { mode: 'start', executor: { kind: 'agent', agentId: 'main' } },
+        dependencies: [],
+        context: [],
+        authorityGrants: [],
+      },
+      { kind: 'user', id: 'owner' },
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok || !created.runId) return;
+    const taskId = created.model.task.id;
+    const workerSession = createConversation({ agentId: 'main' }, '/tmp');
+    new TaskConversationRepository().activateExecutionSession({
+      taskId,
+      conversationId: workerSession.key,
+      agentId: 'main',
+      runId: created.runId,
+    });
+    const coordinator = TaskRunCoordinator.start({
+      runId: created.runId,
+      context: {
+        kind: 'task',
+        conversationId: workerSession.key,
+        agentId: 'main',
+        taskId,
+        triggerKind: 'user',
+      },
+      fallbackObjective: 'Compare Fly.io with alternatives',
+    });
+    expect(coordinator).toBeDefined();
+
+    coordinator!.finalize({
+      status: 'failed',
+      summary: 'Model request was interrupted while the agent run was still active; automatic recovery could not complete. Request was aborted',
+    });
+
+    const updatedRun = new TaskRunRepository().require(created.runId);
+    expect(updatedRun.status).toBe('waiting');
+    expect(updatedRun.policySnapshot?.continuation?.reason).toBe('model_failure');
+    expect(updatedRun.policySnapshot?.continuation?.message).toContain('Do NOT start new web searches');
   });
 });

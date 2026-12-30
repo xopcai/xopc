@@ -10,8 +10,7 @@ const AUTHOR = 'task-delay-monitor';
 
 const eligibleTasks = `WITH active AS (
   SELECT t.task_id, t.due_at, t.locale, o.conversation_id,
-    max(o.created_at, coalesce((SELECT max(revision.created_at) FROM task_work_revisions revision
-      WHERE revision.task_id = t.task_id), o.created_at)) AS created_at,
+    o.created_at,
     r.run_id, r.status,
     CASE WHEN r.status = 'queued' THEN max(r.queued_at, coalesce(r.scheduled_at, r.queued_at))
       ELSE coalesce(r.started_at, r.queued_at) END AS run_since,
@@ -29,7 +28,7 @@ const eligibleTasks = `WITH active AS (
     SELECT candidate.run_id FROM task_runs candidate WHERE candidate.task_id = t.task_id AND candidate.parent_run_id IS NULL
       AND candidate.contract_version = t.latest_contract_version
     ORDER BY candidate.queued_at DESC, candidate.rowid DESC LIMIT 1)
-  WHERE s.agent_id = ? AND json_extract(s.custom_data_json, '$.assistant') = 1 AND t.phase != 'closed'
+  WHERE s.agent_id = ? AND json_extract(s.custom_data_json, '$.assistant') = 1 AND t.status NOT IN ('completed', 'failed', 'cancelled')
     AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task_id = t.task_id AND w.status = 'active')
     AND r.status IN ('queued','running','verifying')
 ), delays AS (

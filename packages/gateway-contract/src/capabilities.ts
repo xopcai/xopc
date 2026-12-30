@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppContextEnvelopeSchema, ResolvedAppContextSchema } from './app-context.js';
-import { TaskPhaseSchema, TaskWaitSchema } from './task-lifecycle.js';
+import { TaskStatusSchema, TaskWaitSchema } from './task-lifecycle.js';
 import { TaskDetailResponseSchema, TaskListResponseSchema, TaskPrioritySchema, TaskRunReceiptSchema } from './tasks.js';
 import { TaskRunSchema, TaskRunEventSchema } from './task-runs.js';
 import { AutomationSchema, AutomationRunSchema, AutomationRunEventSchema, AutomationMetricsSchema } from './automations.js';
@@ -74,15 +74,9 @@ export const CapabilityResourceInputSchema = z.strictObject({ id: z.string().tri
 export const TaskRunCancelInputSchema = CapabilityResourceInputSchema.extend({
   expectedVersion: z.number().int().positive(), reason: z.string().trim().min(1).max(4096).default('TaskRun cancelled'),
 });
-export const TaskRunFeedbackInputSchema = CapabilityResourceInputSchema.extend({
-  rating: z.enum(['helpful', 'not_helpful']), reason: z.string().trim().max(4096).optional(),
-});
-export const TaskRunFeedbackOutputSchema = z.object({ ok: z.literal(true), feedback: z.object({
-  id: z.string(), runId: z.string(), rating: z.enum(['helpful', 'not_helpful']), reason: z.string().optional(), createdAt: z.number(),
-}) });
 export const TaskRunCancelOutputSchema = z.object({
   ok: z.literal(true), run: TaskRunSchema, receipt: TaskRunReceiptSchema,
-  model: TaskDetailResponseSchema.pick({ task: true, operationalState: true, attention: true, allowedCommands: true }),
+  model: TaskDetailResponseSchema.pick({ task: true, status: true, attention: true, allowedCommands: true }),
   executionStopConfirmed: z.literal(false),
 });
 export const AutomationSetEnabledInputSchema = CapabilityResourceInputSchema.extend({
@@ -172,7 +166,7 @@ export const NoteListOutputSchema = z.looseObject({
 });
 
 export const TaskListInputSchema = z.strictObject({
-  phase: TaskPhaseSchema.optional(),
+  status: TaskStatusSchema.optional(),
   priority: TaskPrioritySchema.optional(),
   projectId: z.string().min(1).max(512).optional(),
   search: z.string().max(4096).optional(),

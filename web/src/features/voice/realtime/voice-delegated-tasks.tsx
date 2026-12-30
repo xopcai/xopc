@@ -21,7 +21,7 @@ export function VoiceDelegatedTasks({ conversationId }: { conversationId: string
         <span className="min-w-0 flex-1 truncate" title={task.latestUpdate?.body}>{task.title}
           {task.latestUpdate ? <span className="block truncate text-fg-subtle">{task.latestUpdate.body}</span> : null}
         </span>
-        <span className="shrink-0 text-fg-subtle">{formatTaskRawStatus(task.runStatus ?? task.phase, language)}</span>
+        <span className="shrink-0 text-fg-subtle">{formatTaskRawStatus(task.runStatus ?? task.status, language)}</span>
       </Link>)}
     </div>
   </section>;

@@ -122,7 +122,7 @@ describe('TaskHandoff foregroundActions', () => {
     expect(rendered).toContain('[reusable_fact');
     expect(rendered).toContain('docs/plan.md');
     expect(rendered).toContain('[unverified_lead');
-    expect(rendered).toContain('MUST verify independently');
+    expect(rendered).toContain('verify independently before citing');
     expect(rendered).toContain('[in_flight_do_not_duplicate');
     expect(rendered).toContain('DO NOT repeat');
   });

@@ -154,11 +154,11 @@ internal fun taskRecommendation(info: TaskWelcomeInfo?): WelcomeRecommendation? 
       stringResource(R.string.welcome_task_failure_title, info.recentFailure),
       stringResource(R.string.welcome_task_failure_reason, task),
       stringResource(R.string.welcome_task_failure_prompt, task, info.recentFailure))
-    info.phase == "review" || info.operationalState == "verifying" -> WelcomeRecommendation(
-      stringResource(R.string.welcome_task_review_title),
-      stringResource(R.string.welcome_task_review_reason, task),
-      stringResource(R.string.welcome_task_review_prompt, task))
-    info.phase == "closed" -> WelcomeRecommendation(
+    info.status == "waiting_user" -> WelcomeRecommendation(
+      stringResource(R.string.welcome_task_attention_title, task),
+      stringResource(R.string.welcome_task_attention_reason, task),
+      stringResource(R.string.welcome_task_attention_prompt, task, task))
+    info.status == "completed" || info.status == "cancelled" -> WelcomeRecommendation(
       stringResource(R.string.welcome_task_closed_title),
       stringResource(R.string.welcome_task_closed_reason, task),
       stringResource(R.string.welcome_task_closed_prompt, task))

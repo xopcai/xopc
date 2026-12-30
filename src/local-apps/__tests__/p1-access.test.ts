@@ -56,7 +56,7 @@ async function fixture() {
   const review = async (id: string, approve = true, principalId = caller.principalId) => resolveAppResourceRequest(deps, apps, 'app', id, readAppResourceRequest('app', id).digest, approve, { ...caller, principalId });
   return { projects, project, other, tasks, task, otherTask, scopes, call, review, execute, deps, connection, readRef, writeRef, revoke: () => { current = false; } };
 }
-const capture = { title: 'Captured task', activation: { mode: 'capture', phase: 'backlog' }, contract: { objective: 'Review', expectedOutputs: [], acceptanceCriteria: [], constraints: [], approvalRequired: [], assumptions: [], risks: [], outputDestinations: [] } };
+const capture = { title: 'Captured task', activation: { mode: 'capture' }, contract: { objective: 'Review', expectedOutputs: [], constraints: [], outputDestinations: [] } };
 it('filters project counts and pagination and limits writes to project metadata and progress', async () => {
   const f = await fixture();
   expect((await f.call('xopc.projects.list', { limit: 1 })).data).toMatchObject({ total: 1, items: [{ id: f.project.id }] });

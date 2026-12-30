@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   NoteCaptureInputSchema, NoteCreateInputSchema, NoteListInputSchema, NoteUpdateInputSchema,
   ProjectCreateInputSchema, ProjectEditInputSchema, ProjectListInputSchema, ProductReadContracts,
-  TaskCreateRequestSchema, TaskDependencySummarySchema, TaskListInputSchema, TaskPatchRequestSchema,
+  TaskCreateRequestSchema, TaskListInputSchema, TaskPatchRequestSchema,
   TaskRunReceiptSchema, TaskRunSchema,
   type GatewayScope,
 } from '@xopcai/gateway-contract';
@@ -45,7 +45,7 @@ const notePatch = NoteUpdateInputSchema.shape.patch.pick({
 }).refine(patch => Object.keys(patch).length > 0, 'Empty note patch');
 const taskModel = LocalAppTaskOutputSchema.extend({
   task: LocalAppTaskSchema.extend({
-    projectId: z.string().optional(), parentTaskId: z.string().optional(), milestoneId: z.string().optional(),
+    projectId: z.string().optional(), parentTaskId: z.string().optional(),
   }),
 });
 const projectDetail = LocalAppProjectOutputSchema.extend({
@@ -60,27 +60,28 @@ const taskMutation = z.discriminatedUnion('ok', [
   LocalAppTaskMutationSchema.options[1].extend({ model: taskModel.omit({ ok: true }).optional() }),
 ]);
 const taskSummary = taskModel.omit({ ok: true }).extend({ task: taskModel.shape.task.omit({ body: true }) });
-const { objective, expectedOutputs, acceptanceCriteria, constraints, acceptancePolicy } = TaskCreateRequestSchema.shape.contract.shape;
+const { objective, expectedOutputs, constraints } = TaskCreateRequestSchema.shape.contract.shape;
 const taskActivation = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('capture'), phase: z.enum(['backlog', 'ready']).default('backlog') }),
+  z.strictObject({ mode: z.literal('capture') }),
   z.strictObject({
     mode: z.literal('start'),
     executor: z.strictObject({ kind: z.literal('agent'), agentId: z.string().trim().min(1).max(100) }).optional(),
     scheduleAt: z.number().int().nonnegative().optional(),
   }),
-]).default({ mode: 'capture', phase: 'backlog' });
+]).default({ mode: 'capture' });
 const taskCreate = TaskCreateRequestSchema.omit({
-  idempotencyKey: true, activation: true, context: true, authorityGrants: true,
+  idempotencyKey: true, activation: true, context: true,
   originConversationId: true, ownerId: true, contract: true,
 }).extend({
   contract: z.strictObject({
-    objective: objective.trim().min(1).max(50_000), expectedOutputs: expectedOutputs.default([]),
-    acceptanceCriteria: acceptanceCriteria.default([]), constraints: constraints.default([]), acceptancePolicy,
+    objective: objective.trim().min(1).max(50_000),
+    expectedOutputs: expectedOutputs.default([]),
+    constraints: constraints.default([]),
   }),
   activation: taskActivation,
-}).transform(input => ({
+}).transform((input) => ({
   ...input,
-  contract: { ...input.contract, approvalRequired: [], assumptions: [], risks: [], outputDestinations: [] },
+  contract: { ...input.contract, outputDestinations: [] },
 }));
 
 const runFields = TaskRunSchema.shape;
@@ -178,9 +179,8 @@ const productTools = {
     output: LocalAppTaskListSchema.extend({ items: z.array(taskSummary) }),
   },
   'xopc.tasks.get': {
-    scope: 'tasks.read', output: taskModel.extend({
-      dependencies: z.array(TaskDependencySummarySchema), dependents: z.array(TaskDependencySummarySchema),
-    }), description: 'Read a task, its project references, version, operational state and dependencies.',
+    scope: 'tasks.read', output: taskModel,
+    description: 'Read a task, its project references, version, status, runs and waits.',
   },
   'xopc.tasks.metrics': {
     scope: 'tasks.read',
@@ -189,22 +189,16 @@ const productTools = {
   },
   'xopc.tasks.create': {
     scope: 'tasks.write', input: taskCreate, output: taskMutation,
-    description: 'Create a task in backlog/ready (default) or start execution immediately with activation: { mode: "start", executor: { kind: "agent", agentId } }.',
+    description: 'Create a task (starts immediately by default, or use activation: { mode: "capture" } to queue without running).',
   },
   'xopc.tasks.command': {
     scope: 'tasks.write',
     output: genericObjectOutput,
-    description: 'Apply a versioned task lifecycle command (start, close, reopen, add_wait, resolve_wait, etc.).',
+    description: 'Apply a versioned task lifecycle command (start, resume, complete, cancel, reopen, add_wait, resolve_wait, revise_contract).',
   },
   'xopc.tasks.update': {
     scope: 'tasks.write',
     input: TaskPatchRequestSchema.omit({ ownerId: true }).extend({ taskId: z.string().min(1) }), output: taskEdit,
-  },
-  'xopc.tasks.reorder': { scope: 'tasks.write', output: taskEdit },
-  'xopc.tasks.update_dependencies': {
-    scope: 'tasks.write', output: taskEdit.extend({
-      dependencies: z.array(TaskDependencySummarySchema), dependents: z.array(TaskDependencySummarySchema),
-    }),
   },
   'xopc.tasks.add_context': { scope: 'tasks.write', output: genericObjectOutput },
   'xopc.tasks.remove_context': { scope: 'tasks.write', output: genericObjectOutput },
@@ -223,11 +217,6 @@ const productTools = {
     scope: 'tasks.read',
     output: z.object({ ok: z.literal(true), run: taskRun, receipt: taskRunReceipt.optional() }),
     description: 'Read a task run’s status and its finalized result summary.',
-  },
-  'xopc.task_runs.feedback': {
-    scope: 'tasks.write',
-    output: genericObjectOutput,
-    description: 'Record structured user/reviewer feedback for a completed task run.',
   },
   'xopc.task_runs.cancel': {
     scope: 'tasks.write',
@@ -474,9 +463,9 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.projects.save_context', 'xopc.projects.remove_context',
       'xopc.notes.list', 'xopc.notes.get', 'xopc.notes.history', 'xopc.notes.snapshot', 'xopc.notes.project_summaries',
       'xopc.notes.create', 'xopc.notes.capture', 'xopc.notes.append', 'xopc.notes.update', 'xopc.notes.restore', 'xopc.notes.delete',
-      'xopc.tasks.list', 'xopc.tasks.get', 'xopc.tasks.metrics', 'xopc.tasks.create', 'xopc.tasks.command', 'xopc.tasks.update', 'xopc.tasks.reorder',
-      'xopc.tasks.update_dependencies', 'xopc.tasks.add_context', 'xopc.tasks.remove_context', 'xopc.tasks.delete',
-      'xopc.task_runs.list', 'xopc.task_runs.get', 'xopc.task_runs.feedback', 'xopc.task_runs.cancel',
+      'xopc.tasks.list', 'xopc.tasks.get', 'xopc.tasks.metrics', 'xopc.tasks.create', 'xopc.tasks.command', 'xopc.tasks.update',
+      'xopc.tasks.add_context', 'xopc.tasks.remove_context', 'xopc.tasks.delete',
+      'xopc.task_runs.list', 'xopc.task_runs.get', 'xopc.task_runs.cancel',
       'xopc.sessions.list', 'xopc.sessions.search', 'xopc.sessions.read', 'xopc.sessions.create', 'xopc.sessions.update', 'xopc.sessions.delete',
       'xopc.files.spaces', 'xopc.files.list', 'xopc.files.search', 'xopc.files.get',
       'xopc.calendar.agenda', 'xopc.calendar.list', 'xopc.calendar.search', 'xopc.calendar.get',

@@ -73,7 +73,7 @@ export function setRecurringAttentionStatus(
       UPDATE tasks
       SET attention_status = ?,
           updated_at = ?
-      WHERE task_id = ? AND mode = 'recurring' AND phase <> 'closed'
+      WHERE task_id = ? AND mode = 'recurring' AND status NOT IN ('completed', 'cancelled')
     `).run(status, now, taskId);
   };
   if (db) {

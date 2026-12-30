@@ -106,6 +106,10 @@ describe('lazy route bundles', () => {
     }
     for (const path of [
       '/api/tasks/t1',
+      '/api/tasks/t1/follow-up',
+      '/api/tasks/t1/resume',
+      '/api/tasks/t1/cancel',
+      '/api/tasks/t1/waits/w1/resolve',
       '/api/tasks/t1/retry',
       '/api/tasks/t1/worktree/other',
       '/api/sessions/s1',

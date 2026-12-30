@@ -708,6 +708,92 @@ describe('sqlite repositories', () => {
     expect(JSON.stringify(loadLlmMessagesForSession(CONVERSATION_ID))).toContain('edited');
   });
 
+  it('carries concurrent tail appends when allowTailAppends is enabled and keeps rejecting prefix edits or rival compactions', () => {
+    ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: 'main' });
+    const first = appendTranscriptEntry(CONVERSATION_ID, userMessage('first'));
+    const snapshot = loadCompactionSourceSnapshot(CONVERSATION_ID)!;
+
+    appendTranscriptEntry(CONVERSATION_ID, {
+      role: 'custom',
+      customType: 'voice_omni_transcript',
+      content: '查到了吗？',
+      display: false,
+      details: { role: 'user', callId: 'call-1' },
+      timestamp: 20,
+    });
+    appendTranscriptEntry(CONVERSATION_ID, {
+      role: 'custom',
+      customType: 'voice_chat_message',
+      content: '**语音通话** · 2分34秒',
+      display: true,
+      details: { role: 'assistant', source: 'call_summary', publicationId: 'call-summary:call-1' },
+      timestamp: 30,
+    });
+
+    const carried = appendCompactionBoundaryIfUnchanged(CONVERSATION_ID, snapshot, {
+      type: 'compaction',
+      at: new Date().toISOString(),
+      plannerVersion: 3,
+      summaryModelRef: 'test/model',
+      qualityAudit: 'passed',
+      handover: { version: 1, sourceThroughSeq: 1, items: [] },
+      audit: { status: 'passed', mode: 'structural', missingItemsFound: 0, repaired: false },
+      summary: 'condensed',
+      messages: [userMessage('summary')],
+      firstKeptIndex: 1,
+      tokensBefore: 100,
+      tokensAfter: 10,
+    }, { allowTailAppends: true });
+
+    expect(carried).not.toBeNull();
+    const llm = loadLlmMessagesForSession(CONVERSATION_ID);
+    expect(JSON.stringify(llm)).toContain('summary');
+    expect(JSON.stringify(llm)).toContain('查到了吗？');
+    expect(JSON.stringify(llm)).toContain('**语音通话** · 2分34秒');
+
+    // A rival compaction already exists after snapshot.lastSeq, so re-applying the same snapshot must fail.
+    const rival = appendCompactionBoundaryIfUnchanged(CONVERSATION_ID, snapshot, {
+      type: 'compaction',
+      at: new Date().toISOString(),
+      plannerVersion: 3,
+      summaryModelRef: 'test/model',
+      qualityAudit: 'passed',
+      handover: { version: 1, sourceThroughSeq: 1, items: [] },
+      audit: { status: 'passed', mode: 'structural', missingItemsFound: 0, repaired: false },
+      summary: 'rival',
+      messages: [userMessage('rival')],
+      firstKeptIndex: 1,
+      tokensBefore: 100,
+      tokensAfter: 10,
+    }, { allowTailAppends: true });
+    expect(rival).toBeNull();
+
+    // Restoring before the boundary keeps both original prefix and concurrent tail entries.
+    restoreBeforeCompactionBoundary(CONVERSATION_ID, carried!.entry_id);
+    const restored = loadLlmMessagesForSession(CONVERSATION_ID);
+    expect(JSON.stringify(restored)).toContain('first');
+    expect(JSON.stringify(restored)).toContain('查到了吗？');
+
+    // Editing a row inside the snapshot prefix must still be rejected even with allowTailAppends.
+    getSqliteDatabase().prepare('UPDATE transcript_entries SET payload_json = ? WHERE entry_id = ?')
+      .run(JSON.stringify(userMessage('mutated-prefix')), first.entry_id);
+    const mutatedPrefix = appendCompactionBoundaryIfUnchanged(CONVERSATION_ID, snapshot, {
+      type: 'compaction',
+      at: new Date().toISOString(),
+      plannerVersion: 3,
+      summaryModelRef: 'test/model',
+      qualityAudit: 'passed',
+      handover: { version: 1, sourceThroughSeq: 1, items: [] },
+      audit: { status: 'passed', mode: 'structural', missingItemsFound: 0, repaired: false },
+      summary: 'stale',
+      messages: [userMessage('summary')],
+      firstKeptIndex: 1,
+      tokensBefore: 100,
+      tokensAfter: 10,
+    }, { allowTailAppends: true });
+    expect(mutatedPrefix).toBeNull();
+  });
+
   it('recalls authoritative raw turns older than a compaction boundary', () => {
     ensureSessionRecord(CONVERSATION_ID, CWD, { agentId: "main" });
     appendTranscriptEntry(CONVERSATION_ID, userMessage('The exact launch code is ORBIT-7429.'));

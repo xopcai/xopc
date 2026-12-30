@@ -1,21 +1,28 @@
 import { z } from 'zod';
 
-export const TaskPhaseSchema = z.enum(['backlog', 'ready', 'active', 'review', 'closed']);
-export const TaskResolutionSchema = z.enum(['done', 'cancelled', 'duplicate', 'wont_do']);
-export const TaskOperationalStateSchema = z.enum([
-  'allocating',
-  'idle',
+/** Unified 6-state background task lifecycle. */
+export const TaskStatusSchema = z.enum([
   'queued',
   'running',
-  'waiting',
-  'verifying',
-  'blocked',
+  'waiting_user',
+  'completed',
   'failed',
   'cancelled',
 ]);
 
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const TERMINAL_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+]);
+
+export function isTerminalTaskStatus(status: TaskStatus): boolean {
+  return TERMINAL_TASK_STATUSES.has(status);
+}
+
 export const TaskWaitKindSchema = z.enum([
-  'dependency',
   'user_input',
   'approval',
   'external_event',
@@ -23,6 +30,7 @@ export const TaskWaitKindSchema = z.enum([
   'retry_backoff',
   'paused',
 ]);
+
 export const TaskWaitStatusSchema = z.enum(['active', 'resolved', 'cancelled']);
 
 export const TaskWaitSchema = z.object({
@@ -41,15 +49,10 @@ export const TaskWaitSchema = z.object({
 });
 
 export const TaskAttentionKindSchema = z.enum([
-  'allocation_blocked',
-  'allocation_failed',
   'input_required',
   'approval_required',
-  'dependency_blocked',
   'run_failed',
   'run_decision_required',
-  'verification_failed',
-  'verification_unverified',
   'overdue',
   'stale',
 ]);
@@ -60,9 +63,6 @@ export const TaskAttentionItemSchema = z.object({
   sourceId: z.string().optional(),
 });
 
-export type TaskPhase = z.infer<typeof TaskPhaseSchema>;
-export type TaskResolution = z.infer<typeof TaskResolutionSchema>;
-export type TaskOperationalState = z.infer<typeof TaskOperationalStateSchema>;
 export type TaskWaitKind = z.infer<typeof TaskWaitKindSchema>;
 export type TaskWaitStatus = z.infer<typeof TaskWaitStatusSchema>;
 export type TaskWait = z.infer<typeof TaskWaitSchema>;

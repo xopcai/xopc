@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NoteRecordSchema, TaskPhaseSchema, TaskPrioritySchema, TaskResolutionSchema, TaskOperationalStateSchema } from '@xopcai/gateway-contract';
+import { NoteRecordSchema, TaskPrioritySchema, TaskStatusSchema } from '@xopcai/gateway-contract';
 import { AutomationSchema, AutomationRunSchema } from '@xopcai/gateway-contract';
 import { AutomationRunEventSchema } from '@xopcai/gateway-contract';
 import { ProjectRecordSchema, ProjectMilestoneSchema, ProjectUpdateSchema } from '@xopcai/gateway-contract';
@@ -45,11 +45,18 @@ export const LocalAppNoteOutputSchema = z.object({ note: LocalAppNoteSchema });
 export const LocalAppNoteIndexSchema = LocalAppNoteSchema.omit({ markdown: true }).extend({ snippet: z.string().optional() });
 export const LocalAppNoteListSchema = z.object({ items: z.array(LocalAppNoteIndexSchema), total: z.number(),
   limit: z.number(), offset: z.number(), hasMore: z.boolean() });
-export const LocalAppTaskSchema = z.object({ id: z.string(), title: z.string(), phase: TaskPhaseSchema,
+export const LocalAppTaskSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: TaskStatusSchema,
   body: z.string().optional(),
-  resolution: TaskResolutionSchema.optional(), priority: TaskPrioritySchema, dueAt: z.number().optional(),
-  version: z.number(), createdAt: z.number(), updatedAt: z.number() });
-export const LocalAppTaskModelSchema = z.object({ task: LocalAppTaskSchema, operationalState: TaskOperationalStateSchema });
+  priority: TaskPrioritySchema,
+  dueAt: z.number().optional(),
+  version: z.number(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export const LocalAppTaskModelSchema = z.object({ task: LocalAppTaskSchema, status: TaskStatusSchema });
 export const LocalAppTaskOutputSchema = LocalAppTaskModelSchema.extend({ ok: z.literal(true) });
 export const LocalAppTaskListSchema = z.object({ ok: z.literal(true), items: z.array(LocalAppTaskModelSchema), total: z.number() });
 export const LocalAppTaskMutationSchema = z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), model: LocalAppTaskModelSchema }),

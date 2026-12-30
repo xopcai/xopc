@@ -4,11 +4,11 @@ import { gatewaySession } from '../service/gatewaySession';
 
 interface XopcWelcomeTask {
   task: XopcWelcomeTaskFields;
-  operationalState?: string;
+  status?: string;
   attention?: XopcWelcomeAttention[];
   receipts?: XopcWelcomeReceipt[];
 }
-interface XopcWelcomeTaskFields { title: string; phase?: string; }
+interface XopcWelcomeTaskFields { title: string; status?: string; }
 interface XopcWelcomeAttention { summary?: string; }
 interface XopcWelcomeReceipt {
   nextAction?: string;
@@ -46,7 +46,7 @@ export class XopcChatWelcomeViewModel {
     const task = summary?.work.task;
     const project = summary?.work.project;
     const context: XopcWelcomeContext = task
-      ? { kind: 'task', taskTitle: task.title, phase: task.phase }
+      ? { kind: 'task', taskTitle: task.title, status: task.status }
       : project
         ? { kind: 'project', projectName: project.title }
         : { kind: 'empty' };
@@ -60,8 +60,7 @@ export class XopcChatWelcomeViewModel {
         if (!detail.task || typeof detail.task.title !== 'string') throw new Error('INVALID_TASK');
         const receipt = detail.receipts?.[0];
         context.taskTitle = detail.task.title;
-        context.phase = detail.task.phase;
-        context.operationalState = detail.operationalState;
+        context.status = detail.status ?? detail.task.status;
         context.attentionSummary = detail.attention?.[0]?.summary;
         context.nextAction = receipt?.nextAction;
         context.recentFailure = receipt?.failure?.recoveryAction;

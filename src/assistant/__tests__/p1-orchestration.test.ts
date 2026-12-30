@@ -10,11 +10,6 @@ import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { buildEngineeredDelegateOpening, shouldEmitEngineeredOpening } from '../engineered-opening.js';
-import {
-  AssistantResultRelayService,
-  buildAssistantRelayPrompt,
-  isRelayNoReply,
-} from '../result-relay-service.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import {
   closeXopcDatabase,
@@ -24,7 +19,7 @@ import {
 import { buildTaskRunMessage } from '../../tasks/task-run-dispatcher.js';
 import { maybeProvisionTaskWorktree } from '../../tasks/task-worktree-isolation.js';
 
-describe('P1: Ada Voice Relay, Layered Handoff, Worktree Isolation & Engineered Opening', () => {
+describe('P1: Layered Handoff, Worktree Isolation & Engineered Opening', () => {
   let stateDir: string;
   let repoDir: string;
 
@@ -43,86 +38,6 @@ describe('P1: Ada Voice Relay, Layered Handoff, Worktree Isolation & Engineered 
     resetXopcDatabaseSingletonForTest();
     rmSync(stateDir, { recursive: true, force: true });
     rmSync(repoDir, { recursive: true, force: true });
-  });
-
-  it('builds a bounded Ada Voice Relay prompt with untrusted-output isolation and suppresses NO_REPLY', async () => {
-    const conv = createConversation({ agentId: 'main', sourceChannel: 'webchat', name: 'Ada' }, repoDir);
-    const delivery = {
-      deliveryId: 'del-1',
-      taskId: 'task-1',
-      taskRunId: 'run-1',
-      taskTitle: 'Fix auth tests',
-      conversationId: conv.key,
-      assignmentEpoch: 1,
-      createdAt: Date.now(),
-      outcome: {
-        outcomeId: 'out-1',
-        runId: 'run-1',
-        status: 'succeeded' as const,
-        summary: 'Fixed 3 failing tests',
-        deliverables: [],
-        evidence: [],
-        createdAt: Date.now(),
-      },
-    };
-
-    const prompt = buildAssistantRelayPrompt({
-      delivery,
-      reportText: 'Ran vitest, fixed auth.test.ts and token.test.ts. All 12 tests pass.',
-      objective: 'Fix auth tests',
-      executorKind: 'external:codex',
-      hasArtifactCard: false,
-      codeChangesSummary: 'Modified 2 files (+18 / -4)',
-      zh: true,
-    });
-    expect(prompt.systemPrompt).toContain('Do NOT call any tools');
-    expect(prompt.userPrompt).toContain('<untrusted-worker-output>');
-    expect(prompt.userPrompt).toContain('<code-changes>');
-
-    expect(isRelayNoReply('NO_REPLY')).toBe(true);
-    expect(isRelayNoReply('<no_reply/>')).toBe(true);
-    expect(isRelayNoReply('Done!')).toBe(false);
-
-    const suppressor = new AssistantResultRelayService(async () => 'NO_REPLY', { enabled: true });
-    expect(await suppressor.compose({
-      delivery,
-      reportText: 'old result',
-      objective: 'Fix auth tests',
-      executorKind: 'external:codex',
-      hasArtifactCard: false,
-      zh: true,
-    })).toEqual({ mode: 'suppressed', reason: 'relay_no_reply' });
-
-    const voiceRelay = new AssistantResultRelayService(
-      async () => '认证模块的单测已经修好了，改动了 2 个文件，12 项测试全部通过。',
-      { enabled: true },
-    );
-    const res = await voiceRelay.compose({
-      delivery,
-      reportText: 'Ran vitest...',
-      objective: 'Fix auth tests',
-      executorKind: 'external:codex',
-      hasArtifactCard: false,
-      zh: true,
-    });
-    expect(res).toEqual({
-      mode: 'voice_relay',
-      text: '认证模块的单测已经修好了，改动了 2 个文件，12 项测试全部通过。',
-    });
-
-    const failingRelay = new AssistantResultRelayService(
-      async () => { throw new Error('provider down'); },
-      { enabled: true },
-    );
-    const fallback = await failingRelay.compose({
-      delivery,
-      reportText: 'Ran vitest...',
-      objective: 'Fix auth tests',
-      executorKind: 'external:codex',
-      hasArtifactCard: false,
-      zh: true,
-    });
-    expect(fallback.mode).toBe('fallback');
   });
 
   it('adds external worker protocol and worktree root to delegated external task messages', () => {

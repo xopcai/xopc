@@ -53,8 +53,7 @@ export interface FastTaskHit {
   id: string;
   title: string;
   summary?: string;
-  phase: string;
-  resolution?: string | null;
+  status: string;
   projectId?: string;
   updatedAt: number;
   score: number;
@@ -436,7 +435,7 @@ export function searchTasksFast(
   if (options.projectId) params.push(options.projectId);
 
   const rows = db.prepare(`
-    SELECT t.task_id, t.title, t.body, t.phase, t.resolution, t.project_id, t.updated_at,
+    SELECT t.task_id, t.title, t.body, t.status, t.project_id, t.updated_at,
            c.objective AS contract_objective, c.brief AS contract_brief
     FROM tasks t
     LEFT JOIN task_contracts c
@@ -448,8 +447,7 @@ export function searchTasksFast(
     task_id: string;
     title: string;
     body: string | null;
-    phase: string;
-    resolution: string | null;
+    status: string;
     project_id: string | null;
     updated_at: number;
     contract_objective: string | null;
@@ -464,8 +462,7 @@ export function searchTasksFast(
       id: row.task_id,
       title: row.title,
       summary: row.contract_objective || row.contract_brief || row.body || undefined,
-      phase: row.phase,
-      resolution: row.resolution,
+      status: row.status,
       projectId: row.project_id ?? undefined,
       updatedAt: row.updated_at,
       score: computeUnifiedScore(row.title, normalizedQuery, tokens, match.rank, row.updated_at, match.penalty),

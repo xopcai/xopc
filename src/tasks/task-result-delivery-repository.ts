@@ -11,7 +11,6 @@ import { createLogger } from '../utils/logger.js';
 import { hasTaskResultFileLinks, sanitizeTaskResultFileLinks } from './result-reader/result-file-links.js';
 import { TaskRepository } from './task-repository.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
-import { finalizedTaskResultId, recordTaskResultVersion } from './task-result-versions.js';
 
 const log = createLogger('TaskResultDelivery');
 
@@ -74,14 +73,10 @@ export class TaskResultDeliveryRepository {
       if (!run || !['running', 'waiting', 'verifying'].includes(run.status)) return;
       const state = new TaskConversationRepository().getState(run.taskId);
       if (!state || state.activeConversationId !== run.conversationId) return;
-      const inserted = db.prepare(`INSERT INTO task_run_outcomes
+      db.prepare(`INSERT INTO task_run_outcomes
       (task_run_id, outcome_id, assignment_epoch, outcome_json, created_at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(task_run_id, outcome_id) DO NOTHING`)
       .run(runId, outcome.outcomeId, state.assignmentEpoch, JSON.stringify(outcome), Date.now());
-      if (inserted.changes) recordTaskResultVersion({
-        runId, assignmentEpoch: state.assignmentEpoch, outcomeId: outcome.outcomeId,
-        instructionSequence: run.instructionSequenceAtStart ?? 0,
-      });
     });
   }
 
@@ -176,7 +171,6 @@ export class TaskResultDeliveryRepository {
       deliveryId: randomUUID(),
       taskId: run.taskId,
       taskRunId: runId,
-      taskResultId: finalizedTaskResultId(runId),
       taskTitle: origin.title,
       conversationId: origin.conversation_id,
       originTranscriptId: origin.origin_transcript_id,

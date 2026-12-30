@@ -211,18 +211,16 @@ describe('task-level AI usage aggregation and TaskValueMetricsService', () => {
     const byRuns = summarizeAiUsageForRuns({ runIds: [run1.id], conversationIds: ['conv-task-1'] });
     expect(byRuns.calls).toBe(3);
 
-    tasks.setLifecycle({
+    tasks.setStatus({
       taskId: task.id,
       expectedVersion: task.version,
-      phase: 'closed',
-      resolution: 'done',
+      status: 'completed',
       now: t0 + 40_000,
     });
 
     const metrics = new TaskValueMetricsService().get();
-    expect(metrics.tasks.firstPassAccepted).toBe(1);
-    expect(metrics.tasks.firstPassAcceptanceRate).toBe(1);
-    expect(metrics.tasks.avgReviewLatencyMs).toBe(30_000);
+    expect(metrics.tasks.trusted).toBe(1);
+    expect(metrics.northStar.weeklyTrustedProgress).toBe(1);
     expect(metrics.tasks.totalCostMicrousd).toBe(750_000);
     expect(metrics.tasks.avgCostMicrousdPerDelivery).toBe(750_000);
     expect(metrics.tasks.totalTokens).toBe(4500);

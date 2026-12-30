@@ -153,7 +153,7 @@ struct TaskEditorView: View {
                 let mutation = ProjectTaskMutation(
                     idempotencyKey: key, title: cleanTitle, body: cleanBody, projectId: project, priority: priority, dueAt: dueAt,
                     contract: .init(objective: cleanBody.isEmpty ? cleanTitle : cleanBody),
-                    activation: .init(mode: "capture", phase: "backlog")
+                    activation: .init(mode: "capture")
                 )
                 creation = mutation
                 try await onCreated(client.createTask(mutation))

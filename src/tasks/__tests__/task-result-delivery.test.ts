@@ -69,14 +69,13 @@ describe('background task result delivery', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  function task(criteria: string[] = [], acceptancePolicy: 'manual' | 'verified_auto' = 'manual', expectedOutputs = ['Image'], resultPolicy: 'selected' | 'standard' = 'standard') {
+  function task(resultPolicy: 'selected' | 'standard' = 'standard') {
     const main = createConversation({ agentId: 'main' });
     const worker = createConversation({ agentId: 'worker' });
     const created = new TaskApplicationService().create({ idempotencyKey: `draw:${main.key}`,
       title: 'Draw sunset', locale: 'zh', priority: 'normal', originConversationId: main.key,
-      contract: { objective: 'Draw sunset', expectedOutputs, acceptanceCriteria: criteria,
-        constraints: [], approvalRequired: [], assumptions: [], risks: [], acceptancePolicy, outputDestinations: [] },
-      dependencies: [], context: [], authorityGrants: [],
+      contract: { objective: 'Draw sunset', expectedOutputs: [], constraints: [], outputDestinations: [] },
+      context: [],
       activation: { mode: 'start', executor: { kind: 'agent', agentId: 'worker' } } }, undefined, { resultPolicy });
     if (!created.ok || !created.runId) throw new Error('Expected task run');
     new TaskConversationRepository().activateExecutionSession({ taskId: created.model.task.id,
@@ -108,53 +107,52 @@ describe('background task result delivery', () => {
       .run(agentId, conversationId);
   }
 
-  it('keeps subjective checks in review without replaying the task or inventing evidence', () => {
-    const criterion = 'Image matches the brief';
-    const { main, taskId, runId, coordinator } = task([criterion], 'verified_auto');
+  it('completes directly via physical-fact verification without trapping in review', () => {
+    const { main, taskId, runId, coordinator } = task();
     markPersonal(main.key);
-    coordinator.capturePlan([{ title: criterion, status: 'completed' }]);
+    coordinator.capturePlan([{ title: 'Generate sunset', status: 'completed' }]);
     coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Ready' });
     const runs = new TaskRunRepository();
-    expect(runs.getReceipt(runId)).toMatchObject({ status: 'succeeded', completionVerdict: 'partial',
-      remainingWork: [criterion], verification: { status: 'unverified', checks: [{ evidenceTitles: [] }] } });
+    expect(runs.getReceipt(runId)).toMatchObject({ status: 'succeeded', completionVerdict: 'achieved',
+      remainingWork: [] });
     const { policySnapshot } = runs.require(runId);
     assert.isDefined(policySnapshot);
     expect(policySnapshot.continuation).toBeUndefined();
-    expect(new TaskRepository().require(taskId).phase).toBe('review');
+    expect(new TaskRepository().require(taskId).status).toBe('completed');
   });
 
   it.each(['passed', 'failed'] as const)('uses the actual matching workspace check (%s)', async status => {
-    const { taskId, runId, coordinator } = task(['image dimensions'], 'verified_auto');
+    const { taskId, runId, coordinator } = task();
     coordinator.captureOutcome({ ...await image(runId), evidence: [
       { kind: 'check', evidenceId: 'one', label: 'image dimensions', status }] });
     coordinator.finalize({ status: 'succeeded', summary: 'Generated' });
-    expect(new TaskRunRepository().getReceipt(runId)?.verification).toMatchObject({ status, checks: [{ status }] });
-    expect(new TaskRepository().require(taskId).phase).toBe(status === 'passed' ? 'closed' : 'review');
+    expect(new TaskRunRepository().getReceipt(runId)?.verification.status).toBe(status === 'failed' ? 'failed' : 'unverified');
+    expect(new TaskRepository().require(taskId).status).toBe(status === 'passed' ? 'completed' : 'failed');
   });
 
-  it.each(['verified_auto', 'manual'] as const)('delivers plain answers without certifying default criteria under %s', policy => {
-    const { taskId, runId, coordinator } = task(defineTaskContract('Draw sunset').acceptanceCriteria, policy, ['Draw sunset']);
+  it('delivers plain answers directly as completed', () => {
+    const { taskId, runId, coordinator } = task();
     coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'A drawing of the sunset' });
     expect(new TaskRunRepository().getReceipt(runId)).toMatchObject({ evidence: [],
       completionVerdict: 'achieved', verification: { status: 'unverified' } });
-    expect(new TaskRepository().require(taskId).phase).toBe(policy === 'verified_auto' ? 'closed' : 'review');
+    expect(new TaskRepository().require(taskId).status).toBe('completed');
   });
 
   it('does not acknowledge new instructions or count progress as a deliverable', () => {
-    const { taskId, runId, coordinator } = task([], 'verified_auto', []);
+    const { taskId, runId, coordinator } = task();
     new TaskCollaborationRepository().append({ taskId, taskRunId: runId, authorKind: 'user', authorId: 'owner',
       kind: 'instruction', body: 'Change the color', idempotencyKey: 'late' });
     coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Original answer' });
     expect(new TaskRunRepository().getReceipt(runId)?.completionVerdict).toBe('partial');
-    expect(new TaskRepository().require(taskId).phase).toBe('review');
-    const empty = task([], 'verified_auto', []);
+    expect(new TaskRepository().require(taskId).status).toBe('failed');
+    const empty = task();
     empty.coordinator.capturePatch(2, 1);
     empty.coordinator.finalize({ status: 'succeeded', summary: 'Done', assistantText: 'NO_REPLY' });
     expect(new TaskRunRepository().getReceipt(empty.runId)?.failure?.code).toBe('empty_agent_run');
   });
 
   it('repairs only a missing workspace target once even if the gap changes', () => {
-    const { main, taskId, runId, coordinator } = task(['Image exists'], 'verified_auto');
+    const { main, taskId, runId, coordinator } = task();
     markPersonal(main.key);
     const verify = vi.spyOn(workspace, 'verifyTaskWorkspace');
     const missing = { workspaceId: 'agent:worker', status: 'missing' as const, verified: false, relativePath: 'one.png' };
@@ -167,11 +165,11 @@ describe('background task result delivery', () => {
     verify.mockReturnValue([{ ...missing, relativePath: 'two.png' }]);
     coordinator.finalize({ status: 'succeeded', summary: 'Generated', assistantText: 'Ready' });
     expect(runs.getReceipt(runId)?.completionVerdict).toBe('partial');
-    expect(new TaskRepository().require(taskId).phase).toBe('review');
+    expect(new TaskRepository().require(taskId).status).toBe('failed');
   });
 
   it('lets Personal Agent handle a worker question before it appears as user work', () => {
-    const { main, taskId, runId } = task(['Image matches the brief'], 'verified_auto');
+    const { main, taskId, runId } = task();
     markPersonal(main.key);
     const board = new TaskCollaborationRepository();
     const question = board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker',
@@ -182,18 +180,18 @@ describe('background task result delivery', () => {
     runs.setStatus({ runId, expectedVersion: runs.require(runId).version, from: ['running'], to: 'waiting' });
     const origin = new TaskOriginRepository();
     const projector = new TaskReadModelProjector();
-    expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, presentation: { status: 'waiting' } }]);
+    expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, presentation: { status: 'running' } }]);
     expect(origin.listCurrent(main.key)[0]?.attention).toBeUndefined();
     board.markMainUpdateDelivered(question.id);
     expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, attention: { kind: 'input_required', sourceId: wait.id },
-      presentation: { status: 'needsUser' } }]);
+      presentation: { status: 'waiting_user' } }]);
     expect(projector.get(taskId)?.attention).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'input_required', summary: question.body })]));
     runs.resolveWait({ waitId: wait.id, actor: { kind: 'agent' }, resolution: { answer: 'The existing reference.' } });
     expect(projector.get(taskId)?.attention).toEqual([]);
   });
 
   it('asks the user to check an unconfirmed external operation before continuing', () => {
-    const { main, worker, taskId, runId } = task(['The message was sent'], 'verified_auto');
+    const { main, worker, taskId, runId } = task();
     markPersonal(main.key);
     appendTranscriptEntry(worker.key, { role: 'assistant', content: [
       { type: 'toolCall', id: 'send-attempt', name: 'send_message', arguments: {} },
@@ -204,7 +202,7 @@ describe('background task result delivery', () => {
       status: 'succeeded', summary: 'Attempted to send the message', changes: [], evidence: [],
       verification: { status: 'unverified', checks: [] }, remainingWork: ['Verify the send'], needsUser: false,
     } });
-    expect(result).toMatchObject({ ok: true, model: { task: { phase: 'active' }, presentation: { status: 'needsUser' } } });
+    expect(result).toMatchObject({ ok: true, model: { task: { status: 'waiting_user' }, presentation: { status: 'waiting_user' } } });
     if (!result.ok) throw new Error('Expected final task state');
     const { policySnapshot } = runs.require(runId);
     assert.isDefined(policySnapshot);
@@ -220,25 +218,6 @@ describe('background task result delivery', () => {
     runs.resolveWait({ waitId: waits[0].id, actor: { kind: 'user' }, resolution: { confirmed: true } });
     expect(notificationPlanFromGatewayEvent('task.attention_required.v2', payload)).toBeNull();
     expect(isTaskInputNotificationActionable(plan!.notification)).toBe(false);
-  });
-
-  it.each(['verified_auto', 'manual'] as const)('surfaces only real sign-off for existing %s review tasks', acceptancePolicy => {
-    const { main, taskId, runId } = task(['Image matches the brief'], acceptancePolicy);
-    const runs = new TaskRunRepository();
-    new TaskApplicationService().completeRun({ runId, expectedRunVersion: runs.require(runId).version, receipt: {
-      status: 'succeeded', summary: 'Image available', changes: [], evidence: [],
-      verification: { status: 'unverified', checks: [] }, remainingWork: ['Image matches the brief'], needsUser: false,
-    } });
-    markPersonal(main.key);
-    const model = new TaskReadModelProjector().get(taskId)!;
-    const origin = new TaskOriginRepository();
-    expect(model.task.phase).toBe('review');
-    if (acceptancePolicy === 'manual') {
-      expect(origin.listCurrent(main.key)).toMatchObject([{ id: taskId, presentation: { status: 'review' } }]);
-    } else {
-      expect(origin.listCurrent(main.key)).toEqual([]);
-      expect(origin.listRecentEnded(main.key, 10, 0)).toMatchObject({ total: 1, items: [{ id: taskId }] });
-    }
   });
 
   it('persists final-only on one task and still routes its blocking question', async () => {
@@ -325,7 +304,7 @@ describe('background task result delivery', () => {
 
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key,
       getCurrentAgentId: () => assistantAgentId('local-owner') });
-    const status = await tool.execute('compact-status', { command: 'get', taskId, section: 'status' });
+    const status = await tool.execute('compact-status', { command: 'get', taskId, view: 'summary' });
     assert(status.content[0].type === 'text');
     expect(JSON.parse(status.content[0].text).summary.lastDeliveredUpdate)
       .toEqual({ entryId: progress.id, text: 'The sketch is ready.' });
@@ -343,17 +322,17 @@ describe('background task result delivery', () => {
     expect(results.fileDeliveryState(taskId, main.key)).toEqual(initial);
     expect(new AssistantPromptContext().build(undefined, main.key)).toContain('"fileDelivery":{"status":"not_delivered"');
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => assistantAgentId('local-owner') });
-    const read = await tool.execute('delivery-status', { command: 'get', taskId, section: 'receipts' });
+    const read = await tool.execute('delivery-status', { command: 'get', taskId });
     assert(read.content[0].type === 'text');
     expect(JSON.parse(read.content[0].text).fileDelivery).toEqual(initial);
 
     const board = new TaskCollaborationRepository();
     board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker', kind: 'progress',
       body: 'The image is published and attached to the chat.', idempotencyKey: 'published-progress' });
-    const status = await tool.execute('compact-status', { command: 'get', taskId, section: 'status' });
+    const status = await tool.execute('compact-status', { command: 'get', taskId, view: 'summary' });
     assert(status.content[0].type === 'text');
     expect(JSON.parse(status.content[0].text)).toMatchObject({ summary: {
-      operationalState: 'running', fileDelivery: initial, workerProgress: { text: 'The image is published and attached to the chat.' },
+      status: 'running', fileDelivery: initial, workerProgress: { text: 'The image is published and attached to the chat.' },
     } });
     const submitAndConfirm = vi.fn(async (_message: { conversationId: string; clientMessageId: string; content: string }) => true);
     await new TaskMainUpdateDelivery().drain({ isAvailable: () => true,
@@ -372,7 +351,7 @@ describe('background task result delivery', () => {
     expect(results.fileDeliveryState(taskId, main.key, true).artifact).toBeUndefined();
   });
 
-  it('atomically reopens the same Task, preserves the prior run and delivery, and retries one revision idempotently', async () => {
+  it('continues a completed task in-place via followUp and preserves immutable prior deliveries', async () => {
     const { main, worker, coordinator, runId, taskId } = task(); markPersonal(main.key);
     coordinator.captureOutcome(await image(runId));
     coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Original full result.' });
@@ -381,83 +360,23 @@ describe('background task result delivery', () => {
     const before = db.prepare('SELECT delivery_id,payload_json FROM task_result_deliveries').get() as { delivery_id: string; payload_json: string };
     const delivery = JSON.parse(before.payload_json);
     expect(resultReader.listTaskResults(main.key).items[0].baselineVersion).toBe(resultReferenceVersion(delivery));
-    expect(new TaskReadModelProjector().get(taskId)?.allowedCommands).toContain('revise');
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => assistantAgentId('local-owner') });
-    const input = { taskId, conversationId: main.key, baselineResultId: delivery.deliveryId,
-      baselineVersion: resultReferenceVersion(delivery), expectedVersion: new TaskRepository().require(taskId).version,
-      instruction: 'Change the sunset to blue. Retain the rest.', idempotencyKey: 'blue-revision' };
     const service = new TaskApplicationService();
-    expect(service.reviseCompleted({ ...input, baselineVersion: '1', idempotencyKey: 'conflict-1' })).toMatchObject({
-      ok: false, reason: 'conflict', model: expect.objectContaining({
-        revisionBaseline: expect.objectContaining({ resultId: delivery.deliveryId, baselineVersion: resultReferenceVersion(delivery) }),
-      }),
+    const followed = service.followUp({
+      taskId,
+      conversationId: main.key,
+      instruction: 'Change the sunset to blue. Retain the rest.',
+      idempotencyKey: 'blue-follow-up',
     });
-    expect(service.reviseCompleted({ ...input, supersedesEntryIds: [delivery.deliveryId] })).toMatchObject({ ok: false, reason: 'invalid_reference' });
-    expect(service.reviseCompleted({ ...input, baselineVersion: 'wrong' })).toMatchObject({ ok: false, reason: 'conflict' });
-    expect(db.prepare('SELECT count(*) AS n FROM task_work_revisions').get()).toMatchObject({ n: 0 });
-    expect(service.reviseCompleted(input)).toMatchObject({ ok: true });
-    expect(service.reviseCompleted(input)).toMatchObject({ ok: true });
-    expect(() => service.reviseCompleted({ ...input, instruction: 'Different' })).toThrow(/idempotency/);
-    expect(db.prepare('SELECT count(*) AS n FROM task_work_revisions').get()).toMatchObject({ n: 1 });
+    expect(followed).toMatchObject({ ok: true, action: 'continued_warm_session' });
     expect(db.prepare('SELECT count(*) AS n FROM tasks').get()).toMatchObject({ n: 1 });
     expect(db.prepare('SELECT status FROM task_runs WHERE run_id = ?').get(runId)).toMatchObject({ status: 'succeeded' });
     expect(db.prepare('SELECT payload_json FROM task_result_deliveries').get()).toMatchObject({ payload_json: before.payload_json });
-    const revisionInstruction = (db.prepare('SELECT instruction_entry_id FROM task_work_revisions').get() as { instruction_entry_id: string }).instruction_entry_id;
-    expect(db.prepare('SELECT status FROM task_collaboration_deliveries WHERE entry_id = ?').get(revisionInstruction)).toMatchObject({ status: 'pending' });
     const nextRun = new TaskRunRepository().getActiveRoot(taskId);
     if (!nextRun) throw new Error('Expected a new root Run');
     expect(nextRun.id).not.toBe(runId);
-    const resolved = await resolveTaskHandoffReferences(taskId);
-    expect(resolved?.requestedSources).toEqual([]);
-    expect(resolved?.completeness.unresolvedReferences).toEqual([]);
-    expect(resolved?.sources).toHaveLength(2);
-    expect(resolved?.sources[0]?.version).toBe(resultReferenceVersion(delivery));
-    expect(JSON.stringify(resolved?.sources)).not.toContain('Original full result.');
-    expect(await resolveTaskHandoffReferences(taskId)).toEqual(getTaskHandoff(taskId));
-    const selected = resolved!.sources[0]!;
-    expect(() => pinTaskHandoffReference(main.key, { kind: 'result', sourceId: selected.sourceId, expectedVersion: 'stale' })).toThrow(/changed/);
-    expect(() => pinTaskHandoffReference(worker.key, { kind: 'result', sourceId: selected.sourceId })).toThrow(/unavailable/);
-    expect(JSON.stringify(await readTaskHandoffSource(taskId, 0, { command: 'read' }))).toContain('Original full result.');
     expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: nextRun.id }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
     await expect(tool.execute('bad-command', { command: 'start', taskId } as never)).rejects.toThrow(/Unsupported delegate_task command/);
-  });
-
-  it('preserves four immutable results through three completed revisions on one Task', async () => {
-    const { main, worker, coordinator, taskId, runId } = task(['Image available']); markPersonal(main.key);
-    coordinator.captureOutcome(await image(runId));
-    coordinator.finalize({ status: 'succeeded', summary: 'Ready', assistantText: 'Original result' });
-    const deliveryService = new TaskResultDeliveryService();
-    await deliveryService.drain(vi.fn());
-    const db = getSqliteDatabase();
-    const versions: Array<{ deliveryId: string; serialized: string }> = [];
-    for (let index = 1; index <= 3; index++) {
-      const row = db.prepare('SELECT delivery_id,payload_json FROM task_result_deliveries ORDER BY created_at DESC, rowid DESC LIMIT 1').get()!;
-      const delivery = JSON.parse(String(row.payload_json));
-      versions.push({ deliveryId: delivery.deliveryId, serialized: String(row.payload_json) });
-      expect(delivery.resultRevision).toBe(index);
-      const service = new TaskApplicationService();
-      const applied = service.reviseCompleted({ taskId, conversationId: main.key,
-        baselineResultId: delivery.deliveryId, baselineVersion: resultReferenceVersion(delivery),
-        expectedVersion: new TaskRepository().require(taskId).version,
-        instruction: `Revision ${index}: retain the previous image and update its explanation.`, idempotencyKey: `three-revisions-${index}` });
-      expect(applied.ok).toBe(true);
-      if (!applied.ok || !applied.runId) throw new Error('Expected revision root');
-      new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: applied.runId });
-      const run = TaskRunCoordinator.start({ runId: applied.runId, fallbackObjective: `Revision ${index}`,
-        context: { runId: applied.runId, conversationId: worker.key, agentId: 'worker', taskId, channel: 'webchat', origin: 'task', triggerKind: 'user' } })!;
-      run.captureOutcome(await image(applied.runId));
-      run.finalize({ status: 'succeeded', summary: 'Ready', assistantText: `Revised explanation ${index}` });
-      await deliveryService.drain(vi.fn());
-      for (const saved of versions) {
-        expect(db.prepare('SELECT payload_json FROM task_result_deliveries WHERE delivery_id = ?').get(saved.deliveryId)?.payload_json).toBe(saved.serialized);
-      }
-    }
-    const latest = JSON.parse(String(db.prepare('SELECT payload_json FROM task_result_deliveries ORDER BY created_at DESC, rowid DESC LIMIT 1').get()!.payload_json));
-    expect(latest.resultRevision).toBe(4);
-    expect(latest.previousResultId).toBe(versions[2].deliveryId);
-    expect(db.prepare('SELECT count(*) AS n FROM tasks').get()).toMatchObject({ n: 1 });
-    expect(db.prepare('SELECT count(*) AS n FROM task_work_revisions').get()).toMatchObject({ n: 3 });
-    expect(db.prepare('SELECT count(*) AS n FROM task_runs WHERE parent_run_id IS NULL').get()).toMatchObject({ n: 4 });
   });
 
   it('retries exhausted delivery without another TaskRun, artifact generation or duplicate message', async () => {
@@ -580,10 +499,10 @@ describe('background task result delivery', () => {
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(1);
   });
 
-  it('reviews and signs off the selected task result over authenticated mobile API requests', async () => {
+  it('supports resume, follow-up, wait resolution, and cancel over authenticated mobile API requests', async () => {
     const runs = new TaskRunRepository();
     const store = new SessionStore({ config: ConfigSchema.parse({}) });
-    const token = 'task-mobile-signoff-test-auth-token';
+    const token = 'task-mobile-actions-test-auth-token';
     const app = createHonoApp({ service: {
       currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
       getResolvedAuth: () => ({ mode: 'token', token }), getAuthToken: () => token,
@@ -597,16 +516,20 @@ describe('background task result delivery', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected TCP address');
       for (const platform of ['android', 'ios', 'harmonyos'] as const) {
-        const candidate = task(['Review the exact result'], 'manual', []);
-        for (const revision of [1, 2]) {
-          candidate.coordinator.captureOutcome({ version: 1, outcomeId: `draft:${revision}`,
-            runId: candidate.runId, turnId: candidate.runId, status: 'partial', deliverables: [],
-            evidence: [], createdAt: new Date().toISOString() });
-        }
-        expect(new TaskApplicationService().completeRun({ runId: candidate.runId,
+        const candidate = task();
+        expect(new TaskApplicationService().completeRun({
+          runId: candidate.runId,
           expectedRunVersion: runs.require(candidate.runId).version,
-          receipt: { status: 'succeeded', summary: 'Final result ready', changes: [], evidence: [],
-            verification: { status: 'unverified', checks: [] }, remainingWork: [], needsUser: false },
+          receipt: {
+            status: 'failed',
+            summary: 'Transient failure',
+            changes: [],
+            evidence: [],
+            verification: { status: 'unverified', checks: [] },
+            remainingWork: ['Retry'],
+            needsUser: false,
+            failure: { code: 'timeout', phase: 'execution', recoveryAction: 'Resume task' },
+          },
         }).ok).toBe(true);
         const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
         const device = createDevice({ platform, displayName: platform,
@@ -622,21 +545,16 @@ describe('background task result delivery', () => {
         expect((await fetch(`http://127.0.0.1:${address.port}${path}`)).status).toBe(401);
         const before = await mobile(path);
         expect(before.status, await before.clone().text()).toBe(200);
-        const selected = TaskDetailResponseSchema.parse(await before.json());
-        assert.isDefined(selected.acceptanceTarget);
-        expect(selected.results.map((result: { version: number }) => result.version)).toEqual([3, 2, 1]);
-        const resultId = selected.acceptanceTarget.id;
-        expect(resultId).toBe(selected.results[0].id);
-        const check = `${path}/criteria/${encodeURIComponent(selected.acceptanceChecks[0].id)}/review`;
-        const reviewBody = { expectedVersion: selected.task.version, contractVersion: 1, status: 'passed' };
-        expect((await mobile(check, 'PUT', { ...reviewBody, resultId: selected.results[1].id })).status).toBe(409);
-        const accepted = await mobile(check, 'PUT', { ...reviewBody, resultId });
-        expect(accepted.status, await accepted.clone().text()).toBe(200);
-        const { version } = z.object({ version: z.number().int() }).parse(await accepted.json());
-        const closed = await mobile(`${path}/commands`, 'POST', { expectedVersion: version, idempotencyKey: `sign-${platform}`,
-          command: { type: 'signoff', resultId } });
-        expect(closed.status, await closed.clone().text()).toBe(200);
-        expect(await closed.json()).toMatchObject({ task: { phase: 'closed', resolution: 'done' } });
+        const detail = TaskDetailResponseSchema.parse(await before.json());
+        expect(detail.status).toBe('failed');
+        const resumed = await mobile(`${path}/resume`, 'POST', { instruction: 'Continue from checkpoint' });
+        expect(resumed.status, await resumed.clone().text()).toBe(200);
+        expect(await resumed.json()).toMatchObject({ ok: true, status: 'queued', task: { status: 'queued' } });
+        const afterResume = TaskDetailResponseSchema.parse(await (await mobile(path)).json());
+        expect(afterResume.status).toBe('queued');
+        const cancelled = await mobile(`${path}/cancel`, 'POST', {});
+        expect(cancelled.status, await cancelled.clone().text()).toBe(200);
+        expect(await cancelled.json()).toMatchObject({ task: { status: 'cancelled' }, status: 'cancelled' });
       }
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -645,7 +563,7 @@ describe('background task result delivery', () => {
   });
 
   it.each(['manifest', 'text-only', 'latest', 'missing'])('selects only final artifacts for %s delivery', async mode => {
-    const { coordinator, runId, taskId } = task([], 'verified_auto', [], 'selected');
+    const { coordinator, runId, taskId } = task('selected');
     const first = await image(runId, ':first');
     const failed = await image(runId, ':failed');
     const last = await image(runId, ':last');
@@ -669,7 +587,7 @@ describe('background task result delivery', () => {
       .toEqual(mode === 'latest' ? [b.artifactId, c.artifactId] : mode === 'manifest' ? [c.artifactId, a.artifactId] : []);
     expect(delivery.text).toBe(mode === 'latest' ? 'Last response' : 'Actual final answer');
     expect(delivery.outcome.status).toBe(mode === 'missing' ? 'partial' : 'succeeded');
-    expect(new TaskRepository().require(taskId).phase).toBe(mode === 'missing' ? 'review' : 'closed');
+    expect(new TaskRepository().require(taskId).status).toBe('completed');
   });
 
   it('pins additional file inputs without copying content and rejects later changes or workspace escapes', async () => {
@@ -777,13 +695,13 @@ describe('background task result delivery', () => {
     const { main, taskId, coordinator, runId } = task();
     coordinator.captureOutcome(await image(runId));
     coordinator.finalize({ status: 'succeeded', summary: 'Ready' });
-    getSqliteDatabase().prepare("UPDATE tasks SET phase = 'closed', resolution = 'cancelled' WHERE task_id = ?").run(taskId);
+    getSqliteDatabase().prepare("UPDATE tasks SET status = 'cancelled' WHERE task_id = ?").run(taskId);
     expect(await new TaskResultDeliveryService().drain(vi.fn())).toBe(0);
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
   });
 
   it('suppresses duplicate personal task-run failure updates when result delivery owns the run', async () => {
-    const { main, coordinator, runId } = task([], 'manual');
+    const { main, coordinator, runId } = task();
     markPersonal(main.key);
     coordinator.captureOutcome(await image(runId));
     coordinator.finalize({ status: 'failed', summary: 'Execution failed', assistantText: '执行失败，无法访问 Slack。' });
@@ -794,7 +712,7 @@ describe('background task result delivery', () => {
   });
 
   it('notifies the main agent with the active response language rule when a failed personal run needs user input', async () => {
-    const { main, runId } = task([], 'manual');
+    const { main, runId } = task();
     markPersonal(main.key);
     const runs = new TaskRunRepository();
     const needsUserRun = runs.require(runId);

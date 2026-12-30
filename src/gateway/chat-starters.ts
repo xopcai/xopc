@@ -30,8 +30,7 @@ export interface WelcomeReadinessSnapshot {
 export interface StarterTaskSnapshot {
   taskId: string;
   title: string;
-  phase: 'backlog' | 'ready' | 'active' | 'review' | 'closed';
-  operationalState: string;
+  status: 'queued' | 'running' | 'waiting_user' | 'completed' | 'failed' | 'cancelled';
   attentionSummary?: string;
   recentFailure?: string;
   nextAction?: string;
@@ -441,34 +440,7 @@ function cardsFromTaskSnapshot(
     });
   }
 
-  if (snapshot.phase === 'review' || snapshot.operationalState === 'verifying') {
-    cards.push({
-      id: `task-review:${snapshot.taskId}`,
-      source: 'task_context',
-      iconKind: 'research',
-      title: locale === 'zh' ? '审查结果并补齐缺口' : 'Review deliverables against criteria',
-      teaser: locale === 'zh' ? `核对「${taskTitle}」的验收标准与证据` : `Verify acceptance criteria and evidence for ${taskTitle}`,
-      summary: trimTo(
-        locale === 'zh'
-          ? `任务「${taskTitle}」已进入待验收阶段，可对照验收标准逐项核对通过项、缺口与证据。`
-          : `Task "${taskTitle}" is ready for review. Check passing criteria, remaining gaps, and supporting evidence.`,
-        800,
-      ),
-      citations: [{
-        anchorText: taskTitle,
-        sourceType: 'task',
-        sourceLabel: locale === 'zh' ? `待验收 · ${taskTitle}` : `Ready for review · ${taskTitle}`,
-        excerpt: locale === 'zh' ? '对照验收标准核查交付物与验证证据。' : 'Check deliverables and verification evidence against acceptance criteria.',
-        ...(snapshot.updatedAt ? { observedAt: snapshot.updatedAt } : {}),
-        href: taskHref,
-      }],
-      ctaLabel: locale === 'zh' ? '开始验收审查' : 'Start review',
-      prefillPrompt: locale === 'zh'
-        ? `请按任务「${taskTitle}」的验收标准核对当前结果，列出通过项、缺口和证据，再给出是否可以完成的结论。`
-        : `Review the current deliverables for "${taskTitle}" against its acceptance criteria, list passing items, gaps, and evidence, and recommend whether it can be closed.`,
-      contextBinding,
-    });
-  } else if (snapshot.phase === 'closed') {
+  if (snapshot.status === 'completed' || snapshot.status === 'cancelled') {
     cards.push({
       id: `task-closed:${snapshot.taskId}`,
       source: 'task_context',
@@ -477,8 +449,8 @@ function cardsFromTaskSnapshot(
       teaser: locale === 'zh' ? `复盘「${taskTitle}」的交付结论与后续动作` : `Recap completed results and remaining work for ${taskTitle}`,
       summary: trimTo(
         locale === 'zh'
-          ? `任务「${taskTitle}」已关闭，可快速汇总交付结果、验证证据与是否需要拆分后续任务。`
-          : `Task "${taskTitle}" is closed. Summarize outcomes, verification evidence, and any follow-up work worth tracking.`,
+          ? `任务「${taskTitle}」已结束，可快速汇总交付结果、验证证据与是否需要拆分后续任务。`
+          : `Task "${taskTitle}" has finished. Summarize outcomes, verification evidence, and any follow-up work worth tracking.`,
         800,
       ),
       citations: [{

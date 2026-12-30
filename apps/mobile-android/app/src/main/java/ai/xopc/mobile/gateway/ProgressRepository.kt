@@ -3,49 +3,31 @@ package ai.xopc.mobile.gateway
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class ProgressTask(val id: String, val title: String, val body: String, val phase: String,
-  val resolution: String?, val updatedAt: Long, val closedAt: Long?, val projectId: String?,
+data class ProgressTask(val id: String, val title: String, val body: String, val status: String,
+  val updatedAt: Long, val closedAt: Long?, val projectId: String?,
   val priority: String? = null, val version: Int = 0,
   val allowedCommands: List<String> = emptyList(),
-  val objective: String = "", val criteria: List<TaskCriterion> = emptyList(),
-  val dueAt: Long? = null, val operationalState: String = "idle", val hasActiveExecution: Boolean = false,
+  val objective: String = "",
+  val dueAt: Long? = null, val hasActiveExecution: Boolean = false,
   val activeWaitCount: Int = 0, val latestResult: String = "", val remainingWork: List<String> = emptyList(),
-  val phaseChanges: List<TaskPhaseChange> = emptyList(),
   val attention: List<String> = emptyList(), val expectedOutputs: List<String> = emptyList(),
-  val latestContractVersion: Int = 0, val acceptanceResultId: String? = null, val signoffResultId: String? = null, val presentationReason: String? = null,
+  val latestContractVersion: Int = 0, val presentationReason: String? = null,
   val presentationStatus: String? = null, val runCount: Int = 0,
   val pausedWaitId: String? = null, val activeRunId: String? = null, val activeRunVersion: Int = 0,
   val deliverables: List<TaskDeliverableItem> = emptyList(),
   val evidence: List<TaskEvidenceItem> = emptyList()) {
-  val displayStatus: String get() = presentationStatus?.takeIf { it.isNotBlank() }
-    ?: operationalState.takeIf { it != "idle" && it.isNotBlank() }
-    ?: resolution?.takeIf { it.isNotBlank() }
-    ?: phase
-  val needsUserAttention: Boolean get() = attention.isNotEmpty() || displayStatus in setOf("needsUser", "review", "blocked", "failed", "paused")
-  fun reviewAction(check: TaskCriterion): String? = acceptanceResultId?.takeIf {
-    phase != "closed" && activeWaitCount == 0 && check.id.isNotBlank()
-  }?.let { "review:$it|${check.id}|${if (check.status == "passed") "unverified" else "passed"}" }
-  fun phaseAction(target: String): String? {
-    if (target == phase || target !in setOf("backlog", "ready", "active", "review", "closed")) return null
-    val action = "move"
-    return "$action:$target".takeIf { action in allowedCommands }
-  }
-  val completionBlock: String? get() = when {
-    hasActiveExecution || activeWaitCount > 0 -> "execution"
-    criteria.isEmpty() -> "criteria"
-    criteria.any { it.status != "passed" } -> "acceptance"
-    else -> null
-  }
+  val displayStatus: String get() = presentationStatus?.takeIf { it.isNotBlank() } ?: status
+  val isTerminal: Boolean get() = status in setOf("completed", "failed", "cancelled")
+  val isClosed: Boolean get() = status in setOf("completed", "cancelled")
+  val needsUserAttention: Boolean get() = attention.isNotEmpty() || displayStatus in setOf("waiting_user", "failed")
+  val canResume: Boolean get() = "resume" in allowedCommands || (pausedWaitId != null && "resolve_wait" in allowedCommands)
 }
-data class TaskPhaseChange(val id: String, val fromPhase: String, val toPhase: String,
-  val actor: String, val source: String, val createdAt: Long, val resolution: String?, val fromResolution: String? = null)
 data class TaskDeliverableItem(val id: String, val title: String, val uri: String? = null)
 data class TaskEvidenceItem(val kind: String, val title: String, val summary: String,
   val strength: String = "observed", val provenance: String? = null, val uri: String? = null)
 
 data class ProgressTaskEdit(val title: String, val body: String, val projectId: String,
   val priority: String, val dueAt: Long?)
-data class TaskCriterion(val text: String, val status: String, val humanReviewed: Boolean, val id: String = "")
 data class ProgressTaskPage(val items: List<ProgressTask>, val total: Int)
 data class ProgressProject(val id: String, val name: String, val description: String, val status: String,
   val brief: String, val defaultAgentId: String? = null, val workspaceRoot: String? = null,
@@ -136,27 +118,20 @@ class ProgressRepository(private val gateway: GatewaySession) {
       priority in setOf("low", "normal", "high", "critical") &&
       idempotencyKey.matches(Regex("[A-Za-z0-9_-]{1,200}"))) { "INVALID_TASK_CREATE" }
     val contract = JSONObject().put("objective", body.trim().ifBlank { cleanTitle })
-      .put("expectedOutputs", org.json.JSONArray()).put("acceptanceCriteria", org.json.JSONArray())
-      .put("constraints", org.json.JSONArray()).put("approvalRequired", org.json.JSONArray())
-      .put("assumptions", org.json.JSONArray()).put("risks", org.json.JSONArray())
-      .put("acceptancePolicy", "manual").put("outputDestinations", org.json.JSONArray())
+      .put("expectedOutputs", org.json.JSONArray())
+      .put("constraints", org.json.JSONArray())
+      .put("outputDestinations", org.json.JSONArray())
     val request = JSONObject().put("idempotencyKey", idempotencyKey).put("title", cleanTitle)
       .put("body", body).put("contract", contract).put("priority", priority)
       .apply {
         if (cleanProject.isNotEmpty()) put("projectId", cleanProject)
         if (dueAt != null) put("dueAt", dueAt)
       }
-      .put("activation", JSONObject().put("mode", "capture").put("phase", "backlog"))
+      .put("activation", JSONObject().put("mode", "capture"))
     return parseTaskCreate(gateway.request("/api/tasks", "POST", request.toString()))
   }
 
   fun command(task: ProgressTask, action: String, idempotencyKey: String, agentId: String = ""): ProgressTask {
-    val kind = when (action) {
-      "cancel_task" -> "close"
-      "pause_task" -> "add_wait"
-      "resume_task" -> "resolve_wait"
-      else -> action.substringBefore(':')
-    }
     require(task.id.matches(Regex("[A-Za-z0-9_-]{1,128}")) && task.version > 0) { "INVALID_TASK_COMMAND" }
     if (action == "stop_run") {
       val runId = task.activeRunId
@@ -166,41 +141,42 @@ class ProgressRepository(private val gateway: GatewaySession) {
       require(response.getBoolean("ok")) { "INVALID_TASK_RUN_CANCEL" }
       return parseTaskDetail(task.id, gateway.request("/api/tasks/${task.id}"), minimumVersion = task.version)
     }
-    if (kind == "review") {
-      val fields = action.substringAfter(':').split('|')
-      require(fields.size == 3 && task.acceptanceResultId == fields[0] && task.phase != "closed" &&
-        task.activeWaitCount == 0 && fields[2] in setOf("passed", "unverified") &&
-        task.criteria.any { it.id == fields[1] }) { "INVALID_TASK_REVIEW" }
-      val body = JSONObject().put("expectedVersion", task.version).put("contractVersion", task.latestContractVersion)
-        .put("resultId", fields[0]).put("status", fields[2])
-      val check = URLEncoder.encode(fields[1], "UTF-8")
-      val response = JSONObject(gateway.request("/api/tasks/${task.id}/criteria/$check/review", "PUT", body.toString()))
-      require(response.getBoolean("ok")) { "INVALID_TASK_REVIEW_RESPONSE" }
-      return parseTaskDetail(task.id, gateway.request("/api/tasks/${task.id}"), minimumVersion = response.getInt("version"))
+    if (action == "resume_task" || action == "resume") {
+      require(task.canResume) { "INVALID_TASK_COMMAND" }
+      if ("resume" in task.allowedCommands) {
+        val body = JSONObject().put("idempotencyKey", idempotencyKey).put("reason", "Resumed from mobile")
+        return postAndReloadTask(task.id, task.version, "/api/tasks/${task.id}/resume", body.toString()) { path, method, payload ->
+          gateway.request(path, method, payload)
+        }
+      }
+      val waitId = task.pausedWaitId
+      require(!waitId.isNullOrBlank()) { "INVALID_TASK_WAIT" }
+      val command = JSONObject().put("type", "resolve_wait").put("waitId", waitId)
+      val body = JSONObject().put("idempotencyKey", idempotencyKey)
+        .put("expectedVersion", task.version).put("source", "mobile").put("command", command)
+      return commandAndReloadTask(task.id, task.version, body.toString()) { path, method, payload ->
+        gateway.request(path, method, payload)
+      }
     }
-    require(kind == "signoff" && task.signoffResultId == action.substringAfter(':') ||
-      kind in task.allowedCommands && kind in setOf("move", "mark_ready", "request_review", "close", "reopen", "start", "add_wait", "resolve_wait")) {
+    if (action == "cancel_task" || action == "cancel") {
+      require("cancel" in task.allowedCommands) { "INVALID_TASK_COMMAND" }
+      val body = JSONObject().put("idempotencyKey", idempotencyKey).put("reason", "Cancelled from mobile")
+      return postAndReloadTask(task.id, task.version, "/api/tasks/${task.id}/cancel", body.toString()) { path, method, payload ->
+        gateway.request(path, method, payload)
+      }
+    }
+    val kind = when (action) {
+      "pause_task" -> "add_wait"
+      else -> action
+    }
+    require(kind in task.allowedCommands && kind in setOf("complete", "reopen", "start", "add_wait")) {
       "INVALID_TASK_COMMAND"
     }
     val selectedAgent = agentId.trim()
     require(kind != "start" || selectedAgent.isNotEmpty() && selectedAgent.length <= 128) { "INVALID_TASK_AGENT" }
     val command = JSONObject().put("type", kind)
-    if (kind == "signoff") command.put("resultId", task.signoffResultId)
     if (kind == "add_wait") {
       command.put("wait", JSONObject().put("kind", "paused").put("reason", "Paused from mobile").put("condition", JSONObject()))
-    }
-    if (kind == "resolve_wait") {
-      val waitId = task.pausedWaitId
-      require(!waitId.isNullOrBlank()) { "INVALID_TASK_WAIT" }
-      command.put("waitId", waitId)
-    }
-    if (kind == "close") {
-      command.put("resolution", if (action == "cancel_task") "cancelled" else "done")
-    }
-    if (kind == "move" || kind == "reopen") {
-      val target = action.substringAfter(':', if (kind == "reopen") "backlog" else "")
-      require(task.phaseAction(target) != null) { "INVALID_TASK_PHASE" }
-      command.put("phase", target)
     }
     if (kind == "start") command.put("executor", JSONObject().put("kind", "agent").put("agentId", selectedAgent))
     val body = JSONObject().put("idempotencyKey", idempotencyKey)
@@ -227,10 +203,16 @@ class ProgressRepository(private val gateway: GatewaySession) {
 
   companion object {
     private val ENTITY_ID = Regex("[A-Za-z0-9_-]{1,128}")
+    private val CANONICAL_STATUSES = setOf("queued", "running", "waiting_user", "completed", "failed", "cancelled")
+
     /** A command acknowledgement is partial; replace detail state only with the subsequent full read. */
     internal fun commandAndReloadTask(taskId: String, expectedVersion: Int, body: String,
+      request: (String, String, String) -> String): ProgressTask =
+      postAndReloadTask(taskId, expectedVersion, "/api/tasks/$taskId/commands", body, request)
+
+    internal fun postAndReloadTask(taskId: String, expectedVersion: Int, path: String, body: String,
       request: (String, String, String) -> String): ProgressTask {
-      val acknowledgement = JSONObject(request("/api/tasks/$taskId/commands", "POST", body))
+      val acknowledgement = JSONObject(request(path, "POST", body))
       require(acknowledgement.getBoolean("ok")) { "INVALID_TASK_COMMAND_RESPONSE" }
       val task = acknowledgement.getJSONObject("task")
       require(task.getString("id") == taskId && task.getInt("version") >= expectedVersion) { "MISMATCHED_PROGRESS_TASK" }
@@ -302,10 +284,11 @@ class ProgressRepository(private val gateway: GatewaySession) {
       val tasks = (0 until rows.length()).map { index ->
         val row = rows.getJSONObject(index)
         val base = parseTask(row.getJSONObject("task"))
+        val rowStatus = row.optString("status").takeIf { it in CANONICAL_STATUSES } ?: base.status
         val presentation = row.optJSONObject("presentation")
         val attention = row.optJSONArray("attention")
         base.copy(
-          operationalState = row.optString("operationalState", "idle"),
+          status = rowStatus,
           presentationStatus = presentation?.optString("status")?.takeIf { it.isNotBlank() },
           presentationReason = presentation?.optString("reason")?.takeIf { it.isNotBlank() },
           attention = (0 until (attention?.length() ?: 0))
@@ -323,6 +306,7 @@ class ProgressRepository(private val gateway: GatewaySession) {
       require(root.getBoolean("ok")) { "INVALID_PROGRESS_TASK" }
       val base = parseTask(root.getJSONObject("task"))
       require(base.id == expectedId && base.version >= minimumVersion) { "MISMATCHED_PROGRESS_TASK" }
+      val status = root.optString("status").takeIf { it in CANONICAL_STATUSES } ?: base.status
       val commands = root.getJSONArray("allowedCommands")
       require(commands.length() <= 30) { "INVALID_PROGRESS_TASK" }
       val runs = root.optJSONArray("runs")
@@ -337,26 +321,15 @@ class ProgressRepository(private val gateway: GatewaySession) {
       val receipts = root.optJSONArray("receipts")
       val latest = (0 until (receipts?.length() ?: 0)).map { receipts!!.getJSONObject(it) }
         .maxByOrNull { it.optLong("finalizedAt") }
-      val changes = root.optJSONArray("phaseChanges")
-      val history = (0 until (changes?.length() ?: 0)).map { index ->
-        val entry = changes!!.getJSONObject(index)
-        val actor = entry.getJSONObject("actor")
-        TaskPhaseChange(entry.getString("id"), entry.getString("fromPhase"), entry.getString("toPhase"),
-          listOf(actor.getString("kind"), actor.optString("id")).filter { it.isNotEmpty() }.joinToString(" · "),
-          entry.getString("source"), entry.getLong("createdAt"), entry.optString("toResolution").takeIf { it.isNotEmpty() },
-          entry.optString("fromResolution").takeIf { it.isNotEmpty() })
-      }
       val remaining = latest?.optJSONArray("remainingWork")
       val attention = root.optJSONArray("attention")
       val outputs = root.getJSONObject("task").optJSONObject("contract")?.optJSONArray("expectedOutputs")
-      val acceptance = root.optJSONObject("acceptanceTarget")
       val presentation = root.optJSONObject("presentation")
-      val primary = presentation?.optJSONObject("primaryAction")
-      val resultId = acceptance?.optString("id")?.takeIf { it.isNotBlank() }
       val deliverables = parseTaskDeliverables(root)
       val evidenceItems = parseTaskEvidence(latest)
-      return base.copy(operationalState = root.optString("operationalState", "idle"),
-        hasActiveExecution = hasActiveRun, phaseChanges = history,
+      return base.copy(
+        status = status,
+        hasActiveExecution = hasActiveRun,
         attention = (0 until (attention?.length() ?: 0)).map { attention!!.getJSONObject(it).optString("summary") }.filter { it.isNotBlank() },
         expectedOutputs = (0 until (outputs?.length() ?: 0)).map { outputs!!.getString(it) },
         activeWaitCount = (0 until (waits?.length() ?: 0)).count { waits!!.getJSONObject(it).optString("status") == "active" },
@@ -365,18 +338,15 @@ class ProgressRepository(private val gateway: GatewaySession) {
         allowedCommands = (0 until commands.length()).map { commands.getString(it) },
         objective = root.getJSONObject("task").optJSONObject("contract")?.optString("objective").orEmpty(),
         latestContractVersion = root.getJSONObject("task").optInt("latestContractVersion"),
-        acceptanceResultId = resultId,
-        signoffResultId = resultId?.takeIf { acceptance.optBoolean("canSignOff") &&
-          primary?.optString("type") == "signoff" && primary.optString("resultId") == it },
         presentationReason = presentation?.optString("reason")?.takeIf { it.isNotBlank() },
         presentationStatus = presentation?.optString("status")?.takeIf { it.isNotBlank() },
         runCount = runs?.length() ?: 0,
         pausedWaitId = pausedWaitId,
         activeRunId = activeRunObj?.optString("id")?.takeIf { it.isNotBlank() },
         activeRunVersion = activeRunObj?.optInt("version") ?: 0,
-        criteria = parseTaskCriteria(root),
         deliverables = deliverables,
-        evidence = evidenceItems)
+        evidence = evidenceItems,
+      )
     }
 
     private fun parseTaskDeliverables(root: JSONObject): List<TaskDeliverableItem> {
@@ -440,43 +410,6 @@ class ProgressRepository(private val gateway: GatewaySession) {
       }
     }
 
-    fun parseTaskCriteria(root: JSONObject): List<TaskCriterion> {
-      val contract = root.getJSONObject("task").optJSONObject("contract") ?: return emptyList()
-      val criteria = root.optJSONArray("acceptanceChecks") ?: return emptyList()
-      require(criteria.length() <= 100) { "INVALID_TASK_CRITERIA" }
-      val policy = contract.optString("acceptancePolicy")
-      val reviews = root.optJSONArray("criterionReviews")
-      val runId = root.optJSONObject("acceptanceTarget")?.optString("runId")?.takeIf { it.isNotBlank() }
-      val receipts = root.optJSONArray("receipts")
-      val receipt = (0 until (receipts?.length() ?: 0)).map { receipts!!.getJSONObject(it) }
-        .firstOrNull { it.optString("runId") == runId }
-      val checks = receipt?.optJSONObject("verification")?.optJSONArray("checks")
-      val evidence = receipt?.optJSONArray("evidence")
-      val uniqueEvidence = (0 until (evidence?.length() ?: 0)).map { evidence!!.getJSONObject(it) }
-        .groupBy { it.optString("title") }.filterValues { items ->
-          items.singleOrNull()?.optString("strength") == "verified"
-        }.keys
-      return (0 until criteria.length()).map { index ->
-        val entry = criteria.getJSONObject(index)
-        val id = entry.getString("id")
-        val text = entry.getString("criterion")
-        val review = (0 until (reviews?.length() ?: 0)).map { reviews!!.getJSONObject(it) }
-          .firstOrNull { it.optString("checkId") == id }
-        val check = (0 until (checks?.length() ?: 0)).map { checks!!.getJSONObject(it) }
-          .filter { it.optString("checkId") == id }.singleOrNull()
-        val titles = check?.optJSONArray("evidenceTitles")
-        val verified = (0 until (titles?.length() ?: 0)).any { titles!!.getString(it) in uniqueEvidence }
-        val status = when {
-          review != null -> review.optString("status").let { if (it == "unverified") "pending" else it }
-          policy == "manual" -> "pending"
-          check?.optString("status") == "failed" -> "failed"
-          check?.optString("status") == "passed" && verified -> "passed"
-          else -> "pending"
-        }
-        TaskCriterion(text, status, review != null, id)
-      }
-    }
-
     fun parseTaskUpdate(expectedId: String, previousVersion: Int, raw: String): ProgressTask {
       val root = JSONObject(raw)
       require(root.getBoolean("ok")) { "INVALID_PROGRESS_TASK_UPDATE" }
@@ -488,15 +421,20 @@ class ProgressRepository(private val gateway: GatewaySession) {
     private fun parseTask(task: JSONObject): ProgressTask {
       val id = task.getString("id")
       val title = task.getString("title")
-      val phase = task.getString("phase")
-      require(id.isNotBlank() && title.isNotBlank() &&
-        phase in setOf("backlog", "ready", "active", "review", "closed")) { "INVALID_PROGRESS_TASK" }
-      return ProgressTask(id, title, task.optString("body"), phase,
-        task.optString("resolution").takeIf(String::isNotBlank), task.getLong("updatedAt"),
-        if (task.has("closedAt")) task.getLong("closedAt") else null,
-        task.optString("projectId").takeIf(String::isNotBlank),
-        task.optString("priority").takeIf(String::isNotBlank), task.getInt("version"),
-        dueAt = if (!task.isNull("dueAt")) task.getLong("dueAt") else null)
+      val status = task.getString("status")
+      require(id.isNotBlank() && title.isNotBlank() && status in CANONICAL_STATUSES) { "INVALID_PROGRESS_TASK" }
+      return ProgressTask(
+        id = id,
+        title = title,
+        body = task.optString("body"),
+        status = status,
+        updatedAt = task.getLong("updatedAt"),
+        closedAt = if (!task.isNull("closedAt")) task.getLong("closedAt") else null,
+        projectId = task.optString("projectId").takeIf(String::isNotBlank),
+        priority = task.optString("priority").takeIf(String::isNotBlank),
+        version = task.getInt("version"),
+        dueAt = if (!task.isNull("dueAt")) task.getLong("dueAt") else null,
+      )
     }
   }
 }

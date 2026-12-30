@@ -53,7 +53,9 @@ const RawHandoverUpsertSchema = z.object({
   text: z.string().trim().min(1).max(2_000),
   status: z.enum(['active', 'completed', 'superseded']),
   sourceSeqs: z.array(z.number().int().positive()).min(1),
-  identifiers: z.array(z.string().max(256)).max(20).default([]),
+  // The model may overproduce identifiers (e.g. many URLs or IDs); accept a bounded
+  // superset and deterministically trim to 20 during consolidation below.
+  identifiers: z.array(z.string().transform((value) => value.slice(0, 256))).max(100).default([]),
 }).strict();
 
 const RawHandoverDeltaSchema = z.object({

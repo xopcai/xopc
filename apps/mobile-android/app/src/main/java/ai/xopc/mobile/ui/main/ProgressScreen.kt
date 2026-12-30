@@ -871,7 +871,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
   onOpenNote: (String) -> Unit, onOpenAutomation: (String) -> Unit,
   onSchedule: (String) -> Unit, onCreateChat: () -> Unit, chatBusy: Boolean,
   onRetryProject: () -> Unit) {
-  val overviewTasks = remember(tasks) { tasks.filter { it.phase != "closed" } }
+  val overviewTasks = remember(tasks) { tasks.filter { !it.isClosed } }
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   LazyColumn(modifier = Modifier.fillMaxSize().testTag("progress-project-detail"),
     contentPadding = PaddingValues(top = headerTopPadding, bottom = 20.dp),
@@ -1090,9 +1090,9 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     ) { pageIndex ->
       val pageFilter = filterOptions[pageIndex].value
       val shown = remember(state.tasks, pageFilter) { state.tasks.filter { task -> when (pageFilter) {
-        "open" -> task.phase != "closed"
-        "attention" -> task.phase != "closed" && task.needsUserAttention
-        "closed" -> task.phase == "closed"
+        "open" -> !task.isClosed
+        "attention" -> !task.isClosed && task.needsUserAttention
+        "closed" -> task.isClosed
         else -> true
       } } }
       val accessibility = if (pageIndex == pager.settledPage) Modifier
@@ -1123,7 +1123,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
           WorkspaceListCard(task.title, taskPresentationLabel(task.displayStatus),
             task.presentationReason?.takeIf { it.isNotBlank() } ?: task.body,
             R.drawable.action_check_circle, tag = "progress-task-${task.id}",
-            active = task.displayStatus in setOf("ready", "active", "running", "in_progress"), priority = task.priority,
+            active = task.displayStatus in setOf("queued", "running"), priority = task.priority,
             onOpen = { onOpenTask(task) })
         }
         if (state.tasks.size < state.taskTotal) item {
@@ -1174,10 +1174,9 @@ internal fun TaskOverviewBody(
   val hasResult = task.latestResult.isNotBlank() || task.remainingWork.isNotEmpty() ||
     task.deliverables.isNotEmpty() || task.evidence.isNotEmpty()
   val hasAttention = task.attention.isNotEmpty()
-  val hasCriteria = task.criteria.isNotEmpty()
   val primaryText = task.objective.ifBlank { task.body }.trim()
   val extraBody = task.body.trim().takeIf { it.isNotEmpty() && it != primaryText }
-  val goalDominates = !hasResult && !hasAttention && !hasCriteria
+  val goalDominates = !hasResult && !hasAttention
   var goalExpanded by rememberSaveable(task.id) { mutableStateOf(goalDominates) }
   var detailsExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
   var showAllEvidence by rememberSaveable(task.id) { mutableStateOf(false) }
@@ -1187,9 +1186,9 @@ internal fun TaskOverviewBody(
     reason.isNotEmpty() && task.attention.none { it.trim() == reason }
   }
   val statusTint = when (task.displayStatus) {
-    "failed", "blocked" -> MaterialTheme.colorScheme.error
-    "needsUser", "needs_user", "waiting_for_user", "review", "paused" -> MaterialTheme.colorScheme.tertiary
-    "running", "active", "in_progress", "verifying", "queued", "allocating", "completed", "done" -> MaterialTheme.colorScheme.primary
+    "failed" -> MaterialTheme.colorScheme.error
+    "waiting_user" -> MaterialTheme.colorScheme.tertiary
+    "running", "queued", "completed" -> MaterialTheme.colorScheme.primary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
   }
 
@@ -1327,47 +1326,6 @@ internal fun TaskOverviewBody(
     }
   }
 
-  if (hasCriteria) {
-    Card(
-      shape = RoundedCornerShape(18.dp),
-      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          Text(stringResource(R.string.progress_acceptance_criteria), style = MaterialTheme.typography.labelLarge)
-          Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            Text(
-              stringResource(R.string.progress_criteria_passed, task.criteria.count { it.status == "passed" }, task.criteria.size),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-          }
-        }
-        task.criteria.forEachIndexed { index, criterion ->
-          Row(Modifier.fillMaxWidth().testTag("task-criterion-$index"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-              when (criterion.status) { "passed" -> "✓"; "failed" -> "!"; else -> "○" },
-              color = when (criterion.status) {
-                "passed" -> MaterialTheme.colorScheme.primary
-                "failed" -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            )
-            Column(Modifier.weight(1f)) {
-              Text(criterion.text, style = MaterialTheme.typography.bodyMedium)
-              task.reviewAction(criterion)?.let { action ->
-                TextButton(onClick = { onCommand(action) }, enabled = !busy, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
-                  Text(stringResource(if (criterion.status == "passed") R.string.progress_task_clear_review else R.string.progress_task_mark_passed))
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
   if (primaryText.isNotEmpty() || task.expectedOutputs.isNotEmpty()) {
     Card(
       shape = RoundedCornerShape(18.dp),
@@ -1434,23 +1392,6 @@ internal fun TaskOverviewBody(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (task.phaseChanges.isNotEmpty()) {
-          HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-          Text(stringResource(R.string.progress_change_log), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          task.phaseChanges.asReversed().forEach { change ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text(
-                "${progressPhaseLabel(change.fromPhase)} → ${progressPhaseLabel(change.toPhase)}",
-                style = MaterialTheme.typography.bodySmall,
-              )
-              Text(
-                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(change.createdAt)),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
       }
     }
   }
@@ -1612,27 +1553,22 @@ internal fun TaskActionDock(
   chatTag: String? = null,
   floating: Boolean = false,
 ) {
-  val signoffId = task.signoffResultId
-  val canResume = task.pausedWaitId != null && "resolve_wait" in task.allowedCommands
-  val primaryIsSignoff = signoffId != null
-  val primaryIsResume = !primaryIsSignoff && canResume
-  val primaryIsChat = !primaryIsSignoff && !primaryIsResume && onOpenTaskChat != null
-  val primaryIsStatus = !primaryIsSignoff && !primaryIsResume && onOpenTaskChat == null
+  val canResume = task.canResume
+  val primaryIsResume = canResume
+  val primaryIsChat = !primaryIsResume && onOpenTaskChat != null
+  val primaryIsStatus = !primaryIsResume && onOpenTaskChat == null
 
   val primaryLabel = when {
-    primaryIsSignoff -> stringResource(R.string.progress_task_signoff)
     primaryIsResume -> stringResource(R.string.task_resume)
     primaryIsChat -> stringResource(R.string.progress_task_chat_short)
     else -> stringResource(R.string.progress_adjust_status)
   }
   val primaryIcon = when {
-    primaryIsSignoff -> R.drawable.action_check_circle
     primaryIsResume -> R.drawable.action_bolt
     primaryIsChat -> R.drawable.tab_conversations
     else -> R.drawable.settings_sliders
   }
   val primaryTag = when {
-    primaryIsSignoff -> "progress-task-signoff"
     primaryIsResume -> "progress-task-resume"
     primaryIsChat -> chatTag ?: "progress-task-chat"
     else -> statusTag
@@ -1642,7 +1578,6 @@ internal fun TaskActionDock(
     else -> !busy
   }
   val primaryOnClick: () -> Unit = when {
-    primaryIsSignoff -> { { onCommand("signoff:$signoffId") } }
     primaryIsResume -> { { onCommand("resume_task") } }
     primaryIsChat -> { { onOpenTaskChat(task.id) } }
     else -> onOpenStatus
@@ -1804,33 +1739,14 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
     Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text(stringResource(R.string.progress_adjust_status), style = MaterialTheme.typography.titleLarge)
-      Text(stringResource(R.string.progress_phase_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(taskPresentationLabel(task.displayStatus), color = MaterialTheme.colorScheme.onSurfaceVariant)
       if (statusOnly) {
         task.presentationReason?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        task.signoffResultId?.let { resultId ->
-          Button(onClick = { onCommand("signoff:$resultId") }, enabled = !busy) {
-            Text(stringResource(R.string.progress_task_signoff))
-          }
-        }
-        task.criteria.forEach { criterion ->
-          task.reviewAction(criterion)?.let { action ->
-            TextButton(onClick = { onCommand(action) }, enabled = !busy) {
-              Text(criterion.text + if (criterion.status == "passed") " ✓" else " ○")
-            }
-          }
-        }
       }
       if (commandError) {
         Text(stringResource(R.string.progress_command_error), color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = onRefresh, enabled = !busy) { Text(stringResource(R.string.progress_refresh)) }
       }
-      listOf("backlog", "ready", "active", "review", "closed").forEach { phase ->
-        OutlinedButton(onClick = { task.phaseAction(phase)?.let(onCommand) },
-          enabled = !busy && task.phaseAction(phase) != null,
-          modifier = Modifier.fillMaxWidth().testTag("progress-phase-$phase")) { Text(progressPhaseLabel(phase)) }
-      }
-      if (task.phase != "closed" && "move" !in task.allowedCommands) Text(stringResource(R.string.progress_phase_blocked),
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
       if ("start" in task.allowedCommands) {
         if (agentsLoading) BrandLoadingIndicator()
         if (agentsError || !agentsLoading && agents.isEmpty()) {
@@ -1840,19 +1756,17 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
         TaskChoiceField(stringResource(R.string.progress_agent_id),
           agents.firstOrNull { it.id == agentId }?.name ?: stringResource(R.string.progress_choose_agent),
           agents.map { it.id to it.name }, !busy && !agentsLoading, "progress-start-agent") { agentId = it }
-      }
-      if ("start" in task.allowedCommands) {
         Button(onClick = { confirmStart = true }, enabled = !busy && agents.any { it.id == agentId },
           modifier = Modifier.fillMaxWidth().testTag("progress-command-start")) {
           Text(stringResource(R.string.progress_command_start))
         }
       }
-      if (task.pausedWaitId != null && "resolve_wait" in task.allowedCommands) {
-        OutlinedButton(onClick = { onCommand("resume_task") }, enabled = !busy,
+      if (task.canResume) {
+        Button(onClick = { onCommand("resume_task") }, enabled = !busy,
           modifier = Modifier.fillMaxWidth().testTag("progress-command-resume")) {
           Text(stringResource(R.string.task_resume))
         }
-      } else if (task.phase != "closed" && "add_wait" in task.allowedCommands) {
+      } else if (!task.isClosed && "add_wait" in task.allowedCommands) {
         OutlinedButton(onClick = { onCommand("pause_task") }, enabled = !busy,
           modifier = Modifier.fillMaxWidth().testTag("progress-command-pause")) {
           Text(stringResource(R.string.task_pause))
@@ -1864,20 +1778,19 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
           Text(stringResource(R.string.task_stop_run), color = MaterialTheme.colorScheme.error)
         }
       }
-      if ("close" in task.allowedCommands) {
-        if (task.runCount == 0) {
-          OutlinedButton(onClick = { confirmAction = "close" }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().testTag("progress-command-close")) {
-            Text(stringResource(R.string.progress_command_close))
-          }
-        } else if (task.signoffResultId == null) {
-          val blockRes = when (task.completionBlock) {
-            "execution" -> R.string.task_block_execution
-            "acceptance" -> R.string.task_block_acceptance
-            else -> R.string.task_block_criteria
-          }
-          Text(stringResource(blockRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      if ("complete" in task.allowedCommands) {
+        OutlinedButton(onClick = { confirmAction = "complete" }, enabled = !busy,
+          modifier = Modifier.fillMaxWidth().testTag("progress-command-complete")) {
+          Text(stringResource(R.string.progress_command_close))
         }
+      }
+      if ("reopen" in task.allowedCommands) {
+        OutlinedButton(onClick = { onCommand("reopen") }, enabled = !busy,
+          modifier = Modifier.fillMaxWidth().testTag("progress-command-reopen")) {
+          Text(stringResource(R.string.task_reopen))
+        }
+      }
+      if ("cancel" in task.allowedCommands) {
         TextButton(onClick = { confirmAction = "cancel_task" }, enabled = !busy,
           modifier = Modifier.fillMaxWidth().testTag("progress-command-cancel")) {
           Text(stringResource(R.string.progress_cancel_task), color = MaterialTheme.colorScheme.error)
@@ -1991,16 +1904,6 @@ private fun projectStatusLabel(status: String): String {
 }
 
 @Composable
-internal fun progressPhaseLabel(phase: String): String = stringResource(when (phase) {
-  "backlog" -> R.string.progress_phase_backlog
-  "ready" -> R.string.progress_phase_ready
-  "active", "in_progress" -> R.string.progress_phase_active
-  "review" -> R.string.progress_phase_review
-  "closed" -> R.string.progress_phase_closed
-  else -> R.string.execution_status_unknown
-})
-
-@Composable
 private fun ProgressSectionTitle(label: Int) {
   Text(stringResource(label), style = MaterialTheme.typography.titleSmall,
     fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
@@ -2025,16 +1928,3 @@ private fun TaskChoiceField(label: String, selected: String, options: List<Pair<
     }
   }
 }
-
-
-@Composable
-internal fun taskExecutionLabel(state: String): String = stringResource(when (state) {
-  "queued" -> R.string.execution_status_queued
-  "running" -> R.string.execution_status_running
-  "failed" -> R.string.execution_status_failed
-  "cancelled" -> R.string.execution_status_cancelled
-  "waiting" -> R.string.progress_execution_waiting
-  "verifying" -> R.string.progress_execution_verifying
-  "blocked" -> R.string.progress_execution_blocked
-  else -> R.string.progress_execution_idle
-})

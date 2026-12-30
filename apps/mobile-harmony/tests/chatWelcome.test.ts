@@ -16,12 +16,12 @@ describe('native welcome parity with the shared recommendation model', () => {
     { kind: 'project', projectId: 'p', projectName: 'Project A', blockedReason: 'approval' },
     { kind: 'project', projectId: 'p', projectName: 'Project A', recentFailure: 'retry step' },
     { kind: 'project', projectId: 'p', projectName: 'Project A', recommendedAction: 'ship it' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'active', operationalState: 'idle' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'active', operationalState: 'waiting', attentionSummary: 'choose scope' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'active', operationalState: 'idle', recentFailure: 'retry the test' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'review', operationalState: 'idle' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'closed', operationalState: 'idle' },
-    { kind: 'task', taskId: 't', taskTitle: 'Task A', phase: 'active', operationalState: 'idle', nextAction: 'run tests' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'running' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'waiting_user', attentionSummary: 'choose scope' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'failed', recentFailure: 'retry the test' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'completed' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'cancelled' },
+    { kind: 'task', taskId: 't', taskTitle: 'Task A', status: 'queued', nextAction: 'run tests' },
   ];
 
   for (const locale of ['en', 'zh'] as const) {

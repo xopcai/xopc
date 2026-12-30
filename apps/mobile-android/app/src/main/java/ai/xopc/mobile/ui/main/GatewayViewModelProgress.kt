@@ -349,11 +349,17 @@ internal fun GatewayViewModel.runProgressTaskCommand(action: String, agentId: St
   val current = mutableState.value
   val gatewayId = current.profile?.gatewayId ?: return
   val task = current.progress.detailTask ?: return
+  val canExecute = when (action) {
+    "stop_run" -> task.activeRunId != null && task.activeRunVersion > 0
+    "resume_task", "resume" -> task.canResume
+    "cancel_task", "cancel" -> "cancel" in task.allowedCommands
+    "pause_task", "add_wait" -> "add_wait" in task.allowedCommands
+    "complete", "reopen" -> action in task.allowedCommands
+    "start" -> "start" in task.allowedCommands && agentId.trim().isNotEmpty()
+    else -> false
+  }
   if (current.progress.gatewayId != gatewayId || current.progress.detailTaskId != task.id ||
-    current.progress.commandBusy ||
-    (action.substringBefore(':') !in setOf("review", "signoff") &&
-      (if (action == "cancel_task") "close" else action.substringBefore(':')) !in task.allowedCommands) ||
-    (action == "start" && agentId.trim().isEmpty())) return
+    current.progress.commandBusy || !canExecute) return
   val revision = ++progressCommandRevision
   val key = UUID.randomUUID().toString()
   mutableState.update { it.copy(progress = it.progress.copy(commandBusy = true, commandError = false)) }

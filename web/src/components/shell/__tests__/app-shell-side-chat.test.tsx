@@ -90,7 +90,7 @@ vi.mock('@/features/voice/global-voice-input-shortcut-host', () => ({ GlobalVoic
 vi.mock('@/features/work-discovery/understanding-activity-coordinator', () => ({ UnderstandingActivityCoordinator: () => null }));
 
 function detail(conversationId: string): TaskDetail {
-  return { conversation: { activeConversationId: conversationId }, task: { version: 1 }, operationalState: 'idle' } as TaskDetail;
+  return { conversation: { activeConversationId: conversationId }, task: { version: 1 }, status: 'queued' } as unknown as TaskDetail;
 }
 
 describe('AppShell task Sidechat', () => {

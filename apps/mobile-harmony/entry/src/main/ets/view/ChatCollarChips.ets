@@ -1,4 +1,4 @@
-import { localizedTaskPhase, XopcChatContextStrip } from '../common/chatHeaderPresentation';
+import { localizedTaskStatus, XopcChatContextStrip } from '../common/chatHeaderPresentation';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { appSettings } from '../service/settings';
@@ -79,7 +79,7 @@ export struct XopcChatContextStripBar {
 
 @ComponentV2
 export struct XopcTaskDetailsCollarChip {
-  @Param taskPhase?: string = undefined;
+  @Param taskStatus?: string = undefined;
   @Param projectTitle?: string = undefined;
   @Param needsAttention: boolean = false;
   @Param isActive: boolean = false;
@@ -97,8 +97,8 @@ export struct XopcTaskDetailsCollarChip {
           } else {
             SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.secondary])
           }
-          Text(localizedTaskPhase(this.taskPhase, appSettings.effectiveLanguage().startsWith('zh'))
-            ? `${this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.task_detail_title')) ?? '任务详情'} · ${localizedTaskPhase(this.taskPhase, appSettings.effectiveLanguage().startsWith('zh'))}`
+          Text(localizedTaskStatus(this.taskStatus, appSettings.effectiveLanguage().startsWith('zh'))
+            ? `${this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.task_detail_title')) ?? '任务详情'} · ${localizedTaskStatus(this.taskStatus, appSettings.effectiveLanguage().startsWith('zh'))}`
             : $r('app.string.task_detail_title'))
             .fontSize(12).fontWeight(FontWeight.Medium)
             .fontColor(this.needsAttention ? this.colors.attentionForeground

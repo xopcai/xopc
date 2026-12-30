@@ -2,28 +2,32 @@ package ai.xopc.mobile.gateway
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProgressRepositoryTest {
-  @Test fun parsesTaskPageAndRejectsUnknownPhase() {
+  @Test fun parsesTaskPageAndRejectsUnknownStatus() {
     val raw = """{"ok":true,"total":2,"items":[{"task":{"id":"task-1","title":"Build",
-      "phase":"closed","body":"Done","resolution":"done","updatedAt":10,"closedAt":11,"version":2}}]}"""
+      "status":"completed","body":"Done","updatedAt":10,"closedAt":11,"version":2},
+      "status":"completed","presentation":{"status":"completed"}}]}"""
     val page = ProgressRepository.parseTasks(raw)
     assertEquals(2, page.total)
-    assertEquals("done", page.items.single().resolution)
+    assertEquals("completed", page.items.single().status)
     assertEquals(11L, page.items.single().closedAt)
     assertThrows(IllegalArgumentException::class.java) {
-      ProgressRepository.parseTasks(raw.replace("\"closed\"", "\"unknown\""))
+      ProgressRepository.parseTasks(raw.replace("\"completed\"", "\"unknown\""))
     }
   }
 
   @Test fun detailRequiresMatchingIdentityAndKeepsDisplayFields() {
-    val raw = """{"ok":true,"task":{"id":"task-2","title":"Review","phase":"review",
+    val raw = """{"ok":true,"status":"waiting_user","task":{"id":"task-2","title":"Review","status":"waiting_user",
       "body":"Check outputs","priority":"high","projectId":"project-1","updatedAt":42,"version":3,
       "contract":{"expectedOutputs":["comparison.md"]}},
-      "attention":[{"kind":"question","summary":"Confirm the budget"}],
-      "allowedCommands":["close","request_review"]}"""
+      "presentation":{"status":"waiting_user","reason":"Confirm the budget"},
+      "attention":[{"kind":"input_required","summary":"Confirm the budget"}],
+      "allowedCommands":["complete","cancel"]}"""
     val task = ProgressRepository.parseTaskDetail("task-2", raw)
+    assertEquals("waiting_user", task.status)
     assertEquals("project-1", task.projectId)
     assertEquals("high", task.priority)
     assertEquals(listOf("Confirm the budget"), task.attention)
@@ -36,35 +40,8 @@ class ProgressRepositoryTest {
     }
   }
 
-  @Test fun criteriaRespectHumanReviewAndCurrentVerifiedEvidence() {
-    val raw = """{"ok":true,"task":{"id":"task-2","title":"Review","phase":"review",
-      "updatedAt":42,"version":3,"latestContractVersion":2,
-      "contract":{"objective":"Ship safely","acceptancePolicy":"verified_auto",
-        "acceptanceCriteria":["Build passes","Tests pass"]}},
-      "allowedCommands":[],
-      "acceptanceTarget":{"id":"current:2","runId":"current","canSignOff":false},
-      "acceptanceChecks":[{"id":"task-2:2:0","criterion":"Build passes"},{"id":"task-2:2:1","criterion":"Tests pass"}],
-      "criterionReviews":[{"checkId":"task-2:2:0","contractVersion":2,"criterionIndex":0,"status":"passed"}],
-      "runs":[{"id":"old","contractVersion":1},{"id":"current","contractVersion":2}],
-      "receipts":[{"runId":"old","finalizedAt":99,"verification":{"checks":[
-        {"criterion":"Tests pass","status":"passed","evidenceTitles":["old"]}]},
-        "evidence":[{"title":"old","strength":"verified"}]},
-        {"runId":"current","finalizedAt":100,"verification":{"checks":[
-          {"checkId":"task-2:2:0","criterion":"Build passes","status":"passed","evidenceTitles":["build"]},
-          {"checkId":"task-2:2:1","criterion":"Tests pass","status":"failed","evidenceTitles":[]}]},
-          "evidence":[{"title":"build","strength":"verified"}]}]}"""
-    val task = ProgressRepository.parseTaskDetail("task-2", raw)
-    assertEquals("Ship safely", task.objective)
-    assertEquals(listOf("passed", "failed"), task.criteria.map { it.status })
-    assertEquals(true, task.criteria.first().humanReviewed)
-    val manual = raw.replace("verified_auto", "manual")
-    val manualTask = ProgressRepository.parseTaskDetail("task-2", manual)
-    assertEquals(listOf("passed", "pending"), manualTask.criteria.map { it.status })
-    assertEquals(true, manualTask.criteria.first().humanReviewed)
-  }
-
   @Test fun taskPatchMustConfirmIdentityAndNewVersion() {
-    val raw = """{"ok":true,"task":{"id":"task-2","title":"Edited","phase":"ready",
+    val raw = """{"ok":true,"task":{"id":"task-2","title":"Edited","status":"queued",
       "updatedAt":22,"version":4}}"""
     assertEquals("Edited", ProgressRepository.parseTaskUpdate("task-2", 3, raw).title)
     assertThrows(IllegalArgumentException::class.java) {
@@ -88,7 +65,7 @@ class ProgressRepositoryTest {
     assertThrows(IllegalArgumentException::class.java) {
       ProgressRepository.parseProjectDetail("project-1", detail.replace("managed_worktree", "unknown"))
     }
-    val created = """{"ok":true,"task":{"id":"task-new","title":"New","phase":"backlog",
+    val created = """{"ok":true,"task":{"id":"task-new","title":"New","status":"queued",
       "projectId":"project-1","updatedAt":10,"version":1}}"""
     assertEquals("task-new", ProgressRepository.parseTaskCreate(created).id)
     assertThrows(IllegalArgumentException::class.java) {
@@ -109,25 +86,30 @@ class ProgressRepositoryTest {
       ProgressRepository.parseProjectSessions(raw.replace("\"messageCount\":4", "\"messageCount\":-1"))
     }
   }
+
   @Test fun taskDetailsKeepEditableContent() {
     val title = "T".repeat(300)
     val body = "Body ".repeat(1000)
-    val raw = org.json.JSONObject().put("ok", true).put("task", org.json.JSONObject()
-      .put("id", "task-1").put("title", title).put("body", body).put("phase", "review")
-      .put("version", 3).put("updatedAt", 4).put("dueAt", 12345))
-      .put("allowedCommands", org.json.JSONArray(listOf("move", "close")))
-      .put("operationalState", "waiting")
-      .put("waits", org.json.JSONArray("""[{"id":"wait","status":"active"}]"""))
-      .put("runs", org.json.JSONArray("""[{"id":"run","status":"running"}]"""))
+    val raw = org.json.JSONObject().put("ok", true)
+      .put("status", "waiting_user")
+      .put("task", org.json.JSONObject()
+        .put("id", "task-1").put("title", title).put("body", body).put("status", "waiting_user")
+        .put("version", 3).put("updatedAt", 4).put("dueAt", 12345))
+      .put("presentation", org.json.JSONObject().put("status", "waiting_user"))
+      .put("allowedCommands", org.json.JSONArray(listOf("resume", "complete", "cancel")))
+      .put("waits", org.json.JSONArray("""[{"id":"wait","kind":"paused","status":"active"}]"""))
+      .put("runs", org.json.JSONArray("""[{"id":"run","status":"running","version":2}]"""))
       .put("receipts", org.json.JSONArray("""[{"runId":"run","summary":"Result","finalizedAt":9,"remainingWork":["Gap"]}]"""))
     val task = ProgressRepository.parseTaskDetail("task-1", raw.toString())
     assertEquals(title, task.title)
     assertEquals(body, task.body)
     assertEquals(12345L, task.dueAt)
-    assertEquals("waiting", task.operationalState)
+    assertEquals("waiting_user", task.displayStatus)
+    assertEquals("wait", task.pausedWaitId)
+    assertEquals("run", task.activeRunId)
+    assertEquals(2, task.activeRunVersion)
     assertEquals("Result", task.latestResult)
     assertEquals(listOf("Gap"), task.remainingWork)
-    assertEquals("execution", task.completionBlock)
+    assertTrue(task.canResume)
   }
-
 }

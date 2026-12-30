@@ -48,7 +48,7 @@ struct TaskConversationView: View {
     private var detailsContent: some View {
         VStack(spacing: 0) {
             if let detail {
-                TaskDetailOverview(configuration: configuration, detail: detail, projectName: projectName) { self.detail = $0 }
+                TaskDetailOverview(configuration: configuration, detail: detail, projectName: projectName)
                 taskActions(detail)
             } else if let error {
                 ContentUnavailableView {
@@ -72,21 +72,21 @@ struct TaskConversationView: View {
         }
     }
 
-    private var taskPhaseLower: String {
-        detail?.task.phase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    private var taskStatusLower: String {
+        detail?.displayStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     }
 
     private var taskNeedsAttention: Bool {
-        ["review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user"].contains(taskPhaseLower)
+        ["waiting_user", "failed"].contains(taskStatusLower)
     }
 
     private var taskIsActive: Bool {
-        ["running", "active", "in_progress", "verifying", "queued", "allocating"].contains(taskPhaseLower)
+        ["queued", "running"].contains(taskStatusLower)
     }
 
-    private var localizedTaskPhase: String? {
-        ChatHeaderPresentation.localizedTaskPhase(
-            detail?.task.phase,
+    private var localizedTaskStatus: String? {
+        ChatHeaderPresentation.localizedTaskStatus(
+            detail?.displayStatus,
             isZh: locale.language.languageCode?.identifier == "zh"
         )
     }
@@ -227,7 +227,7 @@ extension TaskConversationView {
                         .foregroundStyle(mobileTheme.secondary)
                         .accessibilityHidden(true)
                 }
-                Text(localizedTaskPhase.map { "任务详情 · \($0)" } ?? "任务详情")
+                Text(localizedTaskStatus.map { "任务详情 · \($0)" } ?? "任务详情")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
@@ -259,8 +259,8 @@ extension TaskConversationView {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
-                    if let phase = localizedTaskPhase {
-                        Text(verbatim: phase)
+                    if let status = localizedTaskStatus {
+                        Text(verbatim: status)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(
                                 taskNeedsAttention ? mobileTheme.onAttention
@@ -402,30 +402,28 @@ extension TaskConversationView {
     }
 
     private func contextualPrimaryAction(_ detail: TaskDetailEnvelope, allowed: [String]) -> PrimaryTaskAction {
-        if let resultID = detail.signoffResultID {
-            return PrimaryTaskAction(title: "确认验收", systemImage: "checkmark.seal.fill", accessibilityID: "task-signoff") {
-                Task { await runCommand(detail.task, command: "signoff", resultID: resultID) }
+        if allowed.contains("resume") {
+            return PrimaryTaskAction(title: "继续执行", systemImage: "play.fill", accessibilityID: "task-primary-resume") {
+                Task { await runResume(detail.task) }
             }
         }
         if let pausedWaitID = detail.pausedWaitID, allowed.contains("resolve_wait") {
             return PrimaryTaskAction(title: "继续执行", systemImage: "play.fill", accessibilityID: "task-primary-resume") {
-                Task { await runCommand(detail.task, command: "resolve_wait", waitID: pausedWaitID) }
+                Task { await runResolveWait(detail.task, waitID: pausedWaitID) }
             }
         }
         let displayStatus = detail.displayStatus
-        if opensDetails, ["running", "verifying", "queued", "allocating"].contains(displayStatus) {
+        if opensDetails, ["running", "queued"].contains(displayStatus) {
             return PrimaryTaskAction(title: "查看执行对话", systemImage: "bubble.left.and.bubble.right.fill", accessibilityID: "task-detail-open-chat") {
                 openTaskChat()
             }
         }
-        if detail.task.phase == "closed", allowed.contains("reopen") {
+        if detail.isClosed, allowed.contains("reopen") {
             return PrimaryTaskAction(title: "重新打开", systemImage: "arrow.counterclockwise", accessibilityID: "task-primary-reopen") {
-                Task { await runCommand(detail.task, command: "reopen", phase: "ready") }
+                Task { await runCommand(detail.task, command: "reopen") }
             }
         }
-        if allowed.contains("start"), let agentID = detail.conversation?.currentExecutorAgentId ?? detail.task.delegateAgentId, !agentID.isEmpty,
-           detail.task.phase != "review"
-        {
+        if allowed.contains("start"), let agentID = detail.conversation?.currentExecutorAgentId ?? detail.task.delegateAgentId, !agentID.isEmpty {
             return PrimaryTaskAction(title: "开始执行", systemImage: "play.fill", accessibilityID: "task-primary-start") {
                 Task { await runCommand(detail.task, command: "start", agentID: agentID) }
             }
@@ -440,16 +438,40 @@ extension TaskConversationView {
         }
     }
 
-    @MainActor private func runCommand(_ task: TaskRecord, command: String, phase: String? = nil,
-                                       agentID: String? = nil, resultID: String? = nil, waitID: String? = nil) async
+    @MainActor private func runCommand(_ task: TaskRecord, command: String, agentID: String? = nil,
+                                       waitID: String? = nil) async
     {
         guard !actionBusy else { return }
         actionBusy = true
         defer { actionBusy = false }
         do {
             try await GatewayClient(configuration: configuration).commandTask(
-                task, command: command, phase: phase, agentID: agentID, resultID: resultID, waitID: waitID
+                task, command: command, agentID: agentID, waitID: waitID
             )
+            await refresh()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func runResume(_ task: TaskRecord) async {
+        guard !actionBusy else { return }
+        actionBusy = true
+        defer { actionBusy = false }
+        do {
+            try await GatewayClient(configuration: configuration).resumeTask(id: task.id)
+            await refresh()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func runResolveWait(_ task: TaskRecord, waitID: String) async {
+        guard !actionBusy else { return }
+        actionBusy = true
+        defer { actionBusy = false }
+        do {
+            try await GatewayClient(configuration: configuration).resolveTaskWait(taskID: task.id, waitID: waitID)
             await refresh()
         } catch {
             self.error = error.localizedDescription

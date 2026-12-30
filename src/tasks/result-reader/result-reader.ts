@@ -100,8 +100,8 @@ export function resolveTaskHandoffResult(conversationId: string, reference: stri
 export function retryTaskResultDelivery(conversationId: string, resultId: string): Record<string, unknown> {
   const { delivery } = resolve(conversationId, resultId);
   return runSqliteWriteTransaction((db) => {
-    const task = db.prepare('SELECT latest_contract_version, resolution FROM tasks WHERE task_id = ?')
-      .get(delivery.taskId) as { latest_contract_version: number; resolution: string | null } | undefined;
+    const task = db.prepare('SELECT latest_contract_version, status FROM tasks WHERE task_id = ?')
+      .get(delivery.taskId) as { latest_contract_version: number; status: string } | undefined;
     const latest = db.prepare(
       'SELECT run_id, status FROM task_runs WHERE task_id = ? AND parent_run_id IS NULL ORDER BY queued_at DESC, rowid DESC LIMIT 1',
     ).get(delivery.taskId) as { run_id: string; status: string } | undefined;
@@ -110,7 +110,7 @@ export function retryTaskResultDelivery(conversationId: string, resultId: string
       || !latest
       || latest.run_id !== delivery.taskRunId
       || !['succeeded', 'failed'].includes(latest.status)
-      || (task.resolution && task.resolution !== 'done')
+      || task.status === 'cancelled'
       || (delivery.contractVersion !== undefined && delivery.contractVersion !== task.latest_contract_version)
       || (delivery.instructionSequence !== undefined && delivery.instructionSequence !== getMaxOwnerInstructionSequence(delivery.taskId, db))
     ) {

@@ -658,7 +658,7 @@ struct ConversationsView: View {
                     .foregroundStyle(mobileTheme.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(AppLocalization.string(child.phase == "closed" ? "已完成" : child.runStatus == "running" ? "进行中" : "待处理", locale: locale))
+                Text(AppLocalization.string(childTaskStatusLabel(child), locale: locale))
                     .mobileTextStyle(.caption)
                     .foregroundStyle(mobileTheme.tertiary)
             }
@@ -676,6 +676,18 @@ struct ConversationsView: View {
         .background(mobileTheme.grouped, in: shape)
         .contentShape(.hoverEffect, shape)
         .hoverEffect(.highlight)
+    }
+
+    private func childTaskStatusLabel(_ child: SidebarTask) -> String {
+        switch child.status {
+        case "completed": "已完成"
+        case "cancelled": "已取消"
+        case "failed": "执行失败"
+        case "waiting_user": "需要你处理"
+        case "running": "进行中"
+        case "queued": "排队中"
+        default: child.runStatus == "running" ? "进行中" : "待处理"
+        }
     }
 }
 

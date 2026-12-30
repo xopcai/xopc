@@ -25,20 +25,14 @@ import { buildSubagentSystemPrompt } from './prompt/subagent-context.js';
 import type { BrowserRuntimeProfile } from '../browser/runtime/browser-profile.js';
 import { resolveResponseLanguageForSession } from './prompt/response-language.js';
 import { markCodemodeBrowserTool } from './tools/codemode-permissions.js';
-import { withSearchCache } from './tools/search/cache.js';
-import { createResearchCheckpointTool } from './tools/research-checkpoint-tool.js';
-import type { ResearchCheckpointSink } from './orchestration/research-checkpoint.js';
+import { withSearchCache, type SearchCacheEntry } from './tools/search/cache.js';
 import { resolveAgentAbortReason, type AgentAbortReason } from './orchestration/run-termination.js';
-import { executeWithTimeout } from './lifecycle/timeout-wrapper.js';
 import type { ToolExecutorConfig } from './tools/executor.js';
 
 const log = createLogger('DelegateChild');
 
-const STATIC_RESEARCH_CHECKPOINT_RULES =
-  'Use research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.';
-
 const STATIC_DELEGATION_BUDGET_RULES =
-  'Delegation budget rules: Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.';
+  'Delegation budget rules: Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, findings with sources, and any remaining gaps.';
 
 export interface BuildChildToolsOptions {
   workspace: string;
@@ -106,7 +100,6 @@ export interface DelegateChildHandleOptions {
   conversationId?: string;
   timeoutMs?: number;
   verifyChanges?: boolean;
-  researchCheckpoint?: ResearchCheckpointSink;
   mode?: string;
   browserProfile?: BrowserRuntimeProfile;
   /** Invoked right before each LLM model turn begins (e.g. to display an in-page Thinking... overlay). */
@@ -209,8 +202,8 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
       const allow = new Set(options.allowedToolNames);
       const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
         finalizeFromEvidence: options.mode === 'browser',
-        isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>
-          options.researchCheckpoint && context.toolCall.name === 'research_checkpoint' ? undefined : options.authorizeToolCall?.(context, signal),
+        isComplete: options.isComplete,
+        authorizeToolCall: options.authorizeToolCall,
       });
       const limit = budget.snapshot().limits.maxToolCalls;
       let handoffCompleted = false;
@@ -247,29 +240,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         }
         return tool;
       });
-      if (options.researchCheckpoint) {
-        const checkpointTool = createResearchCheckpointTool(options.researchCheckpoint);
-        tools = [...tools.filter(tool => tool.name !== checkpointTool.name), checkpointTool];
-        allow.add(checkpointTool.name);
-        // Long reads cannot consume the time reserved for the handoff.
-        tools = tools.map(tool => tool.name === checkpointTool.name ? tool : {
-          ...tool,
-          execute: async (id, args, signal, onUpdate) => {
-            const remainingMs = budget.researchRemainingMs();
-            if (!remainingMs) throw new Error('Research phase deadline exceeded; save findings and hand off');
-            const toolController = new AbortController();
-            const forwardAbort = () => toolController.abort(signal?.reason);
-            if (signal?.aborted) forwardAbort();
-            else signal?.addEventListener('abort', forwardAbort, { once: true });
-            try {
-              return await executeWithTimeout(() => tool.execute(id, args, toolController.signal, onUpdate), {
-                toolName: tool.name, timeoutMs: remainingMs, signal,
-                onTimeout: error => { toolController.abort(error); budget.requestHandoff('deadline_exceeded'); },
-              });
-            } finally { signal?.removeEventListener('abort', forwardAbort); }
-          },
-        });
-      }
       const childRunId = randomUUID();
       const parentPreEffectGate = (options.requesterConversationId
         ? resolveTaskPreEffectGateForSession(options.requesterConversationId, undefined, controller.signal)
@@ -352,14 +322,13 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           }),
           model: options.model, modelRef: `${options.model.provider}/${options.model.id}`,
           tools, transcriptRuntime: runtime, turnPolicy: policy, abortSignal: controller.signal,
-          timeoutMs: options.researchCheckpoint ? Math.max(1, budget.researchRemainingMs()) : budget.snapshot().limits.timeoutMs,
+          timeoutMs: budget.snapshot().limits.timeoutMs,
           thinkingLevel: options.mode === 'browser' || options.mode === 'read' || options.mode === 'inspect'
             ? 'low'
             : options.mode === 'research' && options.budgetTier === 'deep'
               ? 'high'
               : 'medium',
           verifyChanges: options.verifyChanges,
-          timeoutExtensionMs: options.researchCheckpoint ? () => budget.snapshot().handoffRequestStarted ? budget.remainingMs() : 0 : undefined,
           systemPrompt: (() => {
             let prompt = buildSubagentSystemPrompt({
               goal: options.goal,
@@ -371,9 +340,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
               modelSupportsVision: Boolean(options.model.input?.includes('image')),
               responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId),
             });
-            if (options.researchCheckpoint) {
-              prompt = appendStablePromptSection(prompt, STATIC_RESEARCH_CHECKPOINT_RULES);
-            }
             prompt = appendStablePromptSection(prompt, STATIC_DELEGATION_BUDGET_RULES);
             return appendDynamicPromptSection(
               prompt,
@@ -454,11 +420,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
                   budget.stop('needs_user', browserAssistance.reason);
                 }
               }
-              if (options.researchCheckpoint && event.toolName !== 'research_checkpoint') {
-                const excerpt = event.result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
-                options.researchCheckpoint.recordEvidence({ toolCallId: event.toolCallId, runId: event.runId ?? params.runId, toolName: event.toolName,
-                  isError: event.isError, excerpt, recordedAt: Date.now() });
-              }
               progress?.onProgress({ type: 'tool_end', toolCallId: event.toolCallId, toolName: event.toolName, isError: event.isError });
               progress?.onProgress({ type: 'iteration', count: budget.snapshot().usage.toolCalls, max: limit });
             }
@@ -468,27 +429,16 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             }
           },
         };
-        const runResearchTurn = (turn: Parameters<typeof runXopcEmbeddedTurn>[0]) => subagentObservation.run(() =>
-          options.researchCheckpoint?.recordSearch
-            ? withSearchCache({
-              get: key => options.researchCheckpoint!.read().searches?.find(entry => entry.key === key),
-              set: entry => options.researchCheckpoint!.recordSearch!(entry),
-            }, () => runXopcEmbeddedTurn(turn))
-            : runXopcEmbeddedTurn(turn),
+        const searchCache = new Map<string, SearchCacheEntry>();
+        const result = await subagentObservation.run(() =>
+          withSearchCache({
+            get: key => searchCache.get(key),
+            set: entry => {
+              searchCache.set(entry.key, entry);
+              if (searchCache.size > 128) searchCache.delete(searchCache.keys().next().value!);
+            },
+          }, () => runXopcEmbeddedTurn(params)),
         );
-        let result = await runResearchTurn(params);
-        const phaseTimedOut = result.terminationReason === 'deadline_exceeded' || /timed out|deadline expired/i.test(result.errorMessage ?? '');
-        // A settled research deadline leaves one fresh, tool-free summary attempt.
-        if (options.researchCheckpoint && phaseTimedOut && !/did not settle/i.test(result.errorMessage ?? '')
-          && !controller.signal.aborted && budget.remainingMs() > 0 && !budget.snapshot().handoffRequestStarted) {
-          budget.requestHandoff('deadline_exceeded');
-          result = await runResearchTurn({ ...params, runId: randomUUID(),
-            tools: [], timeoutMs: Math.max(1, budget.remainingMs()), timeoutExtensionMs: undefined,
-            userMessage: { role: 'user', timestamp: Date.now(), content:
-              'Research time expired. Do not perform more research. Summarize saved findings, source evidence and precise unfinished steps. Do not claim completion.\n'
-              + JSON.stringify(options.researchCheckpoint.read()) },
-          });
-        }
         const snapshot = budget.snapshot();
         const stopReason: DelegationStopReason = controller.signal.aborted ? resolveAgentAbortReason(controller.signal.reason)
           : isCloudCreditBudgetExhausted(result.errorMessage ?? '') ? 'credit_budget'
@@ -511,7 +461,6 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         log.info({ conversationId, stopReason, budgetTier: snapshot.tier, usage: snapshot.usage,
           limits: snapshot.limits, handoffRequested: snapshot.handoffRequested, handoffCompleted }, `Delegation stopped: ${stopReason}`);
         const status = ['user_cancelled', 'parent_cancelled'].includes(stopReason) ? 'cancelled' as const
-          : options.researchCheckpoint && stopReason === 'deadline_exceeded' && !/did not settle/i.test(result.errorMessage ?? '') ? 'partial' as const
           : !result.ok && !budgetHandoff ? 'failed' as const : stopReason !== 'completed' ? 'partial' as const : 'success' as const;
         monitor.snapshot(messages);
         monitor.finish(status, summary);

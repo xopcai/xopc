@@ -429,7 +429,7 @@ export function handleFollowAttention(params: {
     }
 
     const targetTask = tasks.get(resolvedTaskId);
-    if (!targetTask || targetTask.phase === 'closed') {
+    if (!targetTask || targetTask.status === 'completed' || targetTask.status === 'cancelled') {
       return {
         content: [{
           type: 'text' as const,

@@ -30,7 +30,7 @@ struct GatewayModelsTests {
     @Test func decodesSidebarChildren() throws {
         let page = try JSONDecoder().decode(ConversationPage.self, from: Data(#"""
         {"items":[],"total":0,"hasMore":false,"childrenByConversationId":{"parent":{
-          "total":1,"activeCount":1,"items":[{"taskId":"task","title":"Research","phase":"active",
+          "total":1,"activeCount":1,"items":[{"taskId":"task","title":"Research","status":"running",
           "runStatus":"running","activeConversationId":"child"}]}}}
         """#.utf8))
         #expect(page.childrenByConversationId?["parent"]?.items.first?.activeConversationId == "child")
@@ -54,7 +54,7 @@ struct GatewayModelsTests {
     @Test func decodesSessionContextRelations() throws {
         let summary = try JSONDecoder().decode(ConversationContextResponse.self, from: Data(#"""
         {"summary":{"conversationId":"session-1","work":{"project":{"id":"project-1","title":"Project"},
-          "delegatedTasks":[{"id":"task-1","title":"Review","phase":"active","runStatus":"running"}],
+          "delegatedTasks":[{"id":"task-1","title":"Review","status":"running","runStatus":"running"}],
           "delegatedTaskCount":1},"sources":[{"kind":"note","id":"note-1","title":"Plan",
           "origins":[{"kind":"session"},{"kind":"recent"}]}],"sourcesHasMore":false,
           "unavailableSections":[]}}

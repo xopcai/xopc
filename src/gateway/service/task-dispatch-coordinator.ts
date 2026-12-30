@@ -5,10 +5,6 @@ import type { Config } from '../../config/schema.js';
 import { createBackgroundTask } from '../../infra/background-task.js';
 import type { NotesService } from '../../notes/index.js';
 import { assistantReplyNotification } from '../../assistant/notifications.js';
-import {
-  AssistantResultRelayService,
-  createDefaultAssistantRelayExecutor,
-} from '../../assistant/result-relay-service.js';
 import { shouldSuppressTaskMainUpdate } from '../../proactive-hub/delivery-policy.js';
 import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
@@ -162,7 +158,6 @@ export async function ensureGatewayTaskConversation(
         projectId: task.projectId,
         repositoryPath: repoPath,
         policy: task.contract?.delegationPolicy?.worktreeIsolation ?? orchestrationCfg.worktreeIsolation,
-        executionMode: task.contract?.delegationPolicy?.executionMode,
       });
       if (worktree) {
         updateSessionConfig(
@@ -324,7 +319,6 @@ export interface TaskResultBackgroundDeps {
 }
 
 export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): () => void {
-  const defaultRelayExecutor = createDefaultAssistantRelayExecutor();
   return createBackgroundTask(async () => {
     const notify = async (conversationId: string, deliveryId: string) => {
       deps.realtime.broker.publish('sessions', 'session.task-result', { conversationId, deliveryId });
@@ -333,20 +327,18 @@ export function createTaskResultDispatchTask(deps: TaskResultBackgroundDeps): ()
       if (reply) {
         deps.emit('assistant.reply.delivered', reply);
         if (typeof reply.text === 'string' && reply.text.trim() && deps.voiceRealtime.hasConversation(conversationId)) {
-          await deps.voiceRealtime.offerReply({ conversationId, deliveryId, text: reply.text }).catch((err) => {
+          await deps.voiceRealtime.offerReply({
+            conversationId,
+            deliveryId,
+            text: reply.text,
+            ...(typeof reply.taskRunId === 'string' ? { taskRunId: reply.taskRunId } : {}),
+          }).catch((err) => {
             log.warn({ err, conversationId, deliveryId }, 'Personal voice reply offer failed');
           });
         }
       }
     };
-    const orchestration = resolveAssistantOrchestrationConfig(deps.getConfig?.());
-    const relay = orchestration.resultVoiceRelayEnabled
-      ? new AssistantResultRelayService(defaultRelayExecutor, {
-          enabled: true,
-          timeoutMs: orchestration.resultVoiceRelayTimeoutMs,
-        })
-      : undefined;
-    await new TaskResultDeliveryService(undefined, { relay }).drain(notify);
+    await new TaskResultDeliveryService().drain(notify);
   }, (err) => {
     log.error({ err, phase: 'task_result_dispatch' }, 'Task result dispatch failed');
   });

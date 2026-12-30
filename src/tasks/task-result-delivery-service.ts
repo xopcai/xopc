@@ -26,12 +26,10 @@ import { resolveTaskLocale } from './task-language.js';
 import { enqueueTaskChangedEvent } from './task-change-events.js';
 import { promoteEphemeralTaskToDurable } from './task-visibility.js';
 import { enqueueTaskProactiveReport, isTaskDelegated } from './task-proactive-state-repository.js';
-import type { AssistantResultRelayService } from '../assistant/result-relay-service.js';
-import { getExternalAgent } from '../agent/external/session-binding.js';
 
 const log = createLogger('TaskResultDelivery');
 
-const COMPACT_BUBBLE_MAX_CHARS = 100;
+const COMPACT_BUBBLE_MAX_CHARS = 400;
 const CONCLUSION_PREFIX_RE = /^(?:#{1,6}\s+)?(?:\*\*)?(?:结论|核心结论|摘要|总结|Conclusion|Key\s+finding|Finding|Summary|TL;DR)\s*[:：]\s*(?:\*\*)?/iu;
 const GENERIC_RECEIPT_SUMMARY_RE = /^(?:消息已处理|任务执行完成|结果已返回|成果已生成|已完成|Message processed(?: successfully)?|TaskRun completed|Report ready|Done|Completed)[.。!！]?$/iu;
 
@@ -143,14 +141,11 @@ async function materializedArtifact(item: TurnOutcomeDeliverable): Promise<TurnO
 export class TaskResultDeliveryService {
   readonly #repository = new TaskResultDeliveryRepository();
   readonly #assistant: TaskAssistantPresentationBridge;
-  readonly #relay?: AssistantResultRelayService;
 
   constructor(
     assistant: TaskAssistantPresentationBridge = defaultTaskAssistantPresentationBridge,
-    options?: { relay?: AssistantResultRelayService },
   ) {
     this.#assistant = assistant;
-    this.#relay = options?.relay;
   }
 
   async drain(notify: (conversationId: string, deliveryId: string) => void | Promise<void>, limit = 20): Promise<number> {
@@ -205,35 +200,6 @@ export class TaskResultDeliveryService {
             });
           }
 
-          let voiceRelayText: string | undefined;
-          let suppressedByRelay = false;
-          if (personal && this.#relay && reportText && !preserveInline) {
-            const zh = taskSnapshot ? resolveTaskLocale(taskSnapshot) === 'zh' : /[\u3400-\u9fff]/u.test(reportText);
-            const extAgent = taskSnapshot?.delegateAgentId ? getExternalAgent(taskSnapshot.delegateAgentId) : undefined;
-            const executorKind = extAgent ? `external:${extAgent.execution.kind}` : 'internal';
-            const receipt = new TaskRunRepository().getReceipt(delivery.taskRunId);
-            const codeChangesSummary = receipt?.changes?.length
-              ? receipt.changes.map((c) => `${c.title}: ${c.summary}`).join('; ').slice(0, 800)
-              : undefined;
-            const hasArtifactCard = Boolean(stagedReport)
-              || this.#assistant.hasAvailableReportDeliverable(deliverables);
-            const relayOutcome = await this.#relay.compose({
-              delivery: { ...delivery, outcome: { ...delivery.outcome, deliverables } },
-              reportText,
-              objective,
-              originalUserRequest: taskSnapshot?.body?.slice(0, 1_500),
-              executorKind,
-              hasArtifactCard,
-              codeChangesSummary,
-              zh,
-            });
-            if (relayOutcome.mode === 'suppressed') {
-              suppressedByRelay = true;
-            } else if (relayOutcome.mode === 'voice_relay') {
-              voiceRelayText = relayOutcome.text;
-            }
-          }
-
           const persisted = runSqliteWriteTransaction((db) => {
             const currentStatus = this.#repository.getStatus(row.delivery_id, db);
             if (currentStatus !== 'pending') return currentStatus === 'delivered';
@@ -243,7 +209,7 @@ export class TaskResultDeliveryService {
             const run = runs.get(delivery.taskRunId);
             const state = conversations.getState(delivery.taskId);
             const hasSession = conversations.hasSessionRow(delivery.conversationId, db);
-            const task = tasks.getResolutionAndContractState(delivery.taskId, db);
+            const task = tasks.getStatusAndContractState(delivery.taskId, db);
             if (
               (delivery.instructionSequence !== undefined && delivery.instructionSequence !== taskInstructionSequence(delivery.taskId))
               || !hasSession
@@ -251,7 +217,7 @@ export class TaskResultDeliveryService {
               || !run
               || !['succeeded', 'failed'].includes(run.status)
               || (delivery.contractVersion !== undefined && delivery.contractVersion !== task.latestContractVersion)
-              || (task.resolution && task.resolution !== 'done')
+              || task.status === 'cancelled'
               || runs.getLatestRoot(delivery.taskId)?.id !== run.id
               || state?.assignmentEpoch !== delivery.assignmentEpoch
               || state.activeConversationId !== run.conversationId
@@ -320,13 +286,9 @@ export class TaskResultDeliveryService {
               : `${delivery.taskTitle}: ${outcome.status === 'failed' ? 'Request incomplete' : outcome.status === 'partial' ? 'Partial results ready'
                 : normalizedDeliverables.length ? 'Results ready' : 'Result returned'}.`;
 
-            if (suppressedByRelay) {
-              this.#repository.markStale(row.delivery_id, db);
-              return false;
-            }
             const updatedDelivery: TaskResultDelivery = { ...delivery, outcome };
             const personalReplyText = personal
-              ? (voiceRelayText ?? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh, this.#assistant))
+              ? buildPersonalReplyText(updatedDelivery, reportText || statusText, objective, stagedReport, zh, this.#assistant)
               : undefined;
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();
             const content = personal
@@ -358,15 +320,6 @@ export class TaskResultDeliveryService {
             archiveSpaceTaskDelivery(db, persistedDelivery, entry?.entry_id);
             if (normalizedDeliverables.length > 0) {
               promoteEphemeralTaskToDurable(currentTask.id, 'deliverables_produced', db);
-            }
-            if (normalizedDeliverables.length && currentTask.phase === 'review') {
-              enqueueTaskChangedEvent(db, {
-                taskId: currentTask.id,
-                projectId: currentTask.projectId,
-                version: currentTask.version,
-                changedFields: ['acceptance', 'receipts'],
-                source: 'runtime',
-              });
             }
             return true;
           });

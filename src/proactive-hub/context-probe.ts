@@ -42,7 +42,7 @@ export function readTaskSnapshot(taskId: string): { excerpt: string; updatedAt: 
   const receipt = latestRun?.run_id ? runs.getReceipt(latestRun.run_id) : undefined;
 
   const parts = [
-    `Task "${task.title}" (phase=${task.phase}, priority=${task.priority}${task.resolution ? `, resolution=${task.resolution}` : ''})`,
+    `Task "${task.title}" (status=${task.status}, priority=${task.priority})`,
   ];
   if (task.dueAt) parts.push(`dueAt=${new Date(task.dueAt).toISOString()}`);
   if (waits.length > 0) {
@@ -76,17 +76,17 @@ export function readProjectSnapshot(projectId: string): { excerpt: string; updat
   if (!project) return null;
 
   const openTasks = db.prepare(`
-    SELECT task_id, title, phase, priority, updated_at
-    FROM tasks WHERE project_id = ? AND phase != 'closed' AND delegated = 1
+    SELECT task_id, title, status, priority, updated_at
+    FROM tasks WHERE project_id = ? AND status NOT IN ('completed', 'cancelled') AND delegated = 1
     ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC, updated_at DESC
     LIMIT 5
-  `).all(projectId) as Array<{ task_id: string; title: string; phase: string; priority: string; updated_at: number }>;
+  `).all(projectId) as Array<{ task_id: string; title: string; status: string; priority: string; updated_at: number }>;
 
   const parts = [`Project "${project.name}" (status=${project.status}, health=${project.health})`];
   if (project.outcome) parts.push(`outcome: ${project.outcome.slice(0, 180)}`);
   if (project.target_at) parts.push(`targetAt=${new Date(project.target_at).toISOString()}`);
   if (openTasks.length > 0) {
-    parts.push(`openTasks(${openTasks.length}): ${openTasks.map(t => `${t.title.slice(0, 80)} [${t.phase}/${t.priority}]`).join('; ')}`);
+    parts.push(`openTasks(${openTasks.length}): ${openTasks.map(t => `${t.title.slice(0, 80)} [${t.status}/${t.priority}]`).join('; ')}`);
   }
   const latestUpdate = Math.max(project.updated_at, ...openTasks.map(t => t.updated_at));
   const excerpt = parts.join(' | ').slice(0, 750);

@@ -4,7 +4,6 @@ import {
   type ProjectOperatingView,
   type ProjectTaskCard,
   type TaskCommand,
-  type TaskPhase,
 } from '@xopcai/gateway-contract';
 import {
   ArrowLeft,
@@ -70,12 +69,12 @@ import type { CreateProjectTaskInput, ProjectTaskBoardHandle } from '@/features/
 import type { TaskBoardAction } from '@/features/projects/task-board/task-board-model';
 import { fetchGatewayAgents, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
 import {
+  cancelTask,
   commandTask,
   createTask,
   ensureTaskConversation,
   fetchTask,
-  updateTaskBoardPosition,
-  updateTaskDependencies,
+  resumeTask,
 } from '@/features/tasks/home-api';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -334,34 +333,33 @@ export function ProjectDetailPage() {
     setTaskActionBusyId(task.id);
     setError(null);
     try {
-      const detail = await fetchTask(task.id);
-      const signoffTarget = detail.acceptanceTarget?.canSignOff ? detail.acceptanceTarget.id : undefined;
-      const command: TaskCommand = action.startsWith('move_')
-        ? { type: 'move', phase: action.slice('move_'.length) as TaskPhase }
-        : action.startsWith('reopen_')
-          ? { type: 'reopen', phase: action.slice('reopen_'.length) as 'backlog' | 'ready' | 'active' | 'review' }
-          : action === 'ready'
-            ? { type: 'mark_ready' }
-            : action === 'run'
-              ? {
-                  type: 'start',
-                  executor: {
-                    kind: 'agent',
-                    agentId: detail.task.delegateAgentId
-                      ?? (await ensureTaskConversation(task.id)).agentId,
-                  },
-                }
-              : action === 'pause'
-                ? { type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } }
-                : action === 'review'
-                  ? { type: 'request_review' }
-                  : action === 'complete'
-                    ? signoffTarget ? { type: 'signoff', resultId: signoffTarget } : { type: 'close', resolution: 'done' }
-                    : action === 'reopen'
-                      ? { type: 'reopen', phase: 'ready' }
-                      : { type: 'resolve_wait', waitId: detail.waits[0]?.id ?? '' };
-      if (command.type === 'resolve_wait' && !command.waitId) throw new Error('No active wait to resolve');
-      await commandTask(task.id, command, detail.task.version, undefined, 'board');
+      if (action === 'resume') {
+        const detail = await fetchTask(task.id);
+        if (detail.waits[0]) {
+          await commandTask(task.id, { type: 'resolve_wait', waitId: detail.waits[0].id }, detail.task.version, undefined, 'web');
+        } else {
+          await resumeTask(task.id);
+        }
+      } else if (action === 'cancel') {
+        await cancelTask(task.id);
+      } else {
+        const detail = await fetchTask(task.id);
+        const command: TaskCommand = action === 'run'
+          ? {
+              type: 'start',
+              executor: {
+                kind: 'agent',
+                agentId: detail.task.delegateAgentId
+                  ?? (await ensureTaskConversation(task.id)).agentId,
+              },
+            }
+          : action === 'pause'
+            ? { type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } }
+            : action === 'complete'
+              ? { type: 'complete' }
+              : { type: 'reopen' };
+        await commandTask(task.id, command, detail.task.version, undefined, 'web');
+      }
       await refreshOperatingView();
       return true;
     } catch (err) {
@@ -386,15 +384,9 @@ export function ProjectDetailPage() {
       contract: {
         objective: input.objective,
         expectedOutputs: [],
-        acceptanceCriteria: [],
         constraints: [],
-        approvalRequired: [],
-        assumptions: [],
-        risks: [],
-        acceptancePolicy: 'verified_auto',
         outputDestinations: [],
       },
-      dependencies: input.dependsOnTaskIds,
       context: input.attachments.map((attachment, index) => ({
         targetKind: 'file' as const,
         targetId: attachment.uri ?? attachment.name ?? `attachment-${index + 1}`,
@@ -408,71 +400,10 @@ export function ProjectDetailPage() {
           data: attachment.data,
         },
       })),
-      authorityGrants: [],
-      activation: { mode: 'capture', phase: 'backlog' },
+      activation: { mode: 'capture' },
     });
     await refreshOperatingView();
   }, [language, projectId, refreshOperatingView]);
-
-  const reorderProjectTask = useCallback(async (taskId: string, beforeTaskId: string | null): Promise<boolean> => {
-    setTaskActionBusyId(taskId);
-    setError(null);
-    try {
-      const detail = await fetchTask(taskId);
-      await updateTaskBoardPosition(taskId, beforeTaskId, detail.task.version);
-      await refreshOperatingView();
-      return true;
-    } catch (err) {
-      await refreshOperatingView().catch(() => undefined);
-      setError(err instanceof Error ? err.message : pm.board.actionFailed);
-      return false;
-    } finally {
-      setTaskActionBusyId(null);
-    }
-  }, [pm.board.actionFailed, refreshOperatingView]);
-
-  const undoProjectTaskMove = useCallback(async (
-    taskId: string,
-    phase: TaskPhase,
-    beforeTaskId: string | null,
-    resolution?: ProjectTaskCard['resolution'],
-  ): Promise<boolean> => {
-    setTaskActionBusyId(taskId);
-    setError(null);
-    try {
-      let detail = await fetchTask(taskId);
-      if (detail.task.phase !== phase) {
-        detail = await commandTask(taskId, { type: 'move', phase, ...(phase === 'closed' && resolution ? { resolution } : {}) }, detail.task.version, undefined, 'undo');
-      }
-      await updateTaskBoardPosition(taskId, beforeTaskId, detail.task.version);
-      await refreshOperatingView();
-      return true;
-    } catch (err) {
-      await refreshOperatingView().catch(() => undefined);
-      setError(err instanceof Error ? err.message : pm.board.actionFailed);
-      return false;
-    } finally {
-      setTaskActionBusyId(null);
-    }
-  }, [pm.board.actionFailed, refreshOperatingView]);
-
-  const updateProjectTaskDependencies = useCallback(async (
-    taskId: string,
-    dependencyTaskIds: string[],
-  ) => {
-    setTaskActionBusyId(taskId);
-    setError(null);
-    try {
-      const detail = await fetchTask(taskId);
-      await updateTaskDependencies(taskId, dependencyTaskIds, detail.task.version);
-      await refreshOperatingView();
-    } catch (err) {
-      await refreshOperatingView().catch(() => undefined);
-      setError(err instanceof Error ? err.message : pm.board.actionFailed);
-    } finally {
-      setTaskActionBusyId(null);
-    }
-  }, [pm.board.actionFailed, refreshOperatingView]);
 
   const refreshProjectState = useCallback(async () => {
     if (!project) return;
@@ -725,13 +656,9 @@ export function ProjectDetailPage() {
               ref={setTaskBoardHandle}
               projectId={project.id}
               tasks={operatingView?.tasks ?? []}
-              dependencyEdges={operatingView?.dependencyEdges ?? []}
               returnTo={projectTabHref('tasks')}
               copy={pm.board}
               onAction={performProjectTaskAction}
-              onReorder={reorderProjectTask}
-              onUndoMove={undoProjectTaskMove}
-              onDependenciesChange={updateProjectTaskDependencies}
               onCreate={createProjectTask}
               actionBusyId={taskActionBusyId}
             />

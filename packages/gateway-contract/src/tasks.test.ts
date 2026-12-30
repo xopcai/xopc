@@ -1,103 +1,92 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  TaskChangedEventSchema,
+  TaskCommandSchema,
   TaskContractInputSchema,
   TaskCreateRequestSchema,
-  TaskChangedEventSchema,
   TaskDeletedEventSchema,
   TaskSchema,
-  verifiedTaskCriteria,
-  type TaskEvidence,
-  type TaskRunReceipt,
+  TaskStatusSchema,
+  isTerminalTaskStatus,
 } from './tasks.js';
 
-describe('Task contracts', () => {
-  it('does not certify checks with ambiguous evidence titles or duplicate checks', () => {
-    const proof: TaskEvidence = { kind: 'test', title: 'Tests', summary: 'Passed', strength: 'verified',
-      provenance: 'tool', observedAt: 1 };
-    const check = { criterion: 'Tests passed', status: 'passed' as const, evidenceTitles: ['Tests'] };
-    const verified = (evidence: TaskEvidence[], checks: TaskRunReceipt['verification']['checks']) =>
-      verifiedTaskCriteria({ evidence, verification: { status: 'passed', checks } });
-    expect(verified([proof], [check])).toEqual(new Set(['Tests passed']));
-    expect(verified([proof, { ...proof, strength: 'observed' }], [check]).size).toBe(0);
-    expect(verified([proof], [check, check]).size).toBe(0);
+describe('Task contracts (minimal 6-state model)', () => {
+  it('supports exactly the 6 canonical task statuses', () => {
+    expect(TaskStatusSchema.options).toEqual([
+      'queued',
+      'running',
+      'waiting_user',
+      'completed',
+      'failed',
+      'cancelled',
+    ]);
+    expect(isTerminalTaskStatus('queued')).toBe(false);
+    expect(isTerminalTaskStatus('running')).toBe(false);
+    expect(isTerminalTaskStatus('waiting_user')).toBe(false);
+    expect(isTerminalTaskStatus('completed')).toBe(true);
+    expect(isTerminalTaskStatus('failed')).toBe(true);
+    expect(isTerminalTaskStatus('cancelled')).toBe(true);
   });
 
-  it('defaults contract input to automatic acceptance while retaining explicit human acceptance', () => {
-    const contract = { objective: 'Deliver report', expectedOutputs: ['report.md'], acceptanceCriteria: ['Report verified'],
-      constraints: [], approvalRequired: [], assumptions: [], risks: [], outputDestinations: [] };
-    expect(TaskContractInputSchema.parse(contract).acceptancePolicy).toBe('verified_auto');
-    expect(TaskContractInputSchema.parse({ ...contract, acceptancePolicy: 'manual' }).acceptancePolicy).toBe('manual');
+  it('defaults contract input collections and omits acceptance ceremony', () => {
+    const parsed = TaskContractInputSchema.parse({ objective: 'Deliver report' });
+    expect(parsed).toEqual({
+      objective: 'Deliver report',
+      expectedOutputs: [],
+      constraints: [],
+      outputDestinations: [],
+    });
   });
 
-  it('allows capture without creating an execution contract alias', () => {
-    const request = TaskCreateRequestSchema.parse({
+  it('defaults activation to start and allows lightweight capture', () => {
+    const started = TaskCreateRequestSchema.parse({
       idempotencyKey: '70ef31fc-cb6c-4c5e-986f-85693256c74b',
       title: 'Prepare release',
-      contract: {
-        objective: 'Publish the release',
-        expectedOutputs: [],
-        acceptanceCriteria: [],
-        constraints: [],
-        approvalRequired: [],
-        assumptions: [],
-        risks: [],
-        acceptancePolicy: 'verified_then_review',
-        outputDestinations: [],
-      },
+      contract: { objective: 'Publish the release' },
+    });
+    expect(started.activation).toEqual({ mode: 'start' });
+
+    const captured = TaskCreateRequestSchema.parse({
+      idempotencyKey: '70ef31fc-cb6c-4c5e-986f-85693256c74c',
+      title: 'Prepare release',
+      contract: { objective: 'Publish the release' },
       activation: { mode: 'capture' },
     });
-
-    expect(request.activation).toEqual({ mode: 'capture', phase: 'backlog' });
+    expect(captured.activation).toEqual({ mode: 'capture' });
   });
 
-  it('enforces phase and resolution as one invariant', () => {
-    const base = {
+  it('rejects legacy phase/resolution/boardRank/signoff ceremony', () => {
+    expect(() => TaskSchema.parse({
       id: 'task-1',
-      title: 'Prepare release',
-      phase: 'closed',
+      title: 'Legacy',
+      phase: 'review',
       priority: 'normal',
       source: 'api',
       latestContractVersion: 1,
-      boardRank: 1024,
       version: 1,
       createdAt: 1,
       updatedAt: 1,
-    };
-
-    expect(() => TaskSchema.parse(base)).toThrow();
-    expect(TaskSchema.parse({ ...base, resolution: 'done' }).resolution).toBe('done');
-  });
-
-  it('normalizes an omitted board position in task read payloads', () => {
-    const task = TaskSchema.parse({
-      id: 'task-1',
-      title: 'Task',
-      phase: 'ready',
-      priority: 'normal',
-      source: 'api',
-      latestContractVersion: 1,
-      version: 1,
-      createdAt: 10,
-      updatedAt: 10,
-    });
-
-    expect(task.boardRank).toBe(0);
-  });
-
-  it('rejects the removed status and objective-only create contract', () => {
-    expect(() => TaskCreateRequestSchema.parse({
-      requestId: '70ef31fc-cb6c-4c5e-986f-85693256c74b',
-      mode: 'capture',
-      objective: 'Legacy create',
     })).toThrow();
+
+    expect(() => TaskCommandSchema.parse({ type: 'signoff', resultId: 'r1' })).toThrow();
+    expect(() => TaskCommandSchema.parse({ type: 'request_review' })).toThrow();
+    expect(() => TaskCommandSchema.parse({ type: 'mark_ready' })).toThrow();
   });
 
-  it('validates versioned task change notifications', () => {
+  it('validates clean commands including resume and cancel', () => {
+    expect(TaskCommandSchema.parse({ type: 'resume', reason: 'Continue from checkpoint' })).toEqual({
+      type: 'resume',
+      reason: 'Continue from checkpoint',
+    });
+    expect(TaskCommandSchema.parse({ type: 'cancel' })).toEqual({ type: 'cancel' });
+  });
+
+  it('validates versioned task change and deletion notifications', () => {
     expect(TaskChangedEventSchema.parse({
       taskId: 'task-1',
       version: 2,
-      changedFields: ['phase', 'receipts'],
+      changedFields: ['status', 'receipts'],
       source: 'agent',
       actorId: 'main',
       occurredAt: 10,
@@ -105,13 +94,10 @@ describe('Task contracts', () => {
     expect(() => TaskChangedEventSchema.parse({
       taskId: 'task-1',
       version: 2,
-      changedFields: ['unknown'],
+      changedFields: ['boardRank'],
       source: 'agent',
       occurredAt: 10,
     })).toThrow();
-  });
-
-  it('validates task deletion notifications', () => {
     expect(TaskDeletedEventSchema.parse({
       taskId: 'task-1',
       projectId: 'project-1',

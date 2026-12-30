@@ -387,7 +387,7 @@ describe('Recurring Tasks v342: delegation, triggers, StatusView, and Report Mod
     });
     expect(completed.ok).toBe(true);
     expect(getRecurringTask(delegatedMatter.taskId)?.lifecycleStatus).toBe('active');
-    expect(new TaskRepository().get(delegatedMatter.taskId)?.phase).toBe('active');
+    expect(new TaskRepository().get(delegatedMatter.taskId)?.status).toBe('queued');
 
     // Undelegated Tracked run failure -> intercepted directly into task_proactive_reports, never task_result_deliveries
     const uStart = app.execute({

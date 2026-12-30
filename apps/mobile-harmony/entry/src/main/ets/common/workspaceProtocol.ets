@@ -6,27 +6,24 @@ import type {
 export function taskItem(result: XopcTaskResult): XopcWorkspaceItem {
   const task = result.task;
   if (!task?.id || typeof task.title !== 'string' || !Number.isInteger(task.version)) throw new Error('INVALID_TASK');
-  const displayStatus = result.presentation?.status
-    || (result.operationalState && result.operationalState !== 'idle' ? result.operationalState : undefined)
-    || task.resolution
-    || task.phase;
+  const status = result.status || task.status;
+  const displayStatus = result.presentation?.status || status;
   const needsAttention = (result.attention?.length ?? 0) > 0
-    || ['needsUser', 'review', 'blocked', 'failed', 'paused'].includes(displayStatus);
-  return { id: task.id, title: task.title, body: task.body ?? '', status: task.phase, version: task.version,
+    || displayStatus === 'waiting_user' || displayStatus === 'failed';
+  return { id: task.id, title: task.title, body: task.body ?? '', status, version: task.version,
     displayStatus, statusReason: result.presentation?.reason, needsAttention,
-    projectId: task.projectId, priority: task.priority, dueAt: task.dueAt, resolution: task.resolution, updatedAt: task.updatedAt,
+    projectId: task.projectId, priority: task.priority, dueAt: task.dueAt, updatedAt: task.updatedAt,
     editable: true, actions: result.allowedCommands ?? [] };
 }
 export function taskDetailItem(result: XopcMobileTaskDetailResult): XopcWorkspaceItem {
   const item = taskItem(result);
   item.taskDetail = {
     contract: result.task.contract, latestContractVersion: result.task.latestContractVersion ?? 0,
-    phaseChanges: result.phaseChanges ?? [], operationalState: result.operationalState, waits: result.waits ?? [],
-    attention: result.attention ?? [], criterionReviews: result.criterionReviews ?? [],
-    acceptanceChecks: result.acceptanceChecks ?? [], acceptanceTarget: result.acceptanceTarget, presentation: result.presentation,
+    waits: result.waits ?? [],
+    attention: result.attention ?? [], presentation: result.presentation,
     receipts: result.receipts ?? [], deliverables: result.deliverables ?? [], context: result.context ?? [], sessions: result.sessions ?? [],
-    dependencies: result.dependencies ?? [], dependents: result.dependents ?? [], runs: result.runs ?? [],
-    activeConversationId: result.conversation?.activeConversationId
+    runs: result.runs ?? [],
+    activeConversationId: result.conversation?.activeConversationId ?? result.activeConversationId
   };
   return item;
 }
@@ -74,9 +71,8 @@ export function automationItem(automation: XopcAutomation): XopcWorkspaceItem {
 }
 export function newTask(title: string, body: string, idempotencyKey: string, projectId?: string): XopcTaskCreate {
   return { title: title.trim(), body, idempotencyKey, projectId,
-    contract: { objective: body.trim() || title.trim(), expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-      approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'manual', outputDestinations: [] },
-    activation: { mode: 'capture', phase: 'backlog' } };
+    contract: { objective: body.trim() || title.trim(), expectedOutputs: [], constraints: [], outputDestinations: [] },
+    activation: { mode: 'capture' } };
 }
 function clonePlainValue(value: Object | null | undefined): Object | null | undefined {
   if (value === null || value === undefined || typeof value !== 'object') return value;

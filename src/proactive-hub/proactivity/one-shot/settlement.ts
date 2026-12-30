@@ -99,7 +99,7 @@ export function verifyOneShotTargetState(params: {
   }
 
   const wait = thread.wait_id ? runs.getWait(thread.wait_id) : undefined;
-  if (!wait || wait.status !== 'active' || task.phase === 'closed') {
+  if (!wait || wait.status !== 'active' || task.status === 'completed' || task.status === 'cancelled') {
     const reason: OneShotTerminalReason = !wait || wait.status !== 'active'
       ? 'resolved_before_check'
       : 'task_closed';

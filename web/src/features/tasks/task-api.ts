@@ -6,7 +6,6 @@ import {
   type TaskCommand,
   type TaskCreateRequest,
   type TaskCreateResponse,
-  type TaskCriterionReview,
   type TaskDetailResponse,
   type TaskListResponse,
   type TaskPatchRequest,
@@ -23,7 +22,7 @@ export async function listTasks(
   query: ProductReadInput<'xopc.tasks.list'> = {},
 ): Promise<{ ok: true; items: TaskListItem[]; total: number }> {
   const params = new URLSearchParams();
-  if (query.phase) params.set('phase', query.phase);
+  if (query.status) params.set('status', query.status);
   if (query.priority) params.set('priority', query.priority);
   if (query.projectId) params.set('projectId', query.projectId);
   if (query.search) params.set('search', query.search);
@@ -81,11 +80,69 @@ export async function commandTask(
   command: TaskCommand,
   expectedVersion: number,
   idempotencyKey: string = crypto.randomUUID(),
-  source: 'board' | 'mobile' | 'api' | 'undo' = 'api',
+  source: 'web' | 'mobile' | 'api' = 'web',
 ): Promise<TaskDetail> {
   await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/commands`), {
     method: 'POST',
     body: JSON.stringify({ idempotencyKey, expectedVersion, command, source }),
+  });
+  return fetchTask(taskId);
+}
+
+export async function followUpTask(
+  taskId: string,
+  instruction: string,
+  options?: { agentId?: string; idempotencyKey?: string },
+): Promise<TaskDetail> {
+  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/follow-up`), {
+    method: 'POST',
+    body: JSON.stringify({
+      instruction,
+      ...(options?.agentId ? { agentId: options.agentId } : {}),
+      idempotencyKey: options?.idempotencyKey ?? crypto.randomUUID(),
+    }),
+  });
+  return fetchTask(taskId);
+}
+
+export async function resumeTask(
+  taskId: string,
+  options?: { instruction?: string; reason?: string; idempotencyKey?: string },
+): Promise<TaskDetail> {
+  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/resume`), {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(options?.instruction ? { instruction: options.instruction } : {}),
+      ...(options?.reason ? { reason: options.reason } : {}),
+      idempotencyKey: options?.idempotencyKey ?? crypto.randomUUID(),
+    }),
+  });
+  return fetchTask(taskId);
+}
+
+export async function cancelTask(
+  taskId: string,
+  options?: { reason?: string; idempotencyKey?: string },
+): Promise<TaskDetail> {
+  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/cancel`), {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(options?.reason ? { reason: options.reason } : {}),
+      idempotencyKey: options?.idempotencyKey ?? crypto.randomUUID(),
+    }),
+  });
+  return fetchTask(taskId);
+}
+
+export async function resolveTaskWait(
+  taskId: string,
+  waitId: string,
+  resolution?: unknown,
+  idempotencyKey: string = crypto.randomUUID(),
+): Promise<TaskDetail> {
+  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/waits/${encodeURIComponent(waitId)}/resolve`), {
+    method: 'POST',
+    body: JSON.stringify({ resolution, idempotencyKey }),
   });
   return fetchTask(taskId);
 }
@@ -95,21 +152,6 @@ export async function retryTask(taskId: string, expectedRunId: string): Promise<
     method: 'POST',
     body: JSON.stringify({ expectedRunId, idempotencyKey: crypto.randomUUID() }),
   }));
-}
-
-export async function reviewTaskCriterion(
-  taskId: string,
-  checkId: string,
-  status: TaskCriterionReview['status'],
-  expectedVersion: number,
-  contractVersion: number,
-  resultId: string,
-): Promise<TaskDetail> {
-  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/criteria/${encodeURIComponent(checkId)}/review`), {
-    method: 'PUT',
-    body: JSON.stringify({ status, expectedVersion, contractVersion, resultId }),
-  });
-  return fetchTask(taskId);
 }
 
 export async function cancelTaskRun(
@@ -138,40 +180,4 @@ export async function handoffTask(
     }),
   });
   return fetchTask(taskId);
-}
-
-export async function updateTaskDependencies(
-  taskId: string,
-  dependsOnTaskIds: string[],
-  expectedVersion: number,
-): Promise<TaskDetail> {
-  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/dependencies`), {
-    method: 'PUT',
-    body: JSON.stringify({ dependsOnTaskIds, expectedVersion }),
-  });
-  return fetchTask(taskId);
-}
-
-export async function updateTaskBoardPosition(
-  taskId: string,
-  beforeTaskId: string | null,
-  expectedVersion: number,
-): Promise<TaskDetail> {
-  await fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/board-position`), {
-    method: 'PUT',
-    body: JSON.stringify({ beforeTaskId, expectedVersion }),
-  });
-  return fetchTask(taskId);
-}
-
-export async function submitTaskFeedback(
-  runId: string,
-  rating: 'helpful' | 'not_helpful',
-  reason?: string,
-): Promise<void> {
-  await fetchJson(apiUrl(`/api/task-runs/${encodeURIComponent(runId)}/feedback`), {
-    method: 'POST',
-    headers: { 'idempotency-key': crypto.randomUUID() },
-    body: JSON.stringify({ rating, reason: reason?.trim() || undefined }),
-  });
 }

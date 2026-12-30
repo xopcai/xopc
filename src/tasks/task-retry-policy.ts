@@ -15,7 +15,7 @@ export function allowsReadOnlyRetryTool(name: string): boolean {
 }
 
 export function isReadOnlyTaskRetry(task: TaskAggregate, run: TaskRun): boolean {
-  if (task.contract?.outputDestinations.length || task.contract?.approvalRequired.length) return false;
+  if (task.contract?.outputDestinations.length) return false;
   const messages = run.conversationId ? loadLlmMessagesForSession(run.conversationId) : [];
   const toolsUsed = messages.flatMap((message) =>
     message.role === 'toolResult'

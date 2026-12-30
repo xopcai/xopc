@@ -270,35 +270,6 @@ describe('atomic capability operations', () => {
     expect(projects.listMilestones(project.id)).toHaveLength(1);
   });
 
-  it('records feedback once across surfaces and rolls back invalid output with its resource event', async () => {
-    const tasks = new TaskRepository();
-    const task = tasks.create({ title: 'Feedback', objective: 'Do not execute' });
-    const run = new TaskRunRepository().create({ taskId: task.id, executorKind: 'human', executorRef: {}, trigger: {},
-      correlationId: 'feedback', idempotencyKey: 'feedback', contractVersion: 1 });
-    const wake = vi.fn();
-    const runtime = createProductDispatcher(undefined, { wake });
-    const operation = 'xopc.task_runs.feedback';
-    const input = { id: run.id, rating: 'not_helpful', reason: 'Needs correction' };
-    const options = { ...runtime.describe(operation, context), idempotencyKey: 'feedback' };
-    const first = await runtime.call(operation, input, context, options);
-    expect(await runtime.call(operation, input, { ...context, surface: 'agent' }, options)).toEqual(first);
-    expect(count('task_run_feedback')).toBe(1);
-    expect(tasks.require(task.id).version).toBe(task.version + 1);
-    await expect(runtime.call(operation, { ...input, rating: 'helpful' }, context, options)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-    await expect(runtime.call(operation, input, { ...context, authorize: () => false }, options)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    const before = count('domain_outbox');
-    const record = TaskRunRepository.prototype.recordFeedback;
-    vi.spyOn(TaskRunRepository.prototype, 'recordFeedback').mockImplementation(function (this: TaskRunRepository, data) {
-      return { ...record.call(this, data), rating: 'invalid' } as never;
-    });
-    await expect(runtime.call(operation, input, context, { ...options, idempotencyKey: 'rollback' })).rejects.toMatchObject({ code: 'INTERNAL' });
-    expect(count('task_run_feedback')).toBe(1);
-    expect(count('domain_outbox')).toBe(before);
-    expect(tasks.require(task.id).version).toBe(task.version + 1);
-    const reader = { ...context, scopes: ['tasks.read'] };
-    expect(await runtime.call('xopc.tasks.metrics', {}, reader)).toMatchObject({ metrics: { tasks: { total: 1, userCorrected: 1 } } });
-  });
-
   it('cancels a task run once and replays without affecting a later execution', async () => {
     const task = new TaskRepository().create({ title: 'Cancel fixture', objective: 'Do not execute' });
     const runs = new TaskRunRepository();
@@ -375,10 +346,9 @@ describe('atomic capability operations', () => {
     expect(events[0]!.operation_id).toEqual(expect.any(String));
     expect(JSON.parse(String(events[0]!.payload_json)).version).toBe(edited.task.version + 1);
   });
-  it('persists relation receipts with monotonic versions and rolls back missing-edge mutations', async () => {
+  it('persists context receipts with monotonic versions and rolls back missing-edge mutations', async () => {
     const tasks = new TaskRepository();
     const task = tasks.create({ title: 'Context', objective: 'Read context' });
-    const dependency = tasks.create({ title: 'Dependency', objective: 'Finish first' });
     const dispatcher = createProductDispatcher(undefined, {});
     const invoke = (id: string, input: unknown, key: string) => dispatcher.call(id, input, context,
       { ...dispatcher.describe(id, context), idempotencyKey: key });
@@ -395,11 +365,8 @@ describe('atomic capability operations', () => {
     const removed = TaskContextMutationOutputSchema.parse(await invoke('xopc.tasks.remove_context', remove, 'remove'));
     expect(removed.context).toEqual([]);
     expect(await invoke('xopc.tasks.remove_context', remove, 'remove')).toEqual(removed);
-    const change = { taskId: task.id, expectedVersion: removed.version, dependsOnTaskIds: [dependency.id] };
-    const changed = await invoke('xopc.tasks.update_dependencies', change, 'dependency');
-    expect(await invoke('xopc.tasks.update_dependencies', change, 'dependency')).toEqual(changed);
-    expect(tasks.require(task.id).version).toBe(task.version + 3);
-    expect(count('capability_operations')).toBe(3);
+    expect(tasks.require(task.id).version).toBe(task.version + 2);
+    expect(count('capability_operations')).toBe(2);
   });
   it('shares project queries and rejects missing projects and resource restrictions', async () => {
     const projects = new ProjectService();
