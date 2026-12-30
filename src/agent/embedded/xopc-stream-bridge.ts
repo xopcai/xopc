@@ -11,6 +11,7 @@ import {
 } from '@earendil-works/pi-ai';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 
+import { UNBOUND_BASE_URL, unboundOptions } from '../../providers/unbound.js';
 import { EXTENSION_PROVIDER_BASE_URL } from '../../providers/index.js';
 import { createExtensionAwareStreamFn } from '../../providers/extension-stream-bridge.js';
 import {
@@ -45,6 +46,7 @@ export function wrapStreamFnForXopcExtensions(
     assertCloudCreditBudgetActive();
     assertProviderUsage(model.provider, model.baseUrl);
     if (model.provider === 'xopc-cloud') options = withCloudUsageResponse(options);
+    if (model.provider === 'unbound' && model.baseUrl === UNBOUND_BASE_URL) options = unboundOptions(options);
     const wire = model.provider === 'xopc-cloud' ? cloudWireUsage(options) : undefined;
     if (wire) options = wire.options;
     const streamWithUsage: StreamFn = wire
