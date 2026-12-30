@@ -420,7 +420,7 @@ describe('buildSystemPrompt role isolation', () => {
     const prompt = buildSystemPrompt('/ws', { promptMode, promptRole: 'personal', agentId: 'coder',
       toolNames: ['delegate_task', 'read_file'], actionTrustLevel: 'confirm' });
     expect(prompt).toContain('## Personal Assistant');
-    expect(prompt).toContain('Handle requests directly by default');
+    expect(prompt).toContain('Keep the main conversation fast and responsive');
     expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');

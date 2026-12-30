@@ -34,7 +34,8 @@ import { expandWorkspacePathString } from '../config/workspace-path.js';
 import type { ModelManager } from './models/manager.js';
 import { createLogger } from '../utils/logger.js';
 import { resolveProviderApiKeySync } from '../auth/sync-provider-auth.js';
-import { resolveModel, getDefaultModelSync, getApiKeySync } from '../providers/index.js';
+import { resolveModel, getDefaultModelSync, getApiKeySync, isProviderConfiguredSync } from '../providers/index.js';
+import { resolveEffectiveModelIntents } from '../config/agent-model-intents.js';
 import { createExtensionAwareStreamFn } from '../providers/extension-stream-bridge.js';
 import { continuesAfterTool, trackAiUsageStream } from '../usage/recorder.js';
 import { CredentialResolver } from '../auth/credentials.js';
@@ -898,12 +899,27 @@ export class AgentManager implements AgentInstanceGateway {
     const activeProjectContext = this.buildExecutionScopeContext(conversationId);
 
     const fallbackModelRef = options?.fallbackModelRef?.trim() || undefined;
-    const profileModelRef = profile.primaryModelRef?.trim() || this.defaultModel || fallbackModelRef || '';
+    let profileModelRef = profile.primaryModelRef?.trim() || this.defaultModel || fallbackModelRef || '';
+    let profileFallbacks = profile.fallbacks;
+    if (isXopcDatabaseOpen() && isAssistantConversation(conversationId)) {
+      try {
+        const fastIntent = resolveEffectiveModelIntents(this.config.config, profile.agentId).get('fast');
+        if (fastIntent && fastIntent.model !== profileModelRef) {
+          const resolvedForeground = resolveModel(fastIntent.model);
+          if (resolvedForeground && isProviderConfiguredSync(resolvedForeground.provider)) {
+            profileFallbacks = [...new Set([...fastIntent.fallbacks, profileModelRef, ...profile.fallbacks].filter(Boolean))];
+            profileModelRef = fastIntent.model;
+          }
+        }
+      } catch {
+        // Fall back to profile chat model when foreground fast intent is unavailable.
+      }
+    }
     const modelManager = this.config.getModelManager?.();
     const initialModelRef = modelManager?.resolveInitialModelForSession(
       conversationId,
       profileModelRef,
-      profile.fallbacks,
+      profileFallbacks,
     ) ?? profileModelRef;
     let created: { agent: Agent; registeredToolNames: string[] };
     try {

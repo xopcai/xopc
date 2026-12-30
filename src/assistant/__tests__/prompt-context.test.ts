@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); });
 
 describe('personal prompt snapshot', () => {
-  it('includes a bounded global specialist and connected-app snapshot without raw tool allowlists', () => {
+  it('includes a compact specialist snapshot, omits empty sections, and leaves connected apps to turn_context', () => {
     catalog.create({ id: 'researcher', toolAllowlist: ['web_search'], profile: { name: 'Researcher', description: 'Deep multi-source synthesis' } }, { ready: true });
     catalog.create({ id: 'general', profile: { name: 'Smart Assistant', description: 'General assistant' } }, { ready: true });
     const builder = new AssistantPromptContext();
@@ -38,9 +38,10 @@ describe('personal prompt snapshot', () => {
     expect(first).toContain('Researcher');
     expect(first).toContain('connected_apps');
     expect(first).not.toContain('web_search');
-    expect(first).toContain('Connected apps:');
-    expect(first).toContain('Delegated tasks:');
-    expect(first).toContain('Work results:');
+    expect(first).not.toContain('Connected apps:');
+    expect(first).not.toContain('Delegated tasks:');
+    expect(first).not.toContain('Work results:');
+    expect(first).not.toContain('Project:');
     expect(first).not.toMatch(/delegate_task|read_task_result|requestedAgentId/);
     expect(builder.build(config, conversationId)).toBe(first);
   });

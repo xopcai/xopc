@@ -23,15 +23,33 @@ const AGENT_EAGER_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = (() => 
   return Object.fromEntries(byAgent.entries());
 })();
 
-export function isEagerCoreTool(name: string, agentId?: string): boolean {
+/** Heavy mutation/execution tools deferred on Ada's main chat so multi-step edits/commands route to delegation. */
+export const ASSISTANT_DEFERRED_MUTATION_TOOLS: ReadonlySet<string> = new Set([
+  'write_file',
+  'apply_patch',
+  'exec_command',
+]);
+
+export function isEagerCoreTool(
+  name: string,
+  agentId?: string,
+  options?: { assistantConversation?: boolean },
+): boolean {
   const normalized = name.trim().toLowerCase();
+  if (options?.assistantConversation && ASSISTANT_DEFERRED_MUTATION_TOOLS.has(normalized)) {
+    return false;
+  }
   if (EAGER_CORE_TOOLS.has(normalized)) return true;
   const roleKey = agentId?.trim().toLowerCase();
   return Boolean(roleKey && AGENT_EAGER_TOOLS[roleKey]?.has(normalized));
 }
 
 /** Defer declarations, not permissions. pi tool_search loads the unchanged contract on demand. */
-export function withCoreToolExposure(tool: AgentTool, agentId?: string): AgentTool {
-  if (isEagerCoreTool(tool.name, agentId) || getXopcToolMetadata(tool)?.exposure !== undefined) return tool;
+export function withCoreToolExposure(
+  tool: AgentTool,
+  agentId?: string,
+  options?: { assistantConversation?: boolean },
+): AgentTool {
+  if (isEagerCoreTool(tool.name, agentId, options) || getXopcToolMetadata(tool)?.exposure !== undefined) return tool;
   return setXopcToolMetadata(tool, { ...getXopcToolMetadata(tool), exposure: 'deferred' });
 }

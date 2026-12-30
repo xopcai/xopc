@@ -63,7 +63,7 @@ describe('SystemPromptBuilder runtime responsibility', () => {
       agentProfile: { name: 'Ada' } });
     expect(prompt).toContain('## Personal Assistant');
     expect(prompt).toContain('USER_CUSTOM_RULE');
-    expect(prompt).toContain('Handle requests directly by default using your full standard capabilities');
+    expect(prompt).toContain('Keep the main conversation fast and responsive');
     expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');

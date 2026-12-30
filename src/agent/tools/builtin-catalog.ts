@@ -296,7 +296,7 @@ export const BUILTIN_TOOL_CATALOG = [
     exposure: 'eager',
     readOnly: false,
     scope: 'all',
-    promptSummary: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "implement")',
+    promptSummary: 'Spawn an isolated sub-agent (supports parallel calls, background:true, mode="browser" / "coding")',
     description: {
       en: 'Delegate a focused subtask to a sub-agent.',
       zh: '将明确的子任务委派给子智能体。',

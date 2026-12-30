@@ -15,10 +15,11 @@ const PERSONAL_STATUS_HONESTY_RULE =
 
 export function buildPersonalReplyStyleRules(toolNames: readonly string[] = []): string[] {
   const tools = new Set(toolNames.map((name) => name.trim().toLowerCase()));
-  const canPublishHtml = tools.has('write_file') && tools.has('publish_artifacts');
+  // When `delegate_task` is available, delegate long reports/HTML deliverables instead of writing them inline.
+  const canPublishHtmlInline = !tools.has('delegate_task') && tools.has('write_file') && tools.has('publish_artifacts');
   return [
     PERSONAL_CONCISE_DEFAULT_RULE,
-    canPublishHtml ? PERSONAL_LONG_CONTENT_WITH_PUBLISH_RULE : PERSONAL_LONG_CONTENT_BASE_RULE,
+    canPublishHtmlInline ? PERSONAL_LONG_CONTENT_WITH_PUBLISH_RULE : PERSONAL_LONG_CONTENT_BASE_RULE,
     PERSONAL_STATUS_HONESTY_RULE,
   ];
 }

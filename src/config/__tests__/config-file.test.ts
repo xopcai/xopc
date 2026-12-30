@@ -420,3 +420,31 @@ describe('existing configuration after retired MCP settings removal', () => {
     expect(writeTextAtomicSync).not.toHaveBeenCalled();
   });
 });
+
+describe('existing configuration after retired assistant orchestration settings removal', () => {
+  it('strips retired resultVoiceRelayEnabled and resultVoiceRelayTimeoutMs while preserving current orchestration values', () => {
+    const path = configFile({
+      ...settings,
+      assistant: {
+        orchestration: {
+          resultVoiceRelayEnabled: false,
+          resultVoiceRelayTimeoutMs: 4_000,
+          engineeredOpeningEnabled: false,
+        },
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.assistant.orchestration.engineeredOpeningEnabled).toBe(false);
+    expect(config.assistant.orchestration).not.toHaveProperty('resultVoiceRelayEnabled');
+    expect(config.assistant.orchestration).not.toHaveProperty('resultVoiceRelayTimeoutMs');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      assistant: {
+        orchestration: {
+          engineeredOpeningEnabled: false,
+        },
+      },
+    });
+  });
+});

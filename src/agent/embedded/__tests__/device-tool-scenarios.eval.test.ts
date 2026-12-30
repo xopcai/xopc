@@ -384,9 +384,9 @@ describe('Device tool scenarios eval (P0-P2)', () => {
 
     const personal = buildAssistantPromptSection(['delegate_task', 'device_use']);
     expect(personal).not.toContain('device_use');
-    expect(personal).toContain('Handle requests directly by default');
+    expect(personal).toContain('Keep the main conversation fast and responsive');
     expect(personal).toContain('Use `delegate_task(command="submit")` for background');
-    expect(personal).toContain('tool count alone does not trigger delegation');
+    expect(personal).toContain('delegate complex, multi-step');
   });
 
   it('Scenario 5 & 6: returns actionable validation, foreground, and permission diagnostics before bad dispatches', async () => {

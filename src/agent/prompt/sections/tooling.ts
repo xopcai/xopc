@@ -122,7 +122,7 @@ export function buildToolingSection(params: {
   const hasToolSearch = availableTools.has('tool_search');
   const isListedEagerly = (tool: string) =>
     !hasToolSearch
-    || isEagerCoreTool(tool, params.agentId)
+    || isEagerCoreTool(tool, params.agentId, { assistantConversation: params.promptRole === 'personal' })
     || ALWAYS_SHOWN_SYSTEM_TOOLS.has(tool)
     || tool.startsWith('device__')
     || externalToolSummaries.has(tool);
@@ -176,7 +176,7 @@ export function buildToolingSection(params: {
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      `- Sub-agents → \`${delegateToolName}\` (\`implement\` worktree; \`browser\` live web): run independent calls in parallel; use \`background: true\` only for slow tasks when other work remains; resume via \`resumeId\`, never poll.`,
+      `- Sub-agents → \`${delegateToolName}\` (\`coding\` worktree; \`browser\` live web): run independent calls in parallel; use \`background: true\` only for slow tasks when other work remains; resume via \`resumeId\`, never poll.`,
     );
   }
   if (hasWaitAsync) {

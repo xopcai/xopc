@@ -1,6 +1,8 @@
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
+import { withAssistantReadBudgetNudge } from './assistant-read-budget.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { markCodemodeBrowserTool, markCodemodeCoreRead } from './codemode-permissions.js';
 import { ASSISTANT_ONLY_TOOL_IDS, filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
@@ -85,8 +87,8 @@ import { TaskConversationRepository } from '../../tasks/task-conversation-reposi
 import { withAssistantPerformance } from './assistant-performance.js';
 import { createTaskCollaborationTool } from './task-collaboration-tool.js';
 import { getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
-import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
-import { resolveModel } from '../../providers/index.js';
+import { resolveEffectiveModelIntents, resolveModelRouteForRole } from '../../config/agent-model-intents.js';
+import { isProviderConfiguredSync, resolveModel } from '../../providers/index.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
@@ -913,6 +915,16 @@ export class AgentToolsFactory {
                   } catch (error) {
                     log.debug({ err: error, agentId: resolvedAgentId, delegationMode }, 'Subagent model intent resolution fell back to primary model');
                   }
+                } else if (delegationMode === 'readonly' || delegationMode === 'general') {
+                  try {
+                    const fastIntent = resolveEffectiveModelIntents(cfg, resolvedAgentId).get('fast');
+                    if (fastIntent) {
+                      const resolved = resolveModel(fastIntent.model);
+                      if (resolved && isProviderConfiguredSync(resolved.provider)) return resolved;
+                    }
+                  } catch (error) {
+                    log.debug({ err: error, agentId: resolvedAgentId, delegationMode }, 'Lightweight subagent model intent resolution fell back to primary model');
+                  }
                 }
                 const m = getPrimary();
                 if (!m) {
@@ -1018,7 +1030,8 @@ export class AgentToolsFactory {
       : filtered;
     return finalized
       .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && (tool.name === 'clarify' || tool.name === 'request_secret'))
-        ? withCoreToolExposure(tool, resolvedAgentId) : tool);
+        ? withCoreToolExposure(tool, resolvedAgentId, { assistantConversation: executionToolPolicy.assistantConversation })
+        : tool);
   }
 
   private executorConfigFor(conversationId?: string): Partial<ToolExecutorConfig> | undefined {
@@ -1045,10 +1058,14 @@ export class AgentToolsFactory {
 
     const executionId = coreOptions?.conversationId ?? getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId;
     const taskExecution = executionId && isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(executionId);
+    const assistantForeground = Boolean(executionId && !taskExecution && isXopcDatabaseOpen() && isAssistantConversation(executionId));
     const observed = wrapped.map(tool => taskExecution || ASSISTANT_ONLY_TOOL_IDS.has(tool.name)
       ? withAssistantPerformance(tool, executionId, taskExecution ? taskExecution.taskId : undefined,
         taskExecution ? taskExecution.runId : undefined, taskExecution ? taskExecution.assignmentEpoch : undefined) : tool);
-    return sortToolsForPromptCache(observed);
+    const budgeted = assistantForeground && observed.some(tool => tool.name === 'delegate_task')
+      ? withAssistantReadBudgetNudge(observed, { getRunId: getEmbeddedExecutionRunId })
+      : observed;
+    return sortToolsForPromptCache(budgeted);
   }
 }
 
