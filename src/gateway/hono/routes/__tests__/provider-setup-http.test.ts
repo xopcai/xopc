@@ -54,6 +54,38 @@ describe('model setup authenticated Gateway HTTP', () => {
     reloadImageGenerationProviders({ providers: {} });
     closeXopcDatabase(); resetLazyRouteBundlesForTests(); resetModelRegistry(); resetModelCatalogStore(); vi.unstubAllEnvs();
   });
+  it('discovers and selects Unbound AI chat and vision using a stored key', async ({ onTestFinished }) => {
+    const credentials = new CredentialResolver();
+    const fetchLocal = globalThis.fetch;
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).startsWith(origin + '/')) return fetchLocal(url, init);
+      expect(String(url)).toBe('https://api.useunbound.ai/v1/models');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-unbound');
+      return Response.json({ object: 'list', data: [{
+        id: 'lab/example', type: 'text', operations: ['chat'], input_modalities: ['text', 'image'],
+        output_modalities: ['text'], context_length: 128000, max_output_tokens: 8192,
+        capabilities: { tools: true, streaming: true, vision: true },
+        pricing: { unit: 'per_1m_tokens', currency: 'USD', input: '0.5', output: '1.5' },
+      }] });
+    });
+    onTestFinished(async () => {
+      transport.mockRestore();
+      await credentials.deleteProviderCredential('unbound');
+    });
+    const before = (await (await request('unbound')).json() as { payload: ModelSetupPreview }).payload;
+    expect(before.profile.name).toBe('Unbound AI');
+    expect(before.uses.find(use => use.id === 'chat')?.choices).toEqual([]);
+    await credentials.saveApiKey('unbound', 'fixture-unbound', { profileName: 'default' });
+    const body = { mode: 'replace', selected: ['chat', 'vision'] };
+    const preview = (await (await request('unbound', '/preview', body)).json() as { payload: ModelSetupPreview }).payload;
+    expect(JSON.stringify(preview)).not.toContain('fixture-unbound');
+    expect(preview.uses.filter(use => use.selected).map(use => use.id)).toEqual(['chat', 'vision']);
+    expect((await request('unbound', '/apply', { ...body, revision: preview.revision })).status).toBe(200);
+    const { models } = listGlobalDefaults().defaults;
+    expect(models.chat.primary).toBe('unbound/lab/example');
+    expect(models.imageUnderstanding?.primary).toBe('unbound/lab/example');
+  });
+
   it('writes mobile model choices through the authenticated Gateway, preserving unrelated routes', async ({ onTestFinished }) => {
     const credentials = new CredentialResolver();
     await credentials.saveOAuthToken('xopc-cloud', {
