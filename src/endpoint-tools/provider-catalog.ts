@@ -129,6 +129,11 @@ export class EndpointProviderCatalog {
     this.states.set(key, { ...state, expiresAt: this.now() + state.validForMs });
   }
 
+  isLiveForConnection(endpointId: string, connectionId: string, revision: number): boolean {
+    const live = this.live.get(endpointId);
+    return Boolean(live && live.connectionId === connectionId && live.revision === revision);
+  }
+
   disconnect(endpointId: string, connectionId: string): void {
     const live = this.live.get(endpointId);
     if (!live || live.connectionId !== connectionId) return;

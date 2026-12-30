@@ -558,17 +558,13 @@ internal class RealtimeClient internal constructor(
 
   private fun emitTransport(
     snapshot: TransportStateSnapshot,
-    recovering: Boolean,
-    onState: (String) -> Unit,
     onTransportState: (TransportStateSnapshot) -> Unit,
   ) {
     transportSnapshot = snapshot
     onTransportState(snapshot)
-    onState(snapshot.toLegacyStatus(recovering))
   }
 
   suspend fun run(
-    onState: (String) -> Unit,
     onInvalidation: (String) -> Unit,
     onRunEvent: (RunStreamEvent) -> Boolean,
     onTaskResult: (String) -> Unit = { onInvalidation("sessions") },
@@ -593,6 +589,7 @@ internal class RealtimeClient internal constructor(
       stage: ConnectingStage? = null,
       attempt: Int = failureCount,
       retryAtMs: Long? = null,
+      isRecovering: Boolean = recoveringNow,
     ) = TransportStateSnapshot(
       desired = desired,
       network = resolvedNetwork(),
@@ -604,6 +601,7 @@ internal class RealtimeClient internal constructor(
       blockedReason = blockedReason,
       lastError = lastError,
       retryAtMs = retryAtMs,
+      recovering = isRecovering,
     )
 
     try {
@@ -612,7 +610,7 @@ internal class RealtimeClient internal constructor(
           failureCount = 0
           blockedReason = null
           lastError = null
-          emitTransport(currentSnapshot(TransportPhase.AVAILABLE, attempt = 0), recovering = false, onState, onTransportState)
+          emitTransport(currentSnapshot(TransportPhase.AVAILABLE, attempt = 0, isRecovering = false), onTransportState)
           while (currentCoroutineContext().isActive && !desired) {
             when (val signal = signals.receive()) {
               is RealtimeSignal.Connect -> {
@@ -639,7 +637,7 @@ internal class RealtimeClient internal constructor(
         }
 
         if (blockedReason != null) {
-          emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount), recovering = false, onState, onTransportState)
+          emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount, isRecovering = false), onTransportState)
           while (currentCoroutineContext().isActive && blockedReason != null) {
             when (val signal = signals.receive()) {
               is RealtimeSignal.Disconnect -> {
@@ -669,7 +667,7 @@ internal class RealtimeClient internal constructor(
               }
               is RealtimeSignal.NetworkChanged -> {
                 reportedNetwork = signal.status
-                emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount), recovering = false, onState, onTransportState)
+                emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount, isRecovering = false), onTransportState)
               }
               is RealtimeSignal.Connect -> Unit
             }
@@ -679,7 +677,7 @@ internal class RealtimeClient internal constructor(
 
         val networkNow = resolvedNetwork()
         if (networkNow == NetworkStatus.OFFLINE && !ignoreOffline) {
-          emitTransport(currentSnapshot(TransportPhase.OFFLINE, attempt = failureCount + 1), recovering = true, onState, onTransportState)
+          emitTransport(currentSnapshot(TransportPhase.OFFLINE, attempt = failureCount + 1, isRecovering = true), onTransportState)
           while (currentCoroutineContext().isActive) {
             val signal = signals.receive()
             var wake = false
@@ -742,7 +740,7 @@ internal class RealtimeClient internal constructor(
             ignoreOffline = attemptIgnoreOffline,
             emitPhase = { phase, stage ->
               if (phase == TransportPhase.CONNECTED) lastError = null
-              emitTransport(currentSnapshot(phase, stage, attempt = attemptNum), recovering = recoveringNow, onState, onTransportState)
+              emitTransport(currentSnapshot(phase, stage, attempt = attemptNum, isRecovering = recoveringNow), onTransportState)
             },
             onStabilityReached = {
               failureCount = 0
@@ -817,9 +815,7 @@ internal class RealtimeClient internal constructor(
             recoveringNow = true
             val retryAt = clockMs() + delayMs
             emitTransport(
-              currentSnapshot(TransportPhase.BACKOFF, attempt = attemptNum, retryAtMs = retryAt),
-              recovering = true,
-              onState = onState,
+              currentSnapshot(TransportPhase.BACKOFF, attempt = attemptNum, retryAtMs = retryAt, isRecovering = true),
               onTransportState = onTransportState,
             )
             val deadline = clockMs() + delayMs
@@ -1037,8 +1033,12 @@ internal class RealtimeClient internal constructor(
               .put("browser.preview.v1")
               .put("browser.managed.v1")
               .put("realtime.background-keepalive.v1")
-              .put("endpoint.background-tools.v1"),
+              .put("endpoint.background-tools.v1")
+              .put("realtime.direct-auth.v1")
+              .put("realtime.chat-commands.v1")
+              .put("realtime.catalog-hash.v1"),
           )
+          .put("providerCatalogHash", DeviceRequestProof.digest(DeviceToolCatalog.appProviderJson.toByteArray(Charsets.UTF_8)))
           .put("subscriptions", subscriptions)
           .put("endpoint", endpoint)
         webSocket.send(frame("realtime.hello", hello))
@@ -1196,7 +1196,8 @@ internal class RealtimeClient internal constructor(
       emitPhase(TransportPhase.CONNECTED, null)
 
       if (appForeground && isAppForeground()) sendPing(socket, true)
-      if (deviceTools != null) {
+      val catalogRequired = readyPayload.optBoolean("catalogRequired", true)
+      if (deviceTools != null && catalogRequired) {
         socket.send(endpointFrame("provider.catalog.replace", JSONObject(DeviceToolCatalog.appProviderJson)))
       }
 
@@ -1294,9 +1295,15 @@ internal class RealtimeClient internal constructor(
             val message = JSONObject(raw)
             require(message.getInt("protocolVersion") == 2) { "INVALID_REALTIME_FRAME" }
             when (message.getString("kind")) {
-              "realtime.pong" -> synchronized(this@RealtimeClient) {
-                val ack = message.optJSONObject("payload")?.optLong("environmentSequence")
-                if (socket === readySocket && ack == environmentSequence) acknowledgedSequence = ack
+              "realtime.pong" -> {
+                val rttMs = (clockMs() - lastPingSent).coerceAtLeast(0L)
+                if (lastPingSent > 0L && rttMs <= 10_000L) {
+                  XopcNetBridge.recordSample(rttMs = rttMs, failed = false, nowMs = clockMs())
+                }
+                synchronized(this@RealtimeClient) {
+                  val ack = message.optJSONObject("payload")?.optLong("environmentSequence")
+                  if (socket === readySocket && ack == environmentSequence) acknowledgedSequence = ack
+                }
               }
               "browser.preview" -> browserPreviewMessages.emit(message.getJSONObject("payload"))
               "endpoint.message" -> {
@@ -1780,6 +1787,10 @@ internal class RealtimeClient internal constructor(
       }
     }
     logInfo("probe reason=$initialReason outcome=$outcome routeKind=$routeKind p2p=$isP2pLink elapsedMs=${(clockMs() - probeStartedAtMs).coerceAtLeast(0L)}")
+    if (outcome in setOf(ProbeOutcome.SILENT, ProbeOutcome.TIMED_OUT, ProbeOutcome.FAILED) &&
+      ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, origin) != NetworkStatus.OFFLINE) {
+      XopcNetBridge.recordSample(failed = true, nowMs = clockMs())
+    }
     return outcome
   }
 

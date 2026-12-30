@@ -322,7 +322,7 @@ class SideChatRepository(
         out.toByteArray()
       } ?: throw IllegalArgumentException("ATTACHMENT_UNAVAILABLE")
       val prepared = if (canOptimize) {
-        ImageUploadOptimizer.optimizeUri(
+        ImageUploadOptimizer.optimizeUriForQuality(
           resolver = resolver,
           uri = uri,
           name = name,

@@ -124,4 +124,54 @@ describe('realtime protocol', () => {
     });
     expect(ready.kind === 'realtime.ready' ? ready.payload.backgroundHeartbeatTimeoutMs : undefined).toBe(120_000);
   });
+
+  it('supports direct-auth ticketless hello, catalog hash, environment, and realtime commands', () => {
+    const base = { protocolVersion: REALTIME_PROTOCOL_VERSION, messageId: crypto.randomUUID(), sentAt: Date.now() };
+    const hello = parseClientRealtimeMessage({
+      ...base,
+      kind: 'realtime.hello',
+      payload: {
+        clientId: 'ios:device-1',
+        clientKind: 'ios',
+        subscriptions: [{ topic: 'sessions', afterSeq: 4, view: 'compact' }],
+        capabilities: ['realtime.direct-auth.v1', 'realtime.chat-commands.v1', 'realtime.catalog-hash.v1'],
+        providerCatalogHash: 'sha256:abcdef1234567890',
+        environment: { sequence: 1, timezone: 'Asia/Shanghai', locale: 'zh-CN' },
+      },
+    });
+    expect(hello.kind).toBe('realtime.hello');
+    if (hello.kind === 'realtime.hello') {
+      expect(hello.payload.ticket).toBeUndefined();
+      expect(hello.payload.providerCatalogHash).toBe('sha256:abcdef1234567890');
+    }
+
+    const command = parseClientRealtimeMessage({
+      ...base,
+      kind: 'realtime.command',
+      payload: { commandId: 'cmd-1', command: 'chat.abort', payload: { runId: 'run-1' } },
+    });
+    expect(command.kind).toBe('realtime.command');
+
+    const ready = parseServerRealtimeMessage({
+      ...base,
+      kind: 'realtime.ready',
+      payload: {
+        connectionId: crypto.randomUUID(),
+        heartbeatIntervalMs: 15_000,
+        heartbeatTimeoutMs: 45_000,
+        serverTime: Date.now(),
+        authMode: 'direct',
+        catalogRequired: false,
+      },
+    });
+    expect(ready.kind === 'realtime.ready' ? ready.payload.authMode : undefined).toBe('direct');
+    expect(ready.kind === 'realtime.ready' ? ready.payload.catalogRequired : undefined).toBe(false);
+
+    const ack = parseServerRealtimeMessage({
+      ...base,
+      kind: 'realtime.command.ack',
+      payload: { commandId: 'cmd-1', ok: true, result: { aborted: true } },
+    });
+    expect(ack.kind === 'realtime.command.ack' ? ack.payload.ok : false).toBe(true);
+  });
 });

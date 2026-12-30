@@ -75,6 +75,28 @@ struct ConnectionStateMachineTests {
         #expect(supervisor.phase == .available)
     }
 
+    @Test func defaultRequestTimeoutsAvoidDefaultSixtySecondStalls() {
+        #expect(GatewayClient.defaultTimeout(forPath: "/api/health") == 10)
+        #expect(GatewayClient.defaultTimeout(forPath: "/api/realtime/tickets") == 10)
+        #expect(GatewayClient.defaultTimeout(forPath: "/api/sessions") == 20)
+        #expect(GatewayClient.defaultTimeout(forPath: "/api/memory/consolidate") == 90)
+    }
+
+    @Test func helloSubscriptionsIncludeActiveTopicsAndCursors() {
+        var subs = DeviceRunSubscriptions()
+        let (_, cont1) = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        let (_, cont2) = AsyncThrowingStream<RunStreamEvent, Error>.makeStream()
+        _ = subs.add("sessions", id: UUID(), after: 7, continuation: cont1)
+        _ = subs.add("run:r1", id: UUID(), after: 0, continuation: cont2)
+
+        let payload = subs.helloSubscriptions()
+        #expect(payload.count == 2)
+        #expect(payload[0]["topic"] as? String == "run:r1")
+        #expect(payload[0]["afterSeq"] == nil)
+        #expect(payload[1]["topic"] as? String == "sessions")
+        #expect(payload[1]["afterSeq"] as? Int == 7)
+    }
+
     @Test func supervisorResetsBackoffOnlyAfter30SecondStabilityWindow() {
         final class ClockBox: @unchecked Sendable {
             var currentMs: Int64 = 0
@@ -128,7 +150,7 @@ struct ConnectionStateMachineTests {
         let parkedOffline = supervisor.parkOfflineIfNeeded()
         #expect(parkedOffline)
         #expect(supervisor.phase == .offline)
-        #expect(supervisor.phase.chatConnectionPhase == .phoneOffline)
+        #expect(supervisor.phase.isOffline)
 
         let fgOffline = supervisor.receiveWakeup(.applicationActive)
         #expect(fgOffline == .none)
@@ -395,5 +417,56 @@ struct ProbeAndIsolationTests {
         #expect(await host.retired == false)
         #expect(await host.currentTransportPhase == .available)
         await host.stop()
+    }
+
+    @Test func xopcNetBridgeDowngradesImmediatelyAndRespectsUpgradeHysteresis() async {
+        let bridge = XopcNetBridge()
+        #expect(await bridge.quality() == .good)
+
+        let poor = await bridge.recordSample(rttMs: 950, failed: false, nowMs: 1_000)
+        #expect(poor == .poor)
+        let poorPolicy = await bridge.policy()
+        #expect(poorPolicy.pauseP2Background == true)
+        #expect(poorPolicy.imageTarget.maxDimension == 1280)
+
+        // Rapid good samples before 10s hysteresis must stay poor.
+        for i in 0 ..< 6 {
+            let q = await bridge.recordSample(rttMs: 40, failed: false, nowMs: Int64(2_000 + i * 500))
+            #expect(q == .poor)
+        }
+        // After 10s stability window, quality upgrades cleanly.
+        let recovered = await bridge.recordSample(rttMs: 40, failed: false, nowMs: 13_000)
+        #expect(recovered == .good)
+
+        // Constrained OS path (Low Data Mode) immediately forces poor; offline forces offline.
+        let constrained = await bridge.updateOsState(environment: .cellular, offline: false, constrained: true, nowMs: 14_000)
+        #expect(constrained == .poor)
+        let offline = await bridge.updateOsState(environment: .other, offline: true, constrained: false, nowMs: 15_000)
+        #expect(offline == .offline)
+    }
+
+    @Test func rebindRequestPreservesReverseProxySubpathAcrossRouteSwitches() throws {
+        let proxyBase = try #require(URL(string: "https://proxy.example.com/xopc"))
+        let p2pBase = try #require(URL(string: "http://127.0.0.1:49152"))
+        var request = URLRequest(url: try #require(URL(string: "https://proxy.example.com/xopc/api/sessions?limit=50")))
+        request.setValue("old-proof", forHTTPHeaderField: "X-Xopc-Proof")
+
+        let toP2p = GatewayPairedConnection(
+            name: "Mac", gatewayID: "gw-1", baseURL: p2pBase,
+            accessToken: "token-2", accessTokenExpiresAt: .distantFuture,
+            refreshToken: "ref-2", gatewayPublicKey: "pk", routes: [p2pBase, proxyBase]
+        )
+        let reboundToP2p = GatewayClient.rebindRequest(request, from: proxyBase, to: toP2p)
+        #expect(reboundToP2p.url?.absoluteString == "http://127.0.0.1:49152/api/sessions?limit=50")
+        #expect(reboundToP2p.value(forHTTPHeaderField: "Authorization") == "Bearer token-2")
+        #expect(reboundToP2p.value(forHTTPHeaderField: "X-Xopc-Proof") == nil)
+
+        let backToProxy = GatewayPairedConnection(
+            name: "Mac", gatewayID: "gw-1", baseURL: proxyBase,
+            accessToken: "token-3", accessTokenExpiresAt: .distantFuture,
+            refreshToken: "ref-3", gatewayPublicKey: "pk", routes: [p2pBase, proxyBase]
+        )
+        let reboundToProxy = GatewayClient.rebindRequest(reboundToP2p, from: p2pBase, to: backToProxy)
+        #expect(reboundToProxy.url?.absoluteString == "https://proxy.example.com/xopc/api/sessions?limit=50")
     }
 }

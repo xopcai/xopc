@@ -5,8 +5,8 @@
     "browserPairingInvitation": "ebf0835e558e25e5f2940b7edd0102c609bef38b4c7fbcc2375316761286eeeb",
     "pairingRequest": "dd606720e0d16c961053b96e56c5a97c670a517fd8504a05f6ca7d4a9a2a1b5a",
     "pairingComplete": "59e84e6775de6d4c29250add5d671b6c15128d7b7374035dbee3c79dacac40bc",
-    "realtimeClient": "b1520b999c898bdf479ff8351f5bc40560f8052c581e765287df0ce9ac4f9ba8",
-    "realtimeServer": "40acd63d22512b53cf39f2977fbeb226d8a832192e7f27721ff08a624dd18a4b"
+    "realtimeClient": "85816a579b446a969ce8d37e068da7da884986d3535323655a12f81784d9d8ea",
+    "realtimeServer": "a8c0fb827dc86d008897b48d8db42123edcb78d1a6ff28202b08182d19cd1002"
   },
   "ed25519": {
     "gatewayPublicKey": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",

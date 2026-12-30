@@ -972,4 +972,87 @@ describe('RealtimeRuntime', () => {
     });
   });
 
+  it('authenticates direct ticketless upgrades, reports serverTime, and dispatches realtime commands with scope checks', async () => {
+    const commandCalls: Array<{ commandId: string; command: string; payload: Record<string, unknown> }> = [];
+    runtime = new RealtimeRuntime(undefined, () => true, undefined, undefined, {
+      directAuth: ({ token, clientId, clientKind }) => {
+        if (token !== 'direct-owner-secret') return undefined;
+        return {
+          clientId,
+          clientKind,
+          principalId: 'owner',
+          principalKind: 'owner',
+          executionPrincipalId: 'owner',
+          scopes: ['sessions.read', 'agents.run'],
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+      commandHandler: async (_ctx, input) => {
+        commandCalls.push(input);
+        return { ok: true, result: { handled: input.command } };
+      },
+    });
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => { runtime!.handleUpgrade(request, connection, head); });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test address');
+
+    socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`, {
+      headers: { Authorization: 'Bearer direct-owner-secret' },
+    });
+    await waitForOpen(socket);
+    const messages = collectMessages(socket);
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: {
+        clientId: 'ios:direct-1',
+        clientKind: 'ios',
+        subscriptions: [{ topic: 'sessions', afterSeq: 0, view: 'compact' }],
+        capabilities: ['realtime.direct-auth.v1', 'realtime.chat-commands.v1'],
+      },
+    }));
+
+    const ready = await messages.next();
+    expect(ready).toMatchObject({
+      kind: 'realtime.ready',
+      payload: { authMode: 'direct', negotiatedCapabilities: ['realtime.direct-auth.v1', 'realtime.chat-commands.v1'] },
+    });
+    if (ready.kind === 'realtime.ready') {
+      expect(typeof ready.payload.serverTime).toBe('number');
+    }
+    await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.subscribed', payload: { topic: 'sessions' } });
+
+    // Authorized command succeeds
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.command',
+      sentAt: Date.now(),
+      payload: { commandId: 'abort-1', command: 'chat.abort', payload: { runId: 'run-42' } },
+    }));
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.command.ack',
+      payload: { commandId: 'abort-1', ok: true, result: { handled: 'chat.abort' } },
+    });
+    expect(commandCalls).toHaveLength(1);
+
+    // Command missing sessions.write scope is rejected with FORBIDDEN
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.command',
+      sentAt: Date.now(),
+      payload: { commandId: 'send-1', command: 'chat.send', payload: { conversationId: 'c1', content: 'hi' } },
+    }));
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.command.ack',
+      payload: { commandId: 'send-1', ok: false, code: 'FORBIDDEN' },
+    });
+    expect(commandCalls).toHaveLength(1);
+  });
+
 });

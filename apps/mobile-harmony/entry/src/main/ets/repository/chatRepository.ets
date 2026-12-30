@@ -391,7 +391,7 @@ export class XopcChatRepository {
   }
 
   private async draftProject(projectId: string): Promise<XopcProject | undefined> {
-    if (realtimeClient.currentState() !== 'connected') return undefined;
+    if (realtimeClient.currentTransportState().phase !== 'connected') return undefined;
     try {
       const result = JSON.parse(await gatewaySession.request('/api/projects/' + encodeURIComponent(projectId))) as XopcProjectResult;
       return result.project;

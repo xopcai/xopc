@@ -9,7 +9,7 @@ vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySess
   request: mock.request, currentProfile: () => undefined, connectionRevision: () => 0, assertConnection: mock.assertConnection,
 } }));
 vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({ realtimeClient: {
-  currentState: () => 'connected', environment: () => undefined, turnClaim: mock.turnClaim, supportsClarificationV2: () => false,
+  currentTransportState: () => ({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 }), environment: () => undefined, turnClaim: mock.turnClaim, supportsClarificationV2: () => false,
 } }));
 vi.mock('../entry/src/main/ets/service/deviceCrypto.ets', () => ({ XopcDeviceCrypto: class { uuid() { return mock.uuid(); } } }));
 vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({ XopcSecureStore: class {} }));

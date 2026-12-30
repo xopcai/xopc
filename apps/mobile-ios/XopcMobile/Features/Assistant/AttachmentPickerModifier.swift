@@ -156,7 +156,7 @@ struct AttachmentPickerModifier: ViewModifier {
                     }
                 }
                 if canOptimize {
-                    let optimized = try ImageUploadOptimizer.optimizeFile(
+                    let optimized = try ImageUploadOptimizer.optimizeFileForCurrentQuality(
                         at: url,
                         name: url.lastPathComponent,
                         mimeType: mimeType,
@@ -178,7 +178,7 @@ struct AttachmentPickerModifier: ViewModifier {
     private func append(data: Data, name: String, contentType: UTType, alreadyOptimized: Bool = false) throws {
         let initialMime = contentType.preferredMIMEType ?? "application/octet-stream"
         let prepared: OptimizedImageUpload = if !alreadyOptimized, ImageUploadOptimizer.isOptimizableRasterImage(mimeType: initialMime, fileName: name) {
-            ImageUploadOptimizer.optimize(
+            ImageUploadOptimizer.optimizeForCurrentQuality(
                 data: data,
                 name: name,
                 mimeType: initialMime,

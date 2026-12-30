@@ -10,6 +10,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { gatewaySession } from './gatewaySession';
 import { xopcLinkTransport } from './xopcLinkNative';
+import { xopcNetBridge } from './xopcNetBridge';
 import { gatewayWebSocketOrigin, XopcHttpError } from './transport';
 import { XOPC_CLIENT_KIND, xopcAppVersion } from '../common/appInfo';
 import {
@@ -57,12 +58,12 @@ export class XopcRealtimeClient {
   private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
   private networkId?: number;
-  private state: string = 'offline';
-  private transportPhase: TransportPhase = 'offline';
+  private transportPhase: TransportPhase = 'available';
   private connectingStage?: ConnectingStage;
   private blockedReason?: BlockedReason;
   private lastError?: string;
   private retryAtMs?: number;
+  private recovering: boolean = false;
   private failureCount: number = 0;
   private sessionEstablished: boolean = false;
   private connectedAtMs: number = 0;
@@ -91,7 +92,6 @@ export class XopcRealtimeClient {
   private endpointEnvironment: XopcEndpointEnvironment = new XopcEndpointEnvironment();
 
   private cursors: XopcCursors = new XopcCursors();
-  onState: (state: string) => void = (_state: string): void => {};
   onTransportState: (state: XopcTransportState) => void = (_state: XopcTransportState): void => {};
   onSubscriptionState: (state: XopcSubscriptionState) => void = (_state: XopcSubscriptionState): void => {};
   onEvent: (event: XopcEvent) => boolean | void = (_event: XopcEvent): void => {};
@@ -156,7 +156,6 @@ export class XopcRealtimeClient {
     });
   }
 
-  currentState(): string { return this.state; }
   inboundFrameCount(): number { return this.inboundFrames; }
   cursorSeq(topic: string): number | undefined { return this.cursors.seqOf(topic); }
   subscriptionState(topic: string): XopcSubscriptionState | undefined { return this.cursors.stateOf(topic); }
@@ -187,14 +186,9 @@ export class XopcRealtimeClient {
       attempt: this.failureCount,
       retryAtMs: this.retryAtMs,
       blockedReason: this.blockedReason,
-      lastError: this.lastError
+      lastError: this.lastError,
+      recovering: this.recovering
     };
-  }
-
-  private setState(state: string): void {
-    if (this.state === state) return;
-    this.state = state;
-    this.onState(state);
   }
 
   private emitTransportState(): void {
@@ -203,19 +197,19 @@ export class XopcRealtimeClient {
 
   private setTransport(
     phase: TransportPhase,
-    legacyState?: string,
     stage?: ConnectingStage,
     blockedReason?: BlockedReason,
     lastError?: string,
-    retryAtMs?: number
+    retryAtMs?: number,
+    recovering?: boolean
   ): void {
     this.transportPhase = phase;
     this.connectingStage = stage;
     this.blockedReason = blockedReason;
     this.lastError = lastError;
     this.retryAtMs = retryAtMs;
+    if (recovering !== undefined) this.recovering = recovering;
     this.emitTransportState();
-    if (legacyState !== undefined) this.setState(legacyState);
   }
 
   start(ignoreOfflineOnce: boolean = false): void {
@@ -249,7 +243,7 @@ export class XopcRealtimeClient {
 
   stop(): void {
     this.shutdown();
-    this.setTransport('offline', 'offline');
+    this.setTransport('available', undefined, undefined, undefined, undefined, false);
   }
 
   private shutdown(): void {
@@ -286,7 +280,7 @@ export class XopcRealtimeClient {
       ? 'application-active-long'
       : 'application-active';
     if (this.stopped) {
-      if (this.state === 'offline' || this.state === 'network_offline') this.start();
+      if (this.transportPhase === 'available' || this.transportPhase === 'offline') this.start();
       return;
     }
     const networkId = this.defaultNetworkId();
@@ -388,9 +382,10 @@ export class XopcRealtimeClient {
       clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
       this.retryAtMs = undefined;
       this.release();
-      this.setTransport('offline', 'network_offline');
+      this.setTransport('offline', undefined, undefined, undefined, undefined, true);
       return;
     }
+    xopcNetBridge.recordSample(undefined, true);
     hilog.info(0x0000, 'XopcRealtime', 'Realtime route probe timed out, reconnecting');
     this.restartConnection(true, hostAnswered);
   }
@@ -515,7 +510,7 @@ export class XopcRealtimeClient {
           if (!error) this.unregisterNetworkWatch(watcher);
         } else if (error) {
           this.stopNetworkWatch();
-          if (this.state === 'network_offline') this.restartConnection(true);
+          if (this.transportPhase === 'offline') this.restartConnection(true);
         }
       });
     } catch (_) { this.stopNetworkWatch(); }
@@ -555,6 +550,7 @@ export class XopcRealtimeClient {
     this.networkId = id;
     const environment: XopcNetworkEnvironment = id === 0 ? 'offline' : this.classifyNetworkEnvironment(handle);
     gatewaySession.updateNetworkEnvironment(environment);
+    xopcNetBridge.updateOsState(environment);
     if (xopcLinkTransport.hasActiveRuntime()) {
       xopcLinkTransport.scheduleNetworkChanged();
     }
@@ -568,7 +564,7 @@ export class XopcRealtimeClient {
         clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
         this.retryAtMs = undefined;
         this.release();
-        this.setTransport('offline', 'network_offline');
+        this.setTransport('offline', undefined, undefined, undefined, undefined, true);
       }
       return;
     }
@@ -610,6 +606,7 @@ export class XopcRealtimeClient {
     this.clearBootstrapCache();
     this.stop();
     this.cursors.clear();
+    xopcNetBridge.reset();
   }
 
   private clearBootstrapCache(): void {
@@ -672,7 +669,7 @@ export class XopcRealtimeClient {
     this.generation++;
     this.release();
     const retryAt = Date.now() + delay;
-    this.setTransport('backoff', 'reconnecting', undefined, undefined, undefined, retryAt);
+    this.setTransport('backoff', undefined, undefined, undefined, retryAt, true);
     this.reconnectTimer = setTimeout((): void => {
       this.reconnectTimer = -1;
       this.retryAtMs = undefined;
@@ -682,12 +679,12 @@ export class XopcRealtimeClient {
 
   private async connect(recovering: boolean = false, ignoreOfflineOnce: boolean = false): Promise<void> {
     if (!ignoreOfflineOnce && this.currentNetworkStatus() === 'offline') {
-      this.setTransport('offline', 'network_offline');
+      this.setTransport('offline', undefined, undefined, undefined, undefined, true);
       return;
     }
     const generation = ++this.generation;
     let phase: string = 'profile';
-    this.setTransport('connecting', recovering ? 'reconnecting' : 'connecting', 'preparing');
+    this.setTransport('connecting', 'preparing', undefined, undefined, undefined, recovering);
     try {
       const profile = gatewaySession.currentProfile();
       if (!profile) throw new Error('NOT_PAIRED');
@@ -734,19 +731,19 @@ export class XopcRealtimeClient {
       if (generation !== this.generation) return;
       const response = JSON.parse(ticket.result) as XopcPayload<XopcTicket>;
       if (!response.payload?.ticket || !response.payload.realtime) {
-        this.failBlocked('authentication', 'unauthorized', 'INVALID_REALTIME_TICKET');
+        this.failBlocked('authentication', 'INVALID_REALTIME_TICKET');
         return;
       }
       if (XOPC_REALTIME_PROTOCOL_VERSION < response.payload.realtime.minVersion) {
-        this.failBlocked('unsupported', 'client_update_required', 'CLIENT_UPDATE_REQUIRED');
+        this.failBlocked('unsupported', 'CLIENT_UPDATE_REQUIRED');
         return;
       }
       if (XOPC_REALTIME_PROTOCOL_VERSION > response.payload.realtime.maxVersion) {
-        this.failBlocked('unsupported', 'gateway_update_required', 'GATEWAY_UPDATE_REQUIRED');
+        this.failBlocked('unsupported', 'GATEWAY_UPDATE_REQUIRED');
         return;
       }
       if (!response.payload.realtime.capabilities.includes('endpoint.tools.v3')) {
-        this.failBlocked('unsupported', 'gateway_update_required', 'GATEWAY_UPDATE_REQUIRED');
+        this.failBlocked('unsupported', 'GATEWAY_UPDATE_REQUIRED');
         return;
       }
       const initialAvailability = gatewaySession.isForeground() ? 'foreground' : 'background';
@@ -764,12 +761,12 @@ export class XopcRealtimeClient {
       phase = 'verify-route';
       await gatewaySession.verifyRoute(profile, ticket.origin);
       if (generation !== this.generation || this.stopped) return;
-      this.setTransport('connecting', undefined, 'opening');
+      this.setTransport('connecting', 'opening');
       const socket = webSocket.createWebSocket(); this.socket = socket;
       this.socketOrigin = ticket.origin;
       socket.on('open', (_error: BusinessError, _value: Object): void => {
         if (generation !== this.generation) return;
-        this.setTransport('connecting', undefined, 'synchronizing');
+        this.setTransport('connecting', 'synchronizing');
         const synced = this.cursors.markAllSynchronizing();
         synced.forEach((subState: XopcSubscriptionState): void => { this.onSubscriptionState(subState); });
         const hello: XopcHello = {
@@ -780,9 +777,13 @@ export class XopcRealtimeClient {
             'mobile.mcp-setup-card.v1',
             'realtime.background-keepalive.v1',
             'endpoint.background-tools.v1',
+            'realtime.direct-auth.v1',
+            'realtime.chat-commands.v1',
+            'realtime.catalog-hash.v1',
             'browser.preview.v1',
             'browser.managed.v1'
-          ]
+          ],
+          providerCatalogHash: XopcRealtimeClient.catalogHash(APP_PROVIDER_JSON)
         };
         this.send('realtime.hello', hello);
       });
@@ -805,11 +806,11 @@ export class XopcRealtimeClient {
           this.clearBootstrapCache();
         }
         if (value.code === 4409) {
-          this.failBlocked('unsupported', 'gateway_update_required', 'WS_4409');
+          this.failBlocked('unsupported', 'WS_4409');
         } else if (value.code === 4401 || value.code === 4403) {
-          this.failBlocked('authentication', 'unauthorized', 'WS_' + value.code);
+          this.failBlocked('authentication', 'WS_' + value.code);
         } else if (value.code === 1009 || value.code === 4400) {
-          this.failBlocked('configuration', 'error:WS_' + value.code, 'WS_' + value.code);
+          this.failBlocked('configuration', 'WS_' + value.code);
         } else {
           this.retry(generation);
         }
@@ -864,23 +865,23 @@ export class XopcRealtimeClient {
       hilog.warn(0x0000, 'XopcRealtime', 'Connection setup failed: phase=%{public}s HTTP=%{public}d reason=%{public}s code=%{public}d', phase, error instanceof XopcHttpError ? error.status : 0, safeReason, (error as BusinessError).code ?? 0);
       if ((error instanceof XopcHttpError && (error.status === 401 || error.status === 403))
         || reason === 'DEVICE_AUTH_DENIED' || reason === 'INVALID_REALTIME_TICKET') {
-        this.failBlocked('authentication', 'unauthorized', safeReason);
+        this.failBlocked('authentication', safeReason);
       } else if (error instanceof XopcHttpError && error.status === 426) {
-        const compatState = this.compatibilityState(error.body);
-        this.failBlocked('unsupported', compatState, safeReason);
+        const compatCode = this.compatibilityErrorCode(error.body);
+        this.failBlocked('unsupported', compatCode);
       } else {
         this.retry(generation);
       }
     }
   }
 
-  private failBlocked(reason: BlockedReason, legacyState: string, lastError?: string): void {
+  private failBlocked(reason: BlockedReason, lastError: string): void {
     this.clearBootstrapCache();
     this.shutdown();
     this.failureCount = 0;
     this.sessionEstablished = false;
     this.connectedAtMs = 0;
-    this.setTransport('blocked', legacyState, undefined, reason, lastError ?? legacyState);
+    this.setTransport('blocked', undefined, reason, lastError, undefined, false);
   }
 
   private send(kind: string, payload: Object): void {
@@ -930,10 +931,16 @@ export class XopcRealtimeClient {
         this.failureCount = 0;
         this.emitTransportState();
       }, BACKOFF_RESET_AFTER_MS);
-      this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
-      this.setTransport('connected', 'connected');
+      if (payload.catalogRequired !== false) {
+        this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
+      }
+      this.setTransport('connected', undefined, undefined, undefined, undefined, false);
       if (gatewaySession.isForeground()) this.send('realtime.ping', this.endpointEnvironment.ping(true));
     } else if (frame.kind === 'realtime.pong') {
+      const rttMs = Math.max(0, Date.now() - this.lastPingSent);
+      if (this.lastPingSent > 0 && rttMs <= 10000) {
+        xopcNetBridge.recordSample(rttMs, false);
+      }
       this.endpointEnvironment.acknowledge((frame.payload as XopcPongPayload).environmentSequence);
     } else if (frame.kind === 'endpoint.message') {
       const inner = frame.payload as XopcDeviceEndpointMessage;
@@ -1055,25 +1062,34 @@ export class XopcRealtimeClient {
         });
         return;
       }
-      if (errPayload.code === 'CLIENT_UPDATE_REQUIRED') {
-        this.failBlocked('unsupported', 'client_update_required', errPayload.code);
-      } else if (errPayload.code === 'GATEWAY_UPDATE_REQUIRED') {
-        this.failBlocked('unsupported', 'gateway_update_required', errPayload.code);
+      if (errPayload.code === 'CLIENT_UPDATE_REQUIRED' || errPayload.code === 'GATEWAY_UPDATE_REQUIRED') {
+        this.failBlocked('unsupported', errPayload.code);
       } else if (errPayload.code === 'DEVICE_AUTH_DENIED' || errPayload.code === 'UNAUTHORIZED' || errPayload.code === 'INVALID_REALTIME_TICKET') {
-        this.failBlocked('authentication', 'unauthorized', errPayload.code);
+        this.failBlocked('authentication', errPayload.code);
       } else {
-        this.failBlocked('configuration', 'error:' + errPayload.code, errPayload.code);
+        this.failBlocked('configuration', errPayload.code);
       }
     }
   }
 
-  private compatibilityState(body: string): string {
+  private compatibilityErrorCode(body: string): string {
     try {
       const envelope = JSON.parse(body) as XopcErrorEnvelope;
-      if (envelope.error?.code === 'CLIENT_UPDATE_REQUIRED') return 'client_update_required';
-      if (envelope.error?.code === 'GATEWAY_UPDATE_REQUIRED') return 'gateway_update_required';
+      if (envelope.error?.code === 'CLIENT_UPDATE_REQUIRED') return 'CLIENT_UPDATE_REQUIRED';
+      if (envelope.error?.code === 'GATEWAY_UPDATE_REQUIRED') return 'GATEWAY_UPDATE_REQUIRED';
     } catch (_) {}
-    return 'gateway_update_required';
+    return 'GATEWAY_UPDATE_REQUIRED';
+  }
+
+  private static catalogHash(raw: string): string {
+    let h1: number = 0x811c9dc5;
+    let h2: number = 0x01000193;
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
   }
 }
 

@@ -11,7 +11,7 @@ import {
 import { normalizeMessageReplyTo, toOptimisticReplyTo, toWireReplyTo } from '../common/swipeToReply';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
-import { SubscriptionSyncState, XopcSubscriptionState } from '../common/realtimeProtocol';
+import { SubscriptionSyncState, XopcSubscriptionState, XopcTransportState } from '../common/realtimeProtocol';
 import { historyRows } from '../common/chatProtocol';
 import { mergeAssistantRows, chatAnswerText, chatAttachments, refreshChatRow } from '../common/chatRichContent';
 import { chatPresentationRows } from '../common/chatPresentation';
@@ -152,7 +152,7 @@ export class XopcChatViewModel {
     if (this.disposed || XopcChatViewModel.owner === this) return;
     XopcChatViewModel.owner?.deactivate();
     XopcChatViewModel.owner = this;
-    realtimeClient.onState = (state: string): void => { this.updateConnection(state); };
+    realtimeClient.onTransportState = (state: XopcTransportState): void => { this.updateTransportState(state); };
     realtimeClient.onEvent = (event: XopcEvent): boolean => { return this.event(event); };
     realtimeClient.onSubscriptionState = (subState: XopcSubscriptionState): void => {
       this.handleSubscriptionState(subState);
@@ -173,7 +173,7 @@ export class XopcChatViewModel {
     if (realtimeClient.currentTransportState().phase !== 'blocked') {
       realtimeClient.start();
     }
-    this.updateConnection(realtimeClient.currentState(), false);
+    this.updateTransportState(realtimeClient.currentTransportState(), false);
     realtimeClient.subscribe('gateway'); realtimeClient.subscribe('sessions');
     if (this.selectedId && !this.localDraft) this.trackSession(this.selectedId);
     if (this.selectedId && !this.loading) this.recover();
@@ -193,7 +193,7 @@ export class XopcChatViewModel {
       realtimeClient.unsubscribe(this.secretSessionTopic);
       this.secretSessionTopic = '';
     }
-    realtimeClient.onState = (_state: string): void => {};
+    realtimeClient.onTransportState = (_state: XopcTransportState): void => {};
     realtimeClient.onEvent = (_event: XopcEvent): boolean => false;
     realtimeClient.onSubscriptionState = (_state: XopcSubscriptionState): void => {};
     realtimeClient.onGap = (_topic: string): void => {};
@@ -203,6 +203,28 @@ export class XopcChatViewModel {
   reconnect(): void {
     if (this.connectionNotice === 'retry') this.showConnectionProgress();
     realtimeClient.reconnect();
+  }
+
+  private updateTransportState(transport: XopcTransportState, recover: boolean = true): void {
+    const state = this.mapTransportToConnection(transport);
+    this.updateConnection(state, recover);
+  }
+
+  private mapTransportToConnection(transport: XopcTransportState): string {
+    if (transport.phase === 'connected') return 'connected';
+    if (transport.phase === 'offline') return 'network_offline';
+    if (transport.phase === 'backoff') return 'reconnecting';
+    if (transport.phase === 'connecting') {
+      return transport.recovering || transport.attempt > 0 ? 'reconnecting' : 'connecting';
+    }
+    if (transport.phase === 'blocked') {
+      if (transport.blockedReason === 'authentication') return 'unauthorized';
+      if (transport.blockedReason === 'unsupported') {
+        return transport.lastError === 'CLIENT_UPDATE_REQUIRED' ? 'client_update_required' : 'gateway_update_required';
+      }
+      return 'offline';
+    }
+    return 'offline';
   }
 
   private updateConnection(state: string, recover: boolean = true): void {

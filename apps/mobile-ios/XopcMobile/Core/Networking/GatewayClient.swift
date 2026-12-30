@@ -175,6 +175,7 @@ extension GatewayServing {
 
 struct GatewayClient: GatewayServing, Sendable {
     nonisolated(unsafe) static var cloudWakeRetryDelayOverride: Double?
+    nonisolated(unsafe) static var selfHostedRetryDelaysOverride: [Double]?
 
     let configuration: GatewayConfiguration
     let session: URLSession
@@ -398,25 +399,6 @@ struct GatewayClient: GatewayServing, Sendable {
             throw GatewayClientError.server(envelope.error?.message ?? "无法停止执行")
         }
         return envelope.payload ?? AbortResult(aborted: true, idle: true)
-    }
-
-    private func issueRealtimeTicket(clientID: String) async throws -> RealtimeTicket {
-        let body = try encoder.encode(RealtimeTicketCommand(
-            clientId: clientID,
-            protocolVersion: 2
-        ))
-        let envelope: GatewayEnvelope<RealtimeTicket> = try await request(
-            path: "/api/realtime/tickets",
-            method: "POST",
-            body: body
-        )
-        guard envelope.isSuccessful, let ticket = envelope.payload else {
-            throw GatewayClientError.server(envelope.error?.message ?? "无法建立实时连接")
-        }
-        guard ticket.realtime.minVersion <= 2, ticket.realtime.maxVersion >= 2 else {
-            throw GatewayClientError.server("当前 Gateway 与 iOS 客户端的实时协议版本不兼容")
-        }
-        return ticket
     }
 }
 

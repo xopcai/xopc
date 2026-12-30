@@ -104,9 +104,12 @@ import { isBrowserSessionActive } from '../storage/sqlite/browser-session-reposi
 import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from './security/tunnel-browser.js';
 import {
   buildConversationUnreadEventPayload,
+  updateConversationReadCursor,
   type ConversationUnreadDomain,
   type ConversationUnreadReason,
 } from '../storage/sqlite/conversation-unread-repository.js';
+import { safeEqualSecret } from './security/secret-equal.js';
+import { GATEWAY_SCOPES } from './security/gateway-scopes.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { ImportRepository } from '../storage/sqlite/import-repository.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
@@ -404,6 +407,7 @@ export class GatewayService {
     this.auth = resolveGatewayAuth({ authConfig: this.config.gateway?.auth });
     assertGatewayAuthConfigured(this.auth);
     assertGatewayAuthNotKnownWeak(this.auth);
+    this.configureRealtimeExtensions();
 
     const gatewayPort = this.getEffectiveListenPort();
     const runtimeConfig = assertGatewayRuntimeConfig({
@@ -1425,6 +1429,78 @@ export class GatewayService {
     const delayMs = Number.parseInt(raw, 10);
     if (!Number.isFinite(delayMs) || delayMs <= 0) return;
     await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  private configureRealtimeExtensions(): void {
+    this.realtime.setExtensions({
+      directAuth: ({ token, clientId, clientKind }) => {
+        const expected = this.auth.mode === 'token'
+          ? this.auth.token
+          : this.auth.mode === 'password'
+            ? this.auth.password
+            : undefined;
+        if (!expected || !safeEqualSecret(token, expected)) return undefined;
+        return {
+          clientId,
+          clientKind,
+          principalId: 'owner',
+          principalKind: 'owner',
+          executionPrincipalId: 'owner',
+          scopes: GATEWAY_SCOPES,
+          expiresAt: Date.now() + 60_000,
+        };
+      },
+      commandHandler: async (ctx, input) => {
+        if (input.command === 'chat.abort') {
+          const runId = typeof input.payload.runId === 'string' ? input.payload.runId.trim() : '';
+          if (!runId) return { ok: false, code: 'BAD_REQUEST', message: 'Missing runId' };
+          const result = await this.abortAgentRun(runId);
+          return { ok: true, result };
+        }
+        if (input.command === 'session.read') {
+          const conversationId = typeof input.payload.conversationId === 'string' ? input.payload.conversationId.trim() : '';
+          const transcriptId = typeof input.payload.transcriptId === 'string' ? input.payload.transcriptId.trim() : '';
+          const lastSeq = typeof input.payload.lastSeq === 'number' && Number.isFinite(input.payload.lastSeq)
+            ? Math.max(0, Math.trunc(input.payload.lastSeq))
+            : 0;
+          if (!conversationId || !transcriptId) {
+            return { ok: false, code: 'BAD_REQUEST', message: 'Missing conversationId or transcriptId' };
+          }
+          updateConversationReadCursor(conversationId, transcriptId, lastSeq);
+          return { ok: true, result: { conversationId, transcriptId, lastSeq } };
+        }
+        if (input.command === 'chat.send') {
+          const conversationId = typeof input.payload.conversationId === 'string' ? input.payload.conversationId.trim() : '';
+          const content = typeof input.payload.content === 'string' ? input.payload.content : '';
+          const clientMessageId = typeof input.payload.clientMessageId === 'string' && input.payload.clientMessageId.trim()
+            ? input.payload.clientMessageId.trim()
+            : input.commandId;
+          if (!conversationId || !content.trim()) {
+            return { ok: false, code: 'BAD_REQUEST', message: 'Missing conversationId or content' };
+          }
+          const delivery = input.payload.delivery === 'steer' ? 'steer' : 'next';
+          const result = await this.submitSessionInput({
+            conversationId,
+            content,
+            clientMessageId,
+            delivery,
+            origin: ctx.endpointId
+              ? { type: 'endpoint', endpointId: ctx.endpointId }
+              : { type: 'channel', channel: ctx.clientKind },
+          });
+          if (result.ok === false) {
+            return {
+              ok: false,
+              code: result.code,
+              message: 'Input was not accepted',
+              result,
+            };
+          }
+          return { ok: true, result };
+        }
+        return { ok: false, code: 'COMMAND_UNSUPPORTED', message: `Unsupported command ${input.command}` };
+      },
+    });
   }
 
   private markGatewayReady(): void {

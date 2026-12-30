@@ -80,6 +80,7 @@ vi.mock('../entry/src/main/ets/service/xopcLinkNative.ets', () => ({
 import { APP_TOOL_NAME, APP_TOOL_REVISION, DEVICE_TOOL_REVISIONS } from '../entry/src/main/ets/common/deviceToolCatalog';
 import { cancelDeviceLocation } from '../entry/src/main/ets/service/deviceLocation.ets';
 import { XopcRealtimeClient } from '../entry/src/main/ets/service/realtimeClient.ets';
+import { xopcNetBridge } from '../entry/src/main/ets/service/xopcNetBridge.ets';
 import { XopcHttpError } from '../entry/src/main/ets/service/transport.ets';
 
 class FakeSocket {
@@ -129,6 +130,7 @@ describe('Harmony realtime lifecycle', () => {
       ? JSON.stringify({ payload: { ticket: 'ticket', realtime: { minVersion: 2, maxVersion: 2, capabilities: ['endpoint.tools.v3'] } } })
       : '{}');
     client = new XopcRealtimeClient();
+    xopcNetBridge.reset();
   });
   afterEach(() => { client.stop(); vi.useRealTimers(); });
   async function connect() { client.start(); await vi.advanceTimersByTimeAsync(0); sockets.at(-1)!.ready(); return sockets.at(-1)!; }
@@ -168,7 +170,7 @@ describe('Harmony realtime lifecycle', () => {
   it('silently checks a network restored under the same id during the loss debounce', async () => {
     const socket = await connect();
     const states = vi.fn();
-    client.onState = states;
+    client.onTransportState = states;
     network.emit('netLost', 1);
     await vi.advanceTimersByTimeAsync(200);
     network.emit('netAvailable', 1);
@@ -216,7 +218,7 @@ describe('Harmony realtime lifecycle', () => {
   });
   it('keeps a healthy socket when Wi-Fi to cellular handoff selects a new HTTP route', async () => {
     mocks.evaluateBestRoute.mockResolvedValueOnce(true);
-    const socket = await connect(); const states = vi.fn(); client.onState = states;
+    const socket = await connect(); const states = vi.fn(); client.onTransportState = states;
     network.emit('netLost', 1);
     await vi.advanceTimersByTimeAsync(200);
     mocks.networkId = 2; network.emit('netAvailable', 2);
@@ -281,14 +283,15 @@ describe('Harmony realtime lifecycle', () => {
     expect(mocks.request.mock.calls[0]?.[0]).toBe('/api/health');
     expect(mocks.request.mock.calls.at(-1)?.[0]).toBe('/api/realtime/tickets');
     expect(sockets[1]?.connect).toHaveBeenCalledWith('wss://fallback.example/api/realtime/v1/ws', expect.anything());
-    expect(client.currentState()).toBe('reconnecting');
+    expect(client.currentTransportState().phase).toBe('connecting');
+    expect(client.currentTransportState().recovering).toBe(true);
     sockets[1]?.ready();
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
   });
   it('waits for the phone network then attempts recovery immediately', async () => {
     mocks.networkId = 0;
     client.start(); await vi.advanceTimersByTimeAsync(30000);
-    expect(client.currentState()).toBe('network_offline');
+    expect(client.currentTransportState().phase).toBe('offline');
     expect(mocks.request).not.toHaveBeenCalled();
     mocks.networkId = 2; network.emit('netAvailable', 2);
     await vi.advanceTimersByTimeAsync(0);
@@ -297,10 +300,10 @@ describe('Harmony realtime lifecycle', () => {
     mocks.networkId = 0; network.emit('netLost', 2);
     mocks.request.mockRejectedValue(new Error('OFFLINE'));
     await vi.advanceTimersByTimeAsync(400);
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
     expect(sockets[0].close).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(3000);
-    expect(client.currentState()).toBe('network_offline');
+    expect(client.currentTransportState().phase).toBe('offline');
     expect(sockets[0].close).toHaveBeenCalledOnce();
   });
   it('makes a manual retry skip the existing backoff without scheduling a second connection', async () => {
@@ -342,24 +345,24 @@ describe('Harmony realtime lifecycle', () => {
     expect(events).toHaveBeenCalledOnce();
   });
   it('stops retrying revoked authentication and directional compatibility failures', async () => {
-    const states = vi.fn(); client.onState = states;
+    const states = vi.fn(); client.onTransportState = states;
     mocks.request.mockRejectedValueOnce(new XopcHttpError(403));
     client.start(); await vi.advanceTimersByTimeAsync(60000);
-    expect(states).toHaveBeenLastCalledWith('unauthorized'); expect(mocks.request).toHaveBeenCalledOnce();
+    expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'blocked', blockedReason: 'authentication' })); expect(mocks.request).toHaveBeenCalledOnce();
     mocks.request.mockRejectedValueOnce(new XopcHttpError(426, JSON.stringify({ error: { code: 'CLIENT_UPDATE_REQUIRED' } })));
     client.start(); await vi.advanceTimersByTimeAsync(60000);
-    expect(states).toHaveBeenLastCalledWith('client_update_required');
+    expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'blocked', blockedReason: 'unsupported', lastError: 'CLIENT_UPDATE_REQUIRED' }));
     const socket = await connect(); socket.listeners.get('close')?.(null, { code: 4409 });
-    await vi.advanceTimersByTimeAsync(60000); expect(states).toHaveBeenLastCalledWith('gateway_update_required'); expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60000); expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'blocked', blockedReason: 'unsupported', lastError: 'WS_4409' })); expect(sockets).toHaveLength(1);
   });
   it('rejects an incompatible successful ticket before opening a socket', async () => {
-    const states = vi.fn(); client.onState = states;
+    const states = vi.fn(); client.onTransportState = states;
     mocks.request.mockImplementation(async (path: string) => path.endsWith('/compatibility')
       ? JSON.stringify({ payload: { deviceStateToolsV1: true } }) : path.endsWith('/tickets')
       ? JSON.stringify({ payload: { ticket: 'ticket', realtime: { minVersion: 3, maxVersion: 3, capabilities: [] } } })
       : '{}');
     client.start(); await vi.advanceTimersByTimeAsync(60000);
-    expect(states).toHaveBeenLastCalledWith('client_update_required');
+    expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'blocked', blockedReason: 'unsupported', lastError: 'CLIENT_UPDATE_REQUIRED' }));
     expect(sockets).toHaveLength(0);
   });
   it('releases timers and listeners on background stop', async () => {
@@ -432,7 +435,7 @@ describe('Harmony realtime lifecycle', () => {
       }
       await vi.advanceTimersByTimeAsync(15000);
       sockets.at(-1)!.ready();
-      expect(client.currentState()).toBe('connected');
+      expect(client.currentTransportState().phase).toBe('connected');
       sockets.at(-1)!.listeners.get('close')?.(null, { code: 1009 });
       expect(client.currentTransportState().blockedReason).toBe('configuration');
     } finally {
@@ -462,13 +465,12 @@ describe('Harmony realtime lifecycle', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(socket.close).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(1);
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
   });
 
   it('parks WS 4401/4403/4409 in blocked with zero retry timers and wakes on notifyCredentialsChanged', async () => {
     const socket = await connect();
     socket.listeners.get('close')?.(null, { code: 4401 });
-    expect(client.currentState()).toBe('unauthorized');
     expect(client.currentTransportState()).toMatchObject({ phase: 'blocked', blockedReason: 'authentication' });
     await vi.advanceTimersByTimeAsync(60000);
     expect(sockets).toHaveLength(1);
@@ -498,7 +500,7 @@ describe('Harmony realtime lifecycle', () => {
     sockets[0].frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3500);
     expect(sockets[0].close).not.toHaveBeenCalled();
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
 
     // Non-loopback offline allows explicit reconnect()
     client.stop();
@@ -506,7 +508,7 @@ describe('Harmony realtime lifecycle', () => {
     mocks.networkId = 0;
     client.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(client.currentState()).toBe('network_offline');
+    expect(client.currentTransportState().phase).toBe('offline');
     client.reconnect();
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets).toHaveLength(2);
@@ -552,7 +554,7 @@ describe('Harmony realtime lifecycle', () => {
     socket1.frame('realtime.pong', {});
     await vi.advanceTimersByTimeAsync(3000);
     expect(socket1.close).not.toHaveBeenCalled();
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
 
     // 2) Loopback silent socket replaced immediately at 500ms when /api/health succeeds with 0 WS frames
     client.stop();
@@ -575,7 +577,7 @@ describe('Harmony realtime lifecycle', () => {
     const socket = await connect();
     socket.frame('realtime.error', { code: 'FORBIDDEN_TOPIC', message: 'Forbidden' });
     expect(socket.close).not.toHaveBeenCalled();
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
     expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'empty', error: 'FORBIDDEN_TOPIC' });
     expect(subStates.at(-1)).toBe('run:r1:empty:FORBIDDEN_TOPIC');
   });
@@ -624,7 +626,7 @@ describe('Harmony realtime lifecycle', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(socket.close).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(1);
-    expect(client.currentState()).toBe('connected');
+    expect(client.currentTransportState().phase).toBe('connected');
   });
 
   it('confirms a missed heartbeat, accepts late traffic and replaces a silent socket', async () => {
@@ -728,7 +730,6 @@ describe('Harmony realtime lifecycle', () => {
     const socket1 = await connect();
     socket1.listeners.get('error')?.({ code: 100 });
     socket1.listeners.get('close')?.(null, { code: 4401 });
-    expect(client.currentState()).toBe('unauthorized');
     expect(client.currentTransportState()).toMatchObject({ phase: 'blocked', blockedReason: 'authentication' });
     await vi.advanceTimersByTimeAsync(60000);
     expect(sockets).toHaveLength(1);

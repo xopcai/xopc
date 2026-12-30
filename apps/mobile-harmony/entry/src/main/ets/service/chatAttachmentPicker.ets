@@ -4,7 +4,7 @@ import { util } from '@kit.ArkTS';
 import { XopcChatAttachment } from '../model/chat';
 import { attachmentMime, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, validateAttachmentSize } from '../common/attachments';
 import { IMAGE_OPTIMIZE_MAX_SOURCE_BYTES, isOptimizableRasterImage } from '../common/imageOptimization';
-import { OptimizedHarmonyImage, optimizeImageForUpload } from './imageUploadOptimizer';
+import { OptimizedHarmonyImage, optimizeImageForQuality } from './imageUploadOptimizer';
 
 export async function pickChatAttachment(context: common.Context, current: XopcChatAttachment[]): Promise<XopcChatAttachment | undefined> {
   const options = new picker.DocumentSelectOptions(); options.maxSelectNumber = 1;
@@ -33,7 +33,7 @@ export async function readChatAttachment(uri: string, current: XopcChatAttachmen
   } finally { await fs.close(file); }
 
   const prepared: OptimizedHarmonyImage = canOptimize
-    ? await optimizeImageForUpload(data, name, rawMime, MAX_ATTACHMENT_BYTES)
+    ? await optimizeImageForQuality(data, name, rawMime, MAX_ATTACHMENT_BYTES)
     : { name, mimeType: rawMime, data, optimized: false };
   validateAttachmentSize(prepared.data.byteLength, current);
   return {

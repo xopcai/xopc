@@ -48,6 +48,7 @@ enum XopcLinkLoopback {
         let config = URLSessionConfiguration.ephemeral
         // Never traverse a system HTTP/PAC proxy for local loopback proxy requests.
         config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 

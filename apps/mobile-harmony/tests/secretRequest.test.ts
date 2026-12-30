@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => {
     unsubscribe: vi.fn(),
     reconnect: vi.fn(),
     start: vi.fn(),
-    currentState: vi.fn(() => 'connected'),
     currentTransportState: vi.fn(() => ({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 })),
     notifyCredentialsChanged: vi.fn(),
   };
@@ -64,7 +63,6 @@ vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({
     unsubscribe: mocks.unsubscribe,
     reconnect: mocks.reconnect,
     start: mocks.start,
-    currentState: mocks.currentState,
     currentTransportState: mocks.currentTransportState,
     notifyCredentialsChanged: mocks.notifyCredentialsChanged,
     environment: () => ({}),

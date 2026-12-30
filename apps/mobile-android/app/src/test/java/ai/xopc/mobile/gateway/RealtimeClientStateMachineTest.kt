@@ -258,7 +258,6 @@ class RealtimeClientStateMachineTest {
     val dispatcher = StandardTestDispatcher(scope.testScheduler)
     val gateway = FakeGatewayAdapter(origin)
     val sockets = CopyOnWriteArrayList<FakeWebSocket>()
-    val statusLog = CopyOnWriteArrayList<String>()
     val transportLog = CopyOnWriteArrayList<TransportStateSnapshot>()
     val subscriptionLog = CopyOnWriteArrayList<Map<String, TopicSubscriptionState>>()
     var verifiedCount = 0
@@ -286,7 +285,6 @@ class RealtimeClientStateMachineTest {
       hasCachedData: (String) -> Boolean = { false },
     ) = scope.launch(dispatcher) {
       client.run(
-        onState = { statusLog.add(it) },
         onInvalidation = {},
         onRunEvent = onRunEvent,
         onTransportState = { transportLog.add(it) },
@@ -408,7 +406,7 @@ class RealtimeClientStateMachineTest {
     h.latestSocket().emitOpen()
     h.latestSocket().emitReady()
     runCurrent()
-    assertEquals("connected", h.statusLog.last())
+    assertEquals(TransportPhase.CONNECTED, h.transportLog.last().phase)
     job.cancel()
   }
 
@@ -517,7 +515,7 @@ class RealtimeClientStateMachineTest {
     runCurrent()
 
     assertEquals(2, h.sockets.size)
-    assertEquals("connected", h.statusLog.last())
+    assertEquals(TransportPhase.CONNECTED, h.transportLog.last().phase)
     job.cancel()
   }
 
@@ -662,7 +660,7 @@ class RealtimeClientStateMachineTest {
     val remoteJob = remote.start(this)
     runCurrent()
     assertEquals(TransportPhase.OFFLINE, remote.client.transportState().phase)
-    assertEquals("network_offline", remote.statusLog.last())
+    assertEquals(TransportPhase.OFFLINE, remote.transportLog.last().phase)
     assertEquals(0, remote.sockets.size)
     remoteJob.cancel()
 
@@ -894,7 +892,7 @@ class RealtimeClientStateMachineTest {
     h.latestSocket().emitError("FORBIDDEN_TOPIC", "Topic is not available: sessions", topic = "sessions")
     runCurrent()
     assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
-    assertEquals("connected", h.statusLog.last())
+    assertEquals(TransportPhase.CONNECTED, h.transportLog.last().phase)
     assertTrue(h.client.isSocketOpen())
     assertEquals(SubscriptionSyncState.CACHED, h.client.topicState("sessions")?.syncState)
     assertEquals("FORBIDDEN_TOPIC", h.client.topicState("sessions")?.lastError)
@@ -1362,7 +1360,6 @@ class RealtimeClientStateMachineTest {
     clientRef = customClient
     val job = launch(dispatcher) {
       customClient.run(
-        onState = {},
         onInvalidation = {},
         onRunEvent = { true },
       )
