@@ -46,6 +46,18 @@ xopc models auth login --provider <provider>
 
 如果可以使用凭据存储、认证配置或环境变量，就不要把服务商密钥写进 `xopc.json`。
 
+### Unbound AI
+
+在 **设置 → 能力 → 模型 → 添加服务商** 中选择 **Unbound AI**，连接[个人 API 密钥](https://useunbound.ai/settings/api/keys)后选择模型。命令行可在提示时输入密钥，或设置 `UNBOUND_API_KEY`。
+
+```bash
+xopc providers set-key unbound
+xopc models list --provider unbound
+xopc models set unbound/<模型 ID>
+```
+
+xopc 通过 `https://api.useunbound.ai/v1/models` 读取[账户模型目录](https://useunbound.ai/docs/api/list-models)，使用 pi 的 Chat Completions 适配器。智能体模型需支持流式输出和工具调用，并提供上下文长度、最大输出长度和美元计价的令牌单价。只有同时声明视觉能力和图片输入的模型才可用于看图。目录排除 Spicy、Studio 和模拟模型。获取目录不会发起生成请求。
+
 ## pi 1.1 服务商变更
 
 API key 和 **使用 ChatGPT 登录**统一使用 `openai`。订阅用户需要执行 `xopc models auth login --provider openai` 重新登录，旧 `openai-codex` 凭据不再复用。已保存的 API key 配置优先于 OAuth；选择订阅访问时先移除该密钥配置。没有已保存的密钥或 OAuth 凭据时才使用环境变量密钥。
