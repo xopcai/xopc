@@ -2,18 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { currentOperationId } from '../infra/operation-context.js';
 
-import type {
-  ActorRef,
-  Task,
-  TaskAcceptancePolicy,
-  TaskContract,
-  TaskDelegationPolicy,
-  TaskPhase,
-  TaskPriority,
-  TaskResolution,
-  TaskResultPolicy,
-  TaskPhaseChange,
-  TaskChangeSource,
+import {
+  isTerminalTaskStatus,
+  type ActorRef,
+  type Task,
+  type TaskContract,
+  type TaskDelegationPolicy,
+  type TaskPriority,
+  type TaskResultPolicy,
+  type TaskStatus,
 } from '@xopcai/gateway-contract';
 
 import { buildGlobalSearchFtsQuery, buildTrigramSearchQuery } from '../storage/sqlite/fts.js';
@@ -26,7 +23,18 @@ export type TaskExecutionSource = 'chat' | 'cli' | 'cron' | 'channel' | 'api';
 export type TaskUiLocale = 'en' | 'zh';
 export type TaskAggregate = Task;
 
-type TaskListQuery = { resourceRestriction?: ResourceRestriction; search?: string; phase?: TaskPhase; excludeClosed?: boolean; excludeEphemeral?: boolean; includeUndelegated?: boolean; priority?: TaskPriority; projectId?: string; limit?: number; offset?: number; order?: 'recent' | 'board' };
+type TaskListQuery = {
+  resourceRestriction?: ResourceRestriction;
+  search?: string;
+  status?: TaskStatus;
+  excludeClosed?: boolean;
+  excludeEphemeral?: boolean;
+  includeUndelegated?: boolean;
+  priority?: TaskPriority;
+  projectId?: string;
+  limit?: number;
+  offset?: number;
+};
 
 function taskListFilter(input: TaskListQuery): { where: string; params: Array<string | number> } {
   const clauses: string[] = [];
@@ -39,9 +47,9 @@ function taskListFilter(input: TaskListQuery): { where: string; params: Array<st
     clauses.push(restriction.sql);
     params.push(...restriction.params);
   }
-  if (input.excludeClosed) clauses.push("phase != 'closed'");
+  if (input.excludeClosed) clauses.push("status NOT IN ('completed', 'failed', 'cancelled')");
   if (input.excludeEphemeral) clauses.push(durableTaskSqlClause('tasks'));
-  for (const [column, value] of [['phase', input.phase], ['priority', input.priority], ['project_id', input.projectId]]) {
+  for (const [column, value] of [['status', input.status], ['priority', input.priority], ['project_id', input.projectId]]) {
     if (value) { clauses.push(`${column} = ?`); params.push(value); }
   }
   if (input.search?.trim()) {
@@ -78,11 +86,9 @@ type TaskRow = {
   task_id: string;
   creation_idempotency_key: string | null;
   project_id: string | null;
-  milestone_id: string | null;
   parent_task_id: string | null;
   title: string;
-  phase: TaskPhase;
-  resolution: TaskResolution | null;
+  status: TaskStatus;
   priority: TaskPriority;
   due_at: number | null;
   owner_id: string | null;
@@ -90,7 +96,6 @@ type TaskRow = {
   source: string;
   locale: TaskUiLocale | null;
   latest_contract_version: number;
-  board_rank: number;
   version: number;
   created_at: number;
   updated_at: number;
@@ -104,12 +109,7 @@ type TaskContractRow = {
   brief: string | null;
   result_policy: TaskResultPolicy;
   expected_outputs_json: string;
-  acceptance_criteria_json: string;
   constraints_json: string;
-  approval_required_json: string;
-  assumptions_json: string;
-  risks_json: string;
-  acceptance_policy: TaskAcceptancePolicy;
   output_destinations_json: string;
   delegation_policy_json: string | null;
   created_by_json: string;
@@ -128,12 +128,7 @@ function contractFromRow(row: TaskContractRow): TaskContract {
     ...(row.brief ? { brief: row.brief } : {}),
     resultPolicy: row.result_policy,
     expectedOutputs: parseJson<string[]>(row.expected_outputs_json),
-    acceptanceCriteria: parseJson<string[]>(row.acceptance_criteria_json),
     constraints: parseJson<string[]>(row.constraints_json),
-    approvalRequired: parseJson<string[]>(row.approval_required_json),
-    assumptions: parseJson<string[]>(row.assumptions_json),
-    risks: parseJson<string[]>(row.risks_json),
-    acceptancePolicy: row.acceptance_policy,
     outputDestinations: parseJson<Array<Record<string, unknown>>>(row.output_destinations_json),
     ...(row.delegation_policy_json
       ? { delegationPolicy: parseJson<TaskDelegationPolicy>(row.delegation_policy_json) }
@@ -148,19 +143,16 @@ function taskFromRow(row: TaskRow, contract?: TaskContract): TaskAggregate {
     id: row.task_id,
     title: row.title,
     ...(contract?.brief ? { body: contract.brief } : {}),
-    phase: row.phase,
-    ...(row.resolution ? { resolution: row.resolution } : {}),
+    status: row.status,
     priority: row.priority,
     ...(row.due_at === null ? {} : { dueAt: row.due_at }),
     ...(row.project_id ? { projectId: row.project_id } : {}),
-    ...(row.milestone_id ? { milestoneId: row.milestone_id } : {}),
     ...(row.parent_task_id ? { parentTaskId: row.parent_task_id } : {}),
     ...(row.owner_id ? { ownerId: row.owner_id } : {}),
     ...(row.delegate_agent_id ? { delegateAgentId: row.delegate_agent_id } : {}),
     source: row.source,
     ...(row.locale ? { locale: row.locale } : {}),
     latestContractVersion: row.latest_contract_version,
-    boardRank: row.board_rank,
     version: row.version,
     ...(contract ? { contract } : {}),
     createdAt: row.created_at,
@@ -174,9 +166,8 @@ export interface TaskCreateInput {
   idempotencyKey?: string;
   title: string;
   body?: string;
-  phase?: Extract<TaskPhase, 'backlog' | 'ready'>;
+  status?: TaskStatus;
   projectId?: string;
-  milestoneId?: string;
   parentTaskId?: string;
   priority?: TaskPriority;
   dueAt?: number;
@@ -187,12 +178,7 @@ export interface TaskCreateInput {
   objective: string;
   resultPolicy?: TaskResultPolicy;
   expectedOutputs?: string[];
-  acceptanceCriteria?: string[];
   constraints?: string[];
-  approvalRequired?: string[];
-  assumptions?: string[];
-  risks?: string[];
-  acceptancePolicy?: TaskAcceptancePolicy;
   outputDestinations?: Array<Record<string, unknown>>;
   delegationPolicy?: TaskDelegationPolicy;
   createdBy?: ActorRef;
@@ -207,34 +193,30 @@ export class TaskRepository {
     if (!objective) throw new Error('Task objective is required');
     const id = input.id ?? randomUUID();
     const now = input.now ?? Date.now();
+    const status: TaskStatus = input.status ?? 'queued';
     runSqliteWriteTransaction((db) => {
-      const phase = input.phase ?? 'backlog';
-      const boardRank = Number((db.prepare(
-        'SELECT COALESCE(MAX(board_rank), 0) + 1024 AS board_rank FROM tasks WHERE project_id IS ? AND phase = ?',
-      ).get(input.projectId ?? null, phase) as { board_rank: number }).board_rank);
       db.prepare(
         `INSERT INTO tasks (
-          task_id, creation_idempotency_key, project_id, milestone_id, parent_task_id,
-          title, phase, priority, due_at, owner_id, delegate_agent_id,
-          source, locale, latest_contract_version, board_rank, version, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)`,
+          task_id, creation_idempotency_key, project_id, parent_task_id,
+          title, status, priority, due_at, owner_id, delegate_agent_id,
+          source, locale, latest_contract_version, version, created_at, updated_at, closed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
       ).run(
         id,
         input.idempotencyKey ?? null,
         input.projectId ?? null,
-        input.milestoneId ?? null,
         input.parentTaskId ?? null,
         title,
-        phase,
+        status,
         input.priority ?? 'normal',
         input.dueAt ?? null,
         input.ownerId ?? null,
         input.delegateAgentId ?? null,
         input.source ?? 'api',
         input.locale ?? null,
-        boardRank,
         now,
         now,
+        isTerminalTaskStatus(status) ? now : null,
       );
       this.insertContract(db, {
         taskId: id,
@@ -243,12 +225,7 @@ export class TaskRepository {
         brief: input.body?.trim() || undefined,
         resultPolicy: input.resultPolicy ?? 'standard',
         expectedOutputs: input.expectedOutputs ?? [],
-        acceptanceCriteria: input.acceptanceCriteria ?? [],
         constraints: input.constraints ?? [],
-        approvalRequired: input.approvalRequired ?? [],
-        assumptions: input.assumptions ?? [],
-        risks: input.risks ?? [],
-        acceptancePolicy: input.acceptancePolicy ?? 'verified_auto',
         outputDestinations: input.outputDestinations ?? [],
         ...(input.delegationPolicy ? { delegationPolicy: input.delegationPolicy } : {}),
         createdBy: input.createdBy ?? { kind: 'system' },
@@ -284,9 +261,7 @@ export class TaskRepository {
     params.push(limit, Math.max(0, Math.floor(input.offset ?? 0)));
     const rows = getSqliteDatabase().prepare(
       `SELECT * FROM tasks${where}
-       ORDER BY ${input.order === 'board'
-        ? 'board_rank ASC, created_at ASC, task_id ASC'
-        : 'updated_at DESC, task_id ASC'} LIMIT ? OFFSET ?`,
+       ORDER BY updated_at DESC, task_id ASC LIMIT ? OFFSET ?`,
     ).all(...params) as TaskRow[];
     return rows.map((row) => taskFromRow(
       row,
@@ -300,13 +275,14 @@ export class TaskRepository {
   }
 
   listByProject(projectId: string, limit = 50): TaskAggregate[] {
-    return this.list({ projectId, limit, order: 'board' });
+    return this.list({ projectId, limit });
   }
 
   listChildren(parentTaskId: string, limit = 50): TaskAggregate[] {
     const rows = getSqliteDatabase().prepare(
       `SELECT * FROM tasks WHERE parent_task_id = ? AND delegated = 1
-       ORDER BY CASE WHEN phase = 'closed' THEN 1 ELSE 0 END ASC, board_rank ASC, created_at ASC, task_id ASC
+       ORDER BY CASE WHEN status IN ('completed', 'failed', 'cancelled') THEN 1 ELSE 0 END ASC,
+         updated_at DESC, task_id ASC
        LIMIT ?`,
     ).all(parentTaskId, Math.max(1, Math.min(200, Math.floor(limit)))) as TaskRow[];
     return rows.map((row) => taskFromRow(
@@ -333,17 +309,17 @@ export class TaskRepository {
     return row?.objective;
   }
 
-  getResolutionAndContractState(
+  getStatusAndContractState(
     taskId: string,
     db: DatabaseSync = getSqliteDatabase(),
-  ): { version: number; resolution: TaskResolution | null; latestContractVersion: number } | undefined {
+  ): { version: number; status: TaskStatus; latestContractVersion: number } | undefined {
     const row = db.prepare(
-      'SELECT version, resolution, latest_contract_version FROM tasks WHERE task_id = ?',
-    ).get(taskId) as { version: number; resolution: TaskResolution | null; latest_contract_version: number } | undefined;
+      'SELECT version, status, latest_contract_version FROM tasks WHERE task_id = ?',
+    ).get(taskId) as { version: number; status: TaskStatus; latest_contract_version: number } | undefined;
     if (!row) return undefined;
     return {
       version: row.version,
-      resolution: row.resolution,
+      status: row.status,
       latestContractVersion: row.latest_contract_version,
     };
   }
@@ -366,7 +342,6 @@ export class TaskRepository {
     title?: string;
     body?: string | null;
     projectId?: string | null;
-    milestoneId?: string | null;
     parentTaskId?: string | null;
     priority?: TaskPriority;
     dueAt?: number | null;
@@ -387,14 +362,13 @@ export class TaskRepository {
       if (changedBrief && db.prepare(`SELECT 1 FROM task_runs WHERE task_id = ? AND started_at IS NOT NULL
         AND status IN ('running', 'waiting', 'verifying') LIMIT 1`).get(taskId)) return undefined;
       const result = db.prepare(
-        `UPDATE tasks SET title = ?, project_id = ?, milestone_id = ?,
+        `UPDATE tasks SET title = ?, project_id = ?,
          parent_task_id = ?, priority = ?, due_at = ?, owner_id = ?,
          latest_contract_version = ?, version = version + 1, updated_at = ?
          WHERE task_id = ? AND version = ?`,
       ).run(
         title,
         patch.projectId === undefined ? current.projectId ?? null : patch.projectId,
-        patch.milestoneId === undefined ? current.milestoneId ?? null : patch.milestoneId,
         patch.parentTaskId === undefined ? current.parentTaskId ?? null : patch.parentTaskId,
         patch.priority ?? current.priority,
         patch.dueAt === undefined ? current.dueAt ?? null : patch.dueAt,
@@ -410,111 +384,28 @@ export class TaskRepository {
     });
   }
 
-  setLifecycle(input: {
+  setStatus(input: {
     taskId: string;
     expectedVersion: number;
-    phase: TaskPhase;
-    resolution?: TaskResolution;
+    status: TaskStatus;
     now?: number;
-    actor?: ActorRef;
-    source?: TaskChangeSource;
-    operationId?: string;
-    runId?: string;
-    manual?: boolean;
   }): TaskAggregate | undefined {
-    if ((input.phase === 'closed') !== Boolean(input.resolution)) {
-      throw new Error('Closed tasks require a resolution and open tasks cannot have one');
-    }
     return runSqliteWriteTransaction((db) => {
       const current = this.get(input.taskId);
       if (!current || current.version !== input.expectedVersion) return undefined;
-      if (current.phase === input.phase && current.resolution === input.resolution) return current;
+      if (current.status === input.status) return current;
       const now = Math.max(input.now ?? Date.now(), current.updatedAt + 1);
-      const boardRank = current.phase === input.phase
-        ? current.boardRank
-        : Number((db.prepare(
-          'SELECT COALESCE(MAX(board_rank), 0) + 1024 AS board_rank FROM tasks WHERE project_id IS ? AND phase = ?',
-        ).get(current.projectId ?? null, input.phase) as { board_rank: number }).board_rank);
       const result = db.prepare(
-        `UPDATE tasks SET phase = ?, resolution = ?, closed_at = ?, board_rank = ?,
-         version = version + 1, updated_at = ?, manual_phase_revision = manual_phase_revision + ?
+        `UPDATE tasks SET status = ?, closed_at = ?, version = version + 1, updated_at = ?
          WHERE task_id = ? AND version = ?`,
-      ).run(input.phase, input.resolution ?? null, input.phase === 'closed' ? now : null,
-        boardRank, now, input.manual ? 1 : 0, input.taskId, input.expectedVersion);
-      if (result.changes === 0) return undefined;
-      db.prepare(`INSERT INTO task_phase_changes (id, task_id, from_phase, to_phase,
-        from_resolution, to_resolution, actor_json, source, operation_id, run_id, task_version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(randomUUID(), current.id, current.phase, input.phase, current.resolution ?? null,
-          input.resolution ?? null, JSON.stringify(input.actor ?? { kind: 'system' }), input.source ?? 'runtime',
-          input.operationId ?? currentOperationId() ?? null, input.runId ?? null, current.version + 1, now);
-      return this.get(input.taskId);
-    });
-  }
-
-  phaseChanges(taskId: string): TaskPhaseChange[] {
-    return getSqliteDatabase().prepare(`SELECT * FROM task_phase_changes WHERE task_id = ? ORDER BY task_version`)
-      .all(taskId).map(row => ({
-        id: String(row.id), taskId: String(row.task_id), fromPhase: row.from_phase as TaskPhase,
-        toPhase: row.to_phase as TaskPhase,
-        ...(row.from_resolution ? { fromResolution: row.from_resolution as TaskResolution } : {}),
-        ...(row.to_resolution ? { toResolution: row.to_resolution as TaskResolution } : {}),
-        actor: JSON.parse(String(row.actor_json)) as ActorRef, source: row.source as TaskChangeSource,
-        ...(row.operation_id ? { operationId: String(row.operation_id) } : {}),
-        ...(row.run_id ? { runId: String(row.run_id) } : {}),
-        taskVersion: Number(row.task_version), createdAt: Number(row.created_at),
-      }));
-  }
-
-  /** A new explicit execution authorizes automation for the current manual revision. */
-  authorizeAutomaticPhase(taskId: string, db: DatabaseSync = getSqliteDatabase()): void {
-    db.prepare('UPDATE tasks SET automatic_phase_revision = manual_phase_revision WHERE task_id = ?').run(taskId);
-  }
-
-  automaticStartAllowed(taskId: string): boolean {
-    return Boolean(getSqliteDatabase().prepare(`SELECT 1 FROM tasks
-      WHERE task_id = ? AND manual_phase_revision = automatic_phase_revision`).get(taskId));
-  }
-
-  runPhaseUnchanged(taskId: string, runId: string): boolean {
-    return Boolean(getSqliteDatabase().prepare(`SELECT 1 FROM tasks t JOIN task_runs r ON r.task_id = t.task_id
-      WHERE t.task_id = ? AND r.run_id = ? AND t.manual_phase_revision = r.manual_phase_revision`).get(taskId, runId));
-  }
-
-  reorder(input: {
-    taskId: string;
-    expectedVersion: number;
-    beforeTaskId?: string | null;
-    now?: number;
-  }): TaskAggregate | undefined {
-    const current = this.get(input.taskId);
-    if (!current || current.version !== input.expectedVersion) return undefined;
-    const before = input.beforeTaskId
-      ? this.get(input.beforeTaskId)
-      : undefined;
-    if (input.beforeTaskId && (!before
-      || before.id === current.id
-      || before.projectId !== current.projectId
-      || before.phase !== current.phase)) {
-      throw new Error('Board position target must be another task in the same project phase');
-    }
-    const now = Math.max(input.now ?? Date.now(), current.updatedAt + 1);
-    return runSqliteWriteTransaction((db) => {
-      const rows = db.prepare(
-        `SELECT task_id FROM tasks
-         WHERE project_id IS ? AND phase = ? AND task_id <> ?
-         ORDER BY board_rank ASC, created_at ASC, task_id ASC`,
-      ).all(current.projectId ?? null, current.phase, current.id) as Array<{ task_id: string }>;
-      const ids = rows.map((row) => row.task_id);
-      const insertAt = before ? ids.indexOf(before.id) : ids.length;
-      ids.splice(insertAt, 0, current.id);
-      const updateRank = db.prepare('UPDATE tasks SET board_rank = ? WHERE task_id = ?');
-      ids.forEach((id, index) => updateRank.run((index + 1) * 1024, id));
-      const result = db.prepare(
-        `UPDATE tasks SET version = version + 1, updated_at = ?
-         WHERE task_id = ? AND version = ?`,
-      ).run(now, current.id, current.version);
-      return result.changes === 0 ? undefined : this.get(current.id);
+      ).run(
+        input.status,
+        isTerminalTaskStatus(input.status) ? now : null,
+        now,
+        input.taskId,
+        input.expectedVersion,
+      );
+      return result.changes === 0 ? undefined : this.get(input.taskId);
     });
   }
 
@@ -522,14 +413,9 @@ export class TaskRepository {
     taskId: string;
     objective: string;
     brief?: string | null;
-    expectedOutputs: string[];
-    acceptanceCriteria: string[];
-    constraints: string[];
-    approvalRequired: string[];
-    assumptions: string[];
-    risks: string[];
-    acceptancePolicy: TaskAcceptancePolicy;
-    outputDestinations: Array<Record<string, unknown>>;
+    expectedOutputs?: string[];
+    constraints?: string[];
+    outputDestinations?: Array<Record<string, unknown>>;
     delegationPolicy?: TaskDelegationPolicy | null;
     createdBy: ActorRef;
     expectedVersion: number;
@@ -551,14 +437,9 @@ export class TaskRepository {
         objective,
         brief: input.brief === undefined ? current.contract?.brief : input.brief?.trim() || undefined,
         resultPolicy: current.contract?.resultPolicy ?? 'standard',
-        expectedOutputs: input.expectedOutputs,
-        acceptanceCriteria: input.acceptanceCriteria,
-        constraints: input.constraints,
-        approvalRequired: input.approvalRequired,
-        assumptions: input.assumptions,
-        risks: input.risks,
-        acceptancePolicy: input.acceptancePolicy,
-        outputDestinations: input.outputDestinations,
+        expectedOutputs: input.expectedOutputs ?? [],
+        constraints: input.constraints ?? [],
+        outputDestinations: input.outputDestinations ?? [],
         ...(delegationPolicy ? { delegationPolicy } : {}),
         createdBy: input.createdBy,
         createdAt: now,
@@ -580,19 +461,11 @@ export class TaskRepository {
       const runIds = (db.prepare(
         'SELECT run_id FROM task_runs WHERE task_id = ?',
       ).all(taskId) as Array<{ run_id: string }>).map((row) => row.run_id);
-      db.prepare(
-        `DELETE FROM context_edges WHERE owner_kind = 'task' AND owner_id = ?`,
-      ).run(taskId);
-      db.prepare(
-        `DELETE FROM command_deduplication WHERE subject_kind = 'task' AND subject_id = ?`,
-      ).run(taskId);
-      db.prepare(
-        `DELETE FROM domain_outbox WHERE subject_kind = 'task' AND subject_id = ?`,
-      ).run(taskId);
+      db.prepare(`DELETE FROM context_edges WHERE owner_kind = 'task' AND owner_id = ?`).run(taskId);
+      db.prepare(`DELETE FROM command_deduplication WHERE subject_kind = 'task' AND subject_id = ?`).run(taskId);
+      db.prepare(`DELETE FROM domain_outbox WHERE subject_kind = 'task' AND subject_id = ?`).run(taskId);
       const deleted = db.prepare('DELETE FROM tasks WHERE task_id = ?').run(taskId).changes > 0;
-      db.prepare(
-        `DELETE FROM context_snapshots WHERE owner_kind = 'task' AND owner_id = ?`,
-      ).run(taskId);
+      db.prepare(`DELETE FROM context_snapshots WHERE owner_kind = 'task' AND owner_id = ?`).run(taskId);
       for (const runId of runIds) delegatedRunText.delete(runId);
       if (runIds.length > 0) {
         db.prepare(
@@ -629,7 +502,7 @@ export class TaskRepository {
         task_id, version, objective, brief, result_policy, expected_outputs_json, acceptance_criteria_json,
         constraints_json, approval_required_json, assumptions_json, risks_json,
         acceptance_policy, output_destinations_json, delegation_policy_json, created_by_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, '[]', ?, '[]', '[]', '[]', 'verified_auto', ?, ?, ?, ?)`,
     ).run(
       contract.taskId,
       contract.version,
@@ -637,12 +510,7 @@ export class TaskRepository {
       contract.brief ?? null,
       contract.resultPolicy,
       JSON.stringify(contract.expectedOutputs),
-      JSON.stringify(contract.acceptanceCriteria),
       JSON.stringify(contract.constraints),
-      JSON.stringify(contract.approvalRequired),
-      JSON.stringify(contract.assumptions),
-      JSON.stringify(contract.risks),
-      contract.acceptancePolicy,
       JSON.stringify(contract.outputDestinations),
       contract.delegationPolicy ? JSON.stringify(contract.delegationPolicy) : null,
       JSON.stringify(contract.createdBy),

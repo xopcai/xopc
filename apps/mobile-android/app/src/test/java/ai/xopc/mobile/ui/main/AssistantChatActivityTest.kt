@@ -7,10 +7,10 @@ import org.junit.Test
 class AssistantChatActivityTest {
   @Test
   fun filtersWorkingTasksAndAdvancesCarouselSlides() {
-    val running = AssistantWork("t-run", "Compare foldables", "active", "running", "running", false, 1L)
-    val queued = AssistantWork("t-queue", "Draft launch summary", "active", "queued", "queued", false, 2L)
-    val attention = AssistantWork("t-attn", "Approve deployment", "active", "needsUser", "running", true, 3L)
-    val done = AssistantWork("t-done", "Done work", "closed", "completed", "completed", false, 4L)
+    val running = AssistantWork("t-run", "Compare foldables", "running", "running", false, 1L)
+    val queued = AssistantWork("t-queue", "Draft launch summary", "queued", "queued", false, 2L)
+    val attention = AssistantWork("t-attn", "Approve deployment", "waiting_user", "waiting_user", true, 3L)
+    val done = AssistantWork("t-done", "Done work", "completed", "completed", false, 4L)
     val all = listOf(running, queued, attention, done)
 
     val working = assistantChatWorkingItems(all)

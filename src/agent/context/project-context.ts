@@ -96,11 +96,11 @@ export function buildActiveProjectContextForPrompt(
     workspacePath: environment?.rootPath ?? getProjectWorkspacePathForSession(conversationId) ?? project.workspaceRoot,
     sourceRepositoryPath: environment?.kind === 'managed_worktree' ? environment.repositoryRoot : undefined,
     activeTasks: new TaskRepository().listByProject(project.id, MAX_TASKS)
-      .filter((task) => task.phase !== 'closed')
+      .filter((task) => task.status !== 'completed' && task.status !== 'cancelled')
       .map((task) => ({
         priority: task.priority,
         title: task.contract?.objective ?? task.title,
-        state: `${task.phase}/${new TaskReadModelProjector().project(task).operationalState}`,
+        state: new TaskReadModelProjector().project(task).status,
       })),
     recentSessions: new ProjectStore().getRecentSessions(project.id, MAX_SESSIONS),
     knowledgeItems: options.includeKnowledge === false

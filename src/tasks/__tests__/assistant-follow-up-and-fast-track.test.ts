@@ -132,9 +132,9 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     // Tier 1: Personal Agent picks analyst via requestedAgentId -> 0 LLM calls
     const sub = await tool.execute('fast-submit', {
       command: 'submit',
-      objective: '分析销售 CSV 数据并给出按月汇总趋势',
-      useOriginalRequest: true,
-      requirements: { summary: '销售 CSV 汇总', requestedAgentId: 'analyst' },
+      goal: '分析销售 CSV 数据并给出按月汇总趋势',
+      context: '分析销售 CSV 数据并给出按月汇总趋势。',
+      agentId: 'analyst',
     });
     const subJson = parseToolJson<{ taskId?: string; task?: { id: string } }>(sub);
     const taskId = (subJson.taskId ?? subJson.task?.id)!;
@@ -185,8 +185,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
 
     expect(taskConversationSummary(taskId, conversationId)?.liveActivity).toBeUndefined();
     const updatedTask = new TaskRepository().require(taskId);
-    expect(updatedTask.phase).toBe('closed');
-    expect(updatedTask.resolution).toBe('done');
+    expect(updatedTask.status).toBe('completed');
     expect(runRepo.require(claimed.id).status).toBe('succeeded');
     expect(modelSpy).not.toHaveBeenCalled();
 
@@ -212,9 +211,9 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     activateOriginInput('init-1', '编写一段仓库日志统计脚本并总结异常。');
     const createdRes = await tool.execute('sub-1', {
       command: 'submit',
-      objective: '日志统计与异常汇总',
-      useOriginalRequest: true,
-      requirements: { requestedAgentId: 'coder' },
+      goal: '日志统计与异常汇总',
+      context: '编写一段仓库日志统计脚本并总结异常。',
+      agentId: 'coder',
     });
     const createdJson = parseToolJson<{ taskId?: string; task?: { id: string } }>(createdRes);
     const taskId = (createdJson.taskId ?? createdJson.task?.id)!;
@@ -322,8 +321,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       summary: '已完成当天活跃日志统计：共 3 类 500 错误。',
       assistantText: '已完成当天活跃日志统计：共 3 类 500 错误。',
     });
-    expect(new TaskRepository().require(taskId).phase).toBe('closed');
-    expect(new TaskRepository().require(taskId).resolution).toBe('done');
+    expect(new TaskRepository().require(taskId).status).toBe('completed');
 
     // 4. Completed state: Warm Session Continuation on the SAME worker conversationId!
     const epochBefore = new TaskConversationRepository().getState(taskId)?.assignmentEpoch;
@@ -337,7 +335,7 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       ok: true,
       taskId,
       action: 'continued_warm_session',
-      operationalState: 'queued',
+      status: 'queued',
     });
     expect(warmFollowUp.runId).toBeTruthy();
     expect(warmFollowUp.runId).not.toBe(run1.id);

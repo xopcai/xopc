@@ -222,9 +222,6 @@
     <string name="welcome_task_failure_title">Recover the failed task: %1$s</string>
     <string name="welcome_task_failure_reason">%1$s · latest failure</string>
     <string name="welcome_task_failure_prompt">Task %1$s recently failed: %2$s. Analyze the cause, fix recoverable problems, and show verification before retrying.</string>
-    <string name="welcome_task_review_title">Review the result and close the gaps</string>
-    <string name="welcome_task_review_reason">%1$s · ready for review</string>
-    <string name="welcome_task_review_prompt">Check task %1$s against its acceptance criteria. List passes, gaps, and evidence, then decide whether it is complete.</string>
     <string name="welcome_task_closed_title">Summarize the result and remaining work</string>
     <string name="welcome_task_closed_reason">%1$s · completed</string>
     <string name="welcome_task_closed_prompt">Summarize the result, verification evidence, and remaining work for task %1$s, then decide whether a follow-up task is needed.</string>
@@ -679,11 +676,6 @@
     <string name="progress_task_updated">Updated: %1$s</string>
     <string name="progress_description">Description</string>
     <string name="progress_details">Details</string>
-    <string name="progress_phase_backlog">Backlog</string>
-    <string name="progress_phase_ready">Ready</string>
-    <string name="progress_phase_active">In progress</string>
-    <string name="progress_phase_review">Review</string>
-    <string name="progress_phase_closed">Closed</string>
     <string name="progress_search">Search tasks</string>
     <string name="progress_refresh">Refresh</string>
     <string name="progress_filter_all">All</string>
@@ -764,8 +756,6 @@
     <string name="conversations_active_run_desc">Replying in a conversation</string>
     <string name="assistant_create">Start conversation</string>
     <string name="assistant_open_error">Could not open your assistant. Try again.</string>
-    <string name="progress_acceptance_criteria">Completion criteria</string>
-    <string name="progress_criteria_passed">%1$d of %2$d passed</string>
     <string name="me_goals">Goals</string>
     <string name="me_retry">Retry</string>
     <string name="about_you_title">About you</string>
@@ -801,10 +791,6 @@
     <string name="execution_status_failed">Failed</string>
     <string name="execution_status_cancelled">Cancelled</string>
     <string name="execution_status_unknown">Unknown status</string>
-    <string name="progress_resolution_done">Completed</string>
-    <string name="progress_resolution_cancelled">Cancelled</string>
-    <string name="progress_resolution_wont_do">Won\'t do</string>
-    <string name="progress_resolution_duplicate">Duplicate</string>
     <string name="progress_priority_low">Low</string>
     <string name="progress_priority_normal">Normal</string>
     <string name="progress_priority_high">High</string>
@@ -880,8 +866,6 @@
     <string name="assistant_profile_opening_greeting">Greet me when connected</string>
 
     <string name="progress_adjust_status">Change status</string>
-    <string name="progress_phase_help">Changing phase does not start or stop a run. Every change is recorded.</string>
-    <string name="progress_phase_blocked">A run or wait is active. Handle it before changing phase.</string>
     <string name="progress_cancel_task">Cancel task</string>
     <string name="progress_cancel_task_help">End this task without marking it complete. You can reopen it later.</string>
     <string name="progress_task_chat_short">Chat</string>
@@ -893,10 +877,6 @@
     <string name="progress_due_date_value">Due: %1$s</string>
     <string name="progress_latest_result">Latest result</string>
 
-    <string name="progress_execution_idle">Idle</string>
-    <string name="progress_execution_waiting">Waiting</string>
-    <string name="progress_execution_verifying">Verifying</string>
-    <string name="progress_execution_blocked">Blocked</string>
     <string name="progress_agents_unavailable">No Agents available. Refresh or check the Gateway configuration.</string>
     <string name="clarify_approval_title">Confirm action</string>
     <string name="clarify_title">Needs input</string>
@@ -991,7 +971,6 @@
     <string name="chat_gateway_blocked_detail">Check your gateway configuration and retry.</string>
     <string name="chat_retry_connection">Retry</string>
     <string name="assistant_select_text">Select text</string>
-    <string name="progress_change_log">Change log</string>
     <string name="assistant_stages_waiting">Waiting for your input. Complete the requested action to continue.</string>
     <string name="assistant_stages_interrupted">Execution stopped. Completed work is retained.</string>
     <string name="clarify_previous">Back</string>
@@ -1011,9 +990,6 @@
     <string name="intake_capture_failed">Unable to receive files. Please share again.</string>
     <string name="task_chat_outputs">Expected outputs</string>
     <string name="task_chat_attention">Needs your attention</string>
-    <string name="progress_task_signoff">Accept result</string>
-    <string name="progress_task_mark_passed">Mark passed</string>
-    <string name="progress_task_clear_review">Clear review</string>
     <string name="progress_deliverables">Deliverables</string>
     <string name="progress_evidence">Supporting evidence</string>
     <string name="progress_evidence_verified">Verified</string>
@@ -1243,14 +1219,9 @@
     <string name="notes_search_body">Search note text</string>
     <string name="notes_no_headings">No headings</string>
     <string name="notes_no_matches">No matching text</string>
-    <string name="task_status_allocating">Assigning</string>
-    <string name="task_status_verifying">Verifying</string>
-    <string name="task_status_waiting">Waiting</string>
-    <string name="task_status_blocked">Blocked</string>
-    <string name="task_status_ended">Ended</string>
-    <string name="task_block_execution">This task still has an active run or pending wait. Finish or resolve it first.</string>
-    <string name="task_block_acceptance">Some acceptance criteria are still unmet. Review them before signing off.</string>
-    <string name="task_block_criteria">The current result is not ready for sign-off yet. Check the execution result.</string>
+    <string name="task_status_waiting_user">Needs you</string>
+    <string name="task_status_completed">Completed</string>
+    <string name="task_reopen">Reopen task</string>
     <string name="task_pause">Pause task</string>
     <string name="task_resume">Resume task</string>
     <string name="task_stop_run">Stop active run</string>

@@ -28,19 +28,18 @@ export function localAppResourceAllowed(extensionId: string, scopes: LocalAppRes
       && getSqliteDatabase().prepare('SELECT 1 FROM projects WHERE project_id = ?').get(id));
   }
   if (capabilityId === 'xopc.tasks.create' || capabilityId === 'xopc.tasks.update') {
-    const args = input as { taskId?: string; projectId?: string; activation?: { mode?: string; phase?: string };
-      dependencies?: unknown[]; context?: unknown[]; authorityGrants?: unknown[];
-      contract?: { outputDestinations?: unknown[]; approvalRequired?: unknown[] }; [key: string]: unknown };
+    const args = input as { taskId?: string; projectId?: string; activation?: { mode?: string };
+      context?: unknown[];
+      contract?: { outputDestinations?: unknown[] }; [key: string]: unknown };
     const scope = scopes.tasksWrite;
     if (scope.mode === 'none') return false;
     if (capabilityId === 'xopc.tasks.update') {
       if (Object.keys(args).some(key => !['taskId', 'expectedVersion', 'title', 'body', 'priority', 'dueAt'].includes(key))) return false;
       return resourceExistsInScope('task', args.taskId, extensionId, scope);
     }
-    if (args.activation?.mode !== 'capture' || args.activation.phase !== 'backlog'
-      || ['delegateAgentId', 'originConversationId', 'ownerId', 'milestoneId', 'parentTaskId'].some(key => args[key] !== undefined)
-      || args.dependencies?.length || args.context?.length || args.authorityGrants?.length || args.contract?.outputDestinations?.length
-      || args.contract?.approvalRequired?.length) return false;
+    if (args.activation?.mode !== 'capture'
+      || ['delegateAgentId', 'originConversationId', 'ownerId', 'parentTaskId'].some(key => args[key] !== undefined)
+      || args.context?.length || args.contract?.outputDestinations?.length) return false;
     return scope.mode === 'workspace' || (args.projectId ? scope.projectIds.includes(args.projectId) : scope.includeCreated);
   }
   if (capabilityId.startsWith('xopc.automations.')) return localAppAutomationAllowed(extensionId, scopes, capabilityId, input);

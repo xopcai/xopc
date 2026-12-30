@@ -298,18 +298,45 @@ extension GatewayClient {
         return task
     }
 
-    func commandTask(_ task: TaskRecord, command: String, phase: String? = nil,
-                     resolution: String = "done", agentID: String? = nil, resultID: String? = nil,
-                     waitID: String? = nil) async throws
+    func commandTask(_ task: TaskRecord, command: String, agentID: String? = nil,
+                     waitID: String? = nil, reason: String? = nil) async throws
     {
         let mutation = try TaskCommandMutation(
             idempotencyKey: UUID().uuidString.lowercased(), expectedVersion: task.version,
-            command: .make(type: command, phase: phase, resolution: resolution,
-                           agentID: agentID ?? task.delegateAgentId, resultID: resultID, waitID: waitID)
+            command: .make(type: command, agentID: agentID ?? task.delegateAgentId,
+                           waitID: waitID, reason: reason)
         )
         let body = try encoder.encode(mutation)
         let result: TaskCommandAcknowledgement = try await request(
             path: "/api/tasks/\(task.id)/commands", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func resumeTask(id: String, reason: String? = nil, instruction: String? = nil) async throws {
+        let body = try encoder.encode(TaskResumeMutation(
+            reason: reason, instruction: instruction, idempotencyKey: UUID().uuidString.lowercased()
+        ))
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(id)/resume", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func cancelTask(id: String, reason: String? = nil) async throws {
+        let body = try encoder.encode(TaskCancelMutation(
+            reason: reason, idempotencyKey: UUID().uuidString.lowercased()
+        ))
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(id)/cancel", method: "POST", body: body
+        )
+        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
+    }
+
+    func resolveTaskWait(taskID: String, waitID: String) async throws {
+        let body = try encoder.encode(TaskWaitResolveMutation(idempotencyKey: UUID().uuidString.lowercased()))
+        let result: TaskCommandAcknowledgement = try await request(
+            path: "/api/tasks/\(taskID)/waits/\(waitID)/resolve", method: "POST", body: body
         )
         guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
     }
@@ -320,18 +347,6 @@ extension GatewayClient {
             path: "/api/task-runs/\(runID)/cancel", method: "POST", body: body
         )
         guard result.ok else { throw GatewayClientError.server("停止执行未完成") }
-    }
-
-    func reviewTaskCheck(_ task: TaskRecord, checkID: String, resultID: String, status: String) async throws {
-        guard let version = task.latestContractVersion, ["passed", "unverified"].contains(status) else {
-            throw GatewayClientError.invalidResponse
-        }
-        let mutation = TaskCheckMutation(expectedVersion: task.version, contractVersion: version, resultId: resultID, status: status)
-        let body = try encoder.encode(mutation)
-        let result: TaskCommandAcknowledgement = try await request(
-            path: "/api/tasks/\(task.id)/criteria/\(checkID)/review", method: "PUT", body: body
-        )
-        guard result.ok else { throw GatewayClientError.server("任务更新未完成") }
     }
 
     func fetchProjects() async throws -> ProjectPage {
@@ -1109,43 +1124,32 @@ struct TaskCommandMutation: Encodable {
     struct Command: Encodable {
         let type: String
         let executor: Executor?
-        let resolution: String?
-        let phase: String?
-        let resultId: String?
+        let reason: String?
         let waitId: String?
         let wait: WaitInput?
 
-        static func make(type: String, phase: String?, resolution: String, agentID: String?,
-                         resultID: String? = nil, waitID: String? = nil) throws -> Command
+        static func make(type: String, agentID: String? = nil, waitID: String? = nil,
+                         reason: String? = nil) throws -> Command
         {
-            guard ["move", "mark_ready", "start", "request_review", "close", "reopen", "signoff", "add_wait", "resolve_wait"].contains(type) else {
-                throw GatewayClientError.invalidResponse
-            }
-            if type == "signoff", resultID?.isEmpty != false {
+            guard ["start", "resume", "complete", "cancel", "reopen", "add_wait", "resolve_wait"].contains(type) else {
                 throw GatewayClientError.invalidResponse
             }
             if type == "resolve_wait", waitID?.isEmpty != false {
                 throw GatewayClientError.invalidResponse
             }
-            let target = phase ?? (type == "reopen" ? "backlog" : "")
-            if type == "move" || type == "reopen" {
-                guard (type == "move" ? ["backlog", "ready", "active", "review", "closed"] : ["backlog", "ready", "active", "review"]).contains(target) else {
-                    throw GatewayClientError.invalidResponse
-                }
-            }
             let selectedAgent = agentID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if type == "start", selectedAgent.isEmpty {
                 throw GatewayClientError.invalidResponse
             }
-            if type == "close", !["done", "cancelled", "duplicate", "wont_do"].contains(resolution) {
-                throw GatewayClientError.invalidResponse
-            }
-            return Command(type: type, executor: type == "start" ? .init(kind: "agent", agentId: selectedAgent) : nil,
-                           resolution: type == "close" ? resolution : nil,
-                           phase: type == "move" || type == "reopen" ? target : nil,
-                           resultId: type == "signoff" ? resultID : nil,
-                           waitId: type == "resolve_wait" ? waitID : nil,
-                           wait: type == "add_wait" ? .init(kind: "paused", reason: "Paused from mobile") : nil)
+            let trimmedReason = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedReason = trimmedReason?.isEmpty == false ? trimmedReason : nil
+            return Command(
+                type: type,
+                executor: type == "start" ? .init(kind: "agent", agentId: selectedAgent) : nil,
+                reason: (type == "resume" || type == "cancel") ? normalizedReason : nil,
+                waitId: type == "resolve_wait" ? waitID : nil,
+                wait: type == "add_wait" ? .init(kind: "paused", reason: normalizedReason ?? "Paused from mobile") : nil
+            )
         }
     }
 
@@ -1161,16 +1165,24 @@ struct TaskCommandMutation: Encodable {
     }
 }
 
+private struct TaskResumeMutation: Encodable {
+    let reason: String?
+    let instruction: String?
+    let idempotencyKey: String
+}
+
+private struct TaskCancelMutation: Encodable {
+    let reason: String?
+    let idempotencyKey: String
+}
+
+private struct TaskWaitResolveMutation: Encodable {
+    let idempotencyKey: String
+}
+
 private struct TaskRunCancelMutation: Encodable {
     let expectedVersion: Int
     let reason: String
-}
-
-private struct TaskCheckMutation: Encodable {
-    let expectedVersion: Int
-    let contractVersion: Int
-    let resultId: String
-    let status: String
 }
 
 private struct TaskCommandAcknowledgement: Decodable {

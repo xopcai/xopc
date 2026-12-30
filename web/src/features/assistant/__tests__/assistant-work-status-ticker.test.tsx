@@ -149,8 +149,8 @@ describe('AssistantWorkStatusTicker', () => {
           ok: true,
           payload: {
             current: [
-              { id: 't1', title: 'Compare Android foldables in China', phase: 'active', operationalState: 'running', presentation: { status: 'running' }, updatedAt: Date.now() },
-              { id: 't2', title: 'Summarize quarterly roadmap', phase: 'active', operationalState: 'running', presentation: { status: 'running' }, updatedAt: Date.now() - 1000 },
+              { id: 't1', title: 'Compare Android foldables in China', status: 'running', presentation: { status: 'running' }, updatedAt: Date.now() },
+              { id: 't2', title: 'Summarize quarterly roadmap', status: 'running', presentation: { status: 'running' }, updatedAt: Date.now() - 1000 },
             ],
             items: [],
             total: 0,

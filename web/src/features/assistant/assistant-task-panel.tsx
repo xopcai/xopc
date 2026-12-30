@@ -81,9 +81,9 @@ function WorkRow({ item, zh, scope, personalHref, dateInHeading, onNavigate }: {
   item: AssistantWorkItem; zh: boolean; scope: string; personalHref: string; dateInHeading?: boolean; onNavigate?: () => void;
 }) {
   const [status, tone] = assistantWorkStatus(item, zh);
-  const result = item.phase === 'closed' && item.resolution === 'done';
-  const Icon = item.attention ? ShieldCheck : result ? CircleCheck : item.phase === 'closed' ? Clock3 : ListTodo;
-  const working = item.operationalState === 'running' || item.operationalState === 'verifying';
+  const result = item.status === 'completed';
+  const Icon = item.attention ? ShieldCheck : result ? CircleCheck : item.status === 'cancelled' ? Clock3 : ListTodo;
+  const working = item.status === 'running';
   const body = <>
     <span className={rowIconClass} aria-hidden><Icon className="size-4" strokeWidth={1.7} /></span>
     <span className="min-w-0 flex-1">
@@ -199,8 +199,8 @@ export function AssistantTaskPanel({ scope, zh, closeOnNavigate = false, visible
   const attention = current.filter(needsAssistantWorkAttention);
   const attentionIds = new Set(attention.map(item => item.id));
   const pending = current.filter(item => !attentionIds.has(item.id));
-  const ended = (item: AssistantWorkItem) => item.phase === 'closed'
-    || item.operationalState === 'failed' || item.operationalState === 'cancelled';
+  const ended = (item: AssistantWorkItem) => item.status === 'completed'
+    || item.status === 'failed' || item.status === 'cancelled';
   const active = pending.filter(item => !ended(item));
   const groups = groupTasksByDate([...pending.filter(ended), ...historyItems.filter(item => !currentIds.has(item.id))], zh);
   const mainPrompt = isOpenAssistantPrompt(prompt) && !attention.some(item => item.prompt?.id === prompt.id) ? prompt : null;

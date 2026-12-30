@@ -4,7 +4,7 @@ import type { VoiceServerEvent, VoiceServerEventV4 } from '@xopcai/realtime-prot
 import { createLogger } from '../../utils/logger.js';
 import type { VoiceAgentBroker, VoiceAgentTask } from './agentBroker.js';
 import type { VoiceEventSink } from './engine.js';
-import type { VoiceChatPublication } from './chat-publication.js';
+import { summarizeVoiceTaskTitle, type VoiceChatPublication } from './chat-publication.js';
 import type {
   VoiceFastLookupDomain,
   VoiceFastPathService,
@@ -139,6 +139,7 @@ export class NaturalAgentTools {
     clarification?: (payload: Extract<VoiceServerEvent, { type: 'response.clarification' }>['payload']) => void;
     approvalRequested?: (payload: Extract<VoiceServerEventV4, { type: 'approval.requested' }>['payload']) => void;
     artifact?: (payload: Extract<VoiceServerEventV4, { type: 'agent.artifact' }>['payload']) => void;
+    taskCreated?: (info: { taskId: string; title?: string }) => void;
     publish?: (publication: VoiceChatPublication) => Promise<void>;
     hasSpokenResponse?: (responseId: string) => boolean;
     output: (callId: string, output: object, respond?: boolean) => void;
@@ -188,6 +189,7 @@ export class NaturalAgentTools {
       const state: TaskState = { task, responseId: `restored_${task.taskId}`, status: 'running', text: '' };
       this.tasks.set(task.taskId, state);
       this.ownedRuns.add(task.runId);
+      this.options.taskCreated?.({ taskId: task.taskId, ...(task.title ? { title: task.title } : {}) });
       this.options.send('task.created', { responseId: state.responseId, taskId: task.taskId });
       void this.consume(state);
     }
@@ -347,6 +349,8 @@ export class NaturalAgentTools {
       const state: TaskState = { task, responseId: call.responseId, status: 'running', text: '', taskTitle: values.task.trim().split(/\r?\n/)[0]?.slice(0, 80) };
       this.tasks.set(task.taskId, state);
       this.ownedRuns.add(task.runId);
+      const taskTitle = task.title ?? summarizeVoiceTaskTitle(values.task);
+      this.options.taskCreated?.({ taskId: task.taskId, ...(taskTitle ? { title: taskTitle } : {}) });
       this.options.send('task.created', { responseId: call.responseId, taskId: task.taskId });
       const accepted = { taskId: task.taskId, status: 'running', message: 'Task accepted. The result will arrive separately. Do not claim it is complete.' };
       if (this.options.hasSpokenResponse) this.options.output(call.id, accepted, !this.options.hasSpokenResponse(call.responseId));

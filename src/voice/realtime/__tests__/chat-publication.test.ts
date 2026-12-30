@@ -10,7 +10,7 @@ import { SessionStore } from '../../../session/store.js';
 import { buildSessionTimeline, buildTranscriptOutline } from '../../../session/transcript-outline.js';
 import { appendTranscriptEntry, claimNextSessionInput, closeXopcDatabase, ensureSessionRecord, insertSessionInput,
   loadTranscriptRowsForSession, openXopcDatabase, resetSessionRecord, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
-import { publishVoiceChatMessage } from '../chat-publication.js';
+import { buildVoiceCallSummaryPublication, formatVoiceCallSummary, publishVoiceChatMessage } from '../chat-publication.js';
 import { buildVoiceResumeHistory } from '../conversation-context.js';
 
 const conversationId = '7db85af2-aae9-4fa8-9d37-5ff5b8898f0a';
@@ -106,5 +106,56 @@ describe('continuous voice Chat boundary', () => {
     ]);
     expect(buildTranscriptOutline(rows).find(item => item.label === 'context')?.preview).toContain('interrupted');
     expect(JSON.stringify(buildSessionContextForLlm(rows))).toContain('Query the project');
+  });
+
+  it('formats localized, human-readable post-call summaries without raw UUIDs or tool IDs', () => {
+    const zhSingle = formatVoiceCallSummary({
+      callId: 'call-zh-1',
+      durationMs: 154_000,
+      language: 'zh',
+      tasks: [{
+        taskId: '27e99a59-9eaa-4589-afe7-f24464474d01',
+        title: '查询并整理2026年12月30日的最新重要新闻，按国际、国内、财经、科技分类简述',
+        status: 'running',
+        tools: ['web_search', 'web_fetch'],
+      }],
+      approvals: [],
+      artifacts: [],
+      attachmentsCount: 0,
+    });
+    expect(zhSingle).toBe(
+      '**语音通话** · 2分34秒\n\n- 查询并整理2026年12月30日的最新重要新闻，按国际、国内、财经、科技分类简述（后台处理中）',
+    );
+    expect(zhSingle).not.toContain('27e99a59-9eaa-4589-afe7-f24464474d01');
+    expect(zhSingle).not.toContain('web_search');
+    expect(zhSingle).not.toContain('###');
+
+    const zhFallback = formatVoiceCallSummary({
+      callId: 'call-zh-2',
+      durationMs: 42_000,
+      language: 'zh',
+      tasks: [{ taskId: 'uuid-hidden', status: 'completed' }],
+      approvals: [{ requestId: 'req-1', title: '发送周报邮件', decision: 'approved', riskLevel: 'high' }],
+      artifacts: [{ artifactId: 'art-1', kind: 'summary', title: '## 今日新闻简报' }],
+      attachmentsCount: 2,
+    });
+    expect(zhFallback).toContain('**语音通话** · 42秒');
+    expect(zhFallback).toContain('**任务**\n- 后台任务（已完成）');
+    expect(zhFallback).toContain('**确认记录**\n- 发送周报邮件（高风险 · 已同意）');
+    expect(zhFallback).toContain('**生成内容**\n- 今日新闻简报');
+    expect(zhFallback).toContain('**图片**\n- 通话中共享了 2 张图片');
+    expect(zhFallback).not.toContain('uuid-hidden');
+
+    const enSummary = buildVoiceCallSummaryPublication({
+      callId: 'call-en-1',
+      durationMs: 120_000,
+      language: 'en',
+      tasks: [{ taskId: 'uuid-en', title: 'Check today news', status: 'running', tools: ['web_search'] }],
+      approvals: [],
+      artifacts: [],
+      attachmentsCount: 0,
+    });
+    expect(enSummary?.text).toBe('**Voice call** · 2m\n\n- Check today news (Running in background)');
+    expect(enSummary?.text).not.toContain('uuid-en');
   });
 });

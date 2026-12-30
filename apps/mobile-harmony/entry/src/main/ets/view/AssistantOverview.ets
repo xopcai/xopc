@@ -17,6 +17,7 @@ import {
   assistantNewSchedulePrompt,
   assistantNewTaskPrompt,
   assistantTaskStarterPrompts,
+  assistantWorkStatus,
   XopcAssistantDelivery,
   XopcAssistantWorkGroup,
   XopcAssistantWorkItem,
@@ -167,44 +168,33 @@ export struct XopcAssistantOverview {
   }
 
   private status(item: XopcAssistantWorkItem): ResourceStr {
-    switch (item.presentation?.status ?? item.operationalState ?? item.phase) {
-      case 'needsUser': return $r('app.string.assistant_overview_attention');
-      case 'review': return $r('app.string.task_phase_review');
-      case 'waiting': return $r('app.string.task_execution_waiting');
-      case 'blocked': return $r('app.string.task_execution_blocked');
-      case 'paused': return $r('app.string.paused');
+    switch (assistantWorkStatus(item)) {
+      case 'queued': return $r('app.string.status_queued');
       case 'running': return $r('app.string.status_running');
-      case 'verifying': return $r('app.string.task_execution_verifying');
-      case 'queued':
-      case 'allocating': return $r('app.string.status_queued');
+      case 'waiting_user': return $r('app.string.task_status_waiting_user');
+      case 'completed': return $r('app.string.task_status_completed');
       case 'failed': return $r('app.string.status_failed');
       case 'cancelled': return $r('app.string.status_cancelled');
-      case 'completed': return $r('app.string.status_succeeded');
-      case 'closed':
-      case 'ended': return $r('app.string.task_phase_closed');
-      case 'backlog': return $r('app.string.task_phase_backlog');
-      case 'active':
-      case 'in_progress': return $r('app.string.task_phase_in_progress');
-      default: return $r('app.string.task_phase_ready');
+      default: return assistantWorkStatus(item);
     }
   }
 
   private marker(item: XopcAssistantWorkItem): ResourceColor | undefined {
-    const status = item.presentation?.status ?? item.operationalState ?? '';
+    const status = assistantWorkStatus(item);
     if (status === 'failed') return this.colors.danger;
-    if (item.attention || ['needsUser', 'review', 'waiting', 'blocked'].includes(status)) {
+    if (item.attention || status === 'waiting_user') {
       return this.colors.attentionForeground;
     }
     if (status === 'completed') return this.colors.success;
-    if (['running', 'verifying'].includes(status)) return this.colors.accent;
+    if (status === 'running') return this.colors.accent;
     return undefined;
   }
 
   private taskSymbol(item: XopcAssistantWorkItem): Resource {
-    const status = item.presentation?.status ?? item.operationalState ?? item.phase;
-    if (['completed', 'closed', 'ended'].includes(status)) return $r('sys.symbol.checkmark_circle');
-    if (['blocked', 'failed'].includes(status)) return $r('sys.symbol.exclamationmark_circle');
-    if (['running', 'verifying', 'waiting', 'queued'].includes(status)) return $r('sys.symbol.clock');
+    const status = assistantWorkStatus(item);
+    if (status === 'completed') return $r('sys.symbol.checkmark_circle');
+    if (status === 'failed') return $r('sys.symbol.exclamationmark_circle');
+    if (status === 'running' || status === 'queued' || status === 'waiting_user') return $r('sys.symbol.clock');
     return $r('sys.symbol.circle');
   }
 

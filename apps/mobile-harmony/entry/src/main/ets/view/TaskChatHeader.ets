@@ -1,7 +1,7 @@
 import { XOPC_ICON_HEADER, xopcBackIcon, xopcMoreIcon } from '../common/designTokens';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { localizedTaskPhase } from '../common/chatHeaderPresentation';
+import { localizedTaskStatus } from '../common/chatHeaderPresentation';
 import { appSettings } from '../service/settings';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceItem } from '../model/workspace';
@@ -48,24 +48,22 @@ export struct XopcTaskChatHeader {
     }
   }
 
-  private currentTaskPhase(): string {
+  private currentTaskStatus(): string {
     return (this.item?.displayStatus ?? this.item?.status ?? '').trim();
   }
 
-  private taskPhaseLabel(): string {
-    return localizedTaskPhase(this.currentTaskPhase(), appSettings.effectiveLanguage().startsWith('zh'));
+  private taskStatusLabel(): string {
+    return localizedTaskStatus(this.currentTaskStatus(), appSettings.effectiveLanguage().startsWith('zh'));
   }
 
-  private taskPhaseNeedsAttention(): boolean {
-    const lower: string = this.currentTaskPhase().toLowerCase();
-    return lower === 'review' || lower === 'failed' || lower === 'blocked'
-      || lower === 'needsuser' || lower === 'needs_user' || lower === 'waiting_for_user';
+  private taskStatusNeedsAttention(): boolean {
+    const lower: string = this.currentTaskStatus().toLowerCase();
+    return lower === 'waiting_user' || lower === 'failed';
   }
 
-  private taskPhaseActive(): boolean {
-    const lower: string = this.currentTaskPhase().toLowerCase();
-    return lower === 'running' || lower === 'active' || lower === 'in_progress'
-      || lower === 'verifying' || lower === 'queued' || lower === 'allocating';
+  private taskStatusActive(): boolean {
+    const lower: string = this.currentTaskStatus().toLowerCase();
+    return lower === 'running' || lower === 'queued';
   }
 
   build() {
@@ -80,10 +78,10 @@ export struct XopcTaskChatHeader {
         Column({ space: 1 }) {
           Text(this.item?.title || $r('app.string.task_detail_title')).fontSize(15).fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.taskPhaseLabel()) {
-            Text(this.taskPhaseLabel()).fontSize(12).fontWeight(FontWeight.Medium)
-              .fontColor(this.taskPhaseNeedsAttention() ? this.colors.attentionForeground
-                : this.taskPhaseActive() ? this.colors.chat.action : this.colors.secondary)
+          if (this.taskStatusLabel()) {
+            Text(this.taskStatusLabel()).fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor(this.taskStatusNeedsAttention() ? this.colors.attentionForeground
+                : this.taskStatusActive() ? this.colors.chat.action : this.colors.secondary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }.padding({ left: 6, right: 6 }).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)

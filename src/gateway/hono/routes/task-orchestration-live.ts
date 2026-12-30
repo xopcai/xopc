@@ -34,7 +34,7 @@ export function registerTaskOrchestrationLiveRoutes(app: Hono, deps: Authenticat
     return c.json({
       ok: true,
       taskId,
-      phase: task.phase,
+      status: task.status,
       runId: latestRun?.id ?? null,
       runStatus: latestRun?.status ?? null,
       worktreeBranchRef: typeof latestRun?.executorRef?.worktreeBranchRef === 'string'

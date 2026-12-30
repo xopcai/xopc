@@ -3,12 +3,12 @@ import { activeListScope, XopcListSnapshots } from '../service/listSnapshots';
 import { XopcDeviceCrypto } from '../service/deviceCrypto';
 import {
   XopcSection, XopcWorkspaceItem, XopcWorkspacePage, XopcTaskList, XopcProjectList,
-  XopcAutomationList, XopcTaskResult, XopcProjectResult, XopcAutomationResult,
-  XopcProjectWrite, XopcTaskCommandBody,
+  XopcAutomationList, XopcProjectResult, XopcAutomationResult,
+  XopcProjectWrite, XopcTaskCommandBody, XopcTaskResumeBody, XopcTaskCancelBody,
   XopcAutomationRuns, XopcAutomationRun, XopcAutomationRunResult, XopcMobileTaskDetailResult
 } from '../model/workspace';
 import { taskItem, taskDetailItem, projectItem, automationItem, newTask, scheduledAutomationPatch } from '../common/workspaceProtocol';
-import { taskActiveRootRun, taskCommand, taskPatch, taskReviewMutation, taskRetryRunId } from '../common/taskManagement';
+import { taskActiveRootRun, taskCommand, taskPatch, taskRetryRunId } from '../common/taskManagement';
 
 interface XopcCreatedWorkspaceId { id: string; }
 interface XopcWorkspaceCreated {
@@ -124,10 +124,16 @@ export class XopcWorkspaceRepository {
           JSON.stringify({ expectedVersion: activeRun.version, reason: 'Cancelled from mobile' }));
         return;
       }
-      if (action.startsWith('review:')) {
-        const mutation = taskReviewMutation(item, action);
-        const checkId = action.slice('review:'.length).split('|')[1];
-        await gatewaySession.request(path + '/criteria/' + encodeURIComponent(checkId) + '/review', 'PUT', JSON.stringify(mutation));
+      if (action === 'resume' || (action === 'resume_task' && item.actions.includes('resume'))) {
+        if (!item.actions.includes('resume')) throw new Error('INVALID_ACTION');
+        const resumeBody: XopcTaskResumeBody = { idempotencyKey };
+        await gatewaySession.request(path + '/resume', 'POST', JSON.stringify(resumeBody));
+        return;
+      }
+      if (action === 'cancel' || action === 'cancel_task') {
+        if (!item.actions.includes('cancel')) throw new Error('INVALID_ACTION');
+        const cancelBody: XopcTaskCancelBody = { idempotencyKey };
+        await gatewaySession.request(path + '/cancel', 'POST', JSON.stringify(cancelBody));
         return;
       }
       const command = taskCommand(item, action, agentId);
@@ -157,7 +163,7 @@ export class XopcWorkspaceRepository {
     const detail = JSON.parse(raw) as XopcMobileTaskDetailResult;
     const body: XopcWorkspaceTaskRetryBody = { expectedRunId: taskRetryRunId(detail), idempotencyKey: this.uuid() };
     const result = JSON.parse(await gatewaySession.request(path + '/retry', 'POST', JSON.stringify(body))) as XopcWorkspaceTaskRetryResult;
-    if (!['queued', 'running', 'waiting', 'verifying', 'succeeded', 'waiting_connection'].includes(result.status)) {
+    if (!['queued', 'running', 'waiting', 'succeeded', 'waiting_connection'].includes(result.status)) {
       throw new Error('TASK_RETRY_UNAVAILABLE');
     }
   }

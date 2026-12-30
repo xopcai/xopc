@@ -68,8 +68,8 @@ export interface SessionContextSummary {
   observedAt: string;
   work: {
     project?: { id: string; title: string };
-    task?: { id: string; title: string; phase: string };
-    delegatedTasks?: Array<{ id: string; title: string; phase: string; runStatus?: string; updatedAt: number;
+    task?: { id: string; title: string; status: string };
+    delegatedTasks?: Array<{ id: string; title: string; status: string; runStatus?: string; updatedAt: number;
       latestUpdate?: { kind: string; body: string; createdAt: number } }>;
     delegatedTaskCount?: number;
   };
@@ -349,7 +349,7 @@ export interface SidebarChatListProject<TProject = unknown> {
 export interface SidebarTaskChild {
   taskId: string;
   title: string;
-  phase: string;
+  status: string;
   runStatus?: string;
   activeConversationId?: string;
 }

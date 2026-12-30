@@ -131,7 +131,6 @@ const NON_DESTRUCTIVE_WRITES = new Set<string>([
   'xopc.notes.append',
   'xopc.tasks.create',
   'xopc.tasks.add_context',
-  'xopc.task_runs.feedback',
   'xopc.sessions.create',
   'xopc.sessions.update',
   'xopc.calendar.create',

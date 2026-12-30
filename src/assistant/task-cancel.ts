@@ -56,14 +56,14 @@ export async function cancelAssistantTask(taskId: string, conversationId: string
       return { active, changed: false, targetKnown: true };
     }
     const task = new TaskRepository().require(taskId);
-    if (task.phase === 'closed' && task.resolution !== 'cancelled') throw new Error('Task is already closed');
-    const run = runs.getActiveRoot(taskId) ?? (task.phase === 'closed' ? runs.getLatestRoot(taskId) : undefined);
-    // Every accepted key needs a durable target, including retries while already closed.
+    if (task.status === 'completed') throw new Error('Task is already completed');
+    const run = runs.getActiveRoot(taskId) ?? (task.status === 'cancelled' ? runs.getLatestRoot(taskId) : undefined);
+    // Every accepted key needs a durable target, including retries while already cancelled.
     const result = new TaskApplicationService().execute({
       taskId,
       expectedVersion: task.version,
       idempotencyKey,
-      command: { type: 'close', resolution: 'cancelled' },
+      command: { type: 'cancel' },
       actor: { kind: 'user' },
     });
     if (!result.ok) throw new Error('Task changed while cancelling');

@@ -11,13 +11,18 @@ struct ProjectCreationTests {
 
         let task = ProjectTaskMutation(
             idempotencyKey: "request-1", title: "完成迁移", projectId: "project-1",
-            contract: .init(objective: "完成迁移"), activation: .init(mode: "capture", phase: "backlog")
+            contract: .init(objective: "完成迁移"), activation: .init(mode: "capture")
         )
         let body = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
         #expect(body["projectId"] as? String == "project-1")
         #expect(body["idempotencyKey"] as? String == "request-1")
-        #expect((body["contract"] as? [String: Any])?["objective"] as? String == "完成迁移")
-        #expect((body["activation"] as? [String: Any])?["mode"] as? String == "capture")
+        let contract = try #require(body["contract"] as? [String: Any])
+        #expect(contract["objective"] as? String == "完成迁移")
+        #expect(contract["acceptanceCriteria"] == nil)
+        #expect(contract["acceptancePolicy"] == nil)
+        let activation = try #require(body["activation"] as? [String: Any])
+        #expect(activation["mode"] as? String == "capture")
+        #expect(activation["phase"] == nil)
     }
 
     @Test func taskUpdateCarriesRevisionAndEditableFields() throws {
@@ -44,23 +49,34 @@ struct ProjectCreationTests {
         #expect(scheduled["projectId"] as? String == "project")
     }
 
-    @Test func lifecycleCommandsKeepPhaseChangesSeparateFromExecutionAndCancellation() throws {
-        let move = try TaskCommandMutation.Command.make(type: "move", phase: "active", resolution: "done", agentID: nil)
-        let body = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(move)) as? [String: Any])
-        #expect(body["type"] as? String == "move")
-        #expect(body["phase"] as? String == "active")
-        #expect(body["executor"] == nil)
-        let cancel = try TaskCommandMutation.Command.make(type: "close", phase: nil, resolution: "cancelled", agentID: nil)
-        #expect(cancel.resolution == "cancelled")
-        let reopen = try TaskCommandMutation.Command.make(type: "reopen", phase: "review", resolution: "done", agentID: nil)
-        #expect(reopen.phase == "review")
-        let start = try TaskCommandMutation.Command.make(type: "start", phase: nil, resolution: "done", agentID: " research ")
+    @Test func lifecycleCommandsSupportMinimalSixStateTransitions() throws {
+        let start = try TaskCommandMutation.Command.make(type: "start", agentID: " research ")
         #expect(start.executor?.agentId == "research")
-        let closed = try TaskCommandMutation.Command.make(type: "move", phase: "closed", resolution: "done", agentID: nil)
-        #expect(closed.phase == "closed")
-        #expect(closed.executor == nil)
+        let startBody = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(start)) as? [String: Any])
+        #expect(startBody["type"] as? String == "start")
+
+        let resume = try TaskCommandMutation.Command.make(type: "resume", reason: "Retry from checkpoint")
+        #expect(resume.reason == "Retry from checkpoint")
+
+        let complete = try TaskCommandMutation.Command.make(type: "complete")
+        let completeBody = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(complete)) as? [String: Any])
+        #expect(completeBody["type"] as? String == "complete")
+
+        let cancel = try TaskCommandMutation.Command.make(type: "cancel", reason: "No longer needed")
+        #expect(cancel.reason == "No longer needed")
+
+        let reopen = try TaskCommandMutation.Command.make(type: "reopen")
+        let reopenBody = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(reopen)) as? [String: Any])
+        #expect(reopenBody["type"] as? String == "reopen")
+        #expect(reopenBody["phase"] == nil)
+
         #expect(throws: GatewayClientError.self) {
-            try TaskCommandMutation.Command.make(type: "start", phase: nil, resolution: "done", agentID: " ")
+            try TaskCommandMutation.Command.make(type: "start", agentID: " ")
+        }
+        for legacy in ["move", "mark_ready", "request_review", "close", "signoff"] {
+            #expect(throws: GatewayClientError.self) {
+                try TaskCommandMutation.Command.make(type: legacy)
+            }
         }
     }
 }

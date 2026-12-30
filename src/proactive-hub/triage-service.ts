@@ -934,7 +934,7 @@ export class ProactiveHubService {
           continue;
         }
         const task = new TaskRepository().get(item.provenance.matchedTaskId);
-        if (!task || task.phase === 'closed') {
+        if (!task || task.status === 'completed' || task.status === 'cancelled') {
           markProactiveItemStale(ownerId, item.id, now);
           continue;
         }

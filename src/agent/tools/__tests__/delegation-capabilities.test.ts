@@ -36,28 +36,29 @@ describe('delegated capabilities', () => {
   beforeAll(() => initializeTestAgentCatalog());
   afterAll(() => closeXopcDatabase());
 
-  it('inherits available research tools and reports precise narrowing failures', () => {
+  it('inherits available general tools and reports precise narrowing failures', () => {
     const parent = ['read_file', 'web_search', 'web_fetch', 'memory_read', 'skill_view', 'xopc_tool_execute', 'write_file', 'delegate_task', 'unclassified'];
-    expect(resolveDelegationTools(parent, 'research').granted).toEqual(parent.slice(0, 6));
-    expect(resolveDelegationTools(parent, 'research', ['web_search', 'browser', 'write_file'])).toEqual({
+    expect(resolveDelegationTools(parent, 'general').granted).toEqual(parent.slice(0, 6));
+    expect(resolveDelegationTools(parent, 'general', ['web_search', 'browser', 'write_file'])).toEqual({
       granted: ['web_search'], rejected: [
         { tool: 'browser', reason: 'Unavailable to the parent agent' },
         { tool: 'write_file', reason: 'Capability local_write is outside this delegation' },
       ],
     });
-    expect(resolveDelegationTools(parent, 'research', undefined, ['web_read']).granted).toEqual(['web_search', 'web_fetch']);
+    expect(resolveDelegationTools(parent, 'general', undefined, ['web_read']).granted).toEqual(['web_search', 'web_fetch']);
   });
 
-  it('keeps local review read-only and requires explicit browser opt-in', () => {
+  it('keeps readonly profile strictly local read-only and scopes coding/browser profiles', () => {
     const parent = ['read_file', 'web_fetch', 'exec_command', 'write_file', 'browser'];
-    expect(resolveDelegationTools(parent, 'review', parent, ['command', 'local_write', 'web_read']).granted).toEqual([]);
-    expect(resolveDelegationTools(parent, 'implement').granted).not.toContain('browser');
-    expect(resolveDelegationTools(parent, 'custom').granted).toEqual([]);
-    expect(resolveDelegationTools(parent, 'custom', undefined, ['browser']).granted).toEqual(['browser']);
-    expect(resolveDelegationTools(parent, 'custom', undefined, ['command', 'local_write']).granted).toEqual([]);
+    expect(resolveDelegationTools(parent, 'readonly', parent, ['command', 'local_write', 'web_read']).granted).toEqual([]);
+    expect(resolveDelegationTools(parent, 'readonly').granted).toEqual(['read_file']);
+    expect(resolveDelegationTools(parent, 'coding').granted).not.toContain('browser');
+    expect(resolveDelegationTools(parent, 'coding').granted).toEqual(expect.arrayContaining(['read_file', 'write_file', 'exec_command']));
+    expect(resolveDelegationTools(parent, 'browser').granted).toEqual(['browser']);
+    expect(resolveDelegationTools(parent, 'browser', undefined, ['command', 'local_write']).granted).toEqual([]);
   });
 
-  it('defaults ordinary delegation to research and reuses scoped parent tools without requiring Git', async () => {
+  it('defaults ordinary delegation to general and reuses scoped parent tools without requiring Git', async () => {
     const parent = ['web_search', 'memory_read', 'skill_view', 'xopc_tool_execute'].map(fakeTool);
     const build = vi.fn(() => []);
     const authorize = vi.fn();
@@ -65,7 +66,7 @@ describe('delegated capabilities', () => {
       getSubagentModel: () => model, getParentTools: () => parent, buildChildTools: build,
       createParentPolicy: () => ({ beforeToolCall: authorize } as any) });
     const result = await tool.execute('research', { goal: 'Find recent evidence', context: 'Relevant parent facts' });
-    expect(result.details).toMatchObject({ status: 'success', mode: 'research', grantedTools: parent.map(tool => tool.name) });
+    expect(result.details).toMatchObject({ status: 'success', mode: 'general', grantedTools: parent.map(tool => tool.name) });
     expect(child.options.context).toBe('Relevant parent facts');
     expect(child.options.authorizeToolCall).toBe(authorize);
     const tools = child.options.buildChildTools({});
@@ -84,7 +85,7 @@ describe('delegated capabilities', () => {
     expect(result.details).toMatchObject({ grantedTools: ['web_fetch'], rejectedTools: [{ tool: 'web_search', reason: 'Unavailable to the parent agent' }] });
   });
 
-  it('rebinds implementation tools to the worktree while preserving scoped research instances', async () => {
+  it('rebinds coding tools to the worktree while preserving scoped research instances', async () => {
     const parent = ['read_file', 'write_file', 'web_search', 'knowledge_get'].map(fakeTool);
     const isolatedRead = fakeTool('read_file');
     const isolatedWrite = fakeTool('write_file');
@@ -92,7 +93,7 @@ describe('delegated capabilities', () => {
     const delegate = createDelegateTool({ workspace: '/tmp/parent', bus: {} as MessageBus, getConfig: () => undefined,
       getCurrentContext: () => ({ conversationId: 'parent' }), getSubagentModel: () => model,
       getParentTools: () => parent, buildChildTools: build });
-    const result = await delegate.execute('implement', { mode: 'implement', goal: 'Implement a change' });
+    const result = await delegate.execute('coding', { mode: 'coding', goal: 'Implement a change' });
     expect(result.details).toMatchObject({ workspace: '/tmp/isolated-child', environmentId: 'child-environment' });
     expect(child.options.workspace).toBe('/tmp/isolated-child');
     const candidates = child.options.buildChildTools({ workspace: child.options.workspace });

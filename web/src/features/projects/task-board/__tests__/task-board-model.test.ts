@@ -1,18 +1,14 @@
-import type { ProjectTaskCard } from '@xopcai/gateway-contract';
+import type { ProjectTaskCard, TaskStatus } from '@xopcai/gateway-contract';
 import { describe, expect, it } from 'vitest';
 
-import { groupProjectTasks, taskActionForPhase } from '../task-board-model';
+import { groupProjectTasks, primaryTaskAction } from '../task-board-model';
 
-function card(id: string, phase: ProjectTaskCard['phase']): ProjectTaskCard {
+function card(id: string, status: TaskStatus): ProjectTaskCard {
   return {
     id,
     title: id,
-    phase,
-    ...(phase === 'closed' ? { resolution: 'done' as const } : {}),
-    operationalState: phase === 'active' ? 'running' : 'idle',
+    status,
     priority: 'normal',
-    blockedBy: [],
-    acceptanceCriteriaCount: 0,
     attention: [],
     allowedCommands: [],
     updatedAt: 1,
@@ -20,29 +16,28 @@ function card(id: string, phase: ProjectTaskCard['phase']): ProjectTaskCard {
 }
 
 describe('project task board model', () => {
-  it('groups every task into exactly one durable phase', () => {
+  it('groups every task into exactly one of the 6 canonical statuses', () => {
     const grouped = groupProjectTasks([
-      card('zero', 'backlog'),
-      card('one', 'ready'),
-      card('two', 'active'),
-      card('three', 'review'),
-      card('four', 'closed'),
+      card('one', 'queued'),
+      card('two', 'running'),
+      card('three', 'waiting_user'),
+      card('four', 'completed'),
+      card('five', 'failed'),
+      card('six', 'cancelled'),
     ]);
-    expect(Object.values(grouped).flat().map((item) => item.id)).toEqual(['zero', 'one', 'two', 'three', 'four']);
+    expect(grouped.queued.map((t) => t.id)).toEqual(['one']);
+    expect(grouped.running.map((t) => t.id)).toEqual(['two']);
+    expect(grouped.waiting_user.map((t) => t.id)).toEqual(['three']);
+    expect(grouped.completed.map((t) => t.id)).toEqual(['four']);
+    expect(grouped.failed.map((t) => t.id)).toEqual(['five']);
+    expect(grouped.cancelled.map((t) => t.id)).toEqual(['six']);
   });
 
-  it('turns phase changes into matching domain commands', () => {
-    const backlog: ProjectTaskCard = { ...card('backlog', 'backlog'), allowedCommands: ['move', 'mark_ready', 'close'] };
-    const ready: ProjectTaskCard = { ...card('ready', 'ready'), allowedCommands: ['move', 'start', 'close'] };
-    const active: ProjectTaskCard = { ...card('active', 'active'), allowedCommands: ['move', 'request_review', 'close'] };
-    const review: ProjectTaskCard = { ...card('review', 'review'), allowedCommands: ['move', 'close'] };
-    const closed: ProjectTaskCard = { ...card('closed', 'closed'), allowedCommands: ['move', 'reopen'] };
-    expect(taskActionForPhase(backlog, 'ready')).toBe('move_ready');
-    expect(taskActionForPhase(ready, 'active')).toBe('move_active');
-    expect(taskActionForPhase(active, 'review')).toBe('move_review');
-    expect(taskActionForPhase(review, 'closed')).toBe('move_closed');
-    expect(taskActionForPhase(closed, 'backlog')).toBe('move_backlog');
-    expect(taskActionForPhase(closed, 'review')).toBe('move_review');
-    expect(taskActionForPhase(active, 'closed')).toBe('move_closed');
+  it('picks the primary quick action for each status', () => {
+    expect(primaryTaskAction({ ...card('queued', 'queued'), allowedCommands: ['start', 'cancel'] })).toBe('run');
+    expect(primaryTaskAction({ ...card('running', 'running'), allowedCommands: ['add_wait', 'cancel'] })).toBe('pause');
+    expect(primaryTaskAction({ ...card('waiting', 'waiting_user'), allowedCommands: ['resolve_wait'] })).toBe('resume');
+    expect(primaryTaskAction({ ...card('failed', 'failed'), allowedCommands: ['resume'] })).toBe('resume');
+    expect(primaryTaskAction({ ...card('completed', 'completed'), allowedCommands: ['reopen'] })).toBe('reopen');
   });
 });

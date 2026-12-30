@@ -138,10 +138,10 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
     while (true) { delay(8_000); if (latestCanRefresh) onReload() }
   }
   val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.language == "zh"
-  val phaseLower = task?.phase?.trim()?.lowercase().orEmpty()
-  val taskNeedsAttention = phaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
-  val taskIsActive = phaseLower in setOf("running", "active", "in_progress", "verifying", "queued", "allocating")
-  val phaseLabel = localizedTaskPhase(task?.phase, isZh)
+  val statusLower = task?.displayStatus?.trim()?.lowercase().orEmpty()
+  val taskNeedsAttention = task?.needsUserAttention == true || statusLower in setOf("waiting_user", "failed")
+  val taskIsActive = statusLower in setOf("running", "queued")
+  val statusLabel = localizedTaskStatus(task?.displayStatus, isZh)
   val attentionColors = LocalAttentionColors.current
   Box(modifier.fillMaxSize()) {
     Surface(
@@ -174,9 +174,9 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            if (!phaseLabel.isNullOrBlank()) {
+            if (!statusLabel.isNullOrBlank()) {
               Text(
-                text = phaseLabel,
+                text = statusLabel,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 color = when {
@@ -253,14 +253,14 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
 @Composable
 internal fun TaskDetailsTip(
   onOpen: () -> Unit,
-  phase: String? = null,
+  status: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.language == "zh"
-  val phaseLower = phase?.trim()?.lowercase().orEmpty()
-  val needsAttention = phaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
-  val isActive = phaseLower in setOf("running", "active", "in_progress", "verifying", "queued", "allocating")
-  val phaseLabel = localizedTaskPhase(phase, isZh)
+  val statusLower = status?.trim()?.lowercase().orEmpty()
+  val needsAttention = statusLower in setOf("waiting_user", "failed")
+  val isActive = statusLower in setOf("running", "queued")
+  val statusLabel = localizedTaskStatus(status, isZh)
   val attentionColors = LocalAttentionColors.current
   val chipColor = when {
     needsAttention -> attentionColors.fill
@@ -273,7 +273,7 @@ internal fun TaskDetailsTip(
     else -> MaterialTheme.colorScheme.onSurface
   }
   val baseTitle = stringResource(R.string.progress_task_detail)
-  val text = if (!phaseLabel.isNullOrBlank()) "$baseTitle · $phaseLabel" else baseTitle
+  val text = if (!statusLabel.isNullOrBlank()) "$baseTitle · $statusLabel" else baseTitle
   Surface(
     onClick = onOpen,
     shape = CircleShape,

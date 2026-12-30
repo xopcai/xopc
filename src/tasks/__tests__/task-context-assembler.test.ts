@@ -77,7 +77,7 @@ describe('task context assembler', () => {
     ensureSessionRecord(conversationId, stateDir, { agentId: 'main' });
     new TaskConversationRepository().activateExecutionSession({ taskId: task.id, conversationId, agentId: 'main' });
     expect(resolveResponseLanguageForSession(undefined, conversationId)).toBe(locale === 'zh' ? 'zh-CN' : 'en');
-    expect(buildTaskExecutionDirective(conversationId)).toContain('wait reasons, questions, choices');
+    expect(buildTaskExecutionDirective(conversationId)).toContain('## Background Task Execution');
     expect(resolveResponseLanguageForSession(ConfigSchema.parse({ userContext: { preferences: { responseLanguage: 'en' } } }), conversationId)).toBe('en');
     updateSessionConfig(conversationId, { responseLanguage: 'zh-CN' });
     expect(resolveResponseLanguageForSession(undefined, conversationId)).toBe('zh-CN');
@@ -132,8 +132,8 @@ describe('task context assembler', () => {
     const staticBlock = buildTaskExecutionStaticGuidance(conversationId);
     const dynamicOnly = buildTaskExecutionDirective(conversationId, { includeStaticGuidance: false });
     expect(staticBlock).toBe(TASK_EXECUTION_STATIC_GUIDANCE);
-    expect(staticBlock).toContain('## Durable Task Execution');
+    expect(staticBlock).toContain('## Background Task Execution');
     expect(dynamicOnly).toContain('Task: Verify static and dynamic task prompt split');
-    expect(dynamicOnly).not.toContain('## Durable Task Execution');
+    expect(dynamicOnly).not.toContain('## Background Task Execution');
   });
 });

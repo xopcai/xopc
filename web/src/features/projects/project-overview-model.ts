@@ -1,23 +1,12 @@
 import type { ProjectTaskCard } from '@xopcai/gateway-contract';
 
-const PHASE_RANK: Record<ProjectTaskCard['phase'], number> = {
-  active: 0,
-  review: 1,
-  ready: 2,
-  backlog: 3,
-  closed: 4,
-};
-
-const OPERATIONAL_RANK: Record<ProjectTaskCard['operationalState'], number> = {
+const STATUS_RANK: Record<ProjectTaskCard['status'], number> = {
   failed: 0,
-  blocked: 1,
-  waiting: 2,
-  verifying: 3,
-  running: 4,
-  queued: 5,
-  allocating: 5,
-  cancelled: 6,
-  idle: 7,
+  waiting_user: 1,
+  running: 2,
+  queued: 3,
+  completed: 4,
+  cancelled: 5,
 };
 
 const PRIORITY_RANK: Record<ProjectTaskCard['priority'], number> = {
@@ -30,14 +19,12 @@ const PRIORITY_RANK: Record<ProjectTaskCard['priority'], number> = {
 /** Select the few tasks that are most useful for deciding what to do next. */
 export function selectOverviewTasks(tasks: ProjectTaskCard[], limit = 4): ProjectTaskCard[] {
   return tasks
-    .filter((task) => task.phase !== 'closed' && !(task.operationalState === 'waiting' && task.attention.length === 0))
+    .filter((task) => task.status !== 'completed' && task.status !== 'cancelled')
     .sort((left, right) => {
       const attentionDifference = Number(right.attention.length > 0) - Number(left.attention.length > 0);
       if (attentionDifference !== 0) return attentionDifference;
-      const operationalDifference = OPERATIONAL_RANK[left.operationalState] - OPERATIONAL_RANK[right.operationalState];
-      if (operationalDifference !== 0) return operationalDifference;
-      const phaseDifference = PHASE_RANK[left.phase] - PHASE_RANK[right.phase];
-      if (phaseDifference !== 0) return phaseDifference;
+      const statusDifference = STATUS_RANK[left.status] - STATUS_RANK[right.status];
+      if (statusDifference !== 0) return statusDifference;
       const priorityDifference = PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority];
       if (priorityDifference !== 0) return priorityDifference;
       return right.updatedAt - left.updatedAt;

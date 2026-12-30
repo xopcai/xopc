@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TaskCommandRequestSchema, TaskPatchRequestSchema, TaskRetryRequestSchema } from '../../../packages/gateway-contract/src/tasks';
+import {
+  TaskCancelRequestSchema,
+  TaskCommandRequestSchema,
+  TaskPatchRequestSchema,
+  TaskResumeRequestSchema,
+  TaskRetryRequestSchema,
+} from '../../../packages/gateway-contract/src/tasks';
 import { taskDetailItem } from '../entry/src/main/ets/common/workspaceProtocol';
-import { taskCommand, taskCompletionBlock, taskCriterionState, taskPhaseAction, taskRetryRunId } from '../entry/src/main/ets/common/taskManagement';
+import { isTerminalTaskStatus, taskCommand, taskRetryRunId } from '../entry/src/main/ets/common/taskManagement';
 import type { XopcMobileTaskDetailResult } from '../entry/src/main/ets/model/workspace';
 
 const mocks = vi.hoisted(() => {
@@ -14,15 +20,27 @@ import { XopcWorkspaceRepository } from '../entry/src/main/ets/repository/worksp
 import { XopcWorkspaceViewModel } from '../entry/src/main/ets/viewmodel/workspaceViewModel';
 
 function detail(): XopcMobileTaskDetailResult {
-  return { task: { id: 'task 1', title: 'Plan', phase: 'ready', version: 3, priority: 'high', dueAt: 1234,
-    projectId: 'project', latestContractVersion: 2,
-    contract: { objective: 'Ship', expectedOutputs: [], acceptanceCriteria: ['Works'], constraints: [],
-      approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'manual', outputDestinations: [] } },
-    operationalState: 'idle', waits: [], allowedCommands: ['move', 'start', 'close'], attention: [],
-    acceptanceChecks: [{ id: 'task 1:2:0', criterion: 'Works' }],
-    acceptanceTarget: { id: 'result:2', canSignOff: false },
-    criterionReviews: [{ checkId: 'task 1:2:0', contractVersion: 2, criterionIndex: 0, status: 'passed', reviewedAt: 1 }],
-    receipts: [], context: [], sessions: [], dependencies: [], dependents: [], runs: [] };
+  return {
+    task: {
+      id: 'task 1',
+      title: 'Plan',
+      status: 'queued',
+      version: 3,
+      priority: 'high',
+      dueAt: 1234,
+      projectId: 'project',
+      latestContractVersion: 2,
+      contract: { objective: 'Ship', expectedOutputs: [], constraints: [], outputDestinations: [] },
+    },
+    status: 'queued',
+    waits: [],
+    allowedCommands: ['start', 'complete', 'cancel', 'add_wait'],
+    attention: [],
+    receipts: [],
+    context: [],
+    sessions: [],
+    runs: [],
+  };
 }
 
 beforeEach(() => { mocks.request.mockReset(); mocks.uuid.mockClear(); });
@@ -46,28 +64,48 @@ it('does not create an automation through the native workspace form', async () =
 });
 
 describe('Harmony task management', () => {
-  it('preserves lifecycle, resolution, due date, waits and execution separately', () => {
-    expect(taskDetailItem({ ...detail(), task: { ...detail().task, phase: 'closed', resolution: 'cancelled' },
-      operationalState: 'waiting', waits: [{ id: 'wait', status: 'active', kind: 'paused', reason: 'Pause' }] }))
-      .toMatchObject({ status: 'closed', resolution: 'cancelled', dueAt: 1234,
-        taskDetail: { operationalState: 'waiting', waits: [{ id: 'wait' }] } });
+  it('preserves 6-state status, due date, waits, and terminal classification', () => {
+    const item = taskDetailItem({
+      ...detail(),
+      task: { ...detail().task, status: 'waiting_user' },
+      status: 'waiting_user',
+      waits: [{ id: 'wait', status: 'active', kind: 'paused', reason: 'Pause' }],
+    });
+    expect(item).toMatchObject({
+      status: 'waiting_user',
+      displayStatus: 'waiting_user',
+      needsAttention: true,
+      dueAt: 1234,
+      taskDetail: { waits: [{ id: 'wait' }] },
+    });
+    expect(isTerminalTaskStatus('queued')).toBe(false);
+    expect(isTerminalTaskStatus('running')).toBe(false);
+    expect(isTerminalTaskStatus('waiting_user')).toBe(false);
+    expect(isTerminalTaskStatus('completed')).toBe(true);
+    expect(isTerminalTaskStatus('failed')).toBe(true);
+    expect(isTerminalTaskStatus('cancelled')).toBe(true);
   });
 
-  it('changes phase without launching an Agent and only exposes permitted moves', () => {
+  it('builds valid 6-state lifecycle commands and rejects disallowed actions', () => {
     const item = taskDetailItem(detail());
-    expect(taskPhaseAction(item, 'active')).toBe('move:active');
-    expect(taskCommand(item, 'move:active', '')).toEqual({ type: 'move', phase: 'active' });
-    expect(taskPhaseAction(item, 'ready')).toBe('');
-    expect(taskPhaseAction({ ...item, actions: ['close'] }, 'active')).toBe('');
-    expect(() => taskCommand({ ...item, actions: ['close'] }, 'move:active', '')).toThrow('INVALID_ACTION');
-    expect(taskCommand({ ...item, status: 'closed', actions: ['reopen'] }, 'reopen:review', ''))
-      .toEqual({ type: 'reopen', phase: 'review' });
-    expect(taskCommand(item, 'move:closed', '')).toEqual({ type: 'move', phase: 'closed' });
+    expect(taskCommand(item, 'start', 'main')).toEqual({
+      type: 'start',
+      executor: { kind: 'agent', agentId: 'main' },
+    });
+    expect(() => taskCommand(item, 'start', '')).toThrow('AGENT_REQUIRED');
+    expect(taskCommand(item, 'complete', '')).toEqual({ type: 'complete' });
+    expect(taskCommand(item, 'cancel', '')).toEqual({ type: 'cancel' });
+    expect(() => taskCommand(item, 'reopen', '')).toThrow('INVALID_ACTION');
+    expect(taskCommand({ ...item, status: 'completed', actions: ['reopen'] }, 'reopen', '')).toEqual({ type: 'reopen' });
+    expect(taskCommand({ ...item, status: 'cancelled', actions: ['reopen'] }, 'reopen', '')).toEqual({ type: 'reopen' });
+    expect(() => taskCommand({ ...item, status: 'running', actions: ['reopen'] }, 'reopen', '')).toThrow('INVALID_ACTION');
   });
 
   it('sends the failed root run to the shared task retry endpoint', async () => {
     const task = detail();
-    task.presentation = { primaryAction: { type: 'retry_run', runId: 'root' } };
+    task.status = 'failed';
+    task.task.status = 'failed';
+    task.presentation = { status: 'failed', primaryAction: { type: 'retry_run', runId: 'root' } };
     task.runs = [
       { id: 'root', contractVersion: 2, queuedAt: 10, status: 'failed',
         executorKind: 'agent', executorRef: { agentId: 'original-agent' } },
@@ -79,74 +117,44 @@ describe('Harmony task management', () => {
     expect(url).toBe('/api/tasks/task%201/retry');
     expect(method).toBe('POST');
     expect(TaskRetryRequestSchema.parse(JSON.parse(body))).toEqual({ idempotencyKey: 'mutation-id', expectedRunId: 'root' });
-    task.presentation = {};
+    task.presentation = { status: 'failed' };
     expect(() => taskRetryRunId(task)).toThrow('TASK_RETRY_UNAVAILABLE');
   });
 
-  it('keeps verification separate from manual completion and cancellation', () => {
-    const item = taskDetailItem(detail());
-    expect(taskCompletionBlock(item)).toBe('');
-    expect(taskCommand(item, 'close', '')).toEqual({ type: 'close', resolution: 'done' });
-    item.taskDetail!.criterionReviews[0].checkId = 'task 1:1:0';
-    expect(taskCompletionBlock(item)).toBe('acceptance');
-    expect(taskCommand(item, 'close', '')).toEqual({ type: 'close', resolution: 'done' });
-    expect(taskCommand(item, 'cancel_task', '')).toEqual({ type: 'close', resolution: 'cancelled' });
-    item.taskDetail!.criterionReviews[0].checkId = 'task 1:2:0';
-    item.taskDetail!.runs = [{ id: 'run', contractVersion: 2, status: 'running' }];
-    expect(taskCompletionBlock(item)).toBe('execution');
-    item.taskDetail!.runs = [];
-    item.taskDetail!.waits = [{ id: 'wait', status: 'active', kind: 'paused', reason: 'Pause' }];
-    expect(taskCompletionBlock(item)).toBe('execution');
-    item.taskDetail!.waits = [];
-    item.taskDetail!.contract!.acceptanceCriteria = [];
-    expect(taskCompletionBlock(item)).toBe('criteria');
-  });
-
-  it('requires current verified evidence for automatic acceptance and honors the latest decisive check', () => {
-    const info = taskDetailItem(detail()).taskDetail!;
-    info.contract!.acceptancePolicy = 'verified_auto';
-    info.criterionReviews = [];
-    info.acceptanceTarget!.runId = 'new';
-    info.runs = [{ id: 'new', contractVersion: 2 }, { id: 'old', contractVersion: 1 }];
-    const receipt = { runId: 'new', summary: '', status: 'succeeded', finalizedAt: 1, remainingWork: [],
-      verification: { checks: [{ checkId: 'task 1:2:0', criterion: 'Works', status: 'passed', evidenceTitles: ['Check'] }] },
-      evidence: [{ kind: 'test', title: 'Check', strength: 'verified' }] };
-    info.receipts = [{ ...receipt, runId: 'old' }];
-    expect(taskCriterionState(info, 'Works', 0)).toBe('pending');
-    info.receipts = [receipt];
-    expect(taskCriterionState(info, 'Works', 0)).toBe('passed');
-    info.receipts.unshift({ ...receipt, finalizedAt: 2,
-      verification: { checks: [{ checkId: 'task 1:2:0', criterion: 'Works', status: 'failed', evidenceTitles: ['Check'] }] } });
-    expect(taskCriterionState(info, 'Works', 0)).toBe('failed');
-  });
-
-  it('reviews and signs the exact version selected by the server', async () => {
-    const repository = new XopcWorkspaceRepository();
-    const response = detail();
-    response.acceptanceTarget!.canSignOff = true;
-    response.presentation = { primaryAction: { type: 'signoff', resultId: 'result:2' } };
-    const item = taskDetailItem(response);
-    await repository.action('tasks', item, 'review:result:2|task 1:2:0|passed', '', 'key');
-    expect(mocks.request).toHaveBeenCalledWith('/api/tasks/task%201/criteria/task%201%3A2%3A0/review', 'PUT',
-      JSON.stringify({ expectedVersion: 3, contractVersion: 2, resultId: 'result:2', status: 'passed' }));
-    await repository.action('tasks', item, 'signoff:result:2', '', 'key');
-    expect(TaskCommandRequestSchema.parse(JSON.parse(mocks.request.mock.calls[1][2])).command)
-      .toEqual({ type: 'signoff', resultId: 'result:2' });
-    await expect(repository.action('tasks', item, 'signoff:result:1', '', 'key')).rejects.toThrow('INVALID_ACTION');
-  });
-
-  it('uses versioned canonical requests and explicitly clears optional properties', async () => {
+  it('uses ergonomic resume and cancel endpoints and versioned canonical commands', async () => {
     const repository = new XopcWorkspaceRepository();
     const item = taskDetailItem(detail());
     await repository.save('tasks', { ...item, title: ' Changed ', projectId: undefined, priority: 'critical', dueAt: undefined }, 'key');
     const [path, method, raw] = mocks.request.mock.calls[0];
     expect([path, method]).toEqual(['/api/tasks/task%201', 'PATCH']);
-    expect(TaskPatchRequestSchema.parse(JSON.parse(raw))).toEqual({ expectedVersion: 3, title: 'Changed',
-      body: '', projectId: null, priority: 'critical', dueAt: null });
-    await repository.action('tasks', item, 'move:active', '', 'key');
-    expect(TaskCommandRequestSchema.parse(JSON.parse(mocks.request.mock.calls[1][2])))
-      .toEqual({ expectedVersion: 3, idempotencyKey: 'key', source: 'mobile', command: { type: 'move', phase: 'active' } });
-    expect(() => taskCommand(item, 'start', '')).toThrow('AGENT_REQUIRED');
+    expect(TaskPatchRequestSchema.parse(JSON.parse(raw))).toEqual({
+      expectedVersion: 3, title: 'Changed', body: '', projectId: null, priority: 'critical', dueAt: null,
+    });
+
+    await repository.action('tasks', item, 'complete', '', 'key-complete');
+    expect(mocks.request.mock.calls[1][0]).toBe('/api/tasks/task%201/commands');
+    expect(TaskCommandRequestSchema.parse(JSON.parse(mocks.request.mock.calls[1][2]))).toEqual({
+      expectedVersion: 3, idempotencyKey: 'key-complete', source: 'mobile', command: { type: 'complete' },
+    });
+
+    await repository.action('tasks', { ...item, status: 'completed', actions: ['reopen'] }, 'reopen', '', 'key-reopen');
+    expect(TaskCommandRequestSchema.parse(JSON.parse(mocks.request.mock.calls[2][2]))).toEqual({
+      expectedVersion: 3, idempotencyKey: 'key-reopen', source: 'mobile', command: { type: 'reopen' },
+    });
+
+    await repository.action('tasks', item, 'cancel', '', 'key-cancel');
+    expect(mocks.request.mock.calls[3][0]).toBe('/api/tasks/task%201/cancel');
+    expect(mocks.request.mock.calls[3][1]).toBe('POST');
+    expect(TaskCancelRequestSchema.parse(JSON.parse(mocks.request.mock.calls[3][2]))).toEqual({
+      idempotencyKey: 'key-cancel',
+    });
+
+    await repository.action('tasks', { ...item, status: 'waiting_user', actions: ['resume'] }, 'resume', '', 'key-resume');
+    expect(mocks.request.mock.calls[4][0]).toBe('/api/tasks/task%201/resume');
+    expect(mocks.request.mock.calls[4][1]).toBe('POST');
+    expect(TaskResumeRequestSchema.parse(JSON.parse(mocks.request.mock.calls[4][2]))).toEqual({
+      idempotencyKey: 'key-resume',
+    });
   });
 
   it('refreshes successful mutations without clearing selected detail and retains failed edits', async () => {
@@ -163,12 +171,13 @@ describe('Harmony task management', () => {
     expect(model.editing).toBe(false); expect(model.priority).toBe('high'); expect(model.dueAt).toBe(1234);
     mocks.request.mockResolvedValueOnce('{}').mockImplementationOnce(async () => {
       expect(model.selected).toBe(selected);
-      return JSON.stringify({ ...detail(), task: { ...detail().task, version: 4, phase: 'active' } });
+      return JSON.stringify({ ...detail(), status: 'completed', task: { ...detail().task, version: 4, status: 'completed' } });
     });
-    await model.action('move:active', '');
-    expect(model.selected).toMatchObject({ status: 'active', version: 4 });
+    await model.action('complete', '');
+    expect(model.selected).toMatchObject({ status: 'completed', version: 4 });
     expect(model.error).toBe(''); expect(model.busy).toBe(false);
   });
+
   it('opens the run identity returned by the Gateway, independently of the order of the run history', async () => {
     const automation = { id: 'automation', name: 'Daily', enabled: true,
       trigger: { kind: 'schedule', schedule: { kind: 'cron', expr: '0 9 * * *' } },
@@ -189,11 +198,13 @@ describe('Harmony task management', () => {
   it('supports pausing, resuming, stopping active runs, and projects presentation status on list items', async () => {
     const repository = new XopcWorkspaceRepository();
     const response = detail();
-    response.allowedCommands = ['add_wait', 'resolve_wait', 'move'];
-    response.presentation = { status: 'needsUser', reason: 'Approve release' };
+    response.status = 'waiting_user';
+    response.task.status = 'waiting_user';
+    response.allowedCommands = ['add_wait', 'resolve_wait', 'cancel'];
+    response.presentation = { status: 'waiting_user', reason: 'Approve release' };
     response.runs = [{ id: 'run-active', contractVersion: 2, version: 4, status: 'running' }];
     const item = taskDetailItem(response);
-    expect(item.displayStatus).toBe('needsUser');
+    expect(item.displayStatus).toBe('waiting_user');
     expect(item.statusReason).toBe('Approve release');
     expect(item.needsAttention).toBe(true);
 
@@ -215,5 +226,4 @@ describe('Harmony task management', () => {
       JSON.stringify({ expectedVersion: 4, reason: 'Cancelled from mobile' }),
     );
   });
-
 });

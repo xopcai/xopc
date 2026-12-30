@@ -1,5 +1,5 @@
 import type { TaskContract, TaskForbiddenAction } from '@xopcai/gateway-contract';
-import { Moon, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 
 import { formatMediumDateTime } from '@/lib/date-formatters';
 
@@ -47,11 +47,10 @@ export function TaskDelegationBoundary({
 }) {
   const policy = contract?.delegationPolicy;
   if (!policy) return null;
-  const isOvernight = policy.executionMode === 'overnight';
   const budgetText = policy.budget ? formatBudgetLimit(policy.budget, language === 'zh') : undefined;
   const forbidden = policy.forbidden ?? [];
   const stageAllExternal = policy.scope?.outboxPolicy === 'stage_all_external';
-  if (!isOvernight && !budgetText && forbidden.length === 0 && !stageAllExternal) return null;
+  if (!budgetText && forbidden.length === 0 && !stageAllExternal) return null;
 
   const zh = language === 'zh';
   const redlines = [
@@ -66,16 +65,14 @@ export function TaskDelegationBoundary({
     >
       <div className="flex items-center gap-2.5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-fg" aria-hidden>
-          {isOvernight ? <Moon className="size-4" /> : <ShieldCheck className="size-4" />}
+          <ShieldCheck className="size-4" />
         </span>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-fg">
-            {isOvernight ? (zh ? '过夜委托边界' : 'Overnight delegation') : (zh ? '委托执行边界' : 'Delegation boundaries')}
+            {zh ? '委托执行边界' : 'Delegation boundaries'}
           </h2>
           <p className="mt-0.5 text-xs text-fg-muted">
-            {isOvernight
-              ? (zh ? '按以下边界自主推进，本机防睡眠保活' : 'Runs autonomously within these boundaries with sleep protection.')
-              : (zh ? '系统在执行边界内推进，不越权操作' : 'Runs strictly within these boundaries.')}
+            {zh ? '系统在执行边界内推进，不越权操作' : 'Runs strictly within these boundaries.'}
           </p>
         </div>
       </div>

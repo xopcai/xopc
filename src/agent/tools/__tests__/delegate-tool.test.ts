@@ -64,9 +64,9 @@ describe('delegate_task allowlist', () => {
     expect(DELEGATE_BLOCKED_TOOLS.has('wait_async')).toBe(true);
   });
 
-  it('cannot grant write or shell tools to an independent reviewer', () => {
-    expect(delegateToolNames('review', ['exec_command', 'apply_patch', 'read_file', 'delegate_task'])).toEqual(['read_file']);
-    expect(delegateToolNames('implement', ['exec_command', 'delegate_task', 'managed_job', 'wait_async', 'unknown'])).toEqual(['exec_command']);
+  it('cannot grant write or shell tools to a readonly subagent', () => {
+    expect(delegateToolNames('readonly', ['exec_command', 'apply_patch', 'read_file', 'delegate_task'])).toEqual(['read_file']);
+    expect(delegateToolNames('coding', ['exec_command', 'delegate_task', 'managed_job', 'wait_async', 'unknown'])).toEqual(['exec_command']);
   });
 
   it('strips blocked names from a requested toolset', () => {
@@ -107,8 +107,8 @@ describe('delegate_subagent parallel and async execution', () => {
     }));
 
     const [first, second] = await Promise.all([
-      tool.execute('c1', { mode: 'read', goal: 'inspect-a' }),
-      tool.execute('c2', { mode: 'read', goal: 'inspect-b' }),
+      tool.execute('c1', { mode: 'readonly', goal: 'inspect-a' }),
+      tool.execute('c2', { mode: 'readonly', goal: 'inspect-b' }),
     ]);
 
     expect({

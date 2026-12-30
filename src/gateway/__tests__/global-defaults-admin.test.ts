@@ -32,7 +32,6 @@ describe('global defaults admin', () => {
       'music_generation',
       'video_draft',
       'task_collaboration',
-      'research_checkpoint',
       'request_secret',
       'xopc_use',
       'xopc_settings',

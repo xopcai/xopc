@@ -77,7 +77,6 @@ describe('openXopcDatabase', () => {
         'task_run_receipts',
         'task_waits',
         'context_edges',
-        'task_authority_grants',
         'domain_outbox',
         'context_snapshots',
         'interaction_states',
@@ -113,6 +112,10 @@ describe('openXopcDatabase', () => {
     expect(tables).not.toContain('rsi_capability_candidates');
     expect(tables).not.toContain('rsi_capability_telemetry');
     expect(tables).not.toContain('rsi_skill_invocations');
+    expect(tables).not.toContain('task_authority_grants');
+    expect(tables).not.toContain('task_dependencies');
+    expect(tables).not.toContain('task_run_feedback');
+    expect(tables).not.toContain('research_checkpoints');
     expect(tables).not.toContain('local_app_feeds');
     expect(tables).not.toContain('local_app_recipes');
     expect(tables).not.toContain('local_app_recipe_runs');

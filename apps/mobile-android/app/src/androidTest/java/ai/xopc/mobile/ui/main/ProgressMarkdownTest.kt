@@ -24,7 +24,7 @@ class ProgressMarkdownTest {
 
   @Test fun taskDetailRendersBodyAsMarkdown() {
     val task = ProgressTask("task-1", "Write report", "## Summary\n\n**Complete** the report.",
-      "active", null, 1000L, null, null)
+      "running", 1000L, null, null)
     val state = mutableStateOf(ProgressUiState(gatewayId = "markdown-test", tasks = listOf(task)))
     composeTestRule.setContent {
       ProgressScreen(state.value, PaddingValues(), {}, {}, { id ->
@@ -37,8 +37,8 @@ class ProgressMarkdownTest {
     composeTestRule.onNodeWithText("Complete the report.").assertExists()
   }
 
-  @Test fun closedTaskUsesChineseResolutionAndPriorityInDetail() {
-    val task = ProgressTask("task-closed", "整理报告", "报告内容", "closed", "done",
+  @Test fun closedTaskUsesChineseStatusAndPriorityInDetail() {
+    val task = ProgressTask("task-closed", "整理报告", "报告内容", "completed",
       1000L, 1000L, null, priority = "high")
     val state = mutableStateOf(ProgressUiState(gatewayId = "chinese-test", tasks = listOf(task)))
     val configuration = Configuration(composeTestRule.activity.resources.configuration).apply {

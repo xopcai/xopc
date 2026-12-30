@@ -53,7 +53,7 @@ class ChatHeaderChromeTest {
       ConversationContext(
         conversationId = "c2",
         project = ContextWorkItem("p1", "xopc"),
-        task = ContextWorkItem("t1", "优化顶栏", "review"),
+        task = ContextWorkItem("t1", "优化顶栏", "waiting_user"),
         environment = ContextEnvironment("managed_worktree", "/tmp", true, "feat/header"),
         sources = emptyList(),
         sourcesHasMore = false,
@@ -65,7 +65,7 @@ class ChatHeaderChromeTest {
     )!!
     assertTrue(projectTask.hasProject)
     assertEquals("xopc", projectTask.projectTitle)
-    assertEquals("优化顶栏 · 待验收", projectTask.taskText)
+    assertEquals("优化顶栏 · 待你处理", projectTask.taskText)
     assertTrue(projectTask.needsAttention)
     assertNull(projectTask.environmentTag)
 
@@ -80,8 +80,8 @@ class ChatHeaderChromeTest {
         unavailableSections = emptyList(),
         workingDirectoryLocked = true,
         delegatedTasks = listOf(
-          ContextDelegatedTask("t1", "A", "active", "running"),
-          ContextDelegatedTask("t2", "B", "review", null),
+          ContextDelegatedTask("t1", "A", "running", "running"),
+          ContextDelegatedTask("t2", "B", "waiting_user", null),
         ),
         delegatedTaskCount = 2,
       ),

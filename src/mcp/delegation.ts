@@ -336,8 +336,7 @@ export function registerMcpDelegation(dispatcher: CapabilityDispatcher, deps: Mc
           targetId: ref.id, title: ref.title, role: 'reference', pinned: true, retrievalPolicy: {}, metadata: { kind: ref.kind },
         })),
         contract: {
-          objective, expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-          approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'verified_then_review', outputDestinations: [],
+          objective, outputDestinations: [],
         },
         activation: { mode: 'start', executor: { kind: 'agent', agentId: executor } },
       }), { kind: 'integration', id: context.principalId }, {

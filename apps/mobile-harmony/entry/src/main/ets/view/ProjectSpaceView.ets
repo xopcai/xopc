@@ -7,6 +7,7 @@ import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcMobileRoute } from '../model/home';
 import { XopcNoteIndexEntry } from '../model/note';
+import { isTerminalTaskStatus } from '../common/taskManagement';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { XopcSessionItem } from '../model/chat';
 import { XopcProjectSpaceViewModel } from '../viewmodel/projectSpaceViewModel';
@@ -28,7 +29,7 @@ export struct XopcProjectSpaceView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param projectId: string = '';
   @Computed get continuingTasks(): XopcWorkspaceItem[] {
-    return this.model.tasks.filter((item: XopcWorkspaceItem): boolean => item.status !== 'closed').slice(0, 3);
+    return this.model.tasks.filter((item: XopcWorkspaceItem): boolean => !isTerminalTaskStatus(item.status)).slice(0, 3);
   }
   @Event onExit: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
@@ -53,23 +54,13 @@ export struct XopcProjectSpaceView {
   }
 
   private taskStatus(status: string): ResourceStr {
-    if (status === 'needsUser' || status === 'needs_user') return $r('app.string.task_status_needs_user');
-    if (status === 'failed') return $r('app.string.status_failed');
-    if (status === 'blocked') return $r('app.string.task_execution_blocked');
-    if (status === 'paused') return $r('app.string.paused');
-    if (status === 'running') return $r('app.string.status_running');
-    if (status === 'verifying') return $r('app.string.task_execution_verifying');
     if (status === 'queued') return $r('app.string.status_queued');
-    if (status === 'allocating') return $r('app.string.task_status_allocating');
-    if (status === 'waiting') return $r('app.string.task_execution_waiting');
+    if (status === 'running') return $r('app.string.status_running');
+    if (status === 'waiting_user') return $r('app.string.task_status_waiting_user');
+    if (status === 'completed') return $r('app.string.task_status_completed');
+    if (status === 'failed') return $r('app.string.status_failed');
     if (status === 'cancelled') return $r('app.string.status_cancelled');
-    if (status === 'completed' || status === 'done') return $r('app.string.task_status_completed');
-    if (status === 'ended') return $r('app.string.task_status_ended');
-    if (status === 'closed') return $r('app.string.task_phase_closed');
-    if (status === 'in_progress' || status === 'active') return $r('app.string.task_phase_in_progress');
-    if (status === 'ready') return $r('app.string.task_phase_ready');
-    if (status === 'review') return $r('app.string.task_phase_review');
-    return $r('app.string.task_phase_backlog');
+    return status;
   }
 
   @Builder

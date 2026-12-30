@@ -2737,8 +2737,8 @@ private class MainContentScope(
             val activeTaskRecord = if (isTaskChatBottom) {
               activeChatConnection.progress.detailTask?.takeIf { it.id == activeChatConnection.taskConversationTaskId }
             } else null
-            val activeTaskPhaseLower = activeTaskRecord?.phase?.trim()?.lowercase().orEmpty()
-            val taskChatNeedsAttention = activeTaskPhaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
+            val activeTaskStatusLower = activeTaskRecord?.displayStatus?.trim()?.lowercase().orEmpty()
+            val taskChatNeedsAttention = activeTaskRecord?.needsUserAttention == true || activeTaskStatusLower in setOf("waiting_user", "failed")
             val canUseSideChat = sideChats != null && !isAssistantBottom && !isAutomationBottom &&
               bottomSelectedSummary?.isLocalDraft != true &&
               activeChatConnection.selectedConversationId != null
@@ -2774,7 +2774,7 @@ private class MainContentScope(
                 if (isTaskChatBottom) {
                   TaskDetailsTip(
                     onOpen = { closeKeyboard(); taskDetailsOpen = true },
-                    phase = activeTaskRecord?.phase ?: activeChatConnection.context?.task?.phase,
+                    status = activeTaskRecord?.displayStatus ?: activeChatConnection.context?.task?.status,
                   )
                   val taskProjectName = activeChatConnection.context?.project?.title?.takeIf(String::isNotBlank)
                     ?: activeChatConnection.progress.projects.firstOrNull { it.id == activeTaskRecord?.projectId }?.name?.takeIf(String::isNotBlank)

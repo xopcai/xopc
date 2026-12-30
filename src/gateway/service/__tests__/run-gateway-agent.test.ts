@@ -114,13 +114,11 @@ describe('runGatewayAgent', () => {
       if (!catalog.get('main')) catalog.create({ id: 'main', enabled: true, profile: { name: 'Main' } }, { ready: true });
       catalog.markProvisioned('main');
       const created = new TaskApplicationService().create(TaskCreateRequestSchema.parse({
-        idempotencyKey: 'gateway-origin-task', title: 'Origin task', contract: { ...defineTaskContract('Work'), acceptancePolicy: 'manual', outputDestinations: [] },
-        activation: { mode: 'capture', phase: 'ready' } }));
+        idempotencyKey: 'gateway-origin-task', title: 'Origin task', contract: { ...defineTaskContract('Work'), outputDestinations: [] },
+        activation: { mode: 'capture' } }));
       if (!created.ok) throw new Error('Expected task');
       const taskId = created.model.task.id;
       new TaskConversationRepository().activateExecutionSession({ taskId, conversationId, agentId: 'main' });
-      new TaskApplicationService().execute({ taskId, expectedVersion: created.model.task.version,
-        idempotencyKey: 'gateway-origin-move', command: { type: 'move', phase: 'backlog' } });
       const tasks = new TaskRepository();
       const before = tasks.require(taskId);
       const start = vi.spyOn(TaskRunCoordinator, 'start');
@@ -143,7 +141,6 @@ describe('runGatewayAgent', () => {
         expect(start).toHaveBeenCalledWith(expect.objectContaining({ inputOrigin: { type: 'system', source },
           context: expect.objectContaining({ taskId, triggerKind: 'user' }) }));
         expect(tasks.require(taskId)).toEqual(before);
-        expect(tasks.automaticStartAllowed(taskId)).toBe(false);
         expect(new TaskRunRepository().listByTask(taskId)).toEqual([]);
       } finally { start.mockRestore(); }
     });
@@ -225,7 +222,7 @@ describe('runGatewayAgent', () => {
     const conversationId = 'd3dcfc3b-3238-4056-8feb-c95014705996';
     const task = new TaskApplicationService().create(TaskCreateRequestSchema.parse({ idempotencyKey: 'startup-task',
       title: 'Read Slack', body: 'Read Slack', originConversationId: conversationId,
-      contract: { ...defineTaskContract('Read Slack'), acceptancePolicy: 'manual', outputDestinations: [] },
+      contract: { ...defineTaskContract('Read Slack'), outputDestinations: [] },
       activation: { mode: 'start', executor: { kind: 'agent', agentId: 'main' } } }));
     if (!task.ok || !task.runId) throw new Error('Task fixture must start');
     insertSessionInput({ id: 'startup-origin', conversationId, clientMessageId: 'startup-origin', taskRunId: task.runId,

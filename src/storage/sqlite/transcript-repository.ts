@@ -10,6 +10,7 @@ import type { CompactionBoundarySummary } from '../../session/types.js';
 import {
   buildSessionContextForLlm,
   isRuntimeOnlyTranscriptMessage,
+  isTranscriptSideChatOriginEntry,
   type TranscriptStoredRow,
   type XopcTranscriptCompactionEntry,
 } from '../../session/session-context-for-llm.js';
@@ -276,19 +277,66 @@ export function appendCompactionBoundaryIfUnchanged(
   conversationId: string,
   expected: Pick<CompactionSourceSnapshot, 'transcriptId' | 'lastSeq'> & { fingerprint?: string },
   row: Omit<XopcTranscriptCompactionEntry, 'baseSeq'>,
+  options?: { allowTailAppends?: boolean },
 ): TranscriptEntryRow | null {
   return runSqliteWriteTransaction((db) => {
     const transcriptId = readCurrentTranscriptId(db, conversationId);
     if (!transcriptId) throw new Error(`Session not found: ${conversationId}`);
     if (transcriptId !== expected.transcriptId) return null;
     const currentLastSeq = nextSeq(db, transcriptId) - 1;
-    if (currentLastSeq !== expected.lastSeq) return null;
-    if (expected.fingerprint) {
-      const rows = db.prepare('SELECT entry_id, seq, payload_json, created_at FROM transcript_entries WHERE transcript_id = ? ORDER BY seq ASC')
-        .all(transcriptId) as TranscriptEntryRow[];
-      if (compactionRowsFingerprint(rows) !== expected.fingerprint) return null;
+    const allowTailAppends = options?.allowTailAppends === true;
+    if (!allowTailAppends) {
+      if (currentLastSeq !== expected.lastSeq) return null;
+      if (expected.fingerprint) {
+        const rows = db.prepare('SELECT entry_id, seq, payload_json, created_at FROM transcript_entries WHERE transcript_id = ? ORDER BY seq ASC')
+          .all(transcriptId) as TranscriptEntryRow[];
+        if (compactionRowsFingerprint(rows) !== expected.fingerprint) return null;
+      }
+      const boundary = { ...row, baseSeq: expected.lastSeq };
+      const inserted = insertEntry(db, { transcriptId, conversationId, row: boundary });
+      const now = Date.now();
+      db.prepare(
+        `UPDATE sessions SET
+          message_count = ?,
+          estimated_tokens = ?,
+          compacted_count = compacted_count + 1,
+          updated_at = ?,
+          last_accessed_at = ?,
+          last_interaction_at = ?
+         WHERE conversation_id = ?`,
+      ).run(boundary.messages.length, boundary.tokensAfter, now, now, now, conversationId);
+      return inserted;
     }
-    const boundary = { ...row, baseSeq: expected.lastSeq };
+
+    if (currentLastSeq < expected.lastSeq) return null;
+    const rows = db.prepare(
+      `SELECT entry_id, transcript_id, seq, entry_kind, role, payload_json, created_at
+       FROM transcript_entries
+       WHERE transcript_id = ?
+       ORDER BY seq ASC`,
+    ).all(transcriptId) as TranscriptEntryRow[];
+    const prefixRows = rows.filter((entry) => entry.seq <= expected.lastSeq);
+    if ((prefixRows.at(-1)?.seq ?? 0) !== expected.lastSeq) return null;
+    if (expected.fingerprint && compactionRowsFingerprint(prefixRows) !== expected.fingerprint) return null;
+
+    const tailRows = rows.filter((entry) => entry.seq > expected.lastSeq);
+    let boundary: XopcTranscriptCompactionEntry = { ...row, baseSeq: expected.lastSeq };
+    if (tailRows.length > 0) {
+      const tailStoredRows: TranscriptStoredRow[] = [];
+      for (const tailRow of tailRows) {
+        if (tailRow.entry_kind === 'compaction') return null;
+        const storedRow = transcriptEntryRowToStoredRow(tailRow);
+        if (isTranscriptSideChatOriginEntry(storedRow)) return null;
+        tailStoredRows.push(storedRow);
+      }
+      const carriedMessages = buildSessionContextForLlm([boundary, ...tailStoredRows]);
+      boundary = {
+        ...boundary,
+        messages: carriedMessages,
+        tokensAfter: estimateTokensFromMessages(carriedMessages),
+      };
+    }
+
     const inserted = insertEntry(db, { transcriptId, conversationId, row: boundary });
     const now = Date.now();
     db.prepare(

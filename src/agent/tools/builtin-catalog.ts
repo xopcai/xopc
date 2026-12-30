@@ -364,18 +364,6 @@ export const BUILTIN_TOOL_CATALOG = [
       zh: '在任务执行期间读取交接上下文并同步进度或提问。',
     },
   },
-  {
-    id: 'research_checkpoint',
-    category: 'orchestration',
-    exposure: 'eager',
-    readOnly: true,
-    scope: 'subagent_research',
-    promptSummary: 'Persist verified intermediate findings and next steps inside research sub-agents',
-    description: {
-      en: 'Save intermediate research findings and remaining steps inside research sub-agents.',
-      zh: '在研究子智能体中保存阶段性调研结果与待办步骤。',
-    },
-  },
 
   // 5. Personal assistant proactivity & inbox (Ada only)
   {

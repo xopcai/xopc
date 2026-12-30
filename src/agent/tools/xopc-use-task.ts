@@ -6,14 +6,11 @@ import {
   TaskContextInputSchema,
   TaskRunCancelInputSchema,
   TaskRunCancelOutputSchema,
-  TaskRunFeedbackInputSchema,
-  TaskRunFeedbackOutputSchema,
   TaskWorkspaceDestinationSchema,
   type TaskCommand,
   type TaskPriority,
 } from '@xopcai/gateway-contract';
 
-import { normalizeSpecialistRequirements } from '@xopcai/gateway-contract';
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
 import { resolveProjectAgentId } from '../../projects/index.js';
@@ -31,8 +28,8 @@ import { TaskApplicationService } from '../../tasks/task-application-service.js'
 import { TaskCollaborationRepository, type TaskCollaborationKind } from '../../tasks/task-collaboration-repository.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { TaskDeletionService } from '../../tasks/task-deletion-service.js';
-import { parseTaskConversationExcerpts, parseTaskHandoffReferences } from '../../tasks/task-handoff.js';
-import { hasUnlocalizedTaskText, resolveTaskLocale } from '../../tasks/task-language.js';
+import { parseTaskHandoffReferences } from '../../tasks/task-handoff.js';
+import { resolveTaskLocale } from '../../tasks/task-language.js';
 import { isTaskNotificationPreference, taskNotificationContext } from '../../tasks/task-notification-preference.js';
 import { isTaskVisibility, taskVisibilityContext } from '../../tasks/task-visibility.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
@@ -55,10 +52,10 @@ import {
 
 const TASK_PRIORITIES = new Set<TaskPriority>(['low', 'normal', 'high', 'critical']);
 const TASK_COMMANDS = new Set<TaskCommand['type']>([
-  'retry_allocation', 'mark_ready', 'start', 'request_review', 'close', 'reopen',
+  'start', 'resume', 'complete', 'cancel', 'reopen',
   'add_wait', 'resolve_wait', 'revise_contract',
 ]);
-const TASK_CREATE_MODES = new Set(['capture', 'start', 'allocate'] as const);
+const TASK_CREATE_MODES = new Set(['capture', 'start'] as const);
 
 export async function handleDirectTaskRead(
   details: XopcUseDetails,
@@ -104,7 +101,8 @@ export async function handleDirectTaskRead(
             ...result,
             model: {
               task: result.task,
-              operationalState: result.operationalState,
+              status: result.status,
+              presentation: result.presentation,
               attention: result.attention,
               allowedCommands: result.allowedCommands,
             },
@@ -156,7 +154,8 @@ export async function handleTask(
       || (main && !['question', 'answer', 'instruction'].includes(kind))) {
       return { ok: false, error: 'Message kind is not allowed for this Agent role' };
     }
-    if (main && tasks.get(taskId)?.phase === 'closed') return { ok: false, error: 'Task is closed' };
+    const taskStatus = tasks.get(taskId)?.status;
+    if (main && (taskStatus === 'completed' || taskStatus === 'cancelled')) return { ok: false, error: 'Task is closed' };
     if (worker && kind === 'question') {
       const workerRun = active?.runId ? runs.get(active.runId) : runs.getActiveRoot(taskId);
       if (mcpDelegatedRunPrincipal(workerRun)) {
@@ -265,38 +264,10 @@ export async function handleTask(
     }
     const locale = args.locale === undefined ? undefined : enumValue(args.locale, new Set(['en', 'zh'] as const));
     if (args.locale !== undefined && !locale) return { ok: false, error: 'Invalid locale' };
-    const dependsOnTaskIds = args.dependsOnTaskIds === undefined ? [] : stringArray(args.dependsOnTaskIds);
-    if (!dependsOnTaskIds) return { ok: false, error: 'Invalid dependsOnTaskIds' };
     const responseLanguage = resolveResponseLanguageForSession(deps.getConfig?.(), deps.getCurrentConversationId?.());
     const taskLocale = locale ?? (responseLanguage === 'auto'
       ? resolveTaskLocale({ title: objective }) : responseLanguage === 'zh-CN' ? 'zh' : 'en');
-    const baseContract = defineTaskContract(objective, taskLocale);
-    const contractFields = [
-      'expectedOutputs',
-      'workspaceOutputs',
-      'acceptanceCriteria',
-      'constraints',
-      'approvalRequired',
-      'assumptions',
-      'risks',
-    ] as const;
-    const contract: typeof baseContract & { workspaceOutputs?: string[] } = { ...baseContract };
-    for (const field of contractFields) {
-      if (args[field] === undefined) continue;
-      const value = taskTextList(args[field]);
-      if (!value) return { ok: false, error: `Invalid ${field}: pass a flat list of strings or omit this optional field` };
-      if (hasUnlocalizedTaskText(value, taskLocale)) {
-        return {
-          ok: false,
-          error: `Write ${field} in Simplified Chinese to match the task language. Preserve all requirements, paths, URLs and proper nouns; translate only explanatory prose.`,
-        };
-      }
-      contract[field] = value;
-    }
-    const acceptancePolicy = args.acceptancePolicy ?? 'verified_auto';
-    if (!['verified_auto', 'verified_then_review', 'manual'].includes(String(acceptancePolicy))) {
-      return { ok: false, error: 'Invalid acceptancePolicy' };
-    }
+    const contract = defineTaskContract(objective);
     const originConversationId = deps.getCurrentConversationId?.();
     const workspaceAgentId = originConversationId ? deps.getCurrentAgentId?.() : undefined;
     const workspaceId = projectId ? `project:${projectId}` : workspaceAgentId ? `agent:${workspaceAgentId}` : '';
@@ -330,21 +301,16 @@ export async function handleTask(
     if (!sourceRefs || sourceRefs.some(ref => !['result', 'note', 'task', 'file'].includes(ref.kind))) {
       return { ok: false, error: 'Invalid selected task sourceRefs' };
     }
-    if (args.conversationExcerpts !== undefined && (createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
-      return { ok: false, error: 'Selected conversation excerpts require a Personal Task submission' };
-    }
     const notificationPreference = args.notificationPreference;
     if (notificationPreference !== undefined && (!isTaskNotificationPreference(notificationPreference)
-      || createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
+      || !originConversationId || !isAssistantConversation(originConversationId))) {
       return { ok: false, error: 'Notification preferences require a Personal Task submission' };
     }
     const visibility = args.visibility;
     if (visibility !== undefined && (!isTaskVisibility(visibility)
-      || createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
+      || !originConversationId || !isAssistantConversation(originConversationId))) {
       return { ok: false, error: 'Task visibility requires a Personal Task submission' };
     }
-    const conversationExcerpts = parseTaskConversationExcerpts(originConversationId, args.conversationExcerpts, config);
-    if (!conversationExcerpts) return { ok: false, error: 'Use exact visible passages and entry IDs from this conversation for selected excerpts' };
     const input = {
       idempotencyKey: trimString(args.idempotencyKey) ?? randomUUID(),
       title: trimString(args.title) ?? objective,
@@ -352,15 +318,14 @@ export async function handleTask(
       priority: priority ?? ('normal' as const),
       ...(dueAt === undefined ? {} : { dueAt }),
       ...(projectId ? { projectId } : {}),
-      ...(createMode !== 'allocate' ? { delegateAgentId: agentId } : {}),
+      delegateAgentId: agentId,
       ...(originConversationId ? { originConversationId } : {}),
       locale: taskLocale,
       contract: {
         ...contract,
-        acceptancePolicy: acceptancePolicy as 'verified_auto' | 'verified_then_review' | 'manual',
+        ...(trimString(args.body) ? { brief: trimString(args.body) } : {}),
         outputDestinations: outputDestinations.flatMap(target => (target.success ? [target.data] : [])),
       },
-      dependencies: dependsOnTaskIds,
       context: [
         ...(args.includeConversationContext === false ? [] : conversationId ? [{
           targetKind: 'session' as const,
@@ -382,24 +347,13 @@ export async function handleTask(
           ? [taskNotificationContext(originConversationId, notificationPreference)] : []),
         ...(originConversationId && visibility === 'ephemeral'
           ? [taskVisibilityContext('ephemeral')] : []),
-        ...conversationExcerpts.map(excerpt => ({
-          targetKind: 'source' as const,
-          targetId: `conversation-excerpt:${excerpt.entryId}`,
-          role: 'input' as const,
-          pinned: true,
-          retrievalPolicy: { currentAuthorizationRequired: true },
-          metadata: { kind: 'task_conversation_excerpt', excerpt },
-        })),
       ],
-      authorityGrants: [],
-      activation: createMode === 'allocate'
-        ? { mode: 'allocate' as const, requirements: normalizeSpecialistRequirements(args.requirements) }
-        : createMode === 'capture'
-          ? { mode: 'capture' as const, phase: 'backlog' as const }
-          : { mode: 'start' as const, executor: { kind: 'agent' as const, agentId } },
+      activation: createMode === 'capture'
+        ? { mode: 'capture' as const }
+        : { mode: 'start' as const, executor: { kind: 'agent' as const, agentId } },
     };
     if (dryRun) {
-      return { ok: true, dryRun: true, action: 'create_task', createMode, input, dependsOnTaskIds };
+      return { ok: true, dryRun: true, action: 'create_task', createMode, input };
     }
     const capabilityContext: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
@@ -420,30 +374,15 @@ export async function handleTask(
       const { ok, ...createdRest } = created;
       return { ok, error: created.reason, ...createdRest };
     }
-    const currentModel = createMode === 'allocate' ? new TaskReadModelProjector().get(created.model.task.id) ?? created.model : created.model;
+    const currentModel = new TaskReadModelProjector().get(created.model.task.id) ?? created.model;
     return {
       ok: true,
       task: currentModel.task,
-      operationalState: currentModel.operationalState,
+      status: currentModel.status,
+      presentation: currentModel.presentation,
       createMode,
-      allocation: currentModel.allocation,
       ...(created.runId ? { runId: created.runId } : {}),
     };
-  }
-
-  if (command === 'update_dependencies') {
-    const id = trimString(args.taskId) ?? trimString(args.id);
-    const expectedVersion = finiteNumber(args.expectedVersion);
-    const dependsOnTaskIds = stringArray(args.dependsOnTaskIds);
-    if (!id) return { ok: false, error: 'taskId is required' };
-    if (expectedVersion === undefined || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
-      return { ok: false, error: 'expectedVersion is required' };
-    }
-    if (!dependsOnTaskIds) return { ok: false, error: 'dependsOnTaskIds is required' };
-    if (dryRun) {
-      return { ok: true, dryRun: true, action: 'update_task_dependencies', taskId: id, expectedVersion, dependsOnTaskIds };
-    }
-    return invokeRelation('xopc.tasks.update_dependencies', { taskId: id, dependsOnTaskIds, expectedVersion });
   }
 
   if (command === 'add_context') {
@@ -521,7 +460,8 @@ export async function handleTask(
     return {
       ok: true,
       task: result.model.task,
-      operationalState: result.model.operationalState,
+      status: result.model.status,
+      presentation: result.model.presentation,
       command: parsedCommand.data,
       ...(result.runId ? { runId: result.runId } : {}),
     };
@@ -537,24 +477,6 @@ export async function handleTaskRun(
   deps: XopcUseToolDeps,
   capabilities: CapabilityDispatcher,
 ): Promise<unknown> {
-  if (command === 'feedback') {
-    const input = TaskRunFeedbackInputSchema.parse({ id: args.runId ?? args.id, rating: args.rating, reason: args.reason });
-    if (dryRun) return { ok: true, dryRun: true, action: 'task_run_feedback', input };
-    const caller: CapabilityContext = {
-      principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
-      surface: 'agent',
-      scopes: ['tasks.write'],
-      actor: { kind: 'agent', id: deps.getCurrentAgentId?.() },
-      authorize: deps.authorizeCapability ?? (() => true),
-    };
-    const operation = 'xopc.task_runs.feedback';
-    return TaskRunFeedbackOutputSchema.parse(await capabilities.call(
-      operation,
-      input,
-      caller,
-      { ...capabilities.describe(operation, caller), idempotencyKey: trimString(args.idempotencyKey) ?? randomUUID() },
-    ));
-  }
   if (command === 'cancel') {
     const input = TaskRunCancelInputSchema.parse({ id: args.runId ?? args.id, expectedVersion: args.expectedVersion, reason: args.reason });
     if (dryRun) {

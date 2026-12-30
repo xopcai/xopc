@@ -15,7 +15,7 @@ export function hasTaskDeliveryContent(detail: TaskDetail): boolean {
   if (deliverables.length > 0) return true;
   if (detail.context.some((item) => item.role === 'deliverable')) return true;
   if (currentTaskReceipt(detail)) return true;
-  return detail.task.phase === 'review';
+  return detail.status === 'completed';
 }
 
 /** Show usable deliverable locations without promoting execution claims to acceptance. */
@@ -46,10 +46,7 @@ export function TaskDeliverySummary({ detail, language }: { detail: TaskDetail; 
   const shortSummary = summary && summary.length <= 160 && !summary.includes('\n')
     && !/\b(?:Claim|Criterion|Research claim)\b|c-ac\d|Default criteria were not/i.test(summary) ? summary : undefined;
   const remainingEvidence = evidence.filter(item => !deliverableUris.has(item.uri));
-  const isReviewPending = detail.task.phase === 'review' && deliverables.length > 0;
-  const heading = isReviewPending
-    ? (zh ? `已生成 ${deliverables.length} 份成果，等待检查` : `${deliverables.length} ${deliverables.length === 1 ? 'deliverable' : 'deliverables'} ready for review`)
-    : (zh ? '交付结果' : 'Deliverables');
+  const heading = zh ? '交付结果' : 'Deliverables';
   return <section aria-label={zh ? '交付结果' : 'Deliverables'} className="rounded-xl bg-surface-panel p-4">
     <h2 id="task-results-heading" className="text-sm font-semibold text-fg">{heading}</h2>
     {shortSummary ? <p className="mt-2 break-words text-sm leading-6 text-fg-muted [overflow-wrap:anywhere]">{shortSummary}</p> : null}

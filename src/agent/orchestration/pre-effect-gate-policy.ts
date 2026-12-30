@@ -12,8 +12,7 @@ const log = createLogger('PreEffectGatePolicy');
 
 export interface TaskEffectLivenessState {
   task?: {
-    phase: string;
-    resolution?: string | null;
+    status: string;
   };
   run?: {
     status: string;
@@ -49,7 +48,7 @@ function readDefaultTaskState(config: TaskEffectGuardConfig): TaskEffectLiveness
   const run = config.taskRunId ? new TaskRunRepository().get(config.taskRunId) : undefined;
   const conversationState = new TaskConversationRepository().getState(config.taskId);
   return {
-    ...(task ? { task: { phase: task.phase, resolution: task.resolution } } : {}),
+    ...(task ? { task: { status: task.status } } : {}),
     ...(run ? { run: { status: run.status } } : {}),
     ...(conversationState
       ? {
@@ -112,9 +111,9 @@ export function createPreEffectGatePolicy(
       const state = (taskGuard.readState ?? (() => readDefaultTaskState(taskGuard)))();
       if (!state) return undefined;
 
-      if (!state.task || (state.task.phase === 'closed' && state.task.resolution !== 'done')) {
+      if (!state.task || state.task.status === 'cancelled' || state.task.status === 'completed') {
         terminated = true;
-        const phaseDesc = state.task ? `${state.task.phase}:${state.task.resolution ?? 'none'}` : 'missing';
+        const phaseDesc = state.task ? state.task.status : 'missing';
         log.warn(
           {
             conversationId: options.conversationId,

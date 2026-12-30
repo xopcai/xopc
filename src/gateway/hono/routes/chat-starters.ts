@@ -311,8 +311,7 @@ export function registerChatStarterRoutes(authenticated: Hono, deps: Authenticat
         return {
           taskId: task.id,
           title: task.title,
-          phase: task.phase,
-          operationalState: model.operationalState,
+          status: model.status,
           ...(model.attention[0]?.summary ? { attentionSummary: model.attention[0].summary } : {}),
           ...(recentFailure ? { recentFailure } : {}),
           ...(receipt?.nextAction ? { nextAction: receipt.nextAction } : {}),

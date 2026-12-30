@@ -314,7 +314,7 @@ export async function getSessionContextSummary(
     try {
       const taskId = new TaskConversationRepository().resolveActiveExecutionSession(conversationId)?.taskId;
       const task = taskId ? new TaskRepository().get(taskId) : undefined;
-      if (task) summary.work.task = { id: task.id, title: task.title.slice(0, 240), phase: task.phase };
+      if (task) summary.work.task = { id: task.id, title: task.title.slice(0, 240), status: task.status };
       else if (taskId) unavailable('work');
       const delegated = new TaskOriginRepository().list(conversationId, 20);
       const board = new TaskCollaborationRepository();

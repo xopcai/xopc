@@ -9,7 +9,7 @@ import { SWRConfig, type Cache } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/tasks/home-api', () => ({
-  fetchTask: vi.fn(async () => ({ task: {}, operationalState: 'waiting' })),
+  fetchTask: vi.fn(async () => ({ task: {}, status: 'waiting_user' })),
 }));
 
 import { fetchTask } from '@/features/tasks/home-api';

@@ -261,14 +261,14 @@ export function DispatchedAgentsPanel({
               <div key={task.taskId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-panel p-4 shadow-surface">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={cn('size-2 rounded-full', statusDot(task.traceStatus ?? task.sessionStatus ?? task.phase))} aria-hidden />
+                    <span className={cn('size-2 rounded-full', statusDot(task.traceStatus ?? task.sessionStatus ?? task.status))} aria-hidden />
                     <span className="truncate text-xs font-semibold text-fg">{task.title}</span>
                     {task.agentId && (
                       <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-medium text-accent-fg">
                         Agent: {task.agentId}
                       </span>
                     )}
-                    <span className="font-mono text-[11px] text-fg-subtle">{task.phase}</span>
+                    <span className="font-mono text-[11px] text-fg-subtle">{task.status}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-fg-subtle">
                     {task.generations !== undefined && <span>{task.generations} {t('steps', '步')}</span>}

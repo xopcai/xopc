@@ -12,6 +12,7 @@ import { selectOverviewTasks } from '@/features/projects/project-overview-model'
 import { taskCopy } from '@/features/tasks/task-copy';
 import { taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { taskTextForDisplay } from '@/features/tasks/task-result-presentation';
+import { formatTaskStatus } from '@/features/tasks/task-status';
 import { messages } from '@/i18n/messages';
 import { withReturnTo } from '@/lib/navigation-return';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -62,26 +63,24 @@ export function ProjectPreview({
   };
   const taskHref = (id: string) => taskDetailModalHref(origin, id);
   const tasks = view?.tasks ?? [];
-  const counts = { moving: 0, ready: 0, waiting: 0, needsUser: 0, done: 0 };
+  const counts = { moving: 0, queued: 0, needsUser: 0, failed: 0, done: 0 };
   for (const task of tasks) {
-    if (task.phase === 'closed') {
-      if (task.resolution === 'done') counts.done++;
-    } else if (needsUser(task)) counts.needsUser++;
-    else if (['queued', 'running', 'verifying'].includes(task.operationalState))
-      counts.moving++;
-    else if (['waiting', 'blocked'].includes(task.operationalState))
-      counts.waiting++;
-    else counts.ready++;
+    if (task.status === 'completed') counts.done++;
+    else if (task.status === 'cancelled') continue;
+    else if (task.status === 'waiting_user' || needsUser(task)) counts.needsUser++;
+    else if (task.status === 'failed') counts.failed++;
+    else if (task.status === 'running') counts.moving++;
+    else counts.queued++;
   }
   const countLabels = {
-    moving: zh ? '进行中' : 'In progress',
-    ready: zh ? '待处理' : 'To do',
-    waiting: zh ? '等待中' : 'Waiting',
+    moving: zh ? '执行中' : 'Running',
+    queued: zh ? '排队中' : 'Queued',
     needsUser: zh ? '等你处理' : 'Needs you',
+    failed: zh ? '已失败' : 'Failed',
     done: zh ? '已完成' : 'Completed',
   };
   const openIds = new Set(
-    tasks.filter((task) => task.phase !== 'closed').map((task) => task.id),
+    tasks.filter((task) => task.status !== 'completed' && task.status !== 'cancelled').map((task) => task.id),
   );
   const attention = (view?.blockers ?? [])
     .filter((item) => openIds.has(item.taskId))
@@ -99,10 +98,7 @@ export function ProjectPreview({
   const currentTasks = selectOverviewTasks(tasks, tasks.length)
     .sort(
       (a, b) =>
-        Number(
-          ['queued', 'running', 'verifying'].includes(b.operationalState),
-        ) -
-        Number(['queued', 'running', 'verifying'].includes(a.operationalState)),
+        Number(b.status === 'running') - Number(a.status === 'running'),
     )
     .slice(0, 3);
   const progress = [
@@ -220,8 +216,8 @@ export function ProjectPreview({
                   ? '尚未关联任务，可在项目中添加下一步工作。'
                   : 'No tasks linked yet. Add the next piece of work in the project.'
                 : zh
-                  ? `${counts.moving} 项任务正在推进，${counts.needsUser} 项等你处理，${counts.waiting} 项等待中。`
-                  : `${counts.moving} in progress, ${counts.needsUser} need your input, ${counts.waiting} waiting.`}
+                  ? `${counts.moving} 项执行中，${counts.needsUser} 项等你处理，${counts.queued} 项排队中。`
+                  : `${counts.moving} running, ${counts.needsUser} need your input, ${counts.queued} queued.`}
             </p>
             {view.digest.recommendedAction && (
               <p className="break-words text-sm leading-6 text-fg-muted">
@@ -303,10 +299,7 @@ export function ProjectPreview({
                         {task.title}
                       </p>
                       <p className="mt-1 text-xs text-fg-muted">
-                        {pm.board.phases[task.phase]}
-                        {task.operationalState !== 'idle'
-                          ? ` · ${pm.board.operationalStates[task.operationalState]}`
-                          : ''}
+                        {formatTaskStatus(task.status, language)}
                       </p>
                     </Link>
                   </li>

@@ -15,7 +15,7 @@ const WorktreeDeliverySchema = Type.Object({
   ], {
     description: 'inspect (review complete diff + test integrity), apply (conflict-check, auto-checkpoint parent, apply changes, optionally clean up worktree), or discard (delete worktree without applying).',
   }),
-  environmentId: Type.String({ description: 'Managed worktree environmentId returned by delegate_subagent(mode="implement").' }),
+  environmentId: Type.String({ description: 'Managed worktree environmentId returned by delegate_subagent(mode="coding").' }),
   cleanup: Type.Optional(Type.Boolean({ description: 'When action="apply", remove the temporary worktree after applying (default true).' })),
 });
 
@@ -27,7 +27,7 @@ export function createWorktreeDeliveryTool(
     name: 'worktree_delivery',
     label: '🌿 Worktree Delivery',
     description:
-      'Review, safely integrate, or discard changes from an isolated worktree created by delegate_subagent(mode="implement"). Automatically checks patch conflicts and cleans up the worktree.',
+      'Review, safely integrate, or discard changes from an isolated worktree created by delegate_subagent(mode="coding"). Automatically checks patch conflicts and cleans up the worktree.',
     parameters: WorktreeDeliverySchema,
     supportsParallel: false,
     idempotent: false,

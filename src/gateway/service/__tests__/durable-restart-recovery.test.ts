@@ -11,9 +11,7 @@ import {
   appendTranscriptEntry,
   beginToolExecutionJournal,
   claimNextSessionInput,
-  claimResearchCheckpoint,
   closeXopcDatabase,
-  createResearchCheckpoint,
   deleteRunStreamCheckpoint,
   ensureSessionRecord,
   findCompletedToolJournalEntry,
@@ -272,26 +270,6 @@ describe('durable restart recovery (P0-P2)', () => {
     expect(readSessionInputControl(conversationId)).toMatchObject({ paused: false, reviewRequired: false });
   });
 
-  it('auto-resumes interrupted research checkpoints after an app update', () => {
-    const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId)!;
-    const cp = createResearchCheckpoint(conversationId, dir, 'Investigate competitor architecture');
-    claimResearchCheckpoint(cp, 60_000);
-
-    upsertRestartSentinel({
-      conversationId,
-      runId: 'run-research-parent',
-      transcriptId,
-      bootId: 'boot-gen-1',
-      reason: 'update',
-    });
-
-    rotateGatewayBootId('boot-gen-2');
-    const summary = reconcileRestartSentinels();
-    expect(summary.resumedResearchCheckpoints).toEqual([cp.id]);
-    expect(summary.resumedConversations).toContain(conversationId);
-    expect(getSessionInputState(conversationId).inputs.some((row) => row.clientMessageId === `research-resume:${cp.id}`)).toBe(true);
-  });
-
   it('persists and cleans up run stream checkpoints', () => {
     upsertRunStreamCheckpoint({
       runId: 'run-stream-1',
@@ -453,10 +431,8 @@ describe('durable restart recovery (P0-P2)', () => {
     expect(readSessionInputControl(conversationId)).toMatchObject({ paused: false, reviewRequired: false });
   });
 
-  it('skips non-update graceful_restart sentinels without auto-resuming conversations or research checkpoints', () => {
+  it('skips non-update graceful_restart sentinels without auto-resuming conversations', () => {
     const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId)!;
-    const cp = createResearchCheckpoint(conversationId, dir, 'Background research');
-    claimResearchCheckpoint(cp, 60_000);
     const input = insertSessionInput({
       id: 'msg-graceful', conversationId, clientMessageId: 'c-graceful',
       requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'manual restart task', origin,
@@ -477,7 +453,6 @@ describe('durable restart recovery (P0-P2)', () => {
     const summary = reconcileRestartSentinels();
 
     expect(summary.resumedConversations).toEqual([]);
-    expect(summary.resumedResearchCheckpoints).toEqual([]);
     expect(summary.skippedConversations).toContain(conversationId);
     expect(getRestartSentinel(conversationId)).toMatchObject({
       status: 'skipped',

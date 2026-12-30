@@ -4252,15 +4252,13 @@ export struct XopcChatView {
   }
 
   private taskContextNeedsAttention(): boolean {
-    const lower = (this.context.summary?.work.task?.phase ?? '').trim().toLowerCase();
-    return lower === 'review' || lower === 'failed' || lower === 'blocked'
-      || lower === 'needsuser' || lower === 'needs_user' || lower === 'waiting_for_user';
+    const lower = (this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
+    return lower === 'waiting_user' || lower === 'failed';
   }
 
   private taskContextActive(): boolean {
-    const lower = (this.context.summary?.work.task?.phase ?? '').trim().toLowerCase();
-    return lower === 'running' || lower === 'active' || lower === 'in_progress'
-      || lower === 'verifying' || lower === 'queued' || lower === 'allocating';
+    const lower = (this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
+    return lower === 'running' || lower === 'queued';
   }
 
   private showsBottomContextCollar(): boolean {
@@ -4331,7 +4329,7 @@ export struct XopcChatView {
   @Builder
   taskDetailsCollarChip() {
     XopcTaskDetailsCollarChip({
-      taskPhase: this.context.summary?.work.task?.phase,
+      taskStatus: this.context.summary?.work.task?.status,
       projectTitle: this.context.summary?.work.project?.title,
       needsAttention: this.taskContextNeedsAttention(),
       isActive: this.taskContextActive(),

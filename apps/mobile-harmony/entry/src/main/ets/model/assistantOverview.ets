@@ -7,8 +7,7 @@ export interface XopcAssistantWorkAttention { kind: string; }
 export interface XopcAssistantWorkItem {
   id: string;
   title: string;
-  phase: string;
-  operationalState?: string;
+  status: string;
   presentation?: XopcAssistantWorkPresentation;
   attention?: XopcAssistantWorkAttention;
   prompt?: XopcAssistantWorkPrompt;
@@ -109,11 +108,11 @@ export interface XopcFocusRulesPage {
 }
 
 export function assistantWorkStatus(item: XopcAssistantWorkItem): string {
-  return item.presentation?.status ?? item.operationalState ?? item.phase;
+  return item.presentation?.status ?? item.status;
 }
 
 export function assistantWorkNeedsAttention(item: XopcAssistantWorkItem): boolean {
-  return !!item.attention || item.presentation?.status === 'needsUser' || item.presentation?.status === 'review';
+  return !!item.attention || assistantWorkStatus(item) === 'waiting_user';
 }
 
 export function assistantPromptNeedsAttention(promptId: string, attention: XopcAssistantWorkItem[]): boolean {

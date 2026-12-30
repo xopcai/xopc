@@ -955,11 +955,11 @@ export class EmbeddedBackend implements TuiBackend {
     return new ProjectService().listConversationIds(projectId, limit);
   }
 
-  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; phase: string; title: string }>> {
+  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; status: string; title: string }>> {
     await this.sessionIndexReady;
     return new TaskRepository().listByProject(projectId, limit).map((task) => ({
       id: task.id,
-      phase: task.phase,
+      status: task.status,
       title: task.title,
     }));
   }

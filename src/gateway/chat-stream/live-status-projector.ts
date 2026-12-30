@@ -1206,11 +1206,6 @@ export class LiveStatusProjector {
         ? { phase: 'creating', text: '正在生成交互视图', ambientText: '正在整理展示内容' }
         : { phase: 'creating', text: 'Preparing interactive view', ambientText: 'Preparing visual layout' };
     }
-    if (id === 'research_checkpoint') {
-      return zh
-        ? { phase: 'analyzing', text: '正在整理阶段调研结论', ambientText: '正在整理阶段进展' }
-        : { phase: 'analyzing', text: 'Recording research findings', ambientText: 'Organizing findings' };
-    }
     if (id === 'create_share' || id === 'publish_artifacts' || id === 'send_media' || id === 'send_message'
       || id === 'endpoint_export_artifact' || id === 'endpoint_import_artifact') {
       return zh

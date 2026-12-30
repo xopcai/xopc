@@ -86,11 +86,10 @@ describe('notificationPlanFromGatewayEvent', () => {
       dedupeKey: 'task.needs_input:event-1',
       notification: { type: 'task.needs_input', target: { kind: 'task', taskId: 'task-1' } },
     });
-    expect(notificationPlanFromGatewayEvent('task.phase_changed.v2', {
+    expect(notificationPlanFromGatewayEvent('task.status_changed.v2', {
       sourceEventId: 'event-2',
       task: { id: 'task-1', title: 'Approve deployment' },
-      to: 'closed',
-      resolution: 'done',
+      to: 'completed',
     })).toMatchObject({
       dedupeKey: 'task.completed:event-2',
       notification: { type: 'task.completed' },

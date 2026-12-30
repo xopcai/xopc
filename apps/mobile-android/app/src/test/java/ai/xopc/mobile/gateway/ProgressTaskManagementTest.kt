@@ -4,36 +4,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProgressTaskManagementTest {
-  private val task = ProgressTask("task", "Task", "", "review", null, 1, null, null,
-    version = 3, allowedCommands = listOf("move", "close"),
-    criteria = listOf(TaskCriterion("Works", "passed", true)))
+  private val task = ProgressTask(
+    id = "task",
+    title = "Task",
+    body = "",
+    status = "waiting_user",
+    updatedAt = 1,
+    closedAt = null,
+    projectId = null,
+    version = 3,
+    allowedCommands = listOf("resume", "complete", "cancel"),
+  )
 
-  @Test fun phaseChangesNeverImplyExecutionAndFollowAllowedCommands() {
-    assertEquals("move:active", task.phaseAction("active"))
-    assertNull(task.phaseAction("review"))
-    assertEquals("move:closed", task.phaseAction("closed"))
-    assertNull(task.copy(allowedCommands = listOf("close")).phaseAction("active"))
-    assertEquals("move:ready", task.copy(phase = "closed", allowedCommands = listOf("move", "reopen")).phaseAction("ready"))
+  @Test fun displayStatusAndLifecycleFlagsFollowSixStateContract() {
+    assertEquals("waiting_user", task.displayStatus)
+    assertTrue(task.needsUserAttention)
+    assertTrue(task.canResume)
+    assertFalse(task.isClosed)
+    assertFalse(task.isTerminal)
+
+    val failed = task.copy(status = "failed", allowedCommands = listOf("resume", "start", "cancel"))
+    assertTrue(failed.needsUserAttention)
+    assertTrue(failed.canResume)
+    assertTrue(failed.isTerminal)
+    assertFalse(failed.isClosed)
+
+    val completed = task.copy(status = "completed", allowedCommands = listOf("reopen"))
+    assertFalse(completed.needsUserAttention)
+    assertFalse(completed.canResume)
+    assertTrue(completed.isTerminal)
+    assertTrue(completed.isClosed)
+
+    val pausedWithWait = task.copy(
+      status = "waiting_user",
+      pausedWaitId = "wait-1",
+      allowedCommands = listOf("resolve_wait", "complete", "cancel"),
+    )
+    assertTrue(pausedWithWait.canResume)
   }
 
-  @Test fun completionRequiresAcceptanceAndNoActiveRunOrWait() {
-    assertNull(task.completionBlock)
-    assertEquals("criteria", task.copy(criteria = emptyList()).completionBlock)
-    assertEquals("acceptance", task.copy(criteria = listOf(TaskCriterion("Works", "pending", false))).completionBlock)
-    assertEquals("execution", task.copy(hasActiveExecution = true).completionBlock)
-    assertEquals("execution", task.copy(activeWaitCount = 1).completionBlock)
-  }
-
-  private fun detail(version: Int = 4): String = """
-    {"ok":true,"task":{"id":"task","title":"Task","phase":"active","updatedAt":20,"version":$version,
-      "latestContractVersion":1,"contract":{"objective":"Work","acceptanceCriteria":["Works"],"acceptancePolicy":"manual"}},
-      "operationalState":"running","allowedCommands":["move","close"],
+  private fun detail(version: Int = 4, status: String = "running"): String = """
+    {"ok":true,"status":"$status","task":{"id":"task","title":"Task","status":"$status","updatedAt":20,"version":$version,
+      "latestContractVersion":1,"contract":{"objective":"Work","expectedOutputs":[],"constraints":[],"outputDestinations":[]}},
+      "presentation":{"status":"$status","reason":"Working on task"},
+      "allowedCommands":["complete","cancel","add_wait"],
       "runs":[{"id":"run","status":"running","contractVersion":1}],"waits":[],
-      "receipts":[{"runId":"previous","summary":"Existing result","finalizedAt":10,"remainingWork":["Next step"]}],
-      "acceptanceChecks":[{"id":"task:1:0","criterion":"Works"}],
-      "criterionReviews":[{"checkId":"task:1:0","contractVersion":1,"criterionIndex":0,"status":"passed"}],
-      "phaseChanges":[{"id":"change","fromPhase":"review","toPhase":"active","source":"mobile",
-        "actor":{"kind":"user","id":"owner"},"createdAt":20}]}
+      "receipts":[{"runId":"previous","summary":"Existing result","finalizedAt":10,"remainingWork":["Next step"]}]}
   """.trimIndent()
 
   @Test fun commandReloadsFullDetailInsteadOfReplacingItWithPartialAcknowledgement() {
@@ -46,26 +62,27 @@ class ProgressTaskManagementTest {
     assertEquals(listOf(Triple("/api/tasks/task/commands", "POST", "command-body"),
       Triple("/api/tasks/task", "GET", "")), calls)
     assertEquals(4, result.version)
-    assertEquals("change", result.phaseChanges.single().id)
-    assertEquals("owner", result.phaseChanges.single().actor.substringAfter(" · "))
+    assertEquals("running", result.status)
+    assertEquals("running", result.displayStatus)
+    assertEquals("Working on task", result.presentationReason)
     assertTrue(result.hasActiveExecution)
-    assertEquals("running", result.operationalState)
     assertEquals("Existing result", result.latestResult)
     assertEquals(listOf("Next step"), result.remainingWork)
-    assertEquals("passed", result.criteria.single().status)
   }
 
-  @Test fun signoffAndReviewUseTheServerSelectedResultVersion() {
-    val raw = detail().replace("\"phase\":\"active\"", "\"phase\":\"review\"")
-      .replace("\"allowedCommands\"",
-        "\"acceptanceTarget\":{\"id\":\"run:2\",\"runId\":\"run\",\"canSignOff\":true}," +
-          "\"presentation\":{\"primaryAction\":{\"type\":\"signoff\",\"resultId\":\"run:2\"}}," +
-          "\"allowedCommands\"")
-    val result = ProgressRepository.parseTaskDetail("task", raw)
-    assertEquals("run:2", result.signoffResultId)
-    assertEquals("review:run:2|task:1:0|unverified", result.reviewAction(result.criteria.single()))
-    assertNull(ProgressRepository.parseTaskDetail("task", raw.replace(
-      "\"resultId\":\"run:2\"", "\"resultId\":\"run:1\"")).signoffResultId)
+  @Test fun ergonomicResumeAndCancelReloadFullDetail() {
+    val calls = mutableListOf<Triple<String, String, String>>()
+    val result = ProgressRepository.postAndReloadTask("task", 3, "/api/tasks/task/resume", """{"idempotencyKey":"k1"}""") { path, method, body ->
+      calls += Triple(path, method, body)
+      if (method == "POST") """{"ok":true,"task":{"id":"task","version":4},"status":"running"}"""
+      else detail(version = 4, status = "running")
+    }
+    assertEquals(listOf(
+      Triple("/api/tasks/task/resume", "POST", """{"idempotencyKey":"k1"}"""),
+      Triple("/api/tasks/task", "GET", ""),
+    ), calls)
+    assertEquals("running", result.status)
+    assertEquals(4, result.version)
   }
 
   @Test fun commandDoesNotRepeatTheMutationWhenReloadFails() {

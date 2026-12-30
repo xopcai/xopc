@@ -252,8 +252,7 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
         return {
           id: task.id,
           title: task.title,
-          phase: task.phase,
-          operationalState: model.operationalState,
+          status: model.status,
           attention: model.attention.map((item) => item.summary),
           priority: task.priority,
           updatedAt: task.updatedAt,
@@ -331,8 +330,8 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
     const created = new TaskApplicationService().create({
       idempotencyKey: randomUUID(), title, projectId: project.id, delegateAgentId: agentId,
       priority: body.priority === 'low' || body.priority === 'normal' || body.priority === 'high' ? body.priority : 'high',
-      contract: { ...contract, acceptancePolicy: 'verified_auto', outputDestinations: [] },
-      dependencies: [], context: [], authorityGrants: [], activation: { mode: 'capture', phase: 'ready' },
+      contract: { ...contract, outputDestinations: [] },
+      context: [], activation: { mode: 'capture' },
     });
     if (created.ok === false) return c.json({ ok: false, error: created.reason }, 409);
     const blocked = new TaskApplicationService().execute({

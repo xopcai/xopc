@@ -203,7 +203,7 @@ it('combines OAuth scopes with revocable Gateway authority for remote reads and 
     const task = await writer.callTool({ name: 'xopc_tasks_create', arguments: {
       idempotencyKey: 'task-key', title: 'Task run fixture', contract: { objective: 'Inspect execution' },
     } });
-    expect(task.structuredContent).toMatchObject({ ok: true, model: { task: { phase: 'backlog' } } });
+    expect(task.structuredContent).toMatchObject({ ok: true, model: { task: { status: 'queued' } } });
     const taskId = (task.structuredContent as { model: { task: { id: string } } }).model.task.id;
     const run = new TaskRunRepository().create({
       taskId, executorKind: 'human', executorRef: { actorId: 'internal-fixture' }, trigger: {},

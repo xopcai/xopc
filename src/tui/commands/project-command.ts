@@ -173,7 +173,7 @@ function createLocalProjectClient(): Pick<
       return withLocalProjects(() =>
         new TaskRepository().listByProject(projectId, limit).map((task) => ({
           id: task.id,
-          phase: task.phase,
+          status: task.status,
           title: task.title,
         })),
       );
@@ -314,7 +314,7 @@ export async function runTuiProjectCommand(
     const tasks = await projects.listProjectTasks!(project.id, 20);
     if (!tasks.length) return { output: `No tasks in ${project.name}.` };
     return {
-      output: [`Tasks in ${project.name}:`, ...tasks.map((task) => `- ${task.id} [${task.phase}] ${task.title}`)].join('\n'),
+      output: [`Tasks in ${project.name}:`, ...tasks.map((task) => `- ${task.id} [${task.status}] ${task.title}`)].join('\n'),
     };
   }
 

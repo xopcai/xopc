@@ -32,7 +32,7 @@ describe('CreateTaskDialog', () => {
     document.body.innerHTML = '';
   });
 
-  it('keeps acceptance criteria collapsed initially and submits structured checklist criteria including draft text', async () => {
+  it('submits minimal task contract with start activation mode by default', async () => {
     vi.mocked(createTask).mockResolvedValue({} as never);
     const onOpenChange = vi.fn();
     const onCreated = vi.fn();
@@ -57,31 +57,12 @@ describe('CreateTaskDialog', () => {
       const dialog = document.body.querySelector('[role="dialog"]');
       expect(dialog).not.toBeNull();
       expect(dialog?.textContent).toContain('核心产品');
-      expect(dialog?.textContent).toContain('添加验收标准');
-      expect(document.body.querySelector('input[aria-label="新增验收标准"]')).toBeNull();
 
       const titleInput = document.body.querySelector<HTMLInputElement>('#new-task-title')!;
       const bodyInput = document.body.querySelector<HTMLTextAreaElement>('#new-task-body')!;
       await act(async () => {
         setInputValue(titleInput, '重构新建任务弹窗');
         setInputValue(bodyInput, '采用 Linear 轻画布风格');
-      });
-
-      const expandButton = [...document.body.querySelectorAll('button')]
-        .find((button) => button.textContent?.includes('添加验收标准'))!;
-      await act(async () => expandButton.click());
-
-      const criterionInput = document.body.querySelector<HTMLInputElement>('input[aria-label="新增验收标准"]')!;
-      await act(async () => {
-        setInputValue(criterionInput, '输出结构化对比表格');
-      });
-      await act(async () => {
-        criterionInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      });
-      expect(dialog?.textContent).toContain('输出结构化对比表格');
-
-      await act(async () => {
-        setInputValue(criterionInput, '附带原始来源链接');
       });
 
       const submitButton = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -93,12 +74,13 @@ describe('CreateTaskDialog', () => {
         body: '采用 Linear 轻画布风格',
         projectId: 'proj-1',
         priority: 'normal',
-        activation: { mode: 'capture', phase: 'ready' },
-        contract: expect.objectContaining({
+        activation: { mode: 'start' },
+        contract: {
           objective: '采用 Linear 轻画布风格',
-          acceptanceCriteria: ['输出结构化对比表格', '附带原始来源链接'],
-          acceptancePolicy: 'verified_then_review',
-        }),
+          expectedOutputs: [],
+          constraints: [],
+          outputDestinations: [],
+        },
       }));
       expect(onOpenChange).toHaveBeenCalledWith(false);
       expect(onCreated).toHaveBeenCalledTimes(1);
@@ -140,11 +122,12 @@ describe('CreateTaskDialog', () => {
       expect(createTask).toHaveBeenCalledTimes(1);
       expect(createTask).toHaveBeenCalledWith(expect.objectContaining({
         title: 'Ship light canvas dialog',
-        contract: expect.objectContaining({
+        contract: {
           objective: 'Ship light canvas dialog',
-          acceptanceCriteria: [],
-          acceptancePolicy: 'manual',
-        }),
+          expectedOutputs: [],
+          constraints: [],
+          outputDestinations: [],
+        },
       }));
       expect(onOpenChange).toHaveBeenCalledWith(false);
     } finally {
@@ -195,7 +178,6 @@ describe('CreateTaskDialog', () => {
         projectId: 'proj-1',
         projectName: '核心产品',
         priority: 'normal',
-        criteria: [],
       });
 
       const href = buildDefineTaskChatHref(onDefineInChat.mock.calls[0][0], 'zh');

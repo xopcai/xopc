@@ -1,8 +1,6 @@
-import { TaskAcceptancePanel } from '@/features/tasks/task-acceptance-panel';
 import { TaskDeliverySummary, hasTaskDeliveryContent } from '@/features/tasks/task-delivery-summary';
 import { TaskDetailDisclosure, setTaskPanelOpen } from '@/features/tasks/task-detail-disclosure';
 import { TaskExecutionReport } from '@/features/tasks/task-execution-report';
-import { TaskPhaseHistory } from '@/features/tasks/task-phase-history';
 import { TaskSchedulePanel } from '@/features/tasks/task-schedule-panel';
 import { TaskScheduleDialog } from '@/features/tasks/task-schedule-dialog';
 import { TaskCurrentAction } from '@/features/tasks/task-current-action';
@@ -11,8 +9,8 @@ import { TaskExternalActions } from '@/features/tasks/task-external-actions';
 import { TaskLiveActivityPanel } from '@/features/tasks/task-live-activity-panel';
 import { TaskHeaderTitle } from '@/features/tasks/task-header-title';
 import { findTaskScroller } from '@/features/tasks/task-section-scroll';
-import type { TaskChangedEvent, TaskCommand, TaskCriterionReview, TaskPatchRequest, TaskPhase, TaskPriority } from '@xopcai/gateway-contract';
-import { taskCheckId, taskRunResultKind } from '@xopcai/gateway-contract';
+import type { TaskChangedEvent, TaskCommand, TaskPatchRequest, TaskPriority } from '@xopcai/gateway-contract';
+import { taskRunResultKind } from '@xopcai/gateway-contract';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowLeft, ExternalLink, FolderKanban, FolderOpen, LoaderCircle, MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -32,19 +30,17 @@ import { fetchProjectOperatingView } from '@/features/projects/api';
 import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
-import { type DependencyCandidate } from '@/features/tasks/dependency-picker';
-import { taskChatHref, taskDetailModalHref } from '@/features/tasks/task-detail-route';
-import { cancelTaskRun, commandTask, deleteTask, handoffTask, retryTask, reviewTaskCriterion, updateTask, updateTaskDependencies, type TaskDetail } from '@/features/tasks/home-api';
+import { taskChatHref } from '@/features/tasks/task-detail-route';
+import { cancelTask, cancelTaskRun, commandTask, deleteTask, handoffTask, resumeTask, retryTask, updateTask, type TaskDetail } from '@/features/tasks/home-api';
 import { taskRetryMessage } from '@/features/tasks/home-task-actions';
 import { taskCopy } from '@/features/tasks/task-copy';
-import { currentTaskReceipt, detailStatusKey, detailStatusTone, summarizeTaskCriteria } from '@/features/tasks/task-detail-summary';
-import { formatTaskRawStatus } from '@/features/tasks/task-status';
+import { currentTaskReceipt, detailStatusKey, detailStatusTone } from '@/features/tasks/task-detail-summary';
 import { hasTaskEditConflict, optimisticallyPatchTask, type TaskEditBase } from '@/features/tasks/task-detail-sync';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { cn } from '@/lib/cn';
-import { safeInternalReturnPath, withReturnTo } from '@/lib/navigation-return';
+import { safeInternalReturnPath } from '@/lib/navigation-return';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -57,21 +53,19 @@ import {
   dueAtFromInput,
   readTaskChatPanelPercent,
   TASK_CHAT_PANEL_STORAGE_KEY,
-  TaskDependenciesField,
   TaskDueDateField,
   TaskExecutorField,
-  TaskPhaseField,
   TaskPriorityField,
   TextList,
 } from './task-detail-fields';
 import { TaskDetailToolbar } from './task-detail-toolbar';
 
 type TaskEditConflict = 'title' | 'description' | null;
-type TaskPendingOperation = 'command' | 'phase' | 'priority' | 'dueAt' | 'delegateAgentId' | 'dependencies' | 'acceptance' | 'delete' | 'title';
+type TaskPendingOperation = 'command' | 'priority' | 'dueAt' | 'delegateAgentId' | 'delete' | 'title';
 
 export type TaskHeaderState = { taskId: string; title?: string; compact: boolean };
 
-export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted, onHeaderChange }: {
+export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange }: {
   taskId: string;
   presentation: 'page' | 'modal';
   backgroundPath?: string;
@@ -98,9 +92,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   } = useTaskDetail(taskId);
   const { data: automationList, error: automationListError, mutate: mutateAutomations } = useSWR(taskId ? ['task-detail-automations', token] : null, () => automationApi.list(), { refreshInterval: 30_000 });
   const [error, setError] = useState<string | null>(null);
-  const [acceptanceError, setAcceptanceError] = useState<string | null>(null);
   const [pendingOperations, setPendingOperations] = useState<ReadonlySet<TaskPendingOperation>>(() => new Set());
-  const [dependencyCandidates, setDependencyCandidates] = useState<DependencyCandidate[]>([]);
   const [projectName, setProjectName] = useState<string | null>(null);
   const [agents, setAgents] = useState<ChatAgentOption[]>([]);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -109,7 +101,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [chatPanelPercent, setChatPanelPercent] = useState(readTaskChatPanelPercent);
   const [resizingPanels, setResizingPanels] = useState(false);
-  const acceptanceRef = useRef<HTMLDetailsElement>(null);
   const resultsRef = useRef<HTMLElement>(null);
   const currentActionRef = useRef<HTMLElement>(null);
   const { state: navigationState } = useLocation();
@@ -147,25 +138,11 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const [infoOpen, setInfoOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'overview' | 'chat'>('overview');
   const schedulePanelRef = useRef<HTMLDetailsElement>(null);
-  const dependencyPickerLabels = useMemo(() => ({
-    link: copy.linkDependencies,
-    linked: copy.linkedDependencies,
-    searchPlaceholder: copy.dependencySearchPlaceholder,
-    noMatches: copy.noDependencyMatches,
-    noCandidates: copy.noDependencyCandidates,
-    remove: copy.removeDependency,
-  }), [copy.dependencySearchPlaceholder, copy.linkDependencies, copy.linkedDependencies, copy.noDependencyCandidates, copy.noDependencyMatches, copy.removeDependency]);
-  const dependencySignature = detail?.dependencies
-    .map((dependency) => `${dependency.id}:${dependency.title}`)
-    .join('\u0000') ?? '';
   const returnPath = useMemo(() => safeInternalReturnPath(
     searchParams.get('returnTo'),
     '/tasks',
     ['/tasks', '/projects', '/chat', '/notes', '/assistant'],
   ), [searchParams]);
-  const taskHref = useCallback((relatedTaskId: string) => presentation === 'modal' && backgroundPath
-    ? taskDetailModalHref(backgroundPath, relatedTaskId)
-    : withReturnTo(`/tasks/${encodeURIComponent(relatedTaskId)}`, returnPath), [backgroundPath, presentation, returnPath]);
   detailRef.current = detail;
 
   const setOperationPending = useCallback((operation: TaskPendingOperation, pending: boolean) => {
@@ -179,7 +156,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
 
   useEffect(() => {
     setError(null);
-    setAcceptanceError(null);
     setEditConflict(null);
     setEditingTitle(false);
     titleEditBaseRef.current = null;
@@ -207,11 +183,9 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
 
   useEffect(() => {
     const projectId = detail?.task.projectId;
-    const currentDependencies = detail?.dependencies ?? [];
     if (!projectId) {
       projectNameProjectIdRef.current = null;
       setProjectName(null);
-      setDependencyCandidates(currentDependencies);
       return;
     }
     if (projectNameProjectIdRef.current !== projectId) {
@@ -222,32 +196,45 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     void fetchProjectOperatingView(projectId).then((view) => {
       if (!active) return;
       setProjectName(view.project.name);
-      const candidates = new Map<string, DependencyCandidate>();
-      for (const task of [...view.tasks, ...currentDependencies]) {
-        if (task.id !== taskId) candidates.set(task.id, { id: task.id, title: task.title });
-      }
-      setDependencyCandidates([...candidates.values()]);
-    }).catch(() => {
-      if (active) {
-        setDependencyCandidates(currentDependencies);
-      }
-    });
+    }).catch(() => undefined);
     return () => { active = false; };
-  }, [dependencySignature, detail?.task.projectId, taskId]);
+  }, [detail?.task.projectId, taskId]);
 
   const execute = useCallback(async (command: TaskCommand, operation: TaskPendingOperation = 'command') => {
     const currentDetail = detailRef.current;
     if (!currentDetail) return;
     setOperationPending(operation, true);
     setError(null);
-    if (command.type === 'signoff') setAcceptanceError(null);
     try {
       await mutateDetail(await commandTask(taskId, command, currentDetail.task.version), { revalidate: false });
     } catch {
       setError(copy.actionFailed);
-      if (command.type === 'signoff') setAcceptanceError(copy.actionFailed);
     } finally {
       setOperationPending(operation, false);
+    }
+  }, [copy.actionFailed, mutateDetail, setOperationPending, taskId]);
+
+  const handleResume = useCallback(async () => {
+    setOperationPending('command', true);
+    setError(null);
+    try {
+      await mutateDetail(await resumeTask(taskId), { revalidate: false });
+    } catch {
+      setError(copy.actionFailed);
+    } finally {
+      setOperationPending('command', false);
+    }
+  }, [copy.actionFailed, mutateDetail, setOperationPending, taskId]);
+
+  const handleCancelTask = useCallback(async () => {
+    setOperationPending('command', true);
+    setError(null);
+    try {
+      await mutateDetail(await cancelTask(taskId), { revalidate: false });
+    } catch {
+      setError(copy.actionFailed);
+    } finally {
+      setOperationPending('command', false);
     }
   }, [copy.actionFailed, mutateDetail, setOperationPending, taskId]);
 
@@ -366,12 +353,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     }
   };
 
-  const changePhase = useCallback(async (phase: TaskPhase) => {
-    const currentDetail = detailRef.current;
-    if (!currentDetail || phase === currentDetail.task.phase) return;
-    await execute({ type: 'move', phase }, 'phase');
-  }, [execute]);
-
   const changePriority = useCallback((priority: TaskPriority) => {
     void savePatch({ priority }, 'priority');
   }, [savePatch]);
@@ -436,23 +417,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     window.addEventListener('pointercancel', onDone);
   }, [chatPanelPercent, commitChatPanelPercent]);
 
-  const saveDependencies = useCallback(async (dependsOnTaskIds: string[]) => {
-    const currentDetail = detailRef.current;
-    if (!currentDetail) return;
-    setOperationPending('dependencies', true);
-    setError(null);
-    try {
-      await mutateDetail(
-        await updateTaskDependencies(taskId, dependsOnTaskIds, currentDetail.task.version),
-        { revalidate: false },
-      );
-    } catch {
-      setError(copy.dependencyUpdateFailed);
-    } finally {
-      setOperationPending('dependencies', false);
-    }
-  }, [copy.dependencyUpdateFailed, mutateDetail, setOperationPending, taskId]);
-
   const switchExecutor = useCallback(async (toAgentId: string) => {
     const currentDetail = detailRef.current;
     if (!currentDetail || !toAgentId || toAgentId === currentDetail.conversation.currentExecutorAgentId) return;
@@ -480,25 +444,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
       setOperationPending('delete', false);
     }
   }, [copy.actionFailed, navigate, onDeleted, returnPath, setOperationPending, taskId]);
-
-  const reviewCriterion = useCallback(async (currentDetail: TaskDetail, criterionIndex: number, status: TaskCriterionReview['status']) => {
-    if (!currentDetail.acceptanceTarget) return false;
-    setOperationPending('acceptance', true);
-    setAcceptanceError(null);
-    setError(null);
-    try {
-      await mutateDetail(await reviewTaskCriterion(taskId, taskCheckId(taskId, currentDetail.task.latestContractVersion, criterionIndex), status,
-        currentDetail.task.version, currentDetail.task.latestContractVersion, currentDetail.acceptanceTarget.id), { revalidate: false });
-      return true;
-    } catch {
-      setAcceptanceError(copy.actionFailed);
-      setError(copy.actionFailed);
-      void mutateDetail().catch(() => undefined);
-      return false;
-    } finally {
-      setOperationPending('acceptance', false);
-    }
-  }, [copy.actionFailed, mutateDetail, setOperationPending, taskId]);
 
   const taskTitle = detail?.task.title;
   const hasTaskTitle = taskTitle !== undefined;
@@ -539,20 +484,15 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
 
   const activeWait = detail.waits[0];
   const activeRun = detail.runs.find((run) => !run.parentRunId && ['queued', 'running', 'waiting', 'verifying'].includes(run.status));
-  const criterionSummaries = summarizeTaskCriteria(detail);
-  const allCriteriaPassed = criterionSummaries.length > 0 && criterionSummaries.every((criterion) => criterion.status === 'passed');
   const pausedWait = detail.waits.find((wait) => wait.kind === 'paused');
   const latestReceipt = currentTaskReceipt(detail);
   const statusKey = detailStatusKey(detail);
   const resultKind = latestReceipt ? taskRunResultKind(latestReceipt) : undefined;
-  const statusLabel = resultKind && resultKind !== 'passed' && (statusKey === 'failed' || statusKey === 'review')
+  const statusLabel = resultKind && resultKind !== 'passed' && statusKey === 'failed'
     ? copy.resultStatuses[resultKind] : copy.detailStatuses[statusKey];
   const objective = detail.task.body?.trim() || detail.task.contract?.objective.trim() || '';
-  const canSchedule = detail.allowedCommands.includes('mark_ready');
   const canStart = detail.allowedCommands.includes('start');
   const canPause = detail.allowedCommands.includes('add_wait');
-  const canApprove = !activeWait && !activeRun && allCriteriaPassed && detail.presentation.primaryAction?.type === 'review'
-    && detail.allowedCommands.includes('close');
   const canReopen = detail.allowedCommands.includes('reopen');
   const conversationConversationId = detail.conversation.activeConversationId;
   const conversationAgentId = detail.conversation.currentExecutorAgentId
@@ -598,28 +538,14 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const linkedSessions = detail.sessions.filter((session, index, sessions) => sessions.findIndex((entry) => entry.conversationId === session.conversationId) === index);
   const expectedOutputs = detail.task.contract?.expectedOutputs ?? [];
   const constraints = detail.task.contract?.constraints ?? [];
-  const approvalRequired = detail.task.contract?.approvalRequired ?? [];
-  const assumptions = detail.task.contract?.assumptions ?? [];
-  const risks = detail.task.contract?.risks ?? [];
-  const hasSupportingContext = constraints.length > 0 || approvalRequired.length > 0 || assumptions.length > 0 || risks.length > 0;
+  const hasSupportingContext = constraints.length > 0;
   const recentlyChanged = (...fields: TaskChangedEvent['changedFields']): boolean => Boolean(
     recentChange?.changedFields.some((field) => fields.includes(field)),
   );
-  const canMovePhase = detail.allowedCommands.includes('move');
   const commandPending = pendingOperations.has('command');
   const deletePending = pendingOperations.has('delete');
   const deleteBlocked = activeRun !== undefined;
 
-  const openAcceptance = () => {
-    setInfoOpen(false);
-    setMobilePane('overview');
-    const panel = acceptanceRef.current;
-    if (!panel) return;
-    panel.open = true;
-    setSearchParams((current) => setTaskPanelOpen(current, 'acceptance', true), { preventScrollReset: true });
-    panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    panel.focus({ preventScroll: true });
-  };
   const showResults = () => {
     setInfoOpen(false);
     setMobilePane('overview');
@@ -643,23 +569,16 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
       && wait.condition.type !== 'connection',
   );
   const hasDeliveryContent = hasTaskDeliveryContent(detail);
-  const hasExecutionReport = Boolean(latestReceipt) || detail.receipts.length > 0 || Boolean(detail.criterionReviewHistory?.length);
-  const showAcceptance = criterionSummaries.length > 0 && (
-    detail.task.phase === 'review'
-    || Boolean(latestReceipt)
-    || detail.criterionReviews.length > 0
-    || detail.task.phase === 'closed'
-  );
+  const hasExecutionReport = Boolean(latestReceipt) || detail.receipts.length > 0;
+  const isTerminal = detail.status === 'completed' || detail.status === 'cancelled';
   const showCurrentAction = Boolean(
-    detail.presentation.status === 'needsUser'
+    detail.presentation.status === 'waiting_user'
     || detail.waits.length > 0
     || detail.attention.length > 0
     || (detail.oneShotFollowUps?.length ?? 0) > 0
     || activeRun
     || statusKey === 'failed'
-    || statusKey === 'blocked'
-    || statusKey === 'paused'
-    || (detail.task.phase === 'closed' && !latestReceipt),
+    || (isTerminal && !latestReceipt),
   );
   const goalDominates = !hasDeliveryContent && !hasInlineWait && !showCurrentAction;
 
@@ -815,10 +734,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
         activeWait={activeWait}
         pausedWait={pausedWait}
         canStart={canStart}
-        canSchedule={canSchedule}
         canPause={canPause}
         canReopen={canReopen}
-        showAcceptance={showAcceptance}
         hasDeliveryContent={hasDeliveryContent}
         automationListLoaded={Boolean(automationList)}
         taskSchedules={taskSchedules}
@@ -828,8 +745,9 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
         deleteBlocked={deleteBlocked}
         error={error}
         onExecute={(command) => void execute(command)}
+        onResume={() => void handleResume()}
+        onCancelTask={() => void handleCancelTask()}
         onRetry={(runId) => void retry(runId)}
-        onOpenAcceptance={openAcceptance}
         onShowResults={showResults}
         onInspectPendingIssue={() => { setInfoOpen(false); setMobilePane('overview'); currentActionRef.current?.focus(); }}
         onNavigateToChat={(href) => navigate(href)}
@@ -862,10 +780,9 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
             </Button>
           </div>
 
-          <section className={cn('rounded-xl bg-surface-panel p-4 sm:p-5', recentlyChanged('phase', 'resolution', 'priority', 'dueAt', 'delegateAgentId') && 'task-detail-live-update')}>
+          <section className={cn('rounded-xl bg-surface-panel p-4 sm:p-5', recentlyChanged('status', 'priority', 'dueAt', 'delegateAgentId') && 'task-detail-live-update')}>
             <h3 className="text-sm font-semibold text-fg">{copy.taskProperties}</h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <TaskPhaseField value={detail.task.phase} disabled={pendingOperations.has('phase')} canMove={canMovePhase} canApprove={canApprove} canReopen={canReopen} language={language} label={copy.taskPhase} onChange={changePhase} />
               <TaskPriorityField value={detail.task.priority} disabled={pendingOperations.has('priority')} label={copy.priority} labels={copy.priorityLabels} onChange={changePriority} />
               <TaskDueDateField value={dateInputValue(detail.task.dueAt)} disabled={pendingOperations.has('dueAt')} label={copy.dueDate} onChange={changeDueDate} />
               <TaskExecutorField value={detail.conversation.currentExecutorAgentId ?? ''} disabled={pendingOperations.has('delegateAgentId')} label={copy.executorLabel} unassignedLabel={copy.unassigned} agents={agents} language={language} onChange={switchExecutor} />
@@ -885,44 +802,9 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
               <div className={cn('mt-4 border-t border-edge-subtle pt-4 space-y-3', recentlyChanged('contract') && 'task-detail-live-update')}>
                 <h4 className="text-xs font-medium text-fg-muted">{language === 'zh' ? '执行边界与背景' : 'Execution boundaries & context'}</h4>
                 {constraints.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.constraints}</summary><div className="mt-2"><TextList contentKey={`${taskId}:constraints`} items={constraints} empty={copy.noDefinition} /></div></details> : null}
-                {approvalRequired.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.approvalRequired}</summary><div className="mt-2"><TextList contentKey={`${taskId}:approvalRequired`} items={approvalRequired} empty={copy.noDefinition} /></div></details> : null}
-                {assumptions.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.contextAssumptions}</summary><div className="mt-2"><TextList contentKey={`${taskId}:assumptions`} items={assumptions} empty={copy.noDefinition} /></div></details> : null}
-                {risks.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.contextRisks}</summary><div className="mt-2"><TextList contentKey={`${taskId}:risks`} items={risks} empty={copy.noDefinition} /></div></details> : null}
               </div>
             ) : null}
           </section>
-
-          <details className={cn('rounded-xl bg-surface-panel p-4 sm:p-5', recentlyChanged('dependencies') && 'task-detail-live-update')} open={Boolean(detail.parentTask || (detail.children?.length ?? 0) > 0 || detail.dependencies.length > 0 || detail.dependents.length > 0)}>
-            <summary className="cursor-pointer text-sm font-semibold text-fg">{copy.taskRelations} · {detail.dependencies.length} / {detail.dependents.length}{(detail.children?.length ?? 0) > 0 ? ` · ${language === 'zh' ? `${detail.children!.length} 个子任务` : `${detail.children!.length} subtasks`}` : ''}</summary>
-            <div className="mt-4 space-y-4">
-              {detail.parentTask ? (
-                <div>
-                  <p className="mb-2 text-xs text-fg-muted">{language === 'zh' ? '所属父任务' : 'Parent task'}</p>
-                  <Link to={taskHref(detail.parentTask.id)} className="block rounded-lg bg-surface-hover p-2.5 text-sm text-accent hover:underline">
-                    {detail.parentTask.title}
-                  </Link>
-                </div>
-              ) : null}
-              {(detail.children?.length ?? 0) > 0 ? (
-                <div>
-                  <p className="mb-2 text-xs text-fg-muted">{language === 'zh' ? '子任务' : 'Subtasks'} ({detail.children!.length})</p>
-                  <div className="space-y-1.5">
-                    {detail.children!.map((child) => (
-                      <Link key={child.id} to={taskHref(child.id)} className="flex items-center justify-between gap-2 rounded-lg bg-surface-hover p-2.5 text-sm text-fg transition-colors hover:bg-surface-active">
-                        <span className="min-w-0 flex-1 truncate">{child.title}</span>
-                        <span className="shrink-0 text-xs text-fg-muted">{formatTaskRawStatus(child.operationalState !== 'idle' ? child.operationalState : child.phase, language, child.resolution)}</span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              <div>
-                <p className="mb-2 text-xs text-fg-muted">{copy.dependencies}</p>
-                <TaskDependenciesField candidates={dependencyCandidates} selected={detail.dependencies} disabled={pendingOperations.has('dependencies')} labels={dependencyPickerLabels} getTaskHref={taskHref} onChange={saveDependencies} />
-              </div>
-              <div><p className="mb-2 text-xs text-fg-muted">{copy.dependents}</p>{detail.dependents.length > 0 ? <div className="space-y-1.5">{detail.dependents.map((task) => <TaskExpandableContent key={task.id} content={task.title} contentKey={`${taskId}:dependent:${task.id}`} language={language} previewHeight={72} className="rounded-lg bg-surface-hover p-2.5"><Link to={taskHref(task.id)} className="block break-words [overflow-wrap:anywhere] text-sm text-fg-muted transition-colors hover:text-fg">{task.title}</Link></TaskExpandableContent>)}</div> : <p className="text-sm text-fg-subtle">{copy.noDependents}</p>}</div>
-            </div>
-          </details>
 
           <details className="rounded-xl bg-surface-panel p-4 sm:p-5">
             <summary className="cursor-pointer text-sm font-semibold text-fg">{language === 'zh' ? '关联内容与上下文' : 'Related work & context'}</summary>
@@ -933,8 +815,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
             {referenceContext.length > 0 ? <div className={cn('mt-4 border-t border-edge-subtle pt-4', recentlyChanged('context') && 'task-detail-live-update')}><h4 className="text-xs font-medium text-fg-muted">{copy.contextUsed}</h4><ul className="mt-2 grid gap-2 sm:grid-cols-2">{referenceContext.map((item) => <li key={item.id} className="min-w-0 rounded-lg bg-surface-hover p-2.5"><span className="text-[11px] text-fg-subtle">{copy.contextRoleLabels[item.role]} · {copy.contextKindLabels[item.targetKind]}</span>{item.targetKind === 'url' && /^https?:\/\//.test(item.targetId) ? <a className="mt-1 block break-all text-sm text-accent hover:underline" href={item.targetId} target="_blank" rel="noreferrer">{item.title ?? item.targetId}</a> : <p className="mt-1 break-words text-sm text-fg">{item.title ?? item.targetId}</p>}</li>)}</ul></div> : null}
             <div className="mt-4 border-t border-edge-subtle pt-3"><PageContextCaptureButton resource={{ kind: 'task', id: detail.task.id, revision: String(detail.task.version) }} disabled={editingTitle || editingDescription || pendingOperations.size > 0} /></div>
           </details>
-
-          <TaskPhaseHistory changes={detail.phaseChanges} language={language} />
         </section>
       ) : (
         <section className="min-w-0 space-y-4 p-4 sm:p-5">
@@ -948,38 +828,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
           {hasDeliveryContent ? (
             <section data-task-section="results" ref={resultsRef} tabIndex={-1} aria-labelledby="task-results-heading" className="scroll-mt-24 space-y-3">
               <TaskDeliverySummary detail={detail} language={language} />
-
-              {showAcceptance ? (
-                <TaskDetailDisclosure
-                  panelId="acceptance"
-                  chevron
-                  defaultOpen={detail.task.phase === 'review' && !allCriteriaPassed}
-                  ref={acceptanceRef}
-                  tabIndex={-1}
-                  aria-label={copy.successDefinition}
-                  className="scroll-mt-24 overflow-hidden rounded-xl bg-surface-panel"
-                  summaryClassName="min-h-11 cursor-pointer px-4 py-2 text-sm font-semibold text-fg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                  title={<span className="flex items-center justify-between gap-2">
-                    {language === 'zh' ? '验收项' : 'Acceptance'}
-                    <span aria-live="polite" className="rounded-full bg-surface-inset px-2 py-0.5 text-xs font-medium tabular-nums text-fg-muted">{criterionSummaries.filter((criterion) => criterion.status === 'passed').length}/{criterionSummaries.length}</span>
-                  </span>}
-                >
-                  <TaskAcceptancePanel
-                    key={`${taskId}:${detail.task.latestContractVersion}:${detail.acceptanceTarget?.id ?? ''}`}
-                    criteria={criterionSummaries}
-                    language={language}
-                    closed={detail.task.phase === 'closed'}
-                    pending={pendingOperations.has('acceptance')}
-                    error={acceptanceError}
-                    reviewDisabled={!detail.acceptanceTarget || detail.presentation.primaryAction?.type === 'inspect_run'}
-                    blockedReason={activeWait ? (language === 'zh' ? '请先处理待办事项' : 'Resolve the pending request first')
-                      : activeRun ? (language === 'zh' ? '请等待当前执行结束' : 'Wait for the current run to finish') : undefined}
-                    onReview={(index, status) => reviewCriterion(detail, index, status)}
-                    projectId={detail.task.projectId}
-                    conversationId={conversationConversationId ?? undefined}
-                  />
-                </TaskDetailDisclosure>
-              ) : null}
 
               {hasExecutionReport ? (
                 <TaskDetailDisclosure

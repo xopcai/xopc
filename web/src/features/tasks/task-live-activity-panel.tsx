@@ -18,7 +18,7 @@ interface TaskLiveRecentAction {
 interface TaskLiveActivityPayload {
   ok: true;
   taskId: string;
-  phase: string;
+  status: string;
   runId: string | null;
   runStatus: string | null;
   worktreeBranchRef: string | null;

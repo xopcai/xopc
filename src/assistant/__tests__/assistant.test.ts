@@ -168,7 +168,7 @@ describe('personal Agent identity', () => {
       const tasks = new TaskRepository();
       const pending = tasks.create({ title: 'Older approval', objective: 'Review plan', now: 1 });
       const recent = tasks.create({ title: 'Recent delivery', objective: 'Deliver plan', now: 2 });
-      tasks.setLifecycle({ taskId: recent.id, expectedVersion: recent.version, phase: 'closed', resolution: 'done', now: 3 });
+      tasks.setStatus({ taskId: recent.id, expectedVersion: recent.version, status: 'completed', now: 3 });
       const unrelated = tasks.create({ title: 'Other work', objective: 'Other work' });
       const linkOrigin = getSqliteDatabase().prepare('INSERT INTO task_origin_links (task_id, conversation_id, created_at) VALUES (?, ?, ?)');
       linkOrigin.run(pending.id, conversationId, 1);
@@ -373,7 +373,7 @@ describe('personal Agent identity', () => {
     expect(section).toContain('shared user profile');
     expect(section).toContain('Handle requests directly by default using your full standard capabilities');
     expect(section).toContain('delegate_task(command="submit")');
-    expect(section).toContain('set `requirements.requestedAgentId` directly when a specialist clearly fits');
+    expect(section).toContain('Pass `goal` (plus optional `context`, `files`, `agentId`, `projectId`)');
     expect(section).toContain('Concise conversational default');
     expect(section).toContain('publish_artifacts');
     expect(section).toContain('delegate_task(command="follow_up")');

@@ -78,14 +78,6 @@ describe('xopc_use tool', () => {
     activity = new ActivityService();
   });
 
-  it.each([undefined, 'manual', 'verified_auto'] as const)('preserves %s acceptance when dispatching a task', async acceptancePolicy => {
-    const tool = createXopcUseTool({ getCurrentAgentId: () => 'main', dispatchTaskRuns: vi.fn() });
-    const result = parseToolJson(await tool.execute('acceptance-policy', { mode: 'task', command: 'create', args: {
-      objective: 'Deliver a report', createMode: 'start', acceptancePolicy,
-    } }));
-    expect(result.task.contract.acceptancePolicy).toBe(acceptancePolicy ?? 'verified_auto');
-  });
-
   it('creates and updates an Agent through durable capabilities', async () => {
     const tool = createXopcUseTool({ getCurrentAgentId: () => 'main' });
     const workspace = join(stateDir, 'coder-workspace');
@@ -740,18 +732,7 @@ describe('xopc_use tool', () => {
       mode: 'task', command: 'create', args: { objective: 'Review the English project specification', ...(source === 'explicit' ? { locale: 'zh' } : {}) },
     }));
     expect(created.task.locale).toBe('zh');
-    expect(created.task.contract.acceptanceCriteria[0]).toBe('已交付：Review the English project specification');
-  });
-
-  it('asks for localized contract prose before persisting a Chinese task', async () => {
-    seedConversationFixtures();
-    const tool = createXopcUseTool({ getCurrentAgentId: () => 'main', getCurrentConversationId: () => CONVERSATION_ID });
-    const result = parseToolJson(await tool.execute('locale-criteria', {
-      mode: 'task', command: 'create', args: { objective: '查找官方购票入口', locale: 'zh',
-        acceptanceCriteria: ['The response contains official clickable ticketing URLs.'] },
-    }));
-    expect(result.ok).toBe(false);
-    expect(result.error).toContain('Write acceptanceCriteria in Simplified Chinese');
+    expect(created.task.contract.objective).toBe('Review the English project specification');
   });
 
   it('captures a task by default and returns a task delivery reference', async () => {
@@ -782,7 +763,7 @@ describe('xopc_use tool', () => {
       task: {
         title: 'Launch checklist',
         body: '## Scope\n\n- Review the release gates.\n- Confirm the owner.',
-        phase: 'backlog',
+        status: 'queued',
         priority: 'high',
       },
     });
@@ -935,8 +916,8 @@ describe('xopc_use tool', () => {
     });
     const started = parseToolJson(startedResult);
 
-    expect(started.task.phase).toBe('active');
-    expect(started.operationalState).toBe('queued');
+    expect(started.task.status).toBe('queued');
+    expect(started.status).toBe('queued');
     expect(started.runId).toBeTypeOf('string');
     expect(dispatchTaskRuns).toHaveBeenCalledOnce();
 
@@ -954,8 +935,8 @@ describe('xopc_use tool', () => {
     expect(paused).toMatchObject({
       ok: true,
       command: { type: 'add_wait' },
-      task: { phase: 'active' },
-      operationalState: 'waiting',
+      task: { status: 'waiting_user' },
+      status: 'waiting_user',
     });
 
     const taskDetail = parseToolJson(await tool.execute('call-task-detail', {
@@ -963,7 +944,7 @@ describe('xopc_use tool', () => {
       command: 'get',
       args: { taskId: started.task.id },
     }));
-    expect(taskDetail.model).toMatchObject({ operationalState: 'waiting' });
+    expect(taskDetail.model).toMatchObject({ status: 'waiting_user' });
 
     const runList = parseToolJson(await tool.execute('call-task-runs', {
       mode: 'task_run',
@@ -989,28 +970,6 @@ describe('xopc_use tool', () => {
     expect(runDetail.events).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'task_run.wait_created' }),
     ]));
-  });
-
-  it('normalizes common model list wrappers when creating a task', async () => {
-    seedConversationFixtures();
-    const tool = createXopcUseTool({
-      getCurrentAgentId: () => 'main',
-      getCurrentConversationId: () => CONVERSATION_ID,
-    });
-    const created = parseToolJson(await tool.execute('call-task-wrapped-lists', {
-      mode: 'task', command: 'create', args: {
-        objective: 'Sum the requested numbers',
-        expectedOutputs: { item: 'A sum and formula' },
-        acceptanceCriteria: { item: ['The sum is correct'] },
-        constraints: '["Do not edit files"]',
-      },
-    }));
-    expect(created.ok).toBe(true);
-    expect(created.task.contract).toMatchObject({
-      expectedOutputs: ['A sum and formula'],
-      acceptanceCriteria: ['The sum is correct'],
-      constraints: ['Do not edit files'],
-    });
   });
 
   it('honors task executor aliases instead of silently assigning the default Agent', async () => {
@@ -1040,47 +999,6 @@ describe('xopc_use tool', () => {
       args: { objective: 'Research conflict', agentId: 'main', delegateAgentId: 'researcher' },
     }));
     expect(conflict).toMatchObject({ ok: false, error: expect.stringContaining('must match') });
-  });
-
-  it('updates task dependencies with optimistic concurrency', async () => {
-    seedConversationFixtures();
-    const tool = createXopcUseTool({
-      getCurrentAgentId: () => 'main',
-      getCurrentConversationId: () => CONVERSATION_ID,
-    });
-    const dependency = parseToolJson(await tool.execute('call-dependency', {
-      mode: 'task',
-      command: 'create',
-      args: { objective: 'Approve the research scope' },
-    })).task;
-    const task = parseToolJson(await tool.execute('call-dependent', {
-      mode: 'task',
-      command: 'create',
-      args: { objective: 'Complete the research report' },
-    })).task;
-
-    const updated = parseToolJson(await tool.execute('call-task-dependencies', {
-      mode: 'task',
-      command: 'update_dependencies',
-      args: {
-        taskId: task.id,
-        dependsOnTaskIds: [dependency.id],
-        expectedVersion: task.version,
-      },
-    }));
-
-    expect(updated).toMatchObject({
-      ok: true,
-      dependencies: [{ id: dependency.id, phase: 'backlog' }],
-    });
-    const detail = parseToolJson(await tool.execute('call-task-get', {
-      mode: 'task',
-      command: 'get',
-      args: { taskId: task.id },
-    }));
-    expect(detail.dependencies).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: dependency.id }),
-    ]));
   });
 
   it('creates a local app and returns an inline delivery reference', async () => {

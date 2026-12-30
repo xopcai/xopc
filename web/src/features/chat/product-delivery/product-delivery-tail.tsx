@@ -94,25 +94,16 @@ function deliveryMeta(
 
 function taskDeliveryMeta(
   delivery: ProductDeliveryEnvelope,
-  state: { phase?: string; resolution?: string; operationalState?: string; attention?: readonly unknown[] },
+  state: { status?: string; attention?: readonly unknown[] },
   language: 'en' | 'zh',
 ): string {
   const labels = messages(language).chat.productDelivery.taskStates;
-  if (state.phase === 'closed') {
-    return state.resolution === 'done' ? labels.completed : labels.closed;
-  }
-  if (state.attention?.length) return labels.blocked;
-  const states: Record<string, string> = {
-    allocating: labels.allocating,
-    queued: labels.queued,
-    running: labels.running,
-    verifying: labels.verifying,
-    waiting: labels.waiting,
-    blocked: labels.blocked,
-    completed: labels.completed,
-  };
-  const knownState = state.operationalState && states[state.operationalState];
-  if (knownState) return knownState;
+  if (state.status === 'completed') return labels.completed;
+  if (state.status === 'cancelled') return labels.closed;
+  if (state.status === 'failed') return labels.failed;
+  if (state.status === 'waiting_user' || state.attention?.length) return labels.blocked;
+  if (state.status === 'running') return labels.running;
+  if (state.status === 'queued') return labels.queued;
   if (delivery.operation === 'completed') return labels.completed;
   if (delivery.operation === 'failed') return labels.failed;
   return delivery.operation === 'started' ? labels.assigned : labels.ready;
@@ -178,9 +169,7 @@ function DeliveryRow({
   }, [reference.kind, reference.id, taskDetail.mutate]);
   const description = reference.kind === 'task'
     ? taskDeliveryMeta(delivery, {
-      phase: taskDetail.data?.task.phase,
-      resolution: taskDetail.data?.task.resolution,
-      operationalState: taskDetail.data?.operationalState ?? reference.status,
+      status: taskDetail.data?.status ?? reference.status,
       attention: taskDetail.data?.attention,
     }, language)
     : deliveryMeta(delivery, reference, language);

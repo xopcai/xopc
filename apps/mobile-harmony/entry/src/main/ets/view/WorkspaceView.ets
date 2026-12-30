@@ -9,12 +9,10 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import {
   XopcSection, XopcWorkspaceItem, XopcAutomationRun, XopcMobileTaskDetail,
   XopcMobileTaskReceipt, XopcMobileTaskEvidence, XopcMobileTaskDeliverable,
-  XopcMobileTaskReview, XopcMobileTaskContext, XopcMobileTaskSession, XopcMobileTaskDependency,
-  XopcMobileTaskAttention, XopcTaskAcceptanceCheck
+  XopcMobileTaskContext, XopcMobileTaskSession, XopcMobileTaskAttention
 } from '../model/workspace';
-import type { XopcTaskPhaseChange } from '../model/workspace';
 import { taskDescriptionForDisplay } from '../common/chatDisplay';
-import { taskActiveRootRun, taskCompletionBlock, taskCriterionState, taskPausedWaitId, taskPhaseAction, taskReviewAction, taskSignoffResult } from '../common/taskManagement';
+import { isTerminalTaskStatus, taskActiveRootRun, taskPausedWaitId } from '../common/taskManagement';
 import { XopcTaskExternalAction, XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceViewModel } from '../viewmodel/workspaceViewModel';
 import { XopcMarkdownView } from './MarkdownView';
@@ -303,20 +301,16 @@ export struct XopcWorkspaceView {
   }
 
   private label(action: string): ResourceStr {
-    if (action.startsWith('signoff:')) return $r('app.string.task_signoff');
-    if (action.startsWith('move:') || action.startsWith('reopen:')) return this.statusLabel(action.split(':')[1]);
-    if (action === 'cancel_task') return $r('app.string.task_cancel');
+    if (action === 'cancel' || action === 'cancel_task') return $r('app.string.task_cancel');
     if (action === 'pause_task') return $r('app.string.task_pause');
     if (action === 'resume_task') return $r('app.string.task_resume');
     if (action === 'stop_run') return $r('app.string.task_stop_run');
-    if (action === 'mark_ready') return $r('app.string.mark_ready');
-    if (action === 'request_review') return $r('app.string.request_review');
-    if (action === 'close') return $r('app.string.complete');
+    if (action === 'complete') return $r('app.string.complete');
     if (action === 'reopen') return $r('app.string.reopen');
     if (action === 'start') return $r('app.string.start_task');
     if (action === 'run') return $r('app.string.run_now');
     if (action === 'pause') return $r('app.string.pause');
-    if (action === 'resume' || action === 'activate') return $r('app.string.resume');
+    if (action === 'resume' || action === 'activate') return this.section === 'tasks' ? $r('app.string.task_resume') : $r('app.string.resume');
     if (action === 'delete') return $r('app.string.delete');
     if (action === 'pin') return $r('app.string.pin');
     if (action === 'unpin') return $r('app.string.unpin');
@@ -325,8 +319,8 @@ export struct XopcWorkspaceView {
   }
 
   private supportedActions(item: XopcWorkspaceItem): string[] {
-    return item.actions.filter((action: string): boolean => ['mark_ready', 'request_review', 'close', 'reopen', 'start',
-      'run', 'pause', 'resume', 'activate', 'delete', 'pin', 'unpin', 'archive'].includes(action));
+    return item.actions.filter((action: string): boolean => ['start', 'resume', 'complete', 'reopen', 'cancel',
+      'run', 'pause', 'activate', 'delete', 'pin', 'unpin', 'archive'].includes(action));
   }
 
   private createLabel(): Resource {
@@ -342,29 +336,17 @@ export struct XopcWorkspaceView {
   }
 
   private statusLabel(status: string): ResourceStr {
-    if (status === 'allocating') return $r('app.string.task_status_allocating');
-    if (status === 'captured') return $r('app.string.task_phase_backlog');
-    if (status === 'needsUser' || status === 'needs_user') return $r('app.string.task_status_needs_user');
-    if (status === 'completed' || status === 'done') return $r('app.string.task_status_completed');
-    if (status === 'ended') return $r('app.string.task_status_ended');
-    if (status === 'enabled') return $r('app.string.enabled');
-    if (status === 'paused') return $r('app.string.paused');
-    if (status === 'idle') return $r('app.string.task_execution_idle');
-    if (status === 'waiting') return $r('app.string.task_execution_waiting');
-    if (status === 'verifying') return $r('app.string.task_execution_verifying');
-    if (status === 'blocked') return $r('app.string.task_execution_blocked');
     if (status === 'queued') return $r('app.string.status_queued');
     if (status === 'running') return $r('app.string.status_running');
-    if (status === 'succeeded') return $r('app.string.status_succeeded');
+    if (status === 'waiting_user') return $r('app.string.task_status_waiting_user');
+    if (status === 'completed') return $r('app.string.task_status_completed');
     if (status === 'failed') return $r('app.string.status_failed');
     if (status === 'cancelled') return $r('app.string.status_cancelled');
+    if (status === 'enabled') return $r('app.string.enabled');
+    if (status === 'paused') return $r('app.string.paused');
+    if (status === 'succeeded') return $r('app.string.status_succeeded');
     if (status === 'timeout') return $r('app.string.status_timeout');
-    if (status === 'backlog') return $r('app.string.task_phase_backlog');
-    if (status === 'ready') return $r('app.string.task_phase_ready');
-    if (status === 'in_progress' || status === 'active') return this.section === 'projects'
-      ? $r('app.string.project_status_active') : $r('app.string.task_phase_in_progress');
-    if (status === 'review') return $r('app.string.task_phase_review');
-    if (status === 'closed') return $r('app.string.task_phase_closed');
+    if (status === 'active') return $r('app.string.project_status_active');
     if (status === 'archived') return $r('app.string.project_status_archived');
     return status;
   }
@@ -389,8 +371,8 @@ export struct XopcWorkspaceView {
     if (applySearch && this.section !== 'tasks' && !item.title.toLowerCase().includes(this.activeSearchText().trim().toLowerCase())) return false;
     if (filter === 'all') return true;
     if (this.section === 'tasks') {
-      if (filter === 'attention') return item.status !== 'closed' && item.needsAttention === true;
-      return filter === 'primary' ? item.status !== 'closed' : item.status === 'closed';
+      if (filter === 'attention') return item.status === 'waiting_user' || item.status === 'failed' || (!isTerminalTaskStatus(item.status) && item.needsAttention === true);
+      return filter === 'primary' ? !isTerminalTaskStatus(item.status) : isTerminalTaskStatus(item.status);
     }
     if (this.section === 'projects') return filter === 'primary' ? item.status !== 'archived' : item.status === 'archived';
     if (filter === 'attention') {
@@ -522,43 +504,28 @@ export struct XopcWorkspaceView {
     return this.section === 'tasks' ? taskDescriptionForDisplay(item.body) : item.body;
   }
 
-  private criterionState(info: XopcMobileTaskDetail, criterion: string, index: number): string {
-    return taskCriterionState(info, criterion, index);
-  }
-
-  private passedCount(info: XopcMobileTaskDetail): number {
-    return (info.acceptanceChecks ?? []).filter((criterion: XopcTaskAcceptanceCheck, index: number): boolean =>
-      this.criterionState(info, criterion.criterion, index) === 'passed').length;
-  }
-
-  private hasHumanReview(info: XopcMobileTaskDetail, index: number): boolean {
-    return info.criterionReviews.some((review: XopcMobileTaskReview): boolean =>
-      review.checkId === info.acceptanceChecks?.[index]?.id);
-  }
-
   private latestTaskReceipt(info: XopcMobileTaskDetail): XopcMobileTaskReceipt | undefined {
     return info.receipts.reduce((latest: XopcMobileTaskReceipt | undefined, receipt: XopcMobileTaskReceipt): XopcMobileTaskReceipt =>
       !latest || receipt.finalizedAt > latest.finalizedAt ? receipt : latest, undefined);
   }
 
   private primaryTaskAction(item: XopcWorkspaceItem): string {
-    const resultId = taskSignoffResult(item);
-    if (resultId) return 'signoff:' + resultId;
-    for (const action of ['start', 'mark_ready', 'request_review', 'close', 'reopen']) {
-      if (item.actions.includes(action) && (action !== 'close' || item.taskDetail?.runs.length === 0)) {
-        return action;
-      }
+    const primaryType = item.taskDetail?.presentation?.primaryAction?.type;
+    if (primaryType === 'resume' && item.actions.includes('resume')) return 'resume';
+    if (primaryType === 'start' && item.actions.includes('start')) return 'start';
+    for (const action of ['resume', 'start', 'complete', 'reopen']) {
+      if (item.actions.includes(action)) return action;
     }
     return '';
   }
 
   private async action(action: string, listItem?: XopcWorkspaceItem): Promise<void> {
     if (this.model.busy || !action) return;
-    if (['delete', 'archive', 'cancel_task', 'stop_run', 'run', 'start'].includes(action)) {
-      const destructive = ['delete', 'cancel_task', 'stop_run'].includes(action);
+    if (['delete', 'archive', 'cancel', 'cancel_task', 'stop_run', 'run', 'start'].includes(action)) {
+      const destructive = ['delete', 'cancel', 'cancel_task', 'stop_run'].includes(action);
       const confirmed = await xopcConfirmDialog(this.getUIContext(), {
         title: this.label(action),
-        message: action === 'cancel_task' ? $r('app.string.task_cancel_help')
+        message: (action === 'cancel' || action === 'cancel_task') ? $r('app.string.task_cancel_help')
           : action === 'stop_run' ? $r('app.string.task_stop_run_help')
             : $r('app.string.confirm_action_help'),
         confirmLabel: this.label(action),
@@ -583,8 +550,6 @@ export struct XopcWorkspaceView {
   private taskStatusLabel(item: XopcWorkspaceItem): ResourceStr {
     const presentationStatus = item.taskDetail?.presentation?.status;
     if (presentationStatus) return this.statusLabel(presentationStatus);
-    if (item.status === 'closed' && item.resolution === 'done') return $r('app.string.complete');
-    if (item.status === 'closed' && item.resolution === 'cancelled') return $r('app.string.status_cancelled');
     return this.statusLabel(item.status);
   }
 
@@ -627,10 +592,9 @@ export struct XopcWorkspaceView {
   }
 
   private primaryTaskActionSymbol(action: string): Resource {
-    if (action.startsWith('signoff:')) return $r('sys.symbol.checkmark_circle_fill');
     if (action === 'reopen') return $r('sys.symbol.arrow_clockwise');
-    if (action === 'start' || action === 'resume_task' || action === 'mark_ready') return $r('sys.symbol.play_fill');
-    if (action === 'close' || action === 'request_review') return $r('sys.symbol.checkmark_circle_fill');
+    if (action === 'start' || action === 'resume' || action === 'resume_task') return $r('sys.symbol.play_fill');
+    if (action === 'complete') return $r('sys.symbol.checkmark_circle_fill');
     return $r('sys.symbol.message');
   }
 
@@ -781,63 +745,13 @@ export struct XopcWorkspaceView {
     Column({ space: 12 }) {
       Text($r('app.string.task_adjust_status')).fontSize(20).fontWeight(FontWeight.Bold)
         .fontColor(this.colors.foreground).width('100%')
-      Text($r('app.string.task_phase_help')).fontSize(13).lineHeight(20).fontColor(this.colors.secondary).width('100%')
+      Text($r('app.string.task_status_help')).fontSize(13).lineHeight(20).fontColor(this.colors.secondary).width('100%')
       if (this.model.error) {
         Text(userErrorMessage(this.model.error, 'collection')).fontSize(13).fontColor(this.colors.danger).width('100%')
         Button($r('app.string.refresh')).width('100%').height(44).backgroundColor(this.colors.input)
           .fontColor(this.colors.foreground).enabled(!this.model.busy).onClick((): void => { this.model.refreshDetail(); })
       }
       List({ space: 8 }) {
-        if (taskSignoffResult(item)) {
-          ListItem() {
-            Button($r('app.string.task_signoff')).width('100%').height(48)
-              .backgroundColor(this.colors.accent).enabled(!this.model.busy)
-              .onClick((): void => { this.applySheetAction('signoff:' + taskSignoffResult(item)); })
-          }
-        }
-        if (this.initialTaskAction === 'status' && item.taskDetail?.acceptanceChecks?.length) {
-          ForEach(item.taskDetail?.acceptanceChecks ?? [], (check: XopcTaskAcceptanceCheck, index: number) => {
-            if (item.taskDetail && taskReviewAction(item, check.id, this.criterionState(item.taskDetail, check.criterion, index))) {
-              ListItem() {
-                Row({ space: 8 }) {
-                  Text(check.criterion).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
-                  Button(this.criterionState(item.taskDetail!, check.criterion, index) === 'passed'
-                    ? $r('app.string.task_criterion_clear_review') : $r('app.string.task_criterion_mark_passed'))
-                    .buttonStyle(ButtonStyleMode.TEXTUAL).enabled(!this.model.busy)
-                    .onClick((): void => {
-                      if (item.taskDetail) {
-                        this.action(taskReviewAction(item, check.id, this.criterionState(item.taskDetail, check.criterion, index)));
-                      }
-                    })
-                }.width('100%').padding({ left: 12, right: 12 })
-              }
-            }
-          }, (check: XopcTaskAcceptanceCheck): string => check.id)
-        }
-        ForEach(['backlog', 'ready', 'active', 'review', 'closed'], (phase: string) => {
-          ListItem() {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 8 }) {
-                Text(this.statusLabel(phase)).fontSize(16).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
-                if (phase === item.status) {
-                  SymbolGlyph($r('sys.symbol.checkmark_circle')).fontSize(20).fontColor([this.colors.accent])
-                }
-              }.width('100%').padding({ left: 16, right: 16 })
-            }.width('100%').height(48).padding(0).borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).backgroundColor(this.colors.input)
-              .enabled(!this.model.busy && !!taskPhaseAction(item, phase))
-              .onClick((): void => { this.applySheetAction(taskPhaseAction(item, phase)); })
-          }
-        }, (phase: string): string => phase)
-        if (item.status !== 'closed' && !item.actions.includes('move')) {
-          ListItem() { Text($r('app.string.task_phase_blocked')).fontSize(13).lineHeight(20).fontColor(this.colors.secondary) }
-        }
-        if (item.actions.includes('mark_ready') && !item.actions.includes('move')) {
-          ListItem() {
-            Button(this.label('mark_ready')).width('100%').height(48).backgroundColor(this.colors.input)
-              .fontColor(this.colors.foreground).enabled(!this.model.busy)
-              .onClick((): void => { this.applySheetAction('mark_ready'); })
-          }
-        }
         if (item.actions.includes('start')) {
           ListItem() {
             Column({ space: 8 }) {
@@ -857,13 +771,19 @@ export struct XopcWorkspaceView {
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
         }
-        if (taskPausedWaitId(item) && item.actions.includes('resolve_wait')) {
+        if (item.actions.includes('resume')) {
+          ListItem() {
+            Button($r('app.string.task_resume')).width('100%').height(48).backgroundColor(this.colors.accent)
+              .fontColor(this.colors.onAccent).enabled(!this.model.busy)
+              .onClick((): void => { this.applySheetAction('resume'); })
+          }
+        } else if (taskPausedWaitId(item) && item.actions.includes('resolve_wait')) {
           ListItem() {
             Button($r('app.string.task_resume')).width('100%').height(48).backgroundColor(this.colors.input)
               .fontColor(this.colors.foreground).enabled(!this.model.busy)
               .onClick((): void => { this.applySheetAction('resume_task'); })
           }
-        } else if (item.status !== 'closed' && item.actions.includes('add_wait')) {
+        } else if (!isTerminalTaskStatus(item.status) && item.actions.includes('add_wait')) {
           ListItem() {
             Button($r('app.string.task_pause')).width('100%').height(48).backgroundColor(this.colors.input)
               .fontColor(this.colors.foreground).enabled(!this.model.busy)
@@ -877,26 +797,25 @@ export struct XopcWorkspaceView {
               .onClick((): void => { this.applySheetAction('stop_run'); })
           }
         }
-        if (item.actions.includes('close')) {
+        if (item.actions.includes('complete')) {
           ListItem() {
-            Column({ space: 8 }) {
-              if (item.taskDetail?.runs.length === 0) {
-                Button(this.label('close')).width('100%').height(48).backgroundColor(this.colors.input)
-                  .fontColor(this.colors.foreground).enabled(!this.model.busy)
-                  .onClick((): void => { this.applySheetAction('close'); })
-              } else if (!taskSignoffResult(item)) {
-                Text(taskCompletionBlock(item) === 'execution'
-                  ? $r('app.string.task_block_execution')
-                  : taskCompletionBlock(item) === 'acceptance'
-                    ? $r('app.string.task_block_acceptance')
-                    : $r('app.string.task_block_criteria'))
-                  .fontSize(13).lineHeight(19).fontColor(this.colors.secondary)
-              }
-
-              Button($r('app.string.task_cancel')).width('100%').height(48).backgroundColor(Color.Transparent)
-                .fontColor(this.colors.danger).enabled(!this.model.busy)
-                .onClick((): void => { this.applySheetAction('cancel_task'); })
-            }.width('100%').alignItems(HorizontalAlign.Start)
+            Button(this.label('complete')).width('100%').height(48).backgroundColor(this.colors.input)
+              .fontColor(this.colors.foreground).enabled(!this.model.busy)
+              .onClick((): void => { this.applySheetAction('complete'); })
+          }
+        }
+        if (item.actions.includes('reopen')) {
+          ListItem() {
+            Button(this.label('reopen')).width('100%').height(48).backgroundColor(this.colors.input)
+              .fontColor(this.colors.foreground).enabled(!this.model.busy)
+              .onClick((): void => { this.applySheetAction('reopen'); })
+          }
+        }
+        if (item.actions.includes('cancel')) {
+          ListItem() {
+            Button($r('app.string.task_cancel')).width('100%').height(48).backgroundColor(Color.Transparent)
+              .fontColor(this.colors.danger).enabled(!this.model.busy)
+              .onClick((): void => { this.applySheetAction('cancel'); })
           }
         }
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
@@ -995,8 +914,8 @@ export struct XopcWorkspaceView {
               .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.statusLabel(item.displayStatus || item.status)).fontSize(12).fontWeight(FontWeight.Medium)
               .fontColor((item.displayStatus || item.status) === 'failed' ? this.colors.danger
-                : ['review', 'needsUser', 'blocked', 'paused'].includes(item.displayStatus || item.status) ? this.colors.attentionForeground
-                : item.enabled || ['active', 'in_progress', 'running', 'verifying', 'queued', 'allocating', 'ready'].includes(item.displayStatus || item.status)
+                : (item.displayStatus || item.status) === 'waiting_user' ? this.colors.attentionForeground
+                : item.enabled || ['active', 'running', 'queued'].includes(item.displayStatus || item.status)
                   ? this.colors.accent : this.colors.secondary)
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.tertiary])
@@ -1273,8 +1192,7 @@ export struct XopcWorkspaceView {
   private taskGoalDominates(info: XopcMobileTaskDetail): boolean {
     return info.attention.length === 0
       && !this.latestTaskReceipt(info)
-      && !this.taskHasDeliverables(info)
-      && (info.acceptanceChecks?.length ?? 0) === 0;
+      && !this.taskHasDeliverables(info);
   }
 
   private externalActionStatus(status: string): ResourceStr {
@@ -1539,43 +1457,6 @@ export struct XopcWorkspaceView {
             .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         }
       }
-      if ((info.acceptanceChecks?.length ?? 0) > 0) {
-        ListItem() {
-          Column({ space: 12 }) {
-            Row({ space: 8 }) {
-              Text($r('app.string.task_goal_acceptance')).fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.foreground).layoutWeight(1)
-              Text(this.passedCount(info).toString() + '/' + (info.acceptanceChecks?.length ?? 0).toString())
-                .fontSize(12).fontColor(this.colors.secondary).padding({ left: 9, right: 9, top: 3, bottom: 3 })
-                .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
-            }.width('100%')
-            ForEach(info.acceptanceChecks ?? [], (check: XopcTaskAcceptanceCheck, index: number) => {
-              Row({ space: 10 }) {
-                SymbolGlyph(this.criterionState(info, check.criterion, index) === 'passed' ? $r('sys.symbol.checkmark_circle')
-                  : this.criterionState(info, check.criterion, index) === 'failed' ? $r('sys.symbol.exclamationmark_circle')
-                  : $r('sys.symbol.circle')).fontSize(18)
-                  .fontColor([this.criterionState(info, check.criterion, index) === 'passed' ? this.colors.accent
-                    : this.criterionState(info, check.criterion, index) === 'failed' ? this.colors.danger : this.colors.tertiary])
-                Column({ space: 3 }) {
-                  Text(check.criterion).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
-                  if (this.hasHumanReview(info, index)) {
-                    Text($r('app.string.task_human_review')).fontSize(11).fontColor(this.colors.tertiary)
-                  } else if (this.criterionState(info, check.criterion, index) === 'passed') {
-                    Text($r('app.string.task_verified_evidence')).fontSize(11).fontColor(this.colors.tertiary)
-                  }
-                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                if (taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))) {
-                  Button(this.criterionState(info, check.criterion, index) === 'passed'
-                    ? $r('app.string.task_criterion_clear_review') : $r('app.string.task_criterion_mark_passed'))
-                    .buttonStyle(ButtonStyleMode.TEXTUAL).enabled(!this.model.busy)
-                    .onClick((): void => { this.action(taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))); })
-                }
-              }.width('100%').alignItems(VerticalAlign.Top)
-            }, (check: XopcTaskAcceptanceCheck): string => check.id)
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-        }
-      }
       if ((info.contract?.objective && info.contract.objective !== item.title) || item.body || (info.contract?.expectedOutputs.length ?? 0) > 0) {
         ListItem() {
           Column({ space: 10 }) {
@@ -1665,38 +1546,11 @@ export struct XopcWorkspaceView {
                   })
               }, (session: XopcMobileTaskSession): string => session.id)
             }
-            if (info.dependencies.length > 0 || info.dependents.length > 0) {
-              Text($r('app.string.task_dependencies')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
-              ForEach(info.dependencies, (dependency: XopcMobileTaskDependency) => {
-                Button(dependency.title).width('100%').height(42).backgroundColor(this.colors.input)
-                  .fontColor(this.colors.foreground).onClick((): void => {
-                    this.onNavigate({ page: 'tasks', itemId: dependency.id });
-                  })
-              }, (dependency: XopcMobileTaskDependency): string => dependency.id)
-              if (info.dependents.length > 0) {
-                Row({ space: 6 }) {
-                  Text($r('app.string.task_dependent_count')).fontSize(13).fontColor(this.colors.secondary)
-                  Text(info.dependents.length.toString()).fontSize(13).fontColor(this.colors.foreground)
-                }
-              }
-            }
             if (info.runs.length > 0) {
               Row({ space: 6 }) {
                 Text($r('app.string.task_run_count')).fontSize(13).fontColor(this.colors.secondary)
                 Text(info.runs.length.toString()).fontSize(13).fontColor(this.colors.foreground)
               }
-            }
-            if ((info.phaseChanges?.length ?? 0) > 0) {
-              Text($r('app.string.task_change_log')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
-              ForEach(info.phaseChanges ?? [], (change: XopcTaskPhaseChange) => {
-                Row({ space: 6 }) {
-                  Text(this.statusLabel(change.fromPhase)).fontSize(13).fontColor(this.colors.foreground)
-                  Text('→').fontSize(13).fontColor(this.colors.secondary)
-                  Text(this.statusLabel(change.toPhase)).fontSize(13).fontColor(this.colors.foreground)
-                  Blank().layoutWeight(1)
-                  Text(this.formatTime(change.createdAt)).fontSize(12).fontColor(this.colors.tertiary)
-                }.width('100%')
-              }, (change: XopcTaskPhaseChange): string => change.id)
             }
           }
         }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
@@ -1814,7 +1668,7 @@ export struct XopcWorkspaceView {
           Column({ space: 12 }) {
             if (this.section === 'tasks') {
               Text(this.statusLabel(item.status)).fontSize(12).fontWeight(FontWeight.Medium)
-                .fontColor(item.status === 'active' || item.status === 'in_progress' || item.status === 'ready'
+                .fontColor(item.status === 'running' || item.status === 'queued'
                   ? this.colors.accent : this.colors.secondary)
                 .padding({ left: 10, right: 10, top: 5, bottom: 5 }).borderRadius(this.colors.corner(10)).backgroundColor(this.colors.accentSoft)
               Text(item.title || $r('app.string.untitled')).fontSize(20).lineHeight(28).fontWeight(FontWeight.Bold)
@@ -1926,11 +1780,11 @@ export struct XopcWorkspaceView {
         }
         ForEach(this.supportedActions(item), (action: string) => {
           ListItem() {
-            Button(this.label(action)).width('100%').height(action === 'close' ? 52 : 46).borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
-              .backgroundColor(action === 'start' || action === 'mark_ready' || action === 'request_review' || action === 'close'
-                ? this.colors.accent : action === 'delete' ? Color.Transparent : this.colors.input)
-              .fontColor(action === 'start' || action === 'mark_ready' || action === 'request_review' || action === 'close'
-                ? Color.White : action === 'delete' ? this.colors.danger : this.colors.foreground)
+            Button(this.label(action)).width('100%').height(action === 'complete' ? 52 : 46).borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
+              .backgroundColor(action === 'start' || action === 'resume' || action === 'complete'
+                ? this.colors.accent : (action === 'delete' || action === 'cancel') ? Color.Transparent : this.colors.input)
+              .fontColor(action === 'start' || action === 'resume' || action === 'complete'
+                ? Color.White : (action === 'delete' || action === 'cancel') ? this.colors.danger : this.colors.foreground)
               .enabled(!this.model.busy && (action !== 'start' || this.agents.some((agent: XopcChatAgent): boolean => agent.id === this.agentId)))
               .onClick((): void => { this.action(action); })
           }

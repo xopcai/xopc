@@ -168,15 +168,14 @@ export function deliveryForXopcResult(
     source = record(resultRecord.task);
     const id = deliveryText(source?.id);
     if (id) {
-      const phase = deliveryText(source?.phase);
-      const operationalState = deliveryText(resultRecord.operationalState);
+      const status = deliveryText(resultRecord.status) ?? deliveryText(source?.status);
       const runCapability: ProductReference['capabilities'][number] | undefined =
-        phase === 'ready' && (!operationalState || operationalState === 'idle') ? 'run' : undefined;
+        status === 'queued' ? 'run' : undefined;
       primary = {
         kind: 'task',
         id,
         title: deliveryText(source?.title) ?? 'Task',
-        status: operationalState ? `${phase}/${operationalState}` : phase,
+        status,
         revision: deliveryRevision(source?.version) ?? deliveryRevision(source?.updatedAt),
         projectId: deliveryText(source?.projectId),
         capabilities: ['open', 'edit', 'continue_in_chat', ...(runCapability ? [runCapability] : [])],

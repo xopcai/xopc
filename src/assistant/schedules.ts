@@ -39,8 +39,7 @@ export function startScheduledAssistantTask(title: string, action: AssistantTask
     body: action.instruction,
     originConversationId: action.conversationId,
     locale: action.locale,
-    contract: { objective: action.instruction.slice(0, 4000), expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-      approvalRequired: [], assumptions: [], risks: [], outputDestinations: [] },
+    contract: { objective: action.instruction.slice(0, 4000), expectedOutputs: [], constraints: [], outputDestinations: [] },
     activation: { mode: 'start', executor: { kind: 'agent', agentId: action.agentId } },
   }), { kind: 'system', id: 'personal-schedule' }, { linkRunningOriginInput: false });
   if (result.ok === false) throw new Error(result.reason);

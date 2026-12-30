@@ -91,7 +91,7 @@ struct ChatHeaderChromeTests {
         #expect(ChatHeaderPresentation.contextStrip(.init(
             projectTitle: nil,
             taskTitle: nil,
-            taskPhase: nil,
+            taskStatus: nil,
             delegatedTaskCount: 0,
             delegatedTasks: nil,
             environmentKind: "local_checkout",
@@ -102,7 +102,7 @@ struct ChatHeaderChromeTests {
         let projectTask = ChatHeaderPresentation.contextStrip(.init(
             projectTitle: "xopc",
             taskTitle: "优化顶栏",
-            taskPhase: "review",
+            taskStatus: "waiting_user",
             delegatedTaskCount: 0,
             delegatedTasks: nil,
             environmentKind: "managed_worktree",
@@ -111,7 +111,7 @@ struct ChatHeaderChromeTests {
         ))
         #expect(projectTask?.icon == "folder")
         #expect(projectTask?.projectTitle == "xopc")
-        #expect(projectTask?.taskText == "优化顶栏 · 待验收")
+        #expect(projectTask?.taskText == "优化顶栏 · 待处理")
         #expect(projectTask?.needsAttention == true)
         #expect(projectTask?.environmentTag == nil)
     }
@@ -123,11 +123,11 @@ struct ChatHeaderChromeTests {
         let delegated = ChatHeaderPresentation.contextStrip(.init(
             projectTitle: "xopc",
             taskTitle: nil,
-            taskPhase: nil,
+            taskStatus: nil,
             delegatedTaskCount: 2,
             delegatedTasks: [
-                ContextDelegatedTask(id: "t1", title: "A", phase: "active", runStatus: "running"),
-                ContextDelegatedTask(id: "t2", title: "B", phase: "review", runStatus: nil)
+                ContextDelegatedTask(id: "t1", title: "A", status: "running", runStatus: "running"),
+                ContextDelegatedTask(id: "t2", title: "B", status: "waiting_user", runStatus: nil)
             ],
             environmentKind: nil,
             branch: nil,
@@ -140,7 +140,7 @@ struct ChatHeaderChromeTests {
         let worktree = ChatHeaderPresentation.contextStrip(.init(
             projectTitle: "xopc",
             taskTitle: nil,
-            taskPhase: nil,
+            taskStatus: nil,
             delegatedTaskCount: 0,
             delegatedTasks: nil,
             environmentKind: "managed_worktree",

@@ -61,7 +61,7 @@ export interface XopcSessionCustomData {
   handoffs?: XopcSessionHandoffLinkMeta[];
 }
 export interface XopcSidebarTaskChild {
-  taskId: string; title: string; phase: string; runStatus?: string; activeConversationId?: string;
+  taskId: string; title: string; status: string; runStatus?: string; activeConversationId?: string;
 }
 export interface XopcSidebarTaskGroup {
   total: number; activeCount: number; items: XopcSidebarTaskChild[];
@@ -390,8 +390,8 @@ export interface XopcTrustPolicyPayload { defaultActionLevel?: string; defaultAp
 export interface XopcTrustPolicyPatch { defaultApprovalTier?: string; }
 export interface XopcSessionPreparation { operationId: string; revision: number; state: string; lastError?: string; executionMode?: string; }
 export interface XopcContextRef { kind: string; sourceId: string; expectedVersion: string; title?: string; }
-export interface XopcContextWorkItem { id: string; title: string; phase?: string; }
-export interface XopcContextDelegatedTask { id: string; title: string; phase: string; runStatus?: string; }
+export interface XopcContextWorkItem { id: string; title: string; status?: string; }
+export interface XopcContextDelegatedTask { id: string; title: string; status: string; runStatus?: string; latestUpdate?: string; }
 export interface XopcContextWork {
   project?: XopcContextWorkItem;
   task?: XopcContextWorkItem;

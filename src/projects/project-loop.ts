@@ -1,4 +1,4 @@
-import type { TaskOperationalState } from '@xopcai/gateway-contract';
+import { isTerminalTaskStatus, type TaskStatus } from '@xopcai/gateway-contract';
 
 import type { ProjectWithDetails } from './types.js';
 
@@ -33,8 +33,7 @@ export type ProjectTimelineItem = {
 export type ProjectTask = {
   id: string;
   title: string;
-  phase: 'backlog' | 'ready' | 'active' | 'review' | 'closed';
-  operationalState: TaskOperationalState;
+  status: TaskStatus;
   priority: 'low' | 'normal' | 'high' | 'critical';
   attention?: string[];
   updatedAt: number;
@@ -83,11 +82,10 @@ export function buildProjectLoopOverview(input: {
   const nowMs = input.nowMs ?? Date.now();
   const staleCutoff = nowMs - (input.staleAfterMs ?? DEFAULT_STALE_AFTER_MS);
   const projectTasks = [...input.tasks].sort(taskUpdatedAtDesc);
-  const activeTasks = projectTasks.filter((task) => task.phase !== 'closed').slice(0, 6);
-  const blockedTasks = projectTasks.filter((task) => task.operationalState === 'blocked'
-    || task.operationalState === 'failed' || task.operationalState === 'waiting').slice(0, 4);
+  const activeTasks = projectTasks.filter((task) => !isTerminalTaskStatus(task.status)).slice(0, 6);
+  const blockedTasks = projectTasks.filter((task) => task.status === 'waiting_user' || task.status === 'failed').slice(0, 4);
   const staleTasks = projectTasks
-    .filter((task) => task.phase !== 'closed' && task.updatedAt < staleCutoff)
+    .filter((task) => !isTerminalTaskStatus(task.status) && task.updatedAt < staleCutoff)
     .slice(0, 5);
   const nextActions = activeTasks
     .filter((task) => task.attention?.[0]?.trim())
@@ -96,7 +94,7 @@ export function buildProjectLoopOverview(input: {
       taskId: task.id,
       title: task.title,
       nextAction: task.attention?.[0],
-      status: `${task.phase}/${task.operationalState}`,
+      status: task.status,
       updatedAt: task.updatedAt,
     }));
 
@@ -106,7 +104,7 @@ export function buildProjectLoopOverview(input: {
       kind: 'blocked_task' as const,
       title: task.title,
       detail: compactText(task.attention?.[0]),
-      status: `${task.phase}/${task.operationalState}`,
+      status: task.status,
       href: `/tasks/${encodeURIComponent(task.id)}`,
       updatedAt: task.updatedAt,
     })),
@@ -115,7 +113,7 @@ export function buildProjectLoopOverview(input: {
       kind: 'stale_task' as const,
       title: task.title,
       detail: compactText(task.attention?.[0] || 'Task has not changed recently.'),
-      status: `${task.phase}/${task.operationalState}`,
+      status: task.status,
       href: `/tasks/${encodeURIComponent(task.id)}`,
       updatedAt: task.updatedAt,
     })),
@@ -136,7 +134,7 @@ export function buildProjectLoopOverview(input: {
       title: task.title,
       detail: compactText(task.attention?.[0]),
       timestamp: task.updatedAt,
-      status: `${task.phase}/${task.operationalState}`,
+      status: task.status,
       href: `/tasks/${encodeURIComponent(task.id)}`,
     })),
     ...(input.knowledgeItems ?? []).slice(0, 5).map((record) => ({

@@ -979,12 +979,14 @@ internal fun ConversationCard(conversation: ConversationSummary, showTime: Boole
 
 @Composable
 internal fun ConversationTaskRow(child: ConversationTaskChild, isLast: Boolean = true, onOpen: (String) -> Unit) {
-  val status = child.runStatus ?: child.phase
+  val status = child.runStatus ?: child.status
   val label = when (status) {
-    "running", "active", "verifying" -> stringResource(R.string.conversations_task_running)
-    "completed", "succeeded", "closed" -> stringResource(R.string.conversations_task_completed)
+    "running", "verifying" -> stringResource(R.string.conversations_task_running)
+    "completed", "succeeded" -> stringResource(R.string.conversations_task_completed)
     "failed" -> stringResource(R.string.conversations_task_failed)
-    "backlog", "ready", "queued", "waiting" -> stringResource(R.string.conversations_task_waiting)
+    "cancelled" -> stringResource(R.string.execution_status_cancelled)
+    "waiting_user" -> stringResource(R.string.task_status_waiting_user)
+    "queued", "waiting" -> stringResource(R.string.conversations_task_waiting)
     else -> status
   }
   val shape = themedGroupItemCorners(16, isFirst = false, isLast = isLast)

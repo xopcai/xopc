@@ -22,8 +22,7 @@ private struct AssistantPendingPage: Decodable { let items: [AssistantPendingIte
 struct AssistantOverviewWork: Decodable, Identifiable, Sendable {
     let id: String
     let title: String
-    let phase: String
-    let operationalState: String?
+    let status: String
     let updatedAt: Double
     let attention: Attention?
     let presentation: Presentation?
@@ -31,39 +30,35 @@ struct AssistantOverviewWork: Decodable, Identifiable, Sendable {
     struct Attention: Decodable, Sendable { let kind: String }
     struct Presentation: Decodable, Sendable { let status: String }
 
+    var resolvedStatus: String {
+        if let presented = presentation?.status, !presented.isEmpty {
+            return presented
+        }
+        return status
+    }
+
     var requiresAttention: Bool {
-        let current = presentation?.status ?? operationalState ?? phase
-        return attention != nil || ["needsUser", "review", "needs_user", "waiting_for_user", "blocked", "failed"].contains(current)
+        attention != nil || ["waiting_user", "failed"].contains(resolvedStatus)
     }
 
     var isWorking: Bool {
-        guard phase != "closed", !requiresAttention else { return false }
-        let current = presentation?.status ?? operationalState ?? phase
-        return ["allocating", "queued", "running", "verifying", "waiting", "in_progress"].contains(current)
+        guard !requiresAttention else { return false }
+        return ["queued", "running"].contains(resolvedStatus)
     }
 
-    var status: LocalizedStringKey {
-        let current = presentation?.status ?? operationalState ?? phase
-        if current == "review" {
-            return "等待验收"
-        }
-        if current == "failed" {
+    var statusLabel: LocalizedStringKey {
+        if resolvedStatus == "failed" {
             return "执行失败"
         }
         if requiresAttention {
             return "需要你处理"
         }
-        return switch current {
-        case "allocating": "正在分配"
-        case "captured", "backlog": "待规划"
-        case "ready": "等待开始"
+        return switch resolvedStatus {
         case "queued": "排队中"
-        case "running", "active", "in_progress": "进行中"
-        case "verifying": "验证中"
-        case "waiting": "等待条件"
-        case "paused": "已暂停"
-        case "completed", "done": "已完成"
-        case "ended", "closed": "已结束"
+        case "running": "进行中"
+        case "waiting_user": "需要你处理"
+        case "completed": "已完成"
+        case "failed": "执行失败"
         case "cancelled": "已取消"
         default: "待处理"
         }

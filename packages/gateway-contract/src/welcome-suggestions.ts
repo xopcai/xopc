@@ -1,4 +1,4 @@
-import type { TaskOperationalState } from './task-lifecycle.js';
+import type { TaskStatus } from './task-lifecycle.js';
 
 export type WelcomeSuggestionContext =
   { kind: 'empty' } | {
@@ -12,8 +12,7 @@ export type WelcomeSuggestionContext =
       kind: 'task';
       taskId: string;
       taskTitle: string;
-      phase: 'backlog' | 'ready' | 'active' | 'review' | 'closed';
-      operationalState: TaskOperationalState;
+      status: TaskStatus;
       attentionSummary?: string;
       nextAction?: string;
       recentFailure?: string;
@@ -125,10 +124,7 @@ function taskRecommendation(
   if (context.recentFailure?.trim()) {
     return recommendation('task-failure', copy.recommendations.taskFailure, vars);
   }
-  if (context.phase === 'review' || context.operationalState === 'verifying') {
-    return recommendation('task-review', copy.recommendations.taskReview, vars);
-  }
-  if (context.phase === 'closed') {
+  if (context.status === 'completed' || context.status === 'cancelled') {
     return recommendation('task-closed', copy.recommendations.taskClosed, vars);
   }
   if (context.nextAction?.trim()) {

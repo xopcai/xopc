@@ -402,12 +402,10 @@ CREATE TABLE tasks (
   task_id TEXT PRIMARY KEY,
   creation_idempotency_key TEXT,
   project_id TEXT,
-  milestone_id TEXT,
   parent_task_id TEXT,
   title TEXT NOT NULL,
   body TEXT,
-  phase TEXT NOT NULL CHECK (phase IN ('backlog', 'ready', 'active', 'review', 'closed')),
-  resolution TEXT CHECK (resolution IS NULL OR resolution IN ('done', 'cancelled', 'duplicate', 'wont_do')),
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'waiting_user', 'completed', 'failed', 'cancelled')),
   priority TEXT NOT NULL CHECK (priority IN ('low', 'normal', 'high', 'critical')),
   due_at INTEGER,
   owner_id TEXT,
@@ -418,27 +416,25 @@ CREATE TABLE tasks (
   version INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  closed_at INTEGER, board_rank INTEGER NOT NULL DEFAULT 0, manual_phase_revision INTEGER NOT NULL DEFAULT 0, automatic_phase_revision INTEGER NOT NULL DEFAULT 0,
+  closed_at INTEGER,
   mode TEXT NOT NULL DEFAULT 'one_shot' CHECK (mode IN ('one_shot', 'recurring')),
   delegated INTEGER NOT NULL DEFAULT 1 CHECK (delegated IN (0, 1)),
   expires_at INTEGER,
   resume_after INTEGER,
   attention_status TEXT NOT NULL DEFAULT 'none' CHECK (attention_status IN ('none', 'needs_user')),
   ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('goal_achieved', 'user_stopped', 'agreed_expiry')),
-  CHECK ((phase = 'closed' AND resolution IS NOT NULL) OR (phase <> 'closed' AND resolution IS NULL)),
   CHECK (parent_task_id IS NULL OR parent_task_id <> task_id),
   FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE SET NULL,
-  FOREIGN KEY (milestone_id) REFERENCES project_milestones(milestone_id) ON DELETE SET NULL,
   FOREIGN KEY (parent_task_id) REFERENCES tasks(task_id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_tasks_recurring_audience
-  ON tasks(owner_id, delegated, phase, updated_at DESC)
+  ON tasks(owner_id, delegated, status, updated_at DESC)
   WHERE mode = 'recurring';
 
 CREATE INDEX idx_tasks_recurring_expiry
   ON tasks(expires_at)
-  WHERE mode = 'recurring' AND phase <> 'closed' AND expires_at IS NOT NULL;
+  WHERE mode = 'recurring' AND status NOT IN ('completed', 'failed', 'cancelled') AND expires_at IS NOT NULL;
 
 CREATE TABLE task_triggers (
   trigger_id TEXT PRIMARY KEY,
@@ -516,17 +512,6 @@ CREATE TABLE task_contracts (
   FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
 );
 
-CREATE TABLE task_dependencies (
-  task_id TEXT NOT NULL,
-  depends_on_task_id TEXT NOT NULL,
-  dependency_kind TEXT NOT NULL DEFAULT 'blocks',
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (task_id, depends_on_task_id),
-  CHECK (task_id <> depends_on_task_id),
-  FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE,
-  FOREIGN KEY (depends_on_task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
-);
-
 CREATE TABLE task_sessions (
   task_session_id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL,
@@ -554,18 +539,6 @@ CREATE TABLE task_waits (
   resolution_json TEXT,
   created_at INTEGER NOT NULL,
   resolved_at INTEGER,
-  FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
-);
-
-CREATE TABLE task_authority_grants (
-  grant_id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL,
-  capability TEXT NOT NULL,
-  scope_json TEXT NOT NULL DEFAULT '{}',
-  granted_by_json TEXT NOT NULL,
-  granted_at INTEGER NOT NULL,
-  expires_at INTEGER,
-  revoked_at INTEGER,
   FOREIGN KEY (task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
 );
 
@@ -656,56 +629,6 @@ CREATE TABLE task_run_receipts (
   judgment_json TEXT,
   context_trace_id TEXT,
   finalized_at INTEGER NOT NULL,
-  FOREIGN KEY (run_id) REFERENCES task_runs(run_id) ON DELETE CASCADE
-);
-
-CREATE TABLE task_results (
-  result_id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL REFERENCES task_runs(run_id) ON DELETE CASCADE,
-  version INTEGER NOT NULL CHECK (version > 0),
-  assignment_epoch INTEGER NOT NULL,
-  instruction_sequence INTEGER NOT NULL,
-  outcome_id TEXT,
-  finalized_at INTEGER,
-  workspace_files_json TEXT NOT NULL DEFAULT '[]',
-  UNIQUE (run_id, version),
-  UNIQUE (run_id, outcome_id),
-  CHECK ((outcome_id IS NULL) = (finalized_at IS NOT NULL)),
-  FOREIGN KEY (run_id, outcome_id) REFERENCES task_run_outcomes(task_run_id, outcome_id) ON DELETE CASCADE
-);
-
-CREATE UNIQUE INDEX idx_task_finalized_result ON task_results(run_id) WHERE finalized_at IS NOT NULL;
-
-CREATE TABLE task_bound_criterion_reviews (
-  task_id TEXT NOT NULL,
-  contract_version INTEGER NOT NULL,
-  result_id TEXT NOT NULL,
-  check_id TEXT NOT NULL,
-  criterion_index INTEGER NOT NULL,
-  criterion_text TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'unverified')),
-  note TEXT,
-  reviewed_by_json TEXT NOT NULL,
-  reviewed_at INTEGER NOT NULL,
-  PRIMARY KEY (task_id, contract_version, result_id, check_id),
-  FOREIGN KEY (task_id, contract_version) REFERENCES task_contracts(task_id, version) ON DELETE CASCADE
-);
-
-CREATE TABLE task_signoffs (
-  signoff_id TEXT PRIMARY KEY,
-  result_id TEXT NOT NULL REFERENCES task_results(result_id) ON DELETE CASCADE,
-  signed_by_json TEXT NOT NULL,
-  signed_at INTEGER NOT NULL
-);
-
-CREATE TABLE task_run_feedback (
-  feedback_id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  rating TEXT NOT NULL CHECK (rating IN ('helpful', 'not_helpful')),
-  reason TEXT,
-  needs_correction INTEGER CHECK (needs_correction IN (0, 1)),
-  support_fit INTEGER CHECK (support_fit IN (0, 1)),
-  created_at INTEGER NOT NULL,
   FOREIGN KEY (run_id) REFERENCES task_runs(run_id) ON DELETE CASCADE
 );
 
@@ -1997,13 +1920,6 @@ CREATE TABLE task_collaboration_deliveries (
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE task_main_agent_links (
-  task_id TEXT PRIMARY KEY REFERENCES tasks(task_id) ON DELETE CASCADE,
-  agent_id TEXT NOT NULL,
-  origin_conversation_id TEXT,
-  created_at INTEGER NOT NULL
-);
-
 CREATE TABLE assistant_onboarding (
   owner_id TEXT PRIMARY KEY,
   step TEXT NOT NULL,
@@ -2296,37 +2212,6 @@ CREATE TABLE next_turn_suggestion_outcomes (
   phase_reason TEXT
 );
 
-CREATE TABLE research_checkpoints (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
-  workspace TEXT NOT NULL,
-  goal TEXT NOT NULL,
-  checkpoint_json TEXT NOT NULL CHECK(json_valid(checkpoint_json)),
-  status TEXT NOT NULL CHECK(status IN ('running','partial','completed','failed','cancelled')),
-  attempts INTEGER NOT NULL DEFAULT 0,
-  stop_reason TEXT,
-  summary TEXT NOT NULL DEFAULT '',
-  lease_token TEXT,
-  lease_expires_at INTEGER,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE task_work_revisions (
-  revision_id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
-  contract_version INTEGER NOT NULL,
-  baseline_delivery_id TEXT NOT NULL,
-  baseline_version TEXT NOT NULL,
-  instruction_entry_id TEXT NOT NULL,
-  input_id TEXT,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  request_hash TEXT NOT NULL,
-  supersedes_json TEXT NOT NULL DEFAULT '[]',
-  original_body TEXT,
-  created_at INTEGER NOT NULL,
-  UNIQUE(task_id, contract_version)
-);
-
 CREATE TABLE "task_main_update_deliveries" (
   entry_id TEXT PRIMARY KEY REFERENCES task_collaboration_entries(entry_id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -2344,22 +2229,6 @@ CREATE TABLE composer_input_history (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   created_at INTEGER NOT NULL
-);
-
-CREATE TABLE task_phase_changes (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(task_id) ON DELETE CASCADE,
-  from_phase TEXT NOT NULL,
-  to_phase TEXT NOT NULL,
-  from_resolution TEXT,
-  to_resolution TEXT,
-  actor_json TEXT NOT NULL,
-  source TEXT NOT NULL,
-  operation_id TEXT,
-  run_id TEXT,
-  task_version INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  UNIQUE(task_id, task_version)
 );
 
 CREATE INDEX idx_transcripts_session
@@ -2494,12 +2363,9 @@ CREATE UNIQUE INDEX idx_tasks_creation_idempotency
 
 CREATE INDEX idx_tasks_project_updated ON tasks(project_id, updated_at DESC);
 
-CREATE INDEX idx_tasks_phase_updated ON tasks(phase, updated_at DESC);
+CREATE INDEX idx_tasks_status_updated ON tasks(status, updated_at DESC);
 
 CREATE INDEX idx_tasks_parent ON tasks(parent_task_id, updated_at DESC);
-
-CREATE INDEX idx_task_dependencies_upstream
-  ON task_dependencies(depends_on_task_id, task_id);
 
 CREATE UNIQUE INDEX idx_task_sessions_identity
   ON task_sessions(task_id, "conversation_id", role) WHERE "conversation_id" IS NOT NULL;
@@ -2509,9 +2375,6 @@ CREATE INDEX idx_task_sessions_session ON task_sessions("conversation_id", creat
 CREATE INDEX idx_task_waits_task_status ON task_waits(task_id, status, created_at DESC);
 
 CREATE INDEX idx_task_waits_resume ON task_waits(status, resume_at);
-
-CREATE INDEX idx_task_authority_grants_task
-  ON task_authority_grants(task_id, revoked_at, expires_at);
 
 CREATE INDEX idx_context_edges_owner
   ON context_edges(owner_kind, owner_id, role, created_at);
@@ -2558,9 +2421,6 @@ CREATE INDEX idx_understanding_source_runs_grant
 
 CREATE INDEX idx_understanding_source_runs_status
   ON understanding_source_runs(status, started_at ASC);
-
-CREATE INDEX idx_tasks_project_phase_rank
-  ON tasks(project_id, phase, board_rank, created_at);
 
 CREATE UNIQUE INDEX idx_task_sessions_active_execution
   ON task_sessions(task_id)
@@ -2751,9 +2611,6 @@ CREATE INDEX idx_task_runs_retry
 CREATE INDEX idx_task_runs_context_snapshot
   ON task_runs(context_snapshot_id);
 
-CREATE INDEX idx_task_run_feedback_run
-  ON task_run_feedback(run_id);
-
 CREATE INDEX idx_connector_learning_jobs_connection
   ON connector_learning_jobs(connection_id);
 
@@ -2864,9 +2721,6 @@ CREATE INDEX idx_task_collaboration_task_sequence
 CREATE INDEX idx_task_collaboration_deliveries_pending
   ON task_collaboration_deliveries(status, updated_at);
 
-CREATE INDEX idx_task_main_agent_links_agent_created
-  ON task_main_agent_links(agent_id, created_at DESC);
-
 CREATE INDEX idx_task_result_deliveries_pending
   ON task_result_deliveries(status, next_attempt_at);
 
@@ -2913,15 +2767,11 @@ CREATE INDEX idx_next_turn_feedback_created ON next_turn_suggestion_feedback(cre
 CREATE INDEX idx_next_turn_outcomes_pending ON next_turn_suggestion_outcomes(agent_id, synthesized_at, created_at);
 CREATE INDEX idx_next_turn_outcomes_delete_after ON next_turn_suggestion_outcomes(delete_after);
 
-CREATE INDEX research_checkpoints_conversation ON research_checkpoints(conversation_id, updated_at);
-
 CREATE INDEX idx_task_main_update_deliveries_pending
   ON task_main_update_deliveries(status, updated_at);
 
 CREATE INDEX idx_composer_input_history_recent
   ON composer_input_history(conversation_id, id DESC);
-
-CREATE INDEX idx_task_phase_changes_task ON task_phase_changes(task_id, task_version);
 
 CREATE TRIGGER session_creation_tombstone BEFORE DELETE ON sessions BEGIN
   INSERT INTO session_tombstones(conversation_id, deleted_at)

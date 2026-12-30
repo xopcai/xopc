@@ -67,7 +67,7 @@ struct ChatContextStripModel: Equatable, Sendable {
 struct ChatContextStripInput: Sendable {
     let projectTitle: String?
     let taskTitle: String?
-    let taskPhase: String?
+    let taskStatus: String?
     let delegatedTaskCount: Int
     let delegatedTasks: [ContextDelegatedTask]?
     let environmentKind: String?
@@ -77,32 +77,17 @@ struct ChatContextStripInput: Sendable {
 
 enum ChatHeaderPresentation {
     private static let attentionStates: Set<String> = [
-        "review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user"
+        "waiting_user", "failed"
     ]
     private static let activeStates: Set<String> = [
-        "running", "active", "in_progress", "verifying", "queued", "allocating"
+        "queued", "running"
     ]
-    private static let phaseLabels: [String: (zh: String, en: String)] = [
-        "review": ("待验收", "Review"),
-        "failed": ("失败", "Failed"),
-        "blocked": ("受阻", "Blocked"),
-        "needsuser": ("待处理", "Needs you"),
-        "needs_user": ("待处理", "Needs you"),
-        "waiting_for_user": ("待处理", "Needs you"),
-        "running": ("进行中", "Active"),
-        "active": ("进行中", "Active"),
-        "in_progress": ("进行中", "Active"),
-        "verifying": ("验证中", "Verifying"),
+    private static let statusLabels: [String: (zh: String, en: String)] = [
         "queued": ("排队中", "Queued"),
-        "ready": ("待开始", "Ready"),
-        "backlog": ("待规划", "Backlog"),
-        "captured": ("待规划", "Backlog"),
-        "waiting": ("等待中", "Waiting"),
-        "paused": ("已暂停", "Paused"),
-        "completed": ("已完成", "Done"),
-        "done": ("已完成", "Done"),
-        "closed": ("已结束", "Closed"),
-        "ended": ("已结束", "Closed"),
+        "running": ("进行中", "Running"),
+        "waiting_user": ("待处理", "Needs you"),
+        "completed": ("已完成", "Completed"),
+        "failed": ("失败", "Failed"),
         "cancelled": ("已取消", "Cancelled")
     ]
     private static let thinkingLabels: [String: (zh: String, en: String)] = [
@@ -190,9 +175,9 @@ enum ChatHeaderPresentation {
         )
     }
 
-    static func localizedTaskPhase(_ phase: String?, isZh: Bool) -> String? {
-        guard let raw = phase?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-              let entry = phaseLabels[raw.lowercased()]
+    static func localizedTaskStatus(_ status: String?, isZh: Bool) -> String? {
+        guard let raw = status?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let entry = statusLabels[raw.lowercased()]
         else { return nil }
         return isZh ? entry.zh : entry.en
     }
@@ -210,7 +195,7 @@ enum ChatHeaderPresentation {
         let isZh = input.locale.language.languageCode?.identifier == "zh"
         let taskSummary = resolveTaskSummary(
             taskTitle: normalizedTask,
-            taskPhase: input.taskPhase,
+            taskStatus: input.taskStatus,
             delegatedCount: effectiveDelegatedCount,
             delegatedTasks: input.delegatedTasks ?? [],
             isZh: isZh
@@ -237,27 +222,27 @@ enum ChatHeaderPresentation {
 
     private static func resolveTaskSummary(
         taskTitle: String?,
-        taskPhase: String?,
+        taskStatus: String?,
         delegatedCount: Int,
         delegatedTasks: [ContextDelegatedTask],
         isZh: Bool
     ) -> TaskSummary {
         if let taskTitle {
-            let phaseText = localizedTaskPhase(taskPhase, isZh: isZh)
-            let lower = taskPhase?.lowercased() ?? ""
+            let statusText = localizedTaskStatus(taskStatus, isZh: isZh)
+            let lower = taskStatus?.lowercased() ?? ""
             return TaskSummary(
-                text: phaseText.map { "\(taskTitle) · \($0)" } ?? taskTitle,
+                text: statusText.map { "\(taskTitle) · \($0)" } ?? taskTitle,
                 needsAttention: attentionStates.contains(lower),
                 isActive: activeStates.contains(lower)
             )
         }
         guard delegatedCount > 0 else { return TaskSummary(text: nil, needsAttention: false, isActive: false) }
         let attentionCount = delegatedTasks.filter {
-            attentionStates.contains($0.phase.lowercased())
+            attentionStates.contains($0.status.lowercased())
                 || ($0.runStatus.map { attentionStates.contains($0.lowercased()) } ?? false)
         }.count
         let activeCount = delegatedTasks.filter {
-            activeStates.contains($0.phase.lowercased())
+            activeStates.contains($0.status.lowercased())
                 || ($0.runStatus.map { activeStates.contains($0.lowercased()) } ?? false)
         }.count
         let text: String = if attentionCount > 0 {

@@ -204,4 +204,25 @@ describe('compaction ledger deltas', () => {
     expect(bounded.items).toHaveLength(1);
     expect(bounded.items[0]!.sources.map((item) => item.seq)).toEqual([1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
   });
+
+  it('deterministically caps overproduced identifiers instead of throwing a schema error', () => {
+    const identifiers = Array.from({ length: 28 }, (_, index) => `id-${String(index + 1).padStart(2, '0')}`);
+    const result = applyCompactionHandoverDelta({
+      text: JSON.stringify({
+        upserts: [{
+          kind: 'tool_outcome',
+          text: 'Collected 28 news article references.',
+          status: 'completed',
+          sourceSeqs: [14],
+          identifiers,
+        }],
+      }),
+      sourceThroughSeq: 14,
+      allowedSources: [source],
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]!.identifiers).toHaveLength(20);
+    expect(result.items[0]!.identifiers[0]).toBe('id-01');
+  });
 });

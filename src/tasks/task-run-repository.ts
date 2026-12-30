@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
-import { ActorRefSchema, taskCheckId } from '@xopcai/gateway-contract';
+import { ActorRefSchema } from '@xopcai/gateway-contract';
 import type {
   ActorRef,
   TaskExecutorKind,
@@ -17,26 +17,18 @@ import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/
 import { getGatewayBootId } from '../infra/gateway-boot-id.js';
 
 import { enqueueTaskAttentionRequiredEvent, enqueueTaskChangedEvent } from './task-change-events.js';
-import { TaskRepository } from './task-repository.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
-import { recordTaskResultVersion } from './task-result-versions.js';
+import { TaskRepository } from './task-repository.js';
 import { getTaskWait, listActiveTaskWaits } from './task-wait-reader.js';
 import { inspectTaskWorkspace } from './task-workspace-verification.js';
 
 const ACTIVE_RUN_STATUSES: TaskRunStatus[] = ['queued', 'running', 'waiting', 'verifying'];
 
 export function bindTaskVerification(
-  run: Pick<TaskRun, 'taskId' | 'contractVersion'>,
+  _run: Pick<TaskRun, 'taskId' | 'contractVersion'>,
   verification: TaskRunReceipt['verification'],
-  criteria: readonly string[],
 ): TaskRunReceipt['verification'] {
-  const checks = verification.checks.map(check => {
-    const index = check.checkId
-      ? criteria.findIndex((text, position) => text === check.criterion && taskCheckId(run.taskId, run.contractVersion, position) === check.checkId)
-      : criteria.indexOf(check.criterion) === criteria.lastIndexOf(check.criterion) ? criteria.indexOf(check.criterion) : -1;
-    return { ...check, checkId: index >= 0 ? taskCheckId(run.taskId, run.contractVersion, index) : undefined };
-  });
-  return { ...verification, checks };
+  return verification;
 }
 
 export function mcpDelegatedRunPrincipal(run: TaskRun | undefined): string | undefined {
@@ -57,7 +49,7 @@ const CANCELLED_ACTIVE_RUNS = `SELECT run.run_id FROM task_runs run
           AND origin.task_run_id = run.run_id)
         OR EXISTS (SELECT 1 FROM task_waits task_wait WHERE task_wait.task_run_id = run.run_id
           AND json_extract(task_wait.condition_json, '$.connectionWaitId') = wait.id)))
-    OR EXISTS (SELECT 1 FROM command_deduplication command WHERE command.command_type = 'task.close'
+    OR EXISTS (SELECT 1 FROM command_deduplication command WHERE command.command_type IN ('task.cancel', 'task.close')
       AND command.subject_id = run.task_id AND json_extract(command.result_json, '$.cancellationRunId') = run.run_id))))`;
 
 type TaskRunRow = {
@@ -233,10 +225,6 @@ export class TaskRunRepository {
         JSON.stringify(input.retryPolicy ?? {}),
         input.retryOfRunId ?? null,
       );
-      db.prepare(`UPDATE task_runs SET manual_phase_revision = COALESCE(
-        (SELECT manual_phase_revision FROM task_runs WHERE run_id = ?),
-        (SELECT manual_phase_revision FROM tasks WHERE task_id = ?)) WHERE run_id = ?`)
-        .run(input.retryOfRunId ?? input.parentRunId ?? null, input.taskId, id);
       this.appendEvent(db, id, 'task_run.created', {
         executorKind: input.executorKind,
         scheduledAt: input.scheduledAt,
@@ -307,7 +295,7 @@ export class TaskRunRepository {
              WHERE wait.task_run_id = task_runs.run_id AND wait.status = 'active'
            ))
          )
-           AND EXISTS (SELECT 1 FROM tasks task WHERE task.task_id = task_runs.task_id AND (task.phase != 'closed' OR task.resolution = 'done'))
+           AND EXISTS (SELECT 1 FROM tasks task WHERE task.task_id = task_runs.task_id AND task.status NOT IN ('cancelled', 'failed'))
            AND NOT EXISTS (SELECT 1 FROM task_waits wait WHERE wait.task_id = task_runs.task_id AND wait.status = 'active')
            AND NOT EXISTS (SELECT 1 FROM session_inputs input WHERE input.task_run_id = task_runs.run_id AND input.status IN ('queued','running'))
            AND (? IS NULL OR executor_kind = ?)
@@ -449,7 +437,7 @@ export class TaskRunRepository {
         .get(run.taskId) as { active_conversation_id: string | null } | undefined;
       if (execution?.active_conversation_id && execution.active_conversation_id !== run.conversationId) return false;
       const task = new TaskRepository().require(run.taskId);
-      if ((task.phase === 'closed' && task.resolution !== 'done') || run.contractVersion !== task.latestContractVersion) return false;
+      if (task.status === 'cancelled' || run.contractVersion !== task.latestContractVersion) return false;
       const attempts = Number(run.policySnapshot?.continuationAttempts ?? 0);
       const maxAttempts = Math.max(1, Math.min(3, Number(run.retryPolicy.maxAttempts ?? 1)));
       if (!Number.isFinite(attempts) || !Number.isFinite(maxAttempts) || attempts >= maxAttempts - 1) return false;
@@ -498,8 +486,7 @@ export class TaskRunRepository {
         input.expectedVersion,
       );
       if (result.changes === 0) return undefined;
-      const criteria = new TaskRepository().getContract(run.taskId, run.contractVersion)?.acceptanceCriteria ?? [];
-      const verification = bindTaskVerification(run, input.receipt.verification, criteria);
+      const verification = bindTaskVerification(run, input.receipt.verification);
       db.prepare(
         `INSERT INTO task_run_receipts (
           run_id, status, summary, changes_json, evidence_json, verification_json,
@@ -529,19 +516,6 @@ export class TaskRunRepository {
         input.receipt.contextTraceId ?? null,
         now,
       );
-      if (!run.parentRunId && (input.receipt.status === 'succeeded' || (input.receipt.failure?.code === 'acceptance_incomplete'
-        && input.receipt.completionVerdict === 'partial'))) {
-        const state = db.prepare('SELECT active_conversation_id, assignment_epoch FROM task_conversation_state WHERE task_id = ?')
-          .get(run.taskId) as { active_conversation_id: string | null; assignment_epoch: number } | undefined;
-        const currentSequence = taskInstructionSequence(run.taskId);
-        const sequence = input.reviewedInstructionSequence === currentSequence
-          ? currentSequence : run.instructionSequenceAtStart ?? (currentSequence === 0 ? 0 : undefined);
-        if (sequence !== undefined
-          && (!run.conversationId || !state?.active_conversation_id || state.active_conversation_id === run.conversationId)) {
-          recordTaskResultVersion({ runId: run.id, assignmentEpoch: state?.assignment_epoch ?? 0,
-            instructionSequence: sequence, finalizedAt: now, workspaceFiles: input.workspaceFiles });
-        }
-      }
       this.appendEvent(
         db,
         input.runId,
@@ -569,44 +543,6 @@ export class TaskRunRepository {
        ORDER BY receipt.finalized_at DESC, run.queued_at DESC LIMIT ?`,
     ).all(taskId, Math.max(1, Math.min(500, Math.floor(limit)))) as TaskRunReceiptRow[])
       .map(receiptFromRow);
-  }
-
-  recordFeedback(input: {
-    runId: string;
-    rating: 'helpful' | 'not_helpful';
-    reason?: string;
-    now?: number;
-    actor?: ActorRef;
-  }): { id: string; runId: string; rating: 'helpful' | 'not_helpful'; reason?: string; createdAt: number } {
-    return runSqliteWriteTransaction(db => {
-      const run = this.require(input.runId);
-      const id = randomUUID();
-      const createdAt = input.now ?? Date.now();
-      getSqliteDatabase().prepare(
-        `INSERT INTO task_run_feedback (
-          feedback_id, run_id, rating, reason, needs_correction, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(
-        id,
-        input.runId,
-        input.rating,
-        input.reason?.trim() || null,
-        input.rating === 'not_helpful' ? 1 : 0,
-        createdAt,
-      );
-      const tasks = new TaskRepository();
-      const task = tasks.require(run.taskId);
-      const updated = tasks.update(task.id, { expectedVersion: task.version })!;
-      enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: updated.version,
-        changedFields: ['feedback'], actor: input.actor, occurredAt: createdAt });
-      return {
-        id,
-        runId: input.runId,
-        rating: input.rating,
-        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
-        createdAt,
-      };
-    });
   }
 
   createWait(input: {

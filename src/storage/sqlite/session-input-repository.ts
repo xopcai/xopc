@@ -242,6 +242,13 @@ export function findSessionInput(conversationId: string, clientMessageId: string
   return row ? mapInput(row) : undefined;
 }
 
+export function findLatestSessionInputByTaskRunId(taskRunId: string): SessionInput | undefined {
+  const row = getSqliteDatabase()
+    .prepare(`${SELECT_INPUTS} WHERE task_run_id = ? ORDER BY created_at_ms DESC, rowid DESC LIMIT 1`)
+    .get(taskRunId) as InputRow | undefined;
+  return row ? mapInput(row) : undefined;
+}
+
 /** True when a run already persisted a visible non-NO_REPLY assistant message in the active transcript. */
 export function hasVisibleAssistantReplyForRun(conversationId: string, runId: string): boolean {
   const rows = getSqliteDatabase().prepare(`SELECT message.payload_json

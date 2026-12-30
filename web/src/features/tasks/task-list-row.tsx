@@ -1,16 +1,11 @@
 import type { TaskPresentation, TaskPriority } from '@xopcai/gateway-contract';
 import {
   AlertCircle,
-  Ban,
   CheckCircle2,
   ChevronRight,
   Circle,
-  CircleDot,
-  CircleMinus,
-  CirclePause,
   CircleSlash,
   Clock,
-  Eye,
   FolderKanban,
   Loader2,
 } from 'lucide-react';
@@ -37,30 +32,15 @@ function TaskStatusGlyph({ status }: { status: TaskPresentation['status'] }) {
   switch (status) {
     case 'failed':
       return <AlertCircle className="size-4 text-danger-fg" strokeWidth={1.85} aria-hidden />;
-    case 'needsUser':
+    case 'waiting_user':
       return <AlertCircle className="size-4 text-warning-fg" strokeWidth={1.85} aria-hidden />;
-    case 'blocked':
-      return <Ban className="size-4 text-warning-fg" strokeWidth={1.85} aria-hidden />;
-    case 'paused':
-      return <CirclePause className="size-4 text-warning-fg" strokeWidth={1.85} aria-hidden />;
     case 'cancelled':
       return <CircleSlash className="size-4 text-fg-subtle" strokeWidth={1.85} aria-hidden />;
     case 'running':
-    case 'verifying':
-    case 'allocating':
       return <Loader2 className="size-4 animate-spin text-accent-fg motion-reduce:animate-none" strokeWidth={1.85} aria-hidden />;
-    case 'active':
-    case 'queued':
-    case 'waiting':
-      return <CircleDot className="size-4 text-accent-fg" strokeWidth={1.85} aria-hidden />;
-    case 'review':
-      return <Eye className="size-4 text-accent-fg" strokeWidth={1.85} aria-hidden />;
     case 'completed':
       return <CheckCircle2 className="size-4 text-success-fg" strokeWidth={1.85} aria-hidden />;
-    case 'ended':
-      return <CircleMinus className="size-4 text-fg-subtle" strokeWidth={1.85} aria-hidden />;
-    case 'ready':
-    case 'captured':
+    case 'queued':
     default:
       return <Circle className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden />;
   }
@@ -85,7 +65,7 @@ export function TaskListRow({
   const statusLabel = formatTaskPresentationStatus(status, language);
   const subtitle = item.presentation.reason ?? item.attention[0]?.summary;
   const isCompleted = status === 'completed';
-  const isEnded = status === 'ended';
+  const isEnded = status === 'cancelled';
   const isClosed = isCompleted || isEnded;
   const isOverdue = Boolean(item.task.dueAt && item.task.dueAt < now.getTime() && !isClosed);
   const fullUpdatedAt = formatMediumDateTime(item.task.updatedAt, language);

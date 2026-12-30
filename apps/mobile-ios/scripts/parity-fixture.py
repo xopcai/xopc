@@ -107,7 +107,7 @@ automation={'id':'fixture-automation','name':'每天整理纪要','enabled':True
             'action':{'kind':'agent','instruction':'整理最近纪要'}}
 automation_run={'id':'fixture-automation-run','automationId':automation['id'],'automationName':automation['name'],
                 'status':'succeeded','summary':'已整理最近纪要。','createdAtMs':now}
-task={'id':'task-header','version':1,'title':'任务顶部栏检查','body':'验证任务对话入口','phase':'ready','delegateAgentId':'main','createdAt':now,'updatedAt':now}
+task={'id':'task-header','version':1,'title':'任务顶部栏检查','body':'验证任务对话入口','status':'queued','delegateAgentId':'main','createdAt':now,'updatedAt':now}
 file_fixture = {'id':'fixture-file','spaceId':'workspace','name':'版本验收.txt','relativePath':'版本验收.txt',
                 'parentPath':'','kind':'file','mimeType':'text/plain','size':20,'modifiedAt':now,
                 'revision':'fixture-revision','capabilities':['preview','save_version']}
@@ -499,9 +499,9 @@ class Handler(BaseHTTPRequestHandler):
     data=envelope({'items':[{'id':'assistant-file','task':{'id':'task-header','title':'任务顶部栏检查','conversationId':parent},
       'artifact':{'artifactId':'fixture-file','title':'版本验收.txt','mimeType':'text/plain','uri':'xopc-file:fixture-file','availability':'available','sizeBytes':20}}], 'nextOffset':None})
    else:
-    data=envelope({'current':[{'id':'task-header','title':'任务顶部栏检查','phase':'running','operationalState':'needs_user',
+    data=envelope({'current':[{'id':'task-header','title':'任务顶部栏检查','status':'waiting_user','presentation':{'status':'waiting_user'},
          'attention':{'kind':'prompt'},'updatedAt':now}] + [
-        {'id':f'active-{i}','title':f'进行中的助理任务 {i}','phase':'paused','updatedAt':now} for i in range(8)],
+        {'id':f'active-{i}','title':f'进行中的助理任务 {i}','status':'running','presentation':{'status':'running'},'updatedAt':now} for i in range(8)],
        'items':[],'total':0,'inboxPendingCount':len(approval['pending']) if approval is not None else 0})
   elif path=='/api/proactive/inbox': data=envelope({'items':approval['pending'] if approval is not None else []})
   elif path.startswith('/api/tasks/') and path.endswith('/external-actions'): data={'ok':True,'items':[]}
@@ -578,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
    data={'items':rows[offset:offset+limit],'total':len(rows),'hasMore':offset+limit<len(rows)}
   elif path=='/api/sessions':
    items=[dict(row,key='draft',name='新对话',messageCount=0),row]
-   data={'items':items,'total':2,'hasMore':False,'childrenByConversationId':{parent:{'total':1,'activeCount':0,'items':[{'taskId':'task-child','title':'移动端子任务','phase':'closed','activeConversationId':child}]}}}
+   data={'items':items,'total':2,'hasMore':False,'childrenByConversationId':{parent:{'total':1,'activeCount':0,'items':[{'taskId':'task-child','title':'移动端子任务','status':'completed','activeConversationId':child}]}}}
   elif path==f'/api/sessions/{schedule_chat}/history':
    data={'session':{'key':schedule_chat,'agentId':'main','messages':[]},'pagination':{'hasMore':False}}
   elif path.endswith('/history'):
@@ -674,10 +674,10 @@ class Handler(BaseHTTPRequestHandler):
   elif path=='/api/automation-runs/fixture-automation-run/events': data={'events':[]}
   elif path=='/api/tasks' and workspace_parity and self.command=='POST':
    mutation=json.loads(body)
-   if mutation.get('activation') != {'mode':'capture','phase':'backlog'} or not mutation.get('idempotencyKey'):
+   if mutation.get('activation') != {'mode':'capture'} or not mutation.get('idempotencyKey'):
     status=400; data={'ok':False,'error':'Expected idempotent task capture'}
    else:
-    data={'ok':True,'task':dict(task,id='task-created',title=mutation['title'],phase='backlog',body=mutation.get('body',''))}
+    data={'ok':True,'task':dict(task,id='task-created',title=mutation['title'],status='queued',body=mutation.get('body',''))}
   elif path=='/api/tasks':
    entries=[dict(task,title='隔夜任务验收') if approval is not None else task]
    if workspace_parity:
@@ -686,13 +686,13 @@ class Handler(BaseHTTPRequestHandler):
    entries=[item for item in entries if search in item['title'] or search in item.get('body','')]
    offset=int(query.get('offset',[0])[0])
    limit=int(query.get('limit',[100])[0])
-   data={'ok':True,'items':[{'task':item,'operationalState':'idle'} for item in entries[offset:offset+limit]],'total':len(entries)}
+   data={'ok':True,'items':[{'task':item,'status':item['status'],'attention':[],'presentation':{'status':item['status']}} for item in entries[offset:offset+limit]],'total':len(entries)}
   elif path in ('/api/tasks/task-header','/api/tasks/task-child','/api/tasks/task-created'):
    if path.endswith('task-created'):
-    selected_task=dict(task,id='task-created',title='模拟器新增任务',phase='backlog')
+    selected_task=dict(task,id='task-created',title='模拟器新增任务',status='queued')
    else:
     selected_task=(dict(task,title='隔夜任务验收') if approval is not None else task) if path.endswith('task-header') else dict(task,id='task-child',title='移动端子任务')
-   data={'ok':True,'task':selected_task,'operationalState':'idle','allowedCommands':['move','close'],'runs':[],'waits':[],'criterionReviews':[]}
+   data={'ok':True,'task':selected_task,'status':selected_task['status'],'presentation':{'status':selected_task['status']},'allowedCommands':['start','complete','cancel'],'attention':[],'runs':[],'waits':[]}
   elif path in ('/api/tasks/task-header/conversation','/api/tasks/task-child/conversation','/api/tasks/task-created/conversation'):
    data={'ok':True,'conversationId':child}
   elif path=='/api/automations/metrics': data={'nextRun':{'automationId':'auto','name':'不应重复显示的计划','runAtMs':now+100000}}

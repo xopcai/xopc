@@ -100,7 +100,7 @@ export function linkedConversationWaitingTaskIds(conversationId: string): string
     SELECT DISTINCT l.task_id
     FROM task_origin_links l
     JOIN tasks t ON t.task_id = l.task_id
-    WHERE l.conversation_id = ? AND t.phase != 'closed'
+    WHERE l.conversation_id = ? AND t.status NOT IN ('completed', 'cancelled')
     ORDER BY t.updated_at DESC
     LIMIT 10
   `).all(conversationId) as Array<{ task_id: string }>;
@@ -109,7 +109,7 @@ export function linkedConversationWaitingTaskIds(conversationId: string): string
     FROM task_result_deliveries d
     JOIN task_runs r ON r.run_id = d.task_run_id
     JOIN tasks t ON t.task_id = r.task_id
-    WHERE d.conversation_id = ? AND t.phase != 'closed'
+    WHERE d.conversation_id = ? AND t.status NOT IN ('completed', 'cancelled')
     ORDER BY d.created_at DESC
     LIMIT 10
   `).all(conversationId) as Array<{ task_id: string }>;

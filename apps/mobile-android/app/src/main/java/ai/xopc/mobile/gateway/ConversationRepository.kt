@@ -50,7 +50,7 @@ data class ConversationSummary(
       isAutomationRun || isAutomationSetup || !activeScheduleMode.isNullOrBlank()
   }
 }
-data class ConversationTaskChild(val taskId: String, val title: String, val phase: String,
+data class ConversationTaskChild(val taskId: String, val title: String, val status: String,
   val runStatus: String?, val activeConversationId: String?)
 data class ConversationTaskGroup(val total: Int, val activeCount: Int, val items: List<ConversationTaskChild>)
 data class ConversationPage(val items: List<ConversationSummary>, val remoteCount: Int, val hasMore: Boolean,
@@ -68,8 +68,8 @@ data class ConversationSharePreview(val conversationId: String, val transcriptId
 data class ConversationShare(val conversationId: String, val id: String, val title: String,
   val url: String, val reachability: String, val hint: String, val expiresAt: String,
   val messageCount: Int = 0, val attachmentCount: Int = 0)
-data class ContextWorkItem(val id: String, val title: String, val phase: String? = null)
-data class ContextDelegatedTask(val id: String, val title: String, val phase: String, val runStatus: String? = null)
+data class ContextWorkItem(val id: String, val title: String, val status: String? = null)
+data class ContextDelegatedTask(val id: String, val title: String, val status: String, val runStatus: String? = null)
 data class ContextSource(val id: String, val title: String, val unavailable: Boolean)
 data class ContextEnvironment(val kind: String, val rootPath: String, val available: Boolean, val branch: String?)
 data class ConversationContext(val conversationId: String, val project: ContextWorkItem?, val task: ContextWorkItem?,
@@ -81,7 +81,7 @@ data class ConversationContext(val conversationId: String, val project: ContextW
 data class ContextEnvironmentOptions(val localAvailable: Boolean, val worktreeUnavailableReason: String?)
 data class ContextDirectory(val name: String, val absolutePath: String, val isDirectory: Boolean)
 data class ContextDirectoryPage(val currentPath: String, val parentPath: String?, val entries: List<ContextDirectory>)
-data class TaskWelcomeInfo(val taskTitle: String, val phase: String, val operationalState: String,
+data class TaskWelcomeInfo(val taskTitle: String, val status: String,
   val attentionSummary: String?, val recentFailure: String?, val nextAction: String?)
 data class ProjectWelcomeInfo(val projectName: String, val blockedReason: String?,
   val recentFailure: String?, val recommendedAction: String?)
@@ -2291,7 +2291,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           val taskId = row.getString("taskId")
           val title = row.getString("title")
           require(taskId.isNotBlank() && title.isNotBlank()) { "INVALID_SESSION_LIST" }
-          ConversationTaskChild(taskId, title, row.getString("phase"),
+          ConversationTaskChild(taskId, title, row.getString("status"),
             row.optString("runStatus").takeIf(String::isNotBlank),
             row.optString("activeConversationId").takeIf(String::isNotBlank))
         }
@@ -2358,7 +2358,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         ContextWorkItem(
           item.getString("id"),
           item.getString("title"),
-          item.optString("phase").takeIf(String::isNotBlank),
+          item.optString("status").takeIf(String::isNotBlank),
         )
       }
       val delegatedArray = work.optJSONArray("delegatedTasks")
@@ -2369,7 +2369,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           ContextDelegatedTask(
             id = id,
             title = item.optString("title"),
-            phase = item.optString("phase"),
+            status = item.optString("status"),
             runStatus = item.optString("runStatus").takeIf(String::isNotBlank),
           )
         }
@@ -2399,10 +2399,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       require(response.getBoolean("ok")) { "INVALID_TASK_WELCOME" }
       val task = response.getJSONObject("task")
       require(task.getString("id") == taskId) { "INVALID_TASK_WELCOME" }
-      val phase = task.getString("phase")
-      require(phase in setOf("backlog", "ready", "active", "review", "closed")) { "INVALID_TASK_WELCOME" }
-      val operationalState = response.getString("operationalState")
-      require(operationalState in setOf("idle", "queued", "running", "waiting", "verifying", "blocked")) {
+      val status = response.optString("status").ifBlank { task.optString("status") }
+      require(status in setOf("queued", "running", "waiting_user", "completed", "failed", "cancelled")) {
         "INVALID_TASK_WELCOME"
       }
       val attention = response.optJSONArray("attention")?.optJSONObject(0)?.optString("summary")
@@ -2411,7 +2409,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val failure = receipt?.optJSONObject("failure")?.optString("recoveryAction")
         ?.takeIf(String::isNotBlank)?.take(240)
       val next = receipt?.optString("nextAction")?.takeIf(String::isNotBlank)?.take(240)
-      return TaskWelcomeInfo(task.getString("title").take(120), phase, operationalState, attention, failure, next)
+      return TaskWelcomeInfo(task.getString("title").take(120), status, attention, failure, next)
     }
 
     fun parseProjectWelcome(projectId: String, detailRaw: String, viewRaw: String): ProjectWelcomeInfo {

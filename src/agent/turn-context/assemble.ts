@@ -359,7 +359,7 @@ function collectWaitingAndActiveTasks(conversationId: string): {
     const taskRepo = new TaskRepository();
     const taskRuns = new TaskRunRepository();
     const openTasks = taskRepo.list({ limit: 20 })
-      .filter((task) => task.phase !== 'closed' && !waitingTaskIds.has(task.id));
+      .filter((task) => task.status !== 'completed' && task.status !== 'cancelled' && !waitingTaskIds.has(task.id));
 
     for (const task of openTasks) {
       if (activeTasks.length >= MAX_ACTIVE_TASKS) break;

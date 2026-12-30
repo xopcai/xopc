@@ -384,18 +384,6 @@ export {
 } from './user-trust-repository.js';
 
 export {
-  createResearchCheckpoint,
-  getResearchCheckpoint,
-  claimResearchCheckpoint,
-  listInterruptedResearchCheckpoints,
-  releaseInterruptedResearchCheckpointLease,
-  saveResearchCheckpoint,
-  recordResearchEvidence,
-  recordResearchSearch,
-  finishResearchCheckpoint,
-  type StoredResearchCheckpoint,
-} from './research-checkpoint-repository.js';
-export {
   createUiSurface,
   getUiSurface,
   listUiSurfacesForTranscript,

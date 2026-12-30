@@ -522,7 +522,7 @@ export class ProjectStore {
   getActiveTaskCount(id: string): number {
     return (getSqliteDatabase()
       .prepare(`SELECT COUNT(*) AS total FROM tasks
-        WHERE project_id = ? AND phase <> 'closed'`)
+        WHERE project_id = ? AND status NOT IN ('completed', 'cancelled')`)
       .get(id) as { total: number }).total;
   }
 

@@ -10,17 +10,12 @@ import { VOICE_CHAT_MESSAGE_TYPE } from '../../session/voice-transcript.js';
 import { getUserTimezone } from '../../user-model/profile.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { decideConnectorApproval, getConnectorApproval } from '../../storage/sqlite/connector-repository.js';
-import {
-  bumpSessionInputRevision,
-  findSessionInput,
-  findSessionInputByRunId,
-} from '../../storage/sqlite/session-input-repository.js';
+import { bumpSessionInputRevision } from '../../storage/sqlite/session-input-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import {
   applyAutomaticVoiceLanguage,
   type ProductLanguage,
 } from '../../voice/language-profile.js';
-import { DurableVoiceAgentBroker } from '../../voice/realtime/agentBroker.js';
 import { publishVoiceChatMessage } from '../../voice/realtime/chat-publication.js';
 import { createGatewayVoiceFastPath } from '../../voice/realtime/fast-path-tools.js';
 import { buildVoiceHistory, voiceMemoryBudget, voicePersonaBudget } from '../../voice/realtime/conversation-context.js';
@@ -32,12 +27,14 @@ import { buildVoiceUserContext } from '../../voice/realtime/user-context.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
 import { TUNNEL_BROWSER_PREFIX } from '../security/tunnel-browser.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
+import { VoiceTaskBroker } from './voice-task-broker.js';
 
 export interface GatewayVoiceRealtimeDeps {
   getSessionIndex: () => SessionIndex;
   getConfig: () => Config;
   getAgentRunner: () => GatewayAgentRunner;
   getConnectionRecovery?: () => ConnectionRecoveryService;
+  dispatchTaskRuns: () => void;
   realtime: RealtimeRuntime;
   isPrincipalActive: (principalId: string) => boolean;
   emit: (type: string, payload: unknown) => void;
@@ -144,18 +141,10 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
         || runner.inputs.snapshot(conversationId).inputs.some((input) => input.status === 'queued');
     },
     fastPath: createGatewayVoiceFastPath({ getConfig: deps.getConfig }),
-    agentBroker: new DurableVoiceAgentBroker({
-      submit: (input) => deps.getAgentRunner().submitSessionInput(input),
-      find: findSessionInput,
-      snapshot: (conversationId) => deps.getAgentRunner().inputs.snapshot(conversationId),
-      onInputStateChange: (conversationId, listener) => deps.getAgentRunner().inputs.subscribeState(conversationId, listener),
-      runTopic: (conversationId, runId) => {
-        const origin = findSessionInputByRunId(conversationId, runId)?.origin;
-        return `${origin?.type === 'channel' && origin.channel === 'voice' ? 'voice-run' : 'run'}:${runId}`;
-      },
-      currentSequence: (topic) => deps.realtime.broker.currentSequence(topic),
+    agentBroker: new VoiceTaskBroker({
+      dispatchTaskRuns: deps.dispatchTaskRuns,
       subscribe: (topic, afterSeq, listener) => deps.realtime.broker.subscribe(topic, afterSeq, listener),
-      cancelRun: async (runId) => (await deps.getAgentRunner().abortAgentRun(runId)).aborted,
+      cancelAgentRun: async (runId) => (await deps.getAgentRunner().abortAgentRun(runId)).aborted,
     }),
     semanticTurnEvaluator: {
       async evaluate(context) {

@@ -38,7 +38,7 @@ describe('chat header presentation (Plan A)', () => {
         conversationId: 'c2',
         work: {
           project: { id: 'p1', title: 'xopc' },
-          task: { id: 't1', title: '优化顶栏', phase: 'review' },
+          task: { id: 't1', title: '优化顶栏', status: 'waiting_user' },
         },
         sources: [],
         sourcesHasMore: false,
@@ -51,11 +51,11 @@ describe('chat header presentation (Plan A)', () => {
     expect(projectTask).toEqual({
       hasProject: true,
       projectTitle: 'xopc',
-      taskText: '优化顶栏 · 待验收',
+      taskText: '优化顶栏 · 待处理',
       environmentTag: '',
       needsAttention: true,
       isTaskActive: false,
-      summaryText: 'xopc · 优化顶栏 · 待验收',
+      summaryText: 'xopc · 优化顶栏 · 待处理',
     });
 
     const delegated = chatContextStrip(
@@ -65,8 +65,8 @@ describe('chat header presentation (Plan A)', () => {
           project: { id: 'p1', title: 'xopc' },
           delegatedTaskCount: 2,
           delegatedTasks: [
-            { id: 't1', title: 'A', phase: 'active', runStatus: 'running' },
-            { id: 't2', title: 'B', phase: 'review' },
+            { id: 't1', title: 'A', status: 'running', runStatus: 'running' },
+            { id: 't2', title: 'B', status: 'waiting_user' },
           ],
         },
         sources: [],

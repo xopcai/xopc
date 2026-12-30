@@ -187,12 +187,10 @@ describe('TaskCollaborationRepository', () => {
     expect(board.pendingDeliveries()).toEqual([]);
   });
 
-  it.each([false, true])('resumes a waiting TaskRun from a board answer without submitting a second Agent turn (closed: %s)', async closed => {
-    const contract = { objective: 'Research', expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-      approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'verified_auto' as const,
-      outputDestinations: [] };
+  it.each([false, true])('resumes a waiting TaskRun from a board answer without submitting a second Agent turn (completed: %s)', async closed => {
+    const contract = { objective: 'Research', expectedOutputs: [], constraints: [], outputDestinations: [] };
     const created = new TaskApplicationService().create({ idempotencyKey: 'answer-task', title: 'Research',
-      priority: 'normal', contract, dependencies: [], context: [], authorityGrants: [],
+      priority: 'normal', contract, context: [],
       activation: { mode: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
     if (!created.ok || !created.runId) throw new Error('Expected TaskRun');
     const conversation = createConversation({ agentId: 'worker' });
@@ -207,7 +205,7 @@ describe('TaskCollaborationRepository', () => {
     if (closed) {
       const task = new TaskRepository().require(created.model.task.id);
       new TaskApplicationService().execute({ taskId: task.id, expectedVersion: task.version, idempotencyKey: 'close-answer-task',
-        command: { type: 'move', phase: 'closed' } });
+        command: { type: 'complete' } });
     }
     const answer = new TaskCollaborationRepository().append({ taskId: created.model.task.id,
       authorKind: 'main_agent', authorId: 'main', kind: 'answer', body: 'Use source A',
@@ -229,7 +227,7 @@ describe('TaskCollaborationRepository', () => {
     expect(submit).not.toHaveBeenCalled();
     expect(runs.requireWait(wait.id).status).toBe('resolved');
     expect(new TaskCollaborationRepository().get(answer.id)?.deliveryStatus).toBe('delivered');
-    if (closed) expect(new TaskRepository().require(created.model.task.id)).toMatchObject({ phase: 'closed', resolution: 'done' });
+    if (closed) expect(new TaskRepository().require(created.model.task.id)).toMatchObject({ status: 'completed' });
   });
 
   it('always routes worker questions to the task owner', async () => {
@@ -286,28 +284,6 @@ describe('TaskCollaborationRepository', () => {
         body: `Update ${index}`, idempotencyKey: `update-${index}` });
     }
     expect(board.recent(task.id, undefined, 12).at(-1)?.body).toBe('Update 55');
-  });
-
-  it('keeps the main Agent task owner when the origin conversation is removed', () => {
-    const main = createConversation({ agentId: 'main' });
-    const contract = { objective: 'Research', expectedOutputs: [], acceptanceCriteria: [], constraints: [],
-      approvalRequired: [], assumptions: [], risks: [], acceptancePolicy: 'verified_auto' as const,
-      outputDestinations: [] };
-    const created = new TaskApplicationService().create({ idempotencyKey: 'durable-owner-task', title: 'Research',
-      priority: 'normal', contract, dependencies: [], context: [], authorityGrants: [],
-      originConversationId: main.key, activation: { mode: 'capture', phase: 'backlog' } });
-    if (!created.ok) throw new Error('Expected Task');
-    const readOwner = (taskId: string) => getSqliteDatabase().prepare(
-      `SELECT task_id AS taskId, agent_id AS agentId, origin_conversation_id AS originConversationId, created_at AS createdAt
-       FROM task_main_agent_links WHERE task_id = ?`,
-    ).get(taskId) as { taskId: string; agentId: string; originConversationId: string | null; createdAt: number } | undefined;
-    expect(readOwner(created.model.task.id)).toMatchObject({
-      agentId: 'main', originConversationId: main.key,
-    });
-    getSqliteDatabase().prepare('DELETE FROM sessions WHERE conversation_id = ?').run(main.key);
-    expect(readOwner(created.model.task.id)).toMatchObject({
-      agentId: 'main', originConversationId: main.key,
-    });
   });
 
   it('lets the main Agent hold routine progress and notify about the final result', async () => {

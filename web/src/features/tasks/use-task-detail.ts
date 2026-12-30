@@ -34,8 +34,8 @@ export function useTaskDetail(taskId: string, { ensureConversation = false } = {
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
     refreshInterval: (latest) => latest && [
-      'allocating', 'queued', 'running', 'waiting', 'verifying',
-    ].includes(latest.operationalState)
+      'queued', 'running', 'waiting_user',
+    ].includes(latest.status)
       ? 5_000
       : 0,
   });
@@ -58,8 +58,7 @@ export function useTaskDetail(taskId: string, { ensureConversation = false } = {
         ? { ...current, conversation }
         : current,
   });
-  const awaitingAssignment = !swr.data?.conversation.activeConversationId
-    && Boolean(swr.data?.allocation && swr.data.allocation.status !== 'assigned');
+  const awaitingAssignment = false;
 
   useEffect(() => {
     setLastChange(null);

@@ -230,8 +230,7 @@ export function evaluateOutboxPolicy(input: {
   }
 
   // 3. Stage external side-effect actions into Task Outbox when stage_all_external is active.
-  const stageExternal = input.policy.scope?.outboxPolicy === 'stage_all_external'
-    || input.policy.executionMode === 'overnight';
+  const stageExternal = input.policy.scope?.outboxPolicy === 'stage_all_external';
   if (stageExternal) {
     const category = inferOutboxCategory(input.toolName, args);
     if (category) {
@@ -361,8 +360,7 @@ export function resolveTaskOutboxGuardForSession(
   const delegationPolicy = task?.contract?.delegationPolicy;
   if (!task || !delegationPolicy) return undefined;
 
-  const active = delegationPolicy.executionMode === 'overnight'
-    || delegationPolicy.scope?.outboxPolicy === 'stage_all_external'
+  const active = delegationPolicy.scope?.outboxPolicy === 'stage_all_external'
     || (delegationPolicy.forbidden?.length ?? 0) > 0
     || (delegationPolicy.scope?.writablePaths?.length ?? 0) > 0;
   if (!active) return undefined;

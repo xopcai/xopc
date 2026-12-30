@@ -356,7 +356,7 @@ export interface TuiWorkspaceClient {
   attachSessionProject?(conversationId: string, projectId: string): Promise<void>;
   detachSessionProject?(conversationId: string, projectId: string): Promise<void>;
   listProjectSessions?(projectId: string, limit?: number): Promise<string[]>;
-  listProjectTasks?(projectId: string, limit?: number): Promise<Array<{ id: string; phase: string; title: string }>>;
+  listProjectTasks?(projectId: string, limit?: number): Promise<Array<{ id: string; status: string; title: string }>>;
 }
 
 /** Background PTY jobs and delegated subagent monitoring contract. */

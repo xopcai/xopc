@@ -1591,8 +1591,8 @@ class MainScreenTest {
   }
 
   @Test fun progressTaskSearchAndFiltersKeepTheirSeparateState() {
-    val open = ProgressTask("task-open", "Open work", "", "active", null, 10, null, null)
-    val closed = ProgressTask("task-closed", "Closed work", "", "closed", "done", 11, 11, null)
+    val open = ProgressTask("task-open", "Open work", "", "running", 10, null, null)
+    val closed = ProgressTask("task-closed", "Closed work", "", "completed", 11, 11, null)
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     val mainConversation = "11111111-2222-3333-4444-555555555555"
     val taskConversation = "22222222-3333-4444-5555-666666666666"
@@ -1792,10 +1792,9 @@ class MainScreenTest {
     }
   }
 
-  @Test fun progressTaskAllowsDirectManualCompletionWithoutConfirmation() {
-    val task = ProgressTask("task-ready", "Ready work", "", "ready", null, 10, null, null,
-      version = 2, allowedCommands = listOf("move", "close", "mark_ready"),
-      criteria = listOf(ai.xopc.mobile.gateway.TaskCriterion("Works", "passed", true)))
+  @Test fun progressTaskAllowsOneClickResumeAndConfirmedComplete() {
+    val task = ProgressTask("task-waiting", "Waiting work", "", "waiting_user", 10, null, null,
+      version = 2, allowedCommands = listOf("resume", "complete", "cancel"))
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var command = ""
     composeTestRule.setContent {
@@ -1804,15 +1803,17 @@ class MainScreenTest {
       }, {}, {}, { command = it }, {}, {}, {}, {}, {},
         {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
     }
+    composeTestRule.onNodeWithTag("progress-task-resume").performClick()
+    assertEquals("resume_task", command)
     composeTestRule.onNodeWithTag("progress-task-status").performClick()
-    composeTestRule.onNodeWithTag("progress-phase-closed").performScrollTo().performClick()
-    assertEquals("move:closed", command)
-    composeTestRule.onNodeWithTag("progress-command-confirm").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("progress-command-complete").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("progress-command-confirm").performClick()
+    assertEquals("complete", command)
     composeTestRule.onNodeWithTag("progress-command-reopen").assertDoesNotExist()
   }
 
   @Test fun progressTaskStartRequiresAgentAndConfirmation() {
-    val task = ProgressTask("task-start", "Start work", "", "ready", null, 10, null, null,
+    val task = ProgressTask("task-start", "Start work", "", "queued", 10, null, null,
       version = 5, allowedCommands = listOf("start"))
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1,
       agents = listOf(ai.xopc.mobile.gateway.ConversationAgent("research", "Research", ""))))
@@ -1837,7 +1838,7 @@ class MainScreenTest {
   }
 
   @Test fun progressTaskListOpensTaskConversationDirectly() {
-    val task = ProgressTask("task-chat", "Discuss work", "", "ready", null, 10, null, null, version = 2)
+    val task = ProgressTask("task-chat", "Discuss work", "", "queued", 10, null, null, version = 2)
     var opened = ""
     composeTestRule.setContent {
       ProgressScreen(ProgressUiState(tasks = listOf(task), taskTotal = 1),
@@ -1849,9 +1850,9 @@ class MainScreenTest {
     assertEquals(task.id, opened)
   }
 
-  @Test fun progressTaskStatusAllowsCompletionWithoutChangingAcceptance() {
-    val task = ProgressTask("task-status", "Status work", "", "ready", null, 1, null, null,
-      version = 3, allowedCommands = listOf("move", "close"))
+  @Test fun progressTaskStatusExposesPauseCompleteAndCancelActions() {
+    val task = ProgressTask("task-status", "Status work", "", "running", 1, null, null,
+      version = 3, allowedCommands = listOf("add_wait", "complete", "cancel"))
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var command = ""
     var started = false
@@ -1861,11 +1862,8 @@ class MainScreenTest {
       }, {}, {}, { command = it }, { started = true }, {}, {}, {}, {}, {}, { _, _, _ -> }, {}, initialPage = "detail", initialItemId = task.id)
     }
     composeTestRule.onNodeWithTag("progress-task-status").performClick()
-    composeTestRule.onNodeWithTag("progress-phase-active").performScrollTo().performClick()
-    assertEquals("move:active", command)
-    assertEquals(false, started)
-    composeTestRule.onNodeWithTag("progress-phase-closed").performScrollTo().performClick()
-    assertEquals("move:closed", command)
+    composeTestRule.onNodeWithTag("progress-command-pause").performScrollTo().performClick()
+    assertEquals("pause_task", command)
     assertEquals(false, started)
     composeTestRule.onNodeWithTag("progress-command-cancel").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("progress-command-confirm").performClick()
@@ -1873,7 +1871,7 @@ class MainScreenTest {
   }
 
   @Test fun progressTaskEditSavesPriorityAndExplicitlyClearsProjectAndDate() {
-    val task = ProgressTask("task-fields", "Fields work", "", "ready", null, 1, null, "project",
+    val task = ProgressTask("task-fields", "Fields work", "", "queued", 1, null, "project",
       priority = "normal", version = 3, dueAt = 12345)
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1,
       projects = listOf(ai.xopc.mobile.gateway.ProgressProject("project", "Project", "", "active", ""))))
@@ -1898,7 +1896,7 @@ class MainScreenTest {
   }
 
   @Test fun progressTaskEditKeepsDraftUntilConfirmedSaveOrDiscard() {
-    val task = ProgressTask("task-edit", "Original task", "Original body", "ready", null, 10, null,
+    val task = ProgressTask("task-edit", "Original task", "Original body", "queued", 10, null,
       "project-1", version = 2)
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var savedTitle = ""
@@ -1929,7 +1927,7 @@ class MainScreenTest {
   }
 
   @Test fun progressTaskEditDiscardRefreshesLatestDetail() {
-    val task = ProgressTask("task-discard", "Original", "", "ready", null, 10, null, null, version = 2)
+    val task = ProgressTask("task-discard", "Original", "", "queued", 10, null, null, version = 2)
     val state = mutableStateOf(ProgressUiState(tasks = listOf(task), taskTotal = 1))
     var opens = 0
     composeTestRule.setContent {
@@ -2858,7 +2856,7 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = profile,
           conversations = listOf(ConversationSummary(parent, "Parent chat", Instant.now().toString(), 1, "main")),
           conversationTaskGroups = mapOf(parent to ConversationTaskGroup(1, 1,
-            listOf(ConversationTaskChild("task-1", "Research task", "active", "running", childId))))),
+            listOf(ConversationTaskChild("task-1", "Research task", "running", "running", childId))))),
         onSelectTaskChildConversation = { taskId, conversationId -> opened = "$taskId:$conversationId" })
       }
     }
@@ -3413,7 +3411,7 @@ class MainScreenTest {
     val task = ContextWorkItem("task-1", "Review release")
     val context = ConversationContext(id, null, task, null, emptyList(), false, emptyList(), false)
     val ui = mutableStateOf(ConnectionUiState(profile = profile, selectedConversationId = id, context = context,
-      taskWelcome = TaskWelcomeInfo("Review release", "review", "verifying", "Approve the release", null, null)))
+      taskWelcome = TaskWelcomeInfo("Review release", "waiting_user", "Approve the release", null, null)))
     var sends = 0
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Assistant, onSelectTab = {}, connection = ui.value,

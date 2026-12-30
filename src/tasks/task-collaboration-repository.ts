@@ -141,7 +141,7 @@ export class TaskCollaborationRepository {
       if ((input.authorKind === 'user' || input.authorKind === 'main_agent')
         && (input.kind === 'instruction' || input.kind === 'answer')) {
         enqueueTaskChangedEvent(db, { taskId: input.taskId, projectId: task.project_id ?? undefined,
-          version: task.version, changedFields: ['acceptance', 'attention'], source: 'runtime', occurredAt: now });
+          version: task.version, changedFields: ['attention'], source: 'runtime', occurredAt: now });
       }
       return this.get(id)!;
     });

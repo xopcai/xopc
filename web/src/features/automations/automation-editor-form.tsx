@@ -84,7 +84,7 @@ export function AutomationForm({
   const update = (patch: Partial<FormState>) => setForm((prev) => ({ ...prev, ...patch }));
   const availableTaskOptions = useMemo(
     () => taskOptions.filter((task) => task.id === form.taskId || (
-      task.phase !== 'closed' && (!form.projectId || task.projectId === form.projectId)
+      task.status !== 'completed' && task.status !== 'cancelled' && (!form.projectId || task.projectId === form.projectId)
     )),
     [form.projectId, form.taskId, taskOptions],
   );
@@ -250,11 +250,14 @@ export function AutomationForm({
                   {!tasksLoading && availableTaskOptions.length === 0
                     ? <SelectOption value="">{labels.form.noTasks}</SelectOption>
                     : null}
-                  {availableTaskOptions.map((task) => (
-                    <SelectOption key={task.id} value={task.id} disabled={task.phase === 'closed'}>
-                      {task.title}{task.phase === 'closed' ? ` · ${labels.form.taskClosed}` : ''}
-                    </SelectOption>
-                  ))}
+                  {availableTaskOptions.map((task) => {
+                    const isEnded = task.status === 'completed' || task.status === 'cancelled';
+                    return (
+                      <SelectOption key={task.id} value={task.id} disabled={isEnded}>
+                        {task.title}{isEnded ? ` · ${labels.form.taskClosed}` : ''}
+                      </SelectOption>
+                    );
+                  })}
                 </Select>
                 <p className="mt-1 text-xs leading-5 text-fg-muted">{labels.form.taskContextHint}</p>
               </Field>

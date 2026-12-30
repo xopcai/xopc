@@ -54,7 +54,6 @@ const READ_ONLY_TOOLS = new Set([
   'session_status', 'session_search',
   'product_search',
   'skills_list', 'skill_view', 'clarify', 'update_plan',
-  'research_checkpoint',
   'companion_project_list', 'companion_project_read', 'companion_project_grep', 'companion_project_git',
   'companion_coding_status', 'companion_coding_diff',
   'sandbox_list_dir', 'sandbox_read_file',

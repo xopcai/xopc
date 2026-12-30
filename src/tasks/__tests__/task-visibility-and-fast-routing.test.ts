@@ -103,9 +103,6 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     expect(resolvePersonalSubmitVisibility({})).toBe('durable');
     expect(resolvePersonalSubmitVisibility({ ephemeral: true, dueAt: Date.now() + 3600_000 })).toBe('durable');
     expect(resolvePersonalSubmitVisibility({ ephemeral: true, workspaceOutputs: ['report.md'] })).toBe('durable');
-    expect(resolvePersonalSubmitVisibility({ ephemeral: true, expectedOutputs: ['Summary PDF'] })).toBe('durable');
-    expect(resolvePersonalSubmitVisibility({ ephemeral: true, acceptancePolicy: 'manual' })).toBe('durable');
-    expect(resolvePersonalSubmitVisibility({ ephemeral: true, requiredSkills: ['research'] })).toBe('durable');
     expect(resolvePersonalSubmitVisibility({ ephemeral: true, requestedAgentId: 'coder' })).toBe('durable');
   });
 
@@ -141,8 +138,8 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     const res = await tool.execute('ephemeral-1', {
       command: 'submit',
       ephemeral: true,
-      objective: '快速汇总近三天行业动态',
-      description: '联网检索近三天三篇官方发布并给出一句话对比。',
+      goal: '快速汇总近三天行业动态',
+      context: '联网检索近三天三篇官方发布并给出一句话对比。',
     });
     const rawText = res.content[0]?.text ?? '';
     expect(rawText).not.toContain('```xopc-delivery');
@@ -182,7 +179,7 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
       assistantText: '已完成行业动态一句话对比。',
     });
     expect(isEphemeralTask(taskId)).toBe(true);
-    expect(repo.list({ phase: 'closed', excludeEphemeral: true })).toHaveLength(0);
+    expect(repo.list({ status: 'completed', excludeEphemeral: true })).toHaveLength(0);
   });
 
   it('auto-promotes ephemeral tasks when a wait is added, a run fails, or the user follows up', async () => {
@@ -194,8 +191,8 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     const res1 = parseToolJson<{ task: { id: string } }>(await tool.execute('ephemeral-wait', {
       command: 'submit',
       ephemeral: true,
-      objective: '查一下最新报价',
-      description: '查一下最新报价。',
+      goal: '查一下最新报价',
+      context: '查一下最新报价。',
     }));
     createdTaskIds.push(res1.task.id);
     expect(repo.list({ excludeEphemeral: true })).toHaveLength(0);
@@ -213,8 +210,8 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     const res2 = parseToolJson<{ task: { id: string } }>(await tool.execute('ephemeral-fu', {
       command: 'submit',
       ephemeral: true,
-      objective: '整理一份竞品清单',
-      description: '列出三个竞品的核心差异。',
+      goal: '整理一份竞品清单',
+      context: '列出三个竞品的核心差异。',
     }));
     createdTaskIds.push(res2.task.id);
     expect(isEphemeralTask(res2.task.id)).toBe(true);
@@ -232,7 +229,6 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     const fu = parseToolJson(await tool.execute('fu-promote', {
       command: 'follow_up',
       taskId: res2.task.id,
-      taskReference: '竞品清单',
       instruction: '顺便把定价也加上',
     }));
     expect(fu.ok).toBe(true);

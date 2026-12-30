@@ -89,7 +89,7 @@ describe('AssistantResultTail product deliveries', () => {
   });
 
   it('retries the failed run from the task card and shows the queue receipt', async () => {
-    vi.mocked(fetchTask).mockResolvedValueOnce({ task: { phase: 'active' }, operationalState: 'failed', waits: [],
+    vi.mocked(fetchTask).mockResolvedValueOnce({ task: { status: 'failed' }, status: 'failed', waits: [],
       presentation: { status: 'failed', primaryAction: { type: 'retry_run', runId: 'failed-news-run' } } } as unknown as TaskDetail);
     vi.mocked(retryTask).mockResolvedValueOnce({ status: 'queued', taskId: 'news-task', runId: 'retried-news-run' });
     const delivery: ProductDeliveryEnvelope = { version: 2, operation: 'started', primary: {
@@ -315,10 +315,10 @@ describe('AssistantResultTail product deliveries', () => {
   it.each([
     ['queued', 'Starting soon', '即将开始'],
     ['running', 'In progress', '正在进行'],
-    ['verifying', 'Checking the result', '正在核对结果'],
-    ['waiting', 'Waiting', '暂时等待'],
-    ['blocked', 'Needs attention', '需要处理'],
+    ['waiting_user', 'Needs attention', '需要处理'],
     ['completed', 'Completed', '已完成'],
+    ['failed', 'Ran into a problem', '遇到问题'],
+    ['cancelled', 'Closed', '已结束'],
   ])('updates the %s task status when the interface language changes', (status, en, zh) => {
     const delivery: ProductDeliveryEnvelope = {
       version: 2,

@@ -20,13 +20,18 @@ describe('automation schedule labels', () => {
 describe('Harmony workspace contracts', () => {
   it('creates captured tasks with the authoritative contract and no implicit execution', () => {
     const body = newTask(' Plan ', 'Confirm scope', 'idempotency', 'project');
-    expect(TaskCreateRequestSchema.parse(body)).toMatchObject({ title: 'Plan', activation: { mode: 'capture', phase: 'backlog' } });
-    expect(body.contract.acceptancePolicy).toBe('manual');
+    expect(TaskCreateRequestSchema.parse(body)).toMatchObject({ title: 'Plan', activation: { mode: 'capture' } });
+    expect(body.contract).toEqual({
+      objective: 'Confirm scope',
+      expectedOutputs: [],
+      constraints: [],
+      outputDestinations: [],
+    });
   });
   it('keeps task version and allowed commands for optimistic updates', () => {
-    expect(taskItem({ task: { id: 'task', title: 'Title', phase: 'ready', version: 8, priority: 'high',
-      projectId: 'mobile', updatedAt: 1_780_000_000_000 }, allowedCommands: ['start'] }))
-      .toMatchObject({ version: 8, actions: ['start'], status: 'ready', priority: 'high',
+    expect(taskItem({ task: { id: 'task', title: 'Title', status: 'queued', version: 8, priority: 'high',
+      projectId: 'mobile', updatedAt: 1_780_000_000_000 }, status: 'queued', allowedCommands: ['start'] }))
+      .toMatchObject({ version: 8, actions: ['start'], status: 'queued', priority: 'high',
         projectId: 'mobile', updatedAt: 1_780_000_000_000 });
     expect(() => taskItem({ task: null! })).toThrow('INVALID_TASK');
   });

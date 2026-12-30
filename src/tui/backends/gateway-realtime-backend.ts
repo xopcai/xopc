@@ -915,7 +915,7 @@ export class GatewayRealtimeBackend implements TuiBackend {
       .filter(Boolean);
   }
 
-  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; phase: string; title: string }>> {
+  async listProjectTasks(projectId: string, limit = 20): Promise<Array<{ id: string; status: string; title: string }>> {
     const res = await gatewayFetch(
       this.baseUrl,
       `/api/tasks?projectId=${encodeURIComponent(projectId)}&limit=${encodeURIComponent(String(limit))}`,
@@ -923,12 +923,12 @@ export class GatewayRealtimeBackend implements TuiBackend {
     );
     await requireGatewayResponse(res, 'Project tasks list failed');
     const json = (await res.json()) as {
-      items?: Array<{ id: string; phase: string; title: string }>;
-      tasks?: Array<{ id: string; phase: string; title: string }>;
+      items?: Array<{ id: string; status: string; title: string }>;
+      tasks?: Array<{ id: string; status: string; title: string }>;
     };
     return (json.items ?? json.tasks ?? []).map((task) => ({
       id: task.id,
-      phase: task.phase,
+      status: task.status,
       title: task.title,
     }));
   }

@@ -12,11 +12,9 @@ import {
   getSessionInputById,
   getSqliteDatabase,
   insertSessionInput,
-  listInterruptedResearchCheckpoints,
   listPendingRestartSentinels,
   listUnresolvedToolJournalEntries,
   loadTranscriptRowsForSession,
-  releaseInterruptedResearchCheckpointLease,
   resolveUnresolvedToolJournalEntries,
   runSqliteWriteTransaction,
   updateRestartSentinelStatus,
@@ -38,7 +36,6 @@ const log = createLogger('RestartRecovery');
 export interface RestartRecoverySummary {
   resumedConversations: string[];
   skippedConversations: string[];
-  resumedResearchCheckpoints: string[];
 }
 
 export interface SessionRecoveryView {
@@ -143,7 +140,7 @@ function settleSkippedRestartInput(
 }
 
 /**
- * Evaluate pending restart sentinels and interrupted research checkpoints on Gateway boot.
+ * Evaluate pending restart sentinels on Gateway boot.
  * Only conversations interrupted by an app upgrade (`reason = 'update'`) are eligible for
  * automatic resume; safe and locally reconcilable runs auto-resume immediately, while
  * non-upgrade restarts and runs with unconfirmed irreversible side effects are cleanly
@@ -152,9 +149,6 @@ function settleSkippedRestartInput(
 export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySummary {
   const resumedConversations: string[] = [];
   const skippedConversations: string[] = [];
-  const resumedResearchCheckpoints: string[] = [];
-  const freshUpdateConversations = new Set<string>();
-  const skipResearchConversations = new Set<string>();
 
   const pending = listPendingRestartSentinels();
   for (const sentinel of pending) {
@@ -184,7 +178,6 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'non_update_restart' }, now);
       clearReviewPause(conversationId, { keepPausedIfQueued: true });
       skippedConversations.push(conversationId);
-      skipResearchConversations.add(conversationId);
       continue;
     }
 
@@ -210,7 +203,6 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       updateRestartSentinelStatus(conversationId, 'expired', { expiredAtMs: now }, now);
       clearReviewPause(conversationId, { keepPausedIfQueued: true });
       skippedConversations.push(conversationId);
-      skipResearchConversations.add(conversationId);
       continue;
     }
 
@@ -235,11 +227,9 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'transcript_changed' }, now);
       clearReviewPause(conversationId, { keepPausedIfQueued: true });
       skippedConversations.push(conversationId);
-      skipResearchConversations.add(conversationId);
       continue;
     }
 
-    freshUpdateConversations.add(conversationId);
     const input = sentinel.inputId ? getSessionInputById(conversationId, sentinel.inputId) : undefined;
     if (
       !input
@@ -266,7 +256,6 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       updateRestartSentinelStatus(conversationId, 'skipped', { skipReason: 'already_replied' }, now);
       clearReviewPause(conversationId);
       skippedConversations.push(conversationId);
-      skipResearchConversations.add(conversationId);
       log.info(
         { conversationId, runId: sentinel.runId, inputId: input.id },
         'Skipped restart recovery because a visible assistant reply was already persisted',
@@ -347,7 +336,6 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
       );
       clearReviewPause(conversationId, { keepPausedIfQueued: true });
       skippedConversations.push(conversationId);
-      skipResearchConversations.add(conversationId);
       log.warn(
         {
           conversationId,
@@ -478,36 +466,9 @@ export function reconcileRestartSentinels(now = Date.now()): RestartRecoverySumm
     skippedConversations.push(row.conversation_id);
   }
 
-  // Release dead leases on interrupted research checkpoints; auto-resume only those from app updates.
-  const interruptedResearch = listInterruptedResearchCheckpoints();
-  for (const cp of interruptedResearch) {
-    releaseInterruptedResearchCheckpointLease(cp.id, now);
-    if (!freshUpdateConversations.has(cp.conversationId)) continue;
-    if (skipResearchConversations.has(cp.conversationId)) continue;
-    if (resumedConversations.includes(cp.conversationId)) continue;
-    const sessionRow = db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
-      .get(cp.conversationId) as { active_transcript_id: string } | undefined;
-    if (!sessionRow) continue;
-    insertSessionInput({
-      id: crypto.randomUUID(),
-      conversationId: cp.conversationId,
-      clientMessageId: `research-resume:${cp.id}`,
-      expectedTranscriptId: sessionRow.active_transcript_id,
-      requestedDelivery: 'next',
-      effectiveDelivery: 'next',
-      status: 'queued',
-      content: `Resume the interrupted research sub-agent with delegate_subagent({ mode: "research", resumeId: "${cp.id}", goal: ${JSON.stringify(cp.goal)} }).`,
-      origin: { type: 'system', source: 'internal' },
-    });
-    resumedResearchCheckpoints.push(cp.id);
-    resumedConversations.push(cp.conversationId);
-    log.info({ conversationId: cp.conversationId, checkpointId: cp.id }, 'Queued automatic resume for interrupted research checkpoint');
-  }
-
   return {
     resumedConversations: [...new Set(resumedConversations)],
     skippedConversations: [...new Set(skippedConversations)],
-    resumedResearchCheckpoints,
   };
 }
 

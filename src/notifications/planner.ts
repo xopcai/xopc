@@ -25,7 +25,6 @@ type TaskPayload = {
   waitId?: unknown;
   reason?: unknown;
   to?: unknown;
-  resolution?: unknown;
 };
 
 function chatPlan(payload: unknown): NotificationPlan | null {
@@ -104,7 +103,7 @@ function taskPlan(payload: unknown): NotificationPlan | null {
       ? 'task.failed'
     : data.reason === 'user_input' || data.reason === 'approval'
       ? 'task.needs_input'
-      : data.to === 'closed' && data.resolution === 'done'
+      : data.to === 'completed'
         ? 'task.completed'
         : undefined;
   if (!type) return null;
@@ -337,7 +336,7 @@ export function notificationPlanFromGatewayEvent(
   if (type === 'assistant.reply.delivered') plan = personalReplyPlan(payload);
   else if (type === 'agent.run.ended') plan = chatPlan(payload);
   else if (type === 'session.schedule.updated') plan = chatSchedulePlan(payload);
-  else if (type === 'task.attention_required.v2' || type === 'task.phase_changed.v2') plan = taskPlan(payload);
+  else if (type === 'task.attention_required.v2' || type === 'task.status_changed.v2') plan = taskPlan(payload);
   else if (type === 'automation.run.completed') plan = automationPlan(payload);
   return plan ? applyComplianceToNotificationPlan(plan, compliancePolicy) : null;
 }

@@ -374,7 +374,9 @@ export function formFromAutomation(
     description: automation.description ?? '',
     projectId: automation.projectId ?? '',
     actionMode: action.kind === 'task_command' ? 'task_command' : 'agent',
-    agentId: action.kind === 'agent' ? (action.agentId ?? '') : action.kind === 'task_command' && action.command.type === 'start' && action.command.executor.kind === 'agent'
+    agentId: action.kind === 'agent'
+      ? (action.agentId ?? '')
+      : action.kind === 'task_command' && action.command.type === 'start' && action.command.executor?.kind === 'agent'
         ? action.command.executor.agentId
         : '',
     model: action.kind === 'agent' ? (action.model ?? '') : '',

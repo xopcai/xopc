@@ -142,7 +142,7 @@ describe('Chat starter routes', () => {
     const created = tasks.create({
       title: 'Ship mobile release',
       objective: 'Verify mobile release checklist and ship',
-      phase: 'review',
+      status: 'completed',
       agentId: 'main',
     });
 
@@ -157,7 +157,7 @@ describe('Chat starter routes', () => {
       taskTitle: 'Ship mobile release',
     });
     expect(payload.isColdStart).toBe(false);
-    expect(payload.cards.some((c) => c.source === 'task_context' && c.id === `task-review:${created.id}`)).toBe(true);
+    expect(payload.cards.some((c) => c.source === 'task_context' && c.id === `task-closed:${created.id}`)).toBe(true);
     expect(payload.cards[0]?.citations[0]?.href).toBe(`/tasks/${created.id}`);
   });
 

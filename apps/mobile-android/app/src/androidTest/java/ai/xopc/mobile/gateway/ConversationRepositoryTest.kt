@@ -117,7 +117,7 @@ class ConversationRepositoryTest {
     val page = ConversationRepository.parseList("""{"items":[{"key":"$parent","title":"Parent",
       "updatedAt":"2026-10-05T00:00:00Z","messageCount":1}],"hasMore":false,
       "childrenByConversationId":{"$parent":{"total":1,"activeCount":1,"items":[{"taskId":"task-1",
-      "title":"Research","phase":"active","runStatus":"running","activeConversationId":"$child"}]},
+      "title":"Research","status":"running","runStatus":"running","activeConversationId":"$child"}]},
       "other":{"total":0,"activeCount":0,"items":[]}}}""")
     assertEquals(setOf(parent), page.taskGroups.keys)
     assertEquals("task-1", page.taskGroups.getValue(parent).items.single().taskId)
@@ -126,7 +126,7 @@ class ConversationRepositoryTest {
       ConversationRepository.parseList("""{"items":[{"key":"$parent","title":"Parent",
         "updatedAt":"2026-10-05T00:00:00Z","messageCount":1}],"hasMore":false,
         "childrenByConversationId":{"$parent":{"total":0,"activeCount":0,"items":[{"taskId":"task-1",
-        "title":"Research","phase":"active"}]}}}""")
+        "title":"Research","status":"running"}]}}}""")
     }
   }
 
@@ -147,9 +147,10 @@ class ConversationRepositoryTest {
   }
 
   @Test fun taskWelcomeRequiresMatchingTaskAndKeepsOnlyRelevantPublicFields() {
-    val raw = """{"ok":true,"task":{"id":"task-1","title":"Review release","phase":"review"},"operationalState":"verifying","attention":[{"summary":"Approve the release"}],"receipts":[{"nextAction":"Run checks","failure":{"recoveryAction":"Retry build"}}]}"""
+    val raw = """{"ok":true,"status":"waiting_user","task":{"id":"task-1","title":"Review release","status":"waiting_user"},"attention":[{"summary":"Approve the release"}],"receipts":[{"nextAction":"Run checks","failure":{"recoveryAction":"Retry build"}}]}"""
     val detail = ConversationRepository.parseTaskWelcome("task-1", raw)
     assertEquals("Review release", detail.taskTitle)
+    assertEquals("waiting_user", detail.status)
     assertEquals("Approve the release", detail.attentionSummary)
     assertEquals("Retry build", detail.recentFailure)
     assertEquals("Run checks", detail.nextAction)
@@ -157,7 +158,7 @@ class ConversationRepositoryTest {
       ConversationRepository.parseTaskWelcome("another-task", raw)
     }
     assertThrows(IllegalArgumentException::class.java) {
-      ConversationRepository.parseTaskWelcome("task-1", raw.replace("\"review\"", "\"unknown\""))
+      ConversationRepository.parseTaskWelcome("task-1", raw.replace("\"waiting_user\"", "\"unknown\""))
     }
   }
 

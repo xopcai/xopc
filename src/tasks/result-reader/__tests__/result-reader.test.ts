@@ -43,8 +43,7 @@ describe('Personal result continuity', () => {
     const worker = createConversation({ agentId: 'worker' });
     const created = new TaskApplicationService().create({ idempotencyKey: main.key, title: 'Versioned work', priority: 'normal',
       locale: 'zh', originConversationId: main.key,
-      contract: { objective: 'Produce work', expectedOutputs: [], acceptanceCriteria: [], constraints: [], approvalRequired: [],
-        assumptions: [], risks: [], acceptancePolicy: 'manual', outputDestinations: [] }, dependencies: [], context: [], authorityGrants: [],
+      contract: { objective: 'Produce work', expectedOutputs: [], constraints: [], outputDestinations: [] }, context: [],
       activation: { mode: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
     if (!created.ok || !created.runId) throw new Error('Expected run');
     const taskId = created.model.task.id;
@@ -150,7 +149,7 @@ describe('Personal result continuity', () => {
     const tool = createDelegateTaskTool({ getCurrentConversationId: () => prior.conversationId,
       getCurrentAgentId: () => assistantAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     for (const objective of ['Plan the workshop', 'Organize the directory']) {
-      await tool.execute(objective, { command: 'submit', objective, description: objective });
+      await tool.execute(objective, { command: 'submit', goal: objective, context: objective });
     }
     const delivery = resolveTaskResultReference(prior.conversationId, prior.resultId);
     const shownAt = Date.now();
@@ -165,7 +164,7 @@ describe('Personal result continuity', () => {
     claimNextSessionInput(prior.conversationId, 'follow-up-run');
 
     const response = await tool.execute('continue', { command: 'follow_up', taskId: prior.taskId,
-      taskReference: 'the previous one', instruction: 'Extend the scope to the full quarter.' });
+      instruction: 'Extend the scope to the full quarter.' });
     expect(JSON.parse((response.content[0] as { text: string }).text)).toMatchObject({
       ok: true, taskId: prior.taskId,
     });

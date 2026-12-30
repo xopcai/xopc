@@ -30,8 +30,7 @@ function task(patch: Partial<ProjectTask>): ProjectTask {
   return {
     id: 'task-1',
     title: 'Ship Project Loop',
-    phase: 'active',
-    operationalState: 'running',
+    status: 'running',
     priority: 'normal',
     updatedAt: now,
     ...patch,
@@ -39,9 +38,9 @@ function task(patch: Partial<ProjectTask>): ProjectTask {
 }
 
 describe('buildProjectLoopOverview', () => {
-  it('keeps blocked and stale tasks actionable without an extra execution catalog', () => {
+  it('keeps waiting and stale tasks actionable without an extra execution catalog', () => {
     const view = buildProjectLoopOverview({ project, nowMs: now, tasks: [
-      task({ id: 'blocked', operationalState: 'blocked', attention: ['Missing source access'] }),
+      task({ id: 'blocked', status: 'waiting_user', attention: ['Missing source access'] }),
       task({ id: 'stale', updatedAt: now - 10 * 86_400_000 }),
     ] });
     expect(view.blockedTasks.map(item => item.id)).toEqual(['blocked']);

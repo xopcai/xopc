@@ -378,10 +378,10 @@ export function createWatcherWorkInspectTool(): AgentTool<typeof InspectXopcWork
         if (!input.taskId?.trim() && !input.projectId?.trim()) {
           const db = getSqliteDatabase();
           const tasks = db.prepare(`
-            SELECT task_id, title, phase, priority, updated_at
-            FROM tasks WHERE phase != 'closed' AND delegated = 1
+            SELECT task_id, title, status, priority, updated_at
+            FROM tasks WHERE status NOT IN ('completed', 'cancelled') AND delegated = 1
             ORDER BY updated_at DESC LIMIT ?
-          `).all(limit) as Array<{ task_id: string; title: string; phase: string; priority: string; updated_at: number }>;
+          `).all(limit) as Array<{ task_id: string; title: string; status: string; priority: string; updated_at: number }>;
           const projects = db.prepare(`
             SELECT project_id, name, status, health, updated_at
             FROM projects WHERE status = 'active'
@@ -392,7 +392,7 @@ export function createWatcherWorkInspectTool(): AgentTool<typeof InspectXopcWork
             lines.push('Active tasks:');
             for (const task of tasks) {
               const snap = readTaskSnapshot(task.task_id);
-              lines.push(`- ${task.task_id}: ${snap ? snap.excerpt : `${task.title} [${task.phase}/${task.priority}]`}`);
+              lines.push(`- ${task.task_id}: ${snap ? snap.excerpt : `${task.title} [${task.status}/${task.priority}]`}`);
             }
           }
           if (projects.length > 0) {

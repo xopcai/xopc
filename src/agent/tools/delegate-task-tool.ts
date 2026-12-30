@@ -1,4 +1,4 @@
-import { appendProductDeliveryText, normalizeSpecialistRequirements } from '@xopcai/gateway-contract';
+import { appendProductDeliveryText } from '@xopcai/gateway-contract';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { Type, type Static } from '@sinclair/typebox';
 
@@ -16,7 +16,6 @@ import {
   TASK_NOTIFICATION_PREFERENCES,
 } from '../../tasks/task-notification-preference.js';
 import { resolvePersonalSubmitVisibility } from '../../tasks/task-visibility.js';
-import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { getTaskLiveActivityWithTelemetry } from '../../tasks/task-live-activity.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
@@ -44,26 +43,30 @@ export const DELEGATE_TASK_COMMANDS = [
 ] as const;
 
 const RESULT_ACTIONS = ['list', 'get', 'read', 'search', 'retry_delivery'] as const;
-
-const TASK_SECTIONS = [
-  'status', 'revision', 'task', 'waits', 'runs', 'receipts', 'context',
-  'conversation', 'sessions', 'authorityGrants', 'dependencies', 'dependents', 'criterionReviews',
-  'activity', 'history',
-] as const;
+const TASK_VIEWS = ['summary', 'activity', 'history'] as const;
 const SOURCE_REF_KINDS = ['result', 'note', 'task', 'file'] as const;
 
 const DelegateTaskSchema = Type.Object({
   command: Type.String({ enum: [...DELEGATE_TASK_COMMANDS] }),
-  requirements: Type.Optional(Type.Object({
-    version: Type.Optional(Type.Literal(1)),
-    summary: Type.Optional(Type.String({ maxLength: 300 })),
-    domain: Type.Optional(Type.String()),
-    taskType: Type.Optional(Type.String()),
-    inputKinds: Type.Optional(Type.Array(Type.String())),
-    outputKinds: Type.Optional(Type.Array(Type.String())),
-    requiredTools: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-    requestedAgentId: Type.Optional(Type.String({ minLength: 1 })),
-  }, { additionalProperties: false })),
+  goal: Type.Optional(Type.String({ minLength: 1, description: 'Clear goal for the durable background task.' })),
+  title: Type.Optional(Type.String()),
+  context: Type.Optional(Type.String({ minLength: 1, description: 'Optional background context, constraints, or user preferences.' })),
+  files: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 20, description: 'Optional workspace-relative output file paths expected to be produced.' })),
+  agentId: Type.Optional(Type.String({ minLength: 1, description: 'Optional specific agent or external coding agent ID (defaults to primary agent).' })),
+  projectId: Type.Optional(Type.String({ minLength: 1, description: 'Optional project ID to associate with this task.' })),
+  taskId: Type.Optional(Type.String()),
+  instruction: Type.Optional(Type.String({ description: 'Follow-up instruction, answer, or course correction.' })),
+  retry: Type.Optional(Type.Boolean({ description: 'Resume or retry a failed/interrupted task from its checkpoint.' })),
+  view: Type.Optional(Type.Unsafe<(typeof TASK_VIEWS)[number]>(Type.String({ enum: [...TASK_VIEWS] }))),
+  notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>(Type.String({ enum: [...TASK_NOTIFICATION_PREFERENCES] }))),
+  dueAt: Type.Optional(Type.Integer({ minimum: 0 })),
+  ephemeral: Type.Optional(Type.Boolean()),
+  sourceRefs: Type.Optional(Type.Array(Type.Object({
+    kind: Type.Unsafe<(typeof SOURCE_REF_KINDS)[number]>(Type.String({ enum: [...SOURCE_REF_KINDS] })),
+    sourceId: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+    resultId: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    expectedVersion: Type.Optional(Type.String({ maxLength: 500 })),
+  }, { additionalProperties: false }), { maxItems: 5 })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 4000 })),
   query: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
@@ -73,46 +76,24 @@ const DelegateTaskSchema = Type.Object({
   revision: Type.Optional(Type.String()),
   sectionId: Type.Optional(Type.String()),
   cursor: Type.Optional(Type.String({ maxLength: 1024 })),
-  title: Type.Optional(Type.String()),
-  objective: Type.Optional(Type.String({ minLength: 1 })),
-  useOriginalRequest: Type.Optional(Type.Boolean({ description: 'Copy active user message verbatim into brief.' })),
-  description: Type.Optional(Type.String({ minLength: 1 })),
-  taskId: Type.Optional(Type.String()),
-  notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>(Type.String({ enum: [...TASK_NOTIFICATION_PREFERENCES] }))),
-  dueAt: Type.Optional(Type.Integer({ minimum: 0 })),
-  ephemeral: Type.Optional(Type.Boolean()),
-  instruction: Type.Optional(Type.String()),
-  retry: Type.Optional(Type.Boolean()),
-  taskReference: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Quote from user message disambiguating open tasks.' })),
-  section: Type.Optional(Type.Unsafe<(typeof TASK_SECTIONS)[number]>(Type.String({ enum: [...TASK_SECTIONS] }))),
-  expectedOutputs: Type.Optional(Type.Array(Type.String())),
-  workspaceOutputs: Type.Optional(Type.Array(Type.String(), { maxItems: 20 })),
-  acceptancePolicy: Type.Optional(Type.Unsafe<'verified_auto' | 'manual'>(Type.String({ enum: ['verified_auto', 'manual'] }))),
-  constraints: Type.Optional(Type.Array(Type.String())),
-  requiredSkills: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
-  sourceRefs: Type.Optional(Type.Array(Type.Object({
-    kind: Type.Unsafe<(typeof SOURCE_REF_KINDS)[number]>(Type.String({ enum: [...SOURCE_REF_KINDS] })),
-    sourceId: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
-    resultId: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
-    expectedVersion: Type.Optional(Type.String({ maxLength: 500 })),
-  }, { additionalProperties: false }), { maxItems: 5 })),
-  conversationExcerpts: Type.Optional(Type.Array(Type.Object({
-    entryId: Type.String({ minLength: 1, maxLength: 100 }),
-    quote: Type.String({ minLength: 1, maxLength: 800 }),
-  }, { additionalProperties: false }), { maxItems: 3 })),
   idempotencyKey: Type.Optional(Type.String()),
-}, { additionalProperties: false, anyOf: [
-  { properties: { command: { enum: ['list', 'read_result'] } } },
-  { properties: { command: { enum: ['get', 'cancel'] } }, required: ['taskId'] },
-  { properties: { command: { const: 'submit' } }, required: ['objective', 'description'] },
-  { properties: { command: { const: 'submit' }, useOriginalRequest: { const: true } }, required: ['objective', 'useOriginalRequest'] },
-  { properties: { command: { const: 'follow_up' } }, anyOf: [
-    { required: ['instruction'] },
-    { required: ['notificationPreference'] },
-    { required: ['sourceRefs'] },
-    { properties: { retry: { const: true } }, required: ['retry'] },
-  ] },
-] });
+}, {
+  additionalProperties: false,
+  anyOf: [
+    { properties: { command: { enum: ['list', 'read_result'] } } },
+    { properties: { command: { enum: ['get', 'cancel'] } }, required: ['taskId'] },
+    { properties: { command: { const: 'submit' } }, required: ['goal'] },
+    {
+      properties: { command: { const: 'follow_up' } },
+      anyOf: [
+        { required: ['instruction'] },
+        { required: ['notificationPreference'] },
+        { required: ['sourceRefs'] },
+        { properties: { retry: { const: true } }, required: ['retry'] },
+      ],
+    },
+  ],
+});
 
 export interface DelegateTaskToolDeps extends XopcUseToolDeps {
   getAgentToolAvailability?: (agentId: string, tool: string) => ToolAvailabilityCheck;
@@ -122,58 +103,25 @@ export interface DelegateTaskToolDeps extends XopcUseToolDeps {
 }
 
 const MAX_PERSONAL_TASK_TITLE = 60;
-export function buildDelegateTaskBrief(input: { title?: string; objective: string; description?: string }): {
+
+export function buildDelegateTaskBrief(input: { title?: string; goal: string; context?: string }): {
   title: string; objective: string; body?: string;
 } {
-  const fullObjective = input.objective.trim();
-  const titleSource = (input.title?.trim() || fullObjective).replace(/\s+/g, ' ');
+  const fullGoal = input.goal.trim();
+  const titleSource = (input.title?.trim() || fullGoal).replace(/\s+/g, ' ');
   const firstClause = titleSource.split(/[。！？\n]|(?<=[.!?])\s/)[0]?.trim() || titleSource;
   const title = firstClause.length > MAX_PERSONAL_TASK_TITLE
     ? `${firstClause.slice(0, MAX_PERSONAL_TASK_TITLE - 1).trimEnd()}…`
     : firstClause;
-  const objective = fullObjective.length > 120 ? title : fullObjective;
-  const description = input.description?.trim();
-  const body = fullObjective !== objective
-    ? [fullObjective, description].filter(Boolean).join('\n\n')
-    : description;
+  const objective = fullGoal.length > 160 ? title : fullGoal;
+  const context = input.context?.trim();
+  const body = fullGoal !== objective
+    ? [fullGoal, context].filter(Boolean).join('\n\n')
+    : context;
   return { title, objective, body: body || undefined };
 }
 
-function validateExplicitTaskReference(
-  conversationId: string,
-  taskId: string,
-  taskReference: string | undefined,
-): void {
-  const activeInputId = getSessionInputState(conversationId).activeInputId;
-  const activeInput = activeInputId ? getSessionInputById(conversationId, activeInputId) : undefined;
-  const workerUpdate = activeInput?.origin.type === 'system' && activeInput.origin.source === 'task_update';
-  if (!activeInput || activeInput.kind !== 'message' || workerUpdate) return;
-  const directory = new TaskOriginRepository();
-  const reference = taskReference?.trim();
-  const anchored = directory.recentResultTask(conversationId, activeInput.id, activeInput.createdAtMs) === taskId;
-  if (!reference) {
-    if (!anchored && directory.list(conversationId, 1, { excludeClosed: true }).total > 1) {
-      throw new Error('Several tasks are still open. Provide taskReference quoted from the latest user message, or ask which task they mean.');
-    }
-    return;
-  }
-  if (!activeInput.content.toLowerCase().includes(reference.toLowerCase())) {
-    throw new Error('Provide taskReference quoted from the latest user message, or omit it for an implicit follow-up to the only open task.');
-  }
-  let matches = directory.list(conversationId, 1, { query: reference });
-  const shortReference = reference.replace(/(?:[这那][份个项条](?:任务)?|(?:的)?任务|\s+task)$/iu, '').trimEnd();
-  if (!matches.total && shortReference && shortReference !== reference) {
-    matches = directory.list(conversationId, 1, { query: shortReference });
-  }
-  if (matches.total > 1) {
-    throw new Error('The taskReference does not identify this task uniquely. Ask which task the user means without retrying this reference.');
-  }
-  if (matches.items[0]?.id !== taskId && !(anchored && matches.total === 0)) {
-    throw new Error('The taskReference does not identify the selected task. Use a distinctive quote from the user’s message that matches its title or objective, or ask which task they mean.');
-  }
-}
-
-/** Async background Task escalation surface for the Personal Agent conversation. */
+/** Durable background Task primitive for long-running, user-visible, resumable work. */
 export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<typeof DelegateTaskSchema, Record<string, never>> {
   const productTool = createXopcUseTool({
     ...deps,
@@ -183,10 +131,11 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
       ? deps.createTask(input, actor, { resultPolicy: 'selected', workerCapabilities: deps })
       : new TaskApplicationService().create(input, actor, { resultPolicy: 'selected', workerCapabilities: deps }),
   });
+
   return {
     name: 'delegate_task',
-    label: 'Personal Task',
-    description: 'Manage background Tasks and read retained results: submit (useOriginalRequest=true + short objective, optional requirements.requestedAgentId/sourceRefs), follow_up (steer/answer/retry/update notifications), get/list/cancel, or read_result (resultAction=list|get|read|search|retry_delivery).',
+    label: 'Background Task',
+    description: 'Manage durable background tasks (isolated session, user-visible, resumable): submit(goal, optional context/files/agentId/projectId), follow_up(taskId, instruction|retry), get(taskId), list, cancel(taskId), read_result.',
     parameters: DelegateTaskSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
@@ -200,9 +149,6 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
       if (!(DELEGATE_TASK_COMMANDS as readonly string[]).includes(input.command)) {
         throw new Error(`Unsupported delegate_task command "${input.command}". Valid commands: ${DELEGATE_TASK_COMMANDS.join(', ')}`);
       }
-      if (input.conversationExcerpts?.length && input.command !== 'submit') {
-        throw new Error('conversationExcerpts are supported only by submit');
-      }
       if (input.notificationPreference !== undefined && (!isTaskNotificationPreference(input.notificationPreference)
         || !['submit', 'follow_up'].includes(input.command))) {
         throw new Error('Invalid Task notification preference');
@@ -213,12 +159,10 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
       if (input.ephemeral !== undefined && input.command !== 'submit') {
         throw new Error('ephemeral is supported only by submit');
       }
-      if (input.taskReference !== undefined && input.command !== 'follow_up') {
-        throw new Error('taskReference is supported only by follow_up');
-      }
       if (input.sourceRefs?.length && !['submit', 'follow_up'].includes(input.command)) {
         throw new Error('sourceRefs requires submit or follow_up');
       }
+
       const conversationId = deps.getCurrentConversationId?.();
       const ownAgentId = deps.getCurrentAgentId?.();
       if (!conversationId || !ownAgentId || !isAssistantConversation(conversationId)) {
@@ -264,12 +208,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         if (!targetTaskId) {
           const activeInputId = getSessionInputState(conversationId).activeInputId;
           const activeInput = activeInputId ? getSessionInputById(conversationId, activeInputId) : undefined;
-          const refQuery = input.taskReference?.trim();
-          if (refQuery) {
-            const matched = directory.list(conversationId, 2, { query: refQuery });
-            if (matched.total === 1) targetTaskId = matched.items[0]!.id;
-          }
-          if (!targetTaskId && activeInput?.kind === 'message') {
+          if (activeInput?.kind === 'message') {
             targetTaskId = directory.recentResultTask(conversationId, activeInput.id, activeInput.createdAtMs);
           }
           if (!targetTaskId) {
@@ -283,7 +222,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           }
           if (!targetTaskId) {
             const candidates = directory.list(conversationId, 5, { order: 'recent' }).items.map(t => ({
-              id: t.id, title: t.title, state: t.operationalState,
+              id: t.id, title: t.title, status: t.status,
             }));
             return {
               content: [{
@@ -318,10 +257,6 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
         }
 
-        if (input.taskId?.trim() && (input.taskReference !== undefined || directory.list(conversationId, 1, { excludeClosed: true }).total > 1)) {
-          validateExplicitTaskReference(conversationId, targetTaskId, input.taskReference);
-        }
-
         const rawInstruction = input.instruction?.trim();
         if (!rawInstruction && !followUpRefs?.length) {
           if (!input.notificationPreference) throw new Error('instruction is required');
@@ -343,9 +278,7 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           setTaskNotificationPreference(targetTaskId, conversationId, input.notificationPreference);
         }
         const activeInputId = getSessionInputState(conversationId).activeInputId ?? toolCallId;
-        const requestedAgentId = input.requirements?.requestedAgentId?.trim() || undefined;
-        // P2: If a parked external question wait is active on this task, supersede it cleanly
-        // with the user's follow-up direction (never auto-approve tier3 approval waits via prose).
+        const requestedAgentId = input.agentId?.trim() || undefined;
         let effectiveInstruction = rawInstruction;
         if (rawInstruction) {
           const runsRepo = new TaskRunRepository();
@@ -384,8 +317,8 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
               taskId: targetTaskId,
               action: outcome.action,
               ...(outcome.runId ? { runId: outcome.runId } : {}),
-              operationalState: outcome.model.operationalState,
-              allocation: outcome.model.allocation,
+              status: outcome.model.status,
+              presentation: outcome.model.presentation,
             }
           : { ok: false, taskId: targetTaskId, reason: 'reason' in outcome ? outcome.reason : 'invalid_transition' };
         return { content: [{ type: 'text', text: JSON.stringify(responsePayload) }], details: {} };
@@ -405,65 +338,40 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         const parsedRefs = parseTaskHandoffReferences(input.sourceRefs);
         if (!parsedRefs) throw new Error('Invalid Task sourceRefs');
         const sourceRefs = input.sourceRefs && parsedRefs.map(ref => pinTaskHandoffReference(conversationId, ref));
-        const objective = input.objective?.trim();
-        if (!objective) throw new Error('objective is required');
+        const goal = input.goal?.trim();
+        if (!goal) throw new Error('goal is required');
         const inputId = getSessionInputState(conversationId).activeInputId;
-        const activeInput = inputId ? getSessionInputById(conversationId, inputId) : undefined;
-        const original = input.useOriginalRequest
-          ? activeInput?.kind === 'message'
-            && activeInput.content.trim()
-            && !(activeInput.origin.type === 'system' && activeInput.origin.source !== 'cli')
-            ? activeInput.content.trim()
-            : undefined
-          : undefined;
-        if (input.useOriginalRequest && !original) {
-          throw new Error('The active original user request is unavailable; pass a complete description instead');
-        }
-        const description = original
-          ? [original, input.description?.trim()].filter(Boolean).join('\n\n')
-          : input.description?.trim();
-        if (!description) throw new Error('Provide description or useOriginalRequest=true for a self-contained current request');
-        const requirements = normalizeSpecialistRequirements({
-          ...input.requirements,
-          requestedAgentId: input.requirements?.requestedAgentId?.trim() || undefined,
-          version: 1,
-          summary: input.requirements?.summary ?? objective.slice(0, 300),
-          requiredSkills: input.requiredSkills,
-        });
+        const requestedAgentId = input.agentId?.trim() || undefined;
 
         const visibility = resolvePersonalSubmitVisibility({
           ephemeral: input.ephemeral,
           dueAt: input.dueAt,
-          workspaceOutputs: input.workspaceOutputs,
-          expectedOutputs: input.expectedOutputs,
-          acceptancePolicy: input.acceptancePolicy,
-          requiredSkills: input.requiredSkills,
-          requestedAgentId: requirements.requestedAgentId,
+          workspaceOutputs: input.files,
+          requestedAgentId,
         });
 
-        const brief = buildDelegateTaskBrief({ title: input.title, objective, description });
+        const brief = buildDelegateTaskBrief({ title: input.title, goal, context: input.context });
         const submissionKey = input.idempotencyKey?.trim() || selectionRequestHash({
-          sourceInput: inputId ?? toolCallId, brief, requirements, sourceRefs, conversationExcerpts: input.conversationExcerpts,
-          expectedOutputs: input.expectedOutputs, acceptancePolicy: input.acceptancePolicy,
-          notificationPreference: input.notificationPreference, dueAt: input.dueAt, constraints: input.constraints, workspaceOutputs: input.workspaceOutputs,
+          sourceInput: inputId ?? toolCallId,
+          brief,
+          requestedAgentId,
+          projectId: input.projectId,
+          sourceRefs,
+          files: input.files,
+          notificationPreference: input.notificationPreference,
+          dueAt: input.dueAt,
         });
         const args: Record<string, unknown> = {
           ...brief,
-          body: [brief.body, requirements.requiredSkills?.length
-            ? `## Required Skills\n\n${requirements.requiredSkills.map(name => `- ${name}`).join('\n')}\n\nRead and follow these Skills before performing the task. Report any availability failure; do not claim a Skill was used without actually following it.`
-            : undefined].filter(Boolean).join('\n\n'),
-          createMode: 'allocate',
-          requirements,
+          createMode: 'start',
+          ...(requestedAgentId ? { agentId: requestedAgentId } : {}),
+          ...(input.projectId ? { projectId: input.projectId } : {}),
           dueAt: input.dueAt,
           notificationPreference: input.notificationPreference,
           visibility,
           sourceRefs,
-          conversationExcerpts: input.conversationExcerpts,
           includeConversationContext: false,
-          expectedOutputs: input.expectedOutputs,
-          acceptancePolicy: input.acceptancePolicy,
-          constraints: input.constraints,
-          workspaceOutputs: input.workspaceOutputs,
+          workspaceOutputs: input.files,
           idempotencyKey: `personal-submit:${conversationId}:${selectionRequestHash(submissionKey)}`,
         };
 
@@ -474,16 +382,16 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           const hostPower = buildHostPowerGuidance(deps.getSelfConfigService?.()?.getDesktopPowerSnapshot());
           const confirmation = {
             ok: true,
-            task: { id: task.id, title: task.title, phase: task.phase, version: task.version },
+            task: { id: task.id, title: task.title, status: task.status, version: task.version },
             ...(visibility === 'ephemeral' ? { visibility } : {}),
-            operationalState: payload.operationalState,
-            allocation: payload.allocation,
+            status: payload.status,
+            presentation: payload.presentation,
             runId: payload.runId,
             ...(hostPower ? { hostPower } : {}),
             notificationPreference: input.notificationPreference,
             coordination: visibility === 'ephemeral'
-              ? 'Quiet ephemeral background run accepted (no task card shown unless it needs input, produces files, or runs long). Acknowledge briefly and finish.'
-              : 'Use follow_up on this taskId to steer while running, unblock worker questions, or continue work in the warm worker session after completion. Confirm submission briefly and finish.',
+              ? 'Quiet ephemeral background run accepted. Acknowledge briefly and finish.'
+              : 'Use follow_up(taskId, instruction) to steer while running, answer questions, or continue work after completion. Confirm submission briefly and finish.',
           };
           const delivery = visibility === 'ephemeral' ? undefined : result.details.delivery;
           return { content: [{ type: 'text', text: appendProductDeliveryText(JSON.stringify(confirmation, null, 2), delivery) }], details: {} };
@@ -504,11 +412,11 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
         return { content: [{ type: 'text', text: JSON.stringify(result) }], details: {} };
       }
 
-      if (input.section === 'status') {
+      if (input.view === 'summary') {
         const summary = taskConversationSummary(taskId, conversationId);
         return { content: [{ type: 'text', text: JSON.stringify({ ok: Boolean(summary), summary }) }], details: {} };
       }
-      if (input.section === 'activity') {
+      if (input.view === 'activity') {
         const latestRun = new TaskRunRepository().getLatestRoot(taskId);
         const activity = getTaskLiveActivityWithTelemetry(taskId, Date.now(), latestRun?.startedAt);
         return {
@@ -524,56 +432,25 @@ export function createDelegateTaskTool(deps: DelegateTaskToolDeps): AgentTool<ty
           details: {},
         };
       }
-      if (input.section === 'history') {
+      if (input.view === 'history') {
         const page = readTaskWorkerHistory(taskId, { cursor: input.cursor, limit: input.limit });
         return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...page }) }], details: {} };
-      }
-      if (input.section === 'revision') {
-        const model = new TaskReadModelProjector().get(taskId)!;
-        return {
-          content: [{
-            type: 'text',
-            text: JSON.stringify({
-              ok: true,
-              taskId,
-              phase: model.task.phase,
-              expectedVersion: model.task.version,
-              revisionBaseline: model.revisionBaseline,
-              allowedCommands: model.allowedCommands,
-              allocation: model.allocation,
-              coordination: 'Use follow_up(taskId, instruction) to steer running work or continue completed work in its warm worker session.',
-            }),
-          }],
-          details: {},
-        };
       }
 
       const result = await productTool.execute(toolCallId, { mode: 'task', command: 'get', args: { taskId } }, signal, undefined as never);
       const payload = result.details.result as Record<string, unknown> | undefined;
       if (payload) {
-        const offset = input.offset ?? 0;
-        const limit = input.limit ?? 10;
-        const read: Record<string, unknown> = input.section ? { ok: payload.ok, [input.section]: payload[input.section] } : { ...payload };
-        read.revisionBaseline = new TaskReadModelProjector().get(taskId)?.revisionBaseline;
-        read.fileDelivery = new TaskResultDeliveryRepository().fileDeliveryState(taskId, conversationId);
-        const pagination: Record<string, unknown> = {};
-        for (const key of ['waits', 'runs', 'receipts', 'context', 'sessions', 'authorityGrants', 'dependencies', 'dependents', 'criterionReviews']) {
-          const value = read[key];
-          if (!Array.isArray(value)) continue;
-          read[key] = value.slice(offset, offset + limit);
-          pagination[key] = { total: value.length, offset, ...(offset + limit < value.length ? { nextOffset: offset + limit } : {}) };
-        }
-        if (!input.section) {
-          const board = new TaskCollaborationRepository();
-          read.collaboration = board.recent(taskId, undefined, 10).map(entry => ({
+        const read: Record<string, unknown> = {
+          ...payload,
+          fileDelivery: new TaskResultDeliveryRepository().fileDeliveryState(taskId, conversationId),
+          collaboration: new TaskCollaborationRepository().recent(taskId, undefined, 10).map(entry => ({
             ...entry,
             body: entry.body.slice(0, 600),
             bodyLength: entry.body.length,
             ...(entry.body.length > 600 ? { excerpt: true, readEntryId: entry.id } : {}),
-          }));
-          read.guidance = 'Use follow_up to steer or answer questions; get(section, offset) pages state details.';
-        }
-        return { content: [{ type: 'text', text: JSON.stringify({ revisionBaseline: read.revisionBaseline, ...read, pagination }) }], details: {} };
+          })),
+        };
+        return { content: [{ type: 'text', text: JSON.stringify(read) }], details: {} };
       }
       return { content: result.content, details: {} };
     },

@@ -915,6 +915,42 @@ describe('SessionStore', () => {
       expect(await store.listCompactionBoundaries(key)).toHaveLength(1);
     });
 
+    it('carries concurrent voice transcript and summary appends during foreground compaction instead of failing the run', async () => {
+      const key = 'e6c95bf1-5790-4a0a-b074-3a94833519cb';
+      const messages = Array.from({ length: 12 }, (_, index) => ({
+        role: 'user' as const,
+        content: `line-${index}`,
+      }));
+      await store.saveMessages(key, messages, { metadata: { agentId: 'main' } });
+      const transcriptId = (await store.getMetadata(key))!.transcriptId!;
+      vi.spyOn((store as any).compactor, 'compact').mockImplementation(async () => {
+        await store.appendTranscriptCustomMessageEntry(key, {
+          expectedTranscriptId: transcriptId,
+          customType: 'voice_omni_transcript',
+          content: '查到了吗？',
+          display: false,
+          details: { role: 'user', callId: 'call-1' },
+        });
+        await store.appendTranscriptCustomMessageEntry(key, {
+          expectedTranscriptId: transcriptId,
+          customType: 'voice_chat_message',
+          content: '**语音通话** · 2分34秒',
+          display: true,
+          details: { role: 'assistant', source: 'call_summary', publicationId: 'call-summary:call-1' },
+        });
+        return compactionResult(messages, 'condensed topic', 8, 9_000, 1_200);
+      });
+
+      const compacted = await store.compact(key, messages, { provider: 'test', id: 'model' } as any);
+
+      expect(compacted.compacted).toBe(true);
+      const loaded = await store.load(key);
+      expect(JSON.stringify(loaded)).toContain('condensed topic');
+      expect(JSON.stringify(loaded)).toContain('查到了吗？');
+      expect(JSON.stringify(loaded)).toContain('**语音通话** · 2分34秒');
+      expect(await store.listCompactionBoundaries(key)).toHaveLength(1);
+    });
+
     it('loads the configured cap and refreshes it for subsequent compactions', async () => {
       const config = ConfigSchema.parse({ userContext: { contextPlanning: { compaction: { summaryMaxTokens: 2_000 } } } });
       const configuredStore = new SessionStore({ config });
