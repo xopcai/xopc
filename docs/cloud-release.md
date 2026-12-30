@@ -6,6 +6,8 @@ The workflow runs the existing Cell persistence smoke test and sends a message t
 
 Cloud Edge discovers the promoted `latest` digest and rolls out Cells through its existing policy. The workflow switches Cloud Edge's Web directory and checks the public HTML and entry script against the same Web artifact on both the first browser load and refresh. With a dedicated Ada canary configured, it also upgrades that Cell, checks its reported build commit, and runs the browser smoke against its real model. Existing browser tabs and active Cells can remain on earlier builds during the rollout. Use additive protocol changes with a transition period. Remove old behavior in a later release once it is out of use.
 
+Production promotions are serialized. A candidate must still belong to `main` and descend from the recorded deployed Cell revision when one is available. A newer commit can enter the queue while a verified candidate finishes deploying.
+
 ## Enable production releases
 
 Configure the `cloud-production` GitHub Actions environment with deployment restricted to `main`. Set the repository variable `XOPC_CLOUD_RELEASE_ENABLED` to `true` once the entries below are ready and any runs of the previous image-only workflow have finished.
