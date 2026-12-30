@@ -235,6 +235,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
       '/api/local-apps/mobile-jobs',
       '/api/local-apps/mobile-create',
       '/api/local-apps/:appId/bundle/:releaseId',
+      '/api/local-apps/:appId/business-handoff',
       '/api/local-apps/:appId/records/sync',
       '/api/local-apps/:appId/records/seed',
       '/api/local-apps/:appId/records/:collection',

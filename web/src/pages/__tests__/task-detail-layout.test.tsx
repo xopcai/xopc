@@ -111,11 +111,19 @@ describe('task detail 6-state layout', () => {
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
+  it('marks a queued task complete without starting execution when allowed', async () => {
+    state.detail.allowedCommands = ['start', 'complete'];
+    await render();
+    await act(async () => button('标记完成').click());
+    expect(commandTask).toHaveBeenCalledWith('task-1', { type: 'complete' }, 3);
+  });
+
   it('shows focused goal before execution without empty deliverables and moves management to Task Info', async () => {
     await render();
     expect(container.querySelector('nav[aria-label="任务详情分区"]')).toBeNull();
     expect(container.querySelector('[aria-label="交付结果"]')).toBeNull();
     expect(container.querySelector('[aria-label="当前需要处理"]')).toBeNull();
+    expect(button('标记完成')).toBeUndefined();
     expect(container.textContent).toContain('Research objective');
     expect(container.textContent).toContain('Expected report');
     expect(container.querySelector('[aria-label="任务管理"]')).toBeNull();

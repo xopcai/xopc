@@ -34,6 +34,8 @@ const METHOD_PERMISSION_MAP: Record<string, string | null> = {
   'storage.set': 'storage',
   'storage.remove': 'storage',
   'storage.keys': 'storage',
+  'business.handoff': 'storage',
+  'business.arrival': 'storage',
   'records.list': 'storage',
   'records.upsert': 'storage',
   'records.delete': 'storage',
@@ -999,6 +1001,38 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     return data.keys ?? [];
   });
 
+  let arrival: { extensionId: string; recordId: string; expires: number } | undefined;
+  router.registerMethod('business.arrival', async extensionId => {
+    if (!router.isLocalApp(extensionId) || router.isPreview(extensionId) ||
+        arrival?.extensionId !== extensionId || arrival.expires < Date.now()) return null;
+    const { recordId } = arrival;
+    arrival = undefined;
+    return { recordId };
+  });
+  router.registerMethod('business.handoff', async (extensionId, params) => {
+    if (!router.isLocalApp(extensionId) || router.isPreview(extensionId)) throw new Error('请在已安装的应用中操作');
+    const input = z.strictObject({
+      recordId: z.string().max(128), version: z.number().int().positive(),
+      target: z.enum(['time_entries', 'deliverables', 'payments']),
+      work: z.strictObject({ project: z.string(), minutes: z.number(), rate: z.number(), date: z.string() }).optional(),
+    }).parse(params);
+    const url = apiUrl('/api/local-apps/' + encodeURIComponent(extensionId) + '/business-handoff');
+    const headers = router.storageHeaders(extensionId);
+    const preview = await fetchJson<{ label: string; summary: string; existing: boolean; confirmation: string }>(url, {
+      method: 'POST', headers, body: JSON.stringify(input),
+    });
+    const prompt = preview.existing ? '已生成对应记录，打开「' + preview.label + '」查看？'
+      : '确认在「' + preview.label + '」创建以下记录？\n\n' + preview.summary;
+    if (!window.confirm(prompt)) return { cancelled: true };
+    if (headers['X-Xopc-Extension-Grant'] !== router.getGrantRevision(extensionId)) throw new Error('授权已变化，请重新打开');
+    const result = await fetchJson<{ extensionId: string; recordId: string }>(url, {
+      method: 'POST', headers, body: JSON.stringify({ ...input, confirmation: preview.confirmation }),
+    });
+    router.getReleaseDigest(extensionId);
+    arrival = { extensionId: result.extensionId, recordId: result.recordId, expires: Date.now() + 60000 };
+    window.location.hash = '#/apps/run/' + encodeURIComponent(result.extensionId);
+    return { opened: true };
+  });
   router.registerMethod('records.list', async (extensionId, params) => {
     if (!router.isLocalApp(extensionId)) throw new Error('records.list is only available to Local Apps');
     const raw = (params && typeof params === 'object' ? params : {}) as {
