@@ -1,42 +1,81 @@
-name: Build Cloud Cell Image
+name: Cloud Web and Cell Release
 
 on:
   workflow_dispatch:
     inputs:
+      deploy:
+        description: Deploy the candidate to app.xopc.ai from main
+        type: boolean
+        default: false
       tag:
-        description: "Extra image tag (in addition to latest and sha-<short>)"
-        required: false
-        default: ""
+        description: Optional additional candidate image tag
+        type: string
   push:
     branches: [main]
     paths:
       - "Dockerfile.cloud-cell"
+      - ".dockerignore"
+      - ".github/workflows/cloud-cell-image.yml"
       - "scripts/build-gateway-bundle.mjs"
-      - "src/agent/**"
-      - "src/automations/**"
-      - "src/extensions/**"
-      - "src/local-apps/**"
-      - "src/gateway/**"
-      - "src/browser/**"
-      - "src/realtime/**"
-      - "src/auth/**"
-      - "src/providers/**"
-      - "src/storage/**"
+      - "scripts/prepare-cloud-cell-runtime.mjs"
+      - "scripts/cloud-cell-persistence-smoke.sh"
+      - "scripts/cloud-release-*"
+      - "scripts/cloud-ada-browser-smoke.mts"
+      - "src/**"
+      - "packages/**"
+      - "extensions/**"
+      - "web/**"
       - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "patches/**"
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: cloud-cell-image-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: cloud-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CELL_IMAGE: ghcr.io/xopcai/xopc-cloud-cell
+  WEB_ROOT: dist/gateway/static/root
+  RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  build-and-push:
+  web:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm run build:web
+        env:
+          VITE_XOPC_WEB_COMMIT: ${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-web-${{ github.sha }}
+          path: dist/gateway/static/root/
+          if-no-files-found: error
+          retention-days: 7
+
+  cell:
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,30 +83,14 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute tags
-        id: meta
-        run: |
-          SHORT_SHA="${GITHUB_SHA::10}"
-          TAGS="ghcr.io/xopcai/xopc-cloud-cell:latest,ghcr.io/xopcai/xopc-cloud-cell:sha-${SHORT_SHA}"
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAGS="${TAGS},ghcr.io/xopcai/xopc-cloud-cell:${{ github.event.inputs.tag }}"
-          fi
-          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
-
-      - name: Build local linux/amd64 Cloud Cell image for smoke verification
+      - name: Build Cloud Cell from the workflow commit
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile.cloud-cell
           platforms: linux/amd64
           load: true
+          build-args: XOPC_BUILD_COMMIT=${{ github.sha }}
           tags: xopc-cloud-cell:ci-smoke
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -77,12 +100,207 @@ jobs:
           XOPC_CLOUD_CELL_IMAGE: xopc-cloud-cell:ci-smoke
         run: ./scripts/cloud-cell-persistence-smoke.sh
 
-      - name: Push verified linux/amd64 Cloud Cell image to GHCR
-        uses: docker/build-push-action@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v4
         with:
-          context: .
-          file: ./Dockerfile.cloud-cell
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha
+          node-version: '26.12.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-web-${{ github.sha }}
+          path: dist/gateway/static/root
+      - name: Verify Ada on the matched candidate pair
+        env:
+          XOPC_CANDIDATE_CELL_IMAGE: xopc-cloud-cell:ci-smoke
+          XOPC_CANDIDATE_WEB_ROOT: dist/gateway/static/root
+          XOPC_BUILD_COMMIT: ${{ github.sha }}
+        run: pnpm exec tsx scripts/cloud-release-compatibility.mts
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the verified candidate by commit
+        id: publish
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          EXTRA_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$EXTRA_TAG" ]]; then
+            [[ "$EXTRA_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ && "$EXTRA_TAG" != latest ]]
+          fi
+          ref="$CELL_IMAGE:candidate-$GITHUB_SHA-$RELEASE_ID"
+          docker tag xopc-cloud-cell:ci-smoke "$ref"
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:sha-${GITHUB_SHA:0:10}" "$CELL_IMAGE@$digest"
+          if [[ -n "$EXTRA_TAG" ]]; then
+            docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:$EXTRA_TAG" "$CELL_IMAGE@$digest"
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.XOPC_CLOUD_RELEASE_ENABLED == 'true' &&
+      (github.event_name == 'push' || inputs.deploy)
+    needs: [web, cell]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: cloud-production
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CANDIDATE_DIGEST: ${{ needs.cell.outputs.digest }}
+      XOPC_ADA_SMOKE_WORKSPACE_ID: ${{ vars.XOPC_ADA_SMOKE_WORKSPACE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-web-${{ github.sha }}
+          path: dist/gateway/static/root
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate release access and the smoke workspace
+        shell: bash
+        env:
+          DEPLOY_TARGET: ${{ vars.XOPC_CLOUD_WEB_SSH_TARGET }}
+          DEPLOY_KEY: ${{ secrets.XOPC_CLOUD_WEB_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.XOPC_CLOUD_WEB_KNOWN_HOSTS }}
+          ADA_STORAGE_STATE: ${{ secrets.XOPC_ADA_SMOKE_STORAGE_STATE }}
+        run: |
+          [[ "$DEPLOY_TARGET" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ ]]
+          [[ "$CANDIDATE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test -n "$DEPLOY_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          test -n "$ADA_STORAGE_STATE"
+          umask 077
+          auth_dir="$RUNNER_TEMP/xopc-cloud-release-auth"
+          mkdir "$auth_dir"
+          printf '%s\n' "$DEPLOY_KEY" > "$auth_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$auth_dir/known_hosts"
+          printf '%s' "$ADA_STORAGE_STATE" > "$auth_dir/ada.json"
+          {
+            printf 'Host xopc-cloud-release\n  HostName %s\n  User %s\n' "${DEPLOY_TARGET#*@}" "${DEPLOY_TARGET%@*}"
+            printf '  IdentityFile %s/key\n  UserKnownHostsFile %s/known_hosts\n' "$auth_dir" "$auth_dir"
+            printf '  StrictHostKeyChecking yes\n  BatchMode yes\n  IdentitiesOnly yes\n  ConnectTimeout 10\n'
+          } > "$auth_dir/ssh_config"
+          test "$(ssh -F "$auth_dir/ssh_config" xopc-cloud-release probe)" = xopc-cloud-release-v1
+          export XOPC_ADA_SMOKE_STORAGE_STATE_PATH="$auth_dir/ada.json"
+          endpoint=$(pnpm --silent exec tsx scripts/cloud-ada-browser-smoke.mts preflight)
+          [[ "$endpoint" =~ ^cw_[a-zA-Z0-9_-]+:cell$ ]]
+          {
+            echo "XOPC_ADA_SMOKE_ENDPOINT_ID=$endpoint"
+            echo "XOPC_ADA_SMOKE_STORAGE_STATE_PATH=$XOPC_ADA_SMOKE_STORAGE_STATE_PATH"
+            echo "XOPC_RELEASE_SSH_CONFIG=$auth_dir/ssh_config"
+          } >> "$GITHUB_ENV"
+
+      - name: Capture the current production pair
+        shell: bash
+        run: |
+          previous_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
+          XOPC_CLOUD_CELL_DIGEST="$previous_digest" pnpm exec tsx scripts/cloud-release-cell.mts preflight
+          previous_web="$RUNNER_TEMP/xopc-previous-web"
+          mkdir "$previous_web"
+          ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release snapshot | tar -xf - -C "$previous_web"
+          active_entry=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' "$previous_web/index.html")
+          public_index=$(curl -fsS --max-time 15 https://app.xopc.ai/)
+          [[ "$public_index" == *"$active_entry"* ]]
+          candidate_entry=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' "$WEB_ROOT/index.html")
+          [[ "$candidate_entry" =~ ^/assets/index-[a-zA-Z0-9_-]+\.js$ ]]
+          {
+            echo "PREVIOUS_DIGEST=$previous_digest"
+            echo "PREVIOUS_WEB_ROOT=$previous_web"
+            echo "PREVIOUS_INDEX=$(sha256sum "$previous_web/index.html" | cut -d' ' -f1)"
+            echo "CANDIDATE_INDEX=$(sha256sum "$WEB_ROOT/index.html" | cut -d' ' -f1)"
+            echo "XOPC_CLOUD_WEB_ENTRY=$candidate_entry"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify Ada on both rolling-upgrade pairs
+        shell: bash
+        env:
+          XOPC_BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          export XOPC_CANDIDATE_CELL_IMAGE="$CELL_IMAGE@$CANDIDATE_DIGEST"
+          export XOPC_CANDIDATE_WEB_ROOT="$WEB_ROOT"
+          docker pull "$XOPC_CANDIDATE_CELL_IMAGE"
+          docker pull "$CELL_IMAGE@$PREVIOUS_DIGEST"
+          revision=$(docker image inspect "$XOPC_CANDIDATE_CELL_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          test "$revision" = "$GITHUB_SHA"
+          XOPC_PREVIOUS_CELL_IMAGE="$CELL_IMAGE@$PREVIOUS_DIGEST" XOPC_PREVIOUS_WEB_ROOT="$PREVIOUS_WEB_ROOT" \
+            pnpm exec tsx scripts/cloud-release-compatibility.mts
+
+      - name: Stage Cloud Web
+        shell: bash
+        run: |
+          tar -cf - -C "$WEB_ROOT" . | ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release upload "$RELEASE_ID"
+          ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
+            prepare "$RELEASE_ID" "$PREVIOUS_INDEX" "$CANDIDATE_INDEX"
+
+      - name: Promote the Cell image and verify the canary digest
+        shell: bash
+        run: |
+          current_main=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$current_main" = "$GITHUB_SHA" || { echo 'main advanced. Release its latest commit.'; exit 1; }
+          current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
+          test "$current_digest" = "$PREVIOUS_DIGEST" || { echo 'The production Cell image changed during preflight.'; exit 1; }
+          docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:latest" "$CELL_IMAGE@$CANDIDATE_DIGEST"
+          promoted=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
+          test "$promoted" = "$CANDIDATE_DIGEST"
+          XOPC_CLOUD_CELL_DIGEST="$CANDIDATE_DIGEST" pnpm exec tsx scripts/cloud-release-cell.mts upgrade
+
+      - name: Activate Cloud Web
+        id: activate
+        shell: bash
+        run: |
+          ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
+            activate "$RELEASE_ID" "$PREVIOUS_INDEX" "$CANDIDATE_INDEX"
+
+      - name: Run production Ada browser E2E
+        id: production_smoke
+        env:
+          XOPC_BUILD_COMMIT: ${{ github.sha }}
+        run: pnpm exec tsx scripts/cloud-ada-browser-smoke.mts verify
+
+      - name: Record the verified release
+        run: |
+          {
+            echo "Cloud Web and Cell from \`$GITHUB_SHA\` passed production Ada E2E."
+            echo "Web entry \`$XOPC_CLOUD_WEB_ENTRY\`"
+            echo "Cell digest \`$CANDIDATE_DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore the previous Web build on failure after activation
+        if: failure() && (steps.activate.outcome == 'failure' || steps.production_smoke.outcome == 'failure')
+        shell: bash
+        run: |
+          ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
+            rollback "$RELEASE_ID" "$PREVIOUS_INDEX" "$CANDIDATE_INDEX"
+          echo 'Previous compatible Web restored. The Cell image remains promoted.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary release credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/xopc-cloud-release-auth"
