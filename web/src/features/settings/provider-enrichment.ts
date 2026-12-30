@@ -211,6 +211,14 @@ export const PROVIDER_ENRICHMENT: Record<string, ProviderEnrichment> = {
     aliases: ['mistral', 'mixtral', 'codestral'],
     envVars: ['MISTRAL_API_KEY'],
   },
+  unbound: {
+    apiKeyUrl: 'https://useunbound.ai/settings/api/keys',
+    docsUrl: 'https://useunbound.ai/docs',
+    description: 'Connect your API key to discover chat models with streaming and tools.',
+    descriptionZh: '连接 API 密钥，获取支持流式输出和工具调用的对话模型。',
+    aliases: ['unbound', 'unbound ai', 'useunbound'],
+    envVars: ['UNBOUND_API_KEY'],
+  },
   openrouter: {
     apiKeyUrl: 'https://openrouter.ai/keys',
     pricingUrl: 'https://openrouter.ai/models',
