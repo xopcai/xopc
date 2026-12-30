@@ -16,6 +16,8 @@ const candidateCommit = process.env.XOPC_BUILD_COMMIT;
 const previousImage = process.env.XOPC_PREVIOUS_CELL_IMAGE;
 const previousWeb = process.env.XOPC_PREVIOUS_WEB_ROOT;
 assert.equal(Boolean(previousImage), Boolean(previousWeb), 'Provide both previous release artifacts');
+assert(process.getuid && process.getgid, 'Cloud release fixtures require a Unix runner');
+const fixtureUser = `${process.getuid()}:${process.getgid()}`;
 
 const cases = previousImage && previousWeb
   ? [
@@ -64,11 +66,14 @@ try {
           baseUrl: `http://host.docker.internal:${address.port}/v1`, api: 'openai-completions', apiKey: 'release-fixture',
           models: [{ id: 'release', name: 'Release fixture', input: ['text'], reasoning: false, maxTokens: 1024 }],
         } } }));
-        docker('run', '--detach', '--name', container, '--entrypoint', 'node',
+        docker('run', '--detach', '--name', container, '--entrypoint', 'node', '--user', fixtureUser,
           '--add-host', 'host.docker.internal:host-gateway', '--publish', '127.0.0.1::18790',
           '--mount', `type=bind,src=${await realpath(state)},dst=/release-state`,
           '--mount', `type=bind,src=${fixture.web},dst=/release-web,readonly`,
           '-e', 'XOPC_CLOUD_CELL=false', '-e', 'XOPC_DISABLE_AUTOMATIONS=1', '-e', 'XOPC_LOG_CONSOLE=true',
+          '-e', 'HOME=/release-state', '-e', 'XOPC_HOME=/release-state',
+          '-e', 'XDG_CONFIG_HOME=/release-state/config', '-e', 'XDG_CACHE_HOME=/release-state/cache',
+          '-e', 'NODE_COMPILE_CACHE=/release-state/node-cache',
           '-e', 'XOPC_STATE_DIR=/release-state', '-e', 'XOPC_CONFIG_PATH=/release-state/xopc.json',
           '-e', 'XOPC_WORKSPACE=/release-state/workspace', '-e', 'XOPC_UI_STATIC_ROOT=/release-web',
           fixture.image, '/app/dist/gateway/server/index.js', 'gateway', '--bind', 'lan', '--port', '18790', '--no-hot-reload');
