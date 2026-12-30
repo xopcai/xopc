@@ -383,6 +383,10 @@ internal fun MainScreen(
   onOpenAssistant: () -> Unit = {},
   onLoadAssistantVoiceSettings: () -> Unit = {},
   onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
+  onUpdateAssistantMessageReactions: ((Boolean) -> Unit)? = null,
+  onLoadAssistantApprovalPolicy: LoadAssistantApprovalPolicy? = null,
+  onSaveAssistantApprovalPolicy: SaveAssistantApprovalPolicy? = null,
+  onResetAssistantConversation: (suspend () -> Boolean)? = null,
   onLoadAssistantModel: LoadAssistantModel? = null,
   onSaveAssistantModel: SaveAssistantModel? = null,
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -775,6 +779,10 @@ internal fun MainScreen(
     onOpenAssistant = onOpenAssistant,
     onLoadAssistantVoiceSettings = onLoadAssistantVoiceSettings,
     onUpdateAssistantProfile = onUpdateAssistantProfile,
+    onUpdateAssistantMessageReactions = onUpdateAssistantMessageReactions,
+    onLoadAssistantApprovalPolicy = onLoadAssistantApprovalPolicy,
+    onSaveAssistantApprovalPolicy = onSaveAssistantApprovalPolicy,
+    onResetAssistantConversation = onResetAssistantConversation,
     onLoadAssistantModel = onLoadAssistantModel, onSaveAssistantModel = onSaveAssistantModel,
     onLoadProactivity = onLoadProactivity,
     onSaveProactivity = onSaveProactivity,
@@ -1036,6 +1044,10 @@ internal fun MainContent(
   onOpenAssistant: () -> Unit = {},
   onLoadAssistantVoiceSettings: () -> Unit = {},
   onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
+  onUpdateAssistantMessageReactions: ((Boolean) -> Unit)? = null,
+  onLoadAssistantApprovalPolicy: LoadAssistantApprovalPolicy? = null,
+  onSaveAssistantApprovalPolicy: SaveAssistantApprovalPolicy? = null,
+  onResetAssistantConversation: (suspend () -> Boolean)? = null,
   onLoadAssistantModel: LoadAssistantModel? = null,
   onSaveAssistantModel: SaveAssistantModel? = null,
   onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -1247,6 +1259,10 @@ internal fun MainContent(
     onOpenAssistant = onOpenAssistant,
     onLoadAssistantVoiceSettings = onLoadAssistantVoiceSettings,
     onUpdateAssistantProfile = onUpdateAssistantProfile,
+    onUpdateAssistantMessageReactions = onUpdateAssistantMessageReactions,
+    onLoadAssistantApprovalPolicy = onLoadAssistantApprovalPolicy,
+    onSaveAssistantApprovalPolicy = onSaveAssistantApprovalPolicy,
+    onResetAssistantConversation = onResetAssistantConversation,
     onLoadAssistantModel = onLoadAssistantModel,
     onSaveAssistantModel = onSaveAssistantModel,
     onLoadProactivity = onLoadProactivity,
@@ -1473,6 +1489,10 @@ private class MainContentScope(
   val onOpenAssistant: () -> Unit = {},
   val onLoadAssistantVoiceSettings: () -> Unit = {},
   val onUpdateAssistantProfile: (String, String, String?, String?) -> Unit = { _, _, _, _ -> },
+  val onUpdateAssistantMessageReactions: ((Boolean) -> Unit)? = null,
+  val onLoadAssistantApprovalPolicy: LoadAssistantApprovalPolicy? = null,
+  val onSaveAssistantApprovalPolicy: SaveAssistantApprovalPolicy? = null,
+  val onResetAssistantConversation: (suspend () -> Boolean)? = null,
   val onLoadAssistantModel: LoadAssistantModel?,
   val onSaveAssistantModel: SaveAssistantModel?,
   val onLoadProactivity: suspend () -> ai.xopc.mobile.gateway.ProactivitySettings = { error("UNAVAILABLE") },
@@ -3564,13 +3584,23 @@ private class MainContentScope(
                       Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                     Spacer(Modifier.navigationBarsPadding())
                   }
-                  if (editingOverviewProfile) AssistantProfileSheet(connection.me, { editingOverviewProfile = false },
-                    onLoadAssistantVoiceSettings, onUpdateAssistantProfile,
-                    onUploadAvatar = onUploadAssistantAvatar, onLoadModel = onLoadAssistantModel, onSaveModel = onSaveAssistantModel,
+                  if (editingOverviewProfile) AssistantProfileSheet(
+                    state = connection.me,
+                    onDismiss = { editingOverviewProfile = false },
+                    onLoadVoiceSettings = onLoadAssistantVoiceSettings,
+                    onUpdateAgentProfile = onUpdateAssistantProfile,
+                    onUploadAvatar = onUploadAssistantAvatar,
+                    onLoadModel = onLoadAssistantModel,
+                    onSaveModel = onSaveAssistantModel,
                     modelBusy = connection.sending || connection.activeRunId != null || connection.pendingInput != null,
-                    onShare = { onBeginConversationShare(overviewAgent.conversationId) }.takeIf {
-                      route.allowsConversationSharing
-                    })
+                    onUpdateMessageReactions = onUpdateAssistantMessageReactions,
+                    onLoadProactivity = onLoadProactivity,
+                    onSaveProactivity = onSaveProactivity,
+                    onOpenMemory = { navState.push(MobileRoute.AboutYou(startSection = "settings")) },
+                    onLoadApprovalPolicy = onLoadAssistantApprovalPolicy,
+                    onSaveApprovalPolicy = onSaveAssistantApprovalPolicy,
+                    onResetConversation = onResetAssistantConversation,
+                  )
                   overviewMedia?.let { request ->
                     MobilePreviewSheet(onClose = { overviewMedia = null }, heightFraction = 0.95f) {
                       MessageMediaPreview(request, onLoadMessageMedia, messageMediaStreaming) { overviewMedia = null }
@@ -3986,10 +4016,22 @@ private class MainContentScope(
                     },
                     onOpenAbout = { navState.push(MobileRoute.AboutYou(startSection = "overview")) },
                     assistantSettings = {
-                      AssistantSettings(meState, {
-                        navState.openPushTarget(PushNavTarget.AdaHome)
-                      }, onLoadAssistantVoiceSettings,
-                        onUpdateAssistantProfile, onUploadAssistantAvatar, onLoadAssistantModel, onSaveAssistantModel)
+                      AssistantSettings(
+                        state = meState,
+                        onOpenAgent = { navState.openPushTarget(PushNavTarget.AdaHome) },
+                        onLoadVoiceSettings = onLoadAssistantVoiceSettings,
+                        onUpdateAgentProfile = onUpdateAssistantProfile,
+                        onUploadAvatar = onUploadAssistantAvatar,
+                        onLoadModel = onLoadAssistantModel,
+                        onSaveModel = onSaveAssistantModel,
+                        onUpdateMessageReactions = onUpdateAssistantMessageReactions,
+                        onLoadProactivity = onLoadProactivity,
+                        onSaveProactivity = onSaveProactivity,
+                        onOpenMemory = { navState.push(MobileRoute.AboutYou(startSection = "settings")) },
+                        onLoadApprovalPolicy = onLoadAssistantApprovalPolicy,
+                        onSaveApprovalPolicy = onSaveAssistantApprovalPolicy,
+                        onResetConversation = onResetAssistantConversation,
+                      )
                     },
                     onOpenSharing = { navState.push(MobileRoute.ShareCenter) },
                     onOpenStorage = { navState.push(MobileRoute.Settings("storage")) },

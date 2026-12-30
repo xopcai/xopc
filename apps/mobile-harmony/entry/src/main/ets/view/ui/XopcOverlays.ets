@@ -19,6 +19,8 @@ export struct XopcSheetHeader {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param heading: ResourceStr = '';
   @Param subtitle: ResourceStr = '';
+  @Param centered: boolean = false;
+  @Param leadingText: ResourceStr = '';
   @Param backId: string = '';
   @Param showBack: boolean = false;
   @Param backEnabled: boolean = true;
@@ -29,57 +31,111 @@ export struct XopcSheetHeader {
   @Event onClose: () => void = (): void => {};
 
   build() {
-    Row({ space: 12 }) {
-      if (this.showBack) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(xopcBackIcon()).fontSize(18).fontColor([this.colors.foreground])
-        }
-          .id(this.backId)
-          .width(XOPC_BUTTON_HEIGHT_MD)
-          .height(XOPC_BUTTON_HEIGHT_MD)
-          .padding(0)
-          .backgroundColor(this.colors.input)
-          .enabled(this.backEnabled)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText($r('app.string.back'))
-          .onClick((): void => { this.onBack(); })
-      }
-      Column({ space: 2 }) {
+    if (this.centered) {
+      Stack({ alignContent: Alignment.Center }) {
+        Row() {
+          if (this.showBack) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(xopcBackIcon()).fontSize(18).fontColor([this.colors.foreground])
+            }
+              .id(this.backId)
+              .width(XOPC_BUTTON_HEIGHT_MD)
+              .height(XOPC_BUTTON_HEIGHT_MD)
+              .padding(0)
+              .backgroundColor(this.colors.input)
+              .enabled(this.backEnabled)
+              .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.back'))
+              .onClick((): void => { this.onBack(); })
+          } else if (this.leadingText !== '') {
+            Text(this.leadingText)
+              .fontSize(12)
+              .fontColor(this.colors.secondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          Blank()
+          if (this.showClose) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(xopcCloseIcon()).fontSize(18).fontColor([this.colors.foreground])
+            }
+              .id(this.closeId)
+              .width(XOPC_BUTTON_HEIGHT_MD)
+              .height(XOPC_BUTTON_HEIGHT_MD)
+              .padding(0)
+              .backgroundColor(this.colors.input)
+              .enabled(this.closeEnabled)
+              .clickEffect(xopcClickEffect())
+              .accessibilityText($r('app.string.close'))
+              .onClick((): void => { this.onClose(); })
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
+
         Text(this.heading)
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.colors.foreground)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        if (this.subtitle !== '') {
-          Text(this.subtitle)
-            .fontSize(12)
-            .fontColor(this.colors.secondary)
+          .textAlign(TextAlign.Center)
+          .padding({ left: 60, right: 60 })
+      }
+        .width('100%')
+        .constraintSize({ minHeight: XOPC_BUTTON_HEIGHT_MD })
+        .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 8, bottom: 8 })
+    } else {
+      Row({ space: 12 }) {
+        if (this.showBack) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(xopcBackIcon()).fontSize(18).fontColor([this.colors.foreground])
+          }
+            .id(this.backId)
+            .width(XOPC_BUTTON_HEIGHT_MD)
+            .height(XOPC_BUTTON_HEIGHT_MD)
+            .padding(0)
+            .backgroundColor(this.colors.input)
+            .enabled(this.backEnabled)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.back'))
+            .onClick((): void => { this.onBack(); })
+        }
+        Column({ space: 2 }) {
+          Text(this.heading)
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
-        }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          if (this.subtitle !== '') {
+            Text(this.subtitle)
+              .fontSize(12)
+              .fontColor(this.colors.secondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
-      if (this.showClose) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(xopcCloseIcon()).fontSize(18).fontColor([this.colors.foreground])
+        if (this.showClose) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(xopcCloseIcon()).fontSize(18).fontColor([this.colors.foreground])
+          }
+            .id(this.closeId)
+            .width(XOPC_BUTTON_HEIGHT_MD)
+            .height(XOPC_BUTTON_HEIGHT_MD)
+            .padding(0)
+            .backgroundColor(this.colors.input)
+            .enabled(this.closeEnabled)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.close'))
+            .onClick((): void => { this.onClose(); })
         }
-          .id(this.closeId)
-          .width(XOPC_BUTTON_HEIGHT_MD)
-          .height(XOPC_BUTTON_HEIGHT_MD)
-          .padding(0)
-          .backgroundColor(this.colors.input)
-          .enabled(this.closeEnabled)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText($r('app.string.close'))
-          .onClick((): void => { this.onClose(); })
       }
+        .width('100%')
+        .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 12, bottom: 12 })
+        .alignItems(VerticalAlign.Center)
     }
-      .width('100%')
-      .padding({ left: XOPC_SHEET_PADDING_X, right: XOPC_SHEET_PADDING_X, top: 12, bottom: 12 })
-      .alignItems(VerticalAlign.Center)
   }
 }
 

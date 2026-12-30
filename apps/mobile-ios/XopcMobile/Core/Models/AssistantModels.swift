@@ -10,6 +10,21 @@ struct AssistantRecord: Decodable, Equatable, Sendable {
     let userCallName: String?
     var voiceCallPreferences: AssistantVoiceCallPreferences?
     let errorMessage: String?
+    var transcriptId: String?
+    var messageReactionsEnabled: Bool?
+    var messageReactionsAvailable: Bool?
+
+    init(agentId: String, conversationId: String, state: String, displayName: String, appearance: String,
+         revision: Int?, userCallName: String?, voiceCallPreferences: AssistantVoiceCallPreferences?,
+         errorMessage: String?, transcriptId: String? = nil, messageReactionsEnabled: Bool? = nil,
+         messageReactionsAvailable: Bool? = nil)
+    {
+        self.agentId = agentId; self.conversationId = conversationId; self.state = state
+        self.displayName = displayName; self.appearance = appearance; self.revision = revision
+        self.userCallName = userCallName; self.voiceCallPreferences = voiceCallPreferences
+        self.errorMessage = errorMessage; self.transcriptId = transcriptId
+        self.messageReactionsEnabled = messageReactionsEnabled; self.messageReactionsAvailable = messageReactionsAvailable
+    }
 
     var isReady: Bool {
         state == "ready"
@@ -78,9 +93,24 @@ struct AssistantProfileUpdate: Encodable, Equatable, Sendable {
     let displayName: String
     let appearance: String
     let voiceCallPreferences: AssistantVoiceCallPatch?
+    let messageReactionsEnabled: Bool?
+
+    init(
+        revision: Int,
+        displayName: String,
+        appearance: String,
+        voiceCallPreferences: AssistantVoiceCallPatch?,
+        messageReactionsEnabled: Bool? = nil
+    ) {
+        self.revision = revision
+        self.displayName = displayName
+        self.appearance = appearance
+        self.voiceCallPreferences = voiceCallPreferences
+        self.messageReactionsEnabled = messageReactionsEnabled
+    }
 
     enum CodingKeys: String, CodingKey {
-        case revision, displayName, appearance, voiceCallPreferences
+        case revision, displayName, appearance, voiceCallPreferences, messageReactionsEnabled
     }
 
     func encode(to encoder: Encoder) throws {
@@ -90,6 +120,9 @@ struct AssistantProfileUpdate: Encodable, Equatable, Sendable {
         try container.encode(appearance, forKey: .appearance)
         if let voiceCallPreferences, !voiceCallPreferences.isEmpty {
             try container.encode(voiceCallPreferences, forKey: .voiceCallPreferences)
+        }
+        if let messageReactionsEnabled {
+            try container.encode(messageReactionsEnabled, forKey: .messageReactionsEnabled)
         }
     }
 }
@@ -143,19 +176,28 @@ struct AssistantProfileDraft: Equatable, Sendable {
     var appearance: String
     var naturalModel: String?
     var higgsVoice: String?
+    var messageReactionsEnabled: Bool?
 
     init(record: AssistantRecord) {
         displayName = record.displayName
         appearance = record.appearance
         naturalModel = record.voiceCallPreferences?.naturalModel
         higgsVoice = record.voiceCallPreferences?.higgsVoice
+        messageReactionsEnabled = record.messageReactionsEnabled
     }
 
-    init(displayName: String, appearance: String, naturalModel: String?, higgsVoice: String?) {
+    init(
+        displayName: String,
+        appearance: String,
+        naturalModel: String?,
+        higgsVoice: String?,
+        messageReactionsEnabled: Bool? = nil
+    ) {
         self.displayName = displayName
         self.appearance = appearance
         self.naturalModel = naturalModel
         self.higgsVoice = higgsVoice
+        self.messageReactionsEnabled = messageReactionsEnabled
     }
 
     func hasChanges(from base: AssistantRecord) -> Bool {
@@ -163,6 +205,7 @@ struct AssistantProfileDraft: Equatable, Sendable {
             || appearance != base.appearance
             || naturalModel != base.voiceCallPreferences?.naturalModel
             || higgsVoice != base.voiceCallPreferences?.higgsVoice
+            || (messageReactionsEnabled != nil && messageReactionsEnabled != base.messageReactionsEnabled)
     }
 
     func voiceCallPatch(from base: AssistantRecord) -> AssistantVoiceCallPatch? {
@@ -185,7 +228,10 @@ struct AssistantProfileDraft: Equatable, Sendable {
                 : latest.voiceCallPreferences?.naturalModel,
             higgsVoice: higgsVoice != base.voiceCallPreferences?.higgsVoice
                 ? higgsVoice
-                : latest.voiceCallPreferences?.higgsVoice
+                : latest.voiceCallPreferences?.higgsVoice,
+            messageReactionsEnabled: messageReactionsEnabled != base.messageReactionsEnabled
+                ? messageReactionsEnabled
+                : latest.messageReactionsEnabled
         )
     }
 }
@@ -360,7 +406,8 @@ extension GatewayClient {
         record: AssistantRecord,
         displayName: String,
         appearance: String,
-        voiceCallPreferences: AssistantVoiceCallPatch? = nil
+        voiceCallPreferences: AssistantVoiceCallPatch? = nil,
+        messageReactionsEnabled: Bool? = nil
     ) async throws -> AssistantRecord {
         guard let revision = record.revision else { throw GatewayClientError.invalidResponse }
         let patch = voiceCallPreferences?.isEmpty == false ? voiceCallPreferences : nil
@@ -368,7 +415,8 @@ extension GatewayClient {
             revision: revision,
             displayName: displayName,
             appearance: appearance,
-            voiceCallPreferences: patch
+            voiceCallPreferences: patch,
+            messageReactionsEnabled: messageReactionsEnabled
         ))
         let response: GatewayEnvelope<AssistantRecord> = try await request(
             path: "/api/assistant/profile", method: "PATCH", body: body
@@ -377,6 +425,23 @@ extension GatewayClient {
             throw GatewayClientError.server(response.error?.message ?? "无法保存助手设置")
         }
         return updated
+    }
+
+    func resetAssistantConversation(expectedTranscriptId: String? = nil) async throws -> AssistantRecord? {
+        struct ResetRequest: Encodable {
+            let expectedTranscriptId: String?
+        }
+        struct ResetPayload: Decodable {
+            let profile: AssistantRecord?
+        }
+        let body = try JSONEncoder().encode(ResetRequest(expectedTranscriptId: expectedTranscriptId))
+        let response: GatewayEnvelope<ResetPayload> = try await request(
+            path: "/api/assistant/conversation/reset", method: "POST", body: body
+        )
+        guard response.isSuccessful else {
+            throw GatewayClientError.server(response.error?.message ?? "无法开启新对话")
+        }
+        return response.payload?.profile
     }
 
     func fetchBosonVoiceSettings() async throws -> BosonVoiceSettings {

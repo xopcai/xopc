@@ -56,7 +56,7 @@ struct AssistantOverview: View {
                                  conversation: conversation,
                                  onSaved: onEdit, onModelSaved: onModelSaved,
                                  allowsConversationSharing: allowsConversationSharing)
-                .mobileSheetPreset(.large)
+                .mobileSheetPreset(.large, background: mobileTheme.canvas)
         }
     }
 

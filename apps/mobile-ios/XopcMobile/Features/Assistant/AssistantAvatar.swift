@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AssistantAvatar: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
     let agent: AssistantRecord?
     let size: CGFloat
@@ -8,6 +9,17 @@ struct AssistantAvatar: View {
     var working = false
 
     @State private var picture: UIImage?
+
+    private var appearanceTint: Color {
+        switch agent?.appearance {
+        case "loopi-curious":
+            mobileTheme.accentSoft
+        case "loopi-care":
+            mobileTheme.warningFill
+        default:
+            .clear
+        }
+    }
 
     var body: some View {
         Group {
@@ -19,7 +31,12 @@ struct AssistantAvatar: View {
                     .clipShape(Circle())
                     .modifier(WorkingAvatarPulseModifier(active: active && working))
             } else {
-                LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
+                ZStack {
+                    Circle().fill(appearanceTint)
+                    LoopiIcon(size: size, active: active, compact: size < 32, working: working, interactive: false)
+                }
+                .frame(width: size, height: size)
+                .clipShape(Circle())
             }
         }
         .task(id: AvatarLoadKey(configuration: configuration, agentID: agent?.agentId, appearance: agent?.appearance, revision: agent?.revision)) {

@@ -152,8 +152,13 @@ export struct XopcAssistantAvatar {
         .animation({ duration: this.shouldPulse ? 1100 : 0, curve: Curve.EaseInOut,
           iterations: this.shouldPulse ? -1 : 1, playMode: PlayMode.Alternate })
     } else {
-      XopcLoopi({ extent: this.extent, compact: this.compact, activePage: this.activePage, interactive: this.interactive,
-        mood: this.moodOverride ?? (this.working ? 'work' : (this.appearance === 'loopi-care' ? 'care' : 'listen')) })
+      Stack({ alignContent: Alignment.Center }) {
+        XopcLoopi({ extent: this.extent, compact: this.compact, activePage: this.activePage, interactive: this.interactive,
+          mood: this.moodOverride ?? (this.working ? 'work' : (this.appearance === 'loopi-care' ? 'care' : 'listen')) })
+      }.width(this.extent).height(this.extent).borderRadius(this.extent / 2).clip(true)
+        .backgroundColor(this.appearance === 'loopi-curious'
+          ? this.colors.accentSoft
+          : (this.appearance === 'loopi-care' ? this.colors.warningFill : Color.Transparent))
     }
   }
 }

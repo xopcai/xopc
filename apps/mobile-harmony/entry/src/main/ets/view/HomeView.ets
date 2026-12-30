@@ -1876,13 +1876,15 @@ export struct XopcHomeView {
       NavDestination() {
         XopcAssistantSettings({ record: this.assistant.record, chatOptions: this.profileOptions,
           canShare: (param as XopcMobileRoute).canShareConversation ?? false,
+          memoryAvailable: true,
+          onOpenMemory: (): void => { this.navigate({ page: 'user-goals' }); },
           onReloadModels: (): void => {
             const record = this.assistant.record;
             if (record) void this.profileOptions.load(record.conversationId, record.agentId);
           },
           onSaved: (record: XopcAssistantRecord): void => { this.assistant.record = record; },
           onClose: (): void => { this.popActiveStack(); } })
-      }.hideTitleBar(true).backgroundColor(this.colors.panel).onHidden((): void => { this.profileOptions.dispose(); this.profileOptions = new XopcChatOptionsViewModel(); })
+      }.hideTitleBar(true).backgroundColor(this.colors.surface).onHidden((): void => { this.profileOptions.dispose(); this.profileOptions = new XopcChatOptionsViewModel(); })
     } else if (page === 'notes' || page === 'inbox' || page === 'note-create') {
       XopcNotesView({ initialId: (param as XopcMobileRoute).itemId,
         createOnAppear: page === 'note-create', projectId: (param as XopcMobileRoute).projectId ?? '',

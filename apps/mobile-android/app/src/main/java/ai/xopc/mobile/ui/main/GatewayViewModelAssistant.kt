@@ -610,6 +610,27 @@ fun GatewayViewModel.updateAssistantProfile(
   naturalModel: String?,
   higgsVoice: String?,
 ) {
+  updateAssistantProfileInternal(name, appearance, naturalModel, higgsVoice, messageReactionsEnabled = null)
+}
+
+fun GatewayViewModel.updateAssistantMessageReactions(enabled: Boolean) {
+  val agent = mutableState.value.me.agent?.takeIf { it.state == "ready" } ?: return
+  updateAssistantProfileInternal(
+    name = agent.displayName,
+    appearance = agent.appearance,
+    naturalModel = agent.naturalModel,
+    higgsVoice = agent.higgsVoice,
+    messageReactionsEnabled = enabled,
+  )
+}
+
+private fun GatewayViewModel.updateAssistantProfileInternal(
+  name: String,
+  appearance: String,
+  naturalModel: String?,
+  higgsVoice: String?,
+  messageReactionsEnabled: Boolean?,
+) {
   val gatewayId = mutableState.value.profile?.gatewayId ?: return
   val agent = mutableState.value.me.agent?.takeIf { it.state == "ready" } ?: return
   if (mutableState.value.me.agentProfileSaving) return
@@ -618,7 +639,7 @@ fun GatewayViewModel.updateAssistantProfile(
   viewModelScope.launch {
     try {
       val updated = runInterruptible(Dispatchers.IO) {
-        assistantRepository.updateProfile(agent, name, appearance, naturalModel, higgsVoice)
+        assistantRepository.updateProfile(agent, name, appearance, naturalModel, higgsVoice, messageReactionsEnabled)
       }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
       mutableState.update { it.copy(me = it.me.copy(agent = updated,
@@ -636,6 +657,43 @@ fun GatewayViewModel.updateAssistantProfile(
       }
     }
   }
+}
+
+suspend fun GatewayViewModel.resetAssistantConversation(): Boolean {
+  val gatewayId = mutableState.value.profile?.gatewayId ?: return false
+  val agent = mutableState.value.me.agent?.takeIf { it.state == "ready" } ?: return false
+  val updated = runInterruptible(Dispatchers.IO) {
+    assistantRepository.resetConversation(agent.transcriptId)
+  }
+  if (mutableState.value.profile?.gatewayId != gatewayId) return false
+  if (updated != null) {
+    mutableState.update { it.copy(me = it.me.copy(agent = updated)) }
+  }
+  cachedChatSnapshots.remove(agent.conversationId)
+  if (mutableState.value.selectedConversationId == agent.conversationId) {
+    mutableState.update { it.copy(messages = emptyList()) }
+  }
+  return true
+}
+
+suspend fun GatewayViewModel.loadAssistantApprovalPolicy(conversationId: String): ai.xopc.mobile.gateway.SessionInteractionPolicy {
+  val gatewayId = mutableState.value.profile?.gatewayId
+  val result = runInterruptible(Dispatchers.IO) { conversations.interactionPolicy(conversationId) }
+  check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+  return result
+}
+
+suspend fun GatewayViewModel.saveAssistantApprovalPolicy(
+  conversationId: String,
+  approvalTier: String?,
+  mode: String?,
+): ai.xopc.mobile.gateway.SessionInteractionPolicy {
+  val gatewayId = mutableState.value.profile?.gatewayId
+  val result = runInterruptible(Dispatchers.IO) {
+    conversations.updateInteractionPolicy(conversationId, approvalTier = approvalTier, mode = mode)
+  }
+  check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+  return result
 }
 
 internal fun GatewayViewModel.loadAssistantAvatar(agent: AssistantRecord): Bitmap? = runCatching {

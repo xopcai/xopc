@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ProactivitySettings
 import ai.xopc.mobile.theme.themedCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,13 @@ internal fun AssistantSettings(
   onUploadAvatar: suspend (ByteArray) -> Unit,
   onLoadModel: LoadAssistantModel?,
   onSaveModel: SaveAssistantModel?,
+  onUpdateMessageReactions: ((Boolean) -> Unit)? = null,
+  onLoadProactivity: (suspend () -> ProactivitySettings)? = null,
+  onSaveProactivity: (suspend (ProactivitySettings) -> ProactivitySettings)? = null,
+  onOpenMemory: (() -> Unit)? = null,
+  onLoadApprovalPolicy: LoadAssistantApprovalPolicy? = null,
+  onSaveApprovalPolicy: SaveAssistantApprovalPolicy? = null,
+  onResetConversation: (suspend () -> Boolean)? = null,
 ) {
   var agentEditorOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   val ready = state.agent?.state == "ready"
@@ -73,13 +81,20 @@ internal fun AssistantSettings(
   }
   if (agentEditorOpen) {
     AssistantProfileSheet(
-      state,
-      { agentEditorOpen = false },
-      onLoadVoiceSettings,
-      onUpdateAgentProfile,
-      onUploadAvatar,
-      onLoadModel,
-      onSaveModel,
+      state = state,
+      onDismiss = { agentEditorOpen = false },
+      onLoadVoiceSettings = onLoadVoiceSettings,
+      onUpdateAgentProfile = onUpdateAgentProfile,
+      onUploadAvatar = onUploadAvatar,
+      onLoadModel = onLoadModel,
+      onSaveModel = onSaveModel,
+      onUpdateMessageReactions = onUpdateMessageReactions,
+      onLoadProactivity = onLoadProactivity,
+      onSaveProactivity = onSaveProactivity,
+      onOpenMemory = onOpenMemory,
+      onLoadApprovalPolicy = onLoadApprovalPolicy,
+      onSaveApprovalPolicy = onSaveApprovalPolicy,
+      onResetConversation = onResetConversation,
     )
   }
 }
