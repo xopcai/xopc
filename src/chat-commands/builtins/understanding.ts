@@ -1,5 +1,5 @@
 import { getMemoryFileStore } from '../../memory-store/index.js';
-import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../../memory-store/sensitivity.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { commandRegistry } from '../registry.js';
 import type { CommandContext, CommandDefinition } from '../types.js';

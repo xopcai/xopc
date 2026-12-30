@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';
 import type { UserModelScope } from '../../user-model/domain.js';
-import { buildUserContextBlock } from '../memory/context-fence.js';
+import { buildUserContextBlock } from '../compaction/context-fence.js';
 import type {
   ExecutionContext,
   ExecutionContextRequest,

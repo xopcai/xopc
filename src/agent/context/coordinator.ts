@@ -13,9 +13,9 @@ import type { SessionStore } from '../../session/store.js';
 import { assembleTaskContext } from '../../tasks/task-context-assembler.js';
 import { extractProfileAgentId } from '../../config/agent-profile.js';
 import { recordExecutionContext } from './audit.js';
-import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
+import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-store/learning/forgotten-history.js';
 import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
-import { extractAgentUserPlainText } from '../memory/user-message-text.js';
+import { extractAgentUserPlainText } from '../compaction/user-message-text.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import {
   buildExecutionContext,
@@ -108,7 +108,7 @@ export class ExecutionContextCoordinator {
     const maxChars = Math.min(config.userContext.contextPlanning.maxChars, task.allocation.maxChars);
 
     // Memory 2.0 Markdown-first Tier 0 (stable KV-cache prefix) + Tier 1 (dynamic FTS5 + project/journal recall).
-    // Run this BEFORE legacy SQLite context so routine turns avoid wasted legacy assertion/knowledge queries.
+    // Structured goals/priorities/tool_gate rules and deep-recall evidence are layered on below.
     let stableSystemContext: string | undefined;
     let markdownRecallItems: Tier1RecallItem[] = [];
     let markdownDynamic = '';

@@ -8,7 +8,7 @@ import {
   SessionCompactor,
   type CompactionExecutionOptions,
   type CompactionResult,
-} from '../memory/compaction.js';
+} from '../compaction/compaction.js';
 import type { SessionStore } from '../../session/store.js';
 import { buildSessionContextForLlm, type XopcTranscriptCompactionEntry } from '../../session/session-context-for-llm.js';
 import type { TranscriptSourceEntry } from '../../storage/sqlite/transcript-repository.js';

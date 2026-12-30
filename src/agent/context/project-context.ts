@@ -13,7 +13,7 @@ import {
   searchMemoryEntries,
 } from '../../memory-store/index.js';
 import type { KnowledgeReadPolicy } from '../../user-context/domain.js';
-import { inferMemorySensitivity } from '../memory/sensitivity.js';
+import { inferMemorySensitivity } from '../../memory-store/sensitivity.js';
 import { sanitizeForPromptLiteral } from '../prompt/sanitize-for-prompt.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';

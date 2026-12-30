@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildSessionContextForLlm } from '../../../session/session-context-for-llm.js';
 import { VOICE_AGENT_INSTRUCTION_TYPE } from '../../../session/voice-transcript.js';
-import { learningTranscriptMessage } from '../../../memory-learning/transcript-source.js';
+import { learningTranscriptMessage } from '../../../memory-store/learning/transcript-source.js';
 import { buildVoiceHistory } from '../conversation-context.js';
 import { explicitConversationName, groundVoiceIdentityText } from '../identity-grounding.js';
 

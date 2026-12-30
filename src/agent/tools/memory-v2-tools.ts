@@ -2,7 +2,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { Type } from '@sinclair/typebox';
 
 import { getMemoryFileStore } from '../../memory-store/index.js';
-import { inferMemorySensitivity } from '../memory/sensitivity.js';
+import { inferMemorySensitivity } from '../../memory-store/sensitivity.js';
 
 export interface MemoryV2ToolOptions {
   agentId: string;

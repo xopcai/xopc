@@ -1,6 +1,6 @@
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import type { CompactionResult } from '../memory/compaction.js';
+import type { CompactionResult } from '../compaction/compaction.js';
 import { hasActiveExternalTurn } from './active-turns.js';
 import {
   computeTurnCheckpointDiff,

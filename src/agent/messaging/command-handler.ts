@@ -9,7 +9,7 @@ import type { Config } from '../../config/schema.js';
 import { isProviderConfiguredSync } from '../../providers/index.js';
 import type { SessionConfigStore, SessionStore } from '../../session/index.js';
 import type { ThinkLevel } from '../transcript/thinking-types.js';
-import type { CompactionResult } from '../memory/compaction.js';
+import type { CompactionResult } from '../compaction/compaction.js';
 import type { AgentSourceContext } from '../source-context/types.js';
 import { createLogger } from '../../utils/logger.js';
 import {

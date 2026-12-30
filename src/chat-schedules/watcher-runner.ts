@@ -18,7 +18,7 @@ import { createEmbeddedModelRuntime } from '../agent/embedded/model-runtime.js';
 import { xopcToolsToDefinitions } from '../agent/embedded/xopc-tools-bridge.js';
 import { getNativePiAgentDir, prepareNativeMcpConfig, type NativeMcpConfig } from '../agent/mcp/native-mcp.js';
 import { createXopcMcpTransport } from '../agent/mcp/transport.js';
-import { readAgentMessageContent } from '../agent/memory/agent-message-access.js';
+import { readAgentMessageContent } from '../agent/compaction/agent-message-access.js';
 import { runAgentTurnWithTimeout } from '../agent/orchestration/run-agent-turn-with-timeout.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
 import {

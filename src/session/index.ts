@@ -82,8 +82,8 @@ export {
   type ResetTriggerMatch,
 } from './reset-triggers.js';
 
-export type { CompactionConfig, CompactionResult } from '../agent/memory/compaction.js';
-export type { WindowConfig } from '../agent/memory/window.js';
+export type { CompactionConfig, CompactionResult } from '../agent/compaction/compaction.js';
+export type { WindowConfig } from '../agent/compaction/window.js';
 
 export {
   maybeApplyExternalSessionTitle,

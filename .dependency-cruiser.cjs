@@ -187,13 +187,13 @@ module.exports = {
     },
 
     {
-      name: 'no-memory-to-agent-service',
+      name: 'no-compaction-to-agent-service',
       severity: 'error',
       comment:
-        'src/agent/memory/* (BuiltinMemoryStore, MemoryManager, MemoryPrefetchCoordinator, ' +
-        'dreaming/) must NOT depend on AgentService — reaching up to the orchestrator ' +
-        'breaks the per-workspace runtime isolation.',
-      from: { path: '^src/agent/memory/' },
+        'src/agent/compaction/* (SessionCompactor, context-budget, context-recovery, ' +
+        'compaction-policy) must NOT depend on AgentService — reaching up to the orchestrator ' +
+        'breaks per-session runtime isolation.',
+      from: { path: '^src/agent/compaction/' },
       to: { path: '^src/agent/service\\.ts$' },
     },
 
@@ -295,12 +295,11 @@ module.exports = {
       to: { path: '^src/agent/agent-manager\\.ts$' },
     },
     {
-      name: 'no-memory-to-agent-manager',
+      name: 'no-compaction-to-agent-manager',
       severity: 'error',
       comment:
-        'src/agent/memory/* must not depend on AgentManager. AgentManager INJECTS the memory ' +
-        'manager + prefetch coordinator — the reverse direction means an import cycle.',
-      from: { path: '^src/agent/memory/' },
+        'src/agent/compaction/* must not depend on AgentManager — reverse direction means an import cycle.',
+      from: { path: '^src/agent/compaction/' },
       to: { path: '^src/agent/agent-manager\\.ts$' },
     },
     {
@@ -383,7 +382,7 @@ module.exports = {
           '^src/agent/tools/',
           '^src/agent/session/',
           '^src/agent/embedded/',
-          '^src/agent/memory/',
+          '^src/agent/compaction/',
           '^src/agent/mcp/',
           '^src/agent/skills/',
           '^src/agent/background-review/',
@@ -420,7 +419,7 @@ module.exports = {
         'Memory and user-context foundation modules must remain unidirectional and never ' +
         'depend upward on tasks, proactive-hub, or gateway.',
       from: {
-        path: '^src/(user-context|user-model|knowledge|knowledge-memory|memory-learning|memory-store)/',
+        path: '^src/(user-context|user-model|knowledge|memory-store)/',
       },
       to: {
         path: '^src/(tasks|proactive-hub|gateway)/',

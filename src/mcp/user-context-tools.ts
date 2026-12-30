@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import {
   CapabilityError,
   defineExternalCapability,

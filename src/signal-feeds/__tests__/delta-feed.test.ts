@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { encodeConnectedSourceCursor } from '../../connectors/connected-source-cursor.js';
-import { normalizeConnectedSourceResult } from '../../connectors/connected-source-normalizers.js';
-import { buildConnectorLearningArguments, getConnectorLearningPlan } from '../../connectors/learning-recipes.js';
+import { encodeConnectedSourceCursor } from '../../connectors/understanding/connected-source-cursor.js';
+import { normalizeConnectedSourceResult } from '../../connectors/understanding/connected-source-normalizers.js';
+import { buildConnectorLearningArguments, getConnectorLearningPlan } from '../../connectors/understanding/learning-recipes.js';
 import type { KnowledgeSourceItem } from '../../knowledge/types.js';
 import { admitSignalAtGate1 } from '../../proactive-hub/repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';

@@ -1,7 +1,7 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import { buildExecutionContext } from '../../agent/context/execution-context.js';
-import { inferMemorySensitivity } from '../../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../../memory-store/sensitivity.js';
 import type { Config } from '../../config/schema.js';
 import {
   getIndexedMemoryEntryUpdatedAt,

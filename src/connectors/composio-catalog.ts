@@ -5,7 +5,7 @@ import {
 import { ComposioSessionsAdapter, type ComposioToolkitCatalogItem } from './composio-sessions.js';
 import { COMPOSIO_AGENT_READY_TOOLKITS } from './composio-toolkits.js';
 import { composioIntegrationStrategy } from './integration-strategy.js';
-import { connectorUnderstandingCapability } from './learning-recipes.js';
+import { connectorUnderstandingCapability } from './understanding/learning-recipes.js';
 import { isExcludedComposioToolkit } from './excluded-connectors.js';
 import type { ConnectorBenefit, ConnectorCategory, ConnectorDefinition, ConnectorVerificationLevel } from './types.js';
 

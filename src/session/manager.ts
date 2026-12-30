@@ -20,11 +20,11 @@ import type {
   CompactionConfig,
   CompactionExecutionOptions,
   CompactionResult,
-} from '../agent/memory/compaction.js';
+} from '../agent/compaction/compaction.js';
 import type { XopcSessionTranscriptV1 } from './transcript-format.js';
 import type { XopcTranscriptContextEntry } from './session-context-for-llm.js';
 import { applySessionPatchToMetadata, type SessionPatchBody } from './patch-metadata.js';
-import type { WindowConfig } from '../agent/memory/window.js';
+import type { WindowConfig } from '../agent/compaction/window.js';
 import type { Config } from '../config/schema.js';
 
 const log = createLogger('SessionIndex');

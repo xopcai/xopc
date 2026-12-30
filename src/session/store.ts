@@ -1,14 +1,14 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai/compat';
 
-import { IdleCompactionScheduler } from '../agent/memory/idle-compaction-scheduler.js';
-import type { ResolvedCompactionPolicy } from '../agent/memory/compaction-policy.js';
+import { IdleCompactionScheduler } from '../agent/compaction/idle-compaction-scheduler.js';
+import type { ResolvedCompactionPolicy } from '../agent/compaction/compaction-policy.js';
 import type { Config } from '../config/schema.js';
 import type { SessionAgentConfig } from './config-types.js';
 import { resolveStateDir } from '../config/paths-state.js';
 import { resolveEffectiveAgentProfile } from '../config/agent-profile.js';
 import { readPostCompactionContext } from '../agent/reply/post-compaction-context.js';
-import { resolveCompactionPolicy } from '../agent/memory/compaction-policy.js';
+import { resolveCompactionPolicy } from '../agent/compaction/compaction-policy.js';
 import { deleteMusicArtifact } from '../music-generation/artifact.js';
 import { listMusicJobIds } from '../music-generation/repository.js';
 import { deleteVideoArtifact } from '../video-generation/artifact.js';
@@ -21,8 +21,8 @@ import {
   type CompactionConfig,
   type CompactionExecutionOptions,
   type CompactionResult,
-} from '../agent/memory/compaction.js';
-import { SlidingWindow, type WindowConfig } from '../agent/memory/window.js';
+} from '../agent/compaction/compaction.js';
+import { SlidingWindow, type WindowConfig } from '../agent/compaction/window.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import {
   requireXopcDatabase,

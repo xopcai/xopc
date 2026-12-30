@@ -42,8 +42,8 @@ import { getConnectorInstance, getInstalledConnectorDefinition, listConnectorIns
 import { setConnectorEnabled } from '../../../connectors/lifecycle.js';
 import { listProjectedConnectorInstances } from '../../../connectors/status-projection.js';
 import { createConnectorSetupSecretRequest, submitConnectorSetupSecret } from '../../../connectors/setup-secrets.js';
-import { ingestLocalFolderSource } from '../../../connectors/connected-source-ingestion.js';
-import { getConnectorLearningPlan } from '../../../connectors/learning-recipes.js';
+import { ingestLocalFolderSource } from '../../../connectors/understanding/connected-source-ingestion.js';
+import { getConnectorLearningPlan } from '../../../connectors/understanding/learning-recipes.js';
 import { recordConnectorHealthUsage } from '../../../connectors/usage.js';
 import type { ConnectorDefinition, ConnectorInstallInput } from '../../../connectors/types.js';
 import {

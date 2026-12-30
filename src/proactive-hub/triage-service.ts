@@ -6,7 +6,7 @@ import { resolveDefaultAgentId } from '../agent/agent-scope.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import { assistantConversationState } from '../assistant/conversation-state.js';
 import {

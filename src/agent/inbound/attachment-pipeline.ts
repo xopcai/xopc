@@ -11,7 +11,7 @@ import {
 import { readMediaReference } from '../../media/media-reference.js';
 import { mimeTypeFromMediaPath } from '../../media/store.js';
 import { expandAtFileMentionsInPlainText } from '../context/expand-at-file-mentions.js';
-import { readAgentMessageContent } from '../memory/agent-message-access.js';
+import { readAgentMessageContent } from '../compaction/agent-message-access.js';
 import { resolveInboundImageContentParts } from '../image/inbound-image-handling.js';
 import {
   MODEL_IMAGE_MAX_BYTES,

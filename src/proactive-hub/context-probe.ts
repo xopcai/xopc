@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import { getAssistant } from '../assistant/repository.js';
 import type { Config } from '../config/schema.js';
 import { getMemoryFileStore } from '../memory-store/index.js';

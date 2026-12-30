@@ -9,7 +9,7 @@ import {
 } from '../agent/external/index.js';
 import type { Config } from '../config/schema.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
-import { inferMemorySensitivity } from '../agent/memory/sensitivity.js';
+import { inferMemorySensitivity } from '../memory-store/sensitivity.js';
 import { listIndexedMemoryEntries } from '../memory-store/index.js';
 import { getProjectForSession } from '../projects/workspace.js';
 import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';

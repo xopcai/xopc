@@ -6,7 +6,7 @@ import {
   SessionCompactor,
   type CompactionExecutionOptions,
   type CompactionResult,
-} from '../agent/memory/compaction.js';
+} from '../agent/compaction/compaction.js';
 import type { EmbeddedTranscriptRuntime } from '../agent/embedded/transcript-runtime.js';
 import {
   buildSessionContextForLlm,

@@ -20,8 +20,8 @@ import {
   resetXopcDatabaseSingletonForTest,
   setSessionConfig,
 } from '../../storage/sqlite/index.js';
-import { SessionCompactor } from '../../agent/memory/compaction.js';
-import { resolveCompactionPolicy } from '../../agent/memory/compaction-policy.js';
+import { SessionCompactor } from '../../agent/compaction/compaction.js';
+import { resolveCompactionPolicy } from '../../agent/compaction/compaction-policy.js';
 import { SessionStore } from '../store.js';
 import { isMediaUriReferencedByLiveSession } from '../../media/session-references.js';
 

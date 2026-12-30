@@ -46,12 +46,12 @@ import { acquireEmbeddedSessionRunner, evictEmbeddedSessionRunner } from './sess
 import { externalPolicyContext } from './tool-metadata.js';
 import { allowsExecutionTool, filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
-import { recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
+import { recoverContext as recoverContextUntraced } from '../compaction/context-recovery.js';
 import {
   resolveCompactionModelSelection,
   resolveCompactionPolicy,
   type ResolvedCompactionPolicy,
-} from '../memory/compaction-policy.js';
+} from '../compaction/compaction-policy.js';
 import { isContextOverflowError } from '../orchestration/context-overflow.js';
 import { recordPromptCacheTouch } from '../../providers/prompt-cache-lifecycle.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
@@ -59,7 +59,7 @@ import { RepositoryInstructions } from '../coding/repository-instructions.js';
 import { appendStablePromptSection } from '../prompt/cache-boundary.js';
 import { withDelegationScope } from '../orchestration/delegation-scope.js';
 import { runWithEmbeddedExecutionSession } from './execution-context.js';
-import type { CompactionDiscardedAttempt } from '../memory/compaction.js';
+import type { CompactionDiscardedAttempt } from '../compaction/compaction.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';

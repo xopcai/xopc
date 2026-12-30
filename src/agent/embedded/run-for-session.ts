@@ -30,9 +30,9 @@ import { applyStartupContextToUserMessage } from '../reply/apply-turn-user-enric
 import { createLogger } from '../../utils/logger.js';
 import { resolveModel } from '../../providers/index.js';
 import { isAssistantConversation } from '../../assistant/repository.js';
-import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
-import { evaluateContextBudget } from '../memory/context-budget.js';
-import { resolveCompactionPolicy } from '../memory/compaction-policy.js';
+import { assessContext, recoverContext as recoverContextUntraced } from '../compaction/context-recovery.js';
+import { evaluateContextBudget } from '../compaction/context-budget.js';
+import { resolveCompactionPolicy } from '../compaction/compaction-policy.js';
 import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
 import { AgentRunSupervisor } from '../orchestration/agent-run-supervisor.js';

@@ -9,15 +9,15 @@ export interface CaptureScopeContext {
 
 export type UserModelScopeType = 'global' | 'agent' | 'workspace' | 'project' | 'session';
 
-export type AssertionSubjectType = 'user' | 'person' | 'goal' | 'project' | 'topic';
+export type UserModelSubjectType = 'user' | 'person' | 'goal' | 'project' | 'topic';
 
-export type AssertionAuthority =
+export type UserModelAuthority =
   | 'user_explicit'
   | 'user_observed'
   | 'system_inferred'
   | 'external_untrusted';
 
-export type AssertionSensitivityCategory =
+export type UserModelSensitivityCategory =
   | 'health'
   | 'financial'
   | 'political'
@@ -35,8 +35,8 @@ export interface UserModelScope {
   id?: string;
 }
 
-export interface AssertionSubject {
-  type: AssertionSubjectType;
+export interface UserModelSubject {
+  type: UserModelSubjectType;
   id: string;
 }
 

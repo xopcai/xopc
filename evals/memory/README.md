@@ -1,6 +1,6 @@
 # Markdown memory evaluation
 
-Run `pnpm vitest run src/memory-store/ src/memory-learning/` for offline regression tests.
+Run `pnpm vitest run src/memory-store/` for offline regression tests.
 They cover extraction with scripted model output, project scope, write permissions,
 session policy changes, deletion, suppression, and persistent jobs.
 Run `pnpm run eval:delivery:check` to type-check the acquisition and delivery scripts.

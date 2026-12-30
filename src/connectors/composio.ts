@@ -18,7 +18,7 @@ import {
 import { readComposioActions, scopeForComposioAction, toolkitFromComposioSlug } from './composio-actions.js';
 import { connectorIdentityKey } from './connector-identity.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
-import { getConnectorLearningPlan } from './learning-recipes.js';
+import { getConnectorLearningPlan } from './understanding/learning-recipes.js';
 import {
   ComposioSessionsAdapter,
   createComposioActionSession,

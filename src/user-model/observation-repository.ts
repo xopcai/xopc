@@ -2,17 +2,17 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import type { PersonalDomain } from '../user-context/domain.js';
-import { USER_MODEL_PRINCIPAL_ID, type AssertionSensitivityCategory, type AssertionSubject } from './domain.js';
+import { USER_MODEL_PRINCIPAL_ID, type UserModelSensitivityCategory, type UserModelSubject } from './domain.js';
 
 export interface UserModelObservation {
   id: string;
   principalId: string;
   domain: PersonalDomain;
   type: string;
-  subject: AssertionSubject;
+  subject: UserModelSubject;
   value: unknown;
   context: Record<string, unknown>;
-  sensitivityCategories: AssertionSensitivityCategory[];
+  sensitivityCategories: UserModelSensitivityCategory[];
   ownerAttribution: 'user' | 'other' | 'shared' | 'unknown';
   observedAt: number;
   validTo?: number;
@@ -26,7 +26,7 @@ export interface UserModelObservation {
 
 type ObservationRow = {
   observation_id: string; principal_id: string; domain: PersonalDomain; observation_type: string;
-  subject_type: AssertionSubject['type']; subject_id: string; value_json: string; context_json: string;
+  subject_type: UserModelSubject['type']; subject_id: string; value_json: string; context_json: string;
   sensitivity_categories_json: string; owner_attribution: UserModelObservation['ownerAttribution'];
   observed_at: number; valid_to: number | null; delete_after: number | null;
   source_grant_id: string | null; source_item_id: string | null; evidence_id: string | null;

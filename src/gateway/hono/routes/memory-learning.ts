@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 
 import { resolveEffectiveAgentProfileForSession } from '../../../config/agent-profile.js';
 import { getSessionConfig } from '../../../storage/sqlite/config-repository.js';
-import { enqueueConversationLearning, learningStatus } from '../../../memory-learning/repository.js';
+import { enqueueConversationLearning, learningStatus } from '../../../memory-store/learning/repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { getSessionMetadata } from '../../../storage/sqlite/session-repository.js';
 import { bindOwnerIdentity } from '../../../user-context/identity-bindings.js';

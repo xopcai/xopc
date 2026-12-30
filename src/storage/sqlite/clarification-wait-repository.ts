@@ -19,7 +19,7 @@ import {
 
 import { appendTranscriptEntry } from './transcript-repository.js';
 import { rememberSessionApproval } from '../../agent/authorization/approval-memory.js';
-import { estimateTextTokens } from '../../agent/memory/context-budget.js';
+import { estimateTextTokens } from '../../agent/compaction/context-budget.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { isXopcDatabaseOpen } from './connection.js';
 import { readCurrentTranscriptId } from './session-instance-repository.js';

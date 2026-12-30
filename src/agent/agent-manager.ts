@@ -1,7 +1,7 @@
 import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
 import { pluginRuntimeAccessKey } from '../extensions/agent-plugins/capability-access.js';
-import { MemoryLearningService } from '../memory-learning/service.js';
-import { enqueueConversationLearning } from '../memory-learning/repository.js';
+import { MemoryLearningService } from '../memory-store/learning/service.js';
+import { enqueueConversationLearning } from '../memory-store/learning/repository.js';
 import { runPersistentLearningJob } from './background-review/run-background-review.js';
 import { traceTools } from '../observability/runtime.js';
 /**

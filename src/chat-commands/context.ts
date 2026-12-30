@@ -32,7 +32,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
 import { wrapMarkdownExportAsHtml } from '../session/chat-export.js';
-import type { CompactionResult } from '../agent/memory/compaction.js';
+import type { CompactionResult } from '../agent/compaction/compaction.js';
 import { getProjectForSession } from '../projects/workspace.js';
 
 const log = createLogger('CommandContext');

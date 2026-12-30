@@ -32,8 +32,8 @@ import {
 import { getProjectForSession } from '../../projects/workspace.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
 import type { SessionStore } from '../../session/store.js';
-import type { CompactionResult } from '../memory/compaction.js';
-import { resolveCompactionPolicy } from '../memory/compaction-policy.js';
+import type { CompactionResult } from '../compaction/compaction.js';
+import { resolveCompactionPolicy } from '../compaction/compaction-policy.js';
 import type { ModelManager } from '../models/index.js';
 import type { AgentInstanceGateway } from '../agent-instance-gateway.js';
 import { runBtwQuery } from '../service/btw-query.js';

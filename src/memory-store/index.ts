@@ -1,4 +1,9 @@
 export * from './types.js';
+export {
+  inferMemorySensitivity,
+  redactSensitiveMemoryText,
+  type MemorySensitivity,
+} from './sensitivity.js';
 export * from './markdown-parser.js';
 export * from './index-store.js';
 export { MemoryFileStore, getMemoryFileStore, resetMemoryFileStoreForTest } from './file-store.js';

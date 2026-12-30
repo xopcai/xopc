@@ -3,11 +3,11 @@ import { stripUserMessageForDisplay } from '@xopcai/gateway-contract';
 
 import { canonicalWorkspacePath } from '../../projects/workspace-project.js';
 import { escapeSqlLike, sessionSearchTerms } from '../../storage/sqlite/fts.js';
-import { OWNER_LEARNING_SESSION_SQL } from '../../memory-learning/transcript-source.js';
+import { OWNER_LEARNING_SESSION_SQL } from '../../memory-store/learning/transcript-source.js';
 import type { Config } from '../../config/schema.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
-import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-learning/forgotten-history.js';
+import { forgottenHistoryEntries, projectUnadmittedForgottenFields } from '../../memory-store/learning/forgotten-history.js';
 import { retrievalLexicalSimilarity } from '../../utils/text-features.js';
 import { canRecallConversation, canRecallHistoryEntry } from '../../session/history-recall-policy.js';
 import { searchMemoryEntries } from '../../memory-store/index.js';

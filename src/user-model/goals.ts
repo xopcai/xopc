@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { USER_MODEL_PRINCIPAL_ID, validateScope, type AssertionAuthority, type UserModelScope } from './domain.js';
+import { USER_MODEL_PRINCIPAL_ID, validateScope, type UserModelAuthority, type UserModelScope } from './domain.js';
 
 export type UserGoalStatus = 'proposed' | 'active' | 'paused' | 'achieved' | 'abandoned';
 
@@ -14,7 +14,7 @@ export interface UserGoal {
   desiredOutcome: string;
   declaredImportance?: number;
   confidence: number;
-  authority: AssertionAuthority;
+  authority: UserModelAuthority;
   targetAt?: number;
   validFrom?: number;
   validTo?: number;
@@ -59,7 +59,7 @@ export function listUserGoals(principalId = USER_MODEL_PRINCIPAL_ID): UserGoal[]
     ...(optionalNumber(row.declared_importance as number | null) === undefined ? {}
       : { declaredImportance: row.declared_importance as number }),
     confidence: row.confidence as number,
-    authority: row.authority as AssertionAuthority,
+    authority: row.authority as UserModelAuthority,
     ...(optionalNumber(row.target_at as number | null) === undefined ? {} : { targetAt: row.target_at as number }),
     ...(optionalNumber(row.valid_from as number | null) === undefined ? {} : { validFrom: row.valid_from as number }),
     ...(optionalNumber(row.valid_to as number | null) === undefined ? {} : { validTo: row.valid_to as number }),
@@ -76,7 +76,7 @@ export function createUserGoal(input: {
   declaredImportance?: number;
   targetAt?: number;
   status?: Extract<UserGoalStatus, 'proposed' | 'active'>;
-  authority?: AssertionAuthority;
+  authority?: UserModelAuthority;
   confidence?: number;
   createdBy?: 'user' | 'runtime';
   now?: number;

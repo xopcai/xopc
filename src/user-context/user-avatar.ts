@@ -9,7 +9,7 @@ const USER_AVATAR_DIR = 'profile';
 const USER_AVATAR_BASENAME = 'user-avatar';
 const USER_AVATAR_EXTENSIONS = ['.png', '.jpg', '.webp'] as const;
 
-type UserAvatarMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export type UserAvatarMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
 export type UserAvatarResult<T> =
   | { ok: true; data: T }
@@ -37,7 +37,7 @@ function extensionToMime(extension: '.png' | '.jpg' | '.webp'): UserAvatarMime {
   return 'image/jpeg';
 }
 
-function detectImageMime(buffer: Uint8Array): UserAvatarMime | null {
+export function detectAvatarImageMime(buffer: Uint8Array): UserAvatarMime | null {
   if (
     buffer.length >= 8
     && buffer[0] === 0x89
@@ -77,7 +77,7 @@ export async function readUserAvatar(): Promise<UserAvatarResult<{
       const metadata = await stat(path);
       if (!metadata.isFile() || metadata.size <= 0 || metadata.size > USER_AVATAR_MAX_BYTES) continue;
       const buffer = await readFile(path);
-      const contentType = detectImageMime(buffer);
+      const contentType = detectAvatarImageMime(buffer);
       if (!contentType) continue;
       return { ok: true, data: { buffer, contentType } };
     } catch {
@@ -102,7 +102,7 @@ export async function writeUserAvatar(
   if (buffer.length === 0 || buffer.length > USER_AVATAR_MAX_BYTES) {
     return { ok: false, error: `avatar must be non-empty and at most ${USER_AVATAR_MAX_BYTES} bytes`, status: 400 };
   }
-  const detectedMime = detectImageMime(buffer);
+  const detectedMime = detectAvatarImageMime(buffer);
   if (!detectedMime || detectedMime !== extensionToMime(extension)) {
     return { ok: false, error: 'file content does not match declared image type', status: 400 };
   }
