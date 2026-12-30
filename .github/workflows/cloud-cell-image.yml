@@ -277,8 +277,15 @@ jobs:
           current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
           test "$current_digest" = "$PREVIOUS_DIGEST" || { echo 'The production Cell image changed during preflight.'; exit 1; }
           docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:latest" "$CELL_IMAGE@$CANDIDATE_DIGEST"
-          promoted=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
-          test "$promoted" = "$CANDIDATE_DIGEST"
+          promoted=
+          for attempt in {1..10}; do
+            if promoted=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}') \
+              && [[ "$promoted" == "$CANDIDATE_DIGEST" ]]; then
+              break
+            fi
+            sleep 3
+          done
+          test "$promoted" = "$CANDIDATE_DIGEST" || { echo 'The registry did not confirm the promoted Cell digest.'; exit 1; }
           XOPC_CLOUD_CELL_DIGEST="$CANDIDATE_DIGEST" pnpm exec tsx scripts/cloud-release-cell.mts upgrade
 
       - name: Activate Cloud Web
