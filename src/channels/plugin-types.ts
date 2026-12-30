@@ -7,7 +7,6 @@
 // the barrel here creates a config ↔ channels circular cascade.
 import type { Config } from '../config/schema.js';
 import type { MessageBus } from '../infra/bus/index.js';
-import type { Migration } from '../migrations/types.js';
 import type { resolveRoute } from '../routing/resolve-route.js';
 import type { ChannelConnectionProblem } from './channel-domain.js';
 import type { issuePairingChallenge } from './pairing/pairing-challenge.js';
@@ -235,9 +234,6 @@ export interface ChannelPlugin<ResolvedAccount = any> {
   agentPrompt?: ChannelAgentPromptAdapter;
 
   agentTools?: ChannelAgentTool[];
-
-  /** Optional safe/manual migrations contributed by this channel plugin. */
-  migrations?: readonly Migration[];
 
   /** Optional doctor health-check contributed by this channel plugin. */
   doctor?: ChannelDoctorAdapter;

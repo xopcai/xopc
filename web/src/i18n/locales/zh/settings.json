@@ -549,7 +549,6 @@
         "version-check": "版本",
         "node-version": "宿主 Node.js",
         "image-providers": "图像服务商",
-        "migrations": "数据迁移",
         "logs-health": "日志",
         "browser-playwright": "浏览器：Playwright",
         "browser-extension": "浏览器：Chrome 扩展"
@@ -835,16 +834,6 @@
       "confirmClear": "删除数据",
       "confirmUninstall": "卸载",
       "cancel": "取消",
-      "migrations": {
-        "title": "升级修复",
-        "checking": "正在检查迁移状态…",
-        "checkFailed": "无法检查迁移状态。",
-        "upToDate": "配置已是最新。",
-        "manualAttention": "部分升级修复需要手动处理。",
-        "safeRepairs": "可应用 {{count}} 个安全升级修复。",
-        "apply": "应用修复",
-        "applying": "正在应用…"
-      },
       "errors": {
         "pendingUpdate": "已有下载完成的更新等待安装。请先重启完成更新，再卸载。",
         "uninstallerNotFound": "未找到卸载程序。请在「设置 → 应用 → 已安装的应用」中移除 xopc。",

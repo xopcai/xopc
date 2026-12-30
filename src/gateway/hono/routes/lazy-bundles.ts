@@ -466,20 +466,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     ),
     () => import('./config.js').then((m) => m.registerConfigRoutes),
   ),
-  authBundle(
-    'doctor',
-    prefix('/api/doctor', '/api/migrations'),
-    async () => {
-      const [{ registerDoctorRoutes }, { registerMigrationRoutes }] = await Promise.all([
-        import('./doctor.js'),
-        import('./migrations.js'),
-      ]);
-      return (authenticated, deps) => {
-        registerDoctorRoutes(authenticated, deps);
-        registerMigrationRoutes(authenticated, deps);
-      };
-    },
-  ),
+  authBundle('doctor', prefix('/api/doctor'), () => import('./doctor.js').then((m) => m.registerDoctorRoutes)),
   authBundle('support', prefix('/api/support'), () => import('./support.js').then((m) => m.registerSupportRoutes)),
   authBundle(
     'image-generation',

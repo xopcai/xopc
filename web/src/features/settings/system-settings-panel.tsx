@@ -6,7 +6,6 @@ import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { AppManagementSection } from '@/features/settings/app-management-section';
 import { CloudSecurityBackupCard } from '@/features/settings/cloud-security-backup-card';
 import { ComplianceSettingsCard } from '@/features/settings/compliance-settings-card';
-import { MigrationStatusCard } from '@/features/settings/migration-status-card';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
@@ -339,9 +338,6 @@ export function SystemSettingsPanel() {
       >
         <ComplianceSettingsCard />
         <CloudSecurityBackupCard />
-        {!cloudMode ? (
-          <MigrationStatusCard messages={t.desktopApp.migrations} />
-        ) : null}
       </BrowserNotificationSettings>
     );
   }
@@ -906,7 +902,6 @@ export function SystemSettingsPanel() {
 
       <CloudSecurityBackupCard />
 
-      <MigrationStatusCard messages={t.desktopApp.migrations} />
       <AppManagementSection api={api} messages={t.desktopApp} embedded />
     </SettingsPageFrame>
   );

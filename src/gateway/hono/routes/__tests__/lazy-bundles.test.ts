@@ -821,10 +821,12 @@ describe('lazy route bundles', () => {
     }
     for (const path of ['/api/imports-other', '/api/import', '/api/migrations']) expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('imports');
   });
-  it('does not route retired project understanding or space share endpoints', () => {
+  it('does not route retired project understanding, space share, or migrations endpoints', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/projects/example/understanding')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/shares/sh-1')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/migrations/status')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/migrations/apply')).toBeUndefined();
   });
   it('maps note recordings under notes and does not load retired discussion routes', () => {
     for (const path of [
