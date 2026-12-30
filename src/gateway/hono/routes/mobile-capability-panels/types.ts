@@ -116,7 +116,7 @@ export function useCapability(name: string, id: string, t: Translator): string {
 }
 
 export function skillChatPrompt(item: SkillCatalogEntry, t: Translator): string | undefined {
-  if (!item.enabled || (item.plugin && (!item.plugin.active || item.plugin.readiness !== 'ready'))) return;
+  if (!item.enabled) return;
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) ? `/skill:${item.name} `
     : useCapability(item.name, item.directoryId, t);
 }

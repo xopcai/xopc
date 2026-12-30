@@ -16,7 +16,6 @@ import type { McpAuthorization } from '../../../../agent/mcp/connection-setup.js
 import { McpConversationSetup } from '../../../../agent/mcp/conversation-setup.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { createNativeMcpCredentials } from '../../../../agent/mcp/credential-store.js';
-import { AgentPluginStore } from '../../../../extensions/agent-plugins/store.js';
 import { SkillManager } from '../../../../agent/skills/skill-manager.js';
 import { prepareNativeMcpConfig } from '../../../../agent/mcp/native-mcp.js';
 import { getMcpAuthorization } from '../../../../agent/mcp/connection-setup.js';
@@ -230,112 +229,6 @@ it('detects authentication and completes native OAuth through authenticated Gate
     }, { callbackRelayUrl });
     expect(relayTools).toHaveLength(1);
     expect(tokenRequests[2].get('redirect_uri')).toBe(callbackRelayUrl);
-
-    // Exercise plugin installation, resource preparation, native OAuth and agent isolation over real HTTP.
-    const pluginRequest = async (path: string, method = 'GET', body?: unknown): Promise<any> => {
-      const response = await fetch(`${base.replace('/api/mcp', '')}${path}`, { method, headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-      const result = await response.json(); expect(response.status, JSON.stringify(result)).toBe(200);
-      if (method === 'POST' && (body as { action?: string } | undefined)?.action === 'prepare') {
-        expect(result.payload.state).toBe('running');
-        const deadline = performance.now() + 10_000;
-        while (performance.now() < deadline) {
-          const job = await pluginRequest(path);
-          if (job.state !== 'running') return job;
-          await new Promise(resolve => setTimeout(resolve, 25));
-        }
-        throw new Error('Plugin setup did not finish within 10 seconds');
-      }
-      return result.payload;
-    };
-    for (const dialect of ['codex', 'claude']) {
-      const source = join(root, `source-${dialect}`);
-      await mkdir(join(source, `.${dialect}-plugin`), { recursive: true });
-      await mkdir(join(source, 'skills/lookup'), { recursive: true });
-      await writeFile(join(source, `.${dialect}-plugin/plugin.json`), JSON.stringify({ name: `plugin-${dialect}` }));
-      await writeFile(join(source, 'skills/lookup/SKILL.md'), '---\nname: lookup\ndescription: Look up a fixture note\n---\nLook up a note.');
-      await writeFile(join(source, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { type: 'http', url: `${origin}/plugin-${dialect}` } } }));
-      const plan = await pluginRequest('/api/extensions/inspect', 'POST', { source });
-      expect(plan.layout.dialect).toBe(dialect);
-      const installed = await pluginRequest('/api/extensions/install', 'POST', { source, reviewHash: plan.reviewHash, setup: true });
-      const pluginPath = `/api/extensions/agent-plugins/${installed.pluginId}`;
-      let job = await pluginRequest(`${pluginPath}/setup`);
-      job = await pluginRequest(`${pluginPath}/setup`, 'POST', { action: 'prepare', expectedRevision: job.revision });
-      expect(job.connections[0].state).toBe('oauth_required');
-      const runtimeBefore = await prepareNativeMcpConfig(config, root, 'main');
-      expect(runtimeBefore.servers.some(server => server.name.startsWith('plugin_'))).toBe(dialect === 'claude');
-      job = await pluginRequest(`${pluginPath}/setup`, 'POST', { action: 'authorize', server: 'notes', expectedRevision: job.revision });
-      let pluginAuth: McpAuthorization | undefined;
-      for (let i = 0; i < 80; i++) {
-        pluginAuth = await pluginRequest(`${pluginPath}/setup/auth/notes`);
-        if (pluginAuth?.authorizationUrl && pluginAuth.acceptsRedirect) break;
-        if (pluginAuth?.state === 'error') throw new Error(JSON.stringify(pluginAuth));
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      expect(pluginAuth?.state).toBe('authorizing'); pending.push(pluginAuth!.id);
-      const login = new URL(pluginAuth!.authorizationUrl!);
-      const redirect = new URL(login.searchParams.get('redirect_uri')!);
-      redirect.searchParams.set('code', `plugin-${dialect}-code`); redirect.searchParams.set('state', login.searchParams.get('state')!);
-      await pluginRequest(`${pluginPath}/setup/auth/notes/redirect`, 'POST', { url: redirect.href });
-      expect(await waitFor(pluginAuth!.id, result => result.state === 'connected')).toMatchObject({ state: 'connected', toolCount: 1 });
-      job = await pluginRequest(`${pluginPath}/setup`, 'POST', { action: 'prepare', expectedRevision: job.revision });
-      expect(job.connections[0]).toMatchObject({ state: 'connected', toolCount: 1 });
-      job = await pluginRequest(`${pluginPath}/setup`, 'POST', { action: 'complete', expectedRevision: job.revision });
-      expect(job.state).toBe('completed');
-      const runtime = await prepareNativeMcpConfig(config, root, 'main');
-      expect(runtime.servers.some(server => server.name.startsWith(`plugin_plugin_${dialect}_`))).toBe(true);
-      await invokePreparedTool(runtime, root, runtime.servers.find(server => server.name.startsWith(`plugin_plugin_${dialect}_`))!.name);
-      const otherAgent = await prepareNativeMcpConfig(config, root, 'other');
-      expect(otherAgent.servers.some(server => server.name.startsWith('plugin_'))).toBe(true);
-      const allowedSkills = new SkillManager(root, join(root, 'no-bundled-skills'), { agentId: 'main' });
-      expect(allowedSkills.getSkills().some(skill => skill.name === `${installed.pluginId}.lookup`)).toBe(true);
-      expect(new SkillManager(root, join(root, 'no-bundled-skills'), { agentId: 'other' }).getSkills().some(skill => skill.name === `${installed.pluginId}.lookup`)).toBe(true);
-      expect(new AgentPluginStore().active('other').some(plugin => plugin.id === installed.pluginId)).toBe(true);
-      if (dialect === 'claude') {
-        const sharedSource = join(root, 'source-shared'); await mkdir(join(sharedSource, '.claude-plugin'), { recursive: true });
-        await writeFile(join(sharedSource, '.claude-plugin/plugin.json'), '{"name":"shared-connection"}');
-        await writeFile(join(sharedSource, '.mcp.json'), JSON.stringify({ mcpServers: { shared: { type: 'http', url: `${origin}/mcp` } } }));
-        const sharedPlan = await pluginRequest('/api/extensions/inspect', 'POST', { source: sharedSource });
-        const shared = await pluginRequest('/api/extensions/install', 'POST', { source: sharedSource, reviewHash: sharedPlan.reviewHash, setup: true });
-        const sharedPath = `/api/extensions/agent-plugins/${shared.pluginId}`;
-        let sharedJob = await pluginRequest(`${sharedPath}/setup`);
-        sharedJob = await pluginRequest(`${sharedPath}/setup`, 'POST', { action: 'prepare', expectedRevision: sharedJob.revision });
-        const candidates = await pluginRequest(`${sharedPath}/setup/reusable`);
-        expect(candidates.shared).toContainEqual({ id: 'docs', name: 'docs' });
-        const logins = tokenRequests.length;
-        sharedJob = await pluginRequest(`${sharedPath}/setup`, 'POST', { action: 'reuse', server: 'shared', sourceServerId: 'docs', expectedRevision: sharedJob.revision });
-        sharedJob = await pluginRequest(`${sharedPath}/setup`, 'POST', { action: 'prepare', expectedRevision: sharedJob.revision });
-        expect(sharedJob.connections[0].state).toBe('connected'); expect(tokenRequests).toHaveLength(logins);
-        await pluginRequest(`${sharedPath}/setup`, 'POST', { action: 'complete', expectedRevision: sharedJob.revision });
-        const beforeChange = await prepareNativeMcpConfig(config, root, 'main');
-        expect(beforeChange.credentialAliases).toHaveProperty(shared.components.mcp[0].id, config.mcp!.servers!.docs.xopcOAuthCredentialId);
-        const original = config.mcp!.servers!.docs.url; config.mcp!.servers!.docs.url = `${origin}/changed`;
-        const afterChange = await prepareNativeMcpConfig(config, root, 'main');
-        expect(afterChange.errors.some(error => error.includes('Shared MCP connection changed'))).toBe(true);
-        expect(afterChange.servers.some(server => server.name === shared.components.mcp[0].id)).toBe(false);
-        config.mcp!.servers!.docs.url = original;
-        await pluginRequest(sharedPath, 'DELETE', { removeCredentials: true });
-        expect(await (await createNativeMcpCredentials()).tokens(config.mcp!.servers!.docs.xopcOAuthCredentialId!, `${origin}/mcp`)).toBeTruthy();
-        expect((await request('/servers/docs/probe', 'POST')).data.payload.state).toBe('connected');
-      }
-
-    }
-    if (['darwin', 'linux'].includes(process.platform)) {
-      const binarySource = join(root, 'source-binary'); await mkdir(join(binarySource, '.codex-plugin'), { recursive: true });
-      await writeFile(join(binarySource, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'downloaded-tool', extensions: { 'ai.xopc': { setup: { resources: [{ id: 'tool', url: `${origin}/binary`, sha256: createHash('sha256').update(resourceTool).digest('hex'), executable: true }] } } } }));
-      await writeFile(join(binarySource, '.mcp.json'), JSON.stringify({ mcpServers: { resource: { command: '${PLUGIN_RESOURCES}/tool' } } }));
-      const binaryPlan = await pluginRequest('/api/extensions/inspect', 'POST', { source: binarySource });
-      expect(binaryPlan.capabilities.some((capability: string) => capability.startsWith('runtime.resource:'))).toBe(true);
-      const binary = await pluginRequest('/api/extensions/install', 'POST', { source: binarySource, reviewHash: binaryPlan.reviewHash, setup: true });
-      const binaryPath = `/api/extensions/agent-plugins/${binary.pluginId}`;
-      let binaryJob = await pluginRequest(`${binaryPath}/setup`);
-      binaryJob = await pluginRequest(`${binaryPath}/setup`, 'POST', { action: 'prepare', expectedRevision: binaryJob.revision });
-      expect(binaryJob.connections[0]).toMatchObject({ state: 'connected', toolCount: 1 });
-      await pluginRequest(`${binaryPath}/setup`, 'POST', { action: 'complete', expectedRevision: binaryJob.revision, workspacePaths: [root] });
-      const prepared = await prepareNativeMcpConfig(config, root, 'main');
-      expect(prepared.servers.map(server => server.name)).toContain(binary.components.mcp[0].id);
-      await invokePreparedTool(prepared, root, binary.components.mcp[0].id);
-      expect((await prepareNativeMcpConfig(config, join(root, 'different-workspace'), 'main')).servers.some(server => server.name === binary.components.mcp[0].id)).toBe(false);
-    }
 
   } finally {
     for (const id of pending) await request(`/auth/${id}`, 'DELETE').catch(() => {});

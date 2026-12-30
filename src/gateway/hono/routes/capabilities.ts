@@ -29,14 +29,13 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
   registerMobileCapabilityActions(authenticated, deps);
 
   authenticated.get('/api/capabilities/mobile-catalog', async (c) => {
-    const requested = c.req.query('category') ?? 'plugins';
+    const requested = c.req.query('category') ?? 'skills';
     const category = mobileCapabilityCategories.find(value => value === requested);
     if (!category) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown capability category' } }, 400);
     const locale = c.req.query('locale') ?? c.req.header('Accept-Language') ?? 'en';
     const loader = service.getExtensionLoader();
     const payload = await listCapabilities({
       config: service.currentConfig,
-      extensions: category === 'plugins' ? loader?.discoverExtensions() ?? [] : undefined,
       skills: category === 'skills' ? service.marketplace.getSkillsApi().catalog : [],
       channelSnapshot: category === 'channels' ? (loader?.getManifestSnapshot() ?? undefined) : undefined,
       runningChannels: category === 'channels' ? new Set(service.getRunningChannelIds()) : undefined,

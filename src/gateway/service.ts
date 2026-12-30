@@ -1647,8 +1647,6 @@ export class GatewayService {
     this.noteRecordingLiveStreams.close();
     this.noteRecordings.close();
     this.managedBrowserLive.close();
-    const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');
-    cancelAllPluginCliAuthorizations();
     this.mcpRunCallbacks?.stop();
     this.mcpRunCallbacks = null;
     this.taskRunDispatcher?.stop();

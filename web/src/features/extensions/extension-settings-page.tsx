@@ -24,13 +24,13 @@ export function ExtensionSettingsPage() {
   const extensions = useExtensions();
 
   if (!extensionId) {
-    return <ResourceUnavailable kind="plugin" backTo="/capabilities/extensions" />;
+    return <ResourceUnavailable kind="plugin" backTo="/settings/overview" />;
   }
 
   const extension = extensions.find((ext) => ext.id === extensionId);
   if (!extension) {
     return (
-      <ResourceUnavailable kind="plugin" backTo="/capabilities/extensions" />
+      <ResourceUnavailable kind="plugin" backTo="/settings/overview" />
     );
   }
 
@@ -46,7 +46,7 @@ export function ExtensionSettingsPage() {
 
   if (!hasAutoForm && !hasIframe && !hasProviderCredentialsUi) {
     return (
-      <ResourceUnavailable kind="plugin-settings" backTo="/capabilities/extensions" />
+      <ResourceUnavailable kind="plugin-settings" backTo="/settings/overview" />
     );
   }
 

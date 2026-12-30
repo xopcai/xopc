@@ -74,7 +74,7 @@ struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
 }
 
 enum CapabilityCategory: String, CaseIterable, Identifiable, Sendable {
-    case plugins, skills, connections, devices, agents, channels
+    case skills, connections, devices, agents, channels
 
     var id: String {
         rawValue
@@ -82,7 +82,6 @@ enum CapabilityCategory: String, CaseIterable, Identifiable, Sendable {
 
     var titleKey: String {
         switch self {
-        case .plugins: "capability_plugins"
         case .skills: "capability_skills"
         case .connections: "capability_connections"
         case .devices: "device_connection_devices"
@@ -93,7 +92,6 @@ enum CapabilityCategory: String, CaseIterable, Identifiable, Sendable {
 
     var title: LocalizedStringResource {
         switch self {
-        case .plugins: "capability_plugins"
         case .skills: "capability_skills"
         case .connections: "capability_connections"
         case .devices: "device_connection_devices"
@@ -104,7 +102,6 @@ enum CapabilityCategory: String, CaseIterable, Identifiable, Sendable {
 
     var symbol: String {
         switch self {
-        case .plugins: "puzzlepiece"
         case .skills: "checklist"
         case .connections: "link"
         case .devices: "iphone"
@@ -179,7 +176,7 @@ struct CapabilitiesView: View {
         self.onOpenDeviceChat = onOpenDeviceChat
         self.onShareDeviceFile = onShareDeviceFile
         self.onPairDevice = onPairDevice
-        category = initialCategory.flatMap(CapabilityCategory.init(rawValue:)) ?? .plugins
+        category = initialCategory.flatMap(CapabilityCategory.init(rawValue:)) ?? .skills
     }
 
     var body: some View {
@@ -470,7 +467,7 @@ struct CapabilitiesView: View {
         case "attention": return category == .connections ? "auth_expired" : "account_missing"
         case "configured": return "account_missing"
         case "disabled": return "disabled"
-        case "available": return category == .plugins ? "not_installed" : "account_missing"
+        case "available": return "account_missing"
         default: return nil
         }
     }
@@ -488,7 +485,7 @@ struct CapabilitiesView: View {
     }
 
     private func rowActionKey(for item: CapabilityCatalogItem) -> String? {
-        guard category == .connections || category == .plugins || category == .channels else { return nil }
+        guard category == .connections || category == .channels else { return nil }
         switch effectiveStatus(for: item) {
         case "auth_expired": return "capability_action_renew"
         case "account_missing": return "capability_action_connect"

@@ -103,7 +103,6 @@ export function getSlashCommands(
     { name: 'diff', description: 'Inspect staged, unstaged and untracked changes' },
     { name: 'skills', description: 'Browse skills and insert a skill command' },
     { name: 'mcp', description: 'Manage MCP connections, tools and sign-in' },
-    { name: 'plugins', description: 'Install, update, authorize and manage plugins' },
     { name: 'subagents', description: 'Watch delegated work or /subagents stop <id>' },
     { name: 'terminal', description: 'Attach a running PTY job; Ctrl+] detaches' },
     { name: 'ps', description: 'List background jobs or inspect /ps <id>' },
@@ -455,7 +454,6 @@ export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: strin
       case 'raw':
       case 'skills':
       case 'mcp':
-      case 'plugins':
       case 'subagents':
       case 'terminal':
       case 'ps':

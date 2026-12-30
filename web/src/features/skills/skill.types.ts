@@ -69,7 +69,6 @@ export interface SkillMarkdownPreviewPayload {
 }
 
 export interface SkillCatalogEntry {
-  plugin?: { id: string; name: string; title?: string; authorizationStatus: string; active: boolean; readiness: string };
   directoryId: string;
   name: string;
   description: string;
@@ -77,7 +76,7 @@ export interface SkillCatalogEntry {
   /** Category derived from parent directory (e.g. skills/creative/chat-charts → 'creative') */
   category?: string;
   source: 'builtin' | 'workspace' | 'global' | 'extra';
-  origin: `plugin:${string}` | 'extra' | 'bundled' | 'agents-global' | 'agents-workspace' | 'custom-global' | 'xopc-global' | 'xopc-workspace';
+  origin: 'extra' | 'bundled' | 'agents-global' | 'agents-workspace' | 'custom-global' | 'xopc-global' | 'xopc-workspace';
   path: string;
   managed: boolean;
   writable: boolean;

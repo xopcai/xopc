@@ -50,12 +50,7 @@ export function selectSkillsVisibleInPrompt(
   return list;
 }
 
-const PLUGIN_PROMPT_RETENTION_PRIORITY = 400;
-
 function promptRetentionPriority(skill: Skill): number {
-  if (skill.origin?.id?.startsWith('plugin:')) {
-    return PLUGIN_PROMPT_RETENTION_PRIORITY;
-  }
   return skill.origin?.priority ?? 0;
 }
 

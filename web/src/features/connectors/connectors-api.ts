@@ -405,7 +405,7 @@ export async function fetchStoreConnectorCatalog(params?: {
 
 export type RecommendedStoreConnection = {
   name: string;
-  type: 'connector' | 'plugin';
+  type: 'connector';
   displayName: string;
   description: string;
   iconUrl?: string;

@@ -1871,7 +1871,7 @@ export async function runTui(opts: TuiOptions): Promise<TuiResult> {
 
   const runControlCommand = async (name: string, args: string): Promise<string | undefined> => {
     const version = sessionVersion();
-    if (name === 'mcp' || name === 'plugins') { await capabilityControls(name, args); return; }
+    if (name === 'mcp') { await capabilityControls('mcp', args); return; }
     if (name === 'cd') {
       if (!args.trim()) throw new Error('Usage: /cd <workspace-path-on-execution-host>');
       if (state.activeRunId) throw new Error('Stop the run before changing workspaces.');

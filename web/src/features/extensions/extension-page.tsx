@@ -121,7 +121,7 @@ export function ExtensionPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, extension, extensionId, matchingLocalApp, page, setPageHeader, zh]);
 
-  const unavailableBackTo = isLocalApp ? '/apps' : '/capabilities/extensions';
+  const unavailableBackTo = '/apps';
 
   if (!extensionId) {
     return <ResourceUnavailable kind="plugin" backTo={unavailableBackTo} />;
@@ -149,7 +149,7 @@ export function ExtensionPage() {
 
   if (!page) {
     return (
-      <ResourceUnavailable kind="plugin" backTo="/capabilities/extensions" />
+      <ResourceUnavailable kind="plugin" backTo="/apps" />
     );
   }
 

@@ -6,7 +6,6 @@ import type { AuthenticatedRouteDeps } from './deps.js';
 import { createAgentsPanelHandler } from './mobile-capability-panels/agents-panel.js';
 import { createChannelsPanelHandler } from './mobile-capability-panels/channels-panel.js';
 import { createConnectionsPanelHandler } from './mobile-capability-panels/connections-panel.js';
-import { createPluginsPanelHandler } from './mobile-capability-panels/plugins-panel.js';
 import { createSkillsPanelHandler } from './mobile-capability-panels/skills-panel.js';
 import {
   schema,
@@ -34,7 +33,6 @@ export function registerMobileCapabilityPanels(
   const skill = createSkillsPanelHandler(service, skillMarket);
   const agent = createAgentsPanelHandler(service);
   const connection = createConnectionsPanelHandler(service, drafts);
-  const plugin = createPluginsPanelHandler(service);
   const channel = createChannelsPanelHandler(service);
 
   const handle = (write: boolean) => async (c: Context) => {
@@ -57,9 +55,6 @@ export function registerMobileCapabilityPanels(
           break;
         case 'connections':
           payload = await connection(c, id, t, command);
-          break;
-        case 'plugins':
-          payload = await plugin(c, id, t, command);
           break;
         case 'channels':
           payload = await channel(c, id, t, command);

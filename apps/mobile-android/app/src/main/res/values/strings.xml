@@ -1138,7 +1138,6 @@
     <string name="project_add_item">Add to project</string>
     <string name="project_save_error">Could not save project changes</string>
     <string name="capability_disabled">Disabled</string>
-    <string name="capability_plugins">Plugins</string>
     <string name="capability_skills">Skills</string>
     <string name="capability_connections">Connections</string>
     <string name="capability_devices">Devices</string>
@@ -1172,7 +1171,6 @@
     <string name="capability_action_connect">Connect</string>
     <string name="capability_action_install">Install</string>
     <string name="capability_action_inspect">Inspect</string>
-    <string name="capability_search_plugins">Find and install plugins</string>
     <string name="capability_skill_market">Skill store</string>
     <string name="capability_search_installed_skills">Search installed skills</string>
     <string name="capability_agent_setup_prompt">Help me create an assistant or expert. Ask what it should do.</string>
@@ -1797,17 +1795,12 @@
   <string name="cloud_access_revoked_hint">Cloud access for this account has been suspended.</string>
   <string name="connect_apps_title">Connect Apps</string>
   <string name="connect_apps_connected_pill">%1$d Connected</string>
-  <string name="connect_apps_installed_title">Connected &amp; Installed</string>
+  <string name="connect_apps_installed_title">Connected</string>
   <string name="connect_apps_tab_all">All</string>
   <string name="connect_apps_tab_device">This Device</string>
   <string name="connect_apps_tab_connections">Connectors</string>
-  <string name="connect_apps_tab_plugins">Plugins</string>
-  <string name="connect_apps_kind_connector">Connector</string>
-  <string name="connect_apps_kind_plugin">Plugin</string>
   <string name="connect_apps_cta_connect">Connect</string>
-  <string name="connect_apps_cta_install">Install</string>
   <string name="connect_apps_cta_connected">Connected</string>
-  <string name="connect_apps_cta_installed">Installed</string>
   <string name="connect_apps_cta_attention">Needs attention</string>
   <string name="connect_apps_cta_allow">Allow</string>
   <string name="connect_apps_cta_enabled">Enabled</string>
@@ -1817,9 +1810,8 @@
   <string name="connect_apps_device_toggle_error">Could not update device permission. Try again.</string>
   <string name="connect_apps_add_custom_mcp">Add custom MCP</string>
   <string name="connect_apps_add_custom_mcp_desc">Connect a custom MCP server URL</string>
-  <string name="connect_apps_search_placeholder">Search connectors, plugins, and device</string>
+  <string name="connect_apps_search_placeholder">Search connectors and device</string>
   <string name="connect_apps_installed_connectors">External Connectors</string>
-  <string name="connect_apps_installed_plugins">Installed Plugins</string>
   <string name="connect_apps_installed_device">Enabled on This Device</string>
   <string name="connect_apps_installed_empty">No apps or device capabilities connected yet</string>
   <string name="connect_apps_back">Back</string>

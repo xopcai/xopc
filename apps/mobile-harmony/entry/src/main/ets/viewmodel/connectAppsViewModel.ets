@@ -14,7 +14,7 @@ import { gatewaySession } from '../service/gatewaySession';
 
 export interface XopcConnectAppsPreviewItem {
   id: string;
-  category: 'connections' | 'plugins' | 'device';
+  category: 'connections' | 'device';
   name: string;
   iconUrl?: string;
 }
@@ -36,7 +36,7 @@ export function effectiveCapabilityStatus(category: string, item: XopcCapability
   if (item.group === 'attention') return category === 'connections' ? 'auth_expired' : 'account_missing';
   if (item.group === 'configured') return 'account_missing';
   if (item.group === 'disabled') return 'disabled';
-  if (item.group === 'available') return category === 'plugins' ? 'not_installed' : 'account_missing';
+  if (item.group === 'available') return 'account_missing';
   return '';
 }
 
@@ -55,10 +55,7 @@ export function classifyConnectCapability(
   if (status === 'disabled' || item.group === 'disabled') return 'disabled';
   if (status === 'auth_expired' || status === 'device_offline' || item.group === 'attention') return 'attention';
   if (status === 'ready') return 'ready';
-  if (
-    item.group === 'configured'
-    || (category === 'plugins' && item.group === 'installed' && status === 'account_missing')
-  ) {
+  if (item.group === 'configured') {
     return 'configured';
   }
   if (item.group === 'connected' || item.group === 'installed') return 'ready';
@@ -79,14 +76,8 @@ export function isConnectorConnected(item: XopcCapabilityItem): boolean {
   return state === 'ready' || state === 'attention';
 }
 
-export function isPluginInstalled(item: XopcCapabilityItem): boolean {
-  const state = classifyConnectCapability('plugins', item);
-  return state === 'ready' || state === 'attention';
-}
-
 export function selectConnectAppsPreviewItems(
   connections: XopcCapabilityItem[],
-  plugins: XopcCapabilityItem[],
   enabledDeviceCapabilities: XopcReportedCapability[] = [],
   limit: number = 3,
 ): XopcConnectAppsPreviewItem[] {
@@ -101,16 +92,6 @@ export function selectConnectAppsPreviewItems(
       attentionConnectors.push({ id: item.id, category: 'connections', name: item.name, iconUrl: item.iconUrl });
     }
   }
-  const readyPlugins: XopcConnectAppsPreviewItem[] = [];
-  const attentionPlugins: XopcConnectAppsPreviewItem[] = [];
-  for (const item of plugins) {
-    const state = classifyConnectCapability('plugins', item);
-    if (state === 'ready') {
-      readyPlugins.push({ id: item.id, category: 'plugins', name: item.name, iconUrl: item.iconUrl });
-    } else if (state === 'attention') {
-      attentionPlugins.push({ id: item.id, category: 'plugins', name: item.name, iconUrl: item.iconUrl });
-    }
-  }
   const enabledDevices: XopcConnectAppsPreviewItem[] = [];
   for (const cap of enabledDeviceCapabilities) {
     if (cap.allowed) {
@@ -119,10 +100,8 @@ export function selectConnectAppsPreviewItems(
   }
   const maxCount = Math.max(0, limit);
   return readyConnectors
-    .concat(readyPlugins)
     .concat(enabledDevices)
     .concat(attentionConnectors)
-    .concat(attentionPlugins)
     .slice(0, maxCount);
 }
 
@@ -162,13 +141,11 @@ export function matchesCustomMcpQuery(
 @ObservedV2
 export class XopcConnectAppsViewModel {
   @Trace connections: XopcCapabilityItem[] = [];
-  @Trace plugins: XopcCapabilityItem[] = [];
   @Trace deviceConnections?: XopcDeviceConnections;
   @Trace loading: boolean = false;
   @Trace loaded: boolean = false;
   @Trace error: string = '';
   @Trace connectionsError: boolean = false;
-  @Trace pluginsError: boolean = false;
   @Trace devicesError: boolean = false;
   @Trace busyDeviceTool: string = '';
   private generation: number = 0;
@@ -180,10 +157,6 @@ export class XopcConnectAppsViewModel {
 
   @Computed get connectedConnectors(): XopcCapabilityItem[] {
     return this.visibleConnections.filter((item: XopcCapabilityItem): boolean => isConnectorConnected(item));
-  }
-
-  @Computed get installedPlugins(): XopcCapabilityItem[] {
-    return this.plugins.filter((item: XopcCapabilityItem): boolean => isPluginInstalled(item));
   }
 
   @Computed get currentDevice(): XopcConnectedDevice | undefined {
@@ -201,15 +174,15 @@ export class XopcConnectAppsViewModel {
   }
 
   @Computed get connectedTotalCount(): number {
-    return this.connectedConnectors.length + this.installedPlugins.length + this.enabledDeviceCapabilities.length;
+    return this.connectedConnectors.length + this.enabledDeviceCapabilities.length;
   }
 
   @Computed get previewItems(): XopcConnectAppsPreviewItem[] {
-    return selectConnectAppsPreviewItems(this.connections, this.plugins, this.enabledDeviceCapabilities, 3);
+    return selectConnectAppsPreviewItems(this.connections, this.enabledDeviceCapabilities, 3);
   }
 
   @Computed get hasPartialError(): boolean {
-    return this.connectionsError || this.pluginsError || this.devicesError;
+    return this.connectionsError || this.devicesError;
   }
 
   reset(): void {
@@ -220,13 +193,11 @@ export class XopcConnectAppsViewModel {
 
   private resetState(): void {
     this.connections = [];
-    this.plugins = [];
     this.deviceConnections = undefined;
     this.loading = false;
     this.loaded = false;
     this.error = '';
     this.connectionsError = false;
-    this.pluginsError = false;
     this.devicesError = false;
     this.busyDeviceTool = '';
   }
@@ -272,34 +243,26 @@ export class XopcConnectAppsViewModel {
     this.loading = true;
     this.error = '';
     let connFailed = false;
-    let pluginFailed = false;
     let deviceFailed = false;
     try {
       const connPromise = loadCapabilities('connections').catch((): XopcCapabilityPage | undefined => {
         connFailed = true;
         return undefined;
       });
-      const pluginPromise = loadCapabilities('plugins').catch((): XopcCapabilityPage | undefined => {
-        pluginFailed = true;
-        return undefined;
-      });
       const devicePromise = loadDeviceConnections().catch((): XopcDeviceConnections | undefined => {
         deviceFailed = true;
         return undefined;
       });
-      const results = await Promise.all([connPromise, pluginPromise, devicePromise]);
+      const results = await Promise.all([connPromise, devicePromise]);
       if (generation !== this.generation || rev !== gatewaySession.connectionRevision()) return;
       const connPage = results[0];
-      const pluginPage = results[1];
-      const devices = results[2];
+      const devices = results[1];
       if (connPage) this.connections = connPage.items;
-      if (pluginPage) this.plugins = pluginPage.items;
       if (devices) this.deviceConnections = devices;
       this.connectionsError = connFailed;
-      this.pluginsError = pluginFailed;
       this.devicesError = deviceFailed;
-      this.loaded = this.loaded || !!(connPage || pluginPage || devices);
-      this.error = (connFailed && pluginFailed && deviceFailed) ? 'LOAD_FAILED' : '';
+      this.loaded = this.loaded || !!(connPage || devices);
+      this.error = (connFailed && deviceFailed) ? 'LOAD_FAILED' : '';
     } finally {
       if (generation === this.generation) {
         this.loading = false;

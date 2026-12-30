@@ -381,7 +381,7 @@ export interface TuiJobClient {
   ): Promise<TuiJobStreamSession>;
 }
 
-/** Models, agents, MCP, skills, plugins, and worktree management contract. */
+/** Models, agents, MCP, skills, and worktree management contract. */
 export interface TuiCapabilityClient {
   manageCapability(conversationId: string, command: TuiManagementCommand): Promise<unknown>;
   listCapabilities(conversationId: string, kind: TuiCapabilityKind): Promise<TuiCapability[]>;

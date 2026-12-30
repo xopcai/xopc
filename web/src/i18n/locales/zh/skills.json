@@ -34,8 +34,6 @@
     "marketplaceEmptySearchClear": "清除搜索",
     "marketplaceInstall": "安装",
     "previewUseInChat": "使用",
-    "authorize": "授权",
-    "managePlugin": "管理插件",
     "detailTechnicalInfo": "技术信息",
     "detailPath": "路径",
     "previewUseInChatBusy": "安装中…",
@@ -62,7 +60,6 @@
     "noDisabledSkills": "当前列表中没有停用的技能。",
     "filterGlobal": "全局",
     "filterWorkspace": "工作区",
-    "filterPlugin": "插件",
     "filterExtra": "额外目录",
     "installCta": "手动安装",
     "installModalTitle": "安装技能",
@@ -97,7 +94,6 @@
       "agentsWorkspace": "智能体（工作区，只读）",
       "workspace": "工作区",
       "global": "全局",
-      "plugin": "插件",
       "extra": "额外目录"
     },
     "col": {

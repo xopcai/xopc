@@ -309,7 +309,7 @@ export function createDefaultMcpAppRuntimeBridge(deps: AuthenticatedRouteDeps): 
           }
         : undefined;
 
-      const transportFactory = createXopcMcpTransport({ probe: true }, loaded.assertPluginCallAccess);
+      const transportFactory = createXopcMcpTransport({ probe: true });
       const transport = transportFactory(entry, workspaceDir, authProvider);
       const client = new McpClient({
         name: 'xopc-mcp-apps',

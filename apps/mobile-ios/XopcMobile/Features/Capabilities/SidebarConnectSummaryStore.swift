@@ -21,7 +21,6 @@ enum ConnectAppsCategory: String, CaseIterable, Identifiable, Sendable {
     case all
     case device
     case connections
-    case plugins
 
     var id: String {
         rawValue
@@ -31,13 +30,11 @@ enum ConnectAppsCategory: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 final class SidebarConnectSummaryStore: ObservableObject {
     @Published var connections: [CapabilityCatalogItem] = []
-    @Published var plugins: [CapabilityCatalogItem] = []
     @Published var deviceCatalog: DeviceConnectionCatalog?
     @Published var isLoading = false
     @Published var hasLoadedOnce = false
     @Published var loadError = false
     @Published var connectionsFailed = false
-    @Published var pluginsFailed = false
     @Published var devicesFailed = false
     @Published var mutatingCapabilityName: String?
     @Published var deviceErrorMessage: String?
@@ -47,7 +44,7 @@ final class SidebarConnectSummaryStore: ObservableObject {
     private var activeRequestID: UUID?
 
     var hasPartialLoadFailure: Bool {
-        !loadError && (connectionsFailed || pluginsFailed || devicesFailed)
+        !loadError && (connectionsFailed || devicesFailed)
     }
 
     func configure(scope: String) {
@@ -55,13 +52,11 @@ final class SidebarConnectSummaryStore: ObservableObject {
         currentScope = scope
         activeRequestID = nil
         connections = []
-        plugins = []
         deviceCatalog = nil
         isLoading = false
         hasLoadedOnce = false
         loadError = false
         connectionsFailed = false
-        pluginsFailed = false
         devicesFailed = false
         mutatingCapabilityName = nil
         deviceErrorMessage = nil
@@ -98,21 +93,14 @@ final class SidebarConnectSummaryStore: ObservableObject {
         Self.sortConnectedFirst(visibleConnections.filter { Self.isConnectedConnector($0) }, category: .connections)
     }
 
-    var installedPlugins: [CapabilityCatalogItem] {
-        Self.sortConnectedFirst(plugins.filter { Self.isInstalledPlugin($0) }, category: .plugins)
-    }
-
     var totalConnectedCount: Int {
-        connectedConnectors.count + installedPlugins.count + enabledDeviceCapabilities.count
+        connectedConnectors.count + enabledDeviceCapabilities.count
     }
 
     var previewItems: [SidebarConnectPreviewItem] {
         let readyConnectors = connectedConnectors
             .filter { !Self.needsAttention($0, category: .connections) }
             .map { SidebarConnectPreviewItem(id: "conn:\($0.id)", name: $0.name, iconUrl: $0.iconUrl, symbol: "link") }
-        let readyPlugins = installedPlugins
-            .filter { !Self.needsAttention($0, category: .plugins) }
-            .map { SidebarConnectPreviewItem(id: "plug:\($0.id)", name: $0.name, iconUrl: $0.iconUrl, symbol: "puzzlepiece") }
         let enabledDeviceTiles = enabledDeviceCapabilities.map {
             SidebarConnectPreviewItem(
                 id: "dev:\($0.name)",
@@ -125,10 +113,7 @@ final class SidebarConnectSummaryStore: ObservableObject {
         let attentionConnectors = connectedConnectors
             .filter { Self.needsAttention($0, category: .connections) }
             .map { SidebarConnectPreviewItem(id: "conn:\($0.id)", name: $0.name, iconUrl: $0.iconUrl, symbol: "link") }
-        let attentionPlugins = installedPlugins
-            .filter { Self.needsAttention($0, category: .plugins) }
-            .map { SidebarConnectPreviewItem(id: "plug:\($0.id)", name: $0.name, iconUrl: $0.iconUrl, symbol: "puzzlepiece") }
-        return Array((readyConnectors + readyPlugins + enabledDeviceTiles + attentionConnectors + attentionPlugins).prefix(3))
+        return Array((readyConnectors + enabledDeviceTiles + attentionConnectors).prefix(3))
     }
 
     func refresh(using configuration: GatewayConfiguration, locale: Locale) async {
@@ -146,15 +131,13 @@ final class SidebarConnectSummaryStore: ObservableObject {
         let localeID = locale.identifier
 
         async let connectionsResult = fetchCatalog(client: client, category: "connections", localeID: localeID)
-        async let pluginsResult = fetchCatalog(client: client, category: "plugins", localeID: localeID)
         async let devicesResult = fetchDevices(client: client)
 
-        let (loadedConnections, loadedPlugins, loadedDevices) = await (connectionsResult, pluginsResult, devicesResult)
+        let (loadedConnections, loadedDevices) = await (connectionsResult, devicesResult)
         guard !Task.isCancelled, activeRequestID == requestID, currentScope == scope else { return }
 
         applyRefreshResults(
             connections: loadedConnections,
-            plugins: loadedPlugins,
             devices: loadedDevices
         )
     }
@@ -203,7 +186,6 @@ final class SidebarConnectSummaryStore: ObservableObject {
         isLoading = true
         loadError = false
         connectionsFailed = false
-        pluginsFailed = false
         devicesFailed = false
         clearDeviceError()
         return requestID
@@ -211,7 +193,6 @@ final class SidebarConnectSummaryStore: ObservableObject {
 
     private func applyRefreshResults(
         connections loadedConnections: [CapabilityCatalogItem]?,
-        plugins loadedPlugins: [CapabilityCatalogItem]?,
         devices loadedDevices: DeviceConnectionCatalog?
     ) {
         var anySucceeded = false
@@ -221,13 +202,6 @@ final class SidebarConnectSummaryStore: ObservableObject {
             anySucceeded = true
         } else {
             connectionsFailed = true
-        }
-        if let loadedPlugins {
-            plugins = loadedPlugins
-            pluginsFailed = false
-            anySucceeded = true
-        } else {
-            pluginsFailed = true
         }
         if let loadedDevices {
             deviceCatalog = loadedDevices
@@ -335,7 +309,7 @@ extension SidebarConnectSummaryStore {
         case "disabled":
             return "disabled"
         case "available":
-            return category == .plugins ? "not_installed" : "account_missing"
+            return "account_missing"
         default:
             return ""
         }
@@ -352,7 +326,7 @@ extension SidebarConnectSummaryStore {
         if status == "ready" {
             return .ready
         }
-        if item.group == "configured" || (category == .plugins && item.group == "installed" && status == "account_missing") {
+        if item.group == "configured" {
             return .configured
         }
         if item.group == "connected" || item.group == "installed" {
@@ -364,11 +338,6 @@ extension SidebarConnectSummaryStore {
     static func isConnectedConnector(_ item: CapabilityCatalogItem) -> Bool {
         guard item.id != "mcp:setup" else { return false }
         let classification = classify(item, category: .connections)
-        return classification == .ready || classification == .attention
-    }
-
-    static func isInstalledPlugin(_ item: CapabilityCatalogItem) -> Bool {
-        let classification = classify(item, category: .plugins)
         return classification == .ready || classification == .attention
     }
 

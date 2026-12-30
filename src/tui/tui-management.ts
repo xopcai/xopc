@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-import { fetchRegistry } from '../extensions/marketplace.js';
 import { SessionEnvironmentService } from '../execution-environments/session-environment-service.js';
 import { LocalWorktreeManager } from '../execution-environments/local-worktree-manager.js';
 import { ExecutionEnvironmentStore } from '../execution-environments/store.js';
@@ -16,11 +15,6 @@ import { probeMcpConnection, startMcpAuthorization, getMcpAuthorization, submitM
 import { discoverMcpTools } from '../agent/mcp/tool-catalog.js';
 import { prepareNativeMcpConfig } from '../agent/mcp/native-mcp.js';
 import { createNativeMcpCredentials } from '../agent/mcp/credential-store.js';
-import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
-import { withAgentPluginSource } from '../extensions/agent-plugins/sources.js';
-import { agentPluginInventoryRow } from '../extensions/agent-plugins/inventory.js';
-import { PluginSetupService, setupActionSchema } from '../extensions/agent-plugins/setup.js';
-import { removePluginCredentials } from '../extensions/agent-plugins/credentials.js';
 import { evictAllEmbeddedSessionRunners } from '../agent/embedded/session-runner.js';
 
 export const tuiManagementSchema = z.discriminatedUnion('action', [
@@ -35,15 +29,6 @@ export const tuiManagementSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('mcp.auth'), id: z.string().uuid() }),
   z.strictObject({ action: z.literal('mcp.cancel'), id: z.string().uuid() }),
   z.strictObject({ action: z.literal('mcp.redirect'), id: z.string().uuid(), url: z.string().max(16384) }),
-  z.strictObject({ action: z.literal('plugin.catalog'), query: z.string().max(200).optional() }),
-  z.strictObject({ action: z.literal('plugin.inspect'), source: z.string().min(1).max(4096) }),
-  z.strictObject({ action: z.literal('plugin.install'), source: z.string().min(1).max(4096), reviewHash: z.string().min(1), replaceId: z.string().optional() }),
-  z.strictObject({ action: z.literal('plugin.get'), id: z.string().min(1) }),
-  z.strictObject({ action: z.literal('plugin.enable'), id: z.string().min(1), enabled: z.boolean() }),
-  z.strictObject({ action: z.literal('plugin.remove'), id: z.string().min(1), credentials: z.boolean().default(false) }),
-  z.strictObject({ action: z.literal('plugin.rollback'), id: z.string().min(1) }),
-  z.strictObject({ action: z.literal('plugin.setup'), id: z.string().min(1), command: setupActionSchema.optional() }),
-  z.strictObject({ action: z.literal('plugin.setup.get'), id: z.string().min(1) }),
 ]);
 export type TuiManagementCommand = z.infer<typeof tuiManagementSchema>;
 
@@ -98,37 +83,5 @@ export async function manageTuiCapability(input: { config: Config; workspace: st
       evictAllEmbeddedSessionRunners(); return null;
     }
   }
-  const store = new AgentPluginStore();
-  const setup = new PluginSetupService(store);
-  const refresh = () => { evictAllEmbeddedSessionRunners(); };
-  switch (command.action) {
-    case 'plugin.catalog': { const registry = await fetchRegistry(true); return registry.extensions.filter(entry => entry.packageType === 'plugin' && (!command.query || `${entry.name} ${entry.description ?? ''}`.toLowerCase().includes(command.query.toLowerCase()))); }
-    case 'plugin.inspect': return withAgentPluginSource(command.source, config, (source, _provenance, resolvedCommit, manifest) => ({ ...store.inspect(source, command.source, manifest), resolvedCommit }));
-    case 'plugin.install': {
-      const plugin = await withAgentPluginSource(command.source, config, (source, provenance, resolvedCommit, manifest) => store.install(source, {
-        reviewHash: command.reviewHash, sourceLabel: command.source, provenance, resolvedCommit, importManifest: manifest,
-        replace: Boolean(command.replaceId), stage: Boolean(command.replaceId), expectedId: command.replaceId }));
-      if (plugin.readiness !== 'blocked') setup.create(plugin.id, owner);
-      refresh(); return agentPluginInventoryRow(plugin);
-    }
-    case 'plugin.get': {
-      const plugin = store.pending(command.id) ?? store.get(command.id);
-      if (!plugin) throw new Error('Plugin not found'); return agentPluginInventoryRow(plugin);
-    }
-    case 'plugin.enable': {
-      const job = setup.get(command.id, owner);
-      if (command.enabled && job && job.state !== 'completed') throw new Error('Finish plugin setup before enabling.');
-      const plugin = store.setEnabled(command.id, command.enabled); refresh(); return agentPluginInventoryRow(plugin); }
-    case 'plugin.remove': { if (command.credentials) await removePluginCredentials(store, command.id); store.remove(command.id, false); refresh(); return null; }
-    case 'plugin.rollback': { const plugin = store.rollback(command.id); refresh(); return agentPluginInventoryRow(plugin); }
-    case 'plugin.setup.get': return setup.get(command.id, owner) ?? null;
-    case 'plugin.setup': {
-      if (!command.command) return setup.create(command.id, owner);
-      const result = command.command.action === 'prepare'
-        ? setup.startPrepare(command.id, owner, command.command.expectedRevision, config, workspace, command.command.idempotencyKey)
-        : await setup.act(command.id, owner, command.command, config, workspace);
-      refresh(); return result;
-    }
-    default: throw new Error('Unsupported capability action');
-  }
+  throw new Error('Unsupported capability action');
 }

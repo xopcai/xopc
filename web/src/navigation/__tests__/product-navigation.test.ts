@@ -25,18 +25,17 @@ describe('product navigation', () => {
     expect(space?.sections.map((section) => section.path)).toEqual(['/notes']);
   });
 
-  it('puts extensions first and uses it as the default capability destination', () => {
+  it('puts skills first and uses it as the default capability destination', () => {
     expect(PRODUCT_DOMAINS.find((domain) => domain.id === 'capabilities')?.sections.map((section) => section.id)).toEqual([
-      'capabilities-extensions',
       'capabilities-skills',
       'capabilities-connectors',
       'capabilities-devices',
       'capabilities-agents',
       'capabilities-channels',
     ]);
-    expect(PRODUCT_DOMAINS.find(domain => domain.id === 'capabilities')?.path).toBe('/capabilities/extensions');
-    expect(productSectionAtLocation('/capabilities')).toBe('capabilities-extensions');
-    expect(productSectionAtLocation('/capabilities/discover')).toBe('capabilities-extensions');
+    expect(PRODUCT_DOMAINS.find(domain => domain.id === 'capabilities')?.path).toBe('/capabilities/skills');
+    expect(productSectionAtLocation('/capabilities')).toBe('capabilities-skills');
+    expect(productSectionAtLocation('/capabilities/discover')).toBe('capabilities-skills');
   });
 
   it.each([
@@ -80,7 +79,7 @@ describe('product navigation', () => {
     expect(productSectionAtLocation('/notes/note-1')).toBe('space-library');
     expect(productSectionAtLocation('/space', '?view=favorites')).toBe('space-library');
     expect(productSectionAtLocation('/extensions/example/settings')).toBeNull();
-    expect(productSectionAtLocation('/capabilities/extensions')).toBe('capabilities-extensions');
+    expect(productSectionAtLocation('/capabilities/skills')).toBe('capabilities-skills');
   });
 
   it('keeps extension app pages outside the built-in product domains', () => {

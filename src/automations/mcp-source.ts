@@ -45,7 +45,7 @@ export async function prepareAutomationMcpSource(input: unknown, context: { conv
   if (!context.canConfigure || !session || session.agentId !== context.agentId
     || !connectorPrincipalForSession(context.conversationId!).isLocalOwner) return fail('An active owner conversation is required to prepare an automation source.');
   const config = structuredClone(context.readConfig()), server = serverFor(config, args.serverId);
-  if (!server?.url || server.enabled === false || isManagedConnectorServer(server) || server.xopcPlugin) {
+  if (!server?.url || server.enabled === false || isManagedConnectorServer(server)) {
     return fail('This workflow supports an enabled custom HTTP MCP connection. Managed connectors and account-specific bindings require their own adapter.');
   }
   const catalog = await discoverMcpTools(config, context.workspaceDir, args.serverId, { signal: context.signal });

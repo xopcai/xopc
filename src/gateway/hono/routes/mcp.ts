@@ -143,7 +143,7 @@ export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void
     return c.json({ ok: true, payload: {
       servers: Object.entries(merged.config.mcpServers).map(([id, server]) => {
         const check = getMcpConnectionCheck(server);
-        return { id, plugin: server.xopcPlugin,
+        return { id,
         lastCheck: check ? { checkedAt: check.checkedAt, toolCount: check.toolCount } : undefined,
         managed: isManagedConnectorServer(server),
         connectorId: isManagedConnectorServer(server) ? server.xopcConnector.connectorId : undefined,

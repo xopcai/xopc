@@ -19,7 +19,6 @@
     "connectors": "连接",
     "channels": "消息通道",
     "agents": "智能体",
-    "extensions": "插件",
     "logs": "诊断日志",
     "settingsAppearance": "偏好设置",
     "settingsOverview": "概览",
@@ -56,7 +55,6 @@
       "capabilities-connectors": "连接",
       "capabilities-devices": "设备",
       "capabilities-channels": "消息通道",
-      "capabilities-extensions": "插件",
       "apps-library": "应用",
       "me-overview": "记忆"
     },
@@ -372,7 +370,6 @@
     "routes": {
       "chatSubtitle": "打开对话",
       "agentsSubtitle": "管理智能体的职责和能力",
-      "extensionsSubtitle": "发现和管理插件",
       "localAppsSubtitle": "创建、调度并跨端使用你的个人应用",
       "usageSubtitle": "查看 AI 调用、Token 与估算费用",
       "logsSubtitle": "网关诊断日志",

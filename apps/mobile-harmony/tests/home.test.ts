@@ -14,7 +14,7 @@ describe('mobile route parser', () => {
     expect(mobileRoute('/capabilities/connections')).toEqual({ page: 'capabilities', itemId: 'connections' });
     expect(mobileRoute('/capabilities/connectors')).toEqual({ page: 'capabilities', itemId: 'connections' });
     for (const path of ['https://external.example', '//external.example', '/unknown', '/chat/%zz', '/chat/a/b',
-      '/tasks/..', '/tasks/.', '/automations?run=../x', '/notes?item=a%2Fb', '/chat', '/capabilities/unknown']) {
+      '/tasks/..', '/tasks/.', '/automations?run=../x', '/notes?item=a%2Fb', '/chat', '/capabilities/plugins', '/capabilities/unknown']) {
       expect(mobileRoute(path)).toBeUndefined();
     }
   });

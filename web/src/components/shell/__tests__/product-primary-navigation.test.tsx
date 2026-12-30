@@ -174,7 +174,7 @@ describe('flat product primary navigation', () => {
       '/tasks',
       '/notes',
       '/apps',
-      '/capabilities/extensions',
+      '/capabilities/skills',
     ]);
     expect(container.querySelector('a[href="/tasks"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
@@ -216,12 +216,12 @@ describe('flat product primary navigation', () => {
     ['/notes/note-1', '/notes'],
     ['/space', '/notes'],
     ['/apps/demo', '/apps'],
-    ['/capabilities/extensions', '/capabilities/extensions'],
-    ['/capabilities/skills', '/capabilities/extensions'],
-    ['/capabilities/connectors/service', '/capabilities/extensions'],
-    ['/capabilities/agents/main', '/capabilities/extensions'],
-    ['/capabilities/devices', '/capabilities/extensions'],
-    ['/capabilities/channels/telegram', '/capabilities/extensions'],
+    ['/capabilities/skills', '/capabilities/skills'],
+    ['/capabilities/skills', '/capabilities/skills'],
+    ['/capabilities/connectors/service', '/capabilities/skills'],
+    ['/capabilities/agents/main', '/capabilities/skills'],
+    ['/capabilities/devices', '/capabilities/skills'],
+    ['/capabilities/channels/telegram', '/capabilities/skills'],
   ])('highlights unified top-level entry for %s → %s', (path, expectedHref) => {
     renderAt(path, <SidebarNavItems />);
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe(expectedHref);
@@ -248,9 +248,9 @@ describe('flat product primary navigation', () => {
   });
 
   it('reorders visible sidebar items smoothly via pointer drag and persists across remount', () => {
-    renderAt('/capabilities/extensions', <SidebarNavItems />);
+    renderAt('/capabilities/skills', <SidebarNavItems />);
     const { visibleLinks } = mockSidebarGeometry();
-    const extensions = visibleLinks[3]; // /capabilities/extensions at index 3 (top: 214)
+    const extensions = visibleLinks[3]; // /capabilities/skills at index 3 (top: 214)
 
     // Drag Capabilities (index 3) up above Work (index 0, top: 100).
     dispatchPointer(extensions, 'pointerdown', { clientX: 60, clientY: 230 });
@@ -262,7 +262,7 @@ describe('flat product primary navigation', () => {
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/assistant',
-      '/capabilities/extensions',
+      '/capabilities/skills',
       '/tasks',
       '/notes',
       '/apps',
@@ -272,13 +272,13 @@ describe('flat product primary navigation', () => {
 
     act(unmount);
     container.remove();
-    renderAt('/capabilities/extensions', <SidebarNavItems collapsed />);
-    expect(container.querySelector('a[href="/capabilities/extensions"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
+    renderAt('/capabilities/skills', <SidebarNavItems collapsed />);
+    expect(container.querySelector('a[href="/capabilities/skills"]')?.nextElementSibling?.getAttribute('href')).toBe('/tasks');
   });
 
   it('avoids body style invalidation and repeated layout reads during pointer drag moves', () => {
     addMockExtensions(2);
-    renderAt('/capabilities/extensions', <SidebarNavItems />);
+    renderAt('/capabilities/skills', <SidebarNavItems />);
     const { visibleList, visibleLinks, moreBtn } = mockSidebarGeometry();
     const visibleRectSpy = vi.mocked(visibleList.getBoundingClientRect);
     const moreRectSpy = vi.mocked(moreBtn!.getBoundingClientRect);
@@ -331,7 +331,7 @@ describe('flat product primary navigation', () => {
       '/tasks',
       '/notes',
       '/apps',
-      '/capabilities/extensions',
+      '/capabilities/skills',
     ]);
 
     // Now drag Extra 0 back onto More trigger to demote & auto-contract back to 4.
@@ -461,7 +461,7 @@ describe('flat product primary navigation', () => {
 
     setInputValue(searchInput!, 'capabilit');
     const filteredLinks = [...document.body.querySelectorAll('[data-nav-popover-grid] a')];
-    expect(filteredLinks.map((link) => link.getAttribute('href'))).toEqual(['/capabilities/extensions']);
+    expect(filteredLinks.map((link) => link.getAttribute('href'))).toEqual(['/capabilities/skills']);
 
     // Dragging is disabled while search filtering is active.
     mockOverflowGridGeometry();
@@ -549,7 +549,7 @@ describe('flat product primary navigation', () => {
       '/tasks',
       '/notes',
       '/apps',
-      '/capabilities/extensions',
+      '/capabilities/skills',
     ]);
   });
 
@@ -597,7 +597,7 @@ describe('flat product primary navigation', () => {
     expect(extensionLink?.getAttribute('title')).toContain('My app');
     expect(extensionLink?.querySelector('[data-nav-custom-badge]')).not.toBeNull();
     // Built-in entries stay bare monochrome icons without the custom app badge.
-    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/capabilities/extensions"]');
+    const builtinLink = document.body.querySelector<HTMLAnchorElement>('[data-nav-popover-grid] a[href="/capabilities/skills"]');
     expect(builtinLink?.getAttribute('data-nav-custom-app')).toBeNull();
     expect(builtinLink?.querySelector('[data-nav-custom-badge]')).toBeNull();
     expect(document.body.textContent).not.toContain('Hidden page');

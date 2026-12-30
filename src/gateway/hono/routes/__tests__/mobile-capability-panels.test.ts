@@ -15,7 +15,6 @@ import { McpConversationSetup } from '../../../../agent/mcp/conversation-setup.j
 import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
 import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../../../connectors/__tests__/test-connector-fixtures.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
-import { AgentPluginStore } from '../../../../extensions/agent-plugins/store.js';
 import type { ExtensionMetadataSnapshot } from '../../../../extensions/extension-metadata-snapshot.js';
 import { closeXopcDatabase } from '../../../../storage/sqlite/connection.js';
 import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
@@ -225,79 +224,6 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     expect(customConnect.status).toBe(200);
     expect(readConfig().channels?.['custom-chat']).toMatchObject({ enabled: true, workspaceId: 'acme', apiKey: 'secret-key-value' });
     expect(JSON.stringify(customConnect.body)).not.toContain('secret-key-value');
-  });
-
-  it('surfaces plugin userConfig descriptions, required markers, authorization instructions, and helpUrl', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'xopc-mobile-plugin-guide-'));
-    tempDirs.push(dir);
-    mkdirSync(join(dir, '.codex-plugin'), { recursive: true });
-    writeFileSync(join(dir, '.codex-plugin/plugin.json'), JSON.stringify({
-      name: 'guided-plugin',
-      userConfig: {
-        region: { type: 'string', title: 'Service Region', description: 'Use us or eu based on your account.', required: true },
-        apiToken: { type: 'string', title: 'API Token', description: 'Generate under Account → API Keys.', required: true, sensitive: true },
-      },
-      extensions: {
-        'ai.xopc': {
-          setup: {
-            version: 1,
-            authorizations: [{
-              id: 'primary',
-              title: 'Primary Account',
-              description: 'Connect your workspace account to unlock tools.',
-              servers: ['svc'],
-              methods: [{
-                id: 'token-form',
-                title: 'API Token',
-                type: 'form',
-                fields: ['apiToken'],
-                instructions: ['Open the provider dashboard and create a read-only API token.'],
-                helpUrl: 'https://docs.example.com/api-token',
-              }],
-            }],
-          },
-        },
-      },
-    }));
-    writeFileSync(join(dir, '.mcp.json'), JSON.stringify({
-      mcpServers: { svc: { type: 'http', url: 'https://svc.example.com/mcp' } },
-    }));
-
-    const { getPanel, postPanel } = createPanelHarness();
-    const store = new AgentPluginStore();
-    const review = store.inspect(dir, 'test');
-    expect(review.diagnostics).toEqual([]);
-    const pluginId = store.install(dir, { reviewHash: review.reviewHash, sourceLabel: 'test' }).id;
-
-    // Before starting setup, preview steps inform the user what will happen
-    const beforeStart = await getPanel('plugins', pluginId, 'en');
-    expect(beforeStart.status).toBe(200);
-    expect(beforeStart.body.payload).toMatchObject({ steps: expect.any(Array) });
-    expect(beforeStart.body.payload.steps.length).toBeGreaterThanOrEqual(2);
-
-    // After starting & preparing, field descriptions, required markers, method instructions, and helpUrl surface
-    await postPanel('plugins', pluginId, { action: 'start' }, 'en');
-    await vi.waitFor(async () => {
-      const panel = (await getPanel('plugins', pluginId, 'en')).body.payload;
-      expect(panel.fields).toContainEqual(expect.objectContaining({
-        id: 'region',
-        description: 'Use us or eu based on your account.',
-        required: true,
-      }));
-    });
-    const configStep = (await getPanel('plugins', pluginId, 'en')).body.payload;
-    await postPanel('plugins', pluginId, { action: 'configure', revision: configStep.revision, values: { region: 'us' } }, 'en');
-    await vi.waitFor(async () => {
-      const panel = (await getPanel('plugins', pluginId, 'en')).body.payload;
-      expect(panel.steps).toContain('Connect your workspace account to unlock tools.');
-      expect(panel.steps).toContain('Open the provider dashboard and create a read-only API token.');
-      expect(panel.links).toContainEqual({ label: 'View setup guide', url: 'https://docs.example.com/api-token' });
-      expect(panel.fields).toContainEqual(expect.objectContaining({
-        id: 'apiToken',
-        description: 'Generate under Account → API Keys.',
-        required: true,
-      }));
-    });
   });
 
   it('surfaces connector field descriptions, Composio prerequisites on GET, stdio enable command, and safe MCP removal', async () => {

@@ -41,7 +41,7 @@ it('can leave the start action to the dialog footer', async () => {
   expect(document.body.textContent).toContain('在对话中使用');
   expect(document.querySelector('a')).toBeNull();
 });
-it.each(['plugin', 'connector', 'mcp'] as const)('builds localized plain-language introductions for %s', kind => {
+it.each(['connector', 'mcp'] as const)('builds localized plain-language introductions for %s', kind => {
   for (const zh of [true, false]) {
     const params = new URL(connectionUsagePath({ ...target, kind }, zh), 'http://localhost').searchParams;
     expect(params.get('draft')).toContain(target.name);

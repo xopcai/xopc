@@ -88,7 +88,6 @@ internal enum class MoreEntry(val id: String, val label: Int, val profile: Boole
   Automations("more-automations", R.string.progress_automations),
   Notes("more-notes", R.string.tab_notes),
   Library("more-library", R.string.library_title),
-  Plugins("more-capability-plugins", R.string.capability_plugins),
   Skills("more-capability-skills", R.string.capability_skills),
   Connections("more-capability-connections", R.string.capability_connections),
   Devices("more-capability-devices", R.string.capability_devices),
@@ -198,7 +197,6 @@ internal fun MobileMoreScreen(
       MoreEntry.Automations -> R.drawable.more_automations to MobileRoute.Automations
       MoreEntry.Notes -> R.drawable.more_notes to MobileRoute.NotesBrowse
       MoreEntry.Library -> R.drawable.more_library to MobileRoute.LibraryBrowse
-      MoreEntry.Plugins -> R.drawable.more_plugins to MobileRoute.Capabilities("plugins")
       MoreEntry.Skills -> R.drawable.more_skills to MobileRoute.Capabilities("skills")
       MoreEntry.Connections -> R.drawable.more_connections to MobileRoute.Capabilities("connections")
       MoreEntry.Devices -> R.drawable.more_devices to MobileRoute.Capabilities("devices")

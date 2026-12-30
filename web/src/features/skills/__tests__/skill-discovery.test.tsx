@@ -113,32 +113,8 @@ describe('skill discovery', () => {
     expect(container.querySelector('a')?.getAttribute('href')).toBe('/capabilities/skills');
   });
 
-  it('shows plugin skills for the plugin source deep link', async () => {
-    const entry = (name: string, source: SkillCatalogEntry['source'], origin: SkillCatalogEntry['origin']): SkillCatalogEntry => ({
-      directoryId: name,
-      name,
-      description: '',
-      source,
-      origin,
-      path: `/skills/${name}`,
-      managed: false,
-      writable: false,
-      enabled: true,
-      disableModelInvocation: false,
-    });
-    vi.mocked(getSkills).mockResolvedValue(skillsPayload([
-      entry('plugin-skill', 'global', 'plugin:sample'),
-      entry('global-skill', 'global', 'xopc-global'),
-      entry('extra-skill', 'extra', 'extra'),
-    ]));
-
-    await renderPage('/capabilities/skills?source=plugin');
-
-    expect(vm.catalogDisplayRows.map((row) => row.name)).toEqual(['plugin-skill']);
-  });
-
   it('clears installed-only filters when switching to Discover', async () => {
-    await renderPage('/capabilities/skills?source=plugin&status=disabled');
+    await renderPage('/capabilities/skills?source=global&status=disabled');
 
     await act(async () => vm.setMainTab('marketplace'));
 

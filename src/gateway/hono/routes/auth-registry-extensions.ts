@@ -3,7 +3,6 @@ import type { Hono } from 'hono';
 import { isBundledChannelExtension } from '../../../channels/bundled-channel-extensions.js';
 import type { Config as SurfaceConfig } from '../../../config/config-surface.js';
 import { validateExtensionConfig } from '../../../extensions/config-validation.js';
-import * as extensionMarketplace from '../../../extensions/marketplace.js';
 import { mergeActivationContext } from '../../../extensions/activation-context.js';
 import { ActivationPlanner } from '../../../extensions/activation-planner.js';
 import { getAllModels, getAvailableModels, type Model, type Api } from '../../../providers/index.js';
@@ -11,7 +10,6 @@ import { createOAuthHandler } from '../oauth.js';
 import { createOAuthAsyncHandler } from '../oauth-async.js';
 import { loadExtensionStore, saveExtensionStore } from '../lib/extension-store.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
-import { listAgentPluginInventory } from '../../../extensions/agent-plugins/inventory.js';
 import { ExtensionUiGrantInputSchema } from '@xopcai/gateway-contract';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/errors.js';
@@ -93,7 +91,7 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
   authenticated.get('/api/extensions', async (c) => {
     const loader = service.getExtensionLoader();
     if (!loader) {
-      return c.json({ extensions: listAgentPluginInventory() });
+      return c.json({ extensions: [] });
     }
 
     const registry = loader.getRegistry();
@@ -149,7 +147,7 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
           : undefined,
       };
     });
-    return c.json({ extensions: [...extensions, ...listAgentPluginInventory()] });
+    return c.json({ extensions });
   });
 
   const updateExtensionActivation = async (extensionId: string, enabled: boolean) => {
@@ -506,104 +504,6 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
       return c.json(
         { error: message, extensionId, path },
         timedOut ? 504 : 502,
-      );
-    }
-  });
-
-  authenticated.get('/api/marketplace', async (c) => {
-    const q = c.req.query('q');
-    const category = c.req.query('category');
-    try {
-      let extensions;
-      if (typeof q === 'string' && q.trim()) {
-        extensions = await extensionMarketplace.searchExtensions(q.trim());
-      } else if (typeof category === 'string' && category.trim()) {
-        extensions = await extensionMarketplace.listExtensions(category.trim());
-      } else {
-        const reg = await extensionMarketplace.fetchRegistry();
-        extensions = reg.extensions;
-      }
-      return c.json({ ok: true, extensions });
-    } catch (err) {
-      return c.json(
-        {
-          ok: false,
-          extensions: [],
-          error: err instanceof Error ? err.message : 'marketplace fetch failed',
-        },
-        500,
-      );
-    }
-  });
-
-  authenticated.get('/api/marketplace/packages/:pkgName', async (c) => {
-    const raw = c.req.param('pkgName');
-    if (!raw) {
-      return c.json({ ok: false, error: 'Missing package name' }, 400);
-    }
-    let pkgName: string;
-    try {
-      pkgName = decodeURIComponent(raw);
-    } catch {
-      return c.json({ ok: false, error: 'Invalid package name' }, 400);
-    }
-    try {
-      const payload = await service.marketplace.fetchExtensionPackageDetail(pkgName);
-      return c.json({ ok: true, payload });
-    } catch (err) {
-      return c.json(
-        { ok: false, error: err instanceof Error ? err.message : 'Marketplace request failed' },
-        502,
-      );
-    }
-  });
-
-  authenticated.post('/api/marketplace/install', strictRateLimitMiddleware, async (c) => {
-    let body: { name?: unknown; version?: unknown; overwrite?: unknown };
-    try {
-      body = (await c.req.json()) as typeof body;
-    } catch {
-      return c.json({ ok: false, error: 'Invalid JSON' }, 400);
-    }
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const version = typeof body.version === 'string' ? body.version.trim() : undefined;
-    const overwrite =
-      body.overwrite === true || body.overwrite === 'true' || body.overwrite === '1';
-    if (!name) {
-      return c.json(
-        { ok: false, error: 'Expected { name: string, version?: string, overwrite?: boolean }' },
-        400,
-      );
-    }
-    try {
-      const payload = await service.marketplace.installExtension({ name, version, overwrite });
-      return c.json({ ok: true, payload });
-    } catch (err) {
-      return c.json(
-        { ok: false, error: err instanceof Error ? err.message : 'Install failed' },
-        400,
-      );
-    }
-  });
-
-  authenticated.post('/api/marketplace/uninstall', strictRateLimitMiddleware, async (c) => {
-    let body: { extensionId?: unknown };
-    try {
-      body = (await c.req.json()) as typeof body;
-    } catch {
-      return c.json({ ok: false, error: 'Invalid JSON' }, 400);
-    }
-    const extensionId = typeof body.extensionId === 'string' ? body.extensionId.trim() : '';
-    if (!extensionId) {
-      return c.json({ ok: false, error: 'Expected { extensionId: string }' }, 400);
-    }
-    try {
-      const payload = await service.marketplace.uninstallExtension(extensionId);
-      return c.json({ ok: true, payload });
-    } catch (err) {
-      return c.json(
-        { ok: false, error: err instanceof Error ? err.message : 'Uninstall failed' },
-        400,
       );
     }
   });

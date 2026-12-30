@@ -238,7 +238,6 @@ extension ConnectAppsSheet {
         case .all: "connect_apps_tab_all"
         case .device: "connect_apps_tab_device"
         case .connections: "connect_apps_tab_connections"
-        case .plugins: "connect_apps_tab_plugins"
         }
     }
 

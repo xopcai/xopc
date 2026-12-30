@@ -145,7 +145,7 @@ private fun messageQuery(uri: URI): Map<String, String> {
   }
 }
 
-private val messageCapabilitySections = setOf("", "plugins", "skills", "connections", "devices", "agents", "channels")
+private val messageCapabilitySections = setOf("", "skills", "connections", "devices", "agents", "channels")
 
 private fun messageTarget(kind: String, id: String): ConversationTarget? {
   if (kind == "settings") {

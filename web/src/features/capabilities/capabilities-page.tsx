@@ -1,6 +1,5 @@
-import { pluginDetailPath } from './capability-links';
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { CapabilitiesSectionSwitcher } from '@/features/capabilities/capabilities-section-switcher';
@@ -27,8 +26,6 @@ const DeviceConnectionsPanel = lazy(() => import('@/features/endpoint-tools/devi
 const ConnectDeviceButton = lazy(() => import('@/features/endpoint-tools/device-connections-panel').then(module => ({ default: module.ConnectDeviceButton })));
 const CloudCompanionBridgePanel = lazy(() => import('@/features/settings/cloud-companion-bridge-panel').then(module => ({ default: module.CloudCompanionBridgePanel })));
 const CloudMobileDevicesCard = lazy(() => import('@/features/endpoint-tools/cloud-mobile-devices-card').then(module => ({ default: module.CloudMobileDevicesCard })));
-const PluginDetailsDialog = lazy(() => import('@/features/extensions/plugin-details-dialog').then(module => ({ default: module.PluginDetailsDialog })));
-const ExtensionsPage = lazy(() => import('@/features/extensions/extensions-page').then(module => ({ default: module.ExtensionsPage })));
 const AgentsPage = lazy(() => import('@/features/agents').then(module => ({ default: module.AgentsSettingsPanel })));
 const ChannelsPage = lazy(() => import('@/features/channels').then(module => ({ default: module.ChannelsSettingsPanel })));
 
@@ -54,21 +51,13 @@ export function CapabilitiesPage() {
   const copy = messageBundle.capabilitiesHub;
   const { section: sectionParam, detailId } = useParams<{ section?: string; detailId?: string }>();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const pluginId = searchParams.get('plugin');
-  const closePlugin = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('plugin');
-    next.delete('connect');
-    navigate({ search: next.toString() }, { replace: true, preventScrollReset: true });
-  };
   const parsedSection = parseCapabilitySection(sectionParam);
   const section = parsedSection ?? CAPABILITY_SECTIONS[0];
   const sectionTitle = messageBundle.productNavigation.sections[`capabilities-${section}`];
   const setPageHeader = usePageHeaderStore(state => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore(state => state.clearPageHeader);
   const [headerContribution, setHeaderContribution] = useState<{ section: CapabilitySection; value: CapabilityHeaderContribution | null }>({ section, value: null });
-  const currentContribution = section === 'extensions' && detailId ? null : headerContribution.section === section ? headerContribution.value : null;
+  const currentContribution = headerContribution.section === section ? headerContribution.value : null;
   const onHeaderActionChange = useCallback<CapabilityHeaderActionChange>((value) => {
     setHeaderContribution({ section, value });
   }, [section]);
@@ -88,7 +77,6 @@ export function CapabilitiesPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, cloudMode, currentContribution, hasToken, headerMain, language, section, setPageHeader]);
 
-  if (section === 'extensions' && detailId) return <Navigate replace to={pluginDetailPath(detailId, searchParams.get('from') === 'connections' ? 'connections' : searchParams.get('from') === 'skills' ? 'skills' : 'installed', searchParams.get('connect') === '1', searchParams.get('returnTo') ?? undefined)} />;
   if (!parsedSection) return <Navigate to={capabilityPath(CAPABILITY_SECTIONS[0])} replace />;
   if (section === 'connectors' && searchParams.get('tab') === 'devices') {
     const next = new URLSearchParams(searchParams);
@@ -122,9 +110,7 @@ export function CapabilitiesPage() {
           </section>
         ) : null}
         {section === 'channels' ? <ChannelsPage channelId={detailId} onHeaderActionChange={onHeaderActionChange} /> : null}
-        {section === 'extensions' ? <ExtensionsPage embedded onHeaderActionChange={onHeaderActionChange} /> : null}
       </Suspense>
-      {pluginId ? <Suspense fallback={null}><PluginDetailsDialog key={pluginId} pluginId={pluginId} initialConnect={searchParams.get('connect') === '1'} onClose={closePlugin} /></Suspense> : null}
     </div>
   );
 }

@@ -92,7 +92,7 @@ export class McpDiscovery {
           managedIntegrations: managed.map(match => ({
             ...match, managementPath: context.managementOrigin ? `${context.managementOrigin}/#${match.managementPath}` : match.managementPath,
           })),
-          instruction: 'Use the matching xopc plugin or connector before custom MCP. Try its existing tools first. If it needs installation or authorization for an owner chat task, pass the exact candidateRef to xopc_require_connection so the original objective resumes after setup. Use managementPath when no candidateRef or recovery tool is available. Do not create a duplicate custom MCP connection.',
+          instruction: 'Use the matching xopc connector before custom MCP. Try its existing tools first. If it needs installation or authorization for an owner chat task, pass the exact candidateRef to xopc_require_connection so the original objective resumes after setup. Use managementPath when no candidateRef or recovery tool is available. Do not create a duplicate custom MCP connection.',
         };
       }
       const query = `${args.serviceName} official MCP integration authentication`;

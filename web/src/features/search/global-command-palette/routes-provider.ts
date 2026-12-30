@@ -101,13 +101,6 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       ],
     },
     {
-      id: 'route:extensions',
-      title: m.nav.extensions,
-      subtitle: r.extensionsSubtitle,
-      path: capabilityPath('extensions'),
-      keywords: ['extension', 'plugin', 'addon'],
-    },
-    {
       id: 'route:local-apps',
       title: m.nav.localApps,
       subtitle: r.localAppsSubtitle,

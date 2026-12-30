@@ -1,4 +1,3 @@
-import { assertPluginMcpCallAccess, schedulePluginRuntimeAccessRefresh } from '../../extensions/agent-plugins/refresh-runtime-access.js';
 import { assertProviderUsage, isProviderUsageScopeError } from '../../providers/model-usage.js';
 import crypto from 'node:crypto';
 import { connectionObjectiveContext } from '../context/connection-objective-context.js';
@@ -205,11 +204,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
 
     const memoryReadyMs = 0;
 
-    if (config) {
-      schedulePluginRuntimeAccessRefresh(config, agentManager.getResolvedWorkspaceForSession(conversationId),
-        resolveEffectiveAgentProfileForSession(conversationId).agentId);
-    }
-
     const agent = agentManager.getOrCreateAgent(conversationId);
     const mm = modelManager as ModelManager & Partial<{
       applyResolvedModel: (target: typeof agent, resolved: RunXopcEmbeddedTurnParams['model'], ref: string) => void;
@@ -271,7 +265,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
     if (source && !preparedMcp) throw new Error('The bound MCP source cannot be loaded.');
     const mcp = preparedMcp ? restrictAutomationMcpConfig(runId, conversationId, preparedMcp) : undefined;
-    if (mcp && config) mcp.assertPluginCallAccess = origin => assertPluginMcpCallAccess(config, workspaceDir, origin);
     const turnToolNames = promptToolNames(tools, registeredToolNames, executionToolPolicy,
       effective?.runtime.codemode, resolveLoadedMcpAvailability(mcp?.servers));
     agentManager.setModelForSession(conversationId, modelRef, turnToolNames);

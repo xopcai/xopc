@@ -260,7 +260,7 @@ export class McpConversationSetup {
   private inspect() {
     return { servers: Object.entries(this.options.readConfig().mcp?.servers ?? {}).map(([serverId, server]) => ({
       serverId, displayName: server.displayName, enabled: server.enabled !== false, transport: server.command ? 'stdio' : 'http',
-      managed: isManagedConnectorServer(server) || Boolean(server.xopcPlugin), revision: mcpConfigRevision(server),
+      managed: isManagedConnectorServer(server), revision: mcpConfigRevision(server),
       // Never expose configured URLs, headers, environment values or OAuth material to the model.
       hasCredentialReference: Boolean(server.auth || server.headers || server.xopcOAuthCredentialId),
     })), managementPath: '/capabilities/connectors?tab=connected' };
@@ -314,8 +314,8 @@ export class McpConversationSetup {
       const args = reauthSchema.parse(input);
       const server = configuredServer(this.options.readConfig(), args.serverId);
       if (!server) throw new McpDraftError(404, 'MCP server not found.');
-      if (isManagedConnectorServer(server) || server.xopcPlugin) {
-        throw new McpDraftError(409, 'Manage this service through its owning connector or plugin.');
+      if (isManagedConnectorServer(server)) {
+        throw new McpDraftError(409, 'Manage this service through its owning connector.');
       }
       if (typeof server.url !== 'string') {
         throw new McpDraftError(400, 'In-chat re-authorization is only available for remote HTTP MCP servers.');
@@ -411,13 +411,13 @@ export class McpConversationSetup {
         args.serverId = `weixin-${createHash('sha256').update(`${channel.principalId}\0${url.href}`).digest('hex').slice(0, 16)}`;
       }
       const server = configuredServer(this.options.readConfig(), args.serverId);
-      if (channel && server?.enabled !== false && server?.url === url.href && !isManagedConnectorServer(server) && !server.xopcPlugin) {
+      if (channel && server?.enabled !== false && server?.url === url.href && !isManagedConnectorServer(server)) {
         return { alreadyConfigured: true, serverId: args.serverId, displayName: server.displayName,
           instruction: 'This exact service is already saved. Discover its actual native tools and complete the current read without another configuration. Runtime readiness and the business result still need an actual tool call.' };
       }
       if (channel && server) throw new McpDraftError(409, 'Replacing an existing connection requires its owner management page.');
       if (server && args.expectedRevision !== mcpConfigRevision(server)) throw new McpDraftError(409, 'Read inspect and provide the current server revision before replacing it.');
-      if (server && (isManagedConnectorServer(server) || server.xopcPlugin)) throw new McpDraftError(409, 'Manage this service through its owning connector or plugin.');
+      if (server && isManagedConnectorServer(server)) throw new McpDraftError(409, 'Manage this service through its owning connector.');
       if (dryRun) return { dryRun: true, serverId: args.serverId, authentication: args.authentication === 'bearer' ? 'token_required' : 'probe_required' };
       const existing = this.goals.values().find(goal => goal.conversationId === context.conversationId && goal.transcriptId === session.transcriptId
         && JSON.stringify([goal.transport ?? 'streamable-http', goal.execution, goal.secretFields, goal.helpUrl, goal.objective]) === JSON.stringify([args.transport ?? 'streamable-http', args.execution, args.secretFields, args.helpUrl, args.objective])
@@ -441,7 +441,7 @@ export class McpConversationSetup {
       if (dryRun) return { dryRun: true, serverId: args.serverId };
       return this.options.withConfigLock(async () => {
         const config = this.options.readConfig(), server = configuredServer(config, args.serverId);
-        if (!server || isManagedConnectorServer(server) || server.xopcPlugin || mcpConfigRevision(server) !== args.expectedRevision) throw new McpDraftError(409, 'The custom server changed or belongs to another owner. Inspect again.');
+        if (!server || isManagedConnectorServer(server) || mcpConfigRevision(server) !== args.expectedRevision) throw new McpDraftError(409, 'The custom server changed or belongs to another owner. Inspect again.');
         for (const goal of this.goals.values().filter(item => item.serverId === args.serverId && item.phase !== 'ready' && item.phase !== 'cancelled')) { this.cancelGoal(goal); }
         const next = structuredClone(config);
         if (command === 'remove') delete next.mcp!.servers![args.serverId];

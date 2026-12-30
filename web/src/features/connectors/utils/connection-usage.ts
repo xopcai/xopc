@@ -1,4 +1,4 @@
-export type UsageTarget = { name: string; id: string; kind: 'mcp' | 'plugin' | 'connector' };
+export type UsageTarget = { name: string; id: string; kind: 'mcp' | 'connector' };
 
 /** Open an editable introduction without copying remote tool descriptions into chat. */
 export function connectionUsagePath(target: UsageTarget, zh: boolean) {

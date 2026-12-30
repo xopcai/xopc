@@ -224,10 +224,6 @@ final class SidebarConnectSummaryStoreTests: XCTestCase {
             CapabilityCatalogItem(id: "c-ready", name: "GitHub", description: nil, group: "connected", status: "ready", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: "/connector-icons/github.svg"),
             CapabilityCatalogItem(id: "mcp:setup", name: "Add MCP", description: nil, group: "available", status: nil, avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil)
         ]
-        store.plugins = [
-            CapabilityCatalogItem(id: "p-ready", name: "Browser", description: nil, group: "installed", status: "ready", avatar: nil, targetId: "browser", version: nil, issue: nil, iconUrl: nil),
-            CapabilityCatalogItem(id: "p-avail", name: "Jira", description: nil, group: "available", status: "not_installed", avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil)
-        ]
         store.deviceCatalog = DeviceConnectionCatalog(
             currentDeviceId: "ios-1",
             devices: [
@@ -250,13 +246,12 @@ final class SidebarConnectSummaryStoreTests: XCTestCase {
 
         XCTAssertEqual(store.visibleConnections.map(\.id), ["c-avail", "c-attn", "c-ready"])
         XCTAssertEqual(store.connectedConnectors.map(\.id), ["c-ready", "c-attn"])
-        XCTAssertEqual(store.installedPlugins.map(\.id), ["p-ready"])
         XCTAssertEqual(store.enabledDeviceCapabilities.map(\.name), ["mobile.calendar.query_events"])
         XCTAssertTrue(store.hasEnabledDeviceCapability)
-        XCTAssertEqual(store.totalConnectedCount, 4)
-        XCTAssertEqual(store.previewItems.map(\.id), ["conn:c-ready", "plug:p-ready", "dev:mobile.calendar.query_events"])
-        XCTAssertEqual(store.previewItems.last?.symbol, "calendar")
-        XCTAssertEqual(store.previewItems.last?.preferSymbol, true)
+        XCTAssertEqual(store.totalConnectedCount, 3)
+        XCTAssertEqual(store.previewItems.map(\.id), ["conn:c-ready", "dev:mobile.calendar.query_events", "conn:c-attn"])
+        XCTAssertEqual(store.previewItems[1].symbol, "calendar")
+        XCTAssertEqual(store.previewItems[1].preferSymbol, true)
     }
 
     @MainActor
@@ -294,45 +289,32 @@ final class SidebarConnectSummaryStoreTests: XCTestCase {
 
     @MainActor
     func testSidebarConnectSummaryStoreDisabledAttentionConfiguredClassification() {
-        let disabledPlugin = CapabilityCatalogItem(
-            id: "p-disabled", name: "Disabled Plugin", description: nil, group: "disabled", status: "disabled",
-            avatar: nil, targetId: "p-disabled", version: nil, issue: nil, iconUrl: nil
-        )
-        let installedButDisabled = CapabilityCatalogItem(
-            id: "p-inst-disabled", name: "Installed Disabled", description: nil, group: "installed", status: "disabled",
-            avatar: nil, targetId: "p-inst-disabled", version: nil, issue: nil, iconUrl: nil
-        )
-        let configuredPlugin = CapabilityCatalogItem(
-            id: "p-configured", name: "Configured Plugin", description: nil, group: "configured", status: "account_missing",
-            avatar: nil, targetId: "p-configured", version: nil, issue: nil, iconUrl: nil
+        let configuredConnector = CapabilityCatalogItem(
+            id: "c-configured", name: "Configured Connector", description: nil, group: "configured", status: "account_missing",
+            avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
         )
         let attentionConnector = CapabilityCatalogItem(
             id: "c-attention", name: "Attention Connector", description: nil, group: "attention", status: nil,
             avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
         )
-        let offlinePlugin = CapabilityCatalogItem(
-            id: "p-offline", name: "Offline Plugin", description: nil, group: "installed", status: "device_offline",
-            avatar: nil, targetId: "p-offline", version: nil, issue: nil, iconUrl: nil
+        let offlineConnector = CapabilityCatalogItem(
+            id: "c-offline", name: "Offline Connector", description: nil, group: "connected", status: "device_offline",
+            avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
         )
         let disabledConnector = CapabilityCatalogItem(
             id: "c-disabled", name: "Disabled Connector", description: nil, group: "disabled", status: nil,
             avatar: nil, targetId: nil, version: nil, issue: nil, iconUrl: nil
         )
 
-        XCTAssertEqual(SidebarConnectSummaryStore.classify(disabledPlugin, category: .plugins), .disabled)
-        XCTAssertEqual(SidebarConnectSummaryStore.classify(installedButDisabled, category: .plugins), .disabled)
-        XCTAssertEqual(SidebarConnectSummaryStore.classify(configuredPlugin, category: .plugins), .configured)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(configuredConnector, category: .connections), .configured)
         XCTAssertEqual(SidebarConnectSummaryStore.classify(attentionConnector, category: .connections), .attention)
-        XCTAssertEqual(SidebarConnectSummaryStore.classify(offlinePlugin, category: .plugins), .attention)
+        XCTAssertEqual(SidebarConnectSummaryStore.classify(offlineConnector, category: .connections), .attention)
         XCTAssertEqual(SidebarConnectSummaryStore.classify(disabledConnector, category: .connections), .disabled)
 
-        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(disabledPlugin))
-        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(installedButDisabled))
-        XCTAssertFalse(SidebarConnectSummaryStore.isInstalledPlugin(configuredPlugin))
+        XCTAssertFalse(SidebarConnectSummaryStore.isConnectedConnector(configuredConnector))
         XCTAssertFalse(SidebarConnectSummaryStore.isConnectedConnector(disabledConnector))
         XCTAssertTrue(SidebarConnectSummaryStore.isConnectedConnector(attentionConnector))
-        XCTAssertTrue(SidebarConnectSummaryStore.isInstalledPlugin(offlinePlugin))
-        XCTAssertTrue(SidebarConnectSummaryStore.isDisabled(disabledPlugin, category: .plugins))
+        XCTAssertTrue(SidebarConnectSummaryStore.isConnectedConnector(offlineConnector))
         XCTAssertTrue(SidebarConnectSummaryStore.isDisabled(disabledConnector, category: .connections))
     }
 

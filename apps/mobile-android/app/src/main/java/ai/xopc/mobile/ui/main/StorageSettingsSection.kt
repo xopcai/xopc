@@ -246,7 +246,7 @@ internal fun StorageSettingsSection(
     )
 
     StorageCategoryRow(
-      icon = R.drawable.more_plugins,
+      icon = R.drawable.more_workshop,
       title = stringResource(R.string.storage_cat_spaces_title),
       description = stringResource(R.string.storage_cat_spaces_desc),
       bytes = snapshot?.usageFor(MobileCacheCategory.SPACE_BUNDLES)?.bytes ?: 0L,

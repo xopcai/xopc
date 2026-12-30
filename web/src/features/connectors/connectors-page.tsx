@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 
-import { pluginDetailPath } from '@/features/capabilities/capability-links';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { Button } from '@/components/ui/button';
 import { PageTabs } from '@/components/ui/page-tabs';
@@ -22,8 +21,6 @@ import { InstalledConnectorRowSkeleton } from '@/features/connectors/components/
 import { ConnectorDetailDialog } from '@/features/connectors/components/connector-detail-dialog';
 import { ConnectorsPageHeaderEnd } from '@/features/connectors/components/connectors-page-header-end';
 import { CustomMcpServersSection } from '@/features/connectors/components/custom-mcp-servers-section';
-import { useExtensions } from '@/features/extensions/extension-provider';
-import { InstalledPluginConnectionRow, pluginHasConnection } from './components/installed-plugin-connection-row';
 import { InstalledConnectorDetailDialog } from '@/features/connectors/components/installed-connector-detail-dialog';
 import { InstalledConnectorRow } from '@/features/connectors/components/installed-connector-row';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
@@ -203,8 +200,6 @@ function safeReturnPath(value: string | null): string {
 }
 
 export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { embedded?: boolean; onHeaderActionChange?: CapabilityHeaderActionChange }) {
-  const allExtensions = useExtensions();
-  const pluginExtensions = useMemo(() => allExtensions.filter(pluginHasConnection), [allExtensions]);
   const language = useLocaleStore((state) => state.language);
   const m = messages(language);
   const cs = m.connectorsSettings;
@@ -264,7 +259,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     [config],
   );
   const customServers = mcpSettings?.servers ?? [];
-  const installedCount = state.instances.length + customServers.length + pluginExtensions.length;
+  const installedCount = state.instances.length + customServers.length;
 
   const [lastChecks, setLastChecks] = useState<Record<string, McpLastCheck>>({});
   useEffect(() => {
@@ -572,27 +567,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     () => customServers.filter((row) => customServerMatchesQuery(row, connectedSearchQuery)),
     [connectedSearchQuery, customServers],
   );
-  const visiblePluginConnections = useMemo(() => {
-    const query = connectedSearchQuery.trim().toLowerCase();
-    return pluginExtensions.filter(extension => [extension.name, extension.description, ...(extension.setup?.authorizations ?? []).map(account => account.title), ...(extension.components?.mcp ?? []).map(server => server.name)].filter(Boolean).join(' ').toLowerCase().includes(query));
-  }, [connectedSearchQuery, pluginExtensions]);
-  const attentionPluginConnections = useMemo(() => visiblePluginConnections.filter(extension => (
-    extension.activationEligible !== false && (
-      extension.installationState === 'preparing'
-      || extension.authorizationStatus === 'required'
-      || extension.readiness === 'blocked'
-      || extension.readiness === 'degraded'
-    )
-  )), [visiblePluginConnections]);
-  const availablePluginConnections = useMemo(() => visiblePluginConnections.filter(extension => (
-    extension.activationEligible === false || (
-      extension.installationState !== 'preparing'
-      && extension.authorizationStatus !== 'required'
-      && extension.readiness !== 'blocked'
-      && extension.readiness !== 'degraded'
-    )
-  )), [visiblePluginConnections]);
-  const visibleInstalledCount = visibleInstances.length + visibleCustomServers.length + visiblePluginConnections.length;
+  const visibleInstalledCount = visibleInstances.length + visibleCustomServers.length;
 
   const featured = showRecommendations ? recommendations : undefined;
   const featuredConnectors = useMemo(
@@ -687,11 +662,11 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                 <div className="py-14 text-center text-sm text-fg-muted">{cs.connectionsSearchEmpty}</div>
               ) : (
                 <div className="space-y-6">
-                  {attentionInstances.length || attentionPluginConnections.length ? (
+                  {attentionInstances.length ? (
                     <section>
                       <div className="mb-2 flex items-center gap-2">
                         <h2 className="text-sm font-semibold text-fg">{cs.needsAttentionTitle}</h2>
-                        <span className="text-xs tabular-nums text-amber-700 dark:text-amber-300">{attentionInstances.length + attentionPluginConnections.length}</span>
+                        <span className="text-xs tabular-nums text-amber-700 dark:text-amber-300">{attentionInstances.length}</span>
                       </div>
                       <div className={CONNECTION_CARD_GRID_CLASS}>
                         {attentionInstances.map((instance) => (
@@ -708,12 +683,11 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                             t={cs}
                           />
                         ))}
-                        {attentionPluginConnections.map(extension => <InstalledPluginConnectionRow key={extension.id} extension={extension} language={language} onOpen={() => navigate(pluginDetailPath(extension.pluginId!, 'connections', extension.authorizationStatus === 'required'))} />)}
                       </div>
                     </section>
                   ) : null}
 
-                  {availableInstances.length || availablePluginConnections.length ? (
+                  {availableInstances.length ? (
                     <section>
                       <div className={CONNECTION_CARD_GRID_CLASS}>
                         {availableInstances.map((instance) => (
@@ -730,7 +704,6 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                             t={cs}
                           />
                         ))}
-                        {availablePluginConnections.map(extension => <InstalledPluginConnectionRow key={extension.id} extension={extension} language={language} onOpen={() => navigate(pluginDetailPath(extension.pluginId!, 'connections', extension.authorizationStatus === 'required'))} />)}
                       </div>
                     </section>
                   ) : null}
@@ -796,7 +769,6 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                   instances={state.instances}
                   busy={storePlanLoading}
                   onConnect={openRecommendedConnector}
-                  onPluginChanged={() => void load()}
                 />
               ) : null}
               {(state.loading || registryLoading) && discoveryCatalog.length === 0 ? (

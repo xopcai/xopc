@@ -100,7 +100,7 @@ export function internalMessageLink(raw: string): XopcMessageLink | undefined {
         if (section === 'capabilities' || section.startsWith('capabilities/')) {
           const sub = section.slice('capabilities'.length).replace(/^\//, '').split(':')[0] || '';
           const normalized = sub === 'connectors' ? 'connections' : sub;
-          const validCapabilities = ['', 'plugins', 'skills', 'connections', 'devices', 'agents', 'channels'];
+          const validCapabilities = ['', 'skills', 'connections', 'devices', 'agents', 'channels'];
           return validCapabilities.includes(normalized)
             ? { kind: 'route', page: 'capabilities', itemId: normalized, path: '' }
             : undefined;

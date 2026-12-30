@@ -222,6 +222,7 @@ struct ChatStarterDeckTests {
         #expect(payload.cards.first?.navigateHref == "/capabilities/connections")
         #expect(ChatMessageLink.resolve("/capabilities/connections") == .route(page: "capabilities", itemID: "connections"))
         #expect(ChatMessageLink.resolve("/capabilities/connectors") == .route(page: "capabilities", itemID: "connections"))
+        #expect(ChatMessageLink.resolve("/capabilities/plugins") == nil)
         #expect(ChatMessageLink.resolve("/tasks?task=task-42") == .route(page: "tasks", itemID: "task-42"))
         let queryItems = GatewayClient.chatStartersQueryItems(locale: "zh-CN", taskID: "task-42", limit: 4)
         #expect(queryItems.contains(URLQueryItem(name: "taskId", value: "task-42")))

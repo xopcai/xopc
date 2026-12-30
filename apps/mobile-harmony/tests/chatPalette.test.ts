@@ -103,13 +103,13 @@ describe('composer token palette', () => {
     skills = [
       { name: 'review', description: 'Review', enabled: true },
       { name: 'deploy', description: 'Deploy', enabled: true },
-      { name: 'plugin-skill', description: 'From plugin', enabled: true },
+      { name: 'extra-skill', description: 'From extra source', enabled: true },
     ];
     mock.emitEvent({ topic: 'gateway', seq: 3, event: 'config.reload', data: { section: 'extensions' } });
     model.update('/', 1, 'one', 'en');
     await vi.advanceTimersByTimeAsync(150);
     expect(mock.request).toHaveBeenCalledTimes(6);
-    expect(model.items.map(item => item.token)).toContain('/skill:plugin-skill ');
+    expect(model.items.map(item => item.token)).toContain('/skill:extra-skill ');
 
     // Gateway gap also invalidates cache.
     model.close();

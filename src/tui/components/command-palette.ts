@@ -31,7 +31,6 @@ const PRIORITY_COMMAND_ORDER = [
   'subagents',
   'skills',
   'mcp',
-  'plugins',
   'worktree',
   'settings',
   'copy',

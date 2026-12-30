@@ -26,7 +26,7 @@ export const SettingsSectionSchema = z.union([
     'runtimes', 'devices', 'remote-access', 'shares',
     'capabilities/models', 'capabilities/image', 'capabilities/voice', 'capabilities/search',
     'capabilities/channels', 'capabilities/agents', 'capabilities/connectors',
-    'capabilities/skills', 'capabilities/extensions', 'capabilities/devices']),
+    'capabilities/skills', 'capabilities/devices']),
   z.string().regex(/^ext\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/i).max(512),
 ]);
 export const CapabilityErrorCodeSchema = z.enum([
