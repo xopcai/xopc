@@ -214,6 +214,7 @@ struct UIArchitectureGuardTests {
             encoding: .utf8
         )
         #expect(spaceLibrary.contains("MobilePageTitleMenu("), "SpaceLibraryView must switch scopes via top header menu")
+        #expect(!spaceLibrary.contains("SegmentedTabs(") && !spaceLibrary.contains("MobilePagePager("), "SpaceLibraryView must not render SegmentedTabs or MobilePagePager")
         #expect(!spaceLibrary.contains(".tabViewStyle(.page"), "SpaceLibraryView must not allow horizontal swipe switching")
         #expect(!spaceLibrary.contains(".pageSelectionSwipe("), "SpaceLibraryView must not fall back to discrete pageSelectionSwipe")
         for rel in [
