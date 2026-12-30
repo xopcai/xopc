@@ -164,6 +164,8 @@ jobs:
       XOPC_ADA_SMOKE_WORKSPACE_ID: ${{ vars.XOPC_ADA_SMOKE_WORKSPACE_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v4
         with:
@@ -253,6 +255,10 @@ jobs:
           docker pull "$CELL_IMAGE@$PREVIOUS_DIGEST"
           revision=$(docker image inspect "$XOPC_CANDIDATE_CELL_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
           test "$revision" = "$GITHUB_SHA"
+          deployed_revision=$(docker image inspect "$CELL_IMAGE@$PREVIOUS_DIGEST" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          if [[ "$deployed_revision" =~ ^[a-f0-9]{40}$ ]]; then
+            git merge-base --is-ancestor "$deployed_revision" "$GITHUB_SHA" || { echo 'Candidate would move production backwards.'; exit 1; }
+          fi
           XOPC_PREVIOUS_CELL_IMAGE="$CELL_IMAGE@$PREVIOUS_DIGEST" XOPC_PREVIOUS_WEB_ROOT="$PREVIOUS_WEB_ROOT" \
             pnpm exec tsx scripts/cloud-release-compatibility.mts
 
@@ -266,8 +272,8 @@ jobs:
       - name: Promote the Cell image and verify the rollout digest
         shell: bash
         run: |
-          current_main=$(git ls-remote origin refs/heads/main | cut -f1)
-          test "$current_main" = "$GITHUB_SHA" || { echo 'main advanced. Release its latest commit.'; exit 1; }
+          git fetch --no-tags origin refs/heads/main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo 'The release commit is no longer on main.'; exit 1; }
           current_digest=$(docker buildx imagetools inspect "$CELL_IMAGE:latest" --format '{{.Manifest.Digest}}')
           test "$current_digest" = "$PREVIOUS_DIGEST" || { echo 'The production Cell image changed during preflight.'; exit 1; }
           docker buildx imagetools create --prefer-index=false --tag "$CELL_IMAGE:latest" "$CELL_IMAGE@$CANDIDATE_DIGEST"
