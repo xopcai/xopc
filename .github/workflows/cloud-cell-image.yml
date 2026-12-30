@@ -69,7 +69,7 @@ jobs:
 
   cell:
     needs: web
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -153,7 +153,7 @@ jobs:
       github.ref == 'refs/heads/main' && vars.XOPC_CLOUD_RELEASE_ENABLED == 'true' &&
       (github.event_name == 'push' || inputs.deploy)
     needs: [web, cell]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: cloud-production
     permissions:
