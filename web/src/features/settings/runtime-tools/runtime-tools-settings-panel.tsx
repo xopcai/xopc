@@ -9,7 +9,6 @@ import { messages } from '@/i18n/messages';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import {
   runRuntimeOperation,
@@ -168,7 +167,6 @@ export function RuntimeToolsSettingsPanel() {
         </label>
       </section>
 
-      <SettingsAdvancedGate>
       <section className="grid gap-4 rounded-xl bg-surface-hover/20 p-4 md:grid-cols-2">
         <label className="space-y-1.5 text-xs font-medium text-fg-muted">
           {t.downloadSource}
@@ -224,7 +222,6 @@ export function RuntimeToolsSettingsPanel() {
           />
         </label>
       </section>
-      </SettingsAdvancedGate>
 
       <div className="flex flex-col gap-4">
         {RUNTIMES.map((runtime) => {
@@ -351,11 +348,9 @@ export function RuntimeToolsSettingsPanel() {
                     </Button>
                   ) : null}
                 </div>
-                <SettingsAdvancedGate>
-                  {status?.resolved?.executable ? (
-                    <code className="break-all text-[11px] text-fg-subtle">{status.resolved.executable}</code>
-                  ) : null}
-                </SettingsAdvancedGate>
+                {status?.resolved?.executable ? (
+                  <code className="break-all text-[11px] text-fg-subtle">{status.resolved.executable}</code>
+                ) : null}
               </div>
             </section>
           );

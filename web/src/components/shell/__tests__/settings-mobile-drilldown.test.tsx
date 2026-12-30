@@ -16,9 +16,6 @@ vi.mock('@/features/assistant/use-assistant-profile', () => ({
 vi.mock('@/features/extensions/extension-settings-nav', () => ({
   ExtensionSettingsNav: () => null,
 }));
-vi.mock('@/components/shell/settings-mode-toggle', () => ({
-  SettingsModeToggle: () => null,
-}));
 
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';
 

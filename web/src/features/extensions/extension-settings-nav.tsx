@@ -14,17 +14,16 @@ import type { ExtensionUiInfo, SettingsPanelContribution } from './types';
 
 interface ExtensionSettingsNavProps {
   navLinkClassName: (props: { isActive: boolean }) => string;
-  showAdvanced?: boolean;
 }
 
-export function ExtensionSettingsNav({ navLinkClassName, showAdvanced = true }: ExtensionSettingsNavProps) {
+export function ExtensionSettingsNav({ navLinkClassName }: ExtensionSettingsNavProps) {
   const language = useLocaleStore((s) => s.language);
   const m = messages(language);
   const uiExtensions = useUiExtensions();
 
   const settingsPanels = collectSettingsPanels(uiExtensions);
 
-  const configExtensions = showAdvanced ? configOnlyExtensions(uiExtensions) : [];
+  const configExtensions = configOnlyExtensions(uiExtensions);
   if (settingsPanels.length === 0 && configExtensions.length === 0) return null;
 
   return (

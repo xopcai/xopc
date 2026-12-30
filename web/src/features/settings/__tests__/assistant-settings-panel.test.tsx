@@ -15,7 +15,6 @@ vi.mock('@/features/assistant/assistant-profile-settings', () => ({ AssistantPro
 vi.mock('../voice-settings', () => ({ VoiceSettingsPanel: () => <div data-testid="voice-service-settings" /> }));
 vi.mock('@/features/proactive/proactivity-setting', () => ({ ProactivitySetting: () => null }));
 vi.mock('@/features/extensions/extension-settings-nav', () => ({ ExtensionSettingsNav: () => null }));
-vi.mock('@/components/shell/settings-mode-toggle', () => ({ SettingsModeToggle: () => null }));
 vi.mock('@/lib/use-media-query', () => ({ useMediaQuery: () => false }));
 
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';

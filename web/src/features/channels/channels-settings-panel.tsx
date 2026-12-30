@@ -8,7 +8,6 @@ import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { Button } from '@/components/ui/button';
 import type { CapabilityHeaderActionChange } from '@/features/capabilities/capability-header-actions';
 import { PopoverSelect, type PopoverSelectOption } from '@/components/ui/popover-select';
@@ -1067,23 +1066,21 @@ export function ChannelsSettingsPanel({
               ) : null}
             </section>
 
-            {/* Section 4: Advanced Configuration (Progressive Disclosure) */}
+            {/* Section 4: Advanced Configuration */}
             {showSchemaConfig && hasSchemaFields(advancedConfigSchema) ? (
-              <SettingsAdvancedSection title={ch.advancedConfiguration} summary={ch.advancedConfigurationHint}>
-                <section className="space-y-3 rounded-xl bg-surface-inset p-4">
-                  <div>
-                    <h3 className="text-sm font-semibold text-fg">{ch.advancedConfiguration}</h3>
-                    <p className="mt-0.5 text-xs text-fg-muted">{ch.advancedConfigurationHint}</p>
-                  </div>
-                  <SchemaForm
-                    schema={advancedConfigSchema}
-                    values={effectiveConfig}
-                    onChange={(next) => setDraft(next)}
-                    disabled={saving}
-                    labels={schemaLabels}
-                  />
-                </section>
-              </SettingsAdvancedSection>
+              <section className="space-y-3 rounded-xl bg-surface-inset p-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-fg">{ch.advancedConfiguration}</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">{ch.advancedConfigurationHint}</p>
+                </div>
+                <SchemaForm
+                  schema={advancedConfigSchema}
+                  values={effectiveConfig}
+                  onChange={(next) => setDraft(next)}
+                  disabled={saving}
+                  labels={schemaLabels}
+                />
+              </section>
             ) : null}
 
             {error ? <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p> : null}

@@ -4,13 +4,11 @@ import { capabilitySettingsPath, pathForTab } from '@/navigation';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import {
   isAppPathBlockedByCloudMode,
-  isSettingsPathVisibleInMode,
-  isSettingsTabVisibleInMode,
+  isSettingsTabBlockedByCloudMode,
 } from '@/navigation/settings-nav-visibility';
 import { AGENTS_APP_LIST_PATH } from '@/features/agents/agents-app-path';
 import { CHANNELS_HUB_PATH, channelDetailPath } from '@/features/channels/channels-routes';
 import { capabilityPath } from '@/navigation/product-navigation';
-import { type SettingsMode, useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 export type RouteHitSeed = {
   id: string;
@@ -32,11 +30,11 @@ const AGENT_SETTINGS_ROUTE_KEYWORDS: Partial<Record<Tab, string[]>> = {
   settingsAgentBrowser: ['browser', 'playwright', 'automation'],
 };
 
-function buildAgentSettingsRouteSeeds(language: StoredLanguage, settingsMode: SettingsMode): RouteHitSeed[] {
+function buildAgentSettingsRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
   const m = messages(language);
   const subtitle = m.commandPalette.routes.agentsSubtitle;
   return AGENT_SETTINGS_PALETTE_TABS.filter((tab) =>
-    isSettingsTabVisibleInMode(tab, settingsMode),
+    !isSettingsTabBlockedByCloudMode(tab),
   ).map((tab) => ({
     id: `route:settings:agent:${tab}`,
     title: tabLabel(language, tab),
@@ -46,20 +44,14 @@ function buildAgentSettingsRouteSeeds(language: StoredLanguage, settingsMode: Se
   }));
 }
 
-function filterRouteSeedsBySettingsMode(
-  seeds: RouteHitSeed[],
-  settingsMode: SettingsMode,
-): RouteHitSeed[] {
+function filterRouteSeedsByCloudMode(seeds: RouteHitSeed[]): RouteHitSeed[] {
   const cloudMode = isCloudModeEnabled();
   return seeds.filter((seed) => {
     if (cloudMode && seed.id === 'route:agents:external') {
       return false;
     }
     const pathname = seed.path.split('?')[0] ?? seed.path;
-    if (isAppPathBlockedByCloudMode(pathname)) {
-      return false;
-    }
-    return isSettingsPathVisibleInMode(pathname, settingsMode);
+    return !isAppPathBlockedByCloudMode(pathname);
   });
 }
 
@@ -67,9 +59,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
   const m = messages(language);
   const r = m.commandPalette.routes;
   const ch = m.channelsSettings;
-  const settingsMode = useUiPreferencesStore.getState().settingsMode;
-  return filterRouteSeedsBySettingsMode(
-    [
+  return filterRouteSeedsByCloudMode([
     {
       id: 'route:chat',
       title: m.nav.chat,
@@ -305,19 +295,15 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       path: '/settings/updates',
       keywords: ['update', 'version', 'channel', 'upgrade', 'release', '更新', '版本', '自动更新'],
     },
-    ...(settingsMode === 'advanced' || import.meta.env.DEV
-      ? [{
-          id: 'route:debug-workbench',
-          title: language === 'zh' ? '智能体调试工作台' : 'Agent Debug Workbench',
-          subtitle: language === 'zh'
-            ? '查看完整 System Prompt、工具调用、上下文占比、记忆召回与实时执行流'
-            : 'Inspect lossless System Prompts, tool calls, context budgets, memory audits, and live runs',
-          path: '/debug',
-          keywords: ['debug', 'workbench', 'trace', 'tracing', 'prompt', 'system prompt', 'token', 'xray', '调试', '工作台', '追踪', '提示词'],
-        }]
-      : []),
-      ...buildAgentSettingsRouteSeeds(language, settingsMode),
-  ],
-    settingsMode,
-  );
+    {
+      id: 'route:debug-workbench',
+      title: language === 'zh' ? '智能体调试工作台' : 'Agent Debug Workbench',
+      subtitle: language === 'zh'
+        ? '查看完整 System Prompt、工具调用、上下文占比、记忆召回与实时执行流'
+        : 'Inspect lossless System Prompts, tool calls, context budgets, memory audits, and live runs',
+      path: '/debug',
+      keywords: ['debug', 'workbench', 'trace', 'tracing', 'prompt', 'system prompt', 'token', 'xray', '调试', '工作台', '追踪', '提示词'],
+    },
+    ...buildAgentSettingsRouteSeeds(language),
+  ]);
 }

@@ -22,14 +22,12 @@ vi.mock('../browser-playbooks-panel', () => ({ BrowserPlaybooksPanel: () => null
 
 import { AgentBrowserSettingsPage } from '../browser-settings-page';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useLocaleStore.setState({ language: 'en' });
-  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   fixture.update.mockClear();
   container = document.createElement('div');
   document.body.append(container);
@@ -47,7 +45,6 @@ it('keeps driver fields visible and expands advanced groups independently withou
   const reveal = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Observation & execution'))!;
   await act(async () => reveal.click());
   expect(container.querySelector('input[type="number"]')).not.toBeNull();
-  expect(useUiPreferencesStore.getState().settingsMode).toBe('simple');
   const access = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Access policies'))!;
   await act(async () => access.click());
   expect(container.textContent).toContain('File uploads');
@@ -60,7 +57,6 @@ it('keeps driver fields visible and expands advanced groups independently withou
 
 
 it('restores a linked access panel without changing values or revealing unrelated groups', async () => {
-  useUiPreferencesStore.setState({ settingsMode: 'advanced' });
   await act(async () => root.render(<MemoryRouter initialEntries={['/?browser-access=1&browser-private-hosts=1&conversationId=existing']}><AgentBrowserSettingsPage /></MemoryRouter>));
   expect(container.querySelector('textarea')?.value).toBe('intranet.example');
   expect(container.textContent).toContain('File uploads');

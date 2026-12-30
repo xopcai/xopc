@@ -15,7 +15,6 @@ import { CHANNELS_HUB_PATH } from '@/features/channels/channels-routes';
 import { isAppPathBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import type { StoredLanguage } from '@/lib/storage';
 import type { NavigateFunction } from 'react-router-dom';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 interface FieldSeed {
   id: string;
@@ -23,7 +22,6 @@ interface FieldSeed {
   subtitle: string;
   path: string;
   keywords: string[];
-  advanced?: boolean;
 }
 
 function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
@@ -39,7 +37,6 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       keywords: ['proxy', 'http_proxy', 'no_proxy', 'network', '代理', '联网'],
     },
     {
-      advanced: true,
       id: 'field:gateway:port',
       title: isZh ? '网关端口' : 'Gateway Port',
       subtitle: isZh ? '设置 HTTP 网关监听端口' : 'HTTP gateway listen port',
@@ -47,7 +44,6 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       keywords: ['port', 'listen', 'http', 'server', '端口'],
     },
     {
-      advanced: true,
       id: 'field:gateway:host',
       title: isZh ? '可访问范围（绑定地址）' : 'Gateway Access Scope (Bind Host)',
       subtitle: isZh ? '设置绑定的网络接口' : 'Network interface to bind',
@@ -106,7 +102,6 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       keywords: ['agent defaults', 'tools', 'permissions', 'allow', 'ask', 'deny', '工具权限'],
     },
     {
-      advanced: true,
       id: 'field:agent-defaults:runtime',
       title: isZh ? 'Agent 全局运行限制' : 'Global agent runtime limits',
       subtitle: isZh ? '设置继承的轮次和超时' : 'Set inherited turn and timeout limits',
@@ -160,7 +155,6 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
       keywords: ['headless', 'window', 'visible', '无头'],
     },
     {
-      advanced: true,
       id: 'field:agent:browser-private-urls',
       title: isZh ? '允许内网 URL' : 'Allow private URLs',
       subtitle: isZh ? '浏览器导航安全限制' : 'Browser navigation security policy',
@@ -269,11 +263,10 @@ export function buildSettingsFieldHits(
     kind: 'setting' as const,
     id: seed.id,
     title: seed.title,
-    subtitle: seed.advanced ? `${language === "zh" ? "高级设置" : "Advanced settings"} · ${seed.subtitle}` : seed.subtitle,
+    subtitle: seed.subtitle,
     groupLabel,
     keywords: seed.keywords,
     run: () => {
-      if (seed.advanced) useUiPreferencesStore.getState().setSettingsMode("advanced");
       closePalette();
       navigate(seed.path);
     },

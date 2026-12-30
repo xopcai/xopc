@@ -1,6 +1,5 @@
 import type { Tab } from '@/i18n/messages';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
-import type { SettingsMode } from '@/stores/ui-preferences-store';
 
 /** Local/self-hosted settings tabs that do not apply inside hosted XOPC Cloud Cells. */
 export const CLOUD_MODE_HIDDEN_SETTINGS_TABS = new Set<Tab>([
@@ -54,51 +53,4 @@ export function isAppPathBlockedByCloudMode(pathname: string): boolean {
     matchesPathPrefix(pathname, CLOUD_MODE_HIDDEN_SETTINGS_PATH_PREFIXES)
     || matchesPathPrefix(pathname, CLOUD_MODE_HIDDEN_APP_PATH_PREFIXES)
   );
-}
-
-/** Settings rail tabs hidden when `mode === 'simple'`. */
-export const SIMPLE_MODE_HIDDEN_SETTINGS_TABS = new Set<Tab>([
-  'settingsGateway',
-  'settingsDevices',
-  'settingsTunnel',
-  'settingsMcpServer',
-  'settingsAgentDefaults',
-  'settingsAgentBrowser',
-  'settingsRuntimes',
-  'usage',
-  'logs',
-  'tracing',
-]);
-
-const SIMPLE_MODE_HIDDEN_SETTINGS_PATH_PREFIXES = [
-  '/settings/gateway',
-  '/settings/devices',
-  '/settings/remote-access',
-  '/settings/mcp-server',
-  '/settings/agent-defaults',
-  '/settings/agent-browser',
-  '/settings/runtimes',
-  '/settings/usage',
-  '/settings/logs',
-  '/settings/tracing',
-] as const;
-
-export function isSettingsTabVisibleInMode(tab: Tab, mode: SettingsMode): boolean {
-  if (isSettingsTabBlockedByCloudMode(tab)) {
-    return false;
-  }
-  if (mode === 'advanced') {
-    return true;
-  }
-  return !SIMPLE_MODE_HIDDEN_SETTINGS_TABS.has(tab);
-}
-
-export function isSettingsPathVisibleInMode(pathname: string, mode: SettingsMode): boolean {
-  if (isSettingsPathBlockedByCloudMode(pathname)) {
-    return false;
-  }
-  if (mode === 'advanced') {
-    return true;
-  }
-  return !matchesPathPrefix(pathname, SIMPLE_MODE_HIDDEN_SETTINGS_PATH_PREFIXES);
 }

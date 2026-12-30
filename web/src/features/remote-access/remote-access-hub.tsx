@@ -37,7 +37,6 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useShowAdvancedSettings } from '@/stores/ui-preferences-store';
 
 function tabLabel(ra: ReturnType<typeof messages>['remoteAccess'], tab: RemoteAccessTabId): string {
   return ra.tabs[tab];
@@ -75,11 +74,9 @@ function secondaryMethodIcon(tab: SecondaryRemoteAccessTabId) {
 
 function OtherMethodsPanel({
   activeMethod,
-  showAdvanced,
   onSelectMethod,
 }: {
   activeMethod: SecondaryRemoteAccessTabId;
-  showAdvanced: boolean;
   onSelectMethod: (tab: SecondaryRemoteAccessTabId) => void;
 }) {
   const language = useLocaleStore((s) => s.language);
@@ -98,10 +95,6 @@ function OtherMethodsPanel({
   );
   const tailscaleActive = exposure?.tailscale.active === true;
 
-  const visibleMethods = SECONDARY_REMOTE_ACCESS_TABS.filter(
-    (tab) => showAdvanced || (tab !== 'ssh' && tab !== 'reverse-proxy') || tab === activeMethod,
-  );
-
   return (
     <div className="flex max-w-3xl flex-col gap-4">
       <div
@@ -109,7 +102,7 @@ function OtherMethodsPanel({
         aria-label={ra.quickConnect.moreTabAria}
         className="flex flex-wrap gap-1.5 rounded-xl bg-surface-hover/25 p-1"
       >
-        {visibleMethods.map((method) => {
+        {SECONDARY_REMOTE_ACCESS_TABS.map((method) => {
           const Icon = secondaryMethodIcon(method);
           const selected = method === activeMethod;
           const active = (method === 'tailscale' && tailscaleActive) || (method === 'reverse-proxy' && reverseProxyActive);
@@ -151,13 +144,11 @@ function OtherMethodsPanel({
 
 function RemoteAccessTabPanel({
   tab,
-  showAdvanced,
   onOpenTab,
   onStartDualChannelPairing,
   onStartQuickPairing,
 }: {
   tab: RemoteAccessTabId;
-  showAdvanced: boolean;
   onOpenTab: (tab: RemoteAccessTabId) => void;
   onStartDualChannelPairing: () => void;
   onStartQuickPairing: () => void;
@@ -184,7 +175,6 @@ function RemoteAccessTabPanel({
       return (
         <OtherMethodsPanel
           activeMethod={secondaryMethod}
-          showAdvanced={showAdvanced}
           onSelectMethod={onOpenTab}
         />
       );
@@ -203,7 +193,6 @@ export function RemoteAccessHub() {
     preferDualChannel: true,
   });
 
-  const showAdvanced = useShowAdvancedSettings();
   const activeTab = parseRemoteAccessTab(searchParams.get('tab'));
   const activePrimaryTab = toPrimaryRemoteAccessTab(activeTab);
   const pairingIntent = searchParams.get('intent') === 'mobile-pairing';
@@ -319,7 +308,6 @@ export function RemoteAccessHub() {
           >
             <RemoteAccessTabPanel
               tab={activeTab}
-              showAdvanced={showAdvanced}
               onOpenTab={setActiveTab}
               onStartDualChannelPairing={() => setPairingWizardState({ open: true, preferDualChannel: true })}
               onStartQuickPairing={() => setPairingWizardState({ open: true, preferDualChannel: false })}

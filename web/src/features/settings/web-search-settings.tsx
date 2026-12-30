@@ -1,7 +1,6 @@
 import { Cloud, Plus, Plug, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useReducer, useRef, type ReactNode } from 'react';
 
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { NumberInput } from '@/components/ui/number-input';
 import { Button } from '@/components/ui/button';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
@@ -239,18 +238,16 @@ export function WebSearchSettingsPanel() {
               <SelectOption value="global">{w.regionGlobal}</SelectOption>
             </Select>
           </Field>
-          <SettingsAdvancedSection title={w.maxResultsLabel} summary={form.maxResults}>
-            <Field label={w.maxResultsLabel} description={w.maxResultsDesc}>
-              <NumberInput
-                type="number"
-                min={1}
-                max={50}
-                className={inputClassName()}
-                value={form.maxResults}
-                onChange={(e) => update({ maxResults: Math.max(1, Math.min(50, Number(e.target.value) || 5)) })}
-              />
-            </Field>
-          </SettingsAdvancedSection>
+          <Field label={w.maxResultsLabel} description={w.maxResultsDesc}>
+            <NumberInput
+              type="number"
+              min={1}
+              max={50}
+              className={inputClassName()}
+              value={form.maxResults}
+              onChange={(e) => update({ maxResults: Math.max(1, Math.min(50, Number(e.target.value) || 5)) })}
+            />
+          </Field>
         </div>
       </SettingsFormSection>
 

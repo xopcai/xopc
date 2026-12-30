@@ -7,7 +7,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ensureLocaleLoaded } from '@/i18n/messages';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const MOCK_CONFIG_RESPONSE = {
   payload: {
@@ -60,7 +59,6 @@ beforeAll(async () => {
 
 beforeEach(() => {
   useLocaleStore.setState({ language: 'zh' });
-  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   useGatewayStore.setState({
     baseUrl: 'http://127.0.0.1:18790',
     conversationId: 'test-token',
@@ -92,14 +90,13 @@ async function renderAt(initialEntry: string) {
 }
 
 describe('GatewaySettingsPanel', () => {
-  it('shows proxy, human-readable access scope summary, and both core tabs in simple mode', async () => {
+  it('shows proxy, listener fields, and both core tabs directly', async () => {
     await renderAt('/settings/gateway');
 
     const tabs = [...container.querySelectorAll('[role="tab"]')].map((el) => el.textContent?.trim());
     expect(tabs).toEqual(['网络与运行', '访问与安全']);
     expect(container.textContent).toContain('联网代理');
-    expect(container.textContent).toContain('当前仅本机可访问（127.0.0.1:18790）');
-    expect(container.textContent).toContain('前往远程访问');
+    expect(container.querySelector<HTMLInputElement>('#gateway-listen-port')?.value).toBe('18790');
   });
 
   it('redirects legacy ?tab=mcp-server and ?tab=updates to standalone settings pages', async () => {
@@ -110,7 +107,7 @@ describe('GatewaySettingsPanel', () => {
     expect(container.querySelector('[data-testid="updates-page"]')).not.toBeNull();
   });
 
-  it('maps legacy ?tab=access to the access & security tab with security audit visible in simple mode', async () => {
+  it('maps legacy ?tab=access to the access & security tab with security audit visible', async () => {
     await renderAt('/settings/gateway?tab=access');
 
     const activeTab = container.querySelector('[role="tab"][aria-selected="true"]');

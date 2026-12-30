@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-/** Local disclosure state stays independent of the global settings mode. */
+/** URL-backed collapsible section for browser settings subsections. */
 export function BrowserSettingsDisclosure({ name, title, summary, icon, inset = false, children }: {
   name: string; title: string; summary?: string; icon?: ReactNode; inset?: boolean; children: ReactNode;
 }) {
