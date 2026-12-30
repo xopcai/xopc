@@ -251,11 +251,11 @@ it.each([true, false])('previews four older chats and reveals the rest on demand
   const pinnedHeader = container.querySelector('section[aria-label="Pinned"]');
   expect(pinnedHeader?.querySelector('button[aria-label="Display options"]')).not.toBeNull();
   expect(container.querySelector('section[aria-label="Today"] a[aria-current="page"]')?.getAttribute('title')).toContain('Another project');
-  expect(container.querySelector('section[aria-label="Today"] a[aria-current="page"]')?.textContent).toContain('Another project');
+  expect(container.querySelector('section[aria-label="Today"] a[aria-current="page"]')?.textContent).not.toContain('Another project');
   expect(container.querySelector('section[aria-label="Yesterday"]')?.textContent).toContain('Standalone chat');
   expect(container.querySelectorAll('a[href="/chat/pinned"]')).toHaveLength(1);
   expect(container.querySelector('section[aria-label="Pinned"] a')?.getAttribute('title')).toContain('First project');
-  expect(container.querySelector('section[aria-label="Pinned"] a')?.textContent).toContain('First project');
+  expect(container.querySelector('section[aria-label="Pinned"] a')?.textContent).not.toContain('First project');
   expect(container.querySelector('input[type="search"]')).toBeNull();
 
   const olderSection = container.querySelector('section[aria-label="Older"]')!;
@@ -288,7 +288,8 @@ it.each([true, false])('previews four older chats and reveals the rest on demand
   expect(container.querySelector('section[aria-label="First project"]')).not.toBeNull();
   expect(container.querySelector('a[href="/chat/standalone"]')).not.toBeNull();
   expect(container.querySelectorAll('a[href="/chat/pinned"]')).toHaveLength(1);
-  expect(container.querySelector('section[aria-label="Pinned"] a')?.textContent).toContain('First project');
+  expect(container.querySelector('section[aria-label="Pinned"] a')?.getAttribute('title')).toContain('First project');
+  expect(container.querySelector('section[aria-label="Pinned"] a')?.textContent).not.toContain('First project');
 
   await selectGroupBy('Recent');
   expect(container.querySelector('button[aria-label="Create project"]')).toBeNull();
@@ -575,4 +576,76 @@ it('shows 5 project chats, adds 20 per click and can collapse before or after th
   expect(section.textContent).not.toContain('more');
   await clickSidebarButton('Collapse', section);
   expect(count()).toBe(5);
+});
+
+it('shows an error alert with retry instead of an empty state when projects sidebar fetch fails', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
+  const project = { id: 'p-err', name: 'Recovered project' } as Project;
+  const chat = {
+    key: 'chat-recovered', name: 'Recovered chat', projectId: project.id, sourceChannel: 'webchat',
+    status: 'active', updatedAt: new Date().toISOString(), customData: {},
+  } as SessionMetadata;
+
+  vi.mocked(fetchSidebarChatList)
+    .mockRejectedValueOnce(new Error('Schema mismatch'))
+    .mockResolvedValueOnce({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [chat], sessionTotal: 1, sessionHasMore: false }],
+        total: 1, offset: 0, limit: 12, hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [], layouts: {}, childrenByConversationId: {},
+    });
+  vi.mocked(listSessions).mockResolvedValue({ items: [chat], total: 1, offset: 0, limit: 20, hasMore: false });
+
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+    <MemoryRouter><SidebarTaskList /></MemoryRouter>
+  </SWRConfig>));
+
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('No conversations yet');
+
+  await clickSidebarButton('Retry');
+  expect(container.querySelector('section[aria-label="Recovered project"] a[href="/chat/chat-recovered"]')).not.toBeNull();
+});
+
+it('auto-retries a failed projects fetch when switching from Recent to Project view', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const project = { id: 'p-switch', name: 'Switched project' } as Project;
+  const chat = {
+    key: 'chat-switched', name: 'Switched chat', projectId: project.id, sourceChannel: 'webchat',
+    status: 'active', updatedAt: new Date().toISOString(), customData: {},
+  } as SessionMetadata;
+
+  vi.mocked(allProjectOptions).mockResolvedValue([project]);
+  vi.mocked(fetchSidebarChatList)
+    .mockRejectedValueOnce(new Error('Transient failure'))
+    .mockResolvedValueOnce({
+      ok: true,
+      projects: {
+        items: [{ project, sessions: [chat], sessionTotal: 1, sessionHasMore: false }],
+        total: 1, offset: 0, limit: 12, hasMore: false,
+      },
+      inbox: { items: [], total: 0, limit: 20, offset: 0, hasMore: false },
+      pinned: [], layouts: {}, childrenByConversationId: {},
+    });
+  vi.mocked(listSessions).mockResolvedValue({ items: [chat], total: 1, offset: 0, limit: 20, hasMore: false });
+
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+    <MemoryRouter><SidebarTaskList /></MemoryRouter>
+  </SWRConfig>));
+
+  expect(container.querySelector('a[href="/chat/chat-switched"]')?.getAttribute('title')).toContain('Switched project');
+
+  await selectGroupBy('Project');
+  expect(container.querySelector('section[aria-label="Switched project"] a[href="/chat/chat-switched"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('No conversations yet');
 });

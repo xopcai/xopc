@@ -518,14 +518,7 @@ function SidebarTaskRowCore({
                 aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
               />
             ) : null}
-            <span className="sidebar-hover-fade flex min-w-0 flex-1 flex-col justify-center">
-              <span className="block truncate">{title}</span>
-              {contextLabel ? (
-                <span className="block truncate text-[11px] font-normal leading-3.5 text-fg-subtle">
-                  {contextLabel}
-                </span>
-              ) : null}
-            </span>
+            <span className="sidebar-hover-fade min-w-0 flex-1 truncate">{title}</span>
             {(activeScheduleBadge || trailingBadge || relativeTime) ? (
               <span className="sidebar-hover-hide flex shrink-0 items-center gap-1 transition-opacity duration-150">
                 {activeScheduleBadge}

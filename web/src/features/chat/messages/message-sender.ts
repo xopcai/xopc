@@ -245,10 +245,10 @@ export function setPendingAgentRun(chatId: string, runId: string, resetCursor = 
   try {
     const key = pendingAgentRunStorageKey(chatId);
     const previous = JSON.parse(sessionStorage.getItem(key) ?? '{}') as PendingAgentRun;
-    const lastSeq = !resetCursor && previous.runId === id && typeof previous.lastSeq === 'number'
-      ? previous.lastSeq
-      : 0;
-    sessionStorage.setItem(key, JSON.stringify({ runId: id, lastSeq }));
+    if (!resetCursor && previous.runId === id && typeof previous.lastSeq === 'number') {
+      return;
+    }
+    sessionStorage.setItem(key, JSON.stringify({ runId: id, lastSeq: 0 }));
     dispatchPendingAgentRunChanged(chatId);
   } catch {
     /* ignore */

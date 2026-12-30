@@ -673,7 +673,7 @@ export function SidebarPinnedSection({
         {headerAction}
       </div>
       <div className="flex flex-col gap-0.5">
-        <SidebarSessionRows sessions={visibleSessions} projectNames={projectNames}>{(session) => (
+        <SidebarSessionRows sessions={visibleSessions}>{(session) => (
           <SidebarTaskRow
             key={session.key}
             session={session}

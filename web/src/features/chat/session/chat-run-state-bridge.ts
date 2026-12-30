@@ -69,11 +69,14 @@ export function startChatRunStateBridge(): () => void {
 
   const recordStarted = ({ conversationId, runId }: SessionRun, dispatch = false) => {
     if (terminalRuns.has(runKey({ conversationId, runId }))) return;
+    const alreadyKnown = readPendingAgentRunId(conversationId) === runId
+      && chatRunManager.getResumeRunId(conversationId) === runId
+      && useChatRunPresenceStore.getState().runs[conversationId]?.status === 'running';
     if (readPendingAgentRunId(conversationId) !== runId) setPendingAgentRun(conversationId, runId);
     chatRunManager.retireOtherRun(conversationId, runId);
     chatRunManager.setResumeRunId(conversationId, runId);
     markChatRunRunning(conversationId);
-    if (dispatch) {
+    if (dispatch && !alreadyKnown) {
       window.dispatchEvent(new CustomEvent('run-started', { detail: { conversationId, runId } }));
     }
   };

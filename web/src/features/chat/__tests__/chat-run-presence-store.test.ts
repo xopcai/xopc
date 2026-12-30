@@ -50,4 +50,13 @@ describe('chat run presence store', () => {
     expect(useChatRunPresenceStore.getState().runs['conv-a']?.unread).toBe(false);
     expect(useChatRunPresenceStore.getState().runs['conv-b']?.unread).toBe(false);
   });
+
+  it('keeps the same running entry reference on redundant markRunning calls', () => {
+    markChatRunRunning('agent:main:web:one');
+    const first = useChatRunPresenceStore.getState().runs['agent:main:web:one'];
+    markChatRunRunning('agent:main:web:one');
+    const second = useChatRunPresenceStore.getState().runs['agent:main:web:one'];
+
+    expect(second).toBe(first);
+  });
 });

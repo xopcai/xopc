@@ -210,10 +210,32 @@ describe('sessions backend response contract', () => {
         offset: 0,
         hasMore: false,
       },
+      childrenByConversationId: {
+        'c0f12290-5df2-4203-8bfd-5d5f34467d20': {
+          total: 1,
+          activeCount: 1,
+          items: [
+            {
+              taskId: 'task-1',
+              title: 'Delegated task',
+              status: 'running',
+              runStatus: 'running',
+              activeConversationId: '11111111-1111-4111-8111-111111111111',
+            },
+          ],
+        },
+      },
     };
 
     const parsed = parseSidebarChatListResponse(response);
     expect(parsed.projects.items[0].sessionTotal).toBe(1);
     expect(parsed.inbox.total).toBe(0);
+    expect(parsed.childrenByConversationId['c0f12290-5df2-4203-8bfd-5d5f34467d20']?.items[0]).toEqual({
+      taskId: 'task-1',
+      title: 'Delegated task',
+      status: 'running',
+      runStatus: 'running',
+      activeConversationId: '11111111-1111-4111-8111-111111111111',
+    });
   });
 });

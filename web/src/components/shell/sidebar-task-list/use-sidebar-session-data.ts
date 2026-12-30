@@ -107,7 +107,14 @@ export function useSidebarSessionData({
     return page;
   }, []);
 
-  const { data, size, setSize, isValidating, mutate } = useSWRInfinite<Awaited<ReturnType<typeof fetchSidebarChatList>>>(
+  const {
+    data,
+    error: projectsError,
+    size,
+    setSize,
+    isValidating,
+    mutate,
+  } = useSWRInfinite<Awaited<ReturnType<typeof fetchSidebarChatList>>>(
     (pageIndex, previousPageData) => {
       if (!token) return null;
       if (previousPageData && !previousPageData.projects.hasMore) return null;
@@ -325,10 +332,21 @@ export function useSidebarSessionData({
   const needsProjectNames = useMemo(() => [recentItems, pinnedSessions, archivedItems].some(rows =>
     rows.some(({ projectId }) => projectId && !loadedProjectNames.has(projectId))),
   [recentItems, pinnedSessions, archivedItems, loadedProjectNames]);
+  const [chatListSettledOnce, setChatListSettledOnce] = useState(false);
+  useEffect(() => {
+    if (!token) {
+      setChatListSettledOnce(false);
+      return;
+    }
+    if (data || projectsError || !isValidating) {
+      setChatListSettledOnce(true);
+    }
+  }, [data, isValidating, projectsError, token]);
+  const canFetchProjectNames = chatListSettledOnce || Boolean(data || projectsError || !isValidating);
   const { data: projectOptions, mutate: mutateProjectOptions } = useSWR(
-    token && (data || !isValidating) && needsProjectNames ? ['sidebar-project-names', gateway, token] : null,
+    token && canFetchProjectNames && needsProjectNames ? ['sidebar-project-names', gateway, token] : null,
     allProjectOptions,
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, keepPreviousData: true },
   );
   const projectNames = useMemo(
     () => new Map([...(projectOptions?.map((project) => [project.id, project.name] as const) ?? []), ...loadedProjectNames]),
@@ -346,7 +364,7 @@ export function useSidebarSessionData({
   const loadingMore = Boolean(isValidating && data && size > data.length);
   const lastPage = data?.[data.length - 1];
   const hasMorePages = lastPage?.projects.hasMore ?? false;
-  const loadingFirst = Boolean(token && !data && isValidating);
+  const loadingFirst = Boolean(token && !data && (isValidating || !projectsError));
 
   const setViewPageCount = useCallback((targetView: SessionView, pageCount: number) => {
     pageWindows.current[targetView].size = pageCount;
@@ -561,6 +579,8 @@ export function useSidebarSessionData({
 
   return {
     data,
+    projectsError,
+    mutateProjects: mutate,
     recentPages,
     recentError,
     recentSize,

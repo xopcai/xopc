@@ -182,7 +182,7 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     expect(badge?.closest('.sidebar-hover-hide')).not.toBeNull();
   });
 
-  it('renders project context subtitle and triggers archive action from session menu', async () => {
+  it('keeps project context in row tooltip without adding a second subtitle line and triggers archive action', async () => {
     const onRequestArchive = vi.fn();
     renderRow(makeSession({ sourceChannel: 'webchat', name: 'Pinned review' }), {
       contextLabel: 'today-cloud',
@@ -190,7 +190,9 @@ describe('SidebarTaskRow Option A layout & trailing metadata', () => {
     });
 
     const link = container.querySelector<HTMLAnchorElement>('a[href="/chat/sess-1"]')!;
-    expect(link.textContent).toContain('today-cloud');
+    expect(link.getAttribute('title')).toContain('today-cloud');
+    expect(link.getAttribute('aria-label')).toContain('today-cloud');
+    expect(link.textContent).not.toContain('today-cloud');
 
     const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${m.sidebar.taskSessionMenuAria}"]`)!;
     await act(async () => {

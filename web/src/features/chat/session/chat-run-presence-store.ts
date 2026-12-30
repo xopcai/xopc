@@ -31,6 +31,7 @@ export const useChatRunPresenceStore = create<ChatRunPresenceState>((set) => ({
     const now = Date.now();
     set((state) => {
       const current = state.runs[key];
+      if (current?.status === 'running' && !current.unread) return state;
       return {
         runs: {
           ...state.runs,
