@@ -15,7 +15,8 @@ export type VoiceTimingSeriesName =
   | 'reconnect_resume_ms'
   | 'approval_push_ms'
   | 'eou_latency_ms'
-  | 'jitter_ms';
+  | 'jitter_ms'
+  | 'fast_path_ms';
 
 export interface VoicePercentileSummary {
   count: number;
@@ -36,6 +37,8 @@ export interface VoiceTelemetrySnapshot {
     resumesSucceeded: number;
     resumesFailed: number;
     bargeInAutoDowngrades: number;
+    fastPathHits: number;
+    fastPathFallbacks: number;
   };
   rates: {
     underrunsPerMin: number;
@@ -63,6 +66,7 @@ const SERIES_NAMES: readonly VoiceTimingSeriesName[] = [
   'approval_push_ms',
   'eou_latency_ms',
   'jitter_ms',
+  'fast_path_ms',
 ];
 
 function percentile(sorted: readonly number[], p: number): number {
@@ -91,6 +95,8 @@ export class VoiceTelemetryCollector {
   private resumesSucceeded = 0;
   private resumesFailed = 0;
   private bargeInAutoDowngrades = 0;
+  private fastPathHits = 0;
+  private fastPathFallbacks = 0;
   private callDurationMs = 0;
 
   constructor() {
@@ -137,6 +143,12 @@ export class VoiceTelemetryCollector {
     this.bargeInAutoDowngrades += 1;
   }
 
+  recordFastPath(durationMs: number, fellBack = false): void {
+    this.recordTiming('fast_path_ms', durationMs);
+    if (fellBack) this.fastPathFallbacks += 1;
+    else this.fastPathHits += 1;
+  }
+
   recordCallDurationMs(durationMs: number): void {
     if (Number.isFinite(durationMs) && durationMs > 0) this.callDurationMs += durationMs;
   }
@@ -178,6 +190,8 @@ export class VoiceTelemetryCollector {
         resumesSucceeded: this.resumesSucceeded,
         resumesFailed: this.resumesFailed,
         bargeInAutoDowngrades: this.bargeInAutoDowngrades,
+        fastPathHits: this.fastPathHits,
+        fastPathFallbacks: this.fastPathFallbacks,
       },
       rates: {
         underrunsPerMin,
@@ -214,6 +228,8 @@ export class VoiceTelemetryCollector {
     this.resumesSucceeded = 0;
     this.resumesFailed = 0;
     this.bargeInAutoDowngrades = 0;
+    this.fastPathHits = 0;
+    this.fastPathFallbacks = 0;
     this.callDurationMs = 0;
   }
 }
