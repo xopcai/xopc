@@ -5,6 +5,8 @@ import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalStatusColors
+import ai.xopc.mobile.ui.compliance.AigcBadgePill
+import ai.xopc.mobile.ui.compliance.AigcBadgeVariant
 
 
 import android.graphics.Bitmap
@@ -657,6 +659,11 @@ internal fun VoiceCallOverlay(
               }
             }
           }
+
+          AigcBadgePill(
+            variant = AigcBadgeVariant.Voice,
+            modifier = Modifier.padding(top = 6.dp),
+          )
 
           voiceCall.mediaQuality?.takeIf { it.level != "good" }?.let { quality ->
             Box(modifier = Modifier.padding(top = 10.dp)) {

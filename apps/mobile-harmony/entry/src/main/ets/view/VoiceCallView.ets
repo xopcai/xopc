@@ -1,4 +1,5 @@
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { XopcAigcBadgePill } from './ComplianceDisclosure';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { XopcClarificationCard } from './ClarificationCard';
@@ -775,6 +776,9 @@ export struct XopcVoiceCallView {
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
+
+          XopcAigcBadgePill({ variant: 'voice' })
+            .margin({ top: 6 })
 
           if (this.call.phase === 'connected' && this.call.networkQuality !== 'good') {
             Row({ space: 6 }) {

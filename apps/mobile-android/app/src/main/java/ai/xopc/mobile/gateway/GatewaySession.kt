@@ -1167,7 +1167,12 @@ class GatewaySession internal constructor(
   }
 
   /** Generate a bounded speech segment without holding the session lock during playback generation. */
-  fun requestSpeech(text: String, language: String): ByteArray {
+  fun requestSpeech(
+    text: String,
+    language: String,
+    audioOnlyContext: Boolean = false,
+    chunkIndex: Int = 0,
+  ): ByteArray {
     require(text.isNotBlank() && text.length <= 240) { "INVALID_SPEECH_TEXT" }
     require(language == "zh-CN" || language == "en-US") { "INVALID_SPEECH_LANGUAGE" }
     val (current, selected) = synchronized(this) {
@@ -1179,7 +1184,11 @@ class GatewaySession internal constructor(
     val reqHeaders = headersFor(current, emptyMap())
     var bearer = token()
     var origin = verifyRoute(current, selected, bearer)
-    val body = JSONObject().put("text", text).put("language", language).toString()
+    val payload = JSONObject().put("text", text).put("language", language)
+    if (audioOnlyContext) {
+      payload.put("audioOnlyContext", true).put("chunkIndex", chunkIndex)
+    }
+    val body = payload.toString()
     return executeWithResilience(current, retryTransient = false) {
       try {
         withLoopbackHealing(current, origin) {

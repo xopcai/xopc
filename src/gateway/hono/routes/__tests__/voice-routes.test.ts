@@ -4,10 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema } from '../../../../config/schema.js';
 import { STTTranscriptionError } from '../../../../voice/stt/index.js';
 
-const { completeWithResolvedCredentials, transcribe, syncVoiceLanguage } = vi.hoisted(() => ({
+const { completeWithResolvedCredentials, transcribe, syncVoiceLanguage, speak } = vi.hoisted(() => ({
   completeWithResolvedCredentials: vi.fn(),
   transcribe: vi.fn(),
   syncVoiceLanguage: vi.fn(),
+  speak: vi.fn(),
 }));
 
 vi.mock('../../../../providers/model-call.js', () => ({ completeWithResolvedCredentials }));
@@ -15,6 +16,11 @@ vi.mock('../../../../providers/model-call.js', () => ({ completeWithResolvedCred
 vi.mock('../../../../voice/stt/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../voice/stt/index.js')>();
   return { ...actual, isSTTAvailable: () => true, transcribe };
+});
+
+vi.mock('../../../../voice/tts/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../voice/tts/index.js')>();
+  return { ...actual, isTTSAvailable: () => true, speak };
 });
 
 import { registerVoiceRoutes } from '../voice.js';
@@ -157,5 +163,38 @@ describe('voice transcription routes', () => {
 
     expect(res.status).toBe(400);
     expect(syncVoiceLanguage).not.toHaveBeenCalled();
+  });
+
+  it('passes audioOnlyContext to speak only for the first chunk of a read-aloud reply', async () => {
+    speak.mockReset();
+    speak.mockResolvedValue({
+      audio: Buffer.from('ID3mock'),
+      format: 'mp3',
+      provider: 'edge',
+    });
+
+    const first = await createApp().request('/api/voice/speech', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'First sentence.', language: 'zh-CN', audioOnlyContext: true, chunkIndex: 0 }),
+    });
+    expect(first.status).toBe(200);
+    expect(speak).toHaveBeenLastCalledWith(
+      'First sentence.',
+      expect.objectContaining({ enabled: true }),
+      expect.objectContaining({ audioOnlyContext: true }),
+    );
+
+    const second = await createApp().request('/api/voice/speech', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Second sentence.', language: 'zh-CN', audioOnlyContext: true, chunkIndex: 1 }),
+    });
+    expect(second.status).toBe(200);
+    expect(speak).toHaveBeenLastCalledWith(
+      'Second sentence.',
+      expect.objectContaining({ enabled: true }),
+      expect.objectContaining({ audioOnlyContext: false }),
+    );
   });
 });

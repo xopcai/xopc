@@ -15,6 +15,7 @@ import {
   XopcVoiceCallSummaryTask,
 } from '../model/chat';
 import { appSettings } from '../service/settings';
+import { XopcAigcBadgePill } from './ComplianceDisclosure';
 
 @ComponentV2
 export struct XopcVoiceCallSummaryCard {
@@ -116,6 +117,8 @@ export struct XopcVoiceCallSummaryCard {
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
+
+        XopcAigcBadgePill({ variant: 'call-summary' })
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })

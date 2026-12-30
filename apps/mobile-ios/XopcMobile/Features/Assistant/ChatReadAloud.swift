@@ -57,12 +57,24 @@ import SwiftUI
     @ObservationIgnored private var fallbackLocale = Locale(identifier: "en-US")
     @ObservationIgnored private var playbackAllowed = true
     @ObservationIgnored private var playbackPosition = Position()
-    @ObservationIgnored private let synthesize: @MainActor (GatewayClient, String, String) async throws -> Data
+    @ObservationIgnored private let synthesizeChunk: @MainActor (GatewayClient, String, String, Int) async throws -> Data
 
-    init(synthesize: @escaping @MainActor (GatewayClient, String, String) async throws -> Data = {
-        try await $0.synthesizeSpeech(text: $1, language: $2)
+    convenience init(synthesize: @escaping @MainActor (GatewayClient, String, String) async throws -> Data) {
+        self.init(synthesizeChunk: { client, text, language, _ in
+            try await synthesize(client, text, language)
+        })
+    }
+
+    init(synthesizeChunk: @escaping @MainActor (GatewayClient, String, String, Int) async throws -> Data = {
+        let isAudioOnly = UIApplication.shared.applicationState != .active
+        return try await $0.synthesizeSpeech(
+            text: $1,
+            language: $2,
+            audioOnlyContext: isAudioOnly ? true : nil,
+            chunkIndex: isAudioOnly ? $3 : nil
+        )
     }) {
-        self.synthesize = synthesize
+        self.synthesizeChunk = synthesizeChunk
         super.init()
     }
 
@@ -306,14 +318,14 @@ import SwiftUI
                     data = try await prefetchTask.value
                 } catch {
                     guard generation == self.generation, !Task.isCancelled else { return }
-                    data = try await synthesize(gateway, chunks[chunkIndex], language)
+                    data = try await synthesizeChunk(gateway, chunks[chunkIndex], language, chunkIndex)
                 }
                 guard generation == self.generation, !Task.isCancelled else { return }
                 self.prefetchTask = nil
                 prefetchIndex = -1
             } else {
                 prefetchNext(gateway: gateway, generation: generation)
-                data = try await synthesize(gateway, chunks[chunkIndex], language)
+                data = try await synthesizeChunk(gateway, chunks[chunkIndex], language, chunkIndex)
             }
             guard generation == self.generation, !Task.isCancelled else { return }
             prefetchNext(gateway: gateway, generation: generation)
@@ -359,8 +371,8 @@ import SwiftUI
         prefetchIndex = next
         let text = chunks[next]
         let language = language
-        let synthesize = synthesize
-        prefetchTask = Task { try await synthesize(gateway, text, language) }
+        let synthesizeChunk = synthesizeChunk
+        prefetchTask = Task { try await synthesizeChunk(gateway, text, language, next) }
     }
 
     func seek(to value: TimeInterval) {

@@ -31,9 +31,16 @@ internal data class GeneratedMediaItem(
   val costFen: Int?,
   val creditMicro: Long?,
   val errorCode: String? = null,
+  val imageName: String? = null,
 ) {
   val isDraft get() = draftRevision != null
   val active get() = state in listOf("queued", "submitted", "submitting", "running", "saving")
+  val aigcKind: AigcCreationKind
+    get() = if (kind == GeneratedMediaKind.Video && !imageName.isNullOrBlank()) {
+      AigcCreationKind.Synthesize
+    } else {
+      AigcCreationKind.Generate
+    }
 }
 
 internal data class GeneratedMediaScope(
@@ -137,6 +144,7 @@ private fun parseItem(item: JSONObject, kind: GeneratedMediaKind, canConfirm: Bo
     draftRevision = item.int("revision"), canConfirm = canConfirm, costFen = item.int("estimatedCostFen"),
     creditMicro = item.optLong("estimatedCreditMicro", -1).takeIf { it >= 0 },
     errorCode = item.string("errorCode"),
+    imageName = item.string("imageName"),
   )
 }
 

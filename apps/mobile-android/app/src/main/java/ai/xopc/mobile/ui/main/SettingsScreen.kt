@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,8 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
   assistantSettings: @Composable () -> Unit = {},
   notifications: @Composable () -> Unit = {},
   onOpenNotifications: (() -> Unit)? = null,
+  compliance: @Composable () -> Unit = {},
+  onOpenCompliance: (() -> Unit)? = null,
   onOpenAppearance: () -> Unit, onOpenLanguage: () -> Unit = {},
   onAppearanceModeChange: (String) -> Unit,
   onColorSchemeChange: (String) -> Unit, onLanguageChange: (String) -> Unit = {},
@@ -104,9 +107,11 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
       storageScanning = false
     }
   }
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.language == "zh"
   val headerTitle = when (section) {
     "account" -> stringResource(R.string.cloud_account_section)
     "notifications" -> stringResource(R.string.push_title)
+    "compliance" -> if (isZh) "内容标识与合规" else "Content Compliance"
     "storage" -> stringResource(R.string.settings_storage_cache)
     "appearance" -> stringResource(R.string.settings_appearance)
     "language" -> stringResource(R.string.settings_language)
@@ -224,6 +229,8 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           }
         } else if (currentSection == "notifications") {
           notifications()
+        } else if (currentSection == "compliance") {
+          compliance()
         } else if (currentSection == "storage") {
           StorageSettingsSection(
             cacheManager = cacheManager,
@@ -274,6 +281,16 @@ internal fun SettingsScreen(profile: GatewayProfile?, appearanceMode: String, co
           }
           onOpenNotifications?.let {
             SettingsRow(stringResource(R.string.push_title), "", true, it, "settings-notifications")
+          }
+          onOpenCompliance?.let {
+            val complianceState by ai.xopc.mobile.gateway.ComplianceStore.state.collectAsState()
+            SettingsRow(
+              if (isZh) "内容标识与合规" else "Content Compliance",
+              complianceState.effective.profile,
+              true,
+              it,
+              "settings-compliance",
+            )
           }
           SettingsSectionLabel(R.string.settings_data_sharing)
           SettingsRow(stringResource(R.string.share_center),

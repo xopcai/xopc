@@ -1,0 +1,1710 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>xopc 移动端 AIGC 合规交互原型（iOS / Android / HarmonyOS）</title>
+<style>
+  :root {
+    --bg-base: #F5F5F7;
+    --bg-rail: #FAFAFB;
+    --bg-panel: #FFFFFF;
+    --bg-overlay: #FFFFFF;
+    --bg-grouped: #F2F3F6;
+    --bg-inset: #E8E9EE;
+    --bg-hover: #EFEFF2;
+    --fg: #18191D;
+    --fg-secondary: #535763;
+    --fg-muted: #5F6472;
+    --border: #E2E4EA;
+    --border-strong: #CFD3DC;
+    --accent: #2C5FE8;
+    --accent-hover: #2353D6;
+    --accent-soft: #EEF3FF;
+    --accent-fg: #1F4FD1;
+    --success: #168049;
+    --success-soft: #E9F7EF;
+    --warn: #A85B00;
+    --warn-soft: #FFF4E5;
+    --danger: #C82D3B;
+    --danger-soft: #FDECEE;
+    --shadow-card: 0 1px 2px rgba(16, 20, 32, 0.04), 0 8px 24px rgba(16, 20, 32, 0.06);
+    --shadow-phone: 0 24px 64px rgba(15, 23, 42, 0.16), 0 4px 16px rgba(15, 23, 42, 0.08);
+    --phone-bezel: #1B1D22;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --bg-base: #111216;
+    --bg-rail: #15171C;
+    --bg-panel: #1C1E25;
+    --bg-overlay: #23262F;
+    --bg-grouped: #17191F;
+    --bg-inset: #272A34;
+    --bg-hover: #252831;
+    --fg: #F3F4F8;
+    --fg-secondary: #B7BCCB;
+    --fg-muted: #9BA2B4;
+    --border: #2C303C;
+    --border-strong: #3B4050;
+    --accent: #749AFF;
+    --accent-hover: #8DACFF;
+    --accent-soft: #1C2844;
+    --accent-fg: #A3BDFF;
+    --success: #4DD08A;
+    --success-soft: #143223;
+    --warn: #F2B25E;
+    --warn-soft: #362511;
+    --danger: #F27580;
+    --danger-soft: #3A1A20;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-phone: 0 28px 72px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.06);
+    --phone-bezel: #0B0C0F;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--bg-base);
+    color: var(--fg);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  /* Top Control Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg-panel) 90%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.02em;
+  }
+  [data-theme="dark"] .brand-mark { color: #0D1220; }
+  .brand-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 12px; color: var(--fg-muted); }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .seg-group {
+    display: inline-flex;
+    background: var(--bg-grouped);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--fg); }
+  .seg-btn.active {
+    background: var(--bg-panel);
+    color: var(--fg);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    font-weight: 600;
+  }
+  .seg-btn.profile-cn.active {
+    background: var(--accent);
+    color: #fff;
+  }
+  [data-theme="dark"] .seg-btn.profile-cn.active { color: #0D1220; }
+
+  .icon-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .icon-btn:hover { background: var(--bg-hover); }
+
+  /* Workspace Layout */
+  .layout {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 20px 24px 40px;
+    display: grid;
+    grid-template-columns: 248px minmax(360px, 440px) minmax(320px, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 1120px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Left Scenario Rail */
+  .rail {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 12px;
+    box-shadow: var(--shadow-card);
+  }
+  .rail-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fg-muted);
+    padding: 4px 10px 8px;
+  }
+  .scene-btn {
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg);
+    font-family: inherit;
+    padding: 10px 11px;
+    border-radius: 11px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: all 0.15s ease;
+    margin-bottom: 4px;
+  }
+  .scene-btn:hover { background: var(--bg-hover); }
+  .scene-btn.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  .scene-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .scene-btn.active .scene-head { color: var(--accent-fg); }
+  .scene-desc { font-size: 11.5px; color: var(--fg-muted); line-height: 1.35; }
+  .prio-tag {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: var(--bg-grouped);
+    color: var(--fg-secondary);
+    border: 1px solid var(--border);
+  }
+  .prio-tag.p0 { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+  .prio-tag.p1 { background: var(--accent-soft); color: var(--accent-fg); border-color: transparent; }
+  .prio-tag.p2 { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+
+  .policy-mini {
+    margin-top: 12px;
+    padding: 10px 11px;
+    border-radius: 11px;
+    background: var(--bg-grouped);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .policy-mini-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 0;
+    color: var(--fg-secondary);
+  }
+  .policy-mini-row strong { color: var(--fg); font-family: var(--font-mono); font-size: 11px; }
+
+  /* Center Phone Stage */
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .stage-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .chip-toggle {
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--fg-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 99px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .chip-toggle:hover { border-color: var(--border-strong); color: var(--fg); }
+  .chip-toggle.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+
+  .phone-shell {
+    width: 390px;
+    height: 790px;
+    background: var(--phone-bezel);
+    border-radius: 48px;
+    padding: 11px;
+    box-shadow: var(--shadow-phone);
+    transition: width 0.28s cubic-bezier(.22,.9,.3,1), border-radius 0.25s ease;
+    position: relative;
+  }
+  .phone-shell.narrow-split {
+    width: 332px;
+  }
+  .phone-shell.os-android { border-radius: 38px; }
+  .phone-shell.os-harmony { border-radius: 42px; }
+
+  .phone-screen {
+    width: 100%;
+    height: 100%;
+    background: var(--bg-base);
+    border-radius: 38px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .phone-shell.os-android .phone-screen { border-radius: 28px; }
+  .phone-shell.os-harmony .phone-screen { border-radius: 32px; }
+
+  /* OS Status Bar */
+  .status-bar {
+    height: 44px;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 5;
+  }
+  .notch-ios {
+    position: absolute;
+    left: 50%;
+    top: 10px;
+    transform: translateX(-50%);
+    width: 96px;
+    height: 24px;
+    border-radius: 99px;
+    background: #000;
+  }
+  .notch-android {
+    position: absolute;
+    left: 50%;
+    top: 14px;
+    transform: translateX(-50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 99px;
+    background: #000;
+  }
+  .notch-harmony {
+    position: absolute;
+    left: 50%;
+    top: 12px;
+    transform: translateX(-50%);
+    width: 58px;
+    height: 18px;
+    border-radius: 99px;
+    background: #000;
+  }
+  .os-tag-pill {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 99px;
+    background: var(--bg-grouped);
+    color: var(--fg-muted);
+    border: 1px solid var(--border);
+  }
+
+  /* App Navigation Header */
+  .app-header {
+    padding: 8px 16px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-panel);
+    flex-shrink: 0;
+  }
+  .app-header-title {
+    font-size: 15px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .app-header-sub { font-size: 11px; color: var(--fg-muted); font-weight: 400; }
+
+  .screen-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .screen-body::-webkit-scrollbar { width: 4px; }
+  .screen-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+  /* Reusable Compliance Components (Mirroring Web aigc-disclosure.tsx) */
+  .aigc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--fg-muted);
+  }
+  .aigc-pill.partial {
+    border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+  }
+  .aigc-pill.overlay-dark {
+    border-color: rgba(255,255,255,0.22);
+    background: rgba(15, 18, 25, 0.72);
+    color: #F8FAFC;
+    backdrop-filter: blur(8px);
+  }
+  .aigc-pill.synth {
+    border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .aigc-pill.overlay-dark.synth {
+    background: rgba(96, 56, 8, 0.82);
+    border-color: rgba(253, 212, 148, 0.35);
+    color: #FFF4E5;
+  }
+
+  /* Chat Compliance Notice */
+  .chat-notice-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 6px 8px 2px;
+  }
+  .chat-notice-subtle {
+    font-size: 11px;
+    color: var(--fg-muted);
+    text-align: center;
+    line-height: 1.35;
+  }
+  .chat-notice-prominent {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .compliance-ring {
+    outline: 2px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+    outline-offset: 2px;
+  }
+
+  /* Chat UI */
+  .bubble {
+    max-width: 88%;
+    padding: 10px 13px;
+    border-radius: 16px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .bubble.user {
+    align-self: flex-end;
+    background: var(--accent);
+    color: #fff;
+    border-bottom-right-radius: 5px;
+  }
+  [data-theme="dark"] .bubble.user { color: #0D1220; }
+  .bubble.ai {
+    align-self: flex-start;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 5px;
+    color: var(--fg);
+  }
+  .bubble-meta {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .task-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .task-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .composer-dock {
+    padding: 10px 12px 14px;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .composer-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-grouped);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+  .composer-send {
+    margin-left: auto;
+    width: 26px;
+    height: 26px;
+    border-radius: 99px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  [data-theme="dark"] .composer-send { color: #0D1220; }
+
+  /* Generated Media Cards */
+  .media-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .media-thumb {
+    height: 148px;
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 10px;
+    color: #fff;
+  }
+  .thumb-gen {
+    background: linear-gradient(135deg, #1E3A5F 0%, #3A6073 48%, #799F9D 100%);
+  }
+  .thumb-synth {
+    background: linear-gradient(135deg, #3D2C4D 0%, #7C4D6B 52%, #C98B6B 100%);
+  }
+  .thumb-video {
+    background: linear-gradient(135deg, #171D2D 0%, #273B59 55%, #3D5A80 100%);
+  }
+  .media-badge-pos {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+  }
+  .media-body {
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .btn-sm {
+    border: 1px solid var(--border);
+    background: var(--bg-grouped);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .btn-sm:hover { background: var(--bg-hover); }
+  .btn-primary-sm {
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  [data-theme="dark"] .btn-primary-sm { color: #0D1220; }
+
+  /* Voice Call / Lockscreen */
+  .voice-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 16px 22px;
+    text-align: center;
+  }
+  .voice-stage.camera-mode {
+    background: radial-gradient(circle at 35% 30%, #374B66 0%, #161E2C 70%);
+    color: #F8FAFC;
+  }
+  .voice-stage.lockscreen-mode {
+    background: linear-gradient(180deg, #0D111A 0%, #182032 100%);
+    color: #F8FAFC;
+  }
+  .voice-orb {
+    width: 136px;
+    height: 136px;
+    border-radius: 999px;
+    background: radial-gradient(circle at 35% 30%, #86AEFF 0%, #2C5FE8 55%, #162E75 100%);
+    box-shadow: 0 0 42px rgba(44, 95, 232, 0.38);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 600;
+    font-size: 13px;
+    transition: transform 0.25s ease;
+  }
+  .voice-orb.pulsing {
+    animation: orbPulse 1.3s ease-in-out infinite;
+  }
+  @keyframes orbPulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 36px rgba(44,95,232,0.35); }
+    50% { transform: scale(1.06); box-shadow: 0 0 56px rgba(116,154,255,0.65); }
+  }
+  .morse-bars {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    margin-top: 8px;
+  }
+  .morse-seg {
+    height: 8px;
+    border-radius: 99px;
+    background: rgba(148, 179, 255, 0.32);
+    transition: all 0.12s ease;
+  }
+  .morse-seg.dot { width: 14px; }
+  .morse-seg.dash { width: 38px; }
+  .morse-seg.lit {
+    background: #749AFF;
+    height: 16px;
+    box-shadow: 0 0 12px rgba(116, 154, 255, 0.8);
+  }
+  .lock-card {
+    width: 100%;
+    background: rgba(255,255,255,0.1);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 18px;
+    padding: 14px;
+    text-align: left;
+  }
+
+  /* Summary Card */
+  .summary-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .summary-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--bg-grouped);
+    font-size: 12.5px;
+  }
+
+  /* Settings */
+  .settings-group {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .settings-row {
+    padding: 11px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .settings-row:last-child { border-bottom: none; }
+  .settings-row-sub { font-size: 11px; color: var(--fg-muted); margin-top: 2px; }
+  .profile-option {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    transition: background 0.12s ease;
+  }
+  .profile-option:last-child { border-bottom: none; }
+  .profile-option:hover { background: var(--bg-hover); }
+  .radio-dot {
+    width: 17px;
+    height: 17px;
+    border-radius: 99px;
+    border: 2px solid var(--border-strong);
+    flex-shrink: 0;
+    margin-top: 2px;
+    display: grid;
+    place-items: center;
+  }
+  .profile-option.selected .radio-dot {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  .profile-option.selected .radio-dot::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 99px;
+    background: #fff;
+  }
+  [data-theme="dark"] .profile-option.selected .radio-dot::after { background: #0D1220; }
+
+  /* Right Inspector Panel */
+  .inspector {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+    box-shadow: var(--shadow-card);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ins-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .ins-section {
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ins-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--fg-muted);
+  }
+  .spec-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--fg-secondary);
+  }
+  .spec-list li {
+    padding-left: 14px;
+    position: relative;
+  }
+  .spec-list li::before {
+    content: "•";
+    position: absolute;
+    left: 2px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .file-chip {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: var(--bg-grouped);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    word-break: break-all;
+  }
+  .os-badge {
+    display: inline-block;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
+    margin-right: 6px;
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+  }
+  .callout {
+    padding: 10px 12px;
+    border-radius: 11px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .callout.warn { background: var(--warn-soft); color: var(--warn); }
+  .callout.ok { background: var(--success-soft); color: var(--success); }
+  .callout.info { background: var(--accent-soft); color: var(--accent-fg); }
+
+  .code-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--bg-grouped);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--fg);
+    max-height: 170px;
+    overflow: auto;
+  }
+  .home-indicator {
+    height: 18px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    background: var(--bg-panel);
+  }
+  .home-bar {
+    width: 116px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--border-strong);
+  }
+</style>
+</head>
+<body data-theme="light">
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">x</div>
+    <div>
+      <div class="brand-title" id="topTitle">xopc 移动端 AIGC 合规交互原型</div>
+      <div class="brand-sub" id="topSub">iOS · Android · HarmonyOS 与 Web 共享 Gateway compliance.effective 单一真源</div>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg-group" aria-label="Compliance Profile">
+      <button class="seg-btn profile-cn active" data-profile="cn-gb45438">cn-gb45438（国标）</button>
+      <button class="seg-btn" data-profile="minimal">minimal（海外轻量）</button>
+      <button class="seg-btn" data-profile="off">off（关闭）</button>
+    </div>
+    <div class="seg-group" aria-label="Mobile OS">
+      <button class="seg-btn active" data-os="ios">iOS</button>
+      <button class="seg-btn" data-os="android">Android</button>
+      <button class="seg-btn" data-os="harmony">HarmonyOS</button>
+    </div>
+    <button class="icon-btn" id="btnHighlight">高亮合规新增点：关</button>
+    <button class="icon-btn" id="btnLang">中 / EN</button>
+    <button class="icon-btn" id="btnTheme">深色模式</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- Left Rail -->
+  <aside class="rail">
+    <div class="rail-title" id="railTitle">合规场景（6 个核心页面）</div>
+    <div id="sceneList"></div>
+    <div class="policy-mini" id="policySummary"></div>
+  </aside>
+
+  <!-- Center Phone Preview -->
+  <section class="stage">
+    <div class="stage-subbar" id="stageSubbar"></div>
+    <div class="phone-shell os-ios" id="phoneShell">
+      <div class="phone-screen" id="phoneScreen"></div>
+    </div>
+  </section>
+
+  <!-- Right Spec Inspector -->
+  <aside class="inspector" id="inspector"></aside>
+</main>
+
+<script>
+const PROFILES = {
+  'cn-gb45438': {
+    id: 'cn-gb45438',
+    source: 'platform_region',
+    labelZh: '中国国标合规 (GB 45438)',
+    labelEn: 'China GB 45438 Compliance',
+    chatNotice: 'prominent',
+    mediaBadge: true,
+    distinguishSynth: true,
+    taskBadge: true,
+    officeFull: true,
+    officePartial: true,
+    voiceScreenBadge: true,
+    voiceAudioCue: 'morse-ai',
+    embedMetadata: 'all',
+    shareBanner: true,
+    inboundHint: true,
+  },
+  'minimal': {
+    id: 'minimal',
+    source: 'default',
+    labelZh: '基础透明 (Minimal)',
+    labelEn: 'Minimal Transparency',
+    chatNotice: 'subtle',
+    mediaBadge: true,
+    distinguishSynth: true,
+    taskBadge: false,
+    officeFull: true,
+    officePartial: true,
+    voiceScreenBadge: true,
+    voiceAudioCue: 'off',
+    embedMetadata: 'cloud-only',
+    shareBanner: true,
+    inboundHint: false,
+  },
+  'off': {
+    id: 'off',
+    source: 'config',
+    labelZh: '已关闭 (Off)',
+    labelEn: 'Disabled (Off)',
+    chatNotice: 'off',
+    mediaBadge: false,
+    distinguishSynth: false,
+    taskBadge: false,
+    officeFull: false,
+    officePartial: false,
+    voiceScreenBadge: false,
+    voiceAudioCue: 'off',
+    embedMetadata: 'off',
+    shareBanner: false,
+    inboundHint: false,
+  },
+};
+
+const SCENES = [
+  { id: 'chat', prio: 'M-P0', titleZh: '主对话 / SideChat / 分屏', titleEn: 'Chat / SideChat / Split', descZh: 'Composer 常驻提示、中断保留、窄屏降级、任务卡片徽章', descEn: 'Persistent notice, cancelled retention, narrow pane fallback, task badge' },
+  { id: 'media', prio: 'M-P0/P1', titleZh: '生成媒体 & iOS 导出修复', titleEn: 'Generated Media & Export Fix', descZh: '区分 AI 生成 / AI 合成；修复 iOS 重编码丢失隐式元数据', descEn: 'Generate vs Synthesize badges; fix iOS metadata-stripping export' },
+  { id: 'voice', prio: 'M-P1/P2', titleZh: '实时语音 / 视觉 / 锁屏提示音', titleEn: 'Realtime Voice & Lockscreen Cue', descZh: '前台语音、摄像头视觉、锁屏 800Hz "AI" 摩尔斯提示音试听', descEn: 'Live voice, camera vision, lockscreen 800Hz "AI" Morse cue' },
+  { id: 'summary', prio: 'M-P1', titleZh: '智能通话摘要卡片', titleEn: 'Voice Call Summary Card', descZh: 'TC260《终端智能助手》第 9 章通话摘要常驻标识与导出', descEn: 'TC260 Terminal Assistant Ch.9 call summary badge & export' },
+  { id: 'office', prio: 'M-P1', titleZh: '笔记 / 辅助办公两级标识', titleEn: 'Notes / Office 2-Level Badges', descZh: '整篇 AI 生成 vs 局部 AI 润色 vs 机械操作豁免', descEn: 'Full generation vs partial assist vs mechanical exemption' },
+  { id: 'settings', prio: 'M-P1', titleZh: '设置页合规面板 & 商店审核', titleEn: 'Settings & App Store Review', descZh: '与 Web 同构的合规档位切换 + 标识说明 + 举报反馈入口', descEn: 'Web-parity compliance panel + disclosure doc + report entry' },
+];
+
+const state = {
+  profile: 'cn-gb45438',
+  os: 'ios',
+  scene: 'chat',
+  lang: 'zh',
+  theme: 'light',
+  highlight: false,
+  // Scene sub-states
+  chatMode: 'normal', // 'normal' | 'split' | 'sidechat'
+  iosExportMode: 'fixed', // 'bug' | 'fixed'
+  voiceMode: 'voice', // 'voice' | 'camera' | 'lockscreen'
+  morsePlaying: false,
+  reportSubmitted: false,
+};
+
+function t(zh, en) { return state.lang === 'zh' ? zh : en; }
+function hi() { return state.highlight ? ' compliance-ring' : ''; }
+function policy() { return PROFILES[state.profile]; }
+
+function renderStatusBar(darkOverlay = false) {
+  const notch = state.os === 'ios' ? '<div class="notch-ios"></div>' : state.os === 'android' ? '<div class="notch-android"></div>' : '<div class="notch-harmony"></div>';
+  const colorStyle = darkOverlay ? 'color:#F8FAFC;' : '';
+  return `
+    <div class="status-bar" style="${colorStyle}">
+      <span>18:05</span>
+      ${notch}
+      <span style="display:flex;align-items:center;gap:5px;font-size:11px;">
+        <span>5G</span>
+        <span>92%</span>
+      </span>
+    </div>
+  `;
+}
+
+function renderChatNotice(narrow) {
+  const p = policy();
+  if (p.chatNotice === 'off') return '';
+  const full = t('内容由 AI 生成，请注意核实', 'Content is generated by AI. Please verify key details.');
+  const short = t('AI 生成', 'AI-generated');
+  const text = narrow ? short : full;
+  if (p.chatNotice === 'prominent') {
+    return `<div class="chat-notice-wrap"><div class="chat-notice-prominent${hi()}"><span>${text}</span></div></div>`;
+  }
+  return `<div class="chat-notice-wrap"><div class="chat-notice-subtle${hi()}">${text}</div></div>`;
+}
+
+function renderBadge(variant, kind = 'generate', overlayDark = false) {
+  const p = policy();
+  if (variant === 'media' && !p.mediaBadge) return '';
+  if (variant === 'task' && !p.taskBadge) return '';
+  if (variant === 'office-full' && !p.officeFull) return '';
+  if (variant === 'office-partial' && !p.officePartial) return '';
+  if (variant === 'voice' && !p.voiceScreenBadge) return '';
+
+  if (variant === 'office-partial') {
+    return `<span class="aigc-pill partial${hi()}">✦ AI</span>`;
+  }
+  if (variant === 'media') {
+    const isSynth = kind === 'synthesize' && p.distinguishSynth;
+    const text = isSynth ? t('AI 合成', 'AI-synthesized') : t('AI 生成', 'AI-generated');
+    const cls = `aigc-pill${overlayDark ? ' overlay-dark' : ''}${isSynth ? ' synth' : ''}${hi()}`;
+    return `<span class="${cls}">${text}</span>`;
+  }
+  if (variant === 'voice') {
+    const text = t('AI 实时语音 · 内容由 AI 生成', 'AI Voice · AI-generated');
+    return `<span class="aigc-pill${overlayDark ? ' overlay-dark' : ''}${hi()}">${text}</span>`;
+  }
+  const text = t('AI 生成', 'AI-generated');
+  return `<span class="aigc-pill${overlayDark ? ' overlay-dark' : ''}${hi()}">${text}</span>`;
+}
+
+function renderSceneChat() {
+  const isNarrow = state.chatMode === 'split' || state.chatMode === 'sidechat';
+  const title = state.chatMode === 'sidechat'
+    ? t('侧边对话 (SideChat)', 'Side Chat')
+    : state.chatMode === 'split'
+      ? t('折叠屏分屏窗格 (<360dp)', 'Foldable Split (<360dp)')
+      : t('主对话 · xopc 助手', 'Assistant Chat');
+
+  const taskBadge = renderBadge('task');
+  const p = policy();
+  return `
+    ${renderStatusBar()}
+    <div class="app-header">
+      <div>
+        <div class="app-header-title">${title}</div>
+        <div class="app-header-sub">profile: ${p.id} · notice: ${p.chatNotice}</div>
+      </div>
+      <span class="os-tag-pill">${state.os.toUpperCase()}</span>
+    </div>
+    <div class="screen-body">
+      <div class="bubble user">${t('帮我总结今天产品评审的 3 个关键决定，并安排一个后台调研任务。', 'Summarize 3 key decisions from today’s review and kick off a background research task.')}</div>
+      <div class="bubble ai">
+        <div>${t('已整理今日评审结论：\n1. 移动端合规状态统一由 Gateway 下发；\n2. 优先修复 iOS 相册导出元信息丢失问题；\n3. 锁屏语音采用 800Hz "AI" 节奏音。', 'Key decisions:\n1. Mobile syncs compliance policy from Gateway;\n2. Fix iOS photo export metadata stripping;\n3. Use 800Hz "AI" Morse cue on lockscreen.')}</div>
+        <div class="bubble-meta">
+          <span>${t('已停止生成（部分输出）', 'Stopped early (partial output)')}</span>
+          ${p.chatNotice !== 'off' ? `<span class="aigc-pill${hi()}">${t('中断仍保留标识', 'Label kept on stop')}</span>` : ''}
+        </div>
+      </div>
+
+      <div class="task-card${taskBadge && state.highlight ? ' compliance-ring' : ''}">
+        <div class="task-card-top">
+          <strong style="font-size:12.5px;">${t('后台任务 · 鸿蒙上架材料核查', 'Background Task · AppGallery Audit')}</strong>
+          ${taskBadge}
+        </div>
+        <div style="font-size:12px;color:var(--fg-secondary);">
+          ${t('摘录：已完成《标识说明函》模板检查，建议在设置页增加举报入口…', 'Excerpt: Verified labeling disclosure letter; recommend adding in-app report entry…')}
+        </div>
+        <div style="font-size:11px;color:var(--fg-muted);">
+          ${p.taskBadge ? t('推送通知前缀：[AI生成] 后台任务已完成', 'Push prefix: [AI-generated] Task completed') : t('推送通知：无前缀（minimal 模式）', 'Push: no prefix (minimal mode)')}
+        </div>
+      </div>
+    </div>
+    <div class="composer-dock">
+      <div class="composer-box">
+        <span>${t('输入消息或按住说话…', 'Message or hold to talk…')}</span>
+        <div class="composer-send">↑</div>
+      </div>
+      ${renderChatNotice(isNarrow)}
+    </div>
+    <div class="home-indicator"><div class="home-bar"></div></div>
+  `;
+}
+
+function renderSceneMedia() {
+  const p = policy();
+  const isFixed = state.iosExportMode === 'fixed';
+  const metadataPreview = isFixed
+    ? (p.embedMetadata === 'off'
+      ? '// embedImplicitMetadata = "off"\n// 未写入 GB 45438 隐式元数据'
+      : `// 原始字节流直写（PNG iTXt / JPEG XMP 完整保留）\n{\n  "AIGC": {\n    "Label": "1",\n    "ContentProducer": "xopc",\n    "ProduceID": "img_9f2a8c31",\n    "ContentPropagator": "xopc-share"\n  }\n}`)
+    : `// ❌ 修复前（iOS ShareLink(item: Image(uiImage:))）\n// UIImage 重编码为新 PNG/JPEG\n// 所有 iTXt / EXIF / XMP 块已被系统剥离！\n{\n  "AIGC": null  // 审核检测工具判定：不合规\n}`;
+
+  return `
+    ${renderStatusBar()}
+    <div class="app-header">
+      <div>
+        <div class="app-header-title">${t('生成媒体与导出保真', 'Generated Media & Export')}</div>
+        <div class="app-header-sub">X-XOPC-AIGC-Kind · GB 45438</div>
+      </div>
+      <span class="os-tag-pill">${state.os.toUpperCase()}</span>
+    </div>
+    <div class="screen-body">
+      <div class="media-card">
+        <div class="media-thumb thumb-gen">
+          <div class="media-badge-pos">${renderBadge('media', 'generate', true)}</div>
+          <div>
+            <div style="font-size:13px;font-weight:600;">${t('文生图 · 极简架构插画', 'Text-to-Image · Architecture')}</div>
+            <div style="font-size:11px;opacity:0.86;">kind: generate · PNG 1024×1024</div>
+          </div>
+        </div>
+        <div class="media-body">
+          <span style="font-size:11.5px;color:var(--fg-muted);">${t('无参考底图 → AI 生成', 'Pure generation → AI-generated')}</span>
+          <button class="btn-primary-sm" onclick="toggleIosExport()">${isFixed ? t('切换看修复前 Bug', 'See Before-Fix Bug') : t('切换看修复后效果', 'See Fixed Raw Export')}</button>
+        </div>
+      </div>
+
+      <div class="media-card">
+        <div class="media-thumb thumb-synth">
+          <div class="media-badge-pos">${renderBadge('media', 'synthesize', true)}</div>
+          <div>
+            <div style="font-size:13px;font-weight:600;">${t('图生图 / 局部重绘 · 桌面改造', 'Image-to-Image · Desk Redesign')}</div>
+            <div style="font-size:11px;opacity:0.86;">kind: synthesize · JPEG</div>
+          </div>
+        </div>
+        <div class="media-body">
+          <span style="font-size:11.5px;color:var(--fg-muted);">${t('基于用户底图修改 → AI 合成', 'Source edit → AI-synthesized')}</span>
+          <span class="os-tag-pill">${p.embedMetadata}</span>
+        </div>
+      </div>
+
+      <div class="summary-card${hi()}">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:12.5px;">${t('导出相册元数据体检结果', 'Saved Photo Metadata Check')}</strong>
+          <span class="prio-tag ${isFixed && p.embedMetadata !== 'off' ? 'p1' : 'p0'}">${isFixed ? t('原始字节直写', 'Raw Bytes Kept') : t('UIImage 重编码丢失', 'Stripped Bug')}</span>
+        </div>
+        <div class="code-box">${metadataPreview}</div>
+      </div>
+    </div>
+    <div class="home-indicator"><div class="home-bar"></div></div>
+  `;
+}
+
+function renderSceneVoice() {
+  const p = policy();
+  const isCam = state.voiceMode === 'camera';
+  const isLock = state.voiceMode === 'lockscreen';
+  const cueActive = p.voiceAudioCue !== 'off';
+
+  return `
+    ${renderStatusBar(isCam || isLock)}
+    <div class="voice-stage ${isCam ? 'camera-mode' : isLock ? 'lockscreen-mode' : ''}">
+      <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:8px;">
+        <div style="font-size:12px;opacity:0.75;">${isLock ? t('设备已锁屏 · 后台纯语音播报', 'Device Locked · Background Audio') : isCam ? t('摄像头实时视觉通话', 'Live Camera Vision Call') : t('实时语音通话 · 01:24', 'Realtime Voice · 01:24')}</div>
+        ${!isLock ? renderBadge('voice', 'generate', isCam) : ''}
+      </div>
+
+      ${isLock ? `
+        <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;">
+          <div style="font-size:48px;font-weight:300;letter-spacing:-0.03em;line-height:1;">18:05</div>
+          <div style="font-size:13px;opacity:0.72;">${t('12月30日 星期三', 'Wednesday, Dec 30')}</div>
+          <div class="lock-card${hi()}">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div>
+                <div style="font-size:13px;font-weight:600;">xopc · ${t('AI 语音回答播报中', 'AI Voice Playback')}</div>
+                <div style="font-size:11px;opacity:0.76;">${cueActive ? t('800Hz "AI" 摩尔斯提示音已前置', '800Hz "AI" Morse cue prepended') : t('当前档位未开启纯语音提示音', 'Audio-only cue disabled in profile')}</div>
+              </div>
+              <span class="aigc-pill overlay-dark">${cueActive ? '800Hz AI' : 'OFF'}</span>
+            </div>
+            <div class="morse-bars" id="morseBars">
+              <div class="morse-seg dot" data-seg="0"></div>
+              <div class="morse-seg dash" data-seg="1"></div>
+              <div style="width:10px;"></div>
+              <div class="morse-seg dot" data-seg="2"></div>
+              <div class="morse-seg dot" data-seg="3"></div>
+            </div>
+            <div style="margin-top:12px;display:flex;justify-content:center;">
+              <button class="btn-primary-sm" onclick="playMorseAiCue()" ${!cueActive ? 'style="opacity:0.55;"' : ''}>
+                ${t('▶ 试听 800Hz "AI" 摩尔斯提示音 (· —  · ·)', '▶ Play 800Hz "AI" Morse Cue (· —  · ·)')}
+              </button>
+            </div>
+          </div>
+        </div>
+      ` : `
+        <div style="display:flex;flex-direction:column;align-items:center;gap:14px;">
+          <div class="voice-orb ${state.morsePlaying ? 'pulsing' : ''}">
+            ${isCam ? t('实时画面理解中', 'Analyzing Camera') : t('正在聆听 / 回答', 'Listening / Speaking')}
+          </div>
+          <div style="font-size:13px;opacity:0.85;max-width:260px;">
+            ${isCam ? t('“我看到你桌上的设计稿，建议把合规胶囊放到顶部状态栏下方…”', '"I see your mockup — place the compliance badge below the status bar…"') : t('“好的，我已经为你创建好明天的日程并同步到项目任务中。”', '"Done. I created tomorrow’s event and synced it to your project tasks."')}
+          </div>
+        </div>
+      `}
+
+      <div style="width:100%;display:flex;justify-content:center;gap:12px;">
+        <button class="btn-sm" onclick="setVoiceMode('voice')">${t('语音态', 'Voice')}</button>
+        <button class="btn-sm" onclick="setVoiceMode('camera')">${t('视觉态', 'Camera')}</button>
+        <button class="btn-sm" onclick="setVoiceMode('lockscreen')">${t('锁屏态', 'Lockscreen')}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderSceneSummary() {
+  const p = policy();
+  const badge = p.chatNotice !== 'off' || p.officeFull ? `<span class="aigc-pill${hi()}">${t('内容由 AI 生成', 'AI-generated')}</span>` : '';
+  return `
+    ${renderStatusBar()}
+    <div class="app-header">
+      <div>
+        <div class="app-header-title">${t('对话流 · 通话摘要卡', 'Chat · Voice Call Summary')}</div>
+        <div class="app-header-sub">TC260《终端智能助手》第 9 章</div>
+      </div>
+      <span class="os-tag-pill">${state.os.toUpperCase()}</span>
+    </div>
+    <div class="screen-body">
+      <div class="summary-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div style="width:28px;height:28px;border-radius:99px;background:var(--accent-soft);color:var(--accent-fg);display:grid;place-items:center;font-size:13px;">🎙</div>
+            <div>
+              <div style="font-size:13.5px;font-weight:600;">${t('语音通话 · 4分18秒', 'Voice call · 4m 18s')}</div>
+              <div style="font-size:11px;color:var(--fg-muted);">${t('委派了 2 项后台任务', '2 background tasks delegated')}</div>
+            </div>
+          </div>
+          ${badge}
+        </div>
+
+        <div style="font-size:11px;font-weight:600;color:var(--fg-muted);margin-top:2px;">${t('任务', 'Tasks')}</div>
+        <div class="summary-item">
+          <span>${t('整理 Q4 合规整改清单', 'Draft Q4 compliance checklist')}</span>
+          <span class="prio-tag p1">${t('已完成', 'Done')}</span>
+        </div>
+        <div class="summary-item">
+          <span>${t('核对鸿蒙应用市场备案材料', 'Verify HarmonyOS filing docs')}</span>
+          <span class="prio-tag">${t('进行中', 'Running')}</span>
+        </div>
+
+        <div style="font-size:11px;font-weight:600;color:var(--fg-muted);margin-top:2px;">${t('生成内容', 'Artifacts')}</div>
+        <div class="summary-item">
+          <span>📄 call-summary-1230.md</span>
+          <button class="btn-sm" onclick="alert('${t('导出文件时自动注入 GB 45438 隐式元数据 (ContentProducer: xopc)', 'Export injects GB 45438 implicit metadata (ContentProducer: xopc)')}')">${t('导出', 'Export')}</button>
+        </div>
+
+        ${p.id === 'cn-gb45438' ? `
+          <div style="font-size:11px;color:var(--fg-muted);border-top:1px solid var(--border);padding-top:8px;">
+            ${t('摘要由 AI 根据通话内容自动概括重组，导出为独立文件时自动附带隐式标识。', 'Summary synthesized by AI from call audio; exported files carry implicit metadata.')}
+          </div>
+        ` : ''}
+      </div>
+    </div>
+    <div class="composer-dock">
+      <div class="composer-box">
+        <span>${t('继续追问本次通话内容…', 'Ask a follow-up about this call…')}</span>
+        <div class="composer-send">↑</div>
+      </div>
+      ${renderChatNotice(false)}
+    </div>
+    <div class="home-indicator"><div class="home-bar"></div></div>
+  `;
+}
+
+function renderSceneOffice() {
+  const fullBadge = renderBadge('office-full');
+  const partialBadge = renderBadge('office-partial');
+  return `
+    ${renderStatusBar()}
+    <div class="app-header">
+      <div>
+        <div class="app-header-title">${t('笔记 · 两级 AI 标识', 'Notes · Two-Level Badges')}</div>
+        <div class="app-header-sub">TC260《辅助办公》第 6–7 章</div>
+      </div>
+      <span class="os-tag-pill">${state.os.toUpperCase()}</span>
+    </div>
+    <div class="screen-body">
+      <div class="summary-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:13px;">${t('1. 整篇 AI 生成文档（一级显式标识）', '1. Full AI-Generated Note (Level 1)')}</strong>
+          ${fullBadge}
+        </div>
+        <p style="font-size:12.5px;color:var(--fg-secondary);">
+          ${t('本篇周报由 AI 根据本周 Git 提交与会议纪要整篇生成，标题区与导出文件均展示完整显式标识。', 'Drafted end-to-end by AI from weekly commits and meeting minutes; carries full disclosure badge.')}
+        </p>
+      </div>
+
+      <div class="summary-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:13px;">${t('2. 人工撰写 + AI 局部润色（二级轻标识）', '2. Human Draft + AI Polish (Level 2)')}</strong>
+          ${partialBadge}
+        </div>
+        <p style="font-size:12.5px;color:var(--fg-secondary);">
+          ${t('人工主笔内容保持干净阅读，仅在 AI 辅助改写/续写段落旁显示极简“✦ AI”柔蓝提示，不打断写作流。', 'Human-authored text stays clean; only AI-assisted paragraphs show a subtle "✦ AI" pill.')}
+        </p>
+      </div>
+
+      <div class="summary-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:13px;">${t('3. 机械操作豁免（无标识噪音）', '3. Mechanical Action Exempt (No Badge)')}</strong>
+          <span class="os-tag-pill">${t('已豁免', 'Exempt')}</span>
+        </div>
+        <p style="font-size:12.5px;color:var(--fg-secondary);">
+          ${t('纯格式转换（Markdown → PDF）、拼写纠错、语音逐字转写（未概括重组）不加 AI 生成标识，遵循规范豁免条款。', 'Format conversion, spellcheck, and verbatim ASR transcription carry no AI-generated badge.')}
+        </p>
+      </div>
+    </div>
+    <div class="home-indicator"><div class="home-bar"></div></div>
+  `;
+}
+
+function renderSceneSettings() {
+  const p = policy();
+  const options = [
+    { id: 'cn-gb45438', title: t('中国国标合规 (cn-gb45438)', 'China GB 45438 (cn-gb45438)'), desc: t('全场景显式标识 + 全量隐式元数据 + 锁屏 800Hz 提示音', 'Full explicit labels + implicit metadata + 800Hz lockscreen cue') },
+    { id: 'minimal', title: t('基础透明 (minimal)', 'Minimal Transparency (minimal)'), desc: t('柔和对话提示 + 媒体预览徽章，免打扰推送与语音', 'Subtle chat notice + media preview badge, quiet push & voice') },
+    { id: 'off', title: t('关闭 (off)', 'Off (off)'), desc: t('关闭全部显式与隐式合规标识（仅限私有开发自用）', 'Disable all explicit & implicit compliance labeling') },
+  ];
+
+  return `
+    ${renderStatusBar()}
+    <div class="app-header">
+      <div>
+        <div class="app-header-title">${t('设置 · 内容标识与合规', 'Settings · Content Compliance')}</div>
+        <div class="app-header-sub">PATCH /api/config · ${t('与 Web 实时同步', 'Synced with Web')}</div>
+      </div>
+      <span class="os-tag-pill">${state.os.toUpperCase()}</span>
+    </div>
+    <div class="screen-body">
+      <div class="settings-group${hi()}">
+        <div class="settings-row" style="background:var(--bg-grouped);">
+          <div>
+            <div style="font-size:12px;font-weight:600;">${t('当前生效档位', 'Active Profile')}</div>
+            <div class="settings-row-sub">${t('来源：', 'Source: ')}<code>${p.source}</code></div>
+          </div>
+          <span class="prio-tag p1">${p.id}</span>
+        </div>
+        ${options.map(opt => `
+          <div class="profile-option ${state.profile === opt.id ? 'selected' : ''}" onclick="setProfile('${opt.id}')">
+            <div>
+              <div style="font-size:13px;font-weight:600;">${opt.title}</div>
+              <div class="settings-row-sub">${opt.desc}</div>
+            </div>
+            <div class="radio-dot"></div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-row">
+          <div>
+            <div>${t('内容生产标识 (ContentProducer)', 'ContentProducer')}</div>
+            <div class="settings-row-sub">xopc</div>
+          </div>
+          <span class="os-tag-pill">GB 45438</span>
+        </div>
+        <div class="settings-row">
+          <div>
+            <div>${t('内容传播标识 (ContentPropagator)', 'ContentPropagator')}</div>
+            <div class="settings-row-sub">xopc-share</div>
+          </div>
+          <span class="os-tag-pill">Share</span>
+        </div>
+      </div>
+
+      <div class="settings-group${hi()}">
+        <div class="settings-row">
+          <div>
+            <div>${t('AI 生成内容标识说明', 'AIGC Labeling Disclosure')}</div>
+            <div class="settings-row-sub">${t('华为应用市场 / App Store 中国区审核必备说明页', 'Required disclosure for AppGallery & CN App Store')}</div>
+          </div>
+          <span style="color:var(--fg-muted);">›</span>
+        </div>
+        <div class="settings-row" style="cursor:pointer;" onclick="submitReportDemo()">
+          <div>
+            <div>${t('举报不良或未标识 AI 内容', 'Report Unlabeled / Harmful AI Content')}</div>
+            <div class="settings-row-sub">${state.reportSubmitted ? t('✓ 已模拟提交反馈记录（含会话与内容 ID）', '✓ Sample report submitted with session & content ID') : t('点击模拟提交端内合规反馈', 'Tap to simulate in-app compliance report')}</div>
+          </div>
+          <span style="color:var(--accent-fg);font-weight:600;font-size:12px;">${state.reportSubmitted ? t('已提交', 'Sent') : t('反馈', 'Report')}</span>
+        </div>
+      </div>
+    </div>
+    <div class="home-indicator"><div class="home-bar"></div></div>
+  `;
+}
+
+const INSPECTOR_DATA = {
+  chat: {
+    titleZh: '场景 1：主对话 / SideChat / 折叠屏分屏',
+    titleEn: 'Scene 1: Chat / SideChat / Foldable Split',
+    rulesZh: [
+      '与 Web ChatComplianceNotice 100% 同构：off 隐藏 / minimal 柔和灰字 / cn-gb45438 边框胶囊。',
+      '绑定在对话窗格 Composer 底部，折叠屏展开、分屏、半屏弹层切换时绝不丢失或错位（TC260《智能对话》7.1a）。',
+      '窄窗格（< 360pt/dp/vp）自动降级为完整短标“AI 生成”，杜绝省略号截断。',
+      '流式中断/取消仍保留已生成部分标识；后台任务摘要卡在 cn-gb45438 下显示“AI 生成”徽章。'
+    ],
+    rulesEn: [
+      '100% parity with Web ChatComplianceNotice: off / subtle / prominent pill.',
+      'Anchored inside Composer dock so split-screen, foldables, and SideChat always keep pane-scoped notice.',
+      'Narrow panes (< 360pt/dp/vp) auto-switch to complete concise "AI-generated" without ellipsis.',
+      'Preserved on cancelled streams; background task cards show AI badge under cn-gb45438.'
+    ],
+    files: [
+      { os: 'iOS', path: 'Features/Compliance/ChatComplianceNotice.swift + SideChatSheetView.swift' },
+      { os: 'Android', path: 'ui/compliance/ChatComplianceNotice.kt + AssistantComposer.kt + SideChatSheet.kt' },
+      { os: 'HarmonyOS', path: 'view/ComplianceNotice.ets + 主对话/SideChat 输入区' }
+    ],
+    calloutKind: 'info',
+    calloutZh: '提示：点击手机上方“折叠屏分屏 (<360dp)”按钮，可实时看到窄屏自动降级为完整短标“AI 生成”的效果。',
+    calloutEn: 'Tip: Toggle "Foldable Split (<360dp)" above the phone to see narrow-pane auto-fallback in action.'
+  },
+  media: {
+    titleZh: '场景 2：生成媒体徽章 & iOS 导出元数据修复',
+    titleEn: 'Scene 2: Generated Media & iOS Metadata Fix',
+    rulesZh: [
+      '消费 Gateway 下发的 aigcKind / X-XOPC-AIGC-Kind：纯生成标“AI 生成”，基于原图编辑/图生视频标“AI 合成”。',
+      '深色图/视频预览左上角叠加半透明高对比度胶囊，满足 ≥ 4.5:1 对比度要求。',
+      '【高危 Bug 修复】iOS ChatImageGalleryView.swift L131 禁止使用 ShareLink(item: Image(uiImage:))，改为原始字节流落盘分享与 PHAssetCreationRequest 直写相册。',
+      'Android 与 HarmonyOS 均已核实视频/图片预览导出走原始字节流，需补单测防止未来被 Bitmap/ImagePacker 重编码破坏。'
+    ],
+    rulesEn: [
+      'Consumes Gateway aigcKind / X-XOPC-AIGC-Kind to distinguish AI-generated vs AI-synthesized.',
+      'High-contrast translucent dark pill on media previews (>= 4.5:1 contrast).',
+      '[Critical Fix] Replace iOS ShareLink(item: Image(uiImage:)) with raw Data temp file + PHAssetCreationRequest so GB 45438 metadata is never stripped.',
+      'Android & HarmonyOS export raw bytes intact; add regression tests against re-encoding.'
+    ],
+    files: [
+      { os: 'iOS', path: 'Features/Assistant/ChatImageGalleryView.swift (L131 修复) + GeneratedMediaView.swift' },
+      { os: 'Android', path: 'ui/main/GeneratedMediaPanel.kt + ChatMessageContent.kt' },
+      { os: 'HarmonyOS', path: 'view/GeneratedMediaView.ets + service/generatedMediaFile.ets' }
+    ],
+    calloutKind: 'warn',
+    calloutZh: '应用商店实测重灾区：iOS 当前 ShareLink(Image(uiImage:)) 导出会洗掉 PNG/JPEG 的 AIGC 元数据，属于 M-P0 必须优先修复项。',
+    calloutEn: 'High app-store risk: iOS ShareLink(Image(uiImage:)) strips PNG/JPEG AIGC chunks today — M-P0 priority fix.'
+  },
+  voice: {
+    titleZh: '场景 3：实时语音 / 摄像头视觉 / 锁屏纯语音',
+    titleEn: 'Scene 3: Realtime Voice / Camera Vision / Lockscreen',
+    rulesZh: [
+      '前台实时语音与摄像头视觉通话界面顶部常驻“AI 实时语音 · 内容由 AI 生成”提示，最小化浮条保留短标。',
+      '锁屏或切至后台导致视觉标识不可见时，在 AI 回复首句前本地合成 800Hz "AI" 摩尔斯提示音（· — / · ·，短音 t=120ms）。',
+      'Gateway /api/voice/speech 新增 audioOnlyContext + chunkIndex 参数，避免长回复分块朗读时每句重复“滴”。'
+    ],
+    rulesEn: [
+      'Live voice and camera vision screens display a persistent AI voice pill; mini-bar keeps concise badge.',
+      'When locked or backgrounded, local lightweight PCM synth plays 800Hz "AI" Morse cue before first AI speech.',
+      'Gateway /api/voice/speech adds audioOnlyContext + chunkIndex so chunked read-aloud only plays cue once.'
+    ],
+    files: [
+      { os: 'Gateway', path: 'src/gateway/hono/routes/voice.ts (/api/voice/speech)' },
+      { os: 'iOS', path: 'Features/Assistant/RealtimeVoiceCallView.swift + ChatReadAloud.swift' },
+      { os: 'Android', path: 'ui/main/RealtimeVoiceController.kt + VoiceCallForegroundService.kt' },
+      { os: 'HarmonyOS', path: 'view/VoiceCallView.ets + cpp/oh_voice_audio.cpp' }
+    ],
+    calloutKind: 'ok',
+    calloutZh: '交互体验：切换到“锁屏态”并点击试听按钮，可直接通过 Web Audio API 听到真实 800Hz "AI" 摩尔斯节奏提示音。',
+    calloutEn: 'Try it: Switch to "Lockscreen" and press Play to hear the real 800Hz "AI" Morse cue via Web Audio API.'
+  },
+  summary: {
+    titleZh: '场景 4：智能通话摘要卡片',
+    titleEn: 'Scene 4: Voice Call Summary Card',
+    rulesZh: [
+      '直接对应 TC260《终端智能助手》第 9 章：AI 对通话内容概括重组形成的摘要，按生成文本处理。',
+      '在三端已有的 VoiceCallSummaryCard 标题行右侧常驻“内容由 AI 生成”胶囊。',
+      '通话摘要导出为独立 Markdown/文本文件时，通过 Gateway 注入隐式标识（ContentProducer / ProduceID）。'
+    ],
+    rulesEn: [
+      'Maps directly to TC260 Terminal Assistant Ch.9 (Smart Call Summary).',
+      'Adds persistent "AI-generated" pill to the existing VoiceCallSummaryCard header across all 3 platforms.',
+      'Exporting call summary as a standalone file carries GB 45438 implicit metadata via Gateway.'
+    ],
+    files: [
+      { os: 'iOS', path: 'Features/Assistant/VoiceCallSummaryCard.swift' },
+      { os: 'Android', path: 'ui/main/VoiceCallSummaryCard.kt' },
+      { os: 'HarmonyOS', path: 'view/VoiceCallSummaryCard.ets' }
+    ],
+    calloutKind: 'info',
+    calloutZh: '三端已完整实现 VoiceCallSummaryCard，只需 10 行以内增量即可完成视觉标识对齐。',
+    calloutEn: 'All 3 platforms already ship VoiceCallSummaryCard — adding the pill takes < 10 lines per platform.'
+  },
+  office: {
+    titleZh: '场景 5：笔记 / 辅助办公两级标识',
+    titleEn: 'Scene 5: Notes & Office Two-Level Badges',
+    rulesZh: [
+      '整篇由 AI 生成的笔记/报告展示一级“AI 生成”中性胶囊，导出附隐式标识。',
+      '用户主笔、AI 仅做局部润色/续写的内容，展示二级柔和品牌蓝“✦ AI”徽章，不喧宾夺主。',
+      '机械操作（格式转换、拼写纠错、纯 ASR 逐字转写）保持豁免，完全不展示 AI 标识。'
+    ],
+    rulesEn: [
+      'Full AI-generated notes display Level-1 "AI-generated" neutral pill + implicit metadata on export.',
+      'Human drafts with partial AI polish show subtle Level-2 accent "✦ AI" pill.',
+      'Mechanical actions (format conversion, spellcheck, verbatim ASR) remain exempt with zero visual noise.'
+    ],
+    files: [
+      { os: 'iOS', path: 'Features/Notes/NoteDetailMedia.swift + 笔记编辑页' },
+      { os: 'Android', path: 'ui/main/NotesScreen.kt' },
+      { os: 'HarmonyOS', path: 'view/Notes 笔记详情与编辑页' }
+    ],
+    calloutKind: 'info',
+    calloutZh: '视觉原则：复用 Web AigcBadgePill 的 office-full / office-partial 语义，做到全端同一套视觉语言。',
+    calloutEn: 'Mirrors Web AigcBadgePill office-full / office-partial tokens for seamless cross-platform visual language.'
+  },
+  settings: {
+    titleZh: '场景 6：设置页合规面板 & 应用商店审核入口',
+    titleEn: 'Scene 6: Compliance Settings & Store Review',
+    rulesZh: [
+      '三端 Settings 新增「内容标识与合规」二级页，与 Web ComplianceSettingsCard 同构，点击切换即调用 PATCH /api/config，并通过 config.reload 实时广播至所有已连接设备。',
+      '若服务端通过环境变量 XOPC_COMPLIANCE_LOCKED=true 锁定档位，三端单选项自动置灰只读并展示锁定原因。',
+      '在设置/关于页补齐「AI 生成内容标识说明」和「举报不良或未标识 AI 内容」入口，直接满足 App Store 中国区与华为鸿蒙应用市场审核要求。'
+    ],
+    rulesEn: [
+      'Adds "Content Compliance" sub-screen mirroring Web ComplianceSettingsCard; edits call PATCH /api/config and broadcast via config.reload.',
+      'Respects XOPC_COMPLIANCE_LOCKED=true as read-only across all clients.',
+      'Adds AIGC Labeling Disclosure & In-App Report entries required by CN App Store and Huawei AppGallery.'
+    ],
+    files: [
+      { os: 'iOS', path: 'Features/Settings/AppPreferencesView.swift + ComplianceSettingsView.swift' },
+      { os: 'Android', path: 'ui/main/SettingsScreen.kt + ComplianceSettingsScreen.kt' },
+      { os: 'HarmonyOS', path: 'view/SettingsView.ets + ComplianceSettingsView.ets' }
+    ],
+    calloutKind: 'ok',
+    calloutZh: '试一试：直接在手机画面里点击切换合规档位，上方全局档位和左侧实时策略快照会同步更新，模拟 config.reload 效果！',
+    calloutEn: 'Try it: Tap any profile inside the phone screen to simulate PATCH /api/config + realtime sync!'
+  }
+};
+
+function renderSubbar() {
+  const el = document.getElementById('stageSubbar');
+  if (state.scene === 'chat') {
+    el.innerHTML = `
+      <button class="chip-toggle ${state.chatMode === 'normal' ? 'active' : ''}" onclick="setChatMode('normal')">${t('标准竖屏 (390pt)', 'Standard (390pt)')}</button>
+      <button class="chip-toggle ${state.chatMode === 'split' ? 'active' : ''}" onclick="setChatMode('split')">${t('折叠屏分屏 (<360dp)', 'Foldable Split (<360dp)')}</button>
+      <button class="chip-toggle ${state.chatMode === 'sidechat' ? 'active' : ''}" onclick="setChatMode('sidechat')">${t('SideChat 窄窗格', 'SideChat Narrow')}</button>
+    `;
+  } else if (state.scene === 'media') {
+    el.innerHTML = `
+      <button class="chip-toggle ${state.iosExportMode === 'fixed' ? 'active' : ''}" onclick="setIosExport('fixed')">${t('修复后：原始字节直写相册', 'Fixed: Raw Bytes Export')}</button>
+      <button class="chip-toggle ${state.iosExportMode === 'bug' ? 'active' : ''}" onclick="setIosExport('bug')">${t('修复前：UIImage 重编码丢失', 'Bug: UIImage Strips Metadata')}</button>
+    `;
+  } else if (state.scene === 'voice') {
+    el.innerHTML = `
+      <button class="chip-toggle ${state.voiceMode === 'voice' ? 'active' : ''}" onclick="setVoiceMode('voice')">${t('前台语音通话', 'Foreground Voice')}</button>
+      <button class="chip-toggle ${state.voiceMode === 'camera' ? 'active' : ''}" onclick="setVoiceMode('camera')">${t('摄像头实时视觉', 'Live Camera')}</button>
+      <button class="chip-toggle ${state.voiceMode === 'lockscreen' ? 'active' : ''}" onclick="setVoiceMode('lockscreen')">${t('锁屏 / 切后台纯语音', 'Lockscreen Audio')}</button>
+    `;
+  } else {
+    el.innerHTML = `<span class="os-tag-pill">${t('可随时在顶部切换合规档位 / 操作系统 / 深浅色对比', 'Switch profile / OS / theme in the top bar anytime')}</span>`;
+  }
+}
+
+function renderAll() {
+  document.body.dataset.theme = state.theme;
+  document.getElementById('topTitle').textContent = t('xopc 移动端 AIGC 合规交互原型', 'xopc Mobile AIGC Compliance Prototype');
+  document.getElementById('topSub').textContent = t('iOS · Android · HarmonyOS 与 Web 共享 Gateway compliance.effective 单一真源', 'iOS · Android · HarmonyOS synced with Gateway compliance.effective');
+  document.getElementById('railTitle').textContent = t('合规场景（6 个核心页面）', 'Compliance Scenarios (6 Screens)');
+  document.getElementById('btnHighlight').textContent = t('高亮合规新增点：' + (state.highlight ? '开' : '关'), 'Highlight Additions: ' + (state.highlight ? 'ON' : 'OFF'));
+  document.getElementById('btnTheme').textContent = state.theme === 'light' ? t('深色模式', 'Dark Mode') : t('浅色模式', 'Light Mode');
+
+  // Sync top segmented buttons
+  document.querySelectorAll('[data-profile]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.profile === state.profile);
+  });
+  document.querySelectorAll('[data-os]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.os === state.os);
+  });
+
+  // Left scene list
+  document.getElementById('sceneList').innerHTML = SCENES.map(s => `
+    <button class="scene-btn ${state.scene === s.id ? 'active' : ''}" onclick="setScene('${s.id}')">
+      <div class="scene-head">
+        <span>${t(s.titleZh, s.titleEn)}</span>
+        <span class="prio-tag ${s.prio.includes('P0') ? 'p0' : s.prio.includes('P2') ? 'p2' : 'p1'}">${s.prio}</span>
+      </div>
+      <div class="scene-desc">${t(s.descZh, s.descEn)}</div>
+    </button>
+  `).join('');
+
+  // Policy mini summary
+  const p = policy();
+  document.getElementById('policySummary').innerHTML = `
+    <div style="font-weight:700;margin-bottom:4px;font-size:11.5px;">compliance.effective</div>
+    <div class="policy-mini-row"><span>chat.persistentNotice</span><strong>${p.chatNotice}</strong></div>
+    <div class="policy-mini-row"><span>media.explicitPreviewBadge</span><strong>${p.mediaBadge}</strong></div>
+    <div class="policy-mini-row"><span>media.embedImplicit</span><strong>${p.embedMetadata}</strong></div>
+    <div class="policy-mini-row"><span>chat.backgroundTag</span><strong>${p.taskBadge}</strong></div>
+    <div class="policy-mini-row"><span>voice.audioOnlyCue</span><strong>${p.voiceAudioCue}</strong></div>
+  `;
+
+  // Phone shell sizing & OS frame
+  const shell = document.getElementById('phoneShell');
+  shell.className = `phone-shell os-${state.os}${(state.scene === 'chat' && (state.chatMode === 'split' || state.chatMode === 'sidechat')) ? ' narrow-split' : ''}`;
+
+  renderSubbar();
+
+  // Screen content
+  const screen = document.getElementById('phoneScreen');
+  if (state.scene === 'chat') screen.innerHTML = renderSceneChat();
+  else if (state.scene === 'media') screen.innerHTML = renderSceneMedia();
+  else if (state.scene === 'voice') screen.innerHTML = renderSceneVoice();
+  else if (state.scene === 'summary') screen.innerHTML = renderSceneSummary();
+  else if (state.scene === 'office') screen.innerHTML = renderSceneOffice();
+  else screen.innerHTML = renderSceneSettings();
+
+  // Inspector
+  const info = INSPECTOR_DATA[state.scene];
+  const rules = state.lang === 'zh' ? info.rulesZh : info.rulesEn;
+  document.getElementById('inspector').innerHTML = `
+    <div class="ins-title">${t(info.titleZh, info.titleEn)}</div>
+    <div class="callout ${info.calloutKind}">${t(info.calloutZh, info.calloutEn)}</div>
+    <div class="ins-section">
+      <div class="ins-label">${t('与 Web 一致性 & 规范要点', 'Web Parity & Spec Requirements')}</div>
+      <ul class="spec-list">${rules.map(r => `<li>${r}</li>`).join('')}</ul>
+    </div>
+    <div class="ins-section">
+      <div class="ins-label">${t('三端 / Gateway 精确改动文件', 'Exact Codebase Touchpoints')}</div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        ${info.files.map(f => `<code class="file-chip"><span class="os-badge">${f.os}</span>${f.path}</code>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// Actions
+window.setScene = (id) => { state.scene = id; renderAll(); };
+window.setProfile = (id) => { state.profile = id; renderAll(); };
+window.setChatMode = (m) => { state.chatMode = m; renderAll(); };
+window.setIosExport = (m) => { state.iosExportMode = m; renderAll(); };
+window.toggleIosExport = () => { state.iosExportMode = state.iosExportMode === 'fixed' ? 'bug' : 'fixed'; renderAll(); };
+window.setVoiceMode = (m) => { state.voiceMode = m; renderAll(); };
+window.submitReportDemo = () => { state.reportSubmitted = true; renderAll(); };
+
+// Real 800Hz "AI" Morse cue (TC260 Intelligent Dialogue 8.2b: 800Hz, t=120ms, dot-dash / dot-dot)
+window.playMorseAiCue = () => {
+  const p = policy();
+  if (p.voiceAudioCue === 'off') {
+    alert(t('当前合规档位未启用锁屏纯语音提示音，请切换到 cn-gb45438 档位试听。', 'Audio cue is off in this profile. Switch to cn-gb45438 to preview.'));
+    return;
+  }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  const ctx = new AudioCtx();
+  const unit = 0.12; // 120ms
+  const freq = 800;  // 800Hz
+  const schedule = [
+    { seg: 0, start: 0.04, dur: 1 * unit },       // · (A)
+    { seg: 1, start: 0.04 + 2 * unit, dur: 3 * unit }, // — (A)
+    { seg: 2, start: 0.04 + 8 * unit, dur: 1 * unit }, // · (I)
+    { seg: 3, start: 0.04 + 10 * unit, dur: 1 * unit }, // · (I)
+  ];
+
+  const now = ctx.currentTime;
+  schedule.forEach(item => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const t0 = now + item.start;
+    const t1 = t0 + item.dur;
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(0.24, t0 + 0.01);
+    gain.gain.setValueAtTime(0.24, t1 - 0.01);
+    gain.gain.linearRampToValueAtTime(0.0001, t1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t1 + 0.01);
+
+    setTimeout(() => {
+      const el = document.querySelector(`[data-seg="${item.seg}"]`);
+      if (el) el.classList.add('lit');
+    }, item.start * 1000);
+    setTimeout(() => {
+      const el = document.querySelector(`[data-seg="${item.seg}"]`);
+      if (el) el.classList.remove('lit');
+    }, (item.start + item.dur) * 1000);
+  });
+};
+
+// Wire top controls
+document.querySelectorAll('[data-profile]').forEach(btn => {
+  btn.addEventListener('click', () => { state.profile = btn.dataset.profile; renderAll(); });
+});
+document.querySelectorAll('[data-os]').forEach(btn => {
+  btn.addEventListener('click', () => { state.os = btn.dataset.os; renderAll(); });
+});
+document.getElementById('btnHighlight').addEventListener('click', () => {
+  state.highlight = !state.highlight;
+  renderAll();
+});
+document.getElementById('btnLang').addEventListener('click', () => {
+  state.lang = state.lang === 'zh' ? 'en' : 'zh';
+  renderAll();
+});
+document.getElementById('btnTheme').addEventListener('click', () => {
+  state.theme = state.theme === 'light' ? 'dark' : 'light';
+  renderAll();
+});
+
+renderAll();
+</script>
+</body>
+</html>

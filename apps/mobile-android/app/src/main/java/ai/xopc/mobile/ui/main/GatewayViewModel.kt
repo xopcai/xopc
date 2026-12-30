@@ -746,6 +746,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
             if (isSkillCatalogConfigReloadSection(section)) {
               mutableState.update { it.copy(skillsSyncRevision = it.skillsSyncRevision + 1) }
             }
+            val activeGatewayId = mutableState.value.profile?.gatewayId
+            if (activeGatewayId != null) {
+              viewModelScope.launch {
+                ai.xopc.mobile.gateway.ComplianceStore.refresh(getApplication(), session, activeGatewayId)
+              }
+            }
           } else if (topic == "gateway" && eventName == "memory.changed") {
             mutableState.update { it.copy(memorySyncRevision = it.memorySyncRevision + 1) }
           } else if (topic == "sessions") {

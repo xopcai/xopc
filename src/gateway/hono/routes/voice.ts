@@ -472,7 +472,13 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
 
   /** Generate one bounded read-aloud chunk as binary audio. */
   authenticated.post('/api/voice/speech', strictRateLimitMiddleware, async (c) => {
-    let body: { text?: unknown; language?: unknown; voice?: unknown } = {};
+    let body: {
+      text?: unknown;
+      language?: unknown;
+      voice?: unknown;
+      audioOnlyContext?: unknown;
+      chunkIndex?: unknown;
+    } = {};
     try {
       body = (await c.req.json()) as typeof body;
     } catch {
@@ -526,9 +532,16 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
       return c.json({ ok: false, error: { message: `TTS provider \"${provider}\" is not configured.` } }, 503);
     }
 
+    const audioOnlyContext = body.audioOnlyContext === true;
+    const chunkIndex = typeof body.chunkIndex === 'number' && Number.isFinite(body.chunkIndex)
+      ? Math.max(0, Math.floor(body.chunkIndex))
+      : 0;
+    const shouldEmitAudioOnlyCue = audioOnlyContext && chunkIndex === 0;
+
     try {
       const result = await withModelUsageOrigin('interactive', () => speak(text, ttsConfig, {
         appConfig: config,
+        audioOnlyContext: shouldEmitAudioOnlyCue,
         parseDirectives: false,
         signal: c.req.raw.signal,
         tts: voice ? { voice } : undefined,

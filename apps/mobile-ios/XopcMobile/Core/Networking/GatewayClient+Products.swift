@@ -6,6 +6,8 @@ import Foundation
 private struct SpeechRequest: Encodable {
     let text: String
     let language: String
+    var audioOnlyContext: Bool?
+    var chunkIndex: Int?
 }
 
 private struct MessageNoteCapture: Encodable {
@@ -202,10 +204,17 @@ extension GatewayClient {
         try await requestData(path: "/api/notes/\(noteID)/media/\(attachmentID)")
     }
 
-    func synthesizeSpeech(text: String, language: String) async throws -> Data {
+    func synthesizeSpeech(
+        text: String,
+        language: String,
+        audioOnlyContext: Bool? = nil,
+        chunkIndex: Int? = nil
+    ) async throws -> Data {
         var request = try URLRequest(url: makeURL(path: "/api/voice/speech", queryItems: []))
         request.httpMethod = "POST"
-        request.httpBody = try encoder.encode(SpeechRequest(text: text, language: language))
+        request.httpBody = try encoder.encode(
+            SpeechRequest(text: text, language: language, audioOnlyContext: audioOnlyContext, chunkIndex: chunkIndex)
+        )
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !configuration.token.isEmpty {
             request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")

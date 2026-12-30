@@ -88,6 +88,10 @@ struct VoiceCallSummaryCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(mobileTheme.foreground)
                 .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            AigcBadgePill(variant: .callSummary)
         }
     }
 

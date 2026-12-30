@@ -19,6 +19,7 @@ export interface XopcGeneratedMediaItem {
   error?: string;
   errorCode?: string;
   modelRef?: string;
+  imageName?: string;
   createdAt: number;
   draftCreatedAt?: number;
 }

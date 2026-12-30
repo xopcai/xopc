@@ -140,6 +140,7 @@ struct AssistantComposer: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             controls
+            ChatComplianceNotice()
             if isActionPanelExpanded {
                 AssistantActionPanel(
                     canSwitchAgent: onSwitchAgent != nil,
@@ -180,9 +181,13 @@ struct AssistantComposer: View {
             await loadPalette(source)
         }
         .task(id: configuration) {
+            await ComplianceStore.shared.refresh(configuration: configuration)
             do {
                 let client = GatewayClient(configuration: configuration)
                 for try await event in client.gatewayUpdates() {
+                    if event.name == "config.reload" {
+                        await ComplianceStore.shared.refresh(configuration: configuration)
+                    }
                     guard ComposerPaletteCachePolicy.shouldInvalidate(for: event) else { continue }
                     paletteLoadedAt = nil
                     paletteReloadRevision &+= 1

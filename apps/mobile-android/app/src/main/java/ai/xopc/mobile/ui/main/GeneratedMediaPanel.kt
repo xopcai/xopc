@@ -23,6 +23,8 @@ import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.ui.compliance.AigcBadgePill
+import ai.xopc.mobile.ui.compliance.AigcBadgeVariant
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -147,7 +149,19 @@ internal fun GeneratedMediaCard(
             }
           }
           Column(Modifier.weight(1f)) {
-            Text(item.title ?: kindLabel, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                item.title ?: kindLabel,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+              AigcBadgePill(variant = AigcBadgeVariant.Media, kind = item.aigcKind)
+            }
             Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = if (item.kind == GeneratedMediaKind.Video) 1 else 2, overflow = TextOverflow.Ellipsis)
           }

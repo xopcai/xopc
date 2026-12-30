@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.lerp
 import android.content.Intent
 import android.graphics.Bitmap
+import ai.xopc.mobile.ui.compliance.AigcBadgePill
+import ai.xopc.mobile.ui.compliance.AigcBadgeVariant
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.media.MediaPlayer
@@ -1400,9 +1402,10 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
   )
   Column(Modifier.fillMaxWidth().weight(1f)
     .testTag("message-media-preview")) {
+    Box(Modifier.fillMaxWidth().weight(1f)) {
     HorizontalPager(
       state = pager,
-      modifier = Modifier.fillMaxWidth().weight(1f).testTag("message-image-pager"),
+      modifier = Modifier.fillMaxSize().testTag("message-image-pager"),
       beyondViewportPageCount = 1,
       userScrollEnabled = !zoomed,
       flingBehavior = flingBehavior,
@@ -1445,6 +1448,16 @@ private fun ColumnScope.MessageImageGallery(request: MessagePreviewRequest,
         )
         else if (bitmap == null) BrandLoadingPanel(modifier = Modifier.testTag("message-image-decoding"))
         else Text(stringResource(R.string.message_preview_unavailable), modifier = Modifier.testTag("message-media-preview-error"))
+      }
+    }
+      val isUserInboundPhoto = selectedImage.uri.startsWith("media://inbound") ||
+        selectedImage.uri.contains("media%3A%2F%2Finbound", ignoreCase = true)
+      if (!isUserInboundPhoto) {
+        AigcBadgePill(
+          variant = AigcBadgeVariant.Media,
+          overlayDark = true,
+          modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
+        )
       }
     }
     if (gallery.size > 1 && !zoomed) {
