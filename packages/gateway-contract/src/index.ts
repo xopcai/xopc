@@ -24,6 +24,7 @@ export * from './next-turn-suggestions.js';
 export * from './chat-starters.js';
 export * from './tool-activity.js';
 export * from './browser-activity.js';
+export * from './browser-interactions.js';
 export * from './browser-vault.js';
 export * from './automations.js';
 export * from './user-message-display.js';

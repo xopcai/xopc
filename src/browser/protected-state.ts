@@ -33,6 +33,8 @@ const BLOCKED_PROTECTED_OPS = new Set([
   'page.evaluate',
   'locator.evaluate',
   'locator.evaluateAll',
+  'locator.inputValue',
+  'ref.inputValue',
   'page.screenshot',
   'locator.screenshot',
   'page.pdf',
@@ -150,6 +152,12 @@ export class BrowserProtectedState {
       throw new Error(
         `FORM_PROTECTED: "${op}" is blocked while secure credentials remain protected on this page. `
         + 'Use semantic locators/snapshots to submit or navigate to a new document first.',
+      );
+    }
+
+    if (op === 'locator.getAttribute' && selectors?.some((sel) => sel.trim().toLowerCase() === 'value')) {
+      throw new Error(
+        'FORM_PROTECTED: Reading the "value" attribute is blocked while secure credentials remain protected on this page.',
       );
     }
 

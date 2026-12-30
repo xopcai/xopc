@@ -502,7 +502,7 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
     description: 'Operate xopc’s built-in browser (read-only browsing and interactive atomic actions) with host SSRF/payment protections.',
     includesWrite: true,
     capabilityIds: [
-      'xopc.browser.read', 'xopc.browser.act',
+      'xopc.browser.read', 'xopc.browser.act', 'xopc.browser.request_input', 'xopc.browser.takeover',
     ],
   },
   {
@@ -558,8 +558,12 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
   registerBrowserTools(dispatcher, {
     getConfig: delegation.getConfig,
     getBrowserRuntime: delegation.getBrowserRuntime,
+    getBrowserVault: delegation.getBrowserVault,
     checkBrowserReadiness: delegation.checkBrowserReadiness,
     getActiveRunId: delegation.getActiveRunId,
+    emitBrowserInputForm: delegation.emitBrowserInputForm,
+    emitBrowserTakeover: delegation.emitBrowserTakeover,
+    notifyBrowserNeedsUser: delegation.notifyBrowserNeedsUser,
   });
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
   registerMcpDelegation(dispatcher, delegation);

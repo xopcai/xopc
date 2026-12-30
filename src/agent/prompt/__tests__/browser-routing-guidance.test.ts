@@ -38,7 +38,8 @@ describe('browser subagent routing guidance', () => {
       toolNames: ['tool_search', 'browser', 'delegate_subagent'],
     });
     expect(proactive).toContain('per Tooling');
-    expect(proactive).toContain('user.takeover');
+    expect(proactive).toContain('browser_request_input');
+    expect(proactive).toContain('browser_takeover');
 
     const configGuide = getConversationalConfigurationGuide(['xopc_use', 'browser', 'delegate_subagent']);
     expect(configGuide).toContain('browser route in Tooling');

@@ -33,6 +33,7 @@ export interface ObservedIframe {
 }
 
 export interface PageObservationResult {
+  epoch?: number;
   url: string;
   title: string;
   viewport: { width: number; height: number };
@@ -47,6 +48,7 @@ export interface PageObservationResult {
 }
 
 export interface ObservePageOptions {
+  epoch?: number;
   maxNodes?: number;
   includeOffscreen?: boolean;
   maxSummaryChars?: number;
@@ -68,11 +70,34 @@ function formatObservedElementLine(el: ObservedElement): string {
   return `[${el.ref}] ${el.role}${namePart}${attrPart} (${cx},${cy})`;
 }
 
-/** Normalize ref IDs such as `"@e12"`, `"e12"`, or `"12"` to canonical `"e12"`. */
-export function normalizeElementRefId(raw: string): string {
+export interface ParsedElementRef {
+  epoch?: number;
+  id: string;
+  canonical: string;
+}
+
+/**
+ * Parse ref IDs such as `"@s2:e12"`, `"s2:e12"`, `"@e12"`, `"e12"`, or `"12"`.
+ * Always extracts the underlying DOM ref key (`"e12"`) plus optional snapshot epoch.
+ */
+export function parseElementRef(raw: string): ParsedElementRef {
   const trimmed = String(raw ?? '').trim().replace(/^@/, '');
-  if (/^\d+$/.test(trimmed)) return `e${trimmed}`;
-  return trimmed;
+  const epochMatch = /^s(\d+):e?(\d+)$/i.exec(trimmed);
+  if (epochMatch) {
+    const epoch = Number.parseInt(epochMatch[1]!, 10);
+    const id = `e${epochMatch[2]!}`;
+    return { epoch, id, canonical: `s${epoch}:${id}` };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const id = `e${trimmed}`;
+    return { id, canonical: id };
+  }
+  return { id: trimmed, canonical: trimmed };
+}
+
+/** Normalize ref IDs such as `"@s2:e12"`, `"@e12"`, `"e12"`, or `"12"` to canonical `"e12"`. */
+export function normalizeElementRefId(raw: string): string {
+  return parseElementRef(raw).id;
 }
 
 interface RawScanOutput {
@@ -606,7 +631,12 @@ export async function observePage(
     ...frame,
     src: redactBrowserUrl(frame.src),
   }));
+  const epoch = typeof options.epoch === 'number' && options.epoch > 0 ? Math.floor(options.epoch) : undefined;
+  const formattedElements = epoch
+    ? raw.elements.map((el) => ({ ...el, ref: `s${epoch}:${el.ref}` }))
+    : raw.elements;
   const baseResult: Omit<PageObservationResult, 'summary'> = {
+    ...(epoch ? { epoch } : {}),
     url,
     title: raw.title,
     viewport: raw.viewport,
@@ -614,7 +644,7 @@ export async function observePage(
     dialogs: raw.dialogs,
     alerts: raw.alerts,
     iframes: sanitizedIframes,
-    elements: raw.elements,
+    elements: formattedElements,
     totalElements: raw.totalElements,
     truncated: raw.truncated,
   };

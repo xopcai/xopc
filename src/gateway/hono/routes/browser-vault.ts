@@ -3,7 +3,11 @@ import { bodyLimit } from 'hono/body-limit';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
-import { isSensitiveFinancialOrigin } from '@xopcai/gateway-contract';
+import {
+  BROWSER_VAULT_PERSONAL_DETAIL_KINDS,
+  isSensitiveFinancialOrigin,
+  type BrowserVaultPersonalDetailKind,
+} from '@xopcai/gateway-contract';
 
 import { browserAssistance, BrowserAssistanceError, type BrowserAssistance } from '../../../browser/assistance.js';
 import { ManagedBrowserLiveError } from '../../../browser/managed-live-runtime.js';
@@ -39,6 +43,56 @@ const updateVaultEntrySchema = z.strictObject({
   totpSecret: z.string().max(512).optional(),
   policy: vaultPolicySchema.optional(),
   notes: z.string().max(500).optional(),
+});
+
+const personalDetailKindSchema = z.enum(BROWSER_VAULT_PERSONAL_DETAIL_KINDS);
+
+const createVaultItemBodySchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('login'),
+    origin: z.string().min(1).max(2048),
+    label: z.string().max(120).optional(),
+    username: z.string().min(1).max(512),
+    password: z.string().min(1).max(4096),
+    totpSecret: z.string().max(512).optional(),
+    policy: vaultPolicySchema.optional(),
+    notes: z.string().max(500).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('credential'),
+    title: z.string().min(1).max(64),
+    owner: z.string().max(32).optional(),
+    account: z.string().max(320).optional(),
+    password: z.string().max(4096).optional(),
+    totpSecret: z.string().max(512).optional(),
+    website: z.string().max(256).optional(),
+    notes: z.string().max(500).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('personal_info'),
+    detailKind: personalDetailKindSchema,
+    value: z.string().min(1).max(1024),
+    owner: z.string().max(32).optional(),
+    fieldLabel: z.string().max(40).optional(),
+  }),
+]);
+
+const updateGenericCredentialBodySchema = z.strictObject({
+  revision: z.number().int().positive().optional(),
+  title: z.string().min(1).max(64).optional(),
+  owner: z.string().min(1).max(32).optional(),
+  account: z.string().max(320).nullable().optional(),
+  password: z.string().max(4096).nullable().optional(),
+  totpSecret: z.string().max(512).nullable().optional(),
+  website: z.string().max(256).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+const updatePersonalInfoBodySchema = z.strictObject({
+  revision: z.number().int().positive().optional(),
+  value: z.string().min(1).max(1024).optional(),
+  owner: z.string().max(32).nullable().optional(),
+  fieldLabel: z.string().max(40).nullable().optional(),
 });
 
 const importVaultCsvSchema = z.strictObject({
@@ -370,6 +424,170 @@ export function registerBrowserVaultRoutes(authenticated: Hono, deps: Authentica
         keyProtection: service.browserVault.getKeyProtection(),
       },
     });
+  });
+
+  // ── Unified Vault Items API (`login` + `credential` + `personal_info`) ──────
+
+  authenticated.get('/api/browser/vault/items', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Managing vault items requires owner admin access.' } }, 403);
+    }
+    try {
+      return c.json({
+        ok: true,
+        payload: {
+          logins: service.browserVault.list(),
+          credentials: service.browserVault.listGenericCredentials(),
+          personalInfo: service.browserVault.listPersonalInfo(),
+          canManage: true,
+          keyProtection: service.browserVault.getKeyProtection(),
+        },
+      });
+    } catch (error) {
+      return vaultErrorResponse(c, error);
+    }
+  });
+
+  authenticated.get('/api/browser/vault/items/:kind/:id', (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Viewing vault details requires owner admin access.' } }, 403);
+    }
+    const kind = c.req.param('kind');
+    const id = c.req.param('id');
+    try {
+      if (kind === 'login') {
+        return c.json({ ok: true, payload: { kind, item: service.browserVault.getLoginDetail(id) } });
+      }
+      if (kind === 'credential') {
+        return c.json({ ok: true, payload: { kind, item: service.browserVault.getGenericCredentialDetail(id) } });
+      }
+      if (kind === 'personal_info') {
+        return c.json({ ok: true, payload: { kind, item: service.browserVault.getPersonalInfoDetail(id) } });
+      }
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown vault item kind.' } }, 400);
+    } catch (error) {
+      return vaultErrorResponse(c, error);
+    }
+  });
+
+  authenticated.post('/api/browser/vault/items', strictRateLimitMiddleware, bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Managing vault items requires owner admin access.' } }, 403);
+    }
+    const parsed = createVaultItemBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid vault item payload.' } }, 400);
+    }
+    try {
+      if (parsed.data.kind === 'login') {
+        const item = service.browserVault.create(parsed.data);
+        service.browserVault.recordAudit({
+          action: 'create',
+          origin: item.origin,
+          credentialId: item.id,
+          ...describeVaultActor(c),
+          outcome: 'ok',
+          detail: `policy=${item.policy}`,
+        });
+        return c.json({ ok: true, payload: { kind: 'login', item } }, 201);
+      }
+      if (parsed.data.kind === 'credential') {
+        const item = service.browserVault.createGenericCredential(parsed.data);
+        service.browserVault.recordAudit({
+          action: 'create',
+          credentialId: item.id,
+          ...describeVaultActor(c),
+          outcome: 'ok',
+          detail: `generic_credential:${item.title}`,
+        });
+        return c.json({ ok: true, payload: { kind: 'credential', item } }, 201);
+      }
+      const item = service.browserVault.createPersonalInfo({
+        detailKind: parsed.data.detailKind as BrowserVaultPersonalDetailKind,
+        value: parsed.data.value,
+        owner: parsed.data.owner,
+        fieldLabel: parsed.data.fieldLabel,
+      });
+      service.browserVault.recordAudit({
+        action: 'create_personal_info',
+        credentialId: item.id,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+        detail: `personal_info:${item.detailKind}`,
+      });
+      return c.json({ ok: true, payload: { kind: 'personal_info', item } }, 201);
+    } catch (error) {
+      return vaultErrorResponse(c, error);
+    }
+  });
+
+  authenticated.put('/api/browser/vault/items/:kind/:id', strictRateLimitMiddleware, bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Managing vault items requires owner admin access.' } }, 403);
+    }
+    const kind = c.req.param('kind');
+    const id = c.req.param('id');
+    const rawBody = await c.req.json().catch(() => null);
+    try {
+      if (kind === 'login') {
+        const parsed = updateVaultEntrySchema.safeParse(rawBody);
+        if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid login update.' } }, 400);
+        const item = service.browserVault.update(id, parsed.data);
+        service.browserVault.recordAudit({ action: 'update', origin: item.origin, credentialId: item.id, ...describeVaultActor(c), outcome: 'ok' });
+        return c.json({ ok: true, payload: { kind, item } });
+      }
+      if (kind === 'credential') {
+        const parsed = updateGenericCredentialBodySchema.safeParse(rawBody);
+        if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid credential update.' } }, 400);
+        const item = service.browserVault.updateGenericCredential(id, parsed.data);
+        service.browserVault.recordAudit({ action: 'update', credentialId: item.id, ...describeVaultActor(c), outcome: 'ok' });
+        return c.json({ ok: true, payload: { kind, item } });
+      }
+      if (kind === 'personal_info') {
+        const parsed = updatePersonalInfoBodySchema.safeParse(rawBody);
+        if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid personal info update.' } }, 400);
+        const item = service.browserVault.updatePersonalInfo(id, parsed.data);
+        service.browserVault.recordAudit({ action: 'update_personal_info', credentialId: item.id, ...describeVaultActor(c), outcome: 'ok' });
+        return c.json({ ok: true, payload: { kind, item } });
+      }
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown vault item kind.' } }, 400);
+    } catch (error) {
+      return vaultErrorResponse(c, error);
+    }
+  });
+
+  authenticated.delete('/api/browser/vault/items/:kind/:id', strictRateLimitMiddleware, (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!canAdministerBrowserVault(c)) {
+      return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Managing vault items requires owner admin access.' } }, 403);
+    }
+    const kind = c.req.param('kind');
+    const id = c.req.param('id');
+    const revParam = c.req.query('revision');
+    const expectedRevision = revParam && /^\d+$/.test(revParam) ? Number.parseInt(revParam, 10) : undefined;
+    try {
+      let deleted = false;
+      if (kind === 'login') deleted = service.browserVault.delete(id);
+      else if (kind === 'credential') deleted = service.browserVault.deleteGenericCredential(id, expectedRevision);
+      else if (kind === 'personal_info') deleted = service.browserVault.deletePersonalInfo(id, expectedRevision);
+      else return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Unknown vault item kind.' } }, 400);
+      if (!deleted) {
+        return c.json({ ok: false, error: { code: 'VAULT_ENTRY_NOT_FOUND', message: 'Vault item was not found.' } }, 404);
+      }
+      service.browserVault.recordAudit({
+        action: kind === 'personal_info' ? 'delete_personal_info' : 'delete',
+        credentialId: id,
+        ...describeVaultActor(c),
+        outcome: 'ok',
+      });
+      return c.json({ ok: true, payload: { deleted: true } });
+    } catch (error) {
+      return vaultErrorResponse(c, error);
+    }
   });
 
   authenticated.get('/api/browser/vault/providers', async (c) => {

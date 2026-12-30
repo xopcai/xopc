@@ -41,7 +41,7 @@ describe('browser subagent isolation and model intent', () => {
       { tool: 'read_file', reason: 'Capability local_read is outside this delegation' },
     ]);
 
-    expect(delegateToolNames('browser')).toEqual(['browser']);
+    expect(delegateToolNames('browser')).toEqual(['browser', 'browser_request_input', 'browser_takeover']);
   });
 
   it('includes browser isolation and anti-prompt-injection rules in browser subagent prompt', () => {
@@ -51,7 +51,8 @@ describe('browser subagent isolation and model intent', () => {
     });
     expect(section).toContain('Browser Isolation & Security Rules');
     expect(section).toContain('untrusted data');
-    expect(section).toContain('user.takeover');
+    expect(section).toContain('browser_request_input');
+    expect(section).toContain('browser_takeover');
   });
 
   it('registers browser as a supported model intent', () => {

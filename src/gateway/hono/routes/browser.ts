@@ -32,6 +32,7 @@ import {
   getBrowserTabBinding,
   setBrowserTabBinding,
 } from '../../../storage/sqlite/browser-tab-binding-repository.js';
+import { registerBrowserInteractionRoutes } from './browser-interactions.js';
 import { registerBrowserVaultRoutes } from './browser-vault.js';
 
 interface ExtensionStatusPayload {
@@ -277,6 +278,7 @@ function managedErrorResponse(c: Context, error: unknown) {
 export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
   registerBrowserVaultRoutes(authenticated, deps);
+  registerBrowserInteractionRoutes(authenticated, deps);
 
   authenticated.post('/api/browser/profile/clear-site', strictRateLimitMiddleware, bodyLimit({ maxSize: 4096 }), async (c) => {
     if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'gateway.admin')) return c.json({ error: 'Forbidden' }, 403);

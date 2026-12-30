@@ -29,6 +29,8 @@ const CORE_TOOL_ORDER = [
   'web_search',
   'web_fetch',
   'browser',
+  'browser_request_input',
+  'browser_takeover',
   'send_message',
   'send_media',
   'publish_artifacts',

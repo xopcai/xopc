@@ -190,10 +190,36 @@ export const BUILTIN_TOOL_CATALOG = [
     deferredGroup: 'browser',
     readOnly: false,
     scope: 'all',
-    promptSummary: 'Run Playwright JavaScript (`page`, `vault`, `user`, `state`) in the live browser',
+    promptSummary: 'Run Playwright JavaScript (`page`, `playbooks`, `state`) in the live browser',
     description: {
       en: 'Navigate and interact with websites in a guarded browser sandbox.',
       zh: '在受控浏览器沙箱中访问并操作网页。',
+    },
+  },
+  {
+    id: 'browser_request_input',
+    category: 'web',
+    exposure: 'deferred',
+    deferredGroup: 'browser',
+    readOnly: false,
+    scope: 'all',
+    promptSummary: 'Collect website logins, OTPs, or missing personal details securely via Vault or modal',
+    description: {
+      en: 'Request secure webpage form input via Vault selection or a secure modal and fill directly without exposing plaintext.',
+      zh: '通过密码本选择或安全弹窗收集网页登录账密、验证码或个人资料并零知识直填页面。',
+    },
+  },
+  {
+    id: 'browser_takeover',
+    category: 'web',
+    exposure: 'deferred',
+    deferredGroup: 'browser',
+    readOnly: false,
+    scope: 'all',
+    promptSummary: 'Hand the live browser tab to the user for QR login, CAPTCHA, payment, or manual steps',
+    description: {
+      en: 'Request direct user browser takeover for QR sign-in, CAPTCHA, payment confirmation, or manual interaction.',
+      zh: '在扫码登录、人机验证、支付确认等场景发起一步直达的浏览器人工接管。',
     },
   },
 

@@ -21,6 +21,8 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 import { extractVaultOrigin } from './browser-vault-api';
 import { BrowserAgentRing, MuseBrowserPanelHeader, MuseBrowserTabStrip } from './browser-panel-header';
+import { completeBrowserTakeover, dismissBrowserTakeover } from './interactions/browser-interaction-api';
+import { useBrowserInteractionStore } from './interactions/browser-interaction-store';
 import {
   focusChromeExtensionTab,
   focusManagedBrowserWindow,
@@ -930,6 +932,41 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
     return null;
   }, [media.remoteFocus]);
 
+  const activeTakeoverId = useBrowserInteractionStore((state) => state.activeTakeoverByConversation[conversationId]);
+  const activeTakeover = useBrowserInteractionStore((state) => (activeTakeoverId ? state.takeoversById[activeTakeoverId] : undefined));
+  const upsertTakeover = useBrowserInteractionStore((state) => state.upsertTakeover);
+
+  const handleHandbackAndClose = useCallback(async () => {
+    if (activeTakeover && (activeTakeover.phase === 'pending' || activeTakeover.phase === 'controlling' || activeTakeover.phase === 'in_progress')) {
+      try {
+        const res = await completeBrowserTakeover(activeTakeover.assistanceId, { conversationId, clientId });
+        upsertTakeover(res.takeover);
+        // `completeBrowserTakeover` already releases control and resumes the run on the Gateway.
+        useRightWorkspaceStore.getState().setOpen(false, conversationId);
+        return;
+      } catch {
+        // Fall through to legacy managed handback so the user is never stuck.
+      }
+      if (statusRef.current?.ownControl) {
+        await changeControl('handback');
+      }
+      useRightWorkspaceStore.getState().setOpen(false, conversationId);
+      return;
+    }
+    await changeControl('handback');
+  }, [activeTakeover, changeControl, clientId, conversationId, statusRef, upsertTakeover]);
+
+  const handleClosePanel = useCallback(() => {
+    if (activeTakeover && activeTakeover.phase === 'controlling') {
+      void dismissBrowserTakeover(activeTakeover.assistanceId, { conversationId, clientId })
+        .then((res) => {
+          if (res.takeover) upsertTakeover(res.takeover);
+        })
+        .catch(() => {});
+    }
+    useRightWorkspaceStore.getState().setOpen(false, conversationId);
+  }, [activeTakeover, clientId, conversationId, upsertTakeover]);
+
   return (
     <section className="@container/preview flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-base">
       {/* Row 1: Unified Muse Action Header */}
@@ -949,12 +986,12 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             />
           ) : null}
           onTakeover={() => { void changeControl('takeover'); }}
-          onHandback={() => { void changeControl('handback'); }}
+          onHandback={() => { void handleHandbackAndClose(); }}
           onStop={() => { void stopTask(); }}
           takeoverNudgeCount={rageHint.pulseCount}
           takeoverHintVisible={rageHint.hintVisible}
           onDismissTakeoverHint={rageHint.dismissHint}
-          onClose={() => useRightWorkspaceStore.getState().setOpen(false, conversationId)}
+          onClose={handleClosePanel}
         />
       ) : null}
 
@@ -1299,7 +1336,7 @@ export function ManagedBrowserSurface({ conversationId, control, embedded = fals
             busy={busy}
             onApproveDecision={handleApprovalDecision}
             onTakeover={() => { void changeControl('takeover'); }}
-            onHandback={() => { void changeControl('handback'); }}
+            onHandback={() => { void handleHandbackAndClose(); }}
             onStop={() => { void stopTask(); }}
             onExitFullscreen={toggleFullscreen}
           />

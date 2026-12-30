@@ -6,8 +6,8 @@ import { ProgressiveBlur } from '@/components/ui/progressive-blur';
 import { AutomationConfigurationContext } from '@/features/automations/automation-configuration-context';
 import { AutomationConfigurationPanel } from '@/features/automations/automation-task-card';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
-import { AssistanceCredentialHost } from '@/features/browser/assistance-credential-host';
-import { ChatFloatingBrowserBar } from '@/features/browser/chat-floating-browser-bar';
+import { BrowserInputModalHost } from '@/features/browser/interactions/browser-input-modal-host';
+import { useConversationBrowserInteractions } from '@/features/browser/interactions/browser-interaction-store';
 import { AgentHandoffDialog } from '@/features/chat/agent-selection/agent-handoff-dialog';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { ChatRealtimeStatus } from '@/features/chat/agent-selection/chat-realtime-status';
@@ -228,6 +228,7 @@ export function ChatPage({
   const automationSetupRequested = automationWorkspace || searchParams.get('setup') === 'automation';
   const agentSetup = !embedded && !taskId && searchParams.get('agentSetup') === '1';
   const chatConversationId = session.decodedKey ?? session.conversationId;
+  useConversationBrowserInteractions(chatConversationId, !readOnly);
 
   // Pre-warm the terminal bundle during idle time so the first terminal tab opens without a chunk stall.
   useEffect(() => {
@@ -1193,16 +1194,6 @@ export function ChatPage({
               ? '[--chat-composer-bottom-space:max(0.625rem,env(safe-area-inset-bottom))]'
               : '[--chat-composer-bottom-space:max(0.5rem,env(safe-area-inset-bottom))] sm:[--chat-composer-bottom-space:max(1rem,env(safe-area-inset-bottom))]',
           )}>
-            <ChatFloatingBrowserBar
-              conversationId={session.decodedKey ?? session.conversationId}
-              scrollRef={scrollRef}
-              enabled={!isLoadingHistory && !readOnly}
-              live={running || stream.streaming}
-              usesHeaderOverlay={usesHeaderOverlay}
-              containerClassName={embedded && !personal ? 'px-3' : 'px-3 sm:px-5 xl:px-6'}
-              frameClassName={(!embedded || personal || automationWorkspace) ? 'max-w-[var(--max-width-chat-frame)]' : undefined}
-            />
-
             <ChatFindBar
               className={usesHeaderOverlay ? 'top-[calc(var(--app-chat-header-height,0px)+0.75rem)]' : undefined}
               open={chatFind.open}
@@ -1676,7 +1667,7 @@ export function ChatPage({
           onConfirm={() => void handleConfirmSourceNoteSave()}
         />
 
-        <AssistanceCredentialHost conversationId={chatConversationId ?? null} />
+        <BrowserInputModalHost conversationId={chatConversationId ?? null} />
 
         <AgentHandoffDialog
           open={agents.pendingHandoffTargetAgentId !== null}

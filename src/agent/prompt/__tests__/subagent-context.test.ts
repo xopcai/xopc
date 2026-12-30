@@ -166,7 +166,7 @@ describe('buildSubagentSystemPrompt', () => {
     expect(managedPrompt).toContain('electron_managed');
     expect(managedPrompt).toContain('browser({ code })');
     expect(managedPrompt).toContain('page.observe()');
-    expect(managedPrompt).toContain('vault.list()');
-    expect(managedPrompt).toContain('user.takeover');
+    expect(managedPrompt).toContain('browser_request_input');
+    expect(managedPrompt).toContain('browser_takeover');
   });
 });

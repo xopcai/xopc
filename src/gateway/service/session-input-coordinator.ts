@@ -337,6 +337,17 @@ export class SessionInputCoordinator {
     void this.drain(conversationId);
   }
 
+  kickBrowserInputResume(conversationId: string, originRunId: string): void {
+    this.publish(conversationId);
+    const activeRunId = this.snapshot(conversationId).activeRunId;
+    if (activeRunId && activeRunId === originRunId && this.deps.interrupt) {
+      void this.deps.interrupt(conversationId, activeRunId, 'browser_suspend').catch((err) => {
+        log.warn({ err, conversationId, runId: activeRunId }, 'Suspended browser input run abort on submit failed');
+      });
+    }
+    void this.drain(conversationId);
+  }
+
   private connectionTarget(conversationId: string, runtime = this.snapshot(conversationId)): ConnectionWait | undefined {
     const active = runtime.activeInputId ? getSessionInputById(conversationId, runtime.activeInputId) : undefined;
     return getActiveConnectionWait(conversationId)

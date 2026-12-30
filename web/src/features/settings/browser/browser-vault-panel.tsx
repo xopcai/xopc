@@ -1,6 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { browserVaultOrigin, isSensitiveFinancialOrigin } from '@xopcai/gateway-contract';
-import { History, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import {
+  browserVaultOrigin,
+  isSensitiveFinancialOrigin,
+  type BrowserVaultPersonalDetailKind,
+} from '@xopcai/gateway-contract';
+import { History, KeyRound, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Upload, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -10,17 +14,25 @@ import { SettingsListSkeleton } from '@/features/settings/settings-loading-skele
 import { SETTINGS_SHELL_CONTENT_Z, SETTINGS_SHELL_OVERLAY_Z } from '@/lib/settings-shell-dialog-layer';
 import {
   createBrowserVaultEntry,
+  createBrowserVaultGenericCredential,
+  createBrowserVaultPersonalInfo,
   deleteBrowserVaultEntry,
+  deleteBrowserVaultItem,
   fetchBrowserVaultAudit,
   fetchExternalVaultProviders,
   importBrowserVaultCsv,
   listBrowserVaultEntries,
+  listBrowserVaultItems,
   updateBrowserVaultEntry,
+  updateBrowserVaultGenericCredential,
+  updateBrowserVaultPersonalInfo,
   vaultErrorText,
   type BrowserVaultAuditAction,
   type BrowserVaultAuditEntry,
   type BrowserVaultEntry,
+  type BrowserVaultGenericCredential,
   type BrowserVaultKeyProtection,
+  type BrowserVaultPersonalInfo,
   type BrowserVaultPolicy,
   type ExternalVaultProviderStatus,
 } from '@/features/browser/browser-vault-api';
@@ -50,7 +62,40 @@ const EMPTY_FORM: FormState = {
 };
 
 type VaultFilter = 'all' | BrowserVaultPolicy | 'totp';
-type VaultTab = 'credentials' | 'audit';
+type VaultTab = 'credentials' | 'personal' | 'audit';
+
+interface GenericCredFormState {
+  id?: string;
+  revision?: number;
+  title: string;
+  owner: string;
+  account: string;
+  password: string;
+  totpSecret: string;
+  website: string;
+  notes: string;
+}
+
+interface PersonalInfoFormState {
+  id?: string;
+  revision?: number;
+  detailKind: BrowserVaultPersonalDetailKind;
+  value: string;
+  owner: string;
+  fieldLabel: string;
+}
+
+function personalDetailKindLabel(kind: BrowserVaultPersonalDetailKind, zh: boolean): string {
+  switch (kind) {
+    case 'name': return zh ? '姓名' : 'Name';
+    case 'phone': return zh ? '手机号' : 'Phone';
+    case 'email': return zh ? '邮箱' : 'Email';
+    case 'address': return zh ? '地址' : 'Address';
+    case 'id_number': return zh ? '证件号' : 'ID number';
+    case 'birth_date': return zh ? '出生日期' : 'Birth date';
+    case 'custom': return zh ? '自定义' : 'Custom';
+  }
+}
 
 function formatVaultTimestamp(timestamp: number, zh: boolean): string {
   try {
@@ -73,6 +118,13 @@ function auditActionLabel(action: BrowserVaultAuditAction, zh: boolean): string 
     case 'import_csv': return zh ? '导入 CSV' : 'CSV import';
     case 'fill_password': return zh ? '填入密码' : 'Filled password';
     case 'fill_totp': return zh ? '填入 2FA' : 'Filled 2FA';
+    case 'auto_fill_password': return zh ? '自动填入密码' : 'Auto-filled password';
+    case 'auto_fill_totp': return zh ? '自动填入 2FA' : 'Auto-filled 2FA';
+    case 'bind_credential': return zh ? '绑定通用账密' : 'Bound credential';
+    case 'fill_personal_info': return zh ? '填入个人资料' : 'Filled personal info';
+    case 'create_personal_info': return zh ? '新增个人资料' : 'Added personal info';
+    case 'update_personal_info': return zh ? '更新个人资料' : 'Updated personal info';
+    case 'delete_personal_info': return zh ? '删除个人资料' : 'Deleted personal info';
     case 'takeover_save': return zh ? '接管保存' : 'Saved in takeover';
     case 'denied': return zh ? '拒绝访问' : 'Denied';
   }
@@ -80,6 +132,8 @@ function auditActionLabel(action: BrowserVaultAuditAction, zh: boolean): string 
 
 export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const [entries, setEntries] = useState<BrowserVaultEntry[]>([]);
+  const [genericCredentials, setGenericCredentials] = useState<BrowserVaultGenericCredential[]>([]);
+  const [personalInfoItems, setPersonalInfoItems] = useState<BrowserVaultPersonalInfo[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [keyProtection, setKeyProtection] = useState<BrowserVaultKeyProtection | undefined>();
   const [activeTab, setActiveTab] = useState<VaultTab>('credentials');
@@ -93,8 +147,12 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<FormState | null>(null);
+  const [editingGeneric, setEditingGeneric] = useState<GenericCredFormState | null>(null);
+  const [editingPersonal, setEditingPersonal] = useState<PersonalInfoFormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<BrowserVaultEntry | null>(null);
+  const [deletingGeneric, setDeletingGeneric] = useState<BrowserVaultGenericCredential | null>(null);
+  const [deletingPersonal, setDeletingPersonal] = useState<BrowserVaultPersonalInfo | null>(null);
   const [importing, setImporting] = useState(false);
   const [providers, setProviders] = useState<ExternalVaultProviderStatus[]>([]);
   const [notice, setNotice] = useState('');
@@ -113,6 +171,17 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
       setCanManage(result.canManage);
       setKeyProtection(result.keyProtection);
       setLoadFailed(false);
+      if (result.canManage) {
+        void listBrowserVaultItems()
+          .then((items) => {
+            if (id !== loadId.current) return;
+            setGenericCredentials(items.credentials ?? []);
+            setPersonalInfoItems(items.personalInfo ?? []);
+          })
+          .catch(() => {
+            // Best-effort secondary load for generic credentials & personal info.
+          });
+      }
     } catch (err) {
       if (id !== loadId.current) return;
       setLoadFailed(true);
@@ -291,6 +360,133 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
       setSaving(false);
     }
   };
+
+  const handleSaveGeneric = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editingGeneric || !editingGeneric.title.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      if (editingGeneric.id) {
+        const updated = await updateBrowserVaultGenericCredential(editingGeneric.id, {
+          revision: editingGeneric.revision,
+          title: editingGeneric.title.trim(),
+          owner: editingGeneric.owner.trim() || 'self',
+          ...(editingGeneric.account.trim() ? { account: editingGeneric.account.trim() } : {}),
+          ...(editingGeneric.password ? { password: editingGeneric.password } : {}),
+          ...(editingGeneric.totpSecret.trim() ? { totpSecret: editingGeneric.totpSecret.trim() } : {}),
+          website: editingGeneric.website.trim() || null,
+          notes: editingGeneric.notes.trim() || null,
+        });
+        setGenericCredentials((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setNotice(zh ? '已更新通用账密。' : 'Credential updated.');
+      } else {
+        const created = await createBrowserVaultGenericCredential({
+          title: editingGeneric.title.trim(),
+          owner: editingGeneric.owner.trim() || 'self',
+          ...(editingGeneric.account.trim() ? { account: editingGeneric.account.trim() } : {}),
+          ...(editingGeneric.password ? { password: editingGeneric.password } : {}),
+          ...(editingGeneric.totpSecret.trim() ? { totpSecret: editingGeneric.totpSecret.trim() } : {}),
+          ...(editingGeneric.website.trim() ? { website: editingGeneric.website.trim() } : {}),
+          ...(editingGeneric.notes.trim() ? { notes: editingGeneric.notes.trim() } : {}),
+        });
+        setGenericCredentials((prev) => [created, ...prev]);
+        setNotice(zh ? '通用账密已加密保存到保险箱。' : 'Credential encrypted and saved to Vault.');
+      }
+      setEditingGeneric(null);
+    } catch (err) {
+      setError(vaultErrorText(err, zh));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteGeneric = async (item: BrowserVaultGenericCredential) => {
+    setDeletingGeneric(null);
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await deleteBrowserVaultItem('credential', item.id, item.revision);
+      setGenericCredentials((prev) => prev.filter((c) => c.id !== item.id));
+      setNotice(zh ? `已删除 ${item.title}。` : `Deleted ${item.title}.`);
+    } catch (err) {
+      setError(vaultErrorText(err, zh));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePersonal = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editingPersonal || saving) return;
+    if (!editingPersonal.id && !editingPersonal.value.trim()) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      if (editingPersonal.id) {
+        const updated = await updateBrowserVaultPersonalInfo(editingPersonal.id, {
+          revision: editingPersonal.revision,
+          ...(editingPersonal.value.trim() ? { value: editingPersonal.value.trim() } : {}),
+          owner: editingPersonal.owner.trim() || null,
+          fieldLabel: editingPersonal.fieldLabel.trim() || null,
+        });
+        setPersonalInfoItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setNotice(zh ? '已更新个人资料。' : 'Personal detail updated.');
+      } else {
+        const created = await createBrowserVaultPersonalInfo({
+          detailKind: editingPersonal.detailKind,
+          value: editingPersonal.value.trim(),
+          ...(editingPersonal.owner.trim() ? { owner: editingPersonal.owner.trim() } : {}),
+          ...(editingPersonal.fieldLabel.trim() ? { fieldLabel: editingPersonal.fieldLabel.trim() } : {}),
+        });
+        setPersonalInfoItems((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+        setNotice(zh ? '个人资料已加密保存到保险箱。' : 'Personal detail encrypted and saved to Vault.');
+      }
+      setEditingPersonal(null);
+    } catch (err) {
+      setError(vaultErrorText(err, zh));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeletePersonal = async (item: BrowserVaultPersonalInfo) => {
+    setDeletingPersonal(null);
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      await deleteBrowserVaultItem('personal_info', item.id, item.revision);
+      setPersonalInfoItems((prev) => prev.filter((p) => p.id !== item.id));
+      setNotice(zh ? '已删除个人资料条目。' : 'Deleted personal detail.');
+    } catch (err) {
+      setError(vaultErrorText(err, zh));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const personalInfoGroups = useMemo(() => {
+    const groups = new Map<string, BrowserVaultPersonalInfo[]>();
+    for (const item of personalInfoItems) {
+      const owner = item.owner?.trim() || (zh ? '本人' : 'Self');
+      const existing = groups.get(owner) ?? [];
+      existing.push(item);
+      groups.set(owner, existing);
+    }
+    return [...groups.entries()];
+  }, [personalInfoItems, zh]);
+
+  const personalDetailKindOptions = useMemo(
+    () => (['name', 'phone', 'email', 'address', 'id_number', 'birth_date', 'custom'] as const).map((k) => ({
+      value: k,
+      label: personalDetailKindLabel(k, zh),
+    })),
+    [zh],
+  );
 
   const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
@@ -553,7 +749,19 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                 activeTab === 'credentials' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
               }`}
             >
-              {zh ? `已保存账号 (${entries.length})` : `Saved logins (${entries.length})`}
+              {zh ? `密码箱 (${entries.length + genericCredentials.length})` : `Passwords (${entries.length + genericCredentials.length})`}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'personal'}
+              onClick={() => setActiveTab('personal')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'personal' ? 'bg-surface-base text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+              }`}
+            >
+              <UserRound className="size-3" aria-hidden />
+              {zh ? `个人资料 (${personalInfoItems.length})` : `Personal info (${personalInfoItems.length})`}
             </button>
             <button
               type="button"
@@ -638,6 +846,98 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
                 </li>
               ))}
             </ul>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === 'personal' && canManage ? (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-fg-muted">
+              {zh
+                ? '保存常用姓名、手机号、邮箱、地址等资料，网页表单需要时可一键选择填入，无需重复输入。'
+                : 'Store frequently used names, phones, emails, and addresses for one-click selection in browser forms.'}
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+              disabled={saving}
+              onClick={() => {
+                setEditingPersonal({ detailKind: 'name', value: '', owner: '', fieldLabel: '' });
+                setNotice('');
+                setError('');
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {zh ? '添加个人资料' : 'Add personal detail'}
+            </Button>
+          </div>
+          {error && !editingPersonal ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
+          {notice ? <p role="status" className="text-xs text-success">{notice}</p> : null}
+          {personalInfoItems.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-edge bg-surface-inset/50 px-4 py-6 text-center text-xs text-fg-muted">
+              {zh ? '尚未保存个人资料。点击右上角「添加个人资料」，或在聊天填写网页表单时勾选保存。' : 'No personal details saved yet. Add one above or save directly when filling a browser form.'}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {personalInfoGroups.map(([owner, groupItems]) => (
+                <div key={owner} className="space-y-1.5">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">{owner}</h3>
+                  <div className="space-y-1.5">
+                    {groupItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-surface-panel px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-edge bg-surface-base px-2 text-[10px] font-medium text-fg-muted">
+                              {personalDetailKindLabel(item.detailKind, zh)}
+                            </span>
+                            {item.fieldLabel ? (
+                              <span className="truncate text-xs font-medium text-fg">{item.fieldLabel}</span>
+                            ) : null}
+                          </div>
+                          <p className="truncate text-xs text-fg-muted">{item.valueHint}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => {
+                              setEditingPersonal({
+                                id: item.id,
+                                revision: item.revision,
+                                detailKind: item.detailKind,
+                                value: '',
+                                owner: item.owner ?? '',
+                                fieldLabel: item.fieldLabel ?? '',
+                              });
+                              setNotice('');
+                              setError('');
+                            }}
+                            className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg"
+                            aria-label={zh ? '编辑个人资料' : 'Edit personal detail'}
+                          >
+                            <Pencil className="size-3.5" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => setDeletingPersonal(item)}
+                            className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-danger"
+                            aria-label={zh ? '删除个人资料' : 'Delete personal detail'}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       ) : null}
@@ -785,6 +1085,104 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           ))}
         </div>
       )}
+
+      {canManage && !loading && !loadFailed ? (
+        <div className="mt-5 space-y-2.5 border-t border-edge-subtle pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-fg">
+                {zh ? `通用账密 (${genericCredentials.length})` : `Unbound credentials (${genericCredentials.length})`}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-fg-muted">
+                {zh
+                  ? '尚未绑定具体域名的账号密码，在网页登录卡片中确认域名绑定后即可填入。'
+                  : 'Credentials not yet bound to an exact origin; confirm domain binding before first fill.'}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-7 shrink-0 gap-1 px-2.5 text-xs"
+              disabled={saving}
+              onClick={() => {
+                setEditingGeneric({ title: '', owner: 'self', account: '', password: '', totpSecret: '', website: '', notes: '' });
+                setNotice('');
+                setError('');
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {zh ? '添加通用账密' : 'Add unbound'}
+            </Button>
+          </div>
+          {genericCredentials.length > 0 ? (
+            <div className="space-y-2">
+              {genericCredentials.map((cred) => (
+                <div
+                  key={cred.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge-subtle bg-surface-panel px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-medium text-fg">{cred.title}</span>
+                      {cred.boundOrigin ? (
+                        <span className="inline-flex h-5 items-center rounded-full bg-emerald-500/10 px-2 text-[10px] font-medium text-success">
+                          {zh ? '已绑定' : 'Bound'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex h-5 items-center rounded-full border border-edge bg-surface-base px-2 text-[10px] font-medium text-fg-muted">
+                          {zh ? '未绑定域名' : 'Unbound'}
+                        </span>
+                      )}
+                      {cred.hasTotp ? (
+                        <span className="inline-flex h-5 items-center rounded-full bg-accent/10 px-2 text-[10px] font-medium text-accent">
+                          2FA
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="truncate text-xs text-fg-muted">
+                      {[cred.accountHint, cred.boundOrigin ?? cred.website, cred.owner].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        setEditingGeneric({
+                          id: cred.id,
+                          revision: cred.revision,
+                          title: cred.title,
+                          owner: cred.owner,
+                          account: '',
+                          password: '',
+                          totpSecret: '',
+                          website: cred.website ?? '',
+                          notes: cred.notes ?? '',
+                        });
+                        setNotice('');
+                        setError('');
+                      }}
+                      className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg"
+                      aria-label={zh ? '编辑通用账密' : 'Edit unbound credential'}
+                    >
+                      <Pencil className="size-3.5" aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setDeletingGeneric(cred)}
+                      className="inline-flex size-8 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-danger"
+                      aria-label={zh ? '删除通用账密' : 'Delete unbound credential'}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       </>
       ) : null}
 
@@ -807,6 +1205,178 @@ export function BrowserVaultPanel({ zh }: { zh: boolean }) {
           ))}
         </div>
       ) : null}
+
+      <Dialog.Root open={!!editingGeneric} onOpenChange={(open) => { if (!open && !saving) { setEditingGeneric(null); setError(''); } }}>
+        {editingGeneric ? (
+          <Dialog.Portal>
+            <Dialog.Overlay className={`xopc-dialog-overlay fixed inset-0 bg-scrim ${SETTINGS_SHELL_OVERLAY_Z}`} />
+            <Dialog.Content
+              onPointerDownOutside={(event) => event.preventDefault()}
+              className={`xopc-dialog-content fixed left-1/2 top-1/2 flex h-[min(32rem,92dvh)] w-[min(32rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-fg shadow-popover ${SETTINGS_SHELL_CONTENT_Z}`}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-3 border-b border-edge-subtle px-5 py-4">
+                <div className="min-w-0">
+                  <Dialog.Title className="font-semibold">
+                    {editingGeneric.id ? (zh ? '编辑通用账密' : 'Edit unbound credential') : (zh ? '添加通用账密' : 'Add unbound credential')}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-fg-muted">
+                    {zh ? '可在网页登录时按需绑定域名并填入。' : 'Bind to a site origin upon first confirmation in chat.'}
+                  </Dialog.Description>
+                </div>
+                <Dialog.Close asChild><Button variant="ghost" className="size-8 p-0" aria-label={zh ? '关闭' : 'Close'} disabled={saving}><X className="size-4" /></Button></Dialog.Close>
+              </header>
+              <form onSubmit={(event) => void handleSaveGeneric(event)} className="flex min-h-0 flex-1 flex-col">
+                <fieldset disabled={saving} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '名称' : 'Title'}</span>
+                      <input type="text" required value={editingGeneric.title} onChange={(e) => setEditingGeneric({ ...editingGeneric, title: e.target.value })} placeholder={zh ? '如 公司邮箱' : 'e.g. Work Email'} autoComplete="off" className={inputClass} />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '归属人' : 'Owner'}</span>
+                      <input type="text" value={editingGeneric.owner} onChange={(e) => setEditingGeneric({ ...editingGeneric, owner: e.target.value })} placeholder="self" autoComplete="off" className={inputClass} />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{editingGeneric.id ? (zh ? '新账号（留空保持）' : 'New account (blank to keep)') : (zh ? '账号' : 'Account')}</span>
+                      <input type="text" value={editingGeneric.account} onChange={(e) => setEditingGeneric({ ...editingGeneric, account: e.target.value })} autoComplete="off" className={inputClass} />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{editingGeneric.id ? (zh ? '新密码（留空保持）' : 'New password (blank to keep)') : (zh ? '密码' : 'Password')}</span>
+                      <input type="password" value={editingGeneric.password} onChange={(e) => setEditingGeneric({ ...editingGeneric, password: e.target.value })} autoComplete="off" className={inputClass} />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '参考网址（可选）' : 'Website hint (optional)'}</span>
+                      <input type="text" value={editingGeneric.website} onChange={(e) => setEditingGeneric({ ...editingGeneric, website: e.target.value })} placeholder="example.com" autoComplete="off" className={inputClass} />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '2FA 密钥（可选）' : '2FA key (optional)'}</span>
+                      <input type="password" value={editingGeneric.totpSecret} onChange={(e) => setEditingGeneric({ ...editingGeneric, totpSecret: e.target.value })} placeholder="Base32 / otpauth://" autoComplete="off" className={inputClass} />
+                    </label>
+                  </div>
+                </fieldset>
+                <footer className="shrink-0 border-t border-edge-subtle px-5 py-3">
+                  {error ? <p role="alert" className="mb-2 text-xs text-danger">{error}</p> : null}
+                  <div className="flex justify-end gap-2">
+                    <Dialog.Close asChild><Button disabled={saving}>{zh ? '取消' : 'Cancel'}</Button></Dialog.Close>
+                    <Button type="submit" variant="primary" disabled={saving || !editingGeneric.title.trim()}>
+                      {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
+                    </Button>
+                  </div>
+                </footer>
+              </form>
+            </Dialog.Content>
+          </Dialog.Portal>
+        ) : null}
+      </Dialog.Root>
+
+      <Dialog.Root open={!!editingPersonal} onOpenChange={(open) => { if (!open && !saving) { setEditingPersonal(null); setError(''); } }}>
+        {editingPersonal ? (
+          <Dialog.Portal>
+            <Dialog.Overlay className={`xopc-dialog-overlay fixed inset-0 bg-scrim ${SETTINGS_SHELL_OVERLAY_Z}`} />
+            <Dialog.Content
+              onPointerDownOutside={(event) => event.preventDefault()}
+              className={`xopc-dialog-content fixed left-1/2 top-1/2 flex h-[min(28rem,92dvh)] w-[min(30rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay text-fg shadow-popover ${SETTINGS_SHELL_CONTENT_Z}`}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-3 border-b border-edge-subtle px-5 py-4">
+                <div className="min-w-0">
+                  <Dialog.Title className="font-semibold">
+                    {editingPersonal.id ? (zh ? '编辑个人资料' : 'Edit personal detail') : (zh ? '添加个人资料' : 'Add personal detail')}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-fg-muted">
+                    {zh ? '加密保存在本地保险箱中，仅在你选择时直接填入网页。' : 'Encrypted in local Vault; filled only when you choose it.'}
+                  </Dialog.Description>
+                </div>
+                <Dialog.Close asChild><Button variant="ghost" className="size-8 p-0" aria-label={zh ? '关闭' : 'Close'} disabled={saving}><X className="size-4" /></Button></Dialog.Close>
+              </header>
+              <form onSubmit={(event) => void handleSavePersonal(event)} className="flex min-h-0 flex-1 flex-col">
+                <fieldset disabled={saving} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5">
+                  {!editingPersonal.id ? (
+                    <div className="space-y-1 text-xs">
+                      <span className="block font-medium">{zh ? '资料类型' : 'Detail type'}</span>
+                      <PopoverSelect
+                        ariaLabel={zh ? '资料类型' : 'Detail type'}
+                        value={editingPersonal.detailKind}
+                        allowEmpty={false}
+                        placeholder={zh ? '选择类型' : 'Select type'}
+                        options={personalDetailKindOptions}
+                        onChange={(next) => setEditingPersonal({ ...editingPersonal, detailKind: next as BrowserVaultPersonalDetailKind })}
+                      />
+                    </div>
+                  ) : null}
+                  <label className="block text-xs text-fg">
+                    <span className="mb-1 block font-medium">
+                      {editingPersonal.id ? (zh ? '新内容（留空则保持不变）' : 'New value (leave empty to keep)') : (zh ? '内容' : 'Value')}
+                    </span>
+                    <input
+                      type="text"
+                      required={!editingPersonal.id}
+                      value={editingPersonal.value}
+                      onChange={(e) => setEditingPersonal({ ...editingPersonal, value: e.target.value })}
+                      autoComplete="off"
+                      className={inputClass}
+                    />
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '归属人（可选）' : 'Owner (optional)'}</span>
+                      <input
+                        type="text"
+                        value={editingPersonal.owner}
+                        onChange={(e) => setEditingPersonal({ ...editingPersonal, owner: e.target.value })}
+                        placeholder={zh ? '如 本人 / 家人' : 'e.g. Self / Family'}
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                    </label>
+                    <label className="block text-xs text-fg">
+                      <span className="mb-1 block font-medium">{zh ? '标签备注（可选）' : 'Label (optional)'}</span>
+                      <input
+                        type="text"
+                        value={editingPersonal.fieldLabel}
+                        onChange={(e) => setEditingPersonal({ ...editingPersonal, fieldLabel: e.target.value })}
+                        placeholder={zh ? '如 常用收货地址' : 'e.g. Home address'}
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                    </label>
+                  </div>
+                </fieldset>
+                <footer className="shrink-0 border-t border-edge-subtle px-5 py-3">
+                  {error ? <p role="alert" className="mb-2 text-xs text-danger">{error}</p> : null}
+                  <div className="flex justify-end gap-2">
+                    <Dialog.Close asChild><Button disabled={saving}>{zh ? '取消' : 'Cancel'}</Button></Dialog.Close>
+                    <Button type="submit" variant="primary" disabled={saving || (!editingPersonal.id && !editingPersonal.value.trim())}>
+                      {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
+                    </Button>
+                  </div>
+                </footer>
+              </form>
+            </Dialog.Content>
+          </Dialog.Portal>
+        ) : null}
+      </Dialog.Root>
+
+      <ConfirmDialog
+        open={Boolean(deletingGeneric)}
+        title={zh ? '删除通用账密' : 'Delete unbound credential'}
+        description={deletingGeneric ? (zh ? `确定永久删除「${deletingGeneric.title}」？` : `Permanently delete "${deletingGeneric.title}"?`) : ''}
+        destructive
+        confirmLabel={zh ? '删除' : 'Delete'}
+        cancelLabel={zh ? '取消' : 'Cancel'}
+        onCancel={() => setDeletingGeneric(null)}
+        onConfirm={() => { if (deletingGeneric) void handleDeleteGeneric(deletingGeneric); }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingPersonal)}
+        title={zh ? '删除个人资料' : 'Delete personal detail'}
+        description={deletingPersonal ? (zh ? `确定永久删除该条目（${deletingPersonal.valueHint}）？` : `Permanently delete "${deletingPersonal.valueHint}"?`) : ''}
+        destructive
+        confirmLabel={zh ? '删除' : 'Delete'}
+        cancelLabel={zh ? '取消' : 'Cancel'}
+        onCancel={() => setDeletingPersonal(null)}
+        onConfirm={() => { if (deletingPersonal) void handleDeletePersonal(deletingPersonal); }}
+      />
 
       <ConfirmDialog
         open={!!csvFile}

@@ -30,7 +30,8 @@ describe('Proactive data-access & connector resolution guidance', () => {
     expect(split?.stablePrefix).toContain('Take ownership of the user\'s real goal');
     expect(split?.stablePrefix).toContain('xopc_require_connection');
     expect(split?.stablePrefix).toContain('without asking for pre-confirmation to open it');
-    expect(split?.stablePrefix).toContain('user.takeover');
+    expect(split?.stablePrefix).toContain('browser_request_input');
+    expect(split?.stablePrefix).toContain('browser_takeover');
     expect(split?.dynamicSuffix).not.toContain('## Proactive Problem Solving & Capability Judgment');
   });
 
@@ -61,7 +62,7 @@ describe('Proactive data-access & connector resolution guidance', () => {
       toolNames: ['tool_search', 'xopc_require_connection'],
     });
     expect(noBrowser).toContain('xopc_require_connection');
-    expect(noBrowser).not.toContain('user.takeover');
+    expect(noBrowser).not.toContain('browser_takeover');
     expect(noBrowser).not.toContain('mcp_setup');
 
     const personal = buildProactiveDataAccessGuide({
@@ -71,7 +72,8 @@ describe('Proactive data-access & connector resolution guidance', () => {
     });
     expect(personal).toContain('## Proactive Problem Solving & Capability Judgment');
     expect(personal).toContain('tool_search');
-    expect(personal).toContain('user.takeover');
+    expect(personal).toContain('browser_request_input');
+    expect(personal).toContain('browser_takeover');
     expect(personal).not.toContain('mcp_setup');
   });
 });

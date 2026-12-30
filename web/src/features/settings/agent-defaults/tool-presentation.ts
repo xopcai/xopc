@@ -21,6 +21,8 @@ const GROUPS: Record<Exclude<ToolGroupId, 'other'>, readonly string[]> = {
   memory: ['memory_search', 'memory_read', 'memory_write', 'session_search', 'product_search'],
   devices: [
     'browser',
+    'browser_request_input',
+    'browser_takeover',
     'device_use',
     'companion_project_list',
     'companion_project_read',

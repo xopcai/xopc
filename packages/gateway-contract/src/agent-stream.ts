@@ -1,4 +1,5 @@
 import type { AsyncHandleTrigger } from './async-handle-trigger.js';
+import type { BrowserInputFormView, BrowserTakeoverView } from './browser-interactions.js';
 import type { ClarificationPresentation } from './clarifications.js';
 import type { NotificationTarget } from './notifications.js';
 import type { ProductDeliveryEnvelope } from './product-delivery.js';
@@ -384,6 +385,8 @@ export type ClarifyRequestEvent = ChatStreamEnvelope<
   }
 >;
 export type SecretRequestEvent = ChatStreamEnvelope<'secret_request', SecretRequestView>;
+export type BrowserInputFormEvent = ChatStreamEnvelope<'browser_input_form', BrowserInputFormView>;
+export type BrowserTakeoverEvent = ChatStreamEnvelope<'browser_takeover', BrowserTakeoverView>;
 export type UiSurfaceEvent = ChatStreamEnvelope<'ui_surface', AgentStreamUiSurfacePayload>;
 export type ClientEffectEvent = ChatStreamEnvelope<'client_effect', AgentStreamClientEffectPayload>;
 export type RunEndEvent = ChatStreamEnvelope<'run_end', {
@@ -426,6 +429,8 @@ export type ChatStreamEvent =
   | TtsAudioEvent
   | ClarifyRequestEvent
   | SecretRequestEvent
+  | BrowserInputFormEvent
+  | BrowserTakeoverEvent
   | UiSurfaceEvent
   | ClientEffectEvent
   | RunEndEvent
@@ -463,6 +468,8 @@ export const CHAT_STREAM_EVENT_TYPES: readonly ChatStreamEventType[] = [
   'tts_audio',
   'clarify_request',
   'secret_request',
+  'browser_input_form',
+  'browser_takeover',
   'ui_surface',
   'client_effect',
   'run_end',

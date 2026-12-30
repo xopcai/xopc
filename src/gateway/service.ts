@@ -27,6 +27,7 @@ import {
   rebindBrowserAssistanceSession,
   requireBrowserAssistance,
 } from '../browser/assistance.js';
+import { getActiveBrowserInputForm } from '../browser/input-forms.js';
 import {
   BROWSER_ACTION_APPROVAL_PREFIX,
   BROWSER_VAULT_AUTO_SCOPE_PREFIX,
@@ -980,6 +981,22 @@ export class GatewayService {
   resumeBrowserAssistance(conversationId: string, waitId: string, options?: { resumeNote?: string }): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId, options);
     this.emit('browser.assistance.settled', { conversationId, waitId });
+  }
+
+  kickBrowserInputResume(conversationId: string, originRunId: string): void {
+    this.agentRunner.inputs.kickBrowserInputResume(conversationId, originRunId);
+  }
+
+  getBrowserSessionManager(conversationId: string): BrowserSessionManager | undefined {
+    return this.managedBrowserRuntimes.get(conversationId) ?? this.agentService?.getBrowserRuntime();
+  }
+
+  publishBrowserInteractionEvent(
+    conversationId: string,
+    event: 'browser_input_form' | 'browser_takeover',
+    payload: unknown,
+  ): void {
+    this.realtime.broker.publish(`session:${conversationId}`, event, payload);
   }
 
   /**
@@ -2050,8 +2067,11 @@ export class GatewayService {
         this.managedBrowserLive.finishRun(event.conversationId, event.runId, event.status);
         if (stagedVaultSaves.has(event.conversationId)) {
           const activeWait = browserAssistance(event.conversationId);
+          const activeInputForm = getActiveBrowserInputForm(event.conversationId);
           // Do not settle a newly staged save when the originating pre-resume run finishes.
-          const isOriginatingRun = activeWait?.originRunId === event.runId && activeWait.status !== 'completed';
+          const isOriginatingRun =
+            (activeWait?.originRunId === event.runId && activeWait.status !== 'completed')
+            || activeInputForm?.originRunId === event.runId;
           if (!isOriginatingRun) {
             if (event.status === 'success') {
               try {
@@ -2062,7 +2082,10 @@ export class GatewayService {
             } else if (event.status === 'error' || event.status === 'aborted' || event.status === 'cancelled') {
               stagedVaultSaves.settle(event.conversationId, 'abandoned', this.browserVault);
             } else if (event.status === 'suspended') {
-              if (activeWait?.status === 'open' && activeWait.checkpoint.category === 'login') {
+              if (
+                (activeWait?.status === 'open' && activeWait.checkpoint.category === 'login')
+                || activeInputForm?.category === 'credential'
+              ) {
                 stagedVaultSaves.settle(event.conversationId, 'rejected', this.browserVault);
               }
             }

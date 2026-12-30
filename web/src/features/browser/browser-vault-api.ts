@@ -1,3 +1,5 @@
+import type { BrowserVaultPersonalDetailKind } from '@xopcai/gateway-contract';
+
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
@@ -86,8 +88,86 @@ export type BrowserVaultAuditAction =
   | 'import_csv'
   | 'fill_password'
   | 'fill_totp'
+  | 'auto_fill_password'
+  | 'auto_fill_totp'
+  | 'bind_credential'
+  | 'fill_personal_info'
+  | 'create_personal_info'
+  | 'update_personal_info'
+  | 'delete_personal_info'
   | 'takeover_save'
   | 'denied';
+
+export interface BrowserVaultGenericCredential {
+  id: string;
+  revision: number;
+  title: string;
+  owner: string;
+  accountHint?: string;
+  website?: string;
+  boundOrigin?: string;
+  hasPassword: boolean;
+  hasTotp: boolean;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+}
+
+export interface BrowserVaultPersonalInfo {
+  id: string;
+  revision: number;
+  detailKind: BrowserVaultPersonalDetailKind;
+  fieldLabel?: string;
+  owner?: string;
+  valueHint: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+}
+
+export interface BrowserVaultItemsPayload {
+  logins: BrowserVaultEntry[];
+  credentials: BrowserVaultGenericCredential[];
+  personalInfo: BrowserVaultPersonalInfo[];
+  canManage: boolean;
+  keyProtection?: BrowserVaultKeyProtection;
+}
+
+export interface CreateGenericCredentialPayload {
+  title: string;
+  owner?: string;
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+  website?: string;
+  notes?: string;
+}
+
+export interface UpdateGenericCredentialPayload {
+  revision?: number;
+  title?: string;
+  owner?: string;
+  account?: string | null;
+  password?: string | null;
+  totpSecret?: string | null;
+  website?: string | null;
+  notes?: string | null;
+}
+
+export interface CreatePersonalInfoPayload {
+  detailKind: BrowserVaultPersonalDetailKind;
+  value: string;
+  owner?: string;
+  fieldLabel?: string;
+}
+
+export interface UpdatePersonalInfoPayload {
+  revision?: number;
+  value?: string;
+  owner?: string | null;
+  fieldLabel?: string | null;
+}
 
 export interface BrowserVaultAuditEntry {
   id: string;
@@ -382,4 +462,81 @@ export async function submitAssistanceVaultOtp(
     },
   );
   return data.payload;
+}
+
+export async function listBrowserVaultItems(): Promise<BrowserVaultItemsPayload> {
+  const data = await fetchJson<{ ok: boolean; payload: BrowserVaultItemsPayload }>(
+    apiUrl('/api/browser/vault/items'),
+  );
+  return data.payload;
+}
+
+export async function createBrowserVaultGenericCredential(
+  input: CreateGenericCredentialPayload,
+): Promise<BrowserVaultGenericCredential> {
+  const data = await fetchJson<{ ok: boolean; payload: { kind: 'credential'; item: BrowserVaultGenericCredential } }>(
+    apiUrl('/api/browser/vault/items'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'credential', ...input }),
+    },
+  );
+  return data.payload.item;
+}
+
+export async function updateBrowserVaultGenericCredential(
+  id: string,
+  input: UpdateGenericCredentialPayload,
+): Promise<BrowserVaultGenericCredential> {
+  const data = await fetchJson<{ ok: boolean; payload: { kind: 'credential'; item: BrowserVaultGenericCredential } }>(
+    apiUrl(`/api/browser/vault/items/credential/${encodeURIComponent(id)}`),
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return data.payload.item;
+}
+
+export async function createBrowserVaultPersonalInfo(
+  input: CreatePersonalInfoPayload,
+): Promise<BrowserVaultPersonalInfo> {
+  const data = await fetchJson<{ ok: boolean; payload: { kind: 'personal_info'; item: BrowserVaultPersonalInfo } }>(
+    apiUrl('/api/browser/vault/items'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'personal_info', ...input }),
+    },
+  );
+  return data.payload.item;
+}
+
+export async function updateBrowserVaultPersonalInfo(
+  id: string,
+  input: UpdatePersonalInfoPayload,
+): Promise<BrowserVaultPersonalInfo> {
+  const data = await fetchJson<{ ok: boolean; payload: { kind: 'personal_info'; item: BrowserVaultPersonalInfo } }>(
+    apiUrl(`/api/browser/vault/items/personal_info/${encodeURIComponent(id)}`),
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  );
+  return data.payload.item;
+}
+
+export async function deleteBrowserVaultItem(
+  kind: 'login' | 'credential' | 'personal_info',
+  id: string,
+  revision?: number,
+): Promise<void> {
+  const query = revision !== undefined ? `?revision=${encodeURIComponent(String(revision))}` : '';
+  await fetchJson<{ ok: boolean }>(
+    apiUrl(`/api/browser/vault/items/${kind}/${encodeURIComponent(id)}${query}`),
+    { method: 'DELETE' },
+  );
 }

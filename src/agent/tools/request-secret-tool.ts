@@ -129,7 +129,7 @@ export function createRequestSecretTool(deps: RequestSecretToolDeps): AgentTool 
       '- Never ask the user to paste secrets or passwords into normal chat messages.\n' +
       '- Never echo or persist secret values in tool arguments, summaries, or responses.\n' +
       "- Use delivery='tool' to receive one-use secret-ref handle(s) for tool arguments (supports both single values and multi-field 'fields'), or delivery='file' to deliver to 24-hour owner-only (0600) private file(s) for CLI/shell commands.\n" +
-      "- For website credentials/forms, pass the page's http(s) url so browser injection is bound to that origin, and set secret=false on non-sensitive companion fields (e.g. name, email, phone) inside the same multi-field card.\n" +
+      '- For website logins, OTPs, and browser form inputs, ALWAYS use `browser_request_input` (never `request_secret`).\n' +
       '- After calling request_secret, keep your chat reply to 1–2 short sentences inviting the user to submit in the card; do not repeat card fields or make unverified storage guarantees.',
     parameters: RequestSecretSchema,
     supportsParallel: false,

@@ -8,7 +8,8 @@ import { ChatComplianceNotice } from '@/features/compliance/aigc-disclosure';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ChatFloatingBrowserBar } from '@/features/browser/chat-floating-browser-bar';
+import { BrowserInputModalHost } from '@/features/browser/interactions/browser-input-modal-host';
+import { useConversationBrowserInteractions } from '@/features/browser/interactions/browser-interaction-store';
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { MAX_CHAT_ATTACHMENTS, type Attachment } from '@/features/chat/attachments/attachment-utils';
@@ -99,6 +100,7 @@ export function SideChatConversation({
   parentConversationId?: string;
 }) {
   const location = useLocation();
+  useConversationBrowserInteractions(sideChatId, visible);
   const draftText = useSideChatStore((state) => state.drafts[sideChatId]?.text ?? '');
   const draftAttachments = useSideChatStore((state) => state.drafts[sideChatId]?.attachments ?? EMPTY_SIDE_CHAT_ATTACHMENTS);
   const setDraftText = useCallback((text: string) => useSideChatStore.getState().setDraftText(sideChatId, text), [sideChatId]);
@@ -531,15 +533,6 @@ export function SideChatConversation({
           </Tooltip.Provider>
         </div>
       ) : null}
-      <ChatFloatingBrowserBar
-        conversationId={sideChatId}
-        scrollRef={scrollRef}
-        enabled={visible && !session.loading && !session.ended}
-        live={session.running}
-        usesHeaderOverlay={showSavePill}
-        containerClassName="px-5"
-        frameClassName="max-w-[var(--max-width-chat-frame)]"
-      />
       <div
         ref={scrollRef}
         data-side-chat-scroll-viewport
@@ -926,6 +919,7 @@ export function SideChatConversation({
           </div>
         </div>
       </div>
+      <BrowserInputModalHost conversationId={sideChatId ?? null} />
       <ConfirmDialog
         open={promotionConfirmOpen}
         title={sideChatMessages.saveDraftTitle}

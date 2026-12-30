@@ -27,10 +27,17 @@ function createDispatcher(opts: {
 }
 
 describe('MCP browser tools (CodeAct)', () => {
-  it('exposes xopc.browser.read and xopc.browser.act schemas', () => {
-    expect(Object.keys(mcpBrowserTools)).toEqual(['xopc.browser.read', 'xopc.browser.act']);
+  it('exposes xopc.browser.read, act, request_input, and takeover schemas', () => {
+    expect(Object.keys(mcpBrowserTools)).toEqual([
+      'xopc.browser.read',
+      'xopc.browser.act',
+      'xopc.browser.request_input',
+      'xopc.browser.takeover',
+    ]);
     expect(mcpBrowserTools['xopc.browser.read'].scope).toBe('workspace.read');
     expect(mcpBrowserTools['xopc.browser.act'].scope).toBe('workspace.write');
+    expect(mcpBrowserTools['xopc.browser.request_input'].scope).toBe('workspace.write');
+    expect(mcpBrowserTools['xopc.browser.takeover'].scope).toBe('workspace.write');
   });
 
   it('rejects calls when browser is disabled in config', async () => {
@@ -345,5 +352,100 @@ describe('MCP browser tools (CodeAct)', () => {
     ]);
     expect((mcpResponse.content[0] as { text: string }).text).not.toContain('iVBORw0KGgoAAAANSUhEUg==');
     expect(mcpResponse.structuredContent).not.toHaveProperty('images');
+  });
+
+  it('executes xopc.browser.request_input and xopc.browser.takeover over inbound MCP and emits realtime views', async () => {
+    const { createConversation } = await import('../../storage/sqlite/conversation-repository.js');
+    const conv = createConversation({ agentId: 'main', title: 'MCP Browser Test', sourceChannel: 'webchat' });
+    const emittedForms: unknown[] = [];
+    const emittedTakeovers: unknown[] = [];
+    const notified: string[] = [];
+
+    const sessionManager = {
+      getActiveSessionSnapshot: vi.fn(async () => ({
+        sessionId: 'sess-mcp-int',
+        url: 'https://github.com/login',
+        title: 'Sign in',
+        driver: 'playwright' as const,
+        backendKind: 'playwright' as const,
+        targetGroup: 'builtin' as const,
+      })),
+      inspectSecureForm: vi.fn(async () => ({
+        ok: true as const,
+        origin: 'https://github.com',
+        url: 'https://github.com/login',
+        documentKey: 'https://github.com/login',
+        fillToken: 'ft_mcp_1',
+        fields: [
+          { ref: '@s1:e1', handle: 'h_user', tag: 'input', type: 'text', autocomplete: 'username', maxLength: 64, inputMode: '', visible: true, editable: true, frameOrigin: 'https://github.com', labelText: 'Username' },
+          { ref: '@s1:e2', handle: 'h_pass', tag: 'input', type: 'password', autocomplete: 'current-password', maxLength: 64, inputMode: '', visible: true, editable: true, frameOrigin: 'https://github.com', labelText: 'Password' },
+        ],
+      })),
+      hasRecentAutoFill: () => false,
+      recordAutoFill: vi.fn(),
+      recordTakeover: vi.fn(),
+    } as unknown as BrowserSessionManager;
+
+    const dispatcher = new CapabilityDispatcher();
+    const cfg = ConfigSchema.parse({ browser: { enabled: true } });
+    registerBrowserTools(dispatcher, {
+      getConfig: () => cfg,
+      getBrowserRuntime: () => sessionManager,
+      getActiveRunId: () => 'run-mcp-ext',
+      emitBrowserInputForm: (view) => emittedForms.push(view),
+      emitBrowserTakeover: (view) => emittedTakeovers.push(view),
+      notifyBrowserNeedsUser: (cid) => notified.push(cid),
+    });
+
+    const ctx = {
+      surface: 'mcp' as const,
+      principalId: 'mcp-client-ext',
+      conversationId: conv.key,
+      scopes: ['workspace.write'] as const,
+      authorize: () => true,
+    };
+
+    const inputDesc = dispatcher.describe('xopc.browser.request_input', ctx);
+    const inputOut = await dispatcher.call(
+      'xopc.browser.request_input',
+      {
+        title: '登录 GitHub',
+        fields: [
+          { ref: '@s1:e1', purpose: 'account', label: '用户名' },
+          { ref: '@s1:e2', purpose: 'password', label: '密码' },
+        ],
+      },
+      ctx,
+      { majorVersion: 1, descriptorDigest: inputDesc.descriptorDigest, idempotencyKey: 'idem-mcp-ri-1' },
+    ) as Record<string, unknown>;
+    expect(inputOut).toMatchObject({
+      ok: true,
+      status: 'waiting',
+      kind: 'browser_input_form',
+      mode: 'form',
+    });
+    expect(emittedForms).toHaveLength(1);
+
+    const tkDesc = dispatcher.describe('xopc.browser.takeover', ctx);
+    const tkOut = await dispatcher.call(
+      'xopc.browser.takeover',
+      {
+        kind: 'payment',
+        title: '确认支付',
+        message: '请在浏览器中完成支付确认',
+        amountText: '¥99.00',
+      },
+      ctx,
+      { majorVersion: 1, descriptorDigest: tkDesc.descriptorDigest, idempotencyKey: 'idem-mcp-tk-1' },
+    ) as Record<string, unknown>;
+    expect(tkOut).toMatchObject({
+      ok: true,
+      status: 'waiting',
+      kind: 'browser_takeover',
+      takeoverKind: 'payment',
+      amountText: '¥99.00',
+    });
+    expect(emittedTakeovers).toHaveLength(1);
+    expect(notified).toEqual([conv.key]);
   });
 });

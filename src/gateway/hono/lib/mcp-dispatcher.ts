@@ -36,8 +36,12 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
       }
     },
     getBrowserRuntime: () => service.agentService.getBrowserRuntime(),
+    getBrowserVault: () => service.browserVault,
     checkBrowserReadiness: (preferredTarget, conversationId) => service.agentService.checkBrowserReadiness(preferredTarget, conversationId),
     getActiveRunId: conversationId => service.getActiveWebchatRunId(conversationId),
+    emitBrowserInputForm: (view) => service.publishBrowserInteractionEvent(view.conversationId, 'browser_input_form', view),
+    emitBrowserTakeover: (view) => service.publishBrowserInteractionEvent(view.conversationId, 'browser_takeover', view),
+    notifyBrowserNeedsUser: (conversationId) => service.managedBrowserLive.notifyNeedsUser(conversationId),
     wake: () => service.dispatchTaskRuns(),
     stop: runId => service.stopDelegatedTaskRun(runId),
     deliverSteer: (conversationId, inputId) => service.deliverDelegatedTaskSteer(conversationId, inputId),

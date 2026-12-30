@@ -43,7 +43,7 @@ export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams)
   }
   if (hasBrowser) {
     capabilities.push(
-      '- Prefer a ready service tool unless UI/tab is requested; use `browser` per Tooling without asking for pre-confirmation to open it, pausing via `await user.takeover(...)` when needed.',
+      '- Prefer a ready service tool unless UI/tab is requested; use `browser` per Tooling without asking for pre-confirmation to open it, pausing via `browser_request_input` (logins/forms/Vault) or `browser_takeover` (CAPTCHA/QR/payment/manual steps) when needed.',
     );
   }
 

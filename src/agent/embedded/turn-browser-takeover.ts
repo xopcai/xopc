@@ -57,8 +57,9 @@ export async function maybeAutoTriggerBrowserTakeover(deps: {
   const blockedByBarrier = Boolean(barrier) && detectAssistantBarrierBlocker(assistantText);
   if (!assistantAskedForTakeover && !blockedByBarrier) return;
 
+  const takeoverTool = liveTools.get('browser_takeover');
   const browserTool = liveTools.get('browser');
-  if (!browserTool) return;
+  if (!takeoverTool && !browserTool) return;
 
   const preferZh = assistantText ? /[\u4e00-\u9fff]/.test(assistantText) : true;
   const category = barrier?.category ?? inferTakeoverCategory({
@@ -66,23 +67,40 @@ export async function maybeAutoTriggerBrowserTakeover(deps: {
     url: state.lastBrowserObservation?.url ?? state.lastBrowserUrl,
     observation: state.lastBrowserObservation,
   });
+  const kind = category === 'captcha' ? 'captcha'
+    : category === 'payment' ? 'payment'
+      : category === 'login' || category === 'mfa' ? 'login'
+        : 'other';
+  const title = preferZh
+    ? (kind === 'captcha' ? '完成人机验证' : kind === 'payment' ? '确认订单支付' : kind === 'login' ? '登录网站' : '在浏览器中完成操作')
+    : (kind === 'captcha' ? 'Complete verification' : kind === 'payment' ? 'Confirm payment' : kind === 'login' ? 'Sign in' : 'Continue in browser');
   const reason = barrier
     ? (preferZh ? barrier.defaultReasonZh : barrier.defaultReasonEn)
     : (preferZh
-      ? '请在浏览器中完成当前操作，完成后点击「完成并交还」继续任务。'
+      ? '请在浏览器中完成当前操作，完成后点击「我已完成，交还助手」继续任务。'
       : 'Complete the required step in the browser, then click "Done, hand back" to resume.');
   try {
-    const autoTakeoverArgs = {
-      code: `await user.takeover(${JSON.stringify({ category, reason })});`,
-      ...(state.lastBrowserTarget ? { browserTarget: state.lastBrowserTarget } : {}),
-    };
     await runWithEmbeddedExecutionSession(
       conversationId,
-      () => browserTool.execute(
-        `auto-takeover:${runId}`,
-        autoTakeoverArgs,
-        runAbortSignal,
-      ),
+      () => takeoverTool
+        ? takeoverTool.execute(
+            `auto-takeover:${runId}`,
+            {
+              kind,
+              title,
+              message: reason,
+              ...(state.lastBrowserTarget ? { browserTarget: state.lastBrowserTarget } : {}),
+            },
+            runAbortSignal,
+          )
+        : browserTool!.execute(
+            `auto-takeover:${runId}`,
+            {
+              code: `await user.takeover(${JSON.stringify({ category, reason })});`,
+              ...(state.lastBrowserTarget ? { browserTarget: state.lastBrowserTarget } : {}),
+            },
+            runAbortSignal,
+          ),
       runId,
     );
     if (isBrowserAssistanceSuspended(conversationId, runId)) {
@@ -116,7 +134,10 @@ export function finalizeBrowserAssistanceNotice(deps: {
   if (!state.browserStopped) return;
 
   const wait = browserAssistance(conversationId);
-  state.browserNotice ??= wait?.checkpoint.reason.slice(0, 500);
+  // Only emit takeover notices when an active BrowserAssistance wait belongs to this run;
+  // `browser_request_input` suspensions render their own interactive input card without a takeover notice.
+  if (!wait || wait.originRunId !== runId) return;
+  state.browserNotice ??= wait.checkpoint.reason.slice(0, 500);
   const existingReply = lastAssistantPlainText(session)?.trim();
   const manualTakeover = Boolean(
     wait?.toolCallId.startsWith('managed-takeover:') || wait?.toolCallId.startsWith('embedded-takeover:'),

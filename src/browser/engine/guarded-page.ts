@@ -44,6 +44,13 @@ import {
   type ObservedElement,
 } from './page-observer.js';
 import type { PlaywrightLiveHandle } from './playwright-live-handle.js';
+import {
+  PageSecureFormManager,
+  type SecureFormFillRequest,
+  type SecureFormFillResult,
+  type SecureFormInspectResult,
+  type SecureFormVerifyResult,
+} from './secure-form.js';
 import type { BrowserRpcRequest, BrowserRpcResponse, LocatorStep, SerializedDate, SerializedRegExp } from './sandbox-prelude.js';
 import {
   EVAL_WRITE_GUARD_OK_KEY,
@@ -287,6 +294,7 @@ export class GuardedPageController {
   private approvedNavigationOrigins = new Set<string>();
   private readonly protectedStates = new WeakMap<Page, BrowserProtectedState>();
   private readonly writeGuard = new BrowserWriteGuard();
+  private readonly secureForms = new PageSecureFormManager();
 
   // Per-script execution state (set for the duration of one `executeScript` call).
   private currentAbort?: AbortController;
@@ -337,6 +345,22 @@ export class GuardedPageController {
   /** Engage Protected State on the active document after external/assistance secret injection. */
   markProtectedValues(values: readonly string[]): void {
     this.getProtectedState().enter(this.safePageUrl(), values);
+  }
+
+  inspectSecureForm(params: { refs: readonly string[]; submitRef?: string }): Promise<SecureFormInspectResult> {
+    return this.secureForms.inspect(this.activePage, params);
+  }
+
+  verifySecureForm(fillToken: string): Promise<SecureFormVerifyResult> {
+    return this.secureForms.verify(this.activePage, fillToken);
+  }
+
+  fillSecureForm(req: SecureFormFillRequest): Promise<SecureFormFillResult> {
+    return this.secureForms.fill(this.activePage, req, {
+      onEnterProtectedState: (values) => {
+        this.markProtectedValues(values);
+      },
+    });
   }
 
   private normalizeApprovalOutcome(res: boolean | BrowserApprovalOutcome): BrowserApprovalOutcome {
@@ -875,6 +899,7 @@ export class GuardedPageController {
           : this.options.config.observation?.maxNodes ?? 180;
         const includeOffscreen = args.includeOffscreen !== false;
         const obs = await observePage(this.activePage, {
+          epoch: this.secureForms.nextObservationEpoch(this.activePage),
           maxNodes,
           includeOffscreen,
           maxSummaryChars: this.maxSnapshotChars(),
@@ -1076,6 +1101,7 @@ export class GuardedPageController {
         let buf: Buffer;
         if (args.som === true) {
           const obs = await observePage(this.activePage, {
+            epoch: this.secureForms.nextObservationEpoch(this.activePage),
             maxNodes: this.options.config.observation?.maxNodes ?? 180,
             includeOffscreen: fullPage,
             maxSummaryChars: this.maxSnapshotChars(),
@@ -1131,6 +1157,7 @@ export class GuardedPageController {
         const result = wrappedResult && typeof wrappedResult === 'object' && EVAL_WRITE_GUARD_OK_KEY in wrappedResult
           ? wrappedResult.value
           : wrappedResult;
+        this.secureForms.markScriptExecuted(this.activePage);
         await this.verifyPostActionUrl();
         const sanitized = redactEvalResult(result);
         const json = JSON.stringify(sanitized);

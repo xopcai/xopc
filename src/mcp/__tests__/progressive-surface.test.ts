@@ -77,13 +77,13 @@ async function setupProgressiveClient(descriptors: CapabilityDescriptor[], postI
 }
 
 describe('Progressive MCP disclosure surface', () => {
-  it('compresses hosted read_write tools/list from 120+ capabilities down to <= 11 tools with zero outputSchema bloat', () => {
+  it('compresses hosted read_write tools/list from 120+ capabilities down to <= 13 tools with zero outputSchema bloat', () => {
     const allHosted = buildFullHostedDescriptors();
     expect(allHosted.length).toBeGreaterThan(100);
     expect(allHosted.every(d => !isAdminCapability(d.id))).toBe(true);
 
     const tools = buildProgressiveToolList(allHosted);
-    expect(tools.length).toBeLessThanOrEqual(11);
+    expect(tools.length).toBeLessThanOrEqual(13);
     const names = tools.map(t => t.name);
     expect(names).toContain('xopc_discover');
     expect(names).toContain('xopc_call');
@@ -95,6 +95,8 @@ describe('Progressive MCP disclosure surface', () => {
     expect(names).toContain('xopc_chat_preview_create');
     expect(names).toContain('xopc_browser_read');
     expect(names).toContain('xopc_browser_act');
+    expect(names).toContain('xopc_browser_request_input');
+    expect(names).toContain('xopc_browser_takeover');
     // Deferred capabilities must not inflate tools/list
     expect(names).not.toContain('xopc_automations_create');
     expect(names).not.toContain('xopc_notes_create');
@@ -123,7 +125,7 @@ describe('Progressive MCP disclosure surface', () => {
     const { client, gateway } = await setupProgressiveClient(descriptors, postJson);
 
     const listed = await client.listTools();
-    expect(listed.tools.length).toBeLessThanOrEqual(11);
+    expect(listed.tools.length).toBeLessThanOrEqual(13);
 
     // 1. Empty args returns domain directory
     const dirRes = await client.callTool({ name: 'xopc_discover', arguments: {} }) as {

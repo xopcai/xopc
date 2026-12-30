@@ -2,6 +2,7 @@ import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-acto
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { getBrowserResumeInput, isBrowserAssistanceSuspended, requireBrowserAssistance } from '../../browser/assistance.js';
+import { isBrowserInputFormSuspended } from '../../browser/input-forms.js';
 import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
 import {
   detectAssistantTakeoverIntent,
@@ -718,6 +719,7 @@ export async function *runGatewayAgent(
           && !mergedSignal.aborted
           && !embeddedAborted
           && !isBrowserAssistanceSuspended(conversationId, runId)
+          && !isBrowserInputFormSuspended(conversationId, runId)
         ) {
           const runtime = agentService.getBrowserRuntime();
           const liveHandle = runtime.getLiveHandle(conversationId);
@@ -766,7 +768,7 @@ export async function *runGatewayAgent(
         const connectionSuspended = isConnectionSuspended(conversationId, runId);
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
-        const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
+        const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId) || isBrowserInputFormSuspended(conversationId, runId);
         const assistanceSuspended = browserSuspended || externalHitlParked;
         const suspended = connectionSuspended || clarificationSuspended || secretSuspended || assistanceSuspended;
         const cancelled = !assistanceSuspended && (mergedSignal.aborted || embeddedAborted);
@@ -792,7 +794,7 @@ export async function *runGatewayAgent(
         };
       } catch (error) {
         if (mergedSignal.aborted) {
-          const assistanceSuspended = isBrowserAssistanceSuspended(conversationId, runId);
+          const assistanceSuspended = isBrowserAssistanceSuspended(conversationId, runId) || isBrowserInputFormSuspended(conversationId, runId);
           if (assistanceSuspended) {
             terminalStatus = 'suspended';
             taskRunStatus = 'succeeded';

@@ -59,11 +59,15 @@ export interface McpDelegationDeps {
   resolveEndpointFile?: SendMediaToolOptions['resolveEndpointFile'];
   onUiSurfaceEvent?: (payload: import('@xopcai/gateway-contract').AgentStreamUiSurfacePayload, conversationId: string) => void;
   getBrowserRuntime?: () => BrowserSessionManager | undefined;
+  getBrowserVault?: () => import('../browser/vault/browser-vault.js').BrowserVaultService | undefined;
   checkBrowserReadiness?: (
     preferredTarget?: import('../browser/engine/browser-session-manager.js').BrowserPreferredTarget,
     conversationId?: string,
   ) => Promise<import('../browser/readiness.js').BrowserNotReadyError | null>;
   getActiveRunId?: (conversationId: string) => string | undefined;
+  emitBrowserInputForm?: (view: import('@xopcai/gateway-contract').BrowserInputFormView) => void;
+  emitBrowserTakeover?: (view: import('@xopcai/gateway-contract').BrowserTakeoverView) => void;
+  notifyBrowserNeedsUser?: (conversationId: string) => void;
   wake: () => void;
   stop: (runId: string) => void;
   deliverSteer: (conversationId: string, inputId: string) => Promise<void>;

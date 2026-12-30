@@ -1,4 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type {
+  BrowserActivityDriver,
+  BrowserTakeoverKind,
+  BrowserTakeoverPhase,
+  BrowserTakeoverView,
+} from '@xopcai/gateway-contract';
 
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
@@ -17,9 +23,13 @@ export interface BrowserAssistanceCheckpoint {
   toolSurface?: 'browser' | 'browser_use' | 'mcp';
   browserSessionId: string;
   category?: BrowserAssistanceCategory;
+  kind?: BrowserTakeoverKind;
+  title?: string;
+  amountText?: string;
+  driver?: BrowserActivityDriver;
   reason: string;
   url: string;
-  title: string;
+  titlePage?: string;
   formHints?: BrowserLoginFormHints;
   extensionTab?: { endpointId: string; tabId: number; origin: string };
 }
@@ -31,8 +41,10 @@ export interface BrowserAssistance {
   originRunId: string;
   toolCallId: string;
   checkpoint: BrowserAssistanceCheckpoint;
+  phase?: BrowserTakeoverPhase;
   version: number;
   createdAt: number;
+  updatedAt?: number;
   /** Soft pin deadline until which Cloud Cell refuses idle quiesce while waiting for human takeover. */
   pinDeadlineAt?: number;
   status: 'open' | 'queued' | 'resuming' | 'completed' | 'cancelled';
@@ -120,6 +132,76 @@ function markTaskWaiting(wait: BrowserAssistance): void {
   runs.setStatus({ runId: run.id, expectedVersion: run.version, from: ['running'], to: 'waiting', actor: { kind: 'system' } });
 }
 
+export function toBrowserTakeoverView(wait: BrowserAssistance, nowMs = Date.now()): BrowserTakeoverView {
+  let site: string | undefined;
+  try {
+    if (wait.checkpoint.url) site = new URL(wait.checkpoint.url).hostname.replace(/^www\./, '');
+  } catch {
+    site = undefined;
+  }
+  const kind: BrowserTakeoverKind = wait.checkpoint.kind
+    ?? (wait.checkpoint.category === 'captcha' ? 'captcha'
+      : wait.checkpoint.category === 'payment' ? 'payment'
+        : wait.checkpoint.category === 'login' || wait.checkpoint.category === 'mfa' ? 'login'
+          : 'other');
+  const expiresAt = wait.pinDeadlineAt ?? (wait.createdAt + resolveBrowserAssistancePinTtlMs());
+  let phase: BrowserTakeoverPhase;
+  if (wait.status === 'completed') {
+    phase = 'completed';
+  } else if (wait.status === 'cancelled' || (wait.status === 'open' && nowMs >= expiresAt)) {
+    phase = 'expired';
+  } else if (wait.status === 'queued' || wait.status === 'resuming') {
+    phase = 'controlling';
+  } else {
+    phase = wait.phase ?? 'pending';
+  }
+  const title = wait.checkpoint.title?.trim()
+    || (kind === 'captcha' ? '完成人机验证'
+      : kind === 'payment' ? '确认订单支付'
+        : kind === 'login' ? `登录 ${site ?? '网站'}`
+          : `在浏览器中完成操作`);
+  return {
+    assistanceId: wait.id,
+    conversationId: wait.conversationId,
+    runId: wait.originRunId,
+    toolCallId: wait.toolCallId,
+    revision: wait.version,
+    kind,
+    title,
+    message: wait.checkpoint.reason,
+    ...(wait.checkpoint.amountText ? { amountText: wait.checkpoint.amountText } : {}),
+    phase,
+    ...(site ? { site } : {}),
+    ...(wait.checkpoint.url ? { url: wait.checkpoint.url } : {}),
+    ...(wait.checkpoint.driver ? { driver: wait.checkpoint.driver } : {}),
+    browserSessionId: wait.checkpoint.browserSessionId,
+    expiresAt,
+    createdAt: wait.createdAt,
+    updatedAt: wait.updatedAt ?? wait.createdAt,
+  };
+}
+
+export function updateBrowserAssistancePhase(
+  conversationId: string,
+  assistanceId: string,
+  phase: 'pending' | 'controlling' | 'in_progress',
+): BrowserAssistance | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  return runSqliteWriteTransaction(() => {
+    const wait = browserAssistance(conversationId);
+    if (!wait || wait.id !== assistanceId || wait.status !== 'open') return undefined;
+    const now = Date.now();
+    const next: BrowserAssistance = {
+      ...wait,
+      phase,
+      updatedAt: Math.max(now, (wait.updatedAt ?? wait.createdAt) + 1),
+      version: wait.version + 1,
+    };
+    waits.set(conversationId, next);
+    return next;
+  });
+}
+
 export function browserAssistance(conversationId: string): BrowserAssistance | undefined {
   if (!isXopcDatabaseOpen()) return undefined;
   const wait = waits.get(conversationId);
@@ -169,9 +251,11 @@ export function requireBrowserAssistance(
       originRunId: runId,
       toolCallId,
       checkpoint,
+      phase: 'pending',
       status: 'open',
       version: (current?.version ?? 0) + 1,
       createdAt: now,
+      updatedAt: now,
       pinDeadlineAt: now + resolveBrowserAssistancePinTtlMs(),
       taskRunId: origin?.taskRunId,
       objectiveInputId: current?.queuedInputId === origin?.id ? current?.objectiveInputId : origin?.id,
@@ -279,6 +363,7 @@ export function queueBrowserAssistance(
 }
 
 export function consumeBrowserAssistance(input: SessionInput): boolean {
+  if (input.clientMessageId.startsWith('browser-input:')) return true;
   if (input.kind !== 'browser_resume' && !input.clientMessageId.startsWith('browser-assistance:')) return true;
   return runSqliteWriteTransaction(() => {
     const wait = browserAssistance(input.conversationId);

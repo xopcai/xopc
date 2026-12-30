@@ -101,6 +101,8 @@ import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/as
 import { BrowserSessionManager } from '../../browser/index.js';
 import { BrowserRuntimeHost } from './browser/runtime-host.js';
 import { createBrowserTool } from './browser/tool/browser-tool.js';
+import { createBrowserRequestInputTool } from './browser/tool/browser-request-input-tool.js';
+import { createBrowserTakeoverTool } from './browser/tool/browser-takeover-tool.js';
 import { createDeviceUseTool } from './device-use-tool.js';
 import { createWorktreeDeliveryTool } from './worktree-delivery-tool.js';
 import { createDelegateTool, DELEGATE_SUBAGENT_TOOL_ID } from './delegate-tool.js';
@@ -870,19 +872,46 @@ export class AgentToolsFactory {
           })
         : []),
       ...(browserEnabled
-        ? [
-            createBrowserTool({
-              sessionManager: this.browserHost.ensureSessionManager(),
-              getTaskId: () => this.deps.sharedBrowserSessionManager?.taskKey
-                ?? options?.conversationId
-                ?? this.deps.getCurrentContext()?.conversationId
-                ?? 'default',
-              getReadiness: (preferredTarget) => this.browserHost.checkReadinessForTarget(
-                preferredTarget,
-                this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId(),
-              ),
-            }),
-          ]
+        ? (() => {
+            const sessionManager = this.browserHost.ensureSessionManager();
+            const getTaskId = () => this.deps.sharedBrowserSessionManager?.taskKey
+              ?? options?.conversationId
+              ?? this.deps.getCurrentContext()?.conversationId
+              ?? 'default';
+            const interactiveBrowserAllowed = session?.sessionType !== 'heartbeat' && session?.sessionType !== 'cron';
+            return [
+              createBrowserTool({
+                sessionManager,
+                getTaskId,
+                getReadiness: (preferredTarget) => this.browserHost.checkReadinessForTarget(
+                  preferredTarget,
+                  this.deps.sharedBrowserSessionManager?.taskKey ?? currentConversationId(),
+                ),
+              }),
+              ...(interactiveBrowserAllowed
+                ? [
+                    createBrowserRequestInputTool({
+                      sessionManager,
+                      getTaskId,
+                      getVault: this.deps.getBrowserVault,
+                      emitFormEvent: (view) => {
+                        this.deps.emitBrowserEvent?.('browser.input_form.updated', view);
+                      },
+                    }),
+                    createBrowserTakeoverTool({
+                      sessionManager,
+                      getTaskId,
+                      notifyNeedsUser: (conversationId) => {
+                        this.deps.emitBrowserEvent?.('browser.assistance.required', { conversationId });
+                      },
+                      emitTakeoverEvent: (view) => {
+                        this.deps.emitBrowserEvent?.('browser.takeover.updated', view);
+                      },
+                    }),
+                  ]
+                : []),
+            ];
+          })()
         : []),
       ...(getPrimary
         ? [

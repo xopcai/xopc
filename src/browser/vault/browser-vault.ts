@@ -1,8 +1,12 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { browserVaultOrigin } from '@xopcai/gateway-contract';
+import {
+  browserVaultOrigin,
+  BROWSER_VAULT_PERSONAL_DETAIL_KINDS,
+  type BrowserVaultPersonalDetailKind,
+} from '@xopcai/gateway-contract';
 
 import { resolveStateDir } from '../../config/paths.js';
 import { writeTextAtomicSync } from '../../infra/write-file-atomic.js';
@@ -15,6 +19,7 @@ export type BrowserVaultPolicy = 'manual_only' | 'ask' | 'auto';
 
 export interface BrowserVaultEntryMeta {
   id: string;
+  revision: number;
   origin: string;
   label: string;
   username: string;
@@ -26,6 +31,90 @@ export interface BrowserVaultEntryMeta {
   createdAt: number;
   updatedAt: number;
   lastUsedAt?: number;
+}
+
+export interface BrowserVaultLoginDetail extends BrowserVaultEntryMeta {
+  password: string;
+  totpSecret?: string;
+}
+
+export interface BrowserVaultGenericCredentialMeta {
+  id: string;
+  revision: number;
+  title: string;
+  owner: string;
+  accountHint?: string;
+  website?: string;
+  boundOrigin?: string;
+  hasPassword: boolean;
+  hasTotp: boolean;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+}
+
+export interface BrowserVaultGenericCredentialSecret {
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+}
+
+export interface BrowserVaultGenericCredentialDetail extends BrowserVaultGenericCredentialMeta {
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+}
+
+export interface CreateGenericCredentialInput {
+  title: string;
+  owner?: string;
+  account?: string;
+  password?: string;
+  totpSecret?: string;
+  website?: string;
+  notes?: string;
+}
+
+export interface UpdateGenericCredentialInput {
+  revision?: number;
+  title?: string;
+  owner?: string;
+  account?: string | null;
+  password?: string | null;
+  totpSecret?: string | null;
+  website?: string | null;
+  notes?: string | null;
+}
+
+export interface BrowserVaultPersonalInfoMeta {
+  id: string;
+  revision: number;
+  detailKind: BrowserVaultPersonalDetailKind;
+  fieldLabel?: string;
+  owner?: string;
+  valueHint: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+}
+
+export interface BrowserVaultPersonalInfoDetail extends BrowserVaultPersonalInfoMeta {
+  value: string;
+}
+
+export interface CreatePersonalInfoInput {
+  detailKind: BrowserVaultPersonalDetailKind;
+  value: string;
+  owner?: string;
+  fieldLabel?: string;
+}
+
+export interface UpdatePersonalInfoInput {
+  revision?: number;
+  value?: string;
+  owner?: string | null;
+  fieldLabel?: string | null;
 }
 
 export interface BrowserVaultSecret {
@@ -73,6 +162,13 @@ export type BrowserVaultAuditAction =
   | 'import_csv'
   | 'fill_password'
   | 'fill_totp'
+  | 'auto_fill_password'
+  | 'auto_fill_totp'
+  | 'bind_credential'
+  | 'fill_personal_info'
+  | 'create_personal_info'
+  | 'update_personal_info'
+  | 'delete_personal_info'
   | 'takeover_save'
   | 'denied';
 
@@ -114,6 +210,7 @@ export interface BrowserVaultKeyBackend {
 
 interface StoredVaultEntry {
   id: string;
+  revision?: number;
   origin: string;
   label: string;
   username: string;
@@ -131,9 +228,54 @@ interface StoredVaultEntry {
   ciphertext: string;
 }
 
+interface StoredGenericCredentialEntry {
+  id: string;
+  revision: number;
+  title: string;
+  owner: string;
+  accountHint?: string;
+  website?: string;
+  boundOrigin?: string;
+  hasPassword: boolean;
+  hasTotp?: boolean;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+}
+
+interface StoredPersonalInfoEntry {
+  id: string;
+  revision: number;
+  detailKind: BrowserVaultPersonalDetailKind;
+  fieldLabel?: string;
+  owner?: string;
+  valueHint: string;
+  valueHash: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt?: number;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+}
+
 interface StoredVaultFile {
   schemaVersion: 1;
   entries: StoredVaultEntry[];
+}
+
+interface StoredGenericCredentialsFile {
+  schemaVersion: 1;
+  entries: StoredGenericCredentialEntry[];
+}
+
+interface StoredPersonalInfoFile {
+  schemaVersion: 1;
+  entries: StoredPersonalInfoEntry[];
 }
 
 interface StoredVaultAuditFile {
@@ -180,6 +322,28 @@ export function maskVaultUsername(username: string): string {
   return `${value.slice(0, 2)}***${value.slice(-2)}`;
 }
 
+export function maskPersonalInfoValue(detailKind: BrowserVaultPersonalDetailKind, rawValue: string): string {
+  const value = rawValue.trim();
+  if (!value) return '***';
+  if (detailKind === 'phone') {
+    const digits = value.replace(/\s+/g, '');
+    if (digits.length >= 7) {
+      return `${digits.slice(0, 3)}••••${digits.slice(-4)}`;
+    }
+    return maskVaultUsername(digits);
+  }
+  if (detailKind === 'id_number') {
+    if (value.length >= 8) {
+      return `${value.slice(0, 4)}••••••••${value.slice(-4)}`;
+    }
+    return maskVaultUsername(value);
+  }
+  if (detailKind === 'email') {
+    return value.length > 80 ? `${value.slice(0, 77)}…` : value;
+  }
+  return value.length > 80 ? `${value.slice(0, 77)}…` : value;
+}
+
 export interface BrowserVaultServiceOptions {
   /** Override base credentials directory (defaults to `<stateDir>/credentials`). */
   credentialsDir?: string;
@@ -199,6 +363,8 @@ export class BrowserVaultService {
   private readonly keyPath: string;
   private readonly wrappedKeyPath: string;
   private readonly dataPath: string;
+  private readonly genericCredentialsPath: string;
+  private readonly personalInfoPath: string;
   private readonly auditPath: string;
   private readonly keyBackend?: BrowserVaultKeyBackend;
   private secretResolver?: SecretResolver;
@@ -209,6 +375,8 @@ export class BrowserVaultService {
     this.keyPath = join(this.credentialsDir, 'browser-vault.key');
     this.wrappedKeyPath = join(this.credentialsDir, 'browser-vault.key.enc');
     this.dataPath = join(this.credentialsDir, 'browser-vault.enc.json');
+    this.genericCredentialsPath = join(this.credentialsDir, 'browser-vault-credentials.enc.json');
+    this.personalInfoPath = join(this.credentialsDir, 'browser-vault-personal.enc.json');
     this.auditPath = join(this.credentialsDir, 'browser-vault-audit.json');
     this.keyBackend = options?.keyBackend ?? (!options?.credentialsDir ? consumeElectronKeychainEnvBackend() : undefined);
     this.secretResolver = options?.secretResolver;
@@ -277,6 +445,23 @@ export class BrowserVaultService {
     return entry ? toMeta(entry) : undefined;
   }
 
+  /**
+   * Decrypt full login detail strictly for authenticated user settings inspection/editing.
+   * Never expose to LLM tool results or logs.
+   */
+  getLoginDetail(id: string): BrowserVaultLoginDetail {
+    const entry = this.readFile().entries.find((item) => item.id === id);
+    if (!entry) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Vault credential was not found.', 404);
+    }
+    const secret = this.decryptSecret(entry);
+    return {
+      ...toMeta(entry),
+      password: secret.password,
+      ...(secret.totpSecret ? { totpSecret: secret.totpSecret } : {}),
+    };
+  }
+
   create(input: CreateBrowserVaultEntryInput): BrowserVaultEntryMeta {
     const origin = normalizeVaultOrigin(input.origin);
     const sensitiveOrigin = isSensitiveFinancialOrigin(origin);
@@ -308,6 +493,7 @@ export class BrowserVaultService {
     });
     const stored: StoredVaultEntry = {
       id,
+      revision: 1,
       origin,
       label,
       username,
@@ -372,6 +558,7 @@ export class BrowserVaultService {
 
     const updated: StoredVaultEntry = {
       ...existing,
+      revision: (existing.revision ?? 1) + 1,
       label: nextLabel,
       username: nextUsername,
       policy: nextPolicy,
@@ -602,6 +789,434 @@ export class BrowserVaultService {
     return { meta: toMeta(entry), secret };
   }
 
+  // ── Generic Unbound Credentials (`kind = credential`) ────────────────────────
+
+  listGenericCredentials(): BrowserVaultGenericCredentialMeta[] {
+    return this.readGenericCredentialsFile().entries
+      .slice()
+      .sort((a, b) => (b.lastUsedAt ?? b.updatedAt) - (a.lastUsedAt ?? a.updatedAt))
+      .map((entry) => toGenericCredentialMeta(entry));
+  }
+
+  /**
+   * Return unbound generic credentials eligible for user-confirmed binding on `urlOrOrigin`.
+   * Entries whose `website` or `title` resemble the host are ranked first; unbound entries are
+   * never auto-filled and always require explicit user confirmation before binding.
+   */
+  matchGenericCredentialsForOrigin(urlOrOrigin: string, limit = 5): BrowserVaultGenericCredentialMeta[] {
+    const origin = browserVaultOrigin(urlOrOrigin);
+    if (!origin) return [];
+    const host = new URL(origin).hostname.toLowerCase().replace(/^www\./, '');
+    const hostTokens = host.split('.').filter((part) => part.length >= 2 && part !== 'com' && part !== 'cn' && part !== 'net' && part !== 'org');
+    const unbound = this.readGenericCredentialsFile().entries.filter((entry) => !entry.boundOrigin && (entry.hasPassword || entry.accountHint));
+    const scored = unbound.map((entry) => {
+      const hay = `${entry.website ?? ''} ${entry.title}`.toLowerCase();
+      let score = 0;
+      if (entry.website && hay.includes(host)) score += 100;
+      else if (hostTokens.some((tok) => hay.includes(tok))) score += 50;
+      return { entry, score };
+    });
+    scored.sort((a, b) => (b.score - a.score) || ((b.entry.lastUsedAt ?? b.entry.updatedAt) - (a.entry.lastUsedAt ?? a.entry.updatedAt)));
+    return scored.slice(0, Math.max(1, limit)).map(({ entry }) => toGenericCredentialMeta(entry));
+  }
+
+  getGenericCredentialMeta(id: string): BrowserVaultGenericCredentialMeta | undefined {
+    const entry = this.readGenericCredentialsFile().entries.find((item) => item.id === id);
+    return entry ? toGenericCredentialMeta(entry) : undefined;
+  }
+
+  getGenericCredentialDetail(id: string): BrowserVaultGenericCredentialDetail {
+    const entry = this.readGenericCredentialsFile().entries.find((item) => item.id === id);
+    if (!entry) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Vault credential was not found.', 404);
+    }
+    const secret = this.decryptJsonPayload<BrowserVaultGenericCredentialSecret>(`credential:${entry.id}`, entry);
+    return {
+      ...toGenericCredentialMeta(entry),
+      ...(secret.account !== undefined ? { account: secret.account } : {}),
+      ...(secret.password !== undefined ? { password: secret.password } : {}),
+      ...(secret.totpSecret ? { totpSecret: secret.totpSecret } : {}),
+    };
+  }
+
+  createGenericCredential(input: CreateGenericCredentialInput): BrowserVaultGenericCredentialMeta {
+    const title = sanitizeVaultText(input.title).replace(/[\r\n]+/g, ' ').slice(0, 64);
+    if (!title) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Title is required (1–64 characters).', 400);
+    }
+    const owner = (sanitizeVaultText(input.owner ?? '') || '我').slice(0, 32);
+    const account = input.account !== undefined && input.account.length > 0 ? input.account : undefined;
+    if (account !== undefined && account.length > 320) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Account must be at most 320 characters.', 400);
+    }
+    const password = input.password !== undefined && input.password.length > 0 ? input.password : undefined;
+    if (password !== undefined) {
+      assertValidPasswordInput(password);
+    }
+    const totpSecret = normalizeOptionalTotp(input.totpSecret);
+    const website = input.website !== undefined ? sanitizeVaultText(input.website).slice(0, 256) || undefined : undefined;
+    const notes = input.notes !== undefined ? sanitizeVaultText(input.notes).slice(0, 500) || undefined : undefined;
+
+    const file = this.readGenericCredentialsFile();
+    if (file.entries.length >= 500) {
+      throw new BrowserVaultError('VAULT_LIMIT_REACHED', 'Vault generic credentials limit (500) reached.', 409);
+    }
+    const now = Date.now();
+    const id = `vcred_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const payload: BrowserVaultGenericCredentialSecret = {
+      ...(account !== undefined ? { account } : {}),
+      ...(password !== undefined ? { password } : {}),
+      ...(totpSecret ? { totpSecret } : {}),
+    };
+    const encrypted = this.encryptJsonPayload(`credential:${id}`, payload);
+    const stored: StoredGenericCredentialEntry = {
+      id,
+      revision: 1,
+      title,
+      owner,
+      ...(account !== undefined ? { accountHint: maskVaultUsername(account) } : {}),
+      ...(website ? { website } : {}),
+      hasPassword: password !== undefined,
+      ...(totpSecret ? { hasTotp: true } : {}),
+      ...(notes ? { notes } : {}),
+      createdAt: now,
+      updatedAt: now,
+      ...encrypted,
+    };
+    file.entries.push(stored);
+    this.writeGenericCredentialsFile(file);
+    return toGenericCredentialMeta(stored);
+  }
+
+  updateGenericCredential(id: string, input: UpdateGenericCredentialInput): BrowserVaultGenericCredentialMeta {
+    const file = this.readGenericCredentialsFile();
+    const index = file.entries.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Vault credential was not found.', 404);
+    }
+    const existing = file.entries[index]!;
+    if (input.revision !== undefined && input.revision !== existing.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    const currentSecret = this.decryptJsonPayload<BrowserVaultGenericCredentialSecret>(`credential:${existing.id}`, existing);
+    const nextTitle = input.title !== undefined ? sanitizeVaultText(input.title).replace(/[\r\n]+/g, ' ').slice(0, 64) : existing.title;
+    if (!nextTitle) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Title cannot be empty.', 400);
+    }
+    const nextOwner = input.owner !== undefined ? sanitizeVaultText(input.owner).slice(0, 32) : existing.owner;
+    if (!nextOwner) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Owner cannot be empty.', 400);
+    }
+    const nextAccount = input.account === null || input.account === ''
+      ? undefined
+      : input.account !== undefined
+        ? input.account
+        : currentSecret.account;
+    if (nextAccount !== undefined && nextAccount.length > 320) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Account must be at most 320 characters.', 400);
+    }
+    const nextPassword = input.password === null || input.password === ''
+      ? undefined
+      : input.password !== undefined
+        ? input.password
+        : currentSecret.password;
+    if (nextPassword !== undefined) {
+      assertValidPasswordInput(nextPassword);
+    }
+    const nextTotp = input.totpSecret === null || input.totpSecret === ''
+      ? undefined
+      : input.totpSecret !== undefined
+        ? normalizeOptionalTotp(input.totpSecret)
+        : currentSecret.totpSecret;
+    const nextWebsite = input.website === null
+      ? undefined
+      : input.website !== undefined
+        ? sanitizeVaultText(input.website).slice(0, 256) || undefined
+        : existing.website;
+    const nextNotes = input.notes === null
+      ? undefined
+      : input.notes !== undefined
+        ? sanitizeVaultText(input.notes).slice(0, 500) || undefined
+        : existing.notes;
+
+    const payload: BrowserVaultGenericCredentialSecret = {
+      ...(nextAccount !== undefined ? { account: nextAccount } : {}),
+      ...(nextPassword !== undefined ? { password: nextPassword } : {}),
+      ...(nextTotp ? { totpSecret: nextTotp } : {}),
+    };
+    const encrypted = this.encryptJsonPayload(`credential:${existing.id}`, payload);
+    const updated: StoredGenericCredentialEntry = {
+      ...existing,
+      revision: existing.revision + 1,
+      title: nextTitle,
+      owner: nextOwner,
+      ...(nextAccount !== undefined ? { accountHint: maskVaultUsername(nextAccount) } : { accountHint: undefined }),
+      ...(nextWebsite ? { website: nextWebsite } : { website: undefined }),
+      hasPassword: nextPassword !== undefined,
+      ...(nextTotp ? { hasTotp: true } : { hasTotp: undefined }),
+      ...(nextNotes ? { notes: nextNotes } : { notes: undefined }),
+      updatedAt: Math.max(Date.now(), existing.updatedAt + 1),
+      ...encrypted,
+    };
+    if (nextAccount === undefined) delete updated.accountHint;
+    if (!nextWebsite) delete updated.website;
+    if (!nextTotp) delete updated.hasTotp;
+    if (!nextNotes) delete updated.notes;
+    file.entries[index] = updated;
+    this.writeGenericCredentialsFile(file);
+    return toGenericCredentialMeta(updated);
+  }
+
+  deleteGenericCredential(id: string, expectedRevision?: number): boolean {
+    const file = this.readGenericCredentialsFile();
+    const existing = file.entries.find((item) => item.id === id);
+    if (!existing) return false;
+    if (expectedRevision !== undefined && expectedRevision !== existing.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    this.writeGenericCredentialsFile({
+      schemaVersion: 1,
+      entries: file.entries.filter((item) => item.id !== id),
+    });
+    return true;
+  }
+
+  /**
+   * Bind an unbound generic credential to a live verified origin after explicit user confirmation.
+   * Also creates/updates a site-bound `login` entry when both account and password are present so
+   * future visits show it directly as a site-bound account.
+   */
+  bindGenericCredentialToOrigin(
+    id: string,
+    targetUrlOrOrigin: string,
+    expectedRevision?: number,
+  ): {
+    credential: BrowserVaultGenericCredentialMeta;
+    loginEntry?: BrowserVaultEntryMeta;
+    secret: BrowserVaultGenericCredentialSecret;
+  } {
+    const origin = normalizeVaultOrigin(targetUrlOrOrigin);
+    const file = this.readGenericCredentialsFile();
+    const index = file.entries.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Vault credential was not found.', 404);
+    }
+    const existing = file.entries[index]!;
+    if (expectedRevision !== undefined && expectedRevision !== existing.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    if (existing.boundOrigin && existing.boundOrigin !== origin) {
+      throw new BrowserVaultError(
+        'VAULT_ORIGIN_MISMATCH',
+        `This credential is already bound to ${existing.boundOrigin} and cannot be used on ${origin}.`,
+        409,
+      );
+    }
+    const secret = this.decryptJsonPayload<BrowserVaultGenericCredentialSecret>(`credential:${existing.id}`, existing);
+    const now = Date.now();
+    const updated: StoredGenericCredentialEntry = {
+      ...existing,
+      boundOrigin: origin,
+      revision: existing.boundOrigin ? existing.revision : existing.revision + 1,
+      lastUsedAt: now,
+      updatedAt: existing.boundOrigin ? existing.updatedAt : Math.max(now, existing.updatedAt + 1),
+    };
+    file.entries[index] = updated;
+    this.writeGenericCredentialsFile(file);
+
+    let loginEntry: BrowserVaultEntryMeta | undefined;
+    if (secret.account && secret.password) {
+      const existingLogin = this.list(origin).find((item) => item.username === secret.account);
+      if (existingLogin) {
+        loginEntry = existingLogin;
+      } else {
+        loginEntry = this.create({
+          origin,
+          label: existing.title,
+          username: secret.account,
+          password: secret.password,
+          ...(secret.totpSecret ? { totpSecret: secret.totpSecret } : {}),
+          policy: isSensitiveFinancialOrigin(origin) ? 'manual_only' : 'ask',
+        });
+      }
+    }
+    return { credential: toGenericCredentialMeta(updated), loginEntry, secret };
+  }
+
+  // ── Personal Info Vault (`kind = personal_info`) ───────────────────────────
+
+  listPersonalInfo(detailKind?: BrowserVaultPersonalDetailKind): BrowserVaultPersonalInfoMeta[] {
+    const order = new Map<string, number>(BROWSER_VAULT_PERSONAL_DETAIL_KINDS.map((k, idx) => [k, idx]));
+    return this.readPersonalInfoFile().entries
+      .filter((entry) => !detailKind || entry.detailKind === detailKind)
+      .slice()
+      .sort((a, b) => {
+        const kindDiff = (order.get(a.detailKind) ?? 99) - (order.get(b.detailKind) ?? 99);
+        if (kindDiff !== 0) return kindDiff;
+        const aHasOwner = a.owner ? 0 : 1;
+        const bHasOwner = b.owner ? 0 : 1;
+        if (aHasOwner !== bHasOwner) return aHasOwner - bHasOwner;
+        if (a.owner && b.owner && a.owner !== b.owner) return a.owner.localeCompare(b.owner);
+        return (b.lastUsedAt ?? b.updatedAt) - (a.lastUsedAt ?? a.updatedAt);
+      })
+      .map((entry) => toPersonalInfoMeta(entry));
+  }
+
+  matchPersonalInfo(
+    detailKind: BrowserVaultPersonalDetailKind,
+    options?: { preferOwner?: string; forSomeoneElse?: boolean; limit?: number },
+  ): BrowserVaultPersonalInfoMeta[] {
+    const entries = this.listPersonalInfo(detailKind);
+    const prefer = options?.preferOwner?.trim();
+    const sorted = entries.slice().sort((a, b) => {
+      if (prefer) {
+        const aPref = a.owner === prefer ? 0 : 1;
+        const bPref = b.owner === prefer ? 0 : 1;
+        if (aPref !== bPref) return aPref - bPref;
+      } else if (!options?.forSomeoneElse) {
+        const aSelf = a.owner === '我' || a.owner?.toLowerCase() === 'me' || a.owner?.toLowerCase() === 'self' ? 0 : 1;
+        const bSelf = b.owner === '我' || b.owner?.toLowerCase() === 'me' || b.owner?.toLowerCase() === 'self' ? 0 : 1;
+        if (aSelf !== bSelf) return aSelf - bSelf;
+      }
+      return (b.lastUsedAt ?? b.updatedAt) - (a.lastUsedAt ?? a.updatedAt);
+    });
+    return sorted.slice(0, Math.max(1, options?.limit ?? 10));
+  }
+
+  getPersonalInfoMeta(id: string): BrowserVaultPersonalInfoMeta | undefined {
+    const entry = this.readPersonalInfoFile().entries.find((item) => item.id === id);
+    return entry ? toPersonalInfoMeta(entry) : undefined;
+  }
+
+  getPersonalInfoDetail(id: string): BrowserVaultPersonalInfoDetail {
+    const entry = this.readPersonalInfoFile().entries.find((item) => item.id === id);
+    if (!entry) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Personal info entry was not found.', 404);
+    }
+    const secret = this.decryptJsonPayload<{ value: string }>(`personal:${entry.id}`, entry);
+    return {
+      ...toPersonalInfoMeta(entry),
+      value: secret.value,
+    };
+  }
+
+  resolvePersonalInfoValue(id: string, expectedRevision?: number): { meta: BrowserVaultPersonalInfoMeta; value: string } {
+    const file = this.readPersonalInfoFile();
+    const index = file.entries.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Personal info entry was not found.', 404);
+    }
+    const entry = file.entries[index]!;
+    if (expectedRevision !== undefined && expectedRevision !== entry.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    const secret = this.decryptJsonPayload<{ value: string }>(`personal:${entry.id}`, entry);
+    entry.lastUsedAt = Date.now();
+    this.writePersonalInfoFile(file);
+    return { meta: toPersonalInfoMeta(entry), value: secret.value };
+  }
+
+  createPersonalInfo(input: CreatePersonalInfoInput): BrowserVaultPersonalInfoMeta {
+    if (!BROWSER_VAULT_PERSONAL_DETAIL_KINDS.includes(input.detailKind)) {
+      throw new BrowserVaultError('INVALID_INPUT', `Unsupported personal info kind: ${input.detailKind}`, 400);
+    }
+    const value = sanitizeVaultText(input.value);
+    if (!value || value.length > 1024) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Value must be between 1 and 1024 characters.', 400);
+    }
+    const owner = input.owner !== undefined ? sanitizeVaultText(input.owner).slice(0, 32) || undefined : undefined;
+    const fieldLabel = input.fieldLabel !== undefined ? sanitizeVaultText(input.fieldLabel).slice(0, 40) || undefined : undefined;
+    const valueHash = hashPersonalInfoKey(input.detailKind, owner, value);
+
+    const file = this.readPersonalInfoFile();
+    const dup = file.entries.find((item) => item.valueHash === valueHash);
+    if (dup) {
+      throw new BrowserVaultError('VAULT_ITEM_DUPLICATE', 'This personal info entry already exists in Vault.', 409);
+    }
+    if (file.entries.length >= 500) {
+      throw new BrowserVaultError('VAULT_LIMIT_REACHED', 'Vault personal info limit (500) reached.', 409);
+    }
+    const now = Date.now();
+    const id = `vinfo_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const encrypted = this.encryptJsonPayload(`personal:${id}`, { value });
+    const stored: StoredPersonalInfoEntry = {
+      id,
+      revision: 1,
+      detailKind: input.detailKind,
+      ...(fieldLabel ? { fieldLabel } : {}),
+      ...(owner ? { owner } : {}),
+      valueHint: maskPersonalInfoValue(input.detailKind, value),
+      valueHash,
+      createdAt: now,
+      updatedAt: now,
+      ...encrypted,
+    };
+    file.entries.push(stored);
+    this.writePersonalInfoFile(file);
+    return toPersonalInfoMeta(stored);
+  }
+
+  updatePersonalInfo(id: string, input: UpdatePersonalInfoInput): BrowserVaultPersonalInfoMeta {
+    const file = this.readPersonalInfoFile();
+    const index = file.entries.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new BrowserVaultError('VAULT_ENTRY_NOT_FOUND', 'Personal info entry was not found.', 404);
+    }
+    const existing = file.entries[index]!;
+    if (input.revision !== undefined && input.revision !== existing.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    const current = this.decryptJsonPayload<{ value: string }>(`personal:${existing.id}`, existing);
+    const nextValue = input.value !== undefined ? sanitizeVaultText(input.value) : current.value;
+    if (!nextValue || nextValue.length > 1024) {
+      throw new BrowserVaultError('INVALID_INPUT', 'Value must be between 1 and 1024 characters.', 400);
+    }
+    const nextOwner = input.owner === null || input.owner === ''
+      ? undefined
+      : input.owner !== undefined
+        ? sanitizeVaultText(input.owner).slice(0, 32) || undefined
+        : existing.owner;
+    const nextFieldLabel = input.fieldLabel === null || input.fieldLabel === ''
+      ? undefined
+      : input.fieldLabel !== undefined
+        ? sanitizeVaultText(input.fieldLabel).slice(0, 40) || undefined
+        : existing.fieldLabel;
+    const nextHash = hashPersonalInfoKey(existing.detailKind, nextOwner, nextValue);
+    if (file.entries.some((item) => item.id !== id && item.valueHash === nextHash)) {
+      throw new BrowserVaultError('VAULT_ITEM_DUPLICATE', 'Another identical personal info entry already exists.', 409);
+    }
+    const encrypted = this.encryptJsonPayload(`personal:${existing.id}`, { value: nextValue });
+    const updated: StoredPersonalInfoEntry = {
+      ...existing,
+      revision: existing.revision + 1,
+      ...(nextFieldLabel ? { fieldLabel: nextFieldLabel } : { fieldLabel: undefined }),
+      ...(nextOwner ? { owner: nextOwner } : { owner: undefined }),
+      valueHint: maskPersonalInfoValue(existing.detailKind, nextValue),
+      valueHash: nextHash,
+      updatedAt: Math.max(Date.now(), existing.updatedAt + 1),
+      ...encrypted,
+    };
+    if (!nextFieldLabel) delete updated.fieldLabel;
+    if (!nextOwner) delete updated.owner;
+    file.entries[index] = updated;
+    this.writePersonalInfoFile(file);
+    return toPersonalInfoMeta(updated);
+  }
+
+  deletePersonalInfo(id: string, expectedRevision?: number): boolean {
+    const file = this.readPersonalInfoFile();
+    const existing = file.entries.find((item) => item.id === id);
+    if (!existing) return false;
+    if (expectedRevision !== undefined && expectedRevision !== existing.revision) {
+      throw new BrowserVaultError('VAULT_ITEM_CHANGED', 'This vault item was modified elsewhere. Refresh and retry.', 409);
+    }
+    this.writePersonalInfoFile({
+      schemaVersion: 1,
+      entries: file.entries.filter((item) => item.id !== id),
+    });
+    return true;
+  }
+
   private ensureKey(): Buffer {
     if (this.cachedKey) return this.cachedKey;
     if (this.keyBackend) {
@@ -650,13 +1265,13 @@ export class BrowserVaultService {
     }
   }
 
-  private encryptSecret(id: string, origin: string, secret: BrowserVaultSecret): { iv: string; tag: string; ciphertext: string } {
+  private encryptJsonPayload(aad: string, payload: unknown): { iv: string; tag: string; ciphertext: string } {
     const key = this.ensureKey();
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, iv);
-    cipher.setAAD(Buffer.from(`${origin}:${id}`, 'utf8'));
+    cipher.setAAD(Buffer.from(aad, 'utf8'));
     const encrypted = Buffer.concat([
-      cipher.update(JSON.stringify(secret), 'utf8'),
+      cipher.update(JSON.stringify(payload), 'utf8'),
       cipher.final(),
     ]);
     const tag = cipher.getAuthTag();
@@ -665,6 +1280,26 @@ export class BrowserVaultService {
       tag: tag.toString('base64'),
       ciphertext: encrypted.toString('base64'),
     };
+  }
+
+  private decryptJsonPayload<T>(aad: string, entry: { iv: string; tag: string; ciphertext: string }): T {
+    const key = this.ensureKey();
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(entry.iv, 'base64'));
+      decipher.setAAD(Buffer.from(aad, 'utf8'));
+      decipher.setAuthTag(Buffer.from(entry.tag, 'base64'));
+      const plain = Buffer.concat([
+        decipher.update(Buffer.from(entry.ciphertext, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+      return JSON.parse(plain) as T;
+    } catch {
+      throw new BrowserVaultError('VAULT_DECRYPT_FAILED', 'Unable to decrypt browser vault item.', 500);
+    }
+  }
+
+  private encryptSecret(id: string, origin: string, secret: BrowserVaultSecret): { iv: string; tag: string; ciphertext: string } {
+    return this.encryptJsonPayload(`${origin}:${id}`, secret);
   }
 
   private decryptSecret(entry: StoredVaultEntry): BrowserVaultSecret {
@@ -707,6 +1342,42 @@ export class BrowserVaultService {
   private writeFile(file: StoredVaultFile): void {
     mkdirSync(dirname(this.dataPath), { recursive: true, mode: 0o700 });
     writeTextAtomicSync(this.dataPath, JSON.stringify(file, null, 2), { mode: 0o600, ensureDirMode: 0o700 });
+  }
+
+  private readGenericCredentialsFile(): StoredGenericCredentialsFile {
+    if (!existsSync(this.genericCredentialsPath)) return { schemaVersion: 1, entries: [] };
+    try {
+      const parsed = JSON.parse(readFileSync(this.genericCredentialsPath, 'utf8')) as Partial<StoredGenericCredentialsFile>;
+      if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
+        throw new Error('Unsupported generic credentials format');
+      }
+      return { schemaVersion: 1, entries: parsed.entries };
+    } catch {
+      throw new BrowserVaultError('VAULT_CORRUPT', 'Browser vault generic credentials file could not be read.', 500);
+    }
+  }
+
+  private writeGenericCredentialsFile(file: StoredGenericCredentialsFile): void {
+    mkdirSync(dirname(this.genericCredentialsPath), { recursive: true, mode: 0o700 });
+    writeTextAtomicSync(this.genericCredentialsPath, JSON.stringify(file, null, 2), { mode: 0o600, ensureDirMode: 0o700 });
+  }
+
+  private readPersonalInfoFile(): StoredPersonalInfoFile {
+    if (!existsSync(this.personalInfoPath)) return { schemaVersion: 1, entries: [] };
+    try {
+      const parsed = JSON.parse(readFileSync(this.personalInfoPath, 'utf8')) as Partial<StoredPersonalInfoFile>;
+      if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
+        throw new Error('Unsupported personal info format');
+      }
+      return { schemaVersion: 1, entries: parsed.entries };
+    } catch {
+      throw new BrowserVaultError('VAULT_CORRUPT', 'Browser vault personal info file could not be read.', 500);
+    }
+  }
+
+  private writePersonalInfoFile(file: StoredPersonalInfoFile): void {
+    mkdirSync(dirname(this.personalInfoPath), { recursive: true, mode: 0o700 });
+    writeTextAtomicSync(this.personalInfoPath, JSON.stringify(file, null, 2), { mode: 0o600, ensureDirMode: 0o700 });
   }
 
   private readAuditFile(): StoredVaultAuditFile {
@@ -799,10 +1470,17 @@ function normalizePolicyForOrigin(policy: BrowserVaultPolicy, origin: string): B
   return policy;
 }
 
+function hashPersonalInfoKey(detailKind: BrowserVaultPersonalDetailKind, owner: string | undefined, value: string): string {
+  return createHash('sha256')
+    .update(`${detailKind}\0${(owner ?? '').toLowerCase()}\0${value.trim().toLowerCase()}`)
+    .digest('hex');
+}
+
 function toMeta(entry: StoredVaultEntry): BrowserVaultEntryMeta {
   const sensitiveOrigin = isSensitiveFinancialOrigin(entry.origin);
   return {
     id: entry.id,
+    revision: entry.revision ?? 1,
     origin: entry.origin,
     label: entry.label,
     username: entry.username,
@@ -811,6 +1489,38 @@ function toMeta(entry: StoredVaultEntry): BrowserVaultEntryMeta {
     sensitiveOrigin,
     hasTotp: Boolean(entry.hasTotp),
     ...(entry.notes ? { notes: entry.notes } : {}),
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    ...(entry.lastUsedAt !== undefined ? { lastUsedAt: entry.lastUsedAt } : {}),
+  };
+}
+
+function toGenericCredentialMeta(entry: StoredGenericCredentialEntry): BrowserVaultGenericCredentialMeta {
+  return {
+    id: entry.id,
+    revision: entry.revision,
+    title: entry.title,
+    owner: entry.owner,
+    ...(entry.accountHint ? { accountHint: entry.accountHint } : {}),
+    ...(entry.website ? { website: entry.website } : {}),
+    ...(entry.boundOrigin ? { boundOrigin: entry.boundOrigin } : {}),
+    hasPassword: entry.hasPassword,
+    hasTotp: Boolean(entry.hasTotp),
+    ...(entry.notes ? { notes: entry.notes } : {}),
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    ...(entry.lastUsedAt !== undefined ? { lastUsedAt: entry.lastUsedAt } : {}),
+  };
+}
+
+function toPersonalInfoMeta(entry: StoredPersonalInfoEntry): BrowserVaultPersonalInfoMeta {
+  return {
+    id: entry.id,
+    revision: entry.revision,
+    detailKind: entry.detailKind,
+    ...(entry.fieldLabel ? { fieldLabel: entry.fieldLabel } : {}),
+    ...(entry.owner ? { owner: entry.owner } : {}),
+    valueHint: entry.valueHint,
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     ...(entry.lastUsedAt !== undefined ? { lastUsedAt: entry.lastUsedAt } : {}),

@@ -61,6 +61,8 @@ const EAGER_CAPABILITY_IDS = new Set<string>([
   'xopc.chat_preview.create',
   'xopc.browser.read',
   'xopc.browser.act',
+  'xopc.browser.request_input',
+  'xopc.browser.takeover',
   'xopc.task_worker.handoff_read',
   'xopc.task_worker.report_progress',
   'xopc.task_worker.ask_owner',
@@ -110,6 +112,8 @@ const READ_ONLY_HOSTED_DOMAINS = new Set<string>([
 const BUILTIN_TOOL_ALLOWLIST_MAP: Readonly<Record<string, string>> = {
   'xopc.browser.read': 'browser',
   'xopc.browser.act': 'browser',
+  'xopc.browser.request_input': 'browser',
+  'xopc.browser.takeover': 'browser',
   'xopc.media.generate_image': 'image_generation',
   'xopc.media.send': 'send_media',
   'xopc.artifacts.publish': 'publish_artifacts',
@@ -173,6 +177,8 @@ const OPEN_WORLD_CAPABILITIES = new Set<string>([
   'xopc.agent_runs.start',
   'xopc.browser.read',
   'xopc.browser.act',
+  'xopc.browser.request_input',
+  'xopc.browser.takeover',
   'xopc.mcp_apps.call',
   'xopc.media.generate_image',
   'xopc.media.send',
@@ -189,6 +195,8 @@ const SURFACE_CAPTURE_CAPABILITIES = new Set<string>([
 const BROWSER_CAPTURE_CAPABILITIES = new Set<string>([
   'xopc.browser.read',
   'xopc.browser.act',
+  'xopc.browser.request_input',
+  'xopc.browser.takeover',
 ]);
 
 const DELIVERABLE_CAPTURE_CAPABILITIES = new Set<string>([

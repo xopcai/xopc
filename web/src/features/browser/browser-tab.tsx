@@ -8,6 +8,8 @@ import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer
 import { ManagedBrowserVaultMenu } from '@/features/browser/managed-browser-vault-menu';
 import { extractVaultOrigin } from '@/features/browser/browser-vault-api';
 import { BrowserAgentRing, MuseBrowserPanelHeader } from '@/features/browser/browser-panel-header';
+import { completeBrowserTakeover, dismissBrowserTakeover } from '@/features/browser/interactions/browser-interaction-api';
+import { useBrowserInteractionStore } from '@/features/browser/interactions/browser-interaction-store';
 import { useBrowserPreviewStatus, useManagedBrowserControl } from '@/features/browser/managed-browser-control';
 import { ManagedBrowserSurface } from '@/features/browser/managed-browser-view';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -418,6 +420,34 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   );
   const unavailableDetail = availability && !availability.available ? availability.detail : undefined;
 
+  const activeTakeoverId = useBrowserInteractionStore((s) => s.activeTakeoverByConversation[scope]);
+  const activeTakeover = useBrowserInteractionStore((s) => (activeTakeoverId ? s.takeoversById[activeTakeoverId] : undefined));
+  const upsertTakeover = useBrowserInteractionStore((s) => s.upsertTakeover);
+
+  const handleManagedHandback = async () => {
+    if (activeTakeover && (activeTakeover.phase === 'pending' || activeTakeover.phase === 'controlling' || activeTakeover.phase === 'in_progress')) {
+      try {
+        const res = await completeBrowserTakeover(activeTakeover.assistanceId, { conversationId: scope, clientId: managed.clientId });
+        upsertTakeover(res.takeover);
+        useRightWorkspaceStore.getState().setOpen(false, scope);
+        return;
+      } catch {
+        // Fall back to legacy handback if takeover API fails.
+      }
+    }
+    await managed.changeControl('handback');
+    if (activeTakeover) useRightWorkspaceStore.getState().setOpen(false, scope);
+  };
+
+  const handleManagedClose = () => {
+    if (activeTakeover && activeTakeover.phase === 'controlling') {
+      void dismissBrowserTakeover(activeTakeover.assistanceId, { conversationId: scope, clientId: managed.clientId })
+        .then((res) => { if (res.takeover) upsertTakeover(res.takeover); })
+        .catch(() => {});
+    }
+    useRightWorkspaceStore.getState().setOpen(false, scope);
+  };
+
   if (!active) return <div ref={content} hidden />;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-browser-tab>
@@ -440,9 +470,9 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
               />
             ) : null}
             onTakeover={() => { void managed.changeControl('takeover'); }}
-            onHandback={() => { void managed.changeControl('handback'); }}
+            onHandback={() => { void handleManagedHandback(); }}
             onStop={() => { void managed.stopTask(); }}
-            onClose={() => useRightWorkspaceStore.getState().setOpen(false, scope)}
+            onClose={handleManagedClose}
           />
           {managed.error ? <p role="alert" className="border-b border-edge bg-rose-500/5 px-3.5 py-1.5 text-xs text-rose-500">{managed.error}</p> : null}
         </>

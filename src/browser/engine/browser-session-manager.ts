@@ -16,6 +16,7 @@ import {
   type UnifiedPlaywrightSession,
 } from '../cdp-relay/session-launcher.js';
 import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
+import { expireBrowserInputFormsForConversation, getActiveBrowserInputForm } from '../input-forms.js';
 import type { ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
 import { shutdownAllManagedChrome } from '../managed-chrome/index.js';
 import { getSharedSitePlaybookStore, type SitePlaybookStore } from '../playbooks/playbook-store.js';
@@ -29,6 +30,12 @@ import { assertBrowserUrlAllowed, matchesDomainRule } from '../url-policy.js';
 import type { BrowserVaultService } from '../vault/browser-vault.js';
 import { BrowserCodeEngine, type BrowserScriptOutcome } from './browser-engine.js';
 import { createChromiumWebRtcPublisher } from '../media/chromium-webrtc-publisher.js';
+import {
+  type SecureFormFillRequest,
+  type SecureFormFillResult,
+  type SecureFormInspectResult,
+  type SecureFormVerifyResult,
+} from './secure-form.js';
 import { GuardedPageController } from './guarded-page.js';
 import { PlaywrightLiveHandle } from './playwright-live-handle.js';
 
@@ -91,6 +98,7 @@ interface ActiveManagedSession {
 export class BrowserSessionManager {
   private readonly sessions = new Map<string, ActiveManagedSession>();
   private readonly pendingLaunches = new Map<string, Promise<ActiveManagedSession>>();
+  private readonly recentAutoFills = new Map<string, number>();
   readonly hostFacts = new BrowserHostFactsLedger();
   readonly supportsUserTakeover = true;
   private readonly uploadStaging: BrowserUploadStaging;
@@ -114,6 +122,88 @@ export class BrowserSessionManager {
 
   getHostFacts(conversationId: string): BrowserHostFacts | undefined {
     return this.hostFacts.snapshot(conversationId);
+  }
+
+  async getActiveSessionSnapshot(conversationId: string): Promise<{
+    sessionId: string;
+    url: string;
+    title: string;
+    driver: BrowserActivityDriver;
+    backendKind: UnifiedBrowserBackendKind;
+    targetGroup: 'builtin' | 'chrome' | 'cdp';
+  } | undefined> {
+    const entry = this.sessions.get(conversationId);
+    if (!entry || entry.controller.isClosed) return undefined;
+    return {
+      sessionId: entry.sessionId,
+      url: entry.controller.safePageUrl(),
+      title: await entry.controller.safePageTitle(),
+      driver: toActivityDriver(entry.unified.backendKind),
+      backendKind: entry.unified.backendKind,
+      targetGroup: entry.targetGroup,
+    };
+  }
+
+  hasRecentAutoFill(conversationId: string, origin: string, windowMs = 120_000, nowMs = Date.now()): boolean {
+    const key = `${conversationId}\0${origin}`;
+    const lastAt = this.recentAutoFills.get(key);
+    if (!lastAt) return false;
+    if (nowMs - lastAt >= windowMs) {
+      this.recentAutoFills.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  recordAutoFill(conversationId: string, origin: string, nowMs = Date.now()): void {
+    this.recentAutoFills.set(`${conversationId}\0${origin}`, nowMs);
+  }
+
+  async inspectSecureForm(
+    conversationId: string,
+    params: { refs: readonly string[]; submitRef?: string },
+  ): Promise<SecureFormInspectResult> {
+    const entry = this.sessions.get(conversationId);
+    if (!entry || entry.controller.isClosed) {
+      return { ok: false, code: 'PAGE_CLOSED', message: 'No active browser session for this conversation.' };
+    }
+    return entry.controller.inspectSecureForm(params);
+  }
+
+  async verifySecureForm(conversationId: string, fillToken: string): Promise<SecureFormVerifyResult> {
+    const entry = this.sessions.get(conversationId);
+    if (!entry || entry.controller.isClosed) {
+      return { ok: false, code: 'PAGE_CLOSED', message: 'No active browser session for this conversation.' };
+    }
+    if (entry.humanControlled) {
+      return { ok: false, code: 'HUMAN_CONTROL_ACTIVE', message: 'The browser is currently under manual human control.' };
+    }
+    if (entry.inflight) {
+      return { ok: false, code: 'SESSION_BUSY', message: 'Another browser action is currently in progress.' };
+    }
+    return entry.controller.verifySecureForm(fillToken);
+  }
+
+  async fillSecureForm(conversationId: string, req: SecureFormFillRequest): Promise<SecureFormFillResult> {
+    const entry = this.sessions.get(conversationId);
+    if (!entry || entry.controller.isClosed) {
+      return { ok: false, code: 'PAGE_CLOSED', message: 'No active browser session for this conversation.' };
+    }
+    if (entry.humanControlled) {
+      return { ok: false, code: 'HUMAN_CONTROL_ACTIVE', message: 'The browser is currently under manual human control.' };
+    }
+    if (entry.inflight) {
+      return { ok: false, code: 'SESSION_BUSY', message: 'Another browser action is currently in progress.' };
+    }
+    const run = entry.controller.fillSecureForm(req);
+    entry.inflight = run;
+    try {
+      const result = await run;
+      entry.lastUsedAt = Date.now();
+      return result;
+    } finally {
+      if (entry.inflight === run) entry.inflight = undefined;
+    }
   }
 
   recordTakeover(
@@ -385,6 +475,11 @@ export class BrowserSessionManager {
     active.controller.markClosed();
     active.engine.clearState();
     this.uploadStaging.clearTaskUploads(conversationId);
+    try {
+      expireBrowserInputFormsForConversation(conversationId, 'stale');
+    } catch {
+      // Best-effort cleanup when DB is closed during shutdown.
+    }
     this.options.liveSink?.clearSource(conversationId);
     await active.liveHandle.dispose().catch(() => {});
     await active.unified.close().catch(() => {});
@@ -413,6 +508,7 @@ export class BrowserSessionManager {
     const expired: string[] = [];
     for (const [conversationId, entry] of this.sessions.entries()) {
       if (entry.pinned || entry.humanControlled || entry.inflight) continue;
+      if (getActiveBrowserInputForm(conversationId)) continue;
       if (now - entry.lastUsedAt >= timeoutMs) {
         expired.push(conversationId);
       }

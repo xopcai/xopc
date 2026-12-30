@@ -91,6 +91,8 @@ const TOOL_ACTIVITY_CATALOG: Readonly<Record<string, ToolActivityDefinition>> = 
   fetch_url: { category: 'web', action: 'read', source: 'internet', sensitivity: 'normal' },
   open_url: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   browser: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
+  browser_request_input: { category: 'navigation', action: 'use', source: 'internet', sensitivity: 'private' },
+  browser_takeover: { category: 'navigation', action: 'use', source: 'internet', sensitivity: 'normal' },
   browser_use: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   xopc_browser_read: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
   xopc_browser_act: { category: 'navigation', action: 'open', source: 'internet', sensitivity: 'normal' },
@@ -125,6 +127,8 @@ export function isBrowserToolActivityId(name: string): boolean {
   const namespaced = normalized.split('__').at(-1) ?? normalized;
   const tail = namespaced.split('.').at(-1) ?? namespaced;
   return tail === 'browser'
+    || tail === 'browser_request_input'
+    || tail === 'browser_takeover'
     || tail === 'browser_use'
     || tail === 'xopc_browser_read'
     || tail === 'xopc_browser_act'

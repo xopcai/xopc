@@ -2,6 +2,7 @@ import type { BrowserObservation } from '@xopcai/browser-control-contract';
 import type { Agent, AgentTool } from '@earendil-works/pi-agent-core';
 
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { isBrowserInputFormSuspended } from '../../browser/input-forms.js';
 import {
   checkBrowserBeforeCall,
   checkPostBrowserBreakerBashBlock,
@@ -236,7 +237,8 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
       state.quarantineReason = 'execution_identity_changed';
       return { block: true, terminate: true, reason: 'Execution identity changed. Start a new turn with the current tool policy.' };
     }
-    state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
+    state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId)
+      || isBrowserInputFormSuspended(conversationId, runId);
     if (state.browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
     if (context.toolCall.name === 'browser') {
       const args = context.args as { code?: unknown } | undefined;
@@ -406,8 +408,11 @@ export function installTurnToolHooks(deps: InstallTurnToolHooksDeps): () => void
   };
 
   const hostAfterTool: NonNullable<typeof nativeAfterTool> = async (context, signal) => {
-    state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-    const isBrowserTool = context.toolCall.name === 'browser';
+    state.browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId)
+      || isBrowserInputFormSuspended(conversationId, runId);
+    const isBrowserTool = context.toolCall.name === 'browser'
+      || context.toolCall.name === 'browser_request_input'
+      || context.toolCall.name === 'browser_takeover';
     if (state.browserStopped && isBrowserTool) {
       const details = context.result.details as { reason?: string } | undefined;
       if (typeof details?.reason === 'string') state.browserNotice = details.reason.slice(0, 500);

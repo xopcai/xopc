@@ -23,7 +23,7 @@ import { AssistantStepsBlock } from '@/features/chat/messages/assistant-steps-bl
 import { AssistantTurnTasks } from '@/features/chat/messages/assistant-turn-tasks';
 import { buildAssistantTurnViewModel } from '@/features/chat/messages/assistant-turn-view-model';
 import { assistantVisibleMessage } from '@/features/chat/messages/assistant-visible-message';
-import { BrowserActivityCard } from '@/features/chat/messages/browser-activity-card';
+import { TurnBrowserInteractions } from '@/features/browser/interactions/turn-browser-interactions';
 import { CloudEndpointTurnCards } from '@/features/chat/messages/cloud-endpoint-turn-cards';
 import { ChunkedContent } from '@/features/chat/messages/message-content-renderer';
 import {
@@ -481,9 +481,13 @@ export const MessageBubble = memo(function MessageBubble({
     () => automationRunBindings(assistantTurnView?.deliveries ?? []),
     [assistantTurnView?.deliveries],
   );
-  const browserActivityCard = assistantTurnView && (assistantTurnView.browserActivity || (isStreaming && message.turnId)) ? (
-    <BrowserActivityCard activity={assistantTurnView.browserActivity} authToken={authToken} conversationId={conversationId}
-      streaming={isStreaming} readonly={readonly} runId={message.turnId} />
+  const turnBrowserInteractions = !isUser ? (
+    <TurnBrowserInteractions
+      message={message}
+      conversationId={conversationId}
+      readonly={readonly}
+      zh={language === 'zh'}
+    />
   ) : null;
 
   const swipeContainerRef = useRef<HTMLElement | null>(null);
@@ -795,12 +799,11 @@ export const MessageBubble = memo(function MessageBubble({
                 />
               ) : null}
 
-              {browserActivityCard}
+              {turnBrowserInteractions}
 
               {!isUser ? (
                 <AssistantSpaceDeliverables
                   message={message}
-                  excludeArtifactIds={assistantTurnView?.browserActivity?.files.map(file => file.artifactId)}
                   personal={personal}
                   spaceId={spaceId}
                   savedNoteHref={savedNoteHref}

@@ -184,9 +184,12 @@ export function buildExternalWarmContextBrief(params: {
       directOutlets.push('Rich UI: default to Markdown/```chart; escalate to `xopc_ui_surface_emit` (read `xopc://guides/a2ui`) or `xopc_chat_preview_create` for interactive cards/previews.');
     }
     if (granted.has('xopc.browser.read')) {
+      const hasInteractive = granted.has('xopc.browser.request_input') || granted.has('xopc.browser.takeover');
       directOutlets.push(
         granted.has('xopc.browser.act')
-          ? 'Browser: `xopc_browser_read` + `xopc_browser_act` (use `await user.takeover({category, reason})` for login/CAPTCHA/MFA/payment; never bypass).'
+          ? hasInteractive
+            ? 'Browser: `xopc_browser_read` + `xopc_browser_act` + `xopc_browser_request_input` (logins/OTP/personal info via Vault) + `xopc_browser_takeover` (CAPTCHA/QR/payment/manual steps; never bypass).'
+            : 'Browser: `xopc_browser_read` + `xopc_browser_act` (use `await user.takeover({category, reason})` for login/CAPTCHA/MFA/payment; never bypass).'
           : 'Browser (read-only): `xopc_browser_read` to inspect the active tab.',
       );
     }

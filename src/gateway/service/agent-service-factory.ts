@@ -105,6 +105,22 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     canConfigureEndpoint: (endpointId) => deps.realtime.canConfigureEndpoint(endpointId),
     deliverOutbound: (msg) => deps.channelManager.send(msg, { skipPersist: true, requireDelivery: true }),
     emitBrowserEvent: (type, payload) => {
+      if (type === 'browser.input_form.updated') {
+        const view = payload as { conversationId?: string };
+        if (view?.conversationId) {
+          deps.realtime.broker.publish(`session:${view.conversationId}`, 'browser_input_form', view);
+        }
+        deps.emit(type, payload);
+        return;
+      }
+      if (type === 'browser.takeover.updated') {
+        const view = payload as { conversationId?: string };
+        if (view?.conversationId) {
+          deps.realtime.broker.publish(`session:${view.conversationId}`, 'browser_takeover', view);
+        }
+        deps.emit(type, payload);
+        return;
+      }
       if (type === 'browser.assistance.required') {
         const { conversationId } = payload as { conversationId?: string };
         if (conversationId) deps.managedBrowserLive.notifyNeedsUser(conversationId);
