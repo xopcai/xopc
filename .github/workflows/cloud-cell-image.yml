@@ -184,7 +184,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Validate release access and the smoke workspace
+      - name: Validate release access and any configured smoke workspace
         shell: bash
         env:
           DEPLOY_TARGET: ${{ vars.XOPC_CLOUD_WEB_SSH_TARGET }}
@@ -196,27 +196,30 @@ jobs:
           [[ "$CANDIDATE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           test -n "$DEPLOY_KEY"
           test -n "$DEPLOY_KNOWN_HOSTS"
-          test -n "$ADA_STORAGE_STATE"
           umask 077
           auth_dir="$RUNNER_TEMP/xopc-cloud-release-auth"
           mkdir "$auth_dir"
           printf '%s\n' "$DEPLOY_KEY" > "$auth_dir/key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$auth_dir/known_hosts"
-          printf '%s' "$ADA_STORAGE_STATE" > "$auth_dir/ada.json"
           {
             printf 'Host xopc-cloud-release\n  HostName %s\n  User %s\n' "${DEPLOY_TARGET#*@}" "${DEPLOY_TARGET%@*}"
             printf '  IdentityFile %s/key\n  UserKnownHostsFile %s/known_hosts\n' "$auth_dir" "$auth_dir"
             printf '  StrictHostKeyChecking yes\n  BatchMode yes\n  IdentitiesOnly yes\n  ConnectTimeout 10\n'
           } > "$auth_dir/ssh_config"
           test "$(ssh -F "$auth_dir/ssh_config" xopc-cloud-release probe)" = xopc-cloud-release-v1
-          export XOPC_ADA_SMOKE_STORAGE_STATE_PATH="$auth_dir/ada.json"
-          endpoint=$(pnpm --silent exec tsx scripts/cloud-ada-browser-smoke.mts preflight)
-          [[ "$endpoint" =~ ^cw_[a-zA-Z0-9_-]+:cell$ ]]
-          {
-            echo "XOPC_ADA_SMOKE_ENDPOINT_ID=$endpoint"
-            echo "XOPC_ADA_SMOKE_STORAGE_STATE_PATH=$XOPC_ADA_SMOKE_STORAGE_STATE_PATH"
-            echo "XOPC_RELEASE_SSH_CONFIG=$auth_dir/ssh_config"
-          } >> "$GITHUB_ENV"
+          echo "XOPC_RELEASE_SSH_CONFIG=$auth_dir/ssh_config" >> "$GITHUB_ENV"
+          if [[ -n "$XOPC_ADA_SMOKE_WORKSPACE_ID" || -n "$ADA_STORAGE_STATE" ]]; then
+            test -n "$XOPC_ADA_SMOKE_WORKSPACE_ID"
+            test -n "$ADA_STORAGE_STATE"
+            export XOPC_ADA_SMOKE_STORAGE_STATE_PATH="$auth_dir/ada.json"
+            printf '%s' "$ADA_STORAGE_STATE" > "$XOPC_ADA_SMOKE_STORAGE_STATE_PATH"
+            endpoint=$(pnpm --silent exec tsx scripts/cloud-ada-browser-smoke.mts preflight)
+            [[ "$endpoint" =~ ^cw_[a-zA-Z0-9_-]+:cell$ ]]
+            {
+              echo "XOPC_ADA_SMOKE_ENDPOINT_ID=$endpoint"
+              echo "XOPC_ADA_SMOKE_STORAGE_STATE_PATH=$XOPC_ADA_SMOKE_STORAGE_STATE_PATH"
+            } >> "$GITHUB_ENV"
+          fi
 
       - name: Capture the current production pair
         shell: bash
@@ -260,7 +263,7 @@ jobs:
           ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
             prepare "$RELEASE_ID" "$PREVIOUS_INDEX" "$CANDIDATE_INDEX"
 
-      - name: Promote the Cell image and verify the canary digest
+      - name: Promote the Cell image and verify the rollout digest
         shell: bash
         run: |
           current_main=$(git ls-remote origin refs/heads/main | cut -f1)
@@ -279,8 +282,13 @@ jobs:
           ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
             activate "$RELEASE_ID" "$PREVIOUS_INDEX" "$CANDIDATE_INDEX"
 
+      - name: Verify production Web assets and browser refresh
+        id: web_smoke
+        run: pnpm exec tsx scripts/cloud-release-web-smoke.mts
+
       - name: Run production Ada browser E2E
         id: production_smoke
+        if: env.XOPC_ADA_SMOKE_ENDPOINT_ID != ''
         env:
           XOPC_BUILD_COMMIT: ${{ github.sha }}
         run: pnpm exec tsx scripts/cloud-ada-browser-smoke.mts verify
@@ -288,13 +296,14 @@ jobs:
       - name: Record the verified release
         run: |
           {
-            echo "Cloud Web and Cell from \`$GITHUB_SHA\` passed production Ada E2E."
+            echo "Cloud Web from \`$GITHUB_SHA\` passed production asset and browser refresh verification."
+            if [[ -n "$XOPC_ADA_SMOKE_ENDPOINT_ID" ]]; then echo 'Production Ada browser E2E passed.'; fi
             echo "Web entry \`$XOPC_CLOUD_WEB_ENTRY\`"
             echo "Cell digest \`$CANDIDATE_DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore the previous Web build on failure after activation
-        if: failure() && (steps.activate.outcome == 'failure' || steps.production_smoke.outcome == 'failure')
+        if: failure() && (steps.activate.outcome == 'failure' || steps.web_smoke.outcome == 'failure' || steps.production_smoke.outcome == 'failure')
         shell: bash
         run: |
           ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release \
