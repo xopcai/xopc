@@ -1,6 +1,6 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 
-import { resolveWorkspaceSafePath } from '../../gateway/workspace-editor-path.js';
+import { resolveWorkspaceSafePath } from '../../infra/workspace-path.js';
 
 /** Aligned with web `file-wire-pattern.ts`: unquoted path or quoted for spaces. */
 const QUOTED_INNER = String.raw`((?:[^"\\]|\\.)*)`;

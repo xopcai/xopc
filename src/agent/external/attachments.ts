@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../../gateway/chat-limits.js';
+import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../../infra/chat-limits.js';
 import { readMediaReference } from '../../media/media-reference.js';
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
 import type { ExternalTurnAttachment } from './types.js';

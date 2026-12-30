@@ -57,9 +57,9 @@ import { getEndpointPrincipal } from '../storage/sqlite/endpoint-principal-repos
 import { getOrCreateGatewayIdentity, signGatewayPayload } from '../storage/sqlite/gateway-identity-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { createPreauthConnectionBudget } from '../gateway/security/preauth-connection-budget.js';
-import { isLoopbackHost } from '../gateway/host.js';
+import { isLoopbackHost } from '../infra/network-host.js';
 import { isLoopbackClientIp } from '../gateway/security/loopback.js';
-import { hasGatewayScope, type GatewayScope } from '../gateway/security/gateway-scopes.js';
+import { hasGatewayScope, type GatewayScope } from '../infra/gateway-scopes.js';
 import type { BrowserPreviewRuntime } from './browser-preview.js';
 import type { ManagedBrowserLiveRuntime, ManagedWebRtcViewerPeer } from '../browser/managed-live-runtime.js';
 import { RealtimeBroker, type RealtimeEvent, type RealtimeSubscriptionHandle } from './broker.js';

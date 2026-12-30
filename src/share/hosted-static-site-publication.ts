@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, posix, relative, resolve } from 'node:path';
 
-import { isPathUnderWorkspace } from '../gateway/workspace-editor-path.js';
+import { isPathUnderWorkspace } from '../infra/workspace-path.js';
 import type { HostedPublicationSnapshot } from './hosted-session-share.js';
 import { resolveMimeType } from './share-store.js';
 

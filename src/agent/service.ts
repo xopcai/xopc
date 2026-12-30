@@ -5,7 +5,7 @@ import { getExternalAgentDriver, probeExternalAgentRuntimeCached } from './exter
 import { abortAllExternalTurns } from './external/turn-runner.js';
 import { resolveAgentIdFromConversationId } from '../routing/agent-session-key.js';
 import type { AgentEvent, AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../gateway/chat-limits.js';
+import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../infra/chat-limits.js';
 import type { MessageBus } from '../infra/bus/index.js';
 import { type Config, getAgentDefaultModelRef } from '../config/schema.js';
 import {

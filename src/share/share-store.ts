@@ -5,7 +5,7 @@ import { DurableState } from '../storage/sqlite/durable-state.js';
 import { relative as relPathPosix, resolve as resolvePath } from 'node:path';
 import { stat, lstat, realpath, readdir } from 'node:fs/promises';
 
-import { isPathUnderWorkspace } from '../gateway/workspace-editor-path.js';
+import { isPathUnderWorkspace } from '../infra/workspace-path.js';
 import { createLogger } from '../utils/logger.js';
 import { logShareAudit } from './share-audit.js';
 import type {

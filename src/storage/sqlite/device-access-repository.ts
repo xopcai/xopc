@@ -4,8 +4,8 @@ import { initialDeviceRefreshTokenSchema, isMobileDevicePlatform, buildRefreshPr
 
 import { buckets } from '../../gateway/rate-limit/index.js';
 
-import type { GatewayScope } from '../../gateway/security/gateway-scopes.js';
-import { parseGatewayScopes } from '../../gateway/security/gateway-scopes.js';
+import type { GatewayScope } from '../../infra/gateway-scopes.js';
+import { parseGatewayScopes } from '../../infra/gateway-scopes.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { revokeDesktopExecutionRow } from './desktop-execution-state.js';
 

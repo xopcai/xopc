@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 
-import { MAX_CHAT_ATTACHMENTS, MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../gateway/chat-limits.js';
+import { MAX_CHAT_ATTACHMENTS, MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../infra/chat-limits.js';
 import type { TuiInboundAttachment } from './tui-backend.js';
 
 export async function readTuiImageFiles(paths: string[]): Promise<TuiInboundAttachment[]> {

@@ -1,4 +1,4 @@
-import { enumerateLanGatewayCandidates } from '../gateway/host.js';
+import { enumerateLanGatewayCandidates } from '../infra/network-host.js';
 import { getTailscaleExposureState } from '../gateway/tailscale-lifecycle.js';
 
 import type { ResolvedShareUrl, ShareReachability } from './share-types.js';

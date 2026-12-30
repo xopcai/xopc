@@ -8,7 +8,7 @@ import {
   type LocalAppBundleManifest,
 } from '@xopcai/gateway-contract';
 
-import { extensionAssetMimeType } from '../gateway/hono/lib/extension-assets.js';
+import { extensionAssetMimeType } from '../infra/http/asset-mime.js';
 import { readCollectionsFromManifestJson } from './records-store.js';
 import type { StoredLocalAppRelease } from './store.js';
 import type { LocalApp } from './types.js';

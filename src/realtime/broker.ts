@@ -7,7 +7,7 @@ import {
   type ServerRealtimeMessage,
 } from '@xopcai/realtime-protocol';
 
-import type { GatewayScope } from '../gateway/security/gateway-scopes.js';
+import type { GatewayScope } from '../infra/gateway-scopes.js';
 import type { ToolOutputHub } from './tool-output-hub.js';
 
 export type RealtimeAudience = { principalId: string; scope: GatewayScope };

@@ -5,7 +5,7 @@ import type { ImageContent } from '@earendil-works/pi-ai';
 
 import type { NoteRecording } from '@xopcai/gateway-contract';
 import type { Config } from '../config/schema.js';
-import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../gateway/chat-limits.js';
+import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../infra/chat-limits.js';
 import { formatRecordingsForAgentContext } from './recordings/service.js';
 import type { AgentSourceContext } from '../agent/source-context/types.js';
 import { getNoteAgentContextRecord, upsertNoteAgentContextRecord } from '../storage/sqlite/index.js';

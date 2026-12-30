@@ -35,7 +35,7 @@ import { TuiDraftFileStore } from './backends/embedded-drafts.js';
 import { loadConfig } from '../config/index.js';
 import { resolveStateDir, resolveXopcDatabasePath } from '../config/paths.js';
 import { ensureStarterAgentsInitialized } from '../agent/starter-agents.js';
-import { MAX_CHAT_ATTACHMENTS, MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../gateway/chat-limits.js';
+import { MAX_CHAT_ATTACHMENTS, MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '../infra/chat-limits.js';
 import { resolveTuiConversationId, resolveTuiStartupConversationId } from '../routing/resolve-tui-session-key.js';
 import { normalizeAgentId } from '../routing/agent-session-key.js';
 import {

@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import type { ClientPlatform } from '@xopcai/gateway-contract';
 import type { RealtimeClientKind } from '@xopcai/realtime-protocol';
 import type { GatewayPrincipal } from '../gateway/security/gateway-principal.js';
-import type { GatewayScope } from '../gateway/security/gateway-scopes.js';
+import type { GatewayScope } from '../infra/gateway-scopes.js';
 
 const TICKET_TTL_MS = 30_000;
 const MAX_OUTSTANDING_TICKETS = 1_000;

@@ -1,6 +1,6 @@
 import type { Config } from '../config/schema.js';
 import { resolveGatewayBindMode } from '../config/gateway-bind.js';
-import { isLoopbackHost } from '../gateway/host.js';
+import { isLoopbackHost } from '../infra/network-host.js';
 import { resolveGatewayListenPlan } from '../gateway/listen.js';
 import type { GatewayTailscaleMode } from '../gateway/server-tailscale.js';
 
