@@ -642,10 +642,21 @@ internal fun GatewayViewModel.loadAgents(id: String?) {
       val catalog = runInterruptible(Dispatchers.IO) { conversations.agents() }
       if (!isCurrent()) return@launch
       agentLoadConnectionError = false
-      mutableState.update { it.copy(
-        agents = catalog.agents, defaultAgentId = catalog.defaultId, agentsLoading = false, agentError = false,
-        agentAvatars = emptyMap(),
-        selectedAgentId = if (id == null) it.selectedAgentId else it.selectedAgentId.ifBlank { catalog.defaultId }) }
+      mutableState.update { state ->
+        val previousAvatarRefById = state.agents.associate { it.id to it.avatar }
+        val preservedAvatars = catalog.agents.mapNotNull { agent ->
+          val existing = state.agentAvatars[agent.id] ?: return@mapNotNull null
+          if (previousAvatarRefById[agent.id] == agent.avatar) agent.id to existing else null
+        }.toMap()
+        state.copy(
+          agents = catalog.agents,
+          defaultAgentId = catalog.defaultId,
+          agentsLoading = false,
+          agentError = false,
+          agentAvatars = preservedAvatars,
+          selectedAgentId = if (id == null) state.selectedAgentId else state.selectedAgentId.ifBlank { catalog.defaultId },
+        )
+      }
       val ordered = catalog.agents.sortedBy { it.id != mutableState.value.selectedAgentId }
       for (agent in ordered) {
         if (!isCurrent()) break

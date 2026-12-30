@@ -256,3 +256,139 @@ struct ChatHeaderChromeTests {
         #expect(fallbackEn.accessibilitySummary == "New chat")
     }
 }
+
+struct AssistantAvatarCacheTests {
+    private func makeSolidImage(color: UIColor, size: CGSize) throws -> (UIImage, Data) {
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { ctx in
+            color.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+        }
+        let data = try #require(image.pngData())
+        return (image, data)
+    }
+
+    @Test @MainActor func customAssistantAvatarCacheHydratesSynchronouslyAndSurvivesDiskReload() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("avatar-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (redImage, pngData) = try makeSolidImage(color: .red, size: CGSize(width: 24, height: 24))
+        let baseURL = try #require(URL(string: "http://127.0.0.1:18790"))
+        let config = GatewayConfiguration(baseURL: baseURL, token: "tok", localIdentity: "gw-test")
+        let key = AssistantAvatarCache.assistantKey(configuration: config, agentID: "assistant-ada")
+
+        let cache1 = AssistantAvatarCache(cacheDirectory: tempDir)
+        #expect(cache1.cachedImage(forKey: key) == nil)
+        let versionBefore = cache1.version
+        cache1.storeUploadedAssistantAvatar(
+            image: redImage,
+            data: pngData,
+            configuration: config,
+            agentID: "assistant-ada",
+            revision: 3
+        )
+        #expect(cache1.version > versionBefore)
+        #expect(cache1.cachedImage(forKey: key) != nil)
+        #expect(cache1.isVerified(forKey: key, token: "rev:3"))
+        #expect(!cache1.isVerified(forKey: key, token: "rev:4"))
+
+        // Cold instance hydrates immediately from disk cache without needing network first.
+        let cache2 = AssistantAvatarCache(cacheDirectory: tempDir)
+        #expect(cache2.cachedImage(forKey: key) != nil)
+
+        // Clearing wipes memory and disk cache.
+        cache2.clearAll()
+        #expect(cache2.cachedImage(forKey: key) == nil)
+    }
+
+    private func centerPixel(of image: UIImage) throws -> [Int] {
+        let cgImage = try #require(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let drew = pixel.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(
+                data: buffer.baseAddress,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.draw(
+                cgImage,
+                in: CGRect(x: -cgImage.width / 2, y: -cgImage.height / 2, width: cgImage.width, height: cgImage.height)
+            )
+            return true
+        }
+        #expect(drew)
+        return pixel.map(Int.init)
+    }
+
+    @Test @MainActor func customAssistantAvatarRendersCachedImageImmediatelyWithoutLoopiFlash() throws {
+        let (greenImage, pngData) = try makeSolidImage(color: .systemGreen, size: CGSize(width: 40, height: 40))
+        let baseURL = try #require(URL(string: "http://127.0.0.1:18790"))
+        let config = GatewayConfiguration(baseURL: baseURL, token: "tok", localIdentity: "gw-render-test")
+        let record = AssistantRecord(
+            agentId: "assistant-custom-render",
+            conversationId: "00000000-0000-0000-0000-000000000001",
+            state: "ready",
+            displayName: "Ada",
+            appearance: "custom",
+            revision: 7,
+            userCallName: nil,
+            voiceCallPreferences: nil,
+            errorMessage: nil
+        )
+        AssistantAvatarCache.shared.storeUploadedAssistantAvatar(
+            image: greenImage,
+            data: pngData,
+            configuration: config,
+            agentID: record.agentId,
+            revision: record.revision
+        )
+        defer { AssistantAvatarCache.shared.clearAll() }
+
+        // ImageRenderer captures the synchronous frame-0 render before `.task` ever runs.
+        let snapshot = ImageRenderer(content: AssistantAvatar(configuration: config, agent: record, size: 40, active: false))
+        snapshot.scale = 1
+        let rendered = try #require(snapshot.uiImage)
+        let pixel = try centerPixel(of: rendered)
+        #expect(pixel[1] > pixel[0] + 40)
+        #expect(pixel[1] > pixel[2] + 40)
+    }
+
+    @Test @MainActor func staleInFlightLoadDoesNotOverwriteNewerUpload() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("avatar-race-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (redImage, redData) = try makeSolidImage(color: .red, size: CGSize(width: 24, height: 24))
+        let (blueImage, blueData) = try makeSolidImage(color: .blue, size: CGSize(width: 24, height: 24))
+        let baseURL = try #require(URL(string: "http://127.0.0.1:18790"))
+        let config = GatewayConfiguration(baseURL: baseURL, token: "tok", localIdentity: "gw-race-test")
+        let key = AssistantAvatarCache.assistantKey(configuration: config, agentID: "assistant-ada")
+        let cache = AssistantAvatarCache(cacheDirectory: tempDir)
+
+        let loadTask = Task {
+            await cache.load(key: key, verificationToken: "rev:1") {
+                try? await Task.sleep(for: .milliseconds(80))
+                return redData
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        cache.storeUploadedAssistantAvatar(
+            image: blueImage,
+            data: blueData,
+            configuration: config,
+            agentID: "assistant-ada",
+            revision: 2
+        )
+        _ = await loadTask.value
+
+        let finalImage = try #require(cache.cachedImage(forKey: key))
+        let pixel = try centerPixel(of: finalImage)
+        #expect(pixel[2] > pixel[0] + 40)
+        #expect(redImage.size == blueImage.size)
+    }
+}

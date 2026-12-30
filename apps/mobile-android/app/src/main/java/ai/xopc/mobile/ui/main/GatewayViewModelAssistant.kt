@@ -13,9 +13,12 @@ import ai.xopc.mobile.gateway.ConversationUnreadSummary
 import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
 import ai.xopc.mobile.gateway.AssistantRecord
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,15 +39,30 @@ fun GatewayViewModel.loadAssistant() {
   assistantJob = viewModelScope.launch {
     try {
       val agent = runInterruptible(Dispatchers.IO) { assistantRepository.get() }
-      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(me = it.me.copy(agent = agent, agentAvatar = null,
-          agentLoading = false))
+      val cachedAvatar = if (agent?.appearance == "custom") {
+        resolveCachedAssistantAvatar(gatewayId, agent.agentId)
+      } else null
+      if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update { state ->
+        val kept = if (agent?.appearance == "custom") {
+          cachedAvatar ?: state.me.agentAvatar.takeIf { state.me.agent?.agentId == agent.agentId }
+        } else null
+        state.copy(me = state.me.copy(
+          agent = agent,
+          agentAvatar = kept,
+          agentAvatarLoading = agent?.appearance == "custom" && kept == null,
+          agentLoading = false,
+        ))
       }
       if (agent?.appearance == "custom") {
-        val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(agent) }
-        if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update {
-          it.copy(me = it.me.copy(agentAvatar = avatar))
+        val avatarGen = assistantAvatarGeneration
+        val avatar = runInterruptible(Dispatchers.IO) { loadAndCacheAssistantAvatar(gatewayId, agent, avatarGen) }
+        if (avatarGen == assistantAvatarGeneration &&
+          mutableState.value.profile?.gatewayId == gatewayId &&
+          mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update { state ->
+          state.copy(me = state.me.copy(
+            agentAvatar = avatar ?: state.me.agentAvatar,
+            agentAvatarLoading = false,
+          ))
         }
       }
     } catch (error: CancellationException) { throw error }
@@ -497,8 +515,24 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
       val agent = runInterruptible(Dispatchers.IO) { assistantRepository.openOrCreate() }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
       assistantOpenConnectionError = false
-      mutableState.update { it.copy(restoringHomeChat = false, me = it.me.copy(agent = agent, agentAvatar = null,
-        agentCreating = false, agentError = false)) }
+      val cachedAvatar = if (agent.appearance == "custom") {
+        resolveCachedAssistantAvatar(gatewayId, agent.agentId)
+      } else null
+      mutableState.update { state ->
+        val kept = if (agent.appearance == "custom") {
+          cachedAvatar ?: state.me.agentAvatar.takeIf { state.me.agent?.agentId == agent.agentId }
+        } else null
+        state.copy(
+          restoringHomeChat = false,
+          me = state.me.copy(
+            agent = agent,
+            agentAvatar = kept,
+            agentAvatarLoading = agent.appearance == "custom" && kept == null,
+            agentCreating = false,
+            agentError = false,
+          ),
+        )
+      }
       if (revision == historyRevision) {
         selectConversationScoped(agent.conversationId, null, remember = remember, fallbackToAssistant = false)
         if (remember) {
@@ -508,10 +542,15 @@ internal fun GatewayViewModel.openAssistant(remember: Boolean) {
       }
       loadConversations()
       if (agent.appearance == "custom") {
-        val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(agent) }
-        if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update {
-          it.copy(me = it.me.copy(agentAvatar = avatar))
+        val avatarGen = assistantAvatarGeneration
+        val avatar = runInterruptible(Dispatchers.IO) { loadAndCacheAssistantAvatar(gatewayId, agent, avatarGen) }
+        if (avatarGen == assistantAvatarGeneration &&
+          mutableState.value.profile?.gatewayId == gatewayId &&
+          mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update { state ->
+          state.copy(me = state.me.copy(
+            agentAvatar = avatar ?: state.me.agentAvatar,
+            agentAvatarLoading = false,
+          ))
         }
       }
     } catch (error: CancellationException) { throw error }
@@ -571,9 +610,27 @@ suspend fun GatewayViewModel.saveProactivity(settings: ai.xopc.mobile.gateway.Pr
 
 suspend fun GatewayViewModel.uploadAssistantAvatar(bytes: ByteArray) {
   val gatewayId = mutableState.value.profile?.gatewayId
-  requireNotNull(mutableState.value.me.agent)
-  runInterruptible(Dispatchers.IO) { assistantRepository.uploadAvatar(bytes) }
+  val agent = requireNotNull(mutableState.value.me.agent)
+  val uploaded = runInterruptible(Dispatchers.IO) {
+    assistantRepository.uploadAvatar(bytes)
+    assistantAvatarGeneration++
+    decodeAssistantAvatarBitmap(bytes)?.also { bitmap ->
+      if (!gatewayId.isNullOrBlank()) {
+        storeAssistantAvatar(gatewayId, agent.agentId, bitmap)
+        writeDiskAssistantAvatar(gatewayId, agent.agentId, bytes)
+      }
+    }
+  }
   check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
+  if (uploaded != null) {
+    mutableState.update { state ->
+      if (state.profile?.gatewayId == gatewayId && state.me.agent?.agentId == agent.agentId) {
+        state.copy(me = state.me.copy(agentAvatar = uploaded, agentAvatarLoading = false))
+      } else {
+        state
+      }
+    }
+  }
 }
 
 fun GatewayViewModel.loadAssistantVoiceSettings() {
@@ -642,14 +699,33 @@ private fun GatewayViewModel.updateAssistantProfileInternal(
         assistantRepository.updateProfile(agent, name, appearance, naturalModel, higgsVoice, messageReactionsEnabled)
       }
       if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
-      mutableState.update { it.copy(me = it.me.copy(agent = updated,
-        agentProfileSaving = false, agentProfileError = false)) }
+      val cachedAvatar = if (updated.appearance == "custom") {
+        resolveCachedAssistantAvatar(gatewayId, updated.agentId)
+      } else null
+      mutableState.update { state ->
+        val kept = if (updated.appearance == "custom") {
+          cachedAvatar ?: state.me.agentAvatar.takeIf { state.me.agent?.agentId == updated.agentId }
+        } else null
+        state.copy(me = state.me.copy(
+          agent = updated,
+          agentAvatar = kept,
+          agentAvatarLoading = updated.appearance == "custom" && kept == null,
+          agentProfileSaving = false,
+          agentProfileError = false,
+        ))
+      }
       if (updated.appearance == "custom") {
-        val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(updated) }
-        if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(me = it.me.copy(agentAvatar = avatar))
+        val avatarGen = assistantAvatarGeneration
+        val avatar = runInterruptible(Dispatchers.IO) { loadAndCacheAssistantAvatar(gatewayId, updated, avatarGen) }
+        if (avatarGen == assistantAvatarGeneration &&
+          mutableState.value.profile?.gatewayId == gatewayId &&
+          mutableState.value.me.agent?.agentId == updated.agentId) mutableState.update { state ->
+          state.copy(me = state.me.copy(
+            agentAvatar = avatar ?: state.me.agentAvatar,
+            agentAvatarLoading = false,
+          ))
         }
-      } else mutableState.update { it.copy(me = it.me.copy(agentAvatar = null)) }
+      }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) {
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
@@ -696,13 +772,99 @@ suspend fun GatewayViewModel.saveAssistantApprovalPolicy(
   return result
 }
 
-internal fun GatewayViewModel.loadAssistantAvatar(agent: AssistantRecord): Bitmap? = runCatching {
-  val bytes = assistantRepository.avatar(agent) ?: return null
+internal fun decodeAssistantAvatarBitmap(bytes: ByteArray): Bitmap? = runCatching {
+  if (bytes.isEmpty() || bytes.size > 512 * 1024) return null
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
   require(bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024) { "INVALID_ASSISTANT_AVATAR" }
   BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
 }.getOrNull()
+
+internal fun GatewayViewModel.loadAssistantAvatar(agent: AssistantRecord): Bitmap? = runCatching {
+  val bytes = assistantRepository.avatar(agent) ?: return null
+  decodeAssistantAvatarBitmap(bytes)
+}.getOrNull()
+
+private fun GatewayViewModel.assistantAvatarCacheDir(): File =
+  File(getApplication<Application>().cacheDir, "agent-avatars")
+
+private fun GatewayViewModel.assistantAvatarCacheFile(gatewayId: String, agentId: String): File {
+  val digest = MessageDigest.getInstance("SHA-256")
+    .digest("$gatewayId:$agentId".toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it) }
+  return File(assistantAvatarCacheDir(), "$digest.img")
+}
+
+internal fun GatewayViewModel.readDiskAssistantAvatar(gatewayId: String, agentId: String): Bitmap? {
+  if (gatewayId.isBlank() || agentId.isBlank()) return null
+  return try {
+    val file = assistantAvatarCacheFile(gatewayId, agentId)
+    if (!file.isFile) return null
+    val bytes = file.readBytes()
+    decodeAssistantAvatarBitmap(bytes)?.also { storeAssistantAvatar(gatewayId, agentId, it) }
+  } catch (error: InterruptedException) {
+    throw error
+  } catch (error: CancellationException) {
+    throw error
+  } catch (_: Exception) {
+    null
+  }
+}
+
+internal fun GatewayViewModel.writeDiskAssistantAvatar(gatewayId: String, agentId: String, bytes: ByteArray) {
+  try {
+    if (gatewayId.isBlank() || agentId.isBlank() || bytes.isEmpty() || bytes.size > 512 * 1024) return
+    val dir = assistantAvatarCacheDir()
+    if (!dir.exists()) dir.mkdirs()
+    val target = assistantAvatarCacheFile(gatewayId, agentId)
+    val tmp = File(dir, "${target.name}.tmp")
+    tmp.writeBytes(bytes)
+    if (!tmp.renameTo(target)) {
+      target.writeBytes(bytes)
+      tmp.delete()
+    }
+  } catch (error: InterruptedException) {
+    throw error
+  } catch (error: CancellationException) {
+    throw error
+  } catch (_: Exception) {
+    // Best-effort disk cache.
+  }
+}
+
+internal fun GatewayViewModel.clearDiskAssistantAvatars() {
+  assistantAvatarGeneration++
+  runCatching { assistantAvatarCacheDir().deleteRecursively() }
+}
+
+private suspend fun GatewayViewModel.resolveCachedAssistantAvatar(gatewayId: String, agentId: String): Bitmap? {
+  cachedAssistantAvatar(gatewayId, agentId)?.let { return it }
+  return runInterruptible(Dispatchers.IO) { readDiskAssistantAvatar(gatewayId, agentId) }
+}
+
+private fun GatewayViewModel.loadAndCacheAssistantAvatar(
+  gatewayId: String,
+  agent: AssistantRecord,
+  expectedGeneration: Int,
+): Bitmap? = try {
+  val bytes = assistantRepository.avatar(agent)
+  if (bytes == null) {
+    null
+  } else {
+    val bitmap = decodeAssistantAvatarBitmap(bytes)
+    if (bitmap != null && expectedGeneration == assistantAvatarGeneration) {
+      storeAssistantAvatar(gatewayId, agent.agentId, bitmap)
+      writeDiskAssistantAvatar(gatewayId, agent.agentId, bytes)
+    }
+    bitmap
+  }
+} catch (error: InterruptedException) {
+  throw error
+} catch (error: CancellationException) {
+  throw error
+} catch (_: Exception) {
+  null
+}
 
 
 suspend fun GatewayViewModel.createVoiceCall(conversationId: String): VoiceCallConnection =

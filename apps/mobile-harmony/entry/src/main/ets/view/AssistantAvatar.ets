@@ -1,4 +1,11 @@
-import { fetchAssistantAvatar } from '../service/assistantAvatar';
+import {
+  assistantAvatarStore,
+  cachedAssistantAvatar,
+  currentAssistantAvatarScope,
+  fetchAssistantAvatar,
+  isAssistantAvatarVerified,
+  XopcAssistantAvatarStore,
+} from '../service/assistantAvatar';
 import { XopcLoopi } from './Loopi';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { agentDefaultAvatar } from '../common/agentPresentation';
@@ -81,8 +88,11 @@ export struct XopcAssistantAvatar {
   @Param conversationId: string = '';
   @Param moodOverride: XopcLoopiMood | undefined = undefined;
   @Local picture: string = '';
+  @Local loadedKey: string = '';
+  @Local loadFailed: boolean = false;
   @Local pulsing: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local avatarStore: XopcAssistantAvatarStore = assistantAvatarStore;
   private generation: number = 0;
 
   @Computed get runtimeAsset(): string {
@@ -108,6 +118,36 @@ export struct XopcAssistantAvatar {
     return this.working && this.activePage;
   }
 
+  @Computed get canFetchRemote(): boolean {
+    if ((this.appearance !== 'custom' && this.appearance !== 'configured') || !this.agentId) return false;
+    if (this.usesStarterAvatar) return false;
+    if (this.appearance === 'configured' && !this.resolveUnconfigured && !this.avatarReference.trim()) return false;
+    return true;
+  }
+
+  @Computed get currentLoadKey(): string {
+    if (!this.canFetchRemote) return '';
+    const scope = currentAssistantAvatarScope();
+    return scope + '|' + this.agentId + '|' + (this.appearance === 'configured' ? 'configured:' + this.avatarReference.trim() : 'assistant');
+  }
+
+  @Computed get resolvedPicture(): string {
+    const _version = this.avatarStore.version;
+    if (_version < 0 || !this.canFetchRemote) return '';
+    const reference = this.appearance === 'configured' ? this.avatarReference : undefined;
+    const cached = cachedAssistantAvatar(this.agentId, reference);
+    if (cached) return cached;
+    return this.loadedKey === this.currentLoadKey ? this.picture : '';
+  }
+
+  @Computed get awaitingCustomPicture(): boolean {
+    if (!this.canFetchRemote || this.resolvedPicture) return false;
+    if (this.loadFailed && this.loadedKey === this.currentLoadKey) return false;
+    if (this.appearance === 'custom') return true;
+    const trimmed = this.avatarReference.trim();
+    return trimmed === 'xopc:custom' || trimmed.startsWith('https://');
+  }
+
   aboutToAppear(): void {
     void this.loadPicture();
     this.pulsing = this.shouldPulse;
@@ -122,22 +162,67 @@ export struct XopcAssistantAvatar {
   @Monitor('agentId', 'appearance', 'revision', 'avatarReference')
   async loadPicture(): Promise<void> {
     const generation = ++this.generation;
-    this.picture = '';
-    if ((this.appearance !== 'custom' && this.appearance !== 'configured') || !this.agentId) return;
-    if (this.usesStarterAvatar) return;
-    if (this.appearance === 'configured' && !this.resolveUnconfigured && !this.avatarReference.trim()) return;
+    if (!this.canFetchRemote) {
+      this.picture = '';
+      this.loadedKey = '';
+      this.loadFailed = false;
+      return;
+    }
+    const key = this.currentLoadKey;
+    const reference = this.appearance === 'configured' ? this.avatarReference : undefined;
+    const token = this.appearance === 'configured'
+      ? 'ref:' + this.avatarReference.trim()
+      : 'rev:' + String(this.revision);
+    const cached = cachedAssistantAvatar(this.agentId, reference);
+    if (cached) {
+      this.picture = cached;
+      this.loadedKey = key;
+      this.loadFailed = false;
+      if (isAssistantAvatarVerified(this.agentId, token, reference)) return;
+    } else if (this.loadedKey !== key) {
+      this.picture = '';
+      this.loadedKey = key;
+      this.loadFailed = false;
+    }
     try {
-      const picture = await fetchAssistantAvatar(this.agentId, this.appearance === 'configured' ? this.avatarReference : undefined);
-      if (generation === this.generation) this.picture = picture;
-    } catch (_) { /* Keep the local fallback if the image is unavailable. */ }
+      const picture = await fetchAssistantAvatar(this.agentId, reference, token);
+      if (generation !== this.generation) return;
+      if (picture) {
+        this.picture = picture;
+        this.loadedKey = key;
+        this.loadFailed = false;
+      } else if (!cachedAssistantAvatar(this.agentId, reference)) {
+        this.loadedKey = key;
+        this.loadFailed = true;
+      }
+    } catch (_) {
+      if (generation === this.generation && !cachedAssistantAvatar(this.agentId, reference)) {
+        this.loadedKey = key;
+        this.loadFailed = true;
+      }
+    }
   }
 
   build() {
     if (this.usesStarterAvatar && this.activePage) {
       StarterMotionAvatar({ agentId: this.runtimeAsset || this.agentId, conversationId: this.conversationId, extent: this.extent,
         activity: this.waiting ? 'waiting' : this.working ? 'working' : this.delivered ? 'delivered' : 'idle' })
-    } else if (this.picture || this.defaultAvatar) {
-      Image(this.picture || this.defaultAvatar).width(this.extent).height(this.extent).objectFit(ImageFit.Cover)
+    } else if (this.resolvedPicture) {
+      Image(this.resolvedPicture).width(this.extent).height(this.extent).objectFit(ImageFit.Cover)
+        .borderRadius(this.extent / 2).backgroundColor(this.colors.accentSoft).accessibilityLevel('no-hide-descendants')
+        .scale({ x: this.shouldPulse && this.pulsing ? 1.06 : 0.96, y: this.shouldPulse && this.pulsing ? 1.06 : 0.96 })
+        .opacity(this.shouldPulse && this.pulsing ? 1.0 : 0.86)
+        .animation({ duration: this.shouldPulse ? 1100 : 0, curve: Curve.EaseInOut,
+          iterations: this.shouldPulse ? -1 : 1, playMode: PlayMode.Alternate })
+    } else if (this.awaitingCustomPicture) {
+      Column()
+        .width(this.extent)
+        .height(this.extent)
+        .borderRadius(this.extent / 2)
+        .backgroundColor(this.colors.panel)
+        .accessibilityLevel('no-hide-descendants')
+    } else if (this.defaultAvatar) {
+      Image(this.defaultAvatar).width(this.extent).height(this.extent).objectFit(ImageFit.Cover)
         .borderRadius(this.extent / 2).backgroundColor(this.colors.accentSoft).accessibilityLevel('no-hide-descendants')
         .scale({ x: this.shouldPulse && this.pulsing ? 1.06 : 0.96, y: this.shouldPulse && this.pulsing ? 1.06 : 0.96 })
         .opacity(this.shouldPulse && this.pulsing ? 1.0 : 0.86)

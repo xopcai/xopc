@@ -1634,6 +1634,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               paused = !isAssistantChat && (connection.clarification != null || connection.activeSecretRequest != null),
               assistantAvatar = connection.me.agentAvatar,
               assistantAppearance = activeAssistantAppearance,
+              assistantAvatarLoading = connection.me.agentAvatarLoading,
               agentAvatar = connection.agentAvatars[activeAgentId],
               agentAvatarReference = activeAgent?.avatar.orEmpty(),
               agentId = activeAgentId,
@@ -1868,7 +1869,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
                 contentDescription = assistantOverviewLabel
               }.testTag("chat-assistant-overview")) {
               AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 62.dp,
-                active = !messageSearchOpen)
+                active = !messageSearchOpen, loading = connection.me.agentAvatarLoading)
             }
             Row(Modifier.align(Alignment.TopEnd),
               horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -2404,7 +2405,7 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               shape = themedCorners(14), color = LocalChatColors.current.card) {
               Row(Modifier.heightIn(min = 60.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (assistant != null) AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 40.dp, false)
+                if (assistant != null) AssistantAvatar(connection.me.agentAvatar, assistant.appearance, 40.dp, false, loading = connection.me.agentAvatarLoading)
                 else AgentAvatar(connection.agentAvatars[agent.id], agent.avatar, agent.id, 40.dp, false, fallbackName = name)
                 Column(Modifier.weight(1f)) {
                   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

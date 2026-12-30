@@ -140,6 +140,7 @@ actor MobileCacheManager {
                 MarkdownImageView.clearThumbnailCache()
                 CapabilityLogo.clearCache()
                 SpaceAppIconView.clearCache()
+                AssistantAvatarCache.shared.clearAll()
             }
         },
         clearWebKitCaches: @escaping @Sendable () async -> Void = {

@@ -124,6 +124,7 @@ internal fun AssistantOverview(
   onDelivery: (AssistantDelivery) -> Unit,
   modifier: Modifier = Modifier,
   gatewayId: String? = null,
+  avatarLoading: Boolean = false,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -398,6 +399,7 @@ internal fun AssistantOverview(
         onSuccess = { focusRuleRevision++ },
       )
     },
+    avatarLoading = avatarLoading,
     modifier = modifier,
   )
 }
@@ -439,6 +441,7 @@ internal fun AssistantOverviewContent(
   onRunSchedule: (AutomationSummary) -> Unit = {},
   onToggleFocusRule: (ProactiveFocusRule) -> Unit = {},
   onDeleteFocusRule: (ProactiveFocusRule) -> Unit = {},
+  avatarLoading: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val tabs = AssistantOverviewTab.entries
@@ -498,6 +501,7 @@ internal fun AssistantOverviewContent(
     AssistantOverviewHeader(
       agent = agent,
       avatar = avatar,
+      avatarLoading = avatarLoading,
       attention = attention,
       running = running,
       followingBadge = followingBadge,
@@ -857,6 +861,7 @@ internal fun AssistantOverviewContent(
 private fun AssistantOverviewHeader(
   agent: AssistantRecord,
   avatar: Bitmap?,
+  avatarLoading: Boolean,
   attention: Int,
   running: Int,
   followingBadge: Int,
@@ -882,7 +887,7 @@ private fun AssistantOverviewHeader(
         .clickable(role = Role.Button, onClick = onEdit)
         .semantics { contentDescription = editLabel },
     ) {
-      AssistantAvatar(avatar, agent.appearance, extent, active = true)
+      AssistantAvatar(avatar, agent.appearance, extent, active = true, loading = avatarLoading)
     }
     Text(
       agent.displayName,
