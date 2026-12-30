@@ -368,7 +368,12 @@ extension GatewayClient {
     }
 
     func fetchProjects() async throws -> ProjectPage {
-        try await request(path: "/api/projects", queryItems: [URLQueryItem(name: "limit", value: "100")])
+        try await request(path: "/api/projects", queryItems: [
+            URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "sortBy", value: "updatedAt"),
+            URLQueryItem(name: "sortOrder", value: "desc"),
+            URLQueryItem(name: "includeOperating", value: "true")
+        ])
     }
 
     func fetchProject(id: String) async throws -> ProjectRecord {

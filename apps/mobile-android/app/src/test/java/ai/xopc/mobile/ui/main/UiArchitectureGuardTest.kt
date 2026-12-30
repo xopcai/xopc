@@ -196,8 +196,10 @@ class UiArchitectureGuardTest {
     assertTrue("SpaceLibraryScreen must disable horizontal swipe switching on root tab and enable it on top-tab subpage",
       spaceLibrary.contains("userScrollEnabled = !isLibraryRoot"))
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
-    assertTrue("ProgressScreen projects must support horizontal swipe tab switching", progress.contains("progress-projects-pager"))
-    assertTrue("ProgressScreen tasks must support horizontal swipe tab switching", progress.contains("progress-tasks-pager"))
+    assertTrue("ProgressScreen projects must switch filters via header PageTitleMenu without SegmentedTabs",
+      progress.contains("progress-project-filter-menu") && !progress.contains("progress-projects-pager"))
+    assertTrue("ProgressScreen tasks must switch filters via header PageTitleMenu without SegmentedTabs",
+      progress.contains("progress-task-filter-menu") && !progress.contains("progress-tasks-pager"))
     val automations = File(uiMainDir(), "AutomationScreens.kt").readText()
     assertTrue("AutomationScreens must switch filters via header filter menu without SegmentedTabs or HorizontalPager",
       automations.contains("automation-filter-button") && !automations.contains("SegmentedTabs(") && !automations.contains("HorizontalPager("))

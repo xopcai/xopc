@@ -468,6 +468,22 @@ struct ProjectRecord: Decodable, Identifiable, Hashable, Sendable {
     let activeTaskCount: Int?
     var version: Int?
     var pinnedAt: Int64?
+
+    var resolvedDescription: String? {
+        let primary = description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let primary, !primary.isEmpty { return primary }
+        let legacy = brief?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let legacy, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    var workspaceFolderName: String? {
+        guard let root = workspaceRoot?.trimmingCharacters(in: .whitespacesAndNewlines), !root.isEmpty else {
+            return nil
+        }
+        let name = URL(fileURLWithPath: root).lastPathComponent
+        return name.isEmpty ? root : name
+    }
 }
 
 struct ProjectDetailEnvelope: Decodable, Sendable {

@@ -319,8 +319,9 @@ extension UIArchitectureGuardTests {
             "Features/Progress/ProgressView.swift",
             "Features/Progress/ProjectsView.swift"
         ].map { try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
-        #expect(progress.contains("accessibilityIdentifier(\"tasks-pager\")"), "TasksView must support horizontal swipe tab switching")
-        #expect(progress.contains("accessibilityIdentifier(\"projects-pager\")"), "ProjectsView must support horizontal swipe tab switching")
+        #expect(progress.contains("identifier: \"tasks-filter-menu\""), "TasksView must switch filters via header MobilePageTitleMenu")
+        #expect(progress.contains("identifier: \"projects-filter-menu\""), "ProjectsView must switch filters via header MobilePageTitleMenu")
+        #expect(!progress.contains("SegmentedTabs(") && !progress.contains("MobilePagePager("), "TasksView and ProjectsView must not render SegmentedTabs or MobilePagePager")
 
         let automations = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/AutomationsView.swift"),

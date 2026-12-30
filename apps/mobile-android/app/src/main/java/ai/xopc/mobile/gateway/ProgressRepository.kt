@@ -31,7 +31,10 @@ data class ProgressTaskEdit(val title: String, val body: String, val projectId: 
 data class ProgressTaskPage(val items: List<ProgressTask>, val total: Int)
 data class ProgressProject(val id: String, val name: String, val description: String, val status: String,
   val brief: String, val defaultAgentId: String? = null, val workspaceRoot: String? = null,
-  val executionMode: String = "local_checkout", val version: Int = 0, val pinnedAt: Long? = null)
+  val executionMode: String = "local_checkout", val version: Int = 0, val pinnedAt: Long? = null,
+  val sessionCount: Int = 0, val taskCount: Int = 0, val activeTaskCount: Int = 0) {
+  val resolvedDescription: String get() = description.trim().ifEmpty { brief.trim() }
+}
 sealed interface ProjectMutation {
   data class Save(val project: ProgressProject?, val name: String, val description: String, val key: String) : ProjectMutation
   data class SetArchived(val project: ProgressProject, val archived: Boolean) : ProjectMutation
@@ -72,6 +75,7 @@ class ProgressRepository(private val gateway: GatewaySession) {
         root = if (project == null) JSONObject(gateway.request("/api/projects", "POST", body.toString(),
           mapOf("Idempotency-Key" to mutation.key))) else {
           require(project.id.matches(ENTITY_ID)) { "INVALID_PROJECT_ID" }
+          body.put("brief", JSONObject.NULL)
           if (project.version > 0) body.put("expectedVersion", project.version)
           JSONObject(gateway.request("/api/projects/${project.id}", "PATCH", body.toString()))
         }
@@ -281,7 +285,8 @@ class ProgressRepository(private val gateway: GatewaySession) {
         row.optString("status"), row.optString("brief").take(4000),
         row.optString("defaultAgentId").takeIf { !row.isNull("defaultAgentId") && it.isNotBlank() },
         row.optString("workspaceRoot").takeIf { !row.isNull("workspaceRoot") && it.isNotBlank() }, mode,
-        row.optInt("version"), row.optLong("pinnedAt").takeIf { it > 0 })
+        row.optInt("version"), row.optLong("pinnedAt").takeIf { it > 0 },
+        row.optInt("sessionCount", 0), row.optInt("taskCount", 0), row.optInt("activeTaskCount", 0))
     }
 
     fun parseTasks(raw: String): ProgressTaskPage {

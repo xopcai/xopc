@@ -29,7 +29,8 @@ export function taskDetailItem(result: XopcMobileTaskDetailResult): XopcWorkspac
 }
 export function projectItem(project: XopcProject): XopcWorkspaceItem {
   if (!project?.id || typeof project.name !== 'string') throw new Error('INVALID_PROJECT');
-  return { id: project.id, title: project.name, body: project.description ?? '', status: project.status,
+  const resolvedDescription = project.description?.trim() ? project.description : (project.brief ?? '');
+  return { id: project.id, title: project.name, body: resolvedDescription, status: project.status,
     version: 0, brief: project.brief, outcome: project.outcome, editable: true,
     actions: ['pin', 'unpin', project.status === 'archived' ? 'activate' : 'archive'] };
 }

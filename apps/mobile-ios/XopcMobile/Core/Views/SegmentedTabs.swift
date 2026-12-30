@@ -15,33 +15,31 @@ struct MobilePageTitleMenu<Value: Hashable>: View {
     let options: [SegmentOption<Value>]
     let selected: Value
     let identifier: String
+    var attentionDot = false
     let onSelect: (Value) -> Void
+
+    private func menuTitle(_ option: SegmentOption<Value>) -> String {
+        option.count.map { "\(AppLocalization.resolve(option.title)) (\($0))" } ?? AppLocalization.resolve(option.title)
+    }
 
     var body: some View {
         Menu {
             ForEach(options) { option in
                 Button { onSelect(option.id) } label: {
-                    if option.id == selected {
-                        Label(option.title, systemImage: "checkmark")
-                    } else {
-                        Text(option.title)
-                    }
+                    if option.id == selected { Label(menuTitle(option), systemImage: "checkmark") }
+                    else { Text(verbatim: menuTitle(option)) }
                 }
-                .accessibilityIdentifier(option.accessibilityID)
-                .accessibilityAddTraits(option.id == selected ? .isSelected : [])
+                .accessibilityIdentifier(option.accessibilityID).accessibilityAddTraits(option.id == selected ? .isSelected : [])
             }
         } label: {
             HStack(spacing: 6) {
+                if attentionDot { Circle().fill(theme.warningForeground).frame(width: 7, height: 7).accessibilityHidden(true) }
                 if let option = options.first(where: { $0.id == selected }) {
                     Text(option.title).font(.headline).foregroundStyle(theme.foreground).lineLimit(1)
                 }
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.secondary).accessibilityHidden(true)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(theme.secondary).accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 40)
-            .background(theme.panel, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 14).frame(minHeight: 40).background(theme.panel, in: Capsule()).contentShape(Capsule())
         }.accessibilityIdentifier(identifier)
     }
 }
