@@ -98,8 +98,7 @@ internal fun classifyConnectAppCapability(
       ConnectAppCapabilityState.Attention
     status == "ready" ->
       ConnectAppCapabilityState.Ready
-    item.group == "configured" ||
-      (category == CapabilityCategory.Plugins && item.group == "installed" && status == "account_missing") ->
+    item.group == "configured" ->
       ConnectAppCapabilityState.Configured
     item.group == "connected" || item.group == "installed" ->
       ConnectAppCapabilityState.Ready
@@ -111,18 +110,15 @@ internal fun classifyConnectAppCapability(
 internal data class ConnectAppsSummary(
   val connectors: List<CapabilityItem> = emptyList(),
   val connectorsOrigin: String? = null,
-  val plugins: List<CapabilityItem> = emptyList(),
-  val pluginsOrigin: String? = null,
   val devices: DeviceConnections? = null,
   val loading: Boolean = false,
   val loaded: Boolean = false,
   val failed: Boolean = false,
   val connectorsFailed: Boolean = false,
-  val pluginsFailed: Boolean = false,
   val devicesFailed: Boolean = false,
 ) {
   val hasAnySourceFailure: Boolean
-    get() = connectorsFailed || pluginsFailed || devicesFailed
+    get() = connectorsFailed || devicesFailed
 
   val currentDevice: ConnectedDevice?
     get() = devices?.devices?.firstOrNull { it.id == devices.currentDeviceId }
@@ -139,11 +135,8 @@ internal data class ConnectAppsSummary(
   val connectedConnectors: List<CapabilityItem>
     get() = visibleConnectors.filter(::isConnectorConnectedOrAttention)
 
-  val installedPlugins: List<CapabilityItem>
-    get() = plugins.filter(::isPluginInstalledOrAttention)
-
   val connectedCount: Int
-    get() = connectedConnectors.size + installedPlugins.size + enabledDeviceCapabilities.size
+    get() = connectedConnectors.size + enabledDeviceCapabilities.size
 
   val hasAnyEnabledDeviceCapability: Boolean
     get() = enabledDeviceCapabilities.isNotEmpty()
@@ -170,14 +163,8 @@ internal data class ConnectAppsSummary(
       val readyConnectors = connectedConnectors.filter {
         classifyConnectAppCapability(it, CapabilityCategory.Connections) == ConnectAppCapabilityState.Ready
       }
-      val readyPlugins = installedPlugins.filter {
-        classifyConnectAppCapability(it, CapabilityCategory.Plugins) == ConnectAppCapabilityState.Ready
-      }
       val attentionConnectors = connectedConnectors.filter {
         classifyConnectAppCapability(it, CapabilityCategory.Connections) == ConnectAppCapabilityState.Attention
-      }
-      val attentionPlugins = installedPlugins.filter {
-        classifyConnectAppCapability(it, CapabilityCategory.Plugins) == ConnectAppCapabilityState.Attention
       }
       readyConnectors.forEach { item ->
         add(
@@ -187,17 +174,6 @@ internal data class ConnectAppsSummary(
             iconUrl = item.iconUrl,
             origin = connectorsOrigin,
             fallbackIcon = R.drawable.more_connections,
-          ),
-        )
-      }
-      readyPlugins.forEach { item ->
-        add(
-          SidebarCapabilityTile(
-            id = "plugin:${item.id}",
-            name = item.name,
-            iconUrl = item.iconUrl,
-            origin = pluginsOrigin,
-            fallbackIcon = R.drawable.more_plugins,
           ),
         )
       }
@@ -224,28 +200,12 @@ internal data class ConnectAppsSummary(
           ),
         )
       }
-      attentionPlugins.forEach { item ->
-        add(
-          SidebarCapabilityTile(
-            id = "plugin:${item.id}",
-            name = item.name,
-            iconUrl = item.iconUrl,
-            origin = pluginsOrigin,
-            fallbackIcon = R.drawable.more_plugins,
-          ),
-        )
-      }
     }.take(3)
 }
 
 internal fun isConnectorConnectedOrAttention(item: CapabilityItem): Boolean {
   if (item.id == "mcp:setup") return false
   val state = classifyConnectAppCapability(item, CapabilityCategory.Connections)
-  return state == ConnectAppCapabilityState.Ready || state == ConnectAppCapabilityState.Attention
-}
-
-internal fun isPluginInstalledOrAttention(item: CapabilityItem): Boolean {
-  val state = classifyConnectAppCapability(item, CapabilityCategory.Plugins)
   return state == ConnectAppCapabilityState.Ready || state == ConnectAppCapabilityState.Attention
 }
 
@@ -258,7 +218,6 @@ internal enum class ConnectAppsCategory(val key: String) {
   All("all"),
   Device("device"),
   Connections("connections"),
-  Plugins("plugins"),
 }
 
 private data class ConnectAppsDetailTarget(
@@ -443,7 +402,6 @@ internal fun ConnectAppsSheet(
             ConnectAppsCategory.All to R.string.connect_apps_tab_all,
             ConnectAppsCategory.Device to R.string.connect_apps_tab_device,
             ConnectAppsCategory.Connections to R.string.connect_apps_tab_connections,
-            ConnectAppsCategory.Plugins to R.string.connect_apps_tab_plugins,
           )
           items(categories, key = { it.first.key }) { (cat, labelRes) ->
             val isSelected = selectedCategory == cat
@@ -545,7 +503,6 @@ internal fun ConnectAppsSheet(
           }
         } else if (view == ConnectAppsView.Discover) {
           val filteredConnectors = summary.visibleConnectors.filter { matchesCapabilityQuery(it, discoverQuery) }
-          val filteredPlugins = summary.plugins.filter { matchesCapabilityQuery(it, discoverQuery) }
           val filteredDeviceCaps = summary.deviceCapabilities.filter { matchesDeviceCapabilityQuery(it, discoverQuery) }
           val hasQuery = discoverQuery.isNotBlank()
           val matchesCustomMcp = matchesCustomMcpQuery(discoverQuery, mcpTitle, mcpDesc)
@@ -572,7 +529,6 @@ internal fun ConnectAppsSheet(
                     item = item,
                     category = CapabilityCategory.Connections,
                     origin = summary.connectorsOrigin,
-                    showKindPill = true,
                     onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
                   )
                 }
@@ -592,20 +548,6 @@ internal fun ConnectAppsSheet(
                   }
                 }
               }
-              if (filteredPlugins.isNotEmpty()) {
-                item("sec-plugins") {
-                  ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_plugins))
-                }
-                items(filteredPlugins, key = { "all-plugin:${it.id}" }) { item ->
-                  ConnectAppCapabilityRow(
-                    item = item,
-                    category = CapabilityCategory.Plugins,
-                    origin = summary.pluginsOrigin,
-                    showKindPill = true,
-                    onClick = { openDetail(CapabilityCategory.Plugins, item, summary.pluginsOrigin) },
-                  )
-                }
-              }
               if (hasQuery && filteredDeviceCaps.isNotEmpty()) {
                 item("sec-device-search") {
                   ConnectAppsSectionHeader(stringResource(R.string.connect_apps_tab_device))
@@ -623,7 +565,6 @@ internal fun ConnectAppsSheet(
               if (
                 filteredConnectors.isEmpty() &&
                 !showCustomMcpInAll &&
-                filteredPlugins.isEmpty() &&
                 (!hasQuery || filteredDeviceCaps.isEmpty()) &&
                 !summary.hasAnySourceFailure
               ) {
@@ -724,7 +665,6 @@ internal fun ConnectAppsSheet(
                     item = item,
                     category = CapabilityCategory.Connections,
                     origin = summary.connectorsOrigin,
-                    showKindPill = false,
                     onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
                   )
                 }
@@ -745,45 +685,10 @@ internal fun ConnectAppsSheet(
                 }
               }
             }
-
-            ConnectAppsCategory.Plugins -> {
-              if (summary.pluginsFailed) {
-                item("plugins-error") {
-                  XopcInlineBanner(
-                    message = stringResource(R.string.capability_load_failed),
-                    tone = XopcBannerTone.Danger,
-                    actionLabel = stringResource(R.string.capability_retry),
-                    onAction = onRefresh,
-                  )
-                }
-              }
-              if (filteredPlugins.isEmpty() && !summary.pluginsFailed) {
-                item("plugins-empty") {
-                  XopcEmptyState(
-                    message = stringResource(if (hasQuery) R.string.capability_no_matches else R.string.capability_empty),
-                    icon = R.drawable.action_search,
-                    actionLabel = if (hasQuery) stringResource(R.string.capability_clear) else null,
-                    onAction = if (hasQuery) ({ discoverQuery = "" }) else null,
-                    modifier = Modifier.padding(top = 24.dp),
-                  )
-                }
-              } else {
-                items(filteredPlugins, key = { "plugin:${it.id}" }) { item ->
-                  ConnectAppCapabilityRow(
-                    item = item,
-                    category = CapabilityCategory.Plugins,
-                    origin = summary.pluginsOrigin,
-                    showKindPill = false,
-                    onClick = { openDetail(CapabilityCategory.Plugins, item, summary.pluginsOrigin) },
-                  )
-                }
-              }
-            }
           }
         } else {
-          // View 2: Connected & Installed
+          // View 2: Connected
           val filteredConnectors = summary.connectedConnectors.filter { matchesCapabilityQuery(it, installedQuery) }
-          val filteredPlugins = summary.installedPlugins.filter { matchesCapabilityQuery(it, installedQuery) }
           val filteredDeviceCaps = summary.enabledDeviceCapabilities.filter { matchesDeviceCapabilityQuery(it, installedQuery) }
           val hasQuery = installedQuery.isNotBlank()
 
@@ -806,22 +711,7 @@ internal fun ConnectAppsSheet(
                 item = item,
                 category = CapabilityCategory.Connections,
                 origin = summary.connectorsOrigin,
-                showKindPill = false,
                 onClick = { openDetail(CapabilityCategory.Connections, item, summary.connectorsOrigin) },
-              )
-            }
-          }
-          if (filteredPlugins.isNotEmpty()) {
-            item("inst-plugins-header") {
-              ConnectAppsSectionHeader(stringResource(R.string.connect_apps_installed_plugins))
-            }
-            items(filteredPlugins, key = { "inst-plugin:${it.id}" }) { item ->
-              ConnectAppCapabilityRow(
-                item = item,
-                category = CapabilityCategory.Plugins,
-                origin = summary.pluginsOrigin,
-                showKindPill = false,
-                onClick = { openDetail(CapabilityCategory.Plugins, item, summary.pluginsOrigin) },
               )
             }
           }
@@ -841,7 +731,6 @@ internal fun ConnectAppsSheet(
           }
           if (
             filteredConnectors.isEmpty() &&
-            filteredPlugins.isEmpty() &&
             filteredDeviceCaps.isEmpty() &&
             !summary.hasAnySourceFailure
           ) {
@@ -895,7 +784,7 @@ internal fun ConnectAppsSheet(
         request = { body ->
           onCapabilityPanel(
             target.category.key,
-            if (target.category == CapabilityCategory.Connections) target.item.id else target.item.targetId ?: target.item.id,
+            target.item.id,
             body,
           )
         },
@@ -988,7 +877,6 @@ private fun ConnectAppCapabilityRow(
   item: CapabilityItem,
   category: CapabilityCategory,
   origin: String?,
-  showKindPill: Boolean,
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -998,10 +886,8 @@ private fun ConnectAppCapabilityRow(
     ConnectAppCapabilityState.Attention -> R.string.connect_apps_cta_attention
     ConnectAppCapabilityState.Disabled -> R.string.capability_disabled
     ConnectAppCapabilityState.Configured -> R.string.capability_configured
-    ConnectAppCapabilityState.Ready ->
-      if (category == CapabilityCategory.Connections) R.string.connect_apps_cta_connected else R.string.connect_apps_cta_installed
-    ConnectAppCapabilityState.Available ->
-      if (category == CapabilityCategory.Connections) R.string.connect_apps_cta_connect else R.string.connect_apps_cta_install
+    ConnectAppCapabilityState.Ready -> R.string.connect_apps_cta_connected
+    ConnectAppCapabilityState.Available -> R.string.connect_apps_cta_connect
   }
   val ctaBg = when (badgeState) {
     ConnectAppCapabilityState.Attention -> attentionColors.fill
@@ -1018,11 +904,6 @@ private fun ConnectAppCapabilityRow(
     ConnectAppCapabilityState.Ready,
     -> scheme.onSurfaceVariant
     ConnectAppCapabilityState.Available -> scheme.onSurface
-  }
-  val kindLabelRes = if (category == CapabilityCategory.Connections) {
-    R.string.connect_apps_kind_connector
-  } else {
-    R.string.connect_apps_kind_plugin
   }
 
   Row(
@@ -1044,32 +925,14 @@ private fun ConnectAppCapabilityRow(
       extent = 42.dp,
     )
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = item.name,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          color = scheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f, fill = false),
-        )
-        if (showKindPill) {
-          Text(
-            text = stringResource(kindLabelRes),
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier
-              .clip(CircleShape)
-              .background(scheme.surfaceContainer)
-              .padding(horizontal = 7.dp, vertical = 2.dp),
-          )
-        }
-      }
+      Text(
+        text = item.name,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = scheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
       if (item.description.isNotBlank()) {
         Text(
           text = item.description,

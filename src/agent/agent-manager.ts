@@ -1,5 +1,3 @@
-import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
-import { pluginRuntimeAccessKey } from '../extensions/agent-plugins/capability-access.js';
 import { MemoryLearningService } from '../memory-store/learning/service.js';
 import { enqueueConversationLearning } from '../memory-store/learning/repository.js';
 import { runPersistentLearningJob } from './background-review/run-background-review.js';
@@ -206,7 +204,6 @@ export interface AgentInstance {
   companionContextVersion?: string;
   executionToolPolicyVersion: string;
   toolAvailabilityVersion: string;
-  pluginRuntimeAccessVersion?: string;
 
   /** Declared env var names from skill_view; exec_command reads values from process.env at spawn time. */
   skillEnvPassthroughKeys: Set<string>;
@@ -869,7 +866,6 @@ export class AgentManager implements AgentInstanceGateway {
     const targetPath = this.getResolvedWorkspaceForSession(conversationId);
     const projectId = this.projectIdForSession(conversationId);
     const existing = this.agents.get(conversationId);
-    const pluginRuntimeAccessVersion = pluginRuntimeAccessKey(new AgentPluginStore(), targetPath, resolveEffectiveAgentProfileForSession(conversationId).agentId);
     const executionToolPolicyVersion = JSON.stringify(resolveExecutionToolPolicy(conversationId));
     const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled]);
     if (existing) {
@@ -877,7 +873,6 @@ export class AgentManager implements AgentInstanceGateway {
       if (!existing.agent.state.isStreaming && !isEmbeddedRunActive(conversationId) && (
         existing.toolAvailabilityVersion !== toolAvailabilityVersion
         || existing.executionToolPolicyVersion !== executionToolPolicyVersion
-        || existing.pluginRuntimeAccessVersion !== pluginRuntimeAccessVersion
         || existing.resolvedWorkspacePath !== targetPath
         || existing.projectId !== projectId
         || JSON.stringify(existing.effectiveProfile.config) !== JSON.stringify(currentConfig)
@@ -954,7 +949,6 @@ export class AgentManager implements AgentInstanceGateway {
       userContextAccessVersion: this.getUserContextAccessVersion(conversationId),
       executionToolPolicyVersion,
       toolAvailabilityVersion,
-      pluginRuntimeAccessVersion,
       skillEnvPassthroughKeys: new Set<string>(),
     });
 

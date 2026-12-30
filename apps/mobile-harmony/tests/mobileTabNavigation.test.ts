@@ -344,6 +344,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(notes).not.toContain('XopcBottomEdgeFade');
     expect(library).not.toContain('XopcBottomEdgeFade');
     expect(tabBar).toContain(".id('floating-tab-bar-fade')");
+    expect(tabBar).toContain("app.media.chat_dock_notes");
     expect(tabBar).toContain("app.media.chat_dock_library");
     expect(tabBar).toContain(".id('floating-tab-bar-bottom-shield')");
     expect(tabBar).not.toContain(".backgroundColor(this.colors.panel)");
@@ -404,7 +405,6 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).not.toContain('more_capabilities');
     const mediaDir = new URL('../entry/src/main/resources/base/media/', import.meta.url);
     for (const [id, icon] of [
-      ['more-capability-plugins', 'more_plugins'],
       ['more-capability-skills', 'more_skills'],
       ['more-capability-connections', 'more_connections'],
       ['more-capability-devices', 'more_devices'],

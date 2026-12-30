@@ -13,7 +13,6 @@ vi.mock('@/features/capabilities/capability-header-actions', () => ({
 }));
 vi.mock('@/features/skills/skills-page', () => ({ SkillsPage: () => null }));
 vi.mock('@/features/connectors/connectors-page', () => ({ ConnectorsPage: () => null }));
-vi.mock('@/features/extensions/extensions-page', () => ({ ExtensionsPage: () => null }));
 vi.mock('@/features/agents', () => ({ AgentsSettingsPanel: () => null }));
 vi.mock('@/features/channels', () => ({ ChannelsSettingsPanel: () => null }));
 
@@ -44,10 +43,10 @@ describe('CapabilitiesPage header', () => {
   });
 
   it.each([
+    ['skills', 'Skills'],
     ['agents', 'Agents'],
     ['connectors', 'Connections'],
     ['channels', 'Channels'],
-    ['extensions', 'Plugins'],
   ])('shows the %s section title in the app header', async (section, title) => {
     await act(async () => root.render(
       <MemoryRouter initialEntries={[`/capabilities/${section}`]}>
@@ -61,7 +60,7 @@ describe('CapabilitiesPage header', () => {
     ));
 
     expect(container.querySelector('header h1')?.textContent).toBe(title);
-    expect(container.querySelectorAll('header nav a')).toHaveLength(6);
+    expect(container.querySelectorAll('header nav a')).toHaveLength(5);
     expect(container.querySelector('header nav a[aria-current="page"]')?.getAttribute('href')).toBe(`/capabilities/${section}`);
   });
 });

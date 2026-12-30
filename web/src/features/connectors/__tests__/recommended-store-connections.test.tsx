@@ -6,12 +6,7 @@ import { expect, it, vi } from 'vitest';
 
 import { RecommendedStoreConnections } from '../components/recommended-store-connections';
 
-vi.mock('@/features/extensions/extension-provider', () => ({ useExtensions: () => [] }));
-vi.mock('@/features/extensions/agent-plugin-dialog', () => ({
-  AgentPluginDialog: ({ initialSource }: { initialSource: string }) => <output>{initialSource}</output>,
-}));
-
-it('preserves the Store order and opens the correct installation flow for each package type', async () => {
+it('preserves the Store order and opens the connector installation flow', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.append(container);
@@ -22,21 +17,19 @@ it('preserves the Store order and opens the correct installation flow for each p
       <MemoryRouter>
         <RecommendedStoreConnections
           items={[
-            { name: 'feishu', type: 'plugin', displayName: 'Feishu', description: 'Workspace tools' },
+            { name: 'notion', type: 'connector', displayName: 'Notion', description: 'Workspace tools' },
             { name: 'amap', type: 'connector', displayName: 'Amap', description: 'Maps' },
           ]}
           instances={[]}
           busy={false}
           onConnect={connect}
-          onPluginChanged={vi.fn()}
         />
       </MemoryRouter>,
     ));
-    expect([...container.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['Feishu', 'Amap']);
+    expect([...container.querySelectorAll('h3')].map(node => node.textContent)).toEqual(['Notion', 'Amap']);
     const buttons = container.querySelectorAll<HTMLButtonElement>('article button');
     await act(async () => buttons[0]?.click());
-    expect(container.querySelector('output')?.textContent).toBe('store:feishu');
-    expect(connect).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledWith('notion');
     await act(async () => buttons[1]?.click());
     expect(connect).toHaveBeenCalledWith('amap');
   } finally {

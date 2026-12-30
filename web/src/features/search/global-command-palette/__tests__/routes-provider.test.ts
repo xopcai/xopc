@@ -25,7 +25,7 @@ describe('buildRouteSeeds', () => {
 
   it('uses capability-center routes for capability entries', () => {
     const seeds = buildRouteSeeds('en');
-    expect(seeds.find((seed) => seed.id === 'route:extensions')?.path).toBe('/capabilities/extensions');
+    expect(seeds.find((seed) => seed.id === 'route:extensions')).toBeUndefined();
     expect(seeds.find((seed) => seed.id === 'route:skills')?.path).toBe('/capabilities/skills');
     expect(seeds.find((seed) => seed.id === 'route:connectors')?.path).toBe('/capabilities/connectors');
     expect(seeds.find((seed) => seed.id === 'route:devices')?.path).toBe('/capabilities/devices');

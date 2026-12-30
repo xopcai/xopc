@@ -458,7 +458,7 @@ export class EmbeddedSessionRunnerPool {
       resolveApiKey: params.resolveApiKey ? async () => resolvedApiKey : undefined,
     });
     const mcpAppMetadata = new McpAppMetadataCapture();
-    const createMcpTransport = createXopcMcpTransport({}, mcp?.assertPluginCallAccess);
+    const createMcpTransport = createXopcMcpTransport({});
 
     let currentSystemPrompt = systemPrompt;
     const resourceLoader = new DefaultResourceLoader({

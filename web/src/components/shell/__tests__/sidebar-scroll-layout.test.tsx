@@ -77,7 +77,7 @@ describe('sidebar scroll layout', () => {
     expect(menu?.querySelector('a[href="/tasks"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/notes"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/apps"]')).not.toBeNull();
-    expect(menu?.querySelector('a[href="/capabilities/extensions"]')).not.toBeNull();
+    expect(menu?.querySelector('a[href="/capabilities/skills"]')).not.toBeNull();
     expect(newChat?.className).toContain('leading-6');
     expect(newChat?.className).toContain('text-fg-muted');
     expect(newChat?.className).toContain('md:py-1.5');

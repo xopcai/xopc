@@ -90,7 +90,7 @@ export class McpConnectionDrafts {
     if (installed && isManagedConnectorServer(server) && server.xopcConnector.source === 'store') {
       server.xopcPublicOnly = true;
     }
-    for (const internal of ['xopcPlugin', 'xopcOAuthCredentialId', 'xopcConnectionCheck']) delete server[internal];
+    for (const internal of ['xopcOAuthCredentialId', 'xopcConnectionCheck']) delete server[internal];
     let endpoint: unknown;
     if (installed && server.url) {
       try {

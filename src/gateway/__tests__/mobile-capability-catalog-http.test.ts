@@ -22,8 +22,6 @@ import { assertComposioAccessConfigured } from '../../connectors/composio-sessio
 import { listConnectorInstances } from '../../connectors/instances.js';
 import { installConnectorDefinition } from '../../connectors/install.js';
 import type { ConnectorDefinition } from '../../connectors/types.js';
-import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
-import { withAgentPluginSource } from '../../extensions/agent-plugins/sources.js';
 import { assistantAgentId } from '../../assistant/repository.js';
 import { closeXopcDatabase } from '../../storage/sqlite/connection.js';
 import { createDevice, issueDeviceTokenPair } from '../../storage/sqlite/device-access-repository.js';
@@ -34,17 +32,6 @@ import { createHonoApp } from '../hono/app.js';
 import { proofDigest, requestProofMessage } from '../security/device-request-proof.js';
 import { DEFAULT_MOBILE_SCOPES } from '../security/gateway-scopes.js';
 import type { GatewayService } from '../service.js';
-
-vi.mock('../../extensions/marketplace.js', () => ({
-  findExtension: async (id: string) => id === 'meeting-plugin'
-    ? { id, name: 'Meeting Plugin', version: '1.0.0', packageType: 'plugin' } : undefined,
-  fetchRegistry: async () => ({ extensions: [
-    { id: 'meeting-plugin', name: 'Meeting Plugin', description: 'Manage meetings', packageType: 'plugin',
-      branding: { iconUrl: 'https://example.com/meeting.svg', iconSha256: 'fixture-hash' } },
-    { id: 'desktop-app', name: 'Desktop App', packageType: 'extension' },
-  ] }),
-}));
-vi.mock('../../extensions/agent-plugins/sources.js', () => ({ withAgentPluginSource: vi.fn() }));
 
 vi.mock('../../connectors/auth-provider-registry.js', () => ({
   startConnectorAuthorization: vi.fn(async () => ({
@@ -71,30 +58,10 @@ vi.mock('../../agent/mcp/connection-setup.js', async importActual => ({
     authorizationUrl: 'https://example.com/plugin-sign-in', acceptsRedirect: true })),
 }));
 
-vi.mock('../../extensions/agent-plugins/cli-authorization.js', async importActual => {
-  const challenge = {
-    id: 'test-qr-attempt', state: 'awaiting_user', expiresAt: Date.now() + 60_000,
-    challenge: { type: 'qr', url: 'https://example.com/plugin-qr' },
-  };
-  return {
-    ...await importActual<typeof import('../../extensions/agent-plugins/cli-authorization.js')>(),
-    startPluginCliAuthorization: () => challenge,
-    getPluginCliAuthorization: () => challenge,
-  };
-});
-
 vi.mock('../../agent/skills/marketplace/search.js', () => ({
   searchSkillMarketplaces: async () => ({ sources: [{ ok: true }], results: [{ id: 'safe-test-skill', name: 'Sample skill',
     provider: 'store', description: 'A test fixture', author: 'owner', iconUrl: 'https://example.com/skill.svg',
     install: { reference: 'safe-test-skill' }, security: { status: 'pass' } }] }),
-}));
-
-vi.mock('../../extensions/agent-plugins/inventory.js', () => ({
-  listAgentPluginInventory: () => [{
-    pluginId: 'installed-plugin', name: 'Installed Plugin', installationState: 'installed',
-    installationSource: '/private/installation', workspacePaths: ['/private/workspace'],
-    branding: { iconUrl: 'data:image/png;base64,AAAA', iconSha256: 'fixture-hash' },
-  }],
 }));
 
 vi.mock('../../capabilities/store-connector.js', async (importActual) => {
@@ -181,42 +148,6 @@ it('serves only category metadata to a signed mobile device through the authenti
     mkdirSync(accountsDir, { recursive: true });
     writeFileSync(join(accountsDir, 'fixture-wechat.json'), JSON.stringify({ token: 'fixture-wechat-token' }));
   });
-  const pluginSource = mkdtempSync(join(tmpdir(), 'xopc-mobile-plugin-'));
-  mkdirSync(join(pluginSource, '.claude-plugin'));
-  writeFileSync(join(pluginSource, '.claude-plugin/plugin.json'), JSON.stringify({
-    name: 'mobile-plugin-test', mcpServers: './.mcp.json',
-    userConfig: { nickname: { type: 'string', required: true, title: 'Nickname' } },
-  }));
-  writeFileSync(join(pluginSource, '.mcp.json'), JSON.stringify({ mcpServers: { sample: { type: 'http', url: 'https://example.com/mcp' } } }));
-  const pluginStore = new AgentPluginStore();
-  const plan = pluginStore.inspect(pluginSource, 'test');
-  const pluginId = pluginStore.install(pluginSource, { reviewHash: plan.reviewHash, sourceLabel: 'test' }).id;
-  const qrPluginSource = join(pluginSource, 'qr-plugin');
-  mkdirSync(qrPluginSource);
-  writeFileSync(join(qrPluginSource, 'plugin.json'), JSON.stringify({
-    $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-    name: 'mobile-qr-plugin-test',
-    extensions: { 'ai.xopc': { setup: { authorizations: [{
-      id: 'account', title: 'Account', servers: ['sample'],
-      methods: [{ id: 'scan', title: 'Scan', type: 'cli', login: { command: 'node' }, check: { command: 'node' } }],
-    }] } } },
-  }));
-  writeFileSync(join(qrPluginSource, 'mcp.json'), JSON.stringify({
-    $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
-    mcpServers: { sample: { type: 'stdio', command: 'node' } },
-  }));
-  const qrPlan = pluginStore.inspect(qrPluginSource, 'test');
-  const qrPluginId = pluginStore.install(qrPluginSource, { reviewHash: qrPlan.reviewHash, sourceLabel: 'test' }).id;
-  const storePluginSource = join(pluginSource, 'store-package');
-  mkdirSync(join(storePluginSource, 'skills', 'meeting-summary'), { recursive: true });
-  writeFileSync(join(storePluginSource, 'plugin.json'), JSON.stringify({
-    $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'meeting-plugin',
-  }));
-  writeFileSync(join(storePluginSource, 'skills', 'meeting-summary', 'SKILL.md'), '---\nname: meeting-summary\ndescription: Summarize meeting notes.\n---\nSummarize the notes.\n');
-  vi.mocked(withAgentPluginSource).mockImplementation(async (source, _config, inspect) => {
-    if (source !== 'store:meeting-plugin') throw new Error('Unexpected store source');
-    return inspect(storePluginSource);
-  });
   const app = createHonoApp({ service: {
     get currentConfig() { return config; },
     saveConfig: async (next: typeof config, _previous: typeof config, beforeSave?: () => void) => {
@@ -269,7 +200,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     marketplace: {
       installSkill, patchSkillEnabled, reloadSkills: vi.fn(),
       getSkillsApi: () => ({ catalog: [{ directoryId: 'meeting-skill', name: 'Meeting Skill',
-        description: 'Summarize meetings', enabled: true, path: '/private/workspace/SKILL.md', plugin: { id: 'installed-plugin' } },
+        description: 'Summarize meetings', enabled: true, path: '/private/workspace/SKILL.md' },
       { directoryId: 'retired-skill', name: 'Retired Skill', enabled: false },
       { directoryId: '阅读清单', name: '阅读清单', enabled: enabledSkills.get('阅读清单') ?? true },
       ...(installSkill.mock.calls.length > 1
@@ -296,17 +227,10 @@ it('serves only category metadata to a signed mobile device through the authenti
 
     const path = '/api/capabilities/mobile-catalog';
     expect((await fetch(origin + path)).status).toBe(401);
-    const plugins = await signed(path);
-    expect(plugins.status).toBe(200);
-    expect(await plugins.json()).toEqual({ ok: true, payload: { items: [
-      { id: 'installed-plugin', name: 'Installed Plugin', group: 'installed', status: 'ready', iconUrl: 'data:image/png;base64,AAAA' },
-      { id: 'meeting-plugin', name: 'Meeting Plugin', description: 'Manage meetings', group: 'available', status: 'not_installed',
-        iconUrl: 'https://example.com/meeting.svg' },
-    ] } });
     const skills = await signed(path + '?category=skills');
     expect(skills.status).toBe(200);
     expect(await skills.json()).toEqual({ ok: true, payload: { items: [
-      { id: 'meeting-skill', name: 'Meeting Skill', description: 'Summarize meetings', group: 'installed', status: 'ready', iconUrl: 'data:image/png;base64,AAAA' },
+      { id: 'meeting-skill', name: 'Meeting Skill', description: 'Summarize meetings', group: 'installed', status: 'ready' },
       { id: 'retired-skill', name: 'Retired Skill', group: 'disabled', status: 'disabled' },
       { id: '阅读清单', name: '阅读清单', group: 'installed', status: 'ready' },
     ] } });
@@ -789,54 +713,6 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(connected.chatPrompt).toContain('gmail');
     const afterSignIn = (await (await signed(path + '?category=connections')).json()).payload;
     expect(afterSignIn.items).toContainEqual(expect.objectContaining({ id: 'gmail', group: 'connected' }));
-    const marketPlugin = panel('plugins', 'meeting-plugin');
-    const review = (await (await signed(marketPlugin)).json()).payload;
-    expect(review).toMatchObject({ flow: expect.any(String), message: expect.stringContaining('Adds skills to the assistant'),
-      details: expect.stringContaining('Skill meeting-summary'),
-      actions: [expect.objectContaining({ id: 'install', label: 'Install and enable', inlineReview: true })] });
-    expect(review.chatPrompt).toBeUndefined();
-    expect(pluginStore.get('meeting-plugin')).toBeUndefined();
-    expect((await (await signed(marketPlugin, 'POST', { action: 'install', flow: review.flow })).json()).payload)
-      .toMatchObject({ pollAction: 'refresh' });
-    await vi.waitFor(() => expect(pluginStore.get('meeting-plugin')?.receipt.enabled).toBe(true));
-    expect((await (await signed(marketPlugin)).json()).payload.chatPrompt).toContain('meeting-plugin');
-    const installedPlugin = panel('plugins', pluginId);
-    const settingUp = (await (await signed(installedPlugin, 'POST', { action: 'start' })).json()).payload;
-    expect(settingUp).toMatchObject({ revision: expect.any(Number) });
-    const pluginPanel = async () => (await (await signed(installedPlugin, 'POST', { action: 'refresh' })).json()).payload;
-    await vi.waitFor(async () => expect((await pluginPanel()).actions).toContainEqual({ id: 'configure', label: 'Save settings', advanced: false }));
-    const editablePlugin = await pluginPanel();
-    vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'oauth_required' });
-    expect((await signed(installedPlugin, 'POST', { action: 'configure', revision: editablePlugin.revision,
-      values: { nickname: 'Mobile' } })).status).toBe(200);
-    const pluginSignIn = 'authorize-server:' + Buffer.from('sample').toString('base64url');
-    await vi.waitFor(async () => expect((await pluginPanel()).actions).toContainEqual({
-      id: pluginSignIn, label: 'Connect account', advanced: false,
-    }));
-    const needsSignIn = await pluginPanel();
-    const pluginAuth = (await (await signed(installedPlugin, 'POST', { action: pluginSignIn, revision: needsSignIn.revision })).json()).payload;
-    expect(pluginAuth).toMatchObject({ authorizationUrl: 'https://example.com/plugin-sign-in',
-      pollAction: expect.stringMatching(/^status-server:/), fields: [{ id: 'callback', advanced: true }] });
-    expect(pluginStore.get(pluginId)?.receipt.enabled).toBe(false);
-    vi.mocked(getMcpAuthorization).mockReturnValueOnce({ id: 'test-authorization', serverId: 'test', state: 'connected' });
-    expect((await signed(installedPlugin, 'POST', { action: pluginAuth.pollAction, revision: pluginAuth.revision })).status).toBe(200);
-    await vi.waitFor(async () => expect((await pluginPanel()).actions).toContainEqual({ id: 'complete', label: 'Enable plugin' }));
-    const preparedPlugin = await pluginPanel();
-    expect((await signed(installedPlugin, 'POST', { action: 'complete', revision: preparedPlugin.revision })).status).toBe(200);
-    expect(pluginStore.get(pluginId)?.receipt.enabled).toBe(true);
-    const qrPlugin = panel('plugins', qrPluginId);
-    expect((await signed(qrPlugin, 'POST', { action: 'start' })).status).toBe(200);
-    const qrPluginPanel = async () => (await (await signed(qrPlugin)).json()).payload;
-    const authorizeByQR = 'authorize:' + Buffer.from(JSON.stringify(['account', 'scan'])).toString('base64url');
-    await vi.waitFor(async () => expect((await qrPluginPanel()).actions).toContainEqual({
-      id: authorizeByQR, label: 'Connect Account', advanced: false,
-    }));
-    const qrPluginReady = await qrPluginPanel();
-    const qrPluginAuth = (await (await signed(qrPlugin, 'POST', {
-      action: authorizeByQR, revision: qrPluginReady.revision,
-    })).json()).payload;
-    expect(qrPluginAuth).toMatchObject({ qrUrl: 'https://example.com/plugin-qr', pollAction: expect.stringMatching(/^status:/) });
-    expect(qrPluginAuth.authorizationUrl).toBeUndefined();
     const weChat = panel('channels', 'weixin');
     const qr = (await (await signed(weChat, 'POST', { action: 'pair' })).json()).payload;
     expect(qr).toMatchObject({ qrUrl: 'https://example.com/pair', pollAction: 'pair-status' });
@@ -942,6 +818,5 @@ it('serves only category metadata to a signed mobile device through the authenti
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     closeXopcDatabase();
-    rmSync(pluginSource, { recursive: true, force: true });
   }
 });

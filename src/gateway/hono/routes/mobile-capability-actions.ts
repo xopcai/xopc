@@ -8,11 +8,6 @@ import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../../agent-catalog/service.js';
 import { McpConnectionDrafts, McpDraftError } from '../../../agent/mcp/connection-drafts.js';
 import { searchSkillMarketplaces } from '../../../agent/skills/marketplace/search.js';
-import { evictAllEmbeddedSessionRunners } from '../../../agent/embedded/session-runner.js';
-import { getWorkspacePath } from '../../../config/workspace-path-helpers.js';
-import { AgentPluginStore } from '../../../extensions/agent-plugins/store.js';
-import { pluginAuthorizations } from '../../../extensions/agent-plugins/setup-contract.js';
-import { PluginSetupService, setupActionSchema } from '../../../extensions/agent-plugins/setup.js';
 import { assistantAgentId } from '../../../assistant/repository.js';
 import { getGatewayPrincipal, getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -22,12 +17,6 @@ const prefix = '/api/capabilities/mobile-actions';
 const install = z.strictObject({
   selection: z.uuid(),
 });
-const pluginAction = z.union([
-  z.strictObject({ action: z.literal('start') }),
-  z.strictObject({ action: z.literal('status'), server: z.string().min(1).max(120) }),
-  z.strictObject({ action: z.literal('redirect'), server: z.string().min(1).max(120), url: z.url().max(8192) }),
-  setupActionSchema,
-]);
 const agentProfile = z.strictObject({
   expectedRevision: z.number().int().positive(),
   name: z.string().trim().min(1).max(100),
@@ -39,9 +28,6 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   const { service, strictRateLimitMiddleware } = deps;
   const drafts = service.mcpDrafts ?? new McpConnectionDrafts({ readConfig: () => service.currentConfig,
     saveConfig: (next, expected) => service.saveConfig(next, expected) });
-  const pluginStore = new AgentPluginStore();
-  const pluginSetup = new PluginSetupService(pluginStore);
-  const owner = 'gateway-owner';
   const selections = new Map<string, { principal: string; name: string; expiresAt: number }>();
   const guard = (fn: (c: Context) => unknown | Promise<unknown>) => async (c: Context) => {
     if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
@@ -119,49 +105,5 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     }, expectedRevision);
     service.refreshAgentCatalog();
     return publicAgentProfile(updated);
-  }));
-
-  function pluginSummary(id: string) {
-    const plugin = pluginStore.pending(id) ?? pluginStore.get(id);
-    if (!plugin) throw new McpDraftError(404, 'Install the reviewed plugin package before setting it up.');
-    const job = pluginSetup.get(id, owner);
-    const fields = Object.entries(plugin.layout?.userConfig ?? {}).map(([id, field]) =>
-      ({ id, title: field.title ?? id, type: field.type, sensitive: field.sensitive }));
-    const accounts = pluginAuthorizations(plugin.manifest).map(account => ({
-      id: account.id, title: account.title, description: account.description, methods: account.methods.map(method => ({
-        id: method.id, title: method.title, type: method.type,
-        fields: 'fields' in method ? method.fields : [], instructions: method.instructions,
-      })),
-    }));
-    return { active: plugin.receipt.enabled, accounts, fields,
-      job: job && job.packageRevision === plugin.receipt.revision ? { revision: job.revision, state: job.state,
-        connections: job.connections.map(({ name, state }) => ({ name, state })),
-        authorizations: job.authorizations.map(({ id, state }) => ({ id, state })), missingConfig: job.missingConfig } : undefined };
-  }
-
-  app.get(prefix + '/plugin/:id', guard(c => pluginSummary(c.req.param('id') ?? '')));
-  app.post(prefix + '/plugin/:id', strictRateLimitMiddleware, guard(async c => {
-    const id = c.req.param('id') ?? '';
-    const body = pluginAction.parse(await c.req.json());
-    const config = service.currentConfig;
-    if (body.action === 'start') { pluginSetup.create(id, owner); return pluginSummary(id); }
-    if (body.action === 'status') {
-      const auth = await pluginSetup.authorization(id, owner, body.server, config);
-      return { ...pluginSummary(id), authorizationUrl: auth && ('challenge' in auth ? auth.challenge?.url :
-        'authorizationUrl' in auth ? auth.authorizationUrl : undefined) };
-    }
-    if (body.action === 'redirect') {
-      if (!pluginSetup.redirect(id, owner, body.server, body.url, config)) throw new McpDraftError(400, 'The callback does not match this authorization.');
-      return pluginSummary(id);
-    }
-    if ('workspacePaths' in body && body.workspacePaths !== undefined) throw new McpDraftError(400, 'Mobile setup preserves workspace access.');
-    if (body.action === 'prepare') {
-      pluginSetup.startPrepare(id, owner, body.expectedRevision, config, getWorkspacePath(config) || process.cwd(), body.idempotencyKey);
-    } else {
-      await pluginSetup.act(id, owner, body, config, getWorkspacePath(config) || process.cwd());
-      evictAllEmbeddedSessionRunners('agent_plugins_changed');
-      service.marketplace.reloadSkills();
-    }
-    return pluginSummary(id);
   }));
 }

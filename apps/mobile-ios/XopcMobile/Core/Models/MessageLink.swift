@@ -147,7 +147,7 @@ enum ChatMessageLink: Equatable, Identifiable {
         guard path.hasPrefix("/") else { return nil }
         let raw = String(path.dropFirst())
         let normalized = raw == "connectors" ? "connections" : raw
-        guard ["plugins", "skills", "connections", "devices", "agents", "channels"].contains(normalized) else { return nil }
+        guard ["skills", "connections", "devices", "agents", "channels"].contains(normalized) else { return nil }
         return .route(page: "capabilities", itemID: normalized)
     }
 

@@ -214,13 +214,7 @@ function discoverAndMergeSkills(
   const diagnostics = [...initialDiagnostics];
 
   for (const source of sources) {
-    const discovered = source.skillFiles ? {
-      skills: source.skillFiles.slice(0, limits.maxSkillsLoadedPerSource).flatMap(path => {
-        const result = loadSkillFromFile(path, source, source.rootDir, maxSkillFileBytes);
-        if (result.diagnostic) diagnostics.push(result.diagnostic);
-        return result.skill ? [{ ...result.skill, name: source.skillAliases?.[path] ?? result.skill.name }] : [];
-      }), diagnostics: [],
-    } : discoverSkills(
+    const discovered = discoverSkills(
       source,
       maxSkillFileBytes,
       limits.maxSkillsLoadedPerSource,
@@ -349,12 +343,10 @@ function parseSkillFromRawContent(
     };
   }
 
-  // Derive category from plugin id (for plugin sources) or directory path:
+  // Derive category from directory path:
   // .xopc/skills/creative/theme-factory → 'creative' (only when nested >= 2 levels below rootDir).
   let category: string | undefined;
-  if (source.id.startsWith('plugin:')) {
-    category = source.id.slice('plugin:'.length) || undefined;
-  } else if (rootDir) {
+  if (rootDir) {
     const normalizedRoot = rootDir.replace(/\/+$/, '');
     const normalizedSkillDir = skillDir.replace(/\\/g, '/');
     const relDir = normalizedSkillDir.startsWith(`${normalizedRoot}/`)

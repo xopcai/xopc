@@ -1,6 +1,3 @@
-import type { PluginMcpOrigin } from '../../extensions/agent-plugins/refresh-runtime-access.js';
-import type { PluginServer } from '../../extensions/agent-plugins/validation.js';
-import { validPluginOAuthReference, type PluginOAuthReference } from '../../extensions/agent-plugins/connection-reuse.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -21,7 +18,7 @@ export async function getNativePiAgentDir(): Promise<string> {
   return directory;
 }
 
-export type NativeMcpConfig = LoadedMcpConfig & { credentials?: NativeMcpCredentials; credentialAliases?: Record<string, string>; automationSourceRunId?: string; assertPluginCallAccess?: (origin: PluginMcpOrigin) => Promise<void> };
+export type NativeMcpConfig = LoadedMcpConfig & { credentials?: NativeMcpCredentials; credentialAliases?: Record<string, string>; automationSourceRunId?: string };
 
 /** Only projects host configuration and secret references; all MCP execution belongs to pi. */
 export async function prepareNativeMcpConfig(config: Config, workspaceDir: string, agentId?: string): Promise<NativeMcpConfig> {
@@ -37,8 +34,6 @@ export async function prepareNativeMcpConfig(config: Config, workspaceDir: strin
       continue;
     }
     names.add(normalized);
-    const reference = raw.xopcPluginOAuthReference as PluginOAuthReference | undefined;
-    if (reference && !validPluginOAuthReference(reference, config, raw as PluginServer)) { result.errors.push(`Shared MCP connection changed: ${name}. Reconnect this plugin.`); continue; }
     if (typeof raw.xopcOAuthCredentialId === 'string') aliases.set(name, raw.xopcOAuthCredentialId);
     const parsed = McpServerSchema.safeParse(raw);
     if (!parsed.success) { result.errors.push(`Invalid MCP server ${name}: ${parsed.error.message}`); continue; }
@@ -49,11 +44,7 @@ export async function prepareNativeMcpConfig(config: Config, workspaceDir: strin
     if (typeof value.displayName === 'string' && value.displayName.trim()) projected.description = `Service: ${value.displayName.trim()}. ${typeof value.description === 'string' ? value.description : ''}`.trim();
     if (projected.type === 'streamable-http') projected.type = 'http';
     if (projected.type === 'sse') { projected.type = 'http'; projected.xopcLegacySse = true; }
-    const plugin = raw.xopcPlugin as PluginMcpOrigin | undefined;
-    if (plugin?.id && plugin.revision && plugin.serverName) {
-      projected.xopcPlugin = { id: plugin.id, revision: plugin.revision, serverName: plugin.serverName };
-    }
-    result.servers.push({ name, config: projected as unknown as McpServerConfig, source: plugin?.revision ? `plugin:${plugin.id}@${plugin.revision}` : 'xopc.json', scope: 'extension' });
+    result.servers.push({ name, config: projected as unknown as McpServerConfig, source: 'xopc.json', scope: 'extension' });
   }
   if (aliases.size) {
     await getNativePiAgentDir();

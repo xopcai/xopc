@@ -48,8 +48,7 @@ export function useConnectionWait(conversationId: string) {
     setError(undefined);
     if (action === 'cancel') setCancellationError(undefined);
     if (action === 'cancel' || action === 'skip') dismissedByUserRef.current = true;
-    const need = wait.needs.find(item => item.key === needKey);
-    const popup = (action === 'connect' || action === 'reopen') && need?.target.type !== 'plugin' ? reserveOAuthAuthorizationWindow() : null;
+    const popup = action === 'connect' || action === 'reopen' ? reserveOAuthAuthorizationWindow() : null;
     const signature = JSON.stringify([wait.id, wait.objectiveRevision, action, needKey, accountId, candidateRef, instanceId]);
     if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
     const idempotencyKey = attempt.current.key;

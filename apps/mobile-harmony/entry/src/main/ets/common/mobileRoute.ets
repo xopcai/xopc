@@ -13,7 +13,7 @@ export function mobileRoute(href: string): XopcMobileRoute | undefined {
     let target = page === 'connectors' ? 'settings' : page;
     if (page === 'capabilities') {
       if (itemId === 'connectors') itemId = 'connections';
-      if (itemId && !['plugins', 'skills', 'connections', 'devices', 'agents', 'channels'].includes(itemId)) return undefined;
+      if (itemId && !['skills', 'connections', 'devices', 'agents', 'channels'].includes(itemId)) return undefined;
     }
     for (const pair of (parts[1] ?? '').split('&')) {
       if (!pair) continue;

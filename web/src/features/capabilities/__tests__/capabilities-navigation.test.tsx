@@ -16,9 +16,9 @@ const pendingModule = vi.hoisted(() => {
 
 vi.mock('@/features/capabilities/capability-header-actions', () => ({ CapabilityHeaderActions: () => null }));
 vi.mock('@/features/skills/skills-page', () => ({ SkillsPage: () => <p>Skills content</p> }));
-vi.mock('@/features/extensions/extensions-page', async () => {
+vi.mock('@/features/connectors/connectors-page', async () => {
   await pendingModule.promise;
-  return { ExtensionsPage: () => <p>Extensions content</p> };
+  return { ConnectorsPage: () => <p>Connections content</p> };
 });
 
 import { CapabilitiesPage } from '@/features/capabilities/capabilities-page';
@@ -42,14 +42,14 @@ it('commits the target section and skeleton while its module is still loading', 
     await act(async () => root.render(<RouterProvider router={router} />));
     expect(container.textContent).toContain('Skills content');
 
-    await act(async () => { await router.navigate('/capabilities/extensions'); });
-    expect(container.querySelector('header h1')?.textContent).toBe('Plugins');
+    await act(async () => { await router.navigate('/capabilities/connectors'); });
+    expect(container.querySelector('header h1')?.textContent).toBe('Connections');
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(container.textContent).not.toContain('Skills content');
-    expect(container.textContent).not.toContain('Extensions content');
+    expect(container.textContent).not.toContain('Connections content');
 
     await act(async () => { pendingModule.resolve(); });
-    expect(container.textContent).toContain('Extensions content');
+    expect(container.textContent).toContain('Connections content');
     expect(container.querySelector('[aria-busy="true"]')).toBeNull();
   } finally {
     await act(async () => { pendingModule.resolve(); root.unmount(); });

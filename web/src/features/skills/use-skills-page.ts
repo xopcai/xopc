@@ -1,5 +1,3 @@
-import { pluginSkillUnavailable } from './plugin-skill-owner';
-import { pluginDetailPath } from '@/features/capabilities/capability-links';
 import {
   useCallback,
   useEffect,
@@ -494,7 +492,6 @@ export function useSkillsPage() {
       const blob = [
         row.name,
         row.description,
-        row.plugin?.name,
         ...Object.values(row.localizations ?? {}).flatMap((entry) => entry ? [entry.displayName, entry.description] : []),
         row.directoryId,
         row.path,
@@ -540,7 +537,7 @@ export function useSkillsPage() {
       ? true
       : (enabledOverride[detailTitle] ?? detailFromCatalog.enabled);
   const detailDirectoryId = detailFromCatalog?.directoryId ?? null;
-  const detailManaged = !detailFromCatalog?.origin.startsWith('plugin:') && (detailFromCatalog?.managed ?? false);
+  const detailManaged = detailFromCatalog?.managed ?? false;
 
   const filteredCatalog = useMemo(() => {
     let rows = catalogMatchingSearch;
@@ -548,8 +545,6 @@ export function useSkillsPage() {
     if (mainTab === 'installed' && sourceFilter !== 'all') {
       rows = sourceFilter === 'installed'
         ? rows.filter((r) => r.source !== 'builtin')
-        : sourceFilter === 'plugin'
-          ? rows.filter((r) => r.origin.startsWith('plugin:'))
         : rows.filter((r) => r.source === sourceFilter);
     }
 
@@ -679,7 +674,6 @@ export function useSkillsPage() {
   };
 
   const sourceLabel = (skill: SkillCatalogEntry): string => {
-    if (skill.origin.startsWith('plugin:')) return `${sk.source.plugin} · ${skill.plugin?.title ?? skill.plugin?.name ?? skill.origin.slice(7)}`;
     if (skill.origin === 'agents-global') return sk.source.agentsGlobal;
     if (skill.origin === 'agents-workspace') return sk.source.agentsWorkspace;
     switch (skill.source) {
@@ -765,7 +759,6 @@ export function useSkillsPage() {
       let chatSkillName = name;
       if (source === 'catalog') {
         const row = catalog.find((r) => r.name === name);
-        if (row?.plugin && pluginSkillUnavailable(row)) { setDetailOpen(false); navigate(pluginDetailPath(row.plugin.id, 'skills', row.plugin.authorizationStatus === 'required', skillLocation.pathname + skillLocation.search)); return; }
         if (row && !(enabledOverride[row.name] ?? row.enabled)) return;
       }
       setActionFeedback(null);

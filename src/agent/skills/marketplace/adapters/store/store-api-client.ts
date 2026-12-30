@@ -10,7 +10,6 @@ import { z } from 'zod';
 
 import type { Config } from '../../../../../config/schema.js';
 import { resolveConnectedPlatformEndpoint } from '../../../../../platform/resolution.js';
-import { MAX_EXTENSION_STORE_ZIP_BYTES } from '../../../../../extensions/store-zip-limits.js';
 import { isValidSkillId, MAX_SKILL_ZIP_BYTES } from '../../../managed-store.js';
 import type { SkillMarkdownPreviewPayload } from '../../../types.js';
 
@@ -107,10 +106,8 @@ export function resolveSkillsStoreBaseUrl(config: Config): string {
   return DEFAULT_STORE_BASE;
 }
 
-export { MAX_EXTENSION_STORE_ZIP_BYTES };
-
 /**
- * Base URL for extension downloads (defaults to skills store host — usually store.xopc.ai).
+ * Base URL for app/store downloads (defaults to skills store host — usually store.xopc.ai).
  * Override with `XOPC_EXTENSIONS_STORE_URL`.
  */
 export function resolveExtensionsStoreBaseUrl(config: Config): string {
@@ -369,7 +366,7 @@ export interface StoreAgentDependencyRef {
 
 export interface StoreAgentDependencies {
   skills?: StoreAgentDependencyRef[];
-  plugins?: StoreAgentDependencyRef[];
+  connectors?: StoreAgentDependencyRef[];
   apps?: StoreAgentDependencyRef[];
 }
 
@@ -530,7 +527,7 @@ export async function downloadAgentStoreZipBuffer(
 
 const recommendedConnections = z.object({ items: z.array(z.object({
   name: z.string().regex(/^[a-z0-9.-]+$/),
-  type: z.enum(['connector', 'plugin']),
+  type: z.literal('connector'),
   displayName: z.string(),
   description: z.string(),
   iconUrl: z.string().optional(),
@@ -552,7 +549,7 @@ export function listConnectorPackages(storeBaseUrl: string, params: SkillsStoreL
 export async function listIntegrationPackages(
   storeBaseUrl: string,
   params: SkillsStoreListParams,
-  options?: { type?: 'connector' | 'plugin'; signal?: AbortSignal },
+  options?: { type?: 'connector'; signal?: AbortSignal },
 ): Promise<SkillsStoreListResponse> {
   const base = normalizeBaseUrl(storeBaseUrl);
   const sp = new URLSearchParams();
@@ -717,113 +714,6 @@ export async function downloadSkillZipBuffer(
     throw new Error(`Zip exceeds maximum size (${MAX_SKILL_ZIP_BYTES} bytes)`);
   }
   if (expectedSha256 !== undefined) verifyStoreArtifactSha256(buf, expectedSha256);
-  return buf;
-}
-
-/** GET /api/v1/packages/:name — subset used for extension installs. */
-export interface StorePublishedPackageHead {
-  name: string;
-  type: string;
-  latestVersion: {
-    version: string;
-    downloadUrl: string;
-    checksum?: string;
-    integrity?: string;
-    sha256?: string;
-    sourceCommit?: string | null;
-    artifactFormat?: string;
-    riskTier?: 'content' | 'network' | 'local-exec';
-  };
-}
-
-export type ResolvedExtensionStoreArtifact = {
-  downloadUrl: string;
-  version: string;
-  integrity?: string;
-  sha256?: string;
-  sourceCommit?: string;
-  artifactFormat?: string;
-  riskTier?: 'content' | 'network' | 'local-exec';
-};
-
-export async function resolveExtensionZipDownloadUrl(
-  storeBaseUrl: string,
-  packageName: string,
-  version?: string,
-): Promise<ResolvedExtensionStoreArtifact> {
-  const base = normalizeBaseUrl(storeBaseUrl);
-  const enc = encodeURIComponent(packageName.trim());
-  const meta = await fetchJson<StorePublishedPackageHead>(`${base}/api/v1/packages/${enc}`);
-  if (meta.type !== 'extension' && meta.type !== 'plugin') {
-    throw new Error(
-      `Package "${packageName}" has type "${meta.type}" (expected plugin or extension). ` +
-        'Use `xopc skills install` for skills.',
-    );
-  }
-  if (version?.trim()) {
-    const v = encodeURIComponent(version.trim());
-    const detail = await fetchJson<{
-      downloadUrl: string;
-      version: string;
-      checksum?: string;
-      integrity?: string;
-      sha256?: string;
-      sourceCommit?: string | null;
-      artifactFormat?: string;
-      riskTier?: 'content' | 'network' | 'local-exec';
-    }>(`${base}/api/v1/packages/${enc}/versions/${v}`);
-    if (!detail.downloadUrl) {
-      throw new Error('Store version has no download URL');
-    }
-    assertDownloadUrlAllowed(detail.downloadUrl, base);
-    return {
-      downloadUrl: detail.downloadUrl,
-      version: detail.version,
-      integrity: detail.integrity ?? detail.checksum ?? detail.sha256,
-      ...(detail.sha256 ? { sha256: detail.sha256 } : {}),
-      ...(detail.sourceCommit ? { sourceCommit: detail.sourceCommit } : {}),
-      ...(detail.artifactFormat ? { artifactFormat: detail.artifactFormat } : {}),
-      ...(detail.riskTier ? { riskTier: detail.riskTier } : {}),
-    };
-  }
-  const lv = meta.latestVersion;
-  if (!lv?.downloadUrl) {
-    throw new Error('Package has no published version');
-  }
-  assertDownloadUrlAllowed(lv.downloadUrl, base);
-  return {
-    downloadUrl: lv.downloadUrl,
-    version: lv.version,
-    integrity: lv.integrity ?? lv.checksum ?? lv.sha256,
-    ...(lv.sha256 ? { sha256: lv.sha256 } : {}),
-    ...(lv.sourceCommit ? { sourceCommit: lv.sourceCommit } : {}),
-    ...(lv.artifactFormat ? { artifactFormat: lv.artifactFormat } : {}),
-    ...(lv.riskTier ? { riskTier: lv.riskTier } : {}),
-  };
-}
-
-export async function downloadExtensionStoreZipBuffer(
-  storeBaseUrl: string,
-  downloadUrl: string,
-): Promise<Buffer> {
-  const base = normalizeBaseUrl(storeBaseUrl);
-  assertDownloadUrlAllowed(downloadUrl, base);
-  const res = await fetch(downloadUrl, { redirect: 'follow' });
-  if (!res.ok) {
-    throw new Error(`Failed to download extension archive (${res.status})`);
-  }
-  const len = res.headers.get('content-length');
-  if (len) {
-    const n = Number(len);
-    if (Number.isFinite(n) && n > MAX_EXTENSION_STORE_ZIP_BYTES) {
-      throw new Error(`Zip exceeds maximum size (${MAX_EXTENSION_STORE_ZIP_BYTES} bytes)`);
-    }
-  }
-  const ab = await res.arrayBuffer();
-  const buf = Buffer.from(ab);
-  if (buf.length > MAX_EXTENSION_STORE_ZIP_BYTES) {
-    throw new Error(`Zip exceeds maximum size (${MAX_EXTENSION_STORE_ZIP_BYTES} bytes)`);
-  }
   return buf;
 }
 

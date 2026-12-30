@@ -4,10 +4,9 @@ import { createSkillConfigManager, isSkillEnabled } from '../agent/skills/config
 import type { Config } from '../config/schema.js';
 import { resolveEffectiveAgentProfile } from '../config/agent-profile.js';
 import { resolveBundledSkillsDir, resolveStateDir } from '../config/paths.js';
-import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
 import { getDefaultAgentId } from '../routing/resolve-route.js';
 
-export type TuiCapabilityKind = 'skills' | 'mcp' | 'plugins';
+export type TuiCapabilityKind = 'skills' | 'mcp';
 export interface TuiCapability {
   id: string;
   description: string;
@@ -18,10 +17,6 @@ export interface TuiCapability {
 export function listTuiCapabilities(input: {
   config: Config; workspace: string; agentId?: string; kind: TuiCapabilityKind; trusted?: boolean;
 }): TuiCapability[] {
-  if (input.kind === 'plugins') {
-    return new AgentPluginStore().list().map(plugin => ({ id: plugin.id, description: plugin.manifest.description ?? '',
-      state: plugin.receipt.enabled ? plugin.readiness : 'disabled' }));
-  }
   if (input.kind === 'mcp') {
     const merged = loadMergedMcpConfig({ cfg: input.config, workspaceDir: input.workspace, agentId: input.agentId });
     return Object.entries(merged.config.mcpServers).map(([id, server]) => ({ id,

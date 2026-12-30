@@ -9,7 +9,7 @@ capability_brands = {
  '/channel-icons/telegram.svg': (public_assets / 'channel-icons/telegram.svg').read_bytes(),
  '/connector-icons/gmail.svg': (public_assets / 'connector-icons/gmail.svg').read_bytes(),
 }
-capability_plugin_icon = 'data:image/svg+xml;base64,' + base64.b64encode(
+capability_skill_icon = 'data:image/svg+xml;base64,' + base64.b64encode(
  (public_assets / 'channel-icons/feishu.svg').read_bytes()).decode()
 now = int(time.time()*1000)
 parent = '11111111-1111-4111-8111-111111111111'
@@ -349,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
     'actions':[{'id':'search','label':'搜索'}],
     **({'message':'技能已安装','chatPrompt':'/skill:meeting-summary '} if action=='install:sample' else {}),
     **({'results':[{'id':'sample','name':'Meeting Summary','source':'技能市场','summary':'整理会议纪要与待办',
-                    'iconUrl':capability_plugin_icon,
+                    'iconUrl':capability_skill_icon,
                     'action':{'id':'install:sample','label':'安装','confirmation':'Meeting Summary'}}]} if action=='search' else {}),
    })
   elif path=='/api/capabilities/mobile-actions/panel/skills' and query.get('id')==['meeting-skill']:
@@ -359,14 +359,6 @@ class Handler(BaseHTTPRequestHandler):
                             'value':str(capability_skill_enabled).lower()}],
                   'actions':[{'id':'save','label':'保存配置'}],
                   **({'chatPrompt':'/skill:meeting-skill '} if capability_skill_enabled else {})})
-  elif path=='/api/capabilities/mobile-actions/panel/plugins':
-   request=json.loads(body) if body else {}
-   if request.get('action')=='start':
-    data=envelope({'message':'正在完成设置…','pollAction':'refresh','revision':1})
-   elif request.get('action')=='refresh':
-    data=envelope({'message':'已启用','chatPrompt':'请使用「Meeting Plugin」帮我：','actions':[{'id':'disable','label':'停用插件','advanced':True}]})
-   else:
-    data=envelope({'actions':[{'id':'start','label':'启用插件'}]})
   elif path=='/api/capabilities/mobile-actions/panel/connections':
    if query.get('id')==['mcp:setup']:
     request=json.loads(body) if body else {}
@@ -467,20 +459,19 @@ class Handler(BaseHTTPRequestHandler):
    data=envelope({'deviceName':'工作 MacBook','deviceState':'ready'})
   elif path=='/api/capabilities/mobile-catalog':
    catalog = {
-    'plugins': [{'id':'meeting-plugin','name':'Meeting Plugin','description':'Plan meetings','group':'installed','iconUrl':capability_plugin_icon},
-                {'id':'document-plugin','name':'Document Plugin','group':'available'}],
-    'skills': [{'id':'meeting-skill','name':'Meeting Skill','group':'installed'}],
+    'skills': [{'id':'meeting-skill','name':'Meeting Skill','group':'installed','iconUrl':capability_skill_icon},
+               {'id':'document-skill','name':'Document Skill','group':'installed'}],
     'connections': [{'id':'drive-connection','name':'Drive Connection','group':'connected','iconUrl':'/connector-icons/gmail.svg'}],
     'agents': [{'id':'coder','name':'Coding Expert','group':'expert'}],
     'channels': [{'id':'mail-channel','name':'Mail Channel','group':'configured','iconUrl':'/channel-icons/telegram.svg'}],
    }
-   category = query.get('category',['plugins'])[0]
+   category = query.get('category',['skills'])[0]
    if category == 'channels':
     catalog['channels'].append({'id':'scan-channel','name':'扫码连接示例','group':'available'})
     catalog['channels'].append({'id':'form-channel','name':'长表单示例','group':'available'})
    if slow_capabilities and category == 'channels': time.sleep(12)
-   if slow_capabilities and category == 'plugins':
-    catalog['plugins'] += [{'id':f'meeting-{i}','name':f'Meeting Plugin {i}','group':'installed'} for i in range(24)]
+   if slow_capabilities and category == 'skills':
+    catalog['skills'] += [{'id':f'meeting-{i}','name':f'Meeting Skill {i}','group':'installed'} for i in range(24)]
    data=envelope({'items':catalog[category]})
   elif path=='/api/assistant': data=envelope(record)
   elif assistant_unread_fixture and path=='/fixture/new-replies' and self.command=='POST':

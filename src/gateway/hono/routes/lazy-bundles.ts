@@ -208,12 +208,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     () => import('./proactive.js').then((m) => m.registerProactiveRoutes),
   ),
 
-  // ── Plugins & Local Apps ────────────────────────────────────────────────────
-  authBundle(
-    'agent-plugins',
-    anyOf(exact('/api/extensions/inspect', '/api/extensions/install'), prefix('/api/extensions/agent-plugins')),
-    () => import('./agent-plugins.js').then((m) => m.registerAgentPluginRoutes),
-  ),
+  // ── Local Apps ──────────────────────────────────────────────────────────────
   authBundle(
     'local-app-development',
     subpaths('/api/local-apps', ['development-conversation']),
@@ -486,7 +481,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   ),
   authBundle(
     'auth-registry-extensions',
-    prefix('/api/auth', '/api/registry', '/api/extensions', '/api/marketplace'),
+    prefix('/api/auth', '/api/registry', '/api/extensions'),
     () => import('./auth-registry-extensions.js').then((m) => m.registerAuthRegistryExtensionsRoutes),
   ),
   authBundle(

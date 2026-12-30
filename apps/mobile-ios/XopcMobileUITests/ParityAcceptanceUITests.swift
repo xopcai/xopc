@@ -3504,14 +3504,14 @@ final class MobileLayoutParityUITests: XCTestCase {
 
         tab("capabilities")
         XCTAssertFalse(app.buttons["capability-page-menu"].exists)
-        XCTAssertTrue(app.navigationBars["插件"].waitForExistence(timeout: 5))
-        let plugin = app.buttons["capability-row-meeting-plugin"]
-        XCTAssertTrue(plugin.waitForExistence(timeout: 5))
-        plugin.swipeLeft()
-        XCTAssertTrue(plugin.exists)
-        XCTAssertFalse(app.buttons["capability-row-meeting-skill"].exists)
+        XCTAssertTrue(app.navigationBars["技能"].waitForExistence(timeout: 5))
+        let skill = app.buttons["capability-row-meeting-skill"]
+        XCTAssertTrue(skill.waitForExistence(timeout: 5))
+        skill.swipeLeft()
+        XCTAssertTrue(skill.exists)
+        XCTAssertFalse(app.buttons["capability-row-drive-connection"].exists)
         XCTAssertFalse(app.buttons["capability-panel-close"].exists)
-        plugin.tap()
+        skill.tap()
         XCTAssertTrue(app.buttons["capability-panel-close"].waitForExistence(timeout: 5))
     }
 
@@ -3520,14 +3520,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/slow-capabilities"
         app.launch()
         tab("capabilities")
-        let plugin = app.buttons["capability-row-meeting-plugin"]
-        XCTAssertTrue(plugin.waitForExistence(timeout: 5))
+        let skill = app.buttons["capability-row-meeting-skill"]
+        XCTAssertTrue(skill.waitForExistence(timeout: 5))
         app.buttons["capability-open-search"].tap()
         let search = app.textFields["capability-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("Meeting")
-        app.scrollViews["capability-catalog-plugins"].swipeUp()
-        XCTAssertFalse(plugin.isHittable, "The long filtered list should scroll past its first row")
+        app.scrollViews["capability-catalog-skills"].swipeUp()
+        XCTAssertFalse(skill.isHittable, "The long filtered list should scroll past its first row")
         app.selectCapability("capability-category-channels")
         XCTAssertTrue(app.descendants(matching: .any)["capability-loading"].firstMatch.waitForExistence(timeout: 3))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.45)).withOffset(CGVector(dx: 2, dy: 0))
@@ -3668,26 +3668,26 @@ final class MobileLayoutParityUITests: XCTestCase {
     }
 
     // swiftlint:disable:next function_body_length
-    func testCapabilityCatalogDefaultsToPluginsAndSearchStaysInItsCategory() {
+    func testCapabilityCatalogDefaultsToSkillsAndSearchStaysInItsCategory() {
         tab("capabilities")
         let header = app.navigationBars.firstMatch
-        let plugin = app.buttons["capability-row-meeting-plugin"]
+        let skillRow = app.buttons["capability-row-meeting-skill"]
         let close = app.buttons["capability-panel-close"]
-        XCTAssertTrue(plugin.waitForExistence(timeout: 5))
+        XCTAssertTrue(skillRow.waitForExistence(timeout: 5))
         XCTAssertTrue(header.exists)
         XCTAssertEqual(app.buttons.matching(identifier: "capability-refresh").count, 0)
         XCTAssertTrue(app.buttons["capability-open-search"].exists)
-        capture("capability-plugins")
-        plugin.tap()
-        XCTAssertTrue(app.buttons["capability-panel-start"].waitForExistence(timeout: 5))
+        capture("capability-skills")
+        skillRow.tap()
+        XCTAssertTrue(app.buttons["capability-panel-save"].waitForExistence(timeout: 5))
         close.tap()
         app.buttons["capability-open-search"].tap()
         let search = app.textFields["capability-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.typeText("Meeting")
-        XCTAssertTrue(plugin.exists)
-        XCTAssertFalse(app.buttons["capability-row-meeting-skill"].exists)
-        XCTAssertFalse(app.buttons["capability-row-document-plugin"].exists)
+        XCTAssertTrue(skillRow.exists)
+        XCTAssertFalse(app.buttons["capability-row-drive-connection"].exists)
+        XCTAssertFalse(app.buttons["capability-row-document-skill"].exists)
         for (category, id) in [
             ("skills", "meeting-skill"), ("connections", "drive-connection"), ("agents", "coder"), ("channels", "mail-channel")
         ] {
@@ -3695,7 +3695,9 @@ final class MobileLayoutParityUITests: XCTestCase {
             XCTAssertTrue(header.exists)
             let row = app.buttons["capability-row-\(id)"]
             XCTAssertTrue(row.waitForExistence(timeout: 5))
-            XCTAssertFalse(plugin.exists)
+            if category != "skills" {
+                XCTAssertFalse(skillRow.exists)
+            }
             XCTAssertNotEqual(search.value as? String, "Meeting")
             let add = app.buttons["capability-add-\(category)"]
             if category == "skills" {
@@ -3872,25 +3874,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
     }
 
-    func testCapabilityMarketplaceAndPluginShowOnlyTheNextStep() {
+    func testCapabilityMarketplaceShowsOnlyTheNextStep() {
         tab("capabilities")
-        let plugin = app.buttons["capability-row-meeting-plugin"]
-        XCTAssertTrue(plugin.waitForExistence(timeout: 5))
-        plugin.tap()
-        let enable = app.buttons["capability-panel-start"]
-        XCTAssertTrue(enable.waitForExistence(timeout: 5))
-        enable.tap()
-        XCTAssertFalse(app.buttons["capability-use-in-chat"].exists)
-        XCTAssertTrue(app.staticTexts["已启用"].waitForExistence(timeout: 9))
-        XCTAssertTrue(app.buttons["capability-use-in-chat"].exists)
-        capture("capability-plugin-ready")
-        let disable = app.buttons["capability-panel-disable"]
-        XCTAssertFalse(disable.exists)
-        app.buttons["更多选项"].tap()
-        XCTAssertTrue(disable.exists)
-        app.buttons["capability-panel-close"].tap()
-
-        app.selectCapability("capability-category-skills")
         app.buttons["capability-add-skills"].tap()
         let query = app.textFields["例如：会议纪要、PDF"]
         XCTAssertTrue(query.waitForExistence(timeout: 5))
@@ -4769,7 +4754,7 @@ extension XCUIApplication {
             return
         }
         if destination == "capabilities" {
-            selectCapability("capability-category-plugins")
+            selectCapability("capability-category-skills")
             return
         }
         if destination == "conversations" {

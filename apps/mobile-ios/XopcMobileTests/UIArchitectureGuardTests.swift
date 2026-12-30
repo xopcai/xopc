@@ -383,7 +383,6 @@ extension UIArchitectureGuardTests {
         #expect(!rootSource.contains("MoreCapabilities"), "More page must not reference removed MoreCapabilities icon")
         let assetsDir = Self.iosSourceRoot.appendingPathComponent("Resources/Assets.xcassets", isDirectory: true)
         for (entryID, iconName) in [
-            ("more-capability-plugins", "MorePlugins"),
             ("more-capability-skills", "MoreSkills"),
             ("more-capability-connections", "MoreConnections"),
             ("more-capability-devices", "MoreDevices"),

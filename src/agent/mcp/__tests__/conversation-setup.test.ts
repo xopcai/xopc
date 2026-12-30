@@ -504,28 +504,6 @@ it('invalidates an old objective when a channel account label is logged into a d
   expect(native.probeMcpConnection).not.toHaveBeenCalled();
 });
 
-it('returns the Notion Store plugin without starting web research or a custom setup', async () => {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input);
-    if (url.includes('type=plugin')) {
-      return new Response(JSON.stringify({
-        items: [{
-          name: 'notion-office',
-          type: 'plugin',
-          latestVersion: '1.0.0',
-          localizations: { en: { displayName: 'Notion' } },
-        }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  });
-  const authorizeResearch = vi.fn(async () => true);
-  const result = await service.command('discover', { serviceName: 'Notion', purpose: 'Read my notes' }, { ...context, authorizeResearch });
-  expect(result).toMatchObject({ managedIntegrations: [{ kind: 'plugin', managementPath: '/capabilities/extensions?tab=marketplace&q=notion-office' }] });
-  expect(authorizeResearch).not.toHaveBeenCalled();
-  expect(service.currentForConversation(context.conversationId)).toEqual({ setup: null });
-});
-
 it.each([
   [{ state: 'oauth_required' }, 'oauth_required'],
   [{ state: 'auth_unknown', auth: { metadata: 'invalid' }, observation: { status: 401, contentType: 'application/json' } }, 'auth_unknown'],
@@ -578,7 +556,7 @@ it('uses an exact catalog match and ignores unrelated Store search results', asy
       managementPath: '/capabilities/connectors?tab=discover&storeConnector=archive-service',
     }] });
     expect((result as { managedIntegrations: unknown[] }).managedIntegrations).toHaveLength(1);
-    expect(storeFetch).toHaveBeenCalledTimes(2);
+    expect(storeFetch).toHaveBeenCalledTimes(1);
     expect(authorizeResearch).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });

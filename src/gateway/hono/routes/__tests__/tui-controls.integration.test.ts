@@ -1,6 +1,5 @@
 import { GatewaySessionsApi } from '../../../service/sessions-api.js';
 import { SessionIndex } from '../../../../session/index.js';
-import { PLUGIN_SCHEMA } from '../../../../extensions/agent-plugins/validation.js';
 import { acquireEmbeddedRunLease } from '../../../../agent/embedded/runs.js';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
@@ -124,7 +123,6 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
     expect((await backend.getSubagent(id, 'child-fixture')).status).toBe('success');
     await backend.setInteractionPolicy(id, { mode: 'plan', access: 'configured' });
     expect(Array.isArray(await backend.listCapabilities(id, 'mcp'))).toBe(true);
-    expect(Array.isArray(await backend.listCapabilities(id, 'plugins'))).toBe(true);
     expect(await backend.getClarification(id)).toBeNull();
     appendTranscriptEntry(id, { role: 'user', content: 'Find 青禾 marker in this conversation', timestamp: Date.now() });
     expect((await backend.searchHistory(id, '青禾'))[0]?.rowNumber).toBe(1);
@@ -169,12 +167,6 @@ it('serves authenticated TUI controls through the lazy Gateway and real runtime 
     expect(rewound).toMatchObject({ rewoundConversation: true, restoredWorkspace: true });
     expect(rewound.restoredPrompt).toContain('青禾');
     expect(await backend.manageCapability(id, { action: 'mcp.probe', id: 'fixture' })).toMatchObject({ state: 'connected', toolCount: 1 });
-    const pluginSource = join(dir, 'plugin'); await mkdir(pluginSource);
-    await writeFile(join(pluginSource, 'plugin.json'), JSON.stringify({ $schema: PLUGIN_SCHEMA, name: 'tui-fixture', version: '1.0.0' }));
-    const inspection = await backend.manageCapability(id, { action: 'plugin.inspect', source: pluginSource }) as { reviewHash: string };
-    await expect(backend.manageCapability(id, { action: 'plugin.install', source: pluginSource, reviewHash: 'stale' })).rejects.toThrow('400');
-    expect(await backend.manageCapability(id, { action: 'plugin.install', source: pluginSource, reviewHash: inspection.reviewHash })).toMatchObject({ pluginId: 'tui-fixture' });
-    await backend.manageCapability(id, { action: 'plugin.remove', id: 'tui-fixture', credentials: false });
     await backend.setInteractionPolicy(id, { mode: 'default', access: 'configured' });
     await writeFile(join(workspace, '.git/info/exclude'), '*\n');
     await writeFile(join(workspace, 'tracked.txt'), 'before\n');

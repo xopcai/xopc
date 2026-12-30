@@ -37,7 +37,7 @@ describe('connection discovery', () => {
   });
   afterEach(closeXopcDatabase);
 
-  it('uses Store plugins instead of duplicate built-in connection candidates', () => {
+  it('uses Store connectors instead of duplicate built-in connection candidates', () => {
     for (const query of ['Feishu', '飞书', '钉钉', '语雀', 'Notion', 'Todoist']) {
       expect(connectionCandidates(query, { config })).toEqual([]);
     }

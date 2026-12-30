@@ -29,7 +29,7 @@ import {
 } from './MobileComponents';
 import { XopcAssistantAvatar } from './AssistantAvatar';
 
-const categories: string[] = ['plugins', 'skills', 'connections', 'devices', 'agents', 'channels'];
+const categories: string[] = ['skills', 'connections', 'devices', 'agents', 'channels'];
 const groups: string[] = ['attention', 'assistant', 'expert', 'connected', 'installed', 'configured', 'disabled', 'available'];
 
 @ComponentV2
@@ -44,7 +44,7 @@ export struct XopcCapabilitiesView {
   @Event onDeviceFile: (attachment: XopcChatAttachment) => Promise<void> = async (_attachment: XopcChatAttachment): Promise<void> => {};
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
-  @Local category: string = 'plugins';
+  @Local category: string = 'skills';
   @Local query: string = '';
   @Local loading: boolean = false;
   @Local failed: boolean = false;
@@ -66,7 +66,7 @@ export struct XopcCapabilitiesView {
   aboutToAppear(): void {
     this.active = true;
     const requested = this.initialCategory && categories.includes(this.initialCategory) ? this.initialCategory : '';
-    this.category = requested || 'plugins';
+    this.category = requested || 'skills';
     void this.load();
   }
 
@@ -111,12 +111,11 @@ export struct XopcCapabilitiesView {
   }
 
   private title(category: string): Resource {
-    if (category === 'skills') return $r('app.string.capability_skills');
     if (category === 'connections') return $r('app.string.capability_connections');
     if (category === 'devices') return $r('app.string.device_connection_devices');
     if (category === 'agents') return $r('app.string.capability_agents');
     if (category === 'channels') return $r('app.string.capability_channels');
-    return $r('app.string.capability_plugins');
+    return $r('app.string.capability_skills');
   }
 
   private groupTitle(group: string): Resource {
@@ -210,7 +209,7 @@ export struct XopcCapabilitiesView {
     if (item.group === 'attention') return this.category === 'connections' ? 'auth_expired' : 'account_missing';
     if (item.group === 'configured') return 'account_missing';
     if (item.group === 'disabled') return 'disabled';
-    if (item.group === 'available') return this.category === 'plugins' ? 'not_installed' : 'account_missing';
+    if (item.group === 'available') return 'account_missing';
     return '';
   }
 
@@ -231,7 +230,7 @@ export struct XopcCapabilitiesView {
   }
 
   private actionLabel(item: XopcCapabilityItem): ResourceStr {
-    if (this.category !== 'connections' && this.category !== 'plugins' && this.category !== 'channels') return '';
+    if (this.category !== 'connections' && this.category !== 'channels') return '';
     const status = this.effectiveStatus(item);
     if (status === 'auth_expired') return $r('app.string.capability_action_renew');
     if (status === 'account_missing') return $r('app.string.capability_action_connect');

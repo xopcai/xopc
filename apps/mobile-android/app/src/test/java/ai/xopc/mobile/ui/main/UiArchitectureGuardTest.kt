@@ -226,7 +226,6 @@ class UiArchitectureGuardTest {
       !moreScreen.contains("more-capabilities") && !moreScreen.contains("more_capabilities"))
     val drawableDir = mainSourceDir().resolve("res/drawable")
     for ((entryId, drawable) in listOf(
-      "more-capability-plugins" to "more_plugins",
       "more-capability-skills" to "more_skills",
       "more-capability-connections" to "more_connections",
       "more-capability-devices" to "more_devices",

@@ -306,7 +306,7 @@ export function AgentStoreDetailModal({
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
                       <Plug className="size-3.5" />
-                      {zh ? '关联应用与插件能力' : 'Connected Capabilities'}
+                      {zh ? '关联连接与能力' : 'Connected Capabilities'}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {detail.dependencyStatus.map((dep) => (

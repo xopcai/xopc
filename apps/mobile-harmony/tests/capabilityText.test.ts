@@ -30,7 +30,7 @@ describe('capability names in chat', () => {
 
   it.each([
     ['Use “My Calendar (calendar-prod)” to help me with:', 'Use “My Calendar” to help me with:'],
-    ['请使用「网页工具 (marketplace:web-plugin)」帮我：', '请使用「网页工具」帮我：'],
+    ['请使用「网页工具 (connector:web-tool)」帮我：', '请使用「网页工具」帮我：'],
   ])('hides the internal ID in capability handoff %s', (wire, visible) => {
     const presentation = capabilityText(wire);
     expect(presentation.text).toBe(visible);
@@ -40,7 +40,7 @@ describe('capability names in chat', () => {
     expect(editCapabilityText(wire, presentation, renamed)).toBe(renamed);
   });
 
-  it('uses the localized catalog title for legacy ID-only plugin prompts', () => {
+  it('uses the localized catalog title for legacy ID-only capability prompts', () => {
     const wire = nameCapabilityPrompt('请使用「web-clipper (web-clipper-09c38990db7a)」帮我：', 'web-clipper', '网页剪藏');
     expect(wire).toBe('请使用「网页剪藏 (web-clipper-09c38990db7a)」帮我：');
     expect(nameCapabilityPrompt('请使用「web-clipper」帮我：', 'web-clipper', '网页剪藏'))

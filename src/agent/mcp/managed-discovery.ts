@@ -3,10 +3,9 @@ import type { Config } from '../../config/schema.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../../connectors/catalog.js';
 import { connectionCandidates } from '../../connectors/connection-candidates.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
-import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
-import { listIntegrationPackages, resolveExtensionsStoreBaseUrl, resolveSkillsStoreBaseUrl } from '../skills/marketplace/adapters/store/store-api-client.js';
+import { listIntegrationPackages, resolveSkillsStoreBaseUrl } from '../skills/marketplace/adapters/store/store-api-client.js';
 
-export type ManagedMatch = { label: string; kind: 'plugin' | 'connector'; managementPath: string; candidateRef?: string };
+export type ManagedMatch = { label: string; kind: 'connector'; managementPath: string; candidateRef?: string };
 
 function matches(serviceName: string, ...names: Array<string | undefined>) {
   const normalize = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -15,13 +14,6 @@ function matches(serviceName: string, ...names: Array<string | undefined>) {
 }
 
 export async function findManagedMcpIntegrations(config: Config, serviceName: string, signal?: AbortSignal, includeInstalled = true): Promise<ManagedMatch[]> {
-  const installed = (includeInstalled ? new AgentPluginStore().list() : []).filter(plugin =>
-    matches(serviceName, plugin.id, plugin.manifest.name, plugin.receipt.provenance?.packageName));
-  if (installed.length) return installed.map(plugin => ({
-    label: plugin.manifest.name, kind: 'plugin', candidateRef: `agent-plugin:${plugin.id}`,
-    managementPath: `/capabilities/extensions?tab=user&plugin=${encodeURIComponent(plugin.id)}`,
-  }));
-
   const instances = includeInstalled ? listConnectorInstances(config) : [];
   const connected = instances.filter(instance => matches(serviceName, instance.connectorId, instance.displayName,
     getConnectorDefinition(instance.connectorId, config)?.displayName));
@@ -41,21 +33,25 @@ export async function findManagedMcpIntegrations(config: Config, serviceName: st
   }
 
   const catalogSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000);
-  const results = await Promise.allSettled((['plugin', 'connector'] as const).map(async kind => {
-    const base = kind === 'plugin' ? resolveExtensionsStoreBaseUrl(config) : resolveSkillsStoreBaseUrl(config);
-    const { items } = await listIntegrationPackages(base, { q: serviceName, page: 1, pageSize: 20 }, { type: kind, signal: catalogSignal });
+  try {
+    const base = resolveSkillsStoreBaseUrl(config);
+    const { items } = await listIntegrationPackages(base, { q: serviceName, page: 1, pageSize: 20 }, { type: 'connector', signal: catalogSignal });
+    signal?.throwIfAborted();
     return items.flatMap((item): ManagedMatch[] => {
-      if (item.type !== kind || !item.latestVersion) return [];
+      if (item.type !== 'connector' || !item.latestVersion) return [];
       const manifest = item.connectorManifest as { displayName?: unknown; runtime?: { toolkit?: unknown } } | undefined;
       const label = typeof manifest?.displayName === 'string' ? manifest.displayName : item.localizations?.en?.displayName ?? item.name;
       const toolkit = typeof manifest?.runtime?.toolkit === 'string' ? manifest.runtime.toolkit : undefined;
       if (!matches(serviceName, item.name, label, toolkit, item.localizations?.['zh-CN']?.displayName)) return [];
-      return [{ kind, label, ...(kind === 'plugin'
-        ? { candidateRef: `store-plugin:${item.name}`, managementPath: `/capabilities/extensions?tab=marketplace&q=${encodeURIComponent(item.name)}` }
-        : { managementPath: `/capabilities/connectors?tab=discover&storeConnector=${encodeURIComponent(item.name)}`,
-          candidateRef: storeConnectorCandidateRef(item.name, item.latestVersion) }) }];
+      return [{
+        kind: 'connector',
+        label,
+        managementPath: `/capabilities/connectors?tab=discover&storeConnector=${encodeURIComponent(item.name)}`,
+        candidateRef: storeConnectorCandidateRef(item.name, item.latestVersion),
+      }];
     });
-  }));
-  signal?.throwIfAborted();
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return [];
+  }
 }

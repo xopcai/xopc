@@ -34,8 +34,6 @@
     "marketplaceEmptySearchClear": "Clear search",
     "marketplaceInstall": "Install",
     "previewUseInChat": "Use in chat",
-    "authorize": "Connect",
-    "managePlugin": "Manage plugin",
     "detailTechnicalInfo": "Technical information",
     "detailPath": "Path",
     "previewUseInChatBusy": "Installing…",
@@ -62,7 +60,6 @@
     "noDisabledSkills": "No disabled skills in this list.",
     "filterGlobal": "Global",
     "filterWorkspace": "Workspace",
-    "filterPlugin": "Plugins",
     "filterExtra": "Extra directories",
     "installCta": "Install manually",
     "installModalTitle": "Install skill",
@@ -97,7 +94,6 @@
       "agentsWorkspace": "Agents (workspace, read-only)",
       "workspace": "Workspace",
       "global": "Global",
-      "plugin": "Plugin",
       "extra": "Extra directory"
     },
     "col": {

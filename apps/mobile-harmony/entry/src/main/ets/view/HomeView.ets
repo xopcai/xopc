@@ -176,7 +176,6 @@ const MORE_CARDS: XopcMoreCard[] = [
   new XopcMoreCard($r('app.string.automations'), $r('app.media.more_automations'), 'purple', 'automations', 'more-automations'),
   new XopcMoreCard($r('app.string.notes'), $r('app.media.more_notes'), 'mint', 'notes-list', 'more-notes'),
   new XopcMoreCard($r('app.string.library_title'), $r('app.media.more_library'), 'neutral', 'library', 'more-library'),
-  new XopcMoreCard($r('app.string.capability_plugins'), $r('app.media.more_plugins'), 'blue', 'capabilities', 'more-capability-plugins', false, 'plugins'),
   new XopcMoreCard($r('app.string.capability_skills'), $r('app.media.more_skills'), 'amber', 'capabilities', 'more-capability-skills', false, 'skills'),
   new XopcMoreCard($r('app.string.capability_connections'), $r('app.media.more_connections'), 'mint', 'capabilities', 'more-capability-connections', false, 'connections'),
   new XopcMoreCard($r('app.string.device_connection_devices'), $r('app.media.more_devices'), 'neutral', 'capabilities', 'more-capability-devices', false, 'devices'),

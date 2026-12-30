@@ -249,7 +249,6 @@ class MobileTabNavigationTest {
   @Test
   fun flattenedSidebarDestinationsPushInPlaceOnActiveTabWithoutReturnToSidebar() {
     val routes = listOf(
-      MobileRoute.Capabilities(section = "plugins"),
       MobileRoute.Capabilities(section = "skills"),
       MobileRoute.Capabilities(section = "connections"),
       MobileRoute.Capabilities(section = "devices"),
@@ -559,6 +558,7 @@ class MobileTabNavigationTest {
     )) {
       assertTrue("FloatingTabBar must render $tabTag", tabBar.contains(tabTag))
     }
+    assertTrue("FloatingTabBar must use chat_dock_notes for Notes tab", tabBar.contains("R.drawable.chat_dock_notes"))
     assertTrue("FloatingTabBar must use chat_dock_library for Library tab", tabBar.contains("R.drawable.chat_dock_library"))
     assertFalse("FloatingTabBar must not render removed workbench tab", tabBar.contains("floating-tab-workbench"))
 
@@ -584,7 +584,7 @@ class MobileTabNavigationTest {
     for (moreTag in listOf("spaces", "projects", "tasks", "automations", "about-you", "goals", "settings")) {
       assertTrue("More must contain $moreTag", moreScreen.contains("more-$moreTag"))
     }
-    for (capability in listOf("plugins", "skills", "connections", "devices", "agents", "channels")) {
+    for (capability in listOf("skills", "connections", "devices", "agents", "channels")) {
       assertTrue("More must expose $capability directly", moreScreen.contains("more-capability-$capability"))
     }
 

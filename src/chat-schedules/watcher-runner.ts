@@ -243,7 +243,7 @@ async function runWatcherWithReadOnlyMcp(params: {
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
   settingsManager.setCompactionEnabled(false);
 
-  const createMcpTransport = createXopcMcpTransport({}, mcp.assertPluginCallAccess);
+  const createMcpTransport = createXopcMcpTransport({});
   const loader = new DefaultResourceLoader({
     cwd: workspace,
     agentDir,

@@ -1,12 +1,11 @@
 /**
  * Extension Installation Module
- * Supports installing from npm packages, local directories, and xopc-store zips
+ * Supports installing from npm packages and local directories
  * Supports three-tier storage: workspace, global, bundled
  */
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import AdmZip from 'adm-zip';
 
 const execFileAsync = promisify(execFile);
 import semver from 'semver';
@@ -18,9 +17,8 @@ import {
   rmSync,
   readdirSync,
   mkdtempSync,
-  writeFileSync,
 } from 'fs';
-import { dirname, join, isAbsolute, resolve, sep } from 'path';
+import { join, isAbsolute, resolve } from 'path';
 import { tmpdir } from 'os';
 import {
   resolveExtensionsDir as resolveGlobalExtensionsDir,
@@ -30,14 +28,13 @@ import { PACKAGE_VERSION } from '../package-version.js';
 import { prepareSafeToolEnv } from '../agent/sandbox/sanitize-env-vars.js';
 import { createLogger } from '../utils/logger.js';
 import { checkEngineCompatibility } from './engine-check.js';
-import { containedPath } from './agent-plugins/contained-path.js';
+import { containedPath } from './contained-path.js';
 import {
   checkExtensionApiCompatibility,
   EXTENSION_API_VERSION,
   EXTENSION_UI_API_VERSION,
 } from './api-version.js';
 import { collectExtensionPackageDependencyIssues } from './package-contract.js';
-import { MAX_EXTENSION_STORE_ZIP_BYTES } from './store-zip-limits.js';
 
 const log = createLogger('ExtensionInstall');
 
@@ -324,17 +321,6 @@ interface ExtensionManifest {
   };
 }
 
-function isSafeZipPath(name: string): boolean {
-  if (!name) return false;
-  const normalized = name.replace(/\\/g, '/');
-  if (normalized.includes('..')) return false;
-  if (normalized.startsWith('/') || /^\w:/.test(normalized)) return false;
-  for (const p of normalized.split('/')) {
-    if (p === '..') return false;
-  }
-  return true;
-}
-
 function findEmbeddedMcpConfig(root: string): string | undefined {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
@@ -364,231 +350,11 @@ function validateConnectorDependencies(value: unknown): string | undefined {
   return undefined;
 }
 
-function isIgnorableZipEntry(name: string): boolean {
-  const n = name.replace(/\\/g, '/');
-  if (n.startsWith('__MACOSX/')) return true;
-  const segments = n.split('/').filter(Boolean);
-  for (const s of segments) {
-    if (s === '.DS_Store' || s === 'Thumbs.db' || s === 'desktop.ini') return true;
-    if (s.startsWith('._')) return true;
-  }
-  return false;
-}
-
-function inferExtensionStripPrefix(primaryManifestPath: string): string {
-  const norm = primaryManifestPath.replace(/\\/g, '/');
-  const lower = norm.toLowerCase();
-  const suff = 'xopc.extension.json';
-  if (lower === suff) return '';
-  if (!lower.endsWith(suff)) return '';
-  return norm.slice(0, norm.length - suff.length);
-}
-
-function readShallowestExtensionManifestFromZip(buffer: Buffer): Record<string, unknown> | undefined {
-  if (buffer.length > MAX_EXTENSION_STORE_ZIP_BYTES) return undefined;
-  let zip: AdmZip;
-  try {
-    zip = new AdmZip(buffer);
-  } catch {
-    return undefined;
-  }
-  const entries = zip
-    .getEntries()
-    .filter((e) => !e.isDirectory && e.entryName && !isIgnorableZipEntry(e.entryName));
-  const safeEntries = entries.filter((e) => isSafeZipPath(e.entryName));
-  const names = safeEntries.map((e) => e.entryName.replace(/\\/g, '/'));
-  const manifestPaths = names.filter((n) => /(^|\/)xopc\.extension\.json$/i.test(n));
-  const shallow = manifestPaths.filter((n) => n.split('/').filter(Boolean).length <= 2);
-  if (shallow.length === 0) return undefined;
-  shallow.sort((a, b) => a.length - b.length);
-  const path = shallow[0];
-  const entry = safeEntries.find((e) => e.entryName.replace(/\\/g, '/') === path);
-  if (!entry) return undefined;
-  try {
-    const raw = entry.getData().toString('utf8');
-    const parsed = JSON.parse(raw) as unknown;
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function peekExtensionManifestFromStoreZip(buffer: Buffer): Record<string, unknown> | undefined {
-  return readShallowestExtensionManifestFromZip(buffer);
-}
-
-/** Read package.json from the same root as the shallowest extension manifest. */
-export function peekExtensionPackageJsonFromStoreZip(
-  buffer: Buffer,
-): Record<string, unknown> | undefined {
-  if (buffer.length > MAX_EXTENSION_STORE_ZIP_BYTES) return undefined;
-  let zip: AdmZip;
-  try {
-    zip = new AdmZip(buffer);
-  } catch {
-    return undefined;
-  }
-  const entries = zip
-    .getEntries()
-    .filter((e) => !e.isDirectory && e.entryName && !isIgnorableZipEntry(e.entryName))
-    .filter((e) => isSafeZipPath(e.entryName));
-  const manifestPaths = entries
-    .map((e) => e.entryName.replace(/\\/g, '/'))
-    .filter((name) => /(^|\/)xopc\.extension\.json$/i.test(name))
-    .filter((name) => name.split('/').filter(Boolean).length <= 2)
-    .sort((a, b) => a.length - b.length);
-  if (manifestPaths.length === 0) return undefined;
-
-  const prefix = inferExtensionStripPrefix(manifestPaths[0]);
-  const packagePath = `${prefix}package.json`;
-  const entry = entries.find((candidate) => candidate.entryName.replace(/\\/g, '/') === packagePath);
-  if (!entry) return undefined;
-  try {
-    const parsed = JSON.parse(entry.getData().toString('utf8')) as unknown;
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Read `id` from the shallowest xopc.extension.json in a store zip (for --force / preflight). */
-const MAX_EXTENSION_ZIP_ENTRIES = 10_000;
-const MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
-
 export function isSafeExtensionId(id: string): boolean {
   if (!id || id !== id.trim()) return false;
   if (id === '.' || id === '..') return false;
   if (id.includes('/') || id.includes('\\') || id.includes('\0') || id.includes('..')) return false;
   return true;
-}
-
-export function peekExtensionIdFromStoreZip(buffer: Buffer): string | undefined {
-  const m = readShallowestExtensionManifestFromZip(buffer) as { id?: string } | undefined;
-  const id = typeof m?.id === 'string' ? m.id.trim() : '';
-  if (!isSafeExtensionId(id)) return undefined;
-  return id;
-}
-
-/**
- * Install an extension from an xopc-store zip buffer (layout: manifest at archive root
- * or under a single top-level folder).
- */
-export async function installExtensionFromStoreZip(
-  buffer: Buffer,
-  extensionsDir: string,
-): Promise<InstallResult> {
-  if (buffer.length > MAX_EXTENSION_STORE_ZIP_BYTES) {
-    return {
-      ok: false,
-      error: `Extension zip exceeds maximum size (${MAX_EXTENSION_STORE_ZIP_BYTES} bytes)`,
-    };
-  }
-
-  const zip = new AdmZip(buffer);
-  const entries = zip
-    .getEntries()
-    .filter((e) => !e.isDirectory && e.entryName && !isIgnorableZipEntry(e.entryName));
-  const safeEntries = entries.filter((e) => isSafeZipPath(e.entryName));
-  if (safeEntries.length === 0) {
-    return { ok: false, error: 'Zip is empty or invalid' };
-  }
-  if (safeEntries.length > MAX_EXTENSION_ZIP_ENTRIES) {
-    return {
-      ok: false,
-      error: `Extension zip exceeds maximum entry count (${MAX_EXTENSION_ZIP_ENTRIES})`,
-    };
-  }
-
-  const names = safeEntries.map((e) => e.entryName.replace(/\\/g, '/'));
-  const manifestPaths = names.filter((n) => /(^|\/)xopc\.extension\.json$/i.test(n));
-  if (manifestPaths.length === 0) {
-    return { ok: false, error: 'Zip must contain xopc.extension.json' };
-  }
-  const shallow = manifestPaths.filter((n) => n.split('/').filter(Boolean).length <= 2);
-  if (shallow.length === 0) {
-    return {
-      ok: false,
-      error:
-        'xopc.extension.json is nested too deeply; use a zip with manifest at archive root or one folder (e.g. my-ext/xopc.extension.json)',
-    };
-  }
-  shallow.sort((a, b) => a.length - b.length);
-  const stripPrefix = inferExtensionStripPrefix(shallow[0]);
-  if (stripPrefix) {
-    const prefixNorm = stripPrefix.replace(/\\/g, '/');
-    const outside = names.filter((n) => !n.startsWith(prefixNorm) && !isIgnorableZipEntry(n));
-    if (outside.length > 0) {
-      return {
-        ok: false,
-        error: `Invalid zip: expected all files under "${prefixNorm.replace(/\/$/, '')}/", but found "${outside[0]}".`,
-      };
-    }
-  }
-
-  const tmpRoot = mkdtempSync(join(tmpdir(), 'xopc-ext-zip-'));
-  const destResolved = resolve(tmpRoot);
-  let totalUncompressedBytes = 0;
-  try {
-    for (const e of safeEntries) {
-      const norm = e.entryName.replace(/\\/g, '/');
-      let rel: string;
-      if (stripPrefix) {
-        const prefixNorm = stripPrefix.replace(/\\/g, '/');
-        if (!norm.startsWith(prefixNorm)) {
-          return {
-            ok: false,
-            error: `Zip entry outside extension prefix "${prefixNorm.replace(/\/$/, '')}": ${norm}`,
-          };
-        }
-        rel = norm.slice(prefixNorm.length).replace(/^\//, '');
-      } else {
-        rel = norm;
-      }
-      if (!rel || rel.includes('..')) {
-        return { ok: false, error: `Refusing unsafe zip entry path: ${e.entryName}` };
-      }
-      const targetPath = join(tmpRoot, rel);
-      const resolvedTarget = resolve(targetPath);
-      if (!resolvedTarget.startsWith(destResolved + sep) && resolvedTarget !== destResolved) {
-        return {
-          ok: false,
-          error: `Refusing unsafe zip path (possible traversal): ${e.entryName}`,
-        };
-      }
-      if (e.header.size > MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES) {
-        return {
-          ok: false,
-          error: `Extension zip exceeds maximum uncompressed size (${MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES} bytes)`,
-        };
-      }
-      const data = e.getData();
-      totalUncompressedBytes += data.length;
-      if (totalUncompressedBytes > MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES) {
-        return {
-          ok: false,
-          error: `Extension zip exceeds maximum uncompressed size (${MAX_EXTENSION_ZIP_UNCOMPRESSED_BYTES} bytes)`,
-        };
-      }
-      mkdirSync(dirname(targetPath), { recursive: true });
-      writeFileSync(targetPath, data);
-    }
-
-    if (!existsSync(join(tmpRoot, 'xopc.extension.json'))) {
-      return { ok: false, error: 'Extracted content is missing xopc.extension.json' };
-    }
-
-    return await installFromDirectory(tmpRoot, extensionsDir);
-  } finally {
-    try {
-      rmSync(tmpRoot, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  }
 }
 
 /**

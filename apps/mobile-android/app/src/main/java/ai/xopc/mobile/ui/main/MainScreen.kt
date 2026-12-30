@@ -2095,7 +2095,6 @@ private class MainContentScope(
       loading = true,
       failed = false,
       connectorsFailed = false,
-      pluginsFailed = false,
       devicesFailed = false,
     )
     suspend fun <T> safeFetch(block: suspend () -> T): Result<T> = try {
@@ -2105,19 +2104,16 @@ private class MainContentScope(
     } catch (error: Exception) {
       Result.failure(error)
     }
-    val (connRes, pluginRes, devRes) = coroutineScope {
+    val (connRes, devRes) = coroutineScope {
       val connectorsDeferred = async { safeFetch { latestLoadCapabilities("connections") } }
-      val pluginsDeferred = async { safeFetch { latestLoadCapabilities("plugins") } }
       val devicesDeferred = async { safeFetch { latestLoadCapabilityDevices() } }
-      Triple(connectorsDeferred.await(), pluginsDeferred.await(), devicesDeferred.await())
+      connectorsDeferred.await() to devicesDeferred.await()
     }
     if (latestGatewayScope != gatewayScope) return@LaunchedEffect
     val connFailed = connRes.isFailure
-    val pluginFailed = pluginRes.isFailure
     val devFailed = devRes.isFailure
-    val anySuccess = !connFailed || !pluginFailed || !devFailed
+    val anySuccess = !connFailed || !devFailed
     val connPage = connRes.getOrNull()
-    val pluginPage = pluginRes.getOrNull()
     val devicesVal = devRes.getOrNull()
     if (anySuccess) {
       connectAppsLastLoadedAtMs = android.os.SystemClock.elapsedRealtime()
@@ -2125,14 +2121,11 @@ private class MainContentScope(
     connectAppsSummary = connectAppsSummary.copy(
       connectors = connPage?.items ?: connectAppsSummary.connectors,
       connectorsOrigin = connPage?.origin ?: connectAppsSummary.connectorsOrigin,
-      plugins = pluginPage?.items ?: connectAppsSummary.plugins,
-      pluginsOrigin = pluginPage?.origin ?: connectAppsSummary.pluginsOrigin,
       devices = devicesVal ?: connectAppsSummary.devices,
       loading = false,
       loaded = connectAppsSummary.loaded || anySuccess,
       failed = !anySuccess && !connectAppsSummary.loaded,
       connectorsFailed = connFailed,
-      pluginsFailed = pluginFailed,
       devicesFailed = devFailed,
     )
   }

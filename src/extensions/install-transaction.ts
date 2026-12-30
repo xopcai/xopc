@@ -9,9 +9,8 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
-import { containedPath } from './agent-plugins/contained-path.js';
+import { containedPath } from './contained-path.js';
 import {
-  installExtensionFromStoreZip,
   installFromLocal,
   installFromNpm,
   isSafeExtensionId,
@@ -153,17 +152,6 @@ async function stageExtensionInstall(
     rmSync(stagingRoot, { recursive: true, force: true });
     throw error;
   }
-}
-
-/** Extract, validate, install dependencies, and import-check an extension away from its live path. */
-export async function stageExtensionStoreZip(
-  buffer: Buffer,
-  extensionsDir: string,
-): Promise<StagedExtensionInstall> {
-  return stageExtensionInstall(
-    extensionsDir,
-    (stagingRoot) => installExtensionFromStoreZip(buffer, stagingRoot),
-  );
 }
 
 export async function stageExtensionNpm(

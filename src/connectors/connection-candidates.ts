@@ -97,8 +97,8 @@ function matchesCatalogDescription(tokens: readonly string[], definition: Return
   return tokens.some(token => haystack.has(token));
 }
 
-// Explicit non-Composio / Store-plugin / native-channel services should resolve via
-// native channels, Store plugins, or MCP discovery rather than falling back to unrelated
+// Explicit non-Composio / Store-connector / native-channel services should resolve via
+// native channels, Store connectors, or MCP discovery rather than falling back to unrelated
 // generic Composio domain aliases.
 const EXPLICIT_EXTERNAL_SERVICE_PATTERN = /\b(?:feishu|lark|dingtalk|yuque|notion|todoist|wecom|wps|weixin|wechat|telegram)\b|飞书|钉钉|语雀|企业微信|企微|微信|电报/i;
 

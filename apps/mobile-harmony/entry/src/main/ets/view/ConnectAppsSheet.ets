@@ -12,7 +12,6 @@ import {
   filterCapabilityItems,
   filterDeviceCapabilities,
   isConnectorConnected,
-  isPluginInstalled,
   matchesCustomMcpQuery,
   XopcConnectAppsViewModel,
 } from '../viewmodel/connectAppsViewModel';
@@ -29,7 +28,6 @@ const CATEGORY_CHIPS: ConnectAppsCategoryChip[] = [
   { id: 'all', label: $r('app.string.connect_apps_cat_all') },
   { id: 'device', label: $r('app.string.connect_apps_cat_device') },
   { id: 'connections', label: $r('app.string.connect_apps_cat_connectors') },
-  { id: 'plugins', label: $r('app.string.connect_apps_cat_plugins') },
 ];
 
 @ComponentV2
@@ -44,7 +42,6 @@ export struct XopcConnectAppsSheet {
   @Local selectedCategory: string = 'all';
   @Local searchQuery: string = '';
   @Local detailItem?: XopcCapabilityItem;
-  @Local detailCategory: string = 'connections';
   @Local detailOpen: boolean = false;
   @Local detailExpanded: boolean = false;
   private pendingChatPrompt: string = '';
@@ -63,24 +60,20 @@ export struct XopcConnectAppsSheet {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
   }
 
-  private openCapabilityDetail(item: XopcCapabilityItem, category: string): void {
+  private openCapabilityDetail(item: XopcCapabilityItem): void {
     if (this.detailOpen) return;
     this.getUIContext().getFocusController().clearFocus();
-    this.detailCategory = category;
     this.detailItem = item;
     this.detailExpanded = false;
     this.detailOpen = true;
   }
 
   private openCustomMcpSetup(): void {
-    this.openCapabilityDetail(
-      {
-        id: 'mcp:setup',
-        name: this.getLabel($r('app.string.connect_apps_add_custom_mcp')),
-        group: 'available',
-      },
-      'connections',
-    );
+    this.openCapabilityDetail({
+      id: 'mcp:setup',
+      name: this.getLabel($r('app.string.connect_apps_add_custom_mcp')),
+      group: 'available',
+    });
   }
 
   private async handleToggleDeviceCapability(cap: XopcReportedCapability): Promise<void> {
@@ -100,20 +93,12 @@ export struct XopcConnectAppsSheet {
     return filterCapabilityItems(this.store.visibleConnections, this.searchQuery);
   }
 
-  private filteredPlugins(): XopcCapabilityItem[] {
-    return filterCapabilityItems(this.store.plugins, this.searchQuery);
-  }
-
   private filteredDeviceCapabilities(): XopcReportedCapability[] {
     return filterDeviceCapabilities(this.store.deviceCapabilities, this.searchQuery);
   }
 
   private filteredConnectedConnectors(): XopcCapabilityItem[] {
     return filterCapabilityItems(this.store.connectedConnectors, this.searchQuery);
-  }
-
-  private filteredInstalledPlugins(): XopcCapabilityItem[] {
-    return filterCapabilityItems(this.store.installedPlugins, this.searchQuery);
   }
 
   private filteredEnabledDeviceCapabilities(): XopcReportedCapability[] {
@@ -128,46 +113,38 @@ export struct XopcConnectAppsSheet {
     );
   }
 
-  private ctaLabel(category: string, item: XopcCapabilityItem): Resource {
-    const state = classifyConnectCapability(category, item);
+  private ctaLabel(item: XopcCapabilityItem): Resource {
+    const state = classifyConnectCapability('connections', item);
     if (state === 'disabled') return $r('app.string.capability_disabled');
     if (state === 'attention') return $r('app.string.connect_apps_action_attention');
     if (state === 'configured') return $r('app.string.capability_configured');
-    if (category === 'connections') {
-      return isConnectorConnected(item)
-        ? $r('app.string.capability_connected')
-        : $r('app.string.capability_action_connect');
-    }
-    return isPluginInstalled(item)
-      ? $r('app.string.capability_installed')
-      : $r('app.string.capability_action_install');
+    return isConnectorConnected(item)
+      ? $r('app.string.capability_connected')
+      : $r('app.string.capability_action_connect');
   }
 
-  private ctaBackground(category: string, item: XopcCapabilityItem): Resource {
-    const state = classifyConnectCapability(category, item);
+  private ctaBackground(item: XopcCapabilityItem): Resource {
+    const state = classifyConnectCapability('connections', item);
     if (state === 'disabled') return this.colors.grouped;
     if (state === 'attention') return this.colors.warningFill;
     if (state === 'configured') return this.colors.grouped;
-    const active = category === 'connections' ? isConnectorConnected(item) : isPluginInstalled(item);
-    return active ? this.colors.grouped : this.colors.input;
+    return isConnectorConnected(item) ? this.colors.grouped : this.colors.input;
   }
 
-  private ctaForeground(category: string, item: XopcCapabilityItem): Resource {
-    const state = classifyConnectCapability(category, item);
+  private ctaForeground(item: XopcCapabilityItem): Resource {
+    const state = classifyConnectCapability('connections', item);
     if (state === 'disabled') return this.colors.secondary;
     if (state === 'attention') return this.colors.warningForeground;
     if (state === 'configured') return this.colors.secondary;
-    const active = category === 'connections' ? isConnectorConnected(item) : isPluginInstalled(item);
-    return active ? this.colors.secondary : this.colors.foreground;
+    return isConnectorConnected(item) ? this.colors.secondary : this.colors.foreground;
   }
 
   @Builder
   detailSheet() {
     if (this.detailItem) {
       XopcCapabilityPanelView({
-        category: this.detailCategory,
-        itemId: this.detailItem.targetId && this.detailCategory !== 'connections'
-          ? this.detailItem.targetId : this.detailItem.id,
+        category: 'connections',
+        itemId: this.detailItem.id,
         itemName: this.detailItem.name,
         description: this.detailItem.description ?? '',
         iconUrl: this.detailItem.iconUrl ?? '',
@@ -287,27 +264,16 @@ export struct XopcConnectAppsSheet {
   }
 
   @Builder
-  capabilityRow(item: XopcCapabilityItem, category: string, showKindPill: boolean) {
+  capabilityRow(item: XopcCapabilityItem) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 12 }) {
-        XopcCapabilityLogo({ category, iconUrl: item.iconUrl ?? '', label: item.name, extent: 42 })
+        XopcCapabilityLogo({ category: 'connections', iconUrl: item.iconUrl ?? '', label: item.name, extent: 42 })
         Column({ space: 3 }) {
-          Row({ space: 6 }) {
-            Text(item.name)
-              .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .flexShrink(1)
-              .textAlign(TextAlign.Start)
-            if (showKindPill) {
-              Text(category === 'connections'
-                ? $r('app.string.connect_apps_kind_connector')
-                : $r('app.string.connect_apps_kind_plugin'))
-                .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                .backgroundColor(this.colors.grouped).borderRadius(6).maxLines(1)
-                .flexShrink(0)
-            }
-          }.width('100%').alignItems(VerticalAlign.Center)
+          Text(item.name)
+            .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+            .width('100%').textAlign(TextAlign.Start)
           if (item.description && item.description.trim().length > 0) {
             Text(item.description)
               .fontSize(12.5).fontColor(this.colors.secondary)
@@ -316,18 +282,18 @@ export struct XopcConnectAppsSheet {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
-        Text(this.ctaLabel(category, item))
+        Text(this.ctaLabel(item))
           .fontSize(12.5).fontWeight(FontWeight.Medium)
-          .fontColor(this.ctaForeground(category, item))
+          .fontColor(this.ctaForeground(item))
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .backgroundColor(this.ctaBackground(category, item))
+          .backgroundColor(this.ctaBackground(item))
           .borderRadius(999).maxLines(1)
           .flexShrink(0)
       }.width('100%').alignItems(VerticalAlign.Center).padding(12)
-    }.id('connect-apps-item-' + category + '-' + item.id).width('100%').padding(0)
+    }.id('connect-apps-item-connections-' + item.id).width('100%').padding(0)
       .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16))
       .clipShape(this.colors.cornerClip(16)).clickEffect(xopcClickEffect())
-      .onClick((): void => { this.openCapabilityDetail(item, category); })
+      .onClick((): void => { this.openCapabilityDetail(item); })
   }
 
   @Builder
@@ -472,7 +438,7 @@ export struct XopcConnectAppsSheet {
           ListItem() { this.partialErrorRow() }
         }
         ForEach(this.filteredConnections(), (item: XopcCapabilityItem): void => {
-          ListItem() { this.capabilityRow(item, 'connections', false) }
+          ListItem() { this.capabilityRow(item) }
         }, (item: XopcCapabilityItem): string => 'conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
         if (this.shouldShowAddCustomMcp()) {
           ListItem() { this.addCustomMcpRow() }
@@ -488,40 +454,8 @@ export struct XopcConnectAppsSheet {
             })
           }
         }
-      } else if (this.selectedCategory === 'plugins') {
-        if (this.store.pluginsError && this.store.plugins.length === 0) {
-          ListItem() {
-            XopcErrorState({
-              error: 'LOAD_FAILED',
-              context: 'collection',
-              compact: true,
-              actionLabel: $r('app.string.capability_retry'),
-              onAction: (): void => { void this.store.load(true); },
-            })
-          }
-        } else {
-          if (this.store.pluginsError) {
-            ListItem() { this.partialErrorRow() }
-          }
-          if (this.filteredPlugins().length === 0) {
-            ListItem() {
-              XopcEmptyHint({
-                message: this.searchQuery.trim().length > 0
-                  ? $r('app.string.capability_no_matches')
-                  : $r('app.string.capability_empty'),
-                actionLabel: this.searchQuery.trim().length > 0 ? $r('app.string.capability_clear') : '',
-                centered: true,
-                onAction: (): void => { this.searchQuery = ''; },
-              })
-            }
-          } else {
-            ForEach(this.filteredPlugins(), (item: XopcCapabilityItem): void => {
-              ListItem() { this.capabilityRow(item, 'plugins', false) }
-            }, (item: XopcCapabilityItem): string => 'plug:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
-          }
-        }
       } else {
-        // All view: Connectors + Plugins (+ matching device capabilities & custom MCP when searching)
+        // All view: Connectors (+ matching device capabilities & custom MCP when searching)
         if (this.store.hasPartialError) {
           ListItem() { this.partialErrorRow() }
         }
@@ -529,17 +463,11 @@ export struct XopcConnectAppsSheet {
           || (this.searchQuery.trim().length > 0 && this.shouldShowAddCustomMcp())) {
           ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_connectors')) }
           ForEach(this.filteredConnections(), (item: XopcCapabilityItem): void => {
-            ListItem() { this.capabilityRow(item, 'connections', true) }
+            ListItem() { this.capabilityRow(item) }
           }, (item: XopcCapabilityItem): string => 'all-conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
           if (this.searchQuery.trim().length > 0 && this.shouldShowAddCustomMcp()) {
             ListItem() { this.addCustomMcpRow() }
           }
-        }
-        if (this.filteredPlugins().length > 0) {
-          ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_plugins')) }
-          ForEach(this.filteredPlugins(), (item: XopcCapabilityItem): void => {
-            ListItem() { this.capabilityRow(item, 'plugins', true) }
-          }, (item: XopcCapabilityItem): string => 'all-plug:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
         }
         if (this.searchQuery.trim().length > 0 && this.filteredDeviceCapabilities().length > 0) {
           ListItem() { this.sectionLabel($r('app.string.connect_apps_cat_device')) }
@@ -547,7 +475,7 @@ export struct XopcConnectAppsSheet {
             ListItem() { this.deviceCapabilityRow(cap) }
           }, (cap: XopcReportedCapability): string => 'all-dev:' + cap.name + ':' + cap.allowed)
         }
-        if (this.filteredConnections().length === 0 && this.filteredPlugins().length === 0
+        if (this.filteredConnections().length === 0
           && (this.searchQuery.trim().length === 0
             || (this.filteredDeviceCapabilities().length === 0 && !this.shouldShowAddCustomMcp()))) {
           if (this.store.hasPartialError && this.searchQuery.trim().length === 0) {
@@ -599,15 +527,8 @@ export struct XopcConnectAppsSheet {
         if (this.filteredConnectedConnectors().length > 0) {
           ListItem() { this.sectionLabel($r('app.string.connect_apps_section_external')) }
           ForEach(this.filteredConnectedConnectors(), (item: XopcCapabilityItem): void => {
-            ListItem() { this.capabilityRow(item, 'connections', false) }
+            ListItem() { this.capabilityRow(item) }
           }, (item: XopcCapabilityItem): string => 'inst-conn:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
-        }
-
-        if (this.filteredInstalledPlugins().length > 0) {
-          ListItem() { this.sectionLabel($r('app.string.connect_apps_section_plugins')) }
-          ForEach(this.filteredInstalledPlugins(), (item: XopcCapabilityItem): void => {
-            ListItem() { this.capabilityRow(item, 'plugins', false) }
-          }, (item: XopcCapabilityItem): string => 'inst-plug:' + item.id + ':' + item.group + ':' + (item.status ?? '') + ':' + (item.iconUrl ?? '').slice(-48))
         }
 
         if (this.filteredEnabledDeviceCapabilities().length > 0) {
@@ -618,7 +539,6 @@ export struct XopcConnectAppsSheet {
         }
 
         if (this.filteredConnectedConnectors().length === 0
-          && this.filteredInstalledPlugins().length === 0
           && this.filteredEnabledDeviceCapabilities().length === 0) {
           ListItem() {
             XopcEmptyHint({

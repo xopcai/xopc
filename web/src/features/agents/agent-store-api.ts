@@ -33,7 +33,7 @@ export interface StoreAgentPackageMeta {
   routines?: StoreAgentRoutineSummary[];
   dependencies?: {
     skills?: StoreAgentDependencyRef[];
-    plugins?: StoreAgentDependencyRef[];
+    connectors?: StoreAgentDependencyRef[];
     apps?: StoreAgentDependencyRef[];
   };
   specialties?: string[];
@@ -43,7 +43,7 @@ export interface StoreAgentPackageMeta {
 }
 
 export interface StoreAgentDependencyStatus {
-  kind: 'plugin' | 'skill' | 'app';
+  kind: 'connector' | 'skill' | 'app';
   name: string;
   displayName?: string;
   required: boolean;

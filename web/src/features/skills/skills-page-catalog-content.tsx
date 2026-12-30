@@ -1,4 +1,3 @@
-import { pluginSkillUnavailable } from '@/features/skills/plugin-skill-owner';
 import { SkillGridCard, skillCardActionClassName } from '@/features/skills/skill-grid-card';
 
 import { FindSkillsButton } from '@/features/skills/find-skills-button';
@@ -7,7 +6,6 @@ import { PageTabs } from '@/components/ui/page-tabs';
 import { SkillCatalogCardSkeleton } from '@/features/skills/skills-page-primitives';
 import { SKILL_LIST_SKELETON_KEYS } from '@/features/skills/skills-page.constants';
 import type { SkillsPageVm } from '@/features/skills/use-skills-page';
-import { cn } from '@/lib/cn';
 
 type Props = Pick<
   SkillsPageVm,
@@ -111,7 +109,6 @@ export function SkillsPageCatalogContent(p: Props) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {catalogDisplayRows.map((row) => {
             const enabled = resolveSkillEnabled(row);
-            const unavailable = pluginSkillUnavailable(row);
             const presentation = skillPresentation(row);
             return (
               <SkillGridCard
@@ -119,10 +116,10 @@ export function SkillsPageCatalogContent(p: Props) {
                 name={presentation.displayName}
                 description={presentation.description}
                 category={row.category}
-                metadata={row.plugin?.title ?? row.plugin?.name ?? sourceLabel(row)}
+                metadata={sourceLabel(row)}
                 onOpen={() => void openSkillDetail(row)}
                 action={
-                  !enabled && !unavailable ? (
+                  !enabled ? (
                     <Button
                       type="button"
                       variant="secondary"
@@ -137,14 +134,12 @@ export function SkillsPageCatalogContent(p: Props) {
                     <Button
                       type="button"
                       variant="secondary"
-                      className={cn(skillCardActionClassName, unavailable && 'text-amber-800 dark:text-amber-300')}
-                      aria-label={`${unavailable ? (row.plugin?.authorizationStatus === 'required' ? sk.authorize : sk.managePlugin) : sk.previewUseInChat} ${presentation.displayName}`}
+                      className={skillCardActionClassName}
+                      aria-label={`${sk.previewUseInChat} ${presentation.displayName}`}
                       disabled={usingSkillInChatName === row.name || togglingSkillName === row.name}
                       onClick={() => void onUseSkillInChat({ name: row.name, source: 'catalog' })}
                     >
-                      {unavailable
-                        ? row.plugin?.authorizationStatus === 'required' ? sk.authorize : sk.managePlugin
-                        : usingSkillInChatName === row.name ? sk.previewUseInChatBusy : sk.previewUseInChat}
+                      {usingSkillInChatName === row.name ? sk.previewUseInChatBusy : sk.previewUseInChat}
                     </Button>
                   )
                 }

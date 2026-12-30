@@ -2205,7 +2205,6 @@ class MainScreenTest {
             category == "connections" -> form("account", "Account", "authorize")
             category == "agents" -> form("name", "Name", "save")
             category == "channels" -> form("scope", "Scope", "pair")
-            category == "plugins" -> form("enabled", "Plugin", "start")
             else -> {
               if (input?.optString("action") == "save") savedSkill = input.getJSONObject("values").getString("enabled")
               JSONObject().put("fields", JSONArray().put(JSONObject().put("id", "enabled").put("type", "toggle")
@@ -2222,9 +2221,9 @@ class MainScreenTest {
             else -> "available"
           }
           ai.xopc.mobile.gateway.CapabilityPage(
-            if (category == "plugins") listOf(
-              ai.xopc.mobile.gateway.CapabilityItem("meeting-plugin", "Meeting Plugin", "Plan and prepare meetings.", "installed", iconUrl = logo),
-              ai.xopc.mobile.gateway.CapabilityItem("document-plugin", "Document Plugin", group = "available"),
+            if (category == "connections") listOf(
+              ai.xopc.mobile.gateway.CapabilityItem("meeting-connector", "Meeting Connector", "Plan and prepare meetings.", "connected", iconUrl = logo),
+              ai.xopc.mobile.gateway.CapabilityItem("document-connector", "Document Connector", group = "available"),
             ) else listOf(ai.xopc.mobile.gateway.CapabilityItem(category, "Meeting $category", group = group, iconUrl = logo)),
           )
         })
@@ -2235,32 +2234,35 @@ class MainScreenTest {
     composeTestRule.waitUntil(5000) {
       composeTestRule.onAllNodesWithTag("chat-sidebar").fetchSemanticsNodes().isEmpty()
     }
-    selectCapability("plugins")
-    assertCapabilityTitle(R.string.capability_plugins)
-    composeTestRule.onNodeWithTag("capability-row-meeting-plugin").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("capability-row-meeting-plugin").performTouchInput { swipeLeft() }
-    composeTestRule.onNodeWithTag("capability-row-meeting-plugin").assertIsDisplayed()
+    selectCapability("connections")
+    assertCapabilityTitle(R.string.capability_connections)
+    composeTestRule.onNodeWithTag("capability-row-meeting-connector").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("capability-row-meeting-connector").performTouchInput { swipeLeft() }
+    composeTestRule.onNodeWithTag("capability-row-meeting-connector").assertIsDisplayed()
     composeTestRule.onNodeWithTag("capability-row-skills").assertDoesNotExist()
     composeTestRule.onNodeWithTag("capability-panel-close").assertDoesNotExist()
     composeTestRule.onNodeWithTag("capability-refresh").assertDoesNotExist()
     composeTestRule.waitUntil(5000) {
       composeTestRule.onAllNodesWithTag("capability-brand-loaded", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
-    captureCategory("plugins")
-    composeTestRule.onNodeWithTag("capability-row-meeting-plugin").performClick()
-    composeTestRule.onNodeWithTag("capability-panel-start").assertIsDisplayed()
+    captureCategory("connections")
+    composeTestRule.onNodeWithTag("capability-row-meeting-connector").performClick()
+    composeTestRule.onNodeWithTag("capability-panel-authorize").assertIsDisplayed()
     composeTestRule.onNodeWithTag("capability-panel-close").performClick()
     composeTestRule.onNodeWithTag("capability-open-search").performClick()
     composeTestRule.onNodeWithTag("capability-search").performTextInput("Meeting")
-    composeTestRule.onNodeWithTag("capability-row-document-plugin").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("capability-row-document-connector").assertDoesNotExist()
     composeTestRule.onNodeWithTag("capability-discover").assertDoesNotExist()
     composeTestRule.onNodeWithTag("capability-search-clear").performClick()
-    composeTestRule.onNodeWithTag("capability-row-document-plugin").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("capability-row-document-connector").assertIsDisplayed()
     composeTestRule.onNodeWithTag("capability-search-close").performClick()
     for (kind in listOf("skills", "connections", "agents", "channels")) {
       selectCapability(kind)
-      composeTestRule.onNodeWithTag("capability-row-$kind").assertIsDisplayed()
-      composeTestRule.onNodeWithTag("capability-row-meeting-plugin").assertDoesNotExist()
+      val expectedRow = if (kind == "connections") "capability-row-meeting-connector" else "capability-row-$kind"
+      composeTestRule.onNodeWithTag(expectedRow).assertIsDisplayed()
+      if (kind != "connections") {
+        composeTestRule.onNodeWithTag("capability-row-meeting-connector").assertDoesNotExist()
+      }
       if (kind == "skills") {
         val setup = composeTestRule.onNodeWithTag("capability-add-$kind").assertIsDisplayed()
         assertTrue(setup.fetchSemanticsNode().boundsInRoot.right >=
@@ -2484,13 +2486,13 @@ class MainScreenTest {
         })
       }
     }
-    selectCapability("plugins")
-    assertCapabilityTitle(R.string.capability_plugins)
-    val catalog = composeTestRule.onNodeWithTag("capability-catalog-plugins")
+    selectCapability("connections")
+    assertCapabilityTitle(R.string.capability_connections)
+    val catalog = composeTestRule.onNodeWithTag("capability-catalog-connections")
     catalog.performTouchInput { swipeLeft() }
-    assertCapabilityTitle(R.string.capability_plugins)
+    assertCapabilityTitle(R.string.capability_connections)
     catalog.performTouchInput { swipeUp() }
-    composeTestRule.onNodeWithTag("capability-row-plugins-0").assertIsNotDisplayed()
+    composeTestRule.onNodeWithTag("capability-row-connections-0").assertIsNotDisplayed()
     selectCapability("skills")
     assertCapabilityTitle(R.string.capability_skills)
     composeTestRule.onNodeWithTag("capability-loading").assertIsDisplayed()

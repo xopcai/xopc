@@ -2,7 +2,7 @@ import { existsSync } from 'fs';
 import { readFile, readdir } from 'fs/promises';
 import { join } from 'path';
 import { resolveExtensionsDir } from '../config/paths.js';
-import { containedPath } from './agent-plugins/contained-path.js';
+import { containedPath } from './contained-path.js';
 import { isSafeExtensionId } from './install.js';
 import { getExtensionLockfileManager } from './lockfile.js';
 

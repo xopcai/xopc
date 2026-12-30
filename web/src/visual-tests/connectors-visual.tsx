@@ -7,8 +7,6 @@ import { ConnectorServiceDialog } from '@/features/connectors/connector-service-
 import { InstalledConnectorDetailDialog } from '@/features/connectors/components/installed-connector-detail-dialog';
 import { CustomMcpServersSection } from '@/features/connectors/components/custom-mcp-servers-section';
 import { InstalledConnectorRow } from '@/features/connectors/components/installed-connector-row';
-import { InstalledPluginConnectionRow } from '@/features/connectors/components/installed-plugin-connection-row';
-import type { ExtensionApiRow } from '@/features/extensions/types';
 import { normalizeMcpSettingsFromConfig } from '@/features/connectors/mcp/mcp-config-api';
 import type { ConnectorDefinition, ConnectorInstance } from '@/features/connectors/connectors-api';
 import { messages } from '@/i18n/messages';
@@ -43,17 +41,9 @@ const connector: ConnectorDefinition = {
 export function Fixture() {
   const [draft, setDraft] = useState(buildInitialDraft(connector));
   if (params.get('stage') === 'connected') {
-    const extension: ExtensionApiRow = {
-      id: 'plugin:dingtalk', pluginId: 'dingtalk', format: 'agent-plugin', name: 'dingtalk', source: 'agent-plugin',
-      active: false, activationEligible: false, hasUi: false, installationState: 'preparing', authorizationStatus: 'not_required',
-      branding: { iconUrl: '/connector-icons/dingtalk-mark.svg', iconSha256: 'fixture' },
-      setup: { authorizations: [{ id: 'account', title: '钉钉', servers: ['dingtalk'], methods: [] }], userConfig: {}, tasks: [] },
-      components: { skills: [], mcp: [] },
-    };
     return <main className="min-h-screen bg-surface-base p-4 sm:p-8"><div className="mx-auto grid max-w-6xl gap-4 sm:grid-cols-2 xl:grid-cols-3">
       <InstalledConnectorRow instance={{ instanceId: 'deepwiki', displayName: 'DeepWiki', connectionStatus: 'connected', usage: {} } as ConnectorInstance}
         onOpenDetails={() => {}} t={messages('zh').connectorsSettings} />
-      <InstalledPluginConnectionRow extension={extension} language="zh" onOpen={() => {}} />
     </div></main>;
   }
   if (params.get('stage') === 'custom') {

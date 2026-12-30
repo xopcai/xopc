@@ -30,7 +30,7 @@ import {
 } from '../agent/skills/marketplace/adapters/store/store-api-client.js';
 import { resolveSkillsDir } from '../config/paths.js';
 import type { Config } from '../config/schema.js';
-import { AgentPluginStore } from '../extensions/agent-plugins/store.js';
+import { listConnectorInstances } from '../connectors/instances.js';
 import type { AutomationService } from '../automations/service/automation-service.js';
 import { createLogger } from '../utils/logger.js';
 import { normalizeAgentId, validateAgentIdForNewAgent } from './id.js';
@@ -73,7 +73,7 @@ export class AgentStoreError extends Error {
 }
 
 export interface AgentDependencyStatusItem {
-  kind: 'plugin' | 'skill' | 'app';
+  kind: 'connector' | 'skill' | 'app';
   name: string;
   displayName?: string;
   required: boolean;
@@ -554,17 +554,21 @@ export class AgentStoreService {
   private resolveDependencyStatus(deps: StoreAgentDependencies | undefined): AgentDependencyStatusItem[] {
     if (!deps) return [];
     const items: AgentDependencyStatusItem[] = [];
-    const pluginStore = new AgentPluginStore();
-    const installedPlugins = new Map(pluginStore.list().map((p) => [p.id, p]));
+    const connectorInstances = listConnectorInstances(this.deps.getConfig());
     const skillsDir = resolveSkillsDir();
 
-    const checkList = (list: StoreAgentDependencyRef[] | undefined, kind: 'plugin' | 'skill' | 'app') => {
+    const checkList = (list: StoreAgentDependencyRef[] | undefined, kind: 'connector' | 'skill' | 'app') => {
       for (const dep of list ?? []) {
         let status: 'installed' | 'missing' | 'needs_auth' = 'missing';
-        if (kind === 'plugin') {
-          const found = installedPlugins.get(dep.name);
-          if (found) {
-            status = found.readiness === 'ready' ? 'installed' : 'needs_auth';
+        if (kind === 'connector') {
+          const matches = connectorInstances.filter((instance) => instance.connectorId === dep.name);
+          if (matches.length > 0) {
+            const ready = matches.some((instance) =>
+              instance.enabled
+              && !['failed', 'disabled', 'not_configured', 'unauthorized', 'degraded'].includes(instance.status)
+              && !['missing', 'expired', 'unauthorized'].includes(instance.authStatus ?? ''),
+            );
+            status = ready ? 'installed' : 'needs_auth';
           }
         } else if (kind === 'skill') {
           if (existsSync(join(skillsDir, dep.name, 'SKILL.md'))) {
@@ -586,7 +590,7 @@ export class AgentStoreService {
       }
     };
 
-    checkList(deps.plugins, 'plugin');
+    checkList(deps.connectors, 'connector');
     checkList(deps.skills, 'skill');
     checkList(deps.apps, 'app');
     return items;

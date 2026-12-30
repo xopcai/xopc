@@ -1013,7 +1013,6 @@ struct AppRootView: View {
         case automations = "more-automations"
         case notes = "more-notes"
         case library = "more-library"
-        case plugins = "more-capability-plugins"
         case skills = "more-capability-skills"
         case connections = "more-capability-connections"
         case devices = "more-capability-devices"
@@ -1026,7 +1025,6 @@ struct AppRootView: View {
 
         var capabilityCategory: CapabilityCategory? {
             switch self {
-            case .plugins: .plugins
             case .skills: .skills
             case .connections: .connections
             case .devices: .devices
@@ -1331,7 +1329,6 @@ struct AppRootView: View {
         let purple = colorScheme == .dark ? Color(red: 0.80, green: 0.71, blue: 1) : Color(red: 0.36, green: 0.25, blue: 0.64)
         let purpleFill = colorScheme == .dark ? Color(red: 0.17, green: 0.14, blue: 0.25) : Color(red: 0.95, green: 0.92, blue: 1)
         let presentation: (icon: String, colors: (Color, Color)) = switch category {
-        case .plugins: ("MorePlugins", (mobileTheme.action, mobileTheme.accentSoft))
         case .skills: ("MoreSkills", (mobileTheme.warningForeground, mobileTheme.warningFill))
         case .connections: ("MoreConnections", (mobileTheme.success, mobileTheme.successSoft))
         case .devices: ("MoreDevices", (mobileTheme.secondary, mobileTheme.input))

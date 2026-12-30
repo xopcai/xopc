@@ -240,8 +240,8 @@ struct MobileTabNavigationTests {
         let state = makeAppState()
         state.switchTab(.library)
 
-        // All 6 flattened capability categories route with exact initialCategory.
-        for category in ["plugins", "skills", "connections", "devices", "agents", "channels"] {
+        // All 5 flattened capability categories route with exact initialCategory.
+        for category in ["skills", "connections", "devices", "agents", "channels"] {
             state.popToRoot(in: .library)
             state.openSidebarDestination(.capabilities(initialCategory: category))
             #expect(state.selectedTab == .library)

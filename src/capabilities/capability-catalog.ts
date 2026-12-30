@@ -6,14 +6,12 @@ import { isBundledChannelExtension } from '../channels/bundled-channel-extension
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
 import { listProjectedConnectorInstances } from '../connectors/status-projection.js';
-import { listAgentPluginInventory } from '../extensions/agent-plugins/inventory.js';
-import { fetchRegistry } from '../extensions/marketplace.js';
 import { assistantAgentId } from '../assistant/repository.js';
 import type { Config } from '../config/schema.js';
-import { buildExtensionMetadataSnapshot, resolveExtensionLoaderOptionsFromConfig, type ExtensionMetadataSnapshot } from '../extensions/extension-metadata-snapshot.js';
+import type { ExtensionMetadataSnapshot } from '../extensions/extension-metadata-snapshot.js';
 import { isManagedConnectorServer } from '../connectors/materialize.js';
 
-export const mobileCapabilityCategories = ['plugins', 'skills', 'connections', 'agents', 'channels'] as const;
+export const mobileCapabilityCategories = ['skills', 'connections', 'agents', 'channels'] as const;
 export type MobileCapabilityCategory = typeof mobileCapabilityCategories[number];
 
 type Group = 'installed' | 'available' | 'connected' | 'configured' | 'disabled' | 'attention' | 'assistant' | 'expert';
@@ -60,58 +58,13 @@ const channelIcons = new Map([
 
 export type CapabilityCatalogSource = {
   config: Config;
-  extensions?: ReadonlyArray<{ id: string; manifest: { id: string; name: string; description?: string; version?: string } }>;
-  skills: ReadonlyArray<{ directoryId: string; name: string; description?: string; enabled?: boolean; plugin?: { id: string };
+  skills: ReadonlyArray<{ directoryId: string; name: string; description?: string; enabled?: boolean;
     localizations?: Partial<Record<Locale, { displayName?: string; description?: string }>> }>;
   channelSnapshot?: ExtensionMetadataSnapshot;
   runningChannels?: ReadonlySet<string>;
 };
 
 export type CapabilityChannelState = Pick<CapabilityCatalogSource, 'channelSnapshot' | 'runningChannels'>;
-
-async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise<CapabilityCatalogPage> {
-  const installed = new Map<string, MobileCapabilityRow>();
-  const discovered = source.extensions ?? source.channelSnapshot?.discovered
-    ?? buildExtensionMetadataSnapshot(resolveExtensionLoaderOptionsFromConfig(source.config), source.config).discovered;
-  for (const extension of discovered) {
-    if (isBundledChannelExtension(extension.id)) continue;
-    const { id, name, description, version } = extension.manifest;
-    installed.set(id, { id, name, description, version, group: 'installed', status: 'ready' });
-  }
-  for (const plugin of listAgentPluginInventory()) {
-    const id = plugin.provenance?.packageName ?? plugin.pluginId;
-    const labels = plugin.localizations?.[locale];
-    const group: Group = plugin.installationState === 'preparing' || plugin.authorizationStatus === 'required'
-      || plugin.readiness === 'blocked' || plugin.readiness === 'setup_required' ? 'attention'
-      : plugin.activationEligible === false ? 'disabled' : 'installed';
-    const status: CapabilityHealthStatus = plugin.installationState === 'preparing' ? 'not_installed'
-      : plugin.authorizationStatus === 'required' ? 'auth_expired'
-      : plugin.readiness === 'blocked' || plugin.readiness === 'setup_required' ? 'account_missing'
-      : plugin.activationEligible === false ? 'disabled' : 'ready';
-    installed.set(id, {
-      id, name: labels?.displayName ?? plugin.name, description: labels?.description ?? plugin.description,
-      iconUrl: plugin.branding?.iconUrl,
-      version: plugin.version,
-      group,
-      status,
-      ...(id !== plugin.pluginId ? { targetId: plugin.pluginId } : {}),
-    });
-  }
-
-  const { extensions } = await fetchRegistry();
-  const available = extensions.flatMap((entry): MobileCapabilityRow[] => {
-    if (entry.packageType !== 'plugin') return [];
-    const local = installed.get(entry.id);
-    if (local) {
-      local.iconUrl ??= entry.branding?.iconUrl;
-      return [];
-    }
-    const labels = entry.localizations?.[locale];
-    return [{ id: entry.id, name: labels?.displayName ?? entry.name,
-      description: labels?.description ?? entry.description, version: entry.version, group: 'available', status: 'not_installed', iconUrl: entry.branding?.iconUrl }];
-  });
-  return { items: [...installed.values(), ...available] };
-}
 
 async function connections(config: Config, locale: Locale): Promise<CapabilityCatalogPage> {
   const definitions = listConnectorCatalog(config);
@@ -179,17 +132,12 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
 export async function listCapabilities(source: CapabilityCatalogSource, category: MobileCapabilityCategory, language: string): Promise<CapabilityCatalogPage> {
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
   switch (category) {
-    case 'plugins':
-      return plugins(source, locale);
     case 'skills': {
-      const pluginIcons = new Map(source.skills.some(entry => entry.plugin)
-        ? listAgentPluginInventory().map(plugin => [plugin.pluginId, plugin.branding?.iconUrl]) : []);
       return { items: source.skills.map(entry => ({
         id: entry.directoryId, name: entry.localizations?.[locale]?.displayName ?? entry.name,
         description: entry.localizations?.[locale]?.description ?? entry.description,
         group: entry.enabled === false ? 'disabled' : 'installed',
         status: entry.enabled === false ? 'disabled' : 'ready',
-        iconUrl: entry.plugin ? pluginIcons.get(entry.plugin.id) : undefined,
       })) };
     }
     case 'connections':

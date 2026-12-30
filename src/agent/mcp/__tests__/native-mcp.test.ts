@@ -26,7 +26,7 @@ it('projects native configuration and host secrets without leaking host markers'
     docs: { type: 'streamable-http', url: 'https://example.com/mcp', headers: {
       Authorization: { xopcSecretRef: { provider: 'docs', fieldKey: 'token' } },
     }, exposure: 'deferred', toolExposure: { hidden: 'hidden' }, timeout: 30,
-    oauth: { clientId: 'public-client', callbackPort: 8787 }, xopcPlugin: { id: 'docs' } },
+    oauth: { clientId: 'public-client', callbackPort: 8787 }, xopcManagedMeta: { id: 'docs' } },
   } } } as unknown as Config, state);
   expect(prepared.errors).toEqual([]);
   expect(prepared.servers).toEqual([{ name: 'docs', source: 'xopc.json', scope: 'extension', config: {

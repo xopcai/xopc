@@ -1132,7 +1132,6 @@
     <string name="project_add_item">添加到项目</string>
     <string name="project_save_error">项目保存失败</string>
     <string name="capability_disabled">已停用</string>
-    <string name="capability_plugins">插件</string>
     <string name="capability_skills">技能</string>
     <string name="capability_connections">连接</string>
     <string name="capability_devices">设备</string>
@@ -1166,7 +1165,6 @@
     <string name="capability_action_connect">去连接</string>
     <string name="capability_action_install">一键安装</string>
     <string name="capability_action_inspect">去排查</string>
-    <string name="capability_search_plugins">检索并安装插件</string>
     <string name="capability_skill_market">技能市场</string>
     <string name="capability_search_installed_skills">搜索已安装技能</string>
     <string name="capability_agent_setup_prompt">帮我创建一个助手或专家，先问我要做什么。</string>
@@ -1790,17 +1788,12 @@
   <string name="cloud_access_revoked_hint">当前账号的云端访问已暂停。</string>
   <string name="connect_apps_title">连接应用</string>
   <string name="connect_apps_connected_pill">已连接 %1$d 项</string>
-  <string name="connect_apps_installed_title">已连接与插件</string>
+  <string name="connect_apps_installed_title">已连接</string>
   <string name="connect_apps_tab_all">全部</string>
   <string name="connect_apps_tab_device">此设备</string>
   <string name="connect_apps_tab_connections">连接器</string>
-  <string name="connect_apps_tab_plugins">插件</string>
-  <string name="connect_apps_kind_connector">连接器</string>
-  <string name="connect_apps_kind_plugin">插件</string>
   <string name="connect_apps_cta_connect">连接</string>
-  <string name="connect_apps_cta_install">安装</string>
   <string name="connect_apps_cta_connected">已连接</string>
-  <string name="connect_apps_cta_installed">已安装</string>
   <string name="connect_apps_cta_attention">需处理</string>
   <string name="connect_apps_cta_allow">允许</string>
   <string name="connect_apps_cta_enabled">已开启</string>
@@ -1810,9 +1803,8 @@
   <string name="connect_apps_device_toggle_error">暂时无法更新设备权限，请重试。</string>
   <string name="connect_apps_add_custom_mcp">添加自定义 MCP</string>
   <string name="connect_apps_add_custom_mcp_desc">连接自定义 MCP 服务地址</string>
-  <string name="connect_apps_search_placeholder">搜索连接器、插件和设备能力</string>
+  <string name="connect_apps_search_placeholder">搜索连接器和设备能力</string>
   <string name="connect_apps_installed_connectors">外部连接器</string>
-  <string name="connect_apps_installed_plugins">已安装插件</string>
   <string name="connect_apps_installed_device">此设备已开启</string>
   <string name="connect_apps_installed_empty">暂未连接任何应用或设备能力</string>
   <string name="connect_apps_back">返回</string>

@@ -43,14 +43,10 @@ class ConnectAppsSummaryTest {
   fun summarizesConnectedCountsAndSidebarPreviewTilesAccurately() {
     val connectors = listOf(
       CapabilityItem("github", "GitHub", "Code repos", "connected", iconUrl = "/connector-icons/github.svg", status = "ready"),
+      CapabilityItem("slack", "Slack", "Team chat", "connected", status = "ready"),
       CapabilityItem("gmail", "Gmail", "Mail", "attention", iconUrl = "/connector-icons/gmail.svg", status = "auth_expired"),
       CapabilityItem("notion", "Notion", "Docs", "available", status = "account_missing"),
       CapabilityItem("mcp:setup", "Add MCP", "Custom", "available"),
-    )
-    val plugins = listOf(
-      CapabilityItem("meeting", "Meeting", "Notes", "installed", iconUrl = "/connector-icons/meeting.svg", status = "ready"),
-      CapabilityItem("calendar-sync", "Calendar Sync", "Sync", "installed", status = "ready"),
-      CapabilityItem("docs", "Docs", "Docs plugin", "available", status = "not_installed"),
     )
     val device = ConnectedDevice(
       id = "phone-1",
@@ -69,21 +65,18 @@ class ConnectAppsSummaryTest {
     val summary = ConnectAppsSummary(
       connectors = connectors,
       connectorsOrigin = "https://gw.example.com",
-      plugins = plugins,
-      pluginsOrigin = "https://gw.example.com",
       devices = DeviceConnections(currentDeviceId = "phone-1", devices = listOf(device)),
       loaded = true,
     )
 
-    // 2 connected/attention connectors + 2 installed plugins + 1 enabled device capability = 5
-    assertEquals(5, summary.connectedCount)
+    // 3 connected/attention connectors + 1 enabled device capability = 4
+    assertEquals(4, summary.connectedCount)
     assertTrue(summary.hasAnyEnabledDeviceCapability)
-    assertEquals(3, summary.visibleConnectors.size)
-    assertEquals(listOf("github", "gmail"), summary.connectedConnectors.map { it.id })
-    assertEquals(listOf("meeting", "calendar-sync"), summary.installedPlugins.map { it.id })
+    assertEquals(4, summary.visibleConnectors.size)
+    assertEquals(listOf("github", "slack", "gmail"), summary.connectedConnectors.map { it.id })
 
-    // Preview tiles cap at 3: ready connectors -> ready plugins -> enabled devices -> attention items
-    assertEquals(listOf("conn:github", "plugin:meeting", "plugin:calendar-sync"), summary.previewTiles.map { it.id })
+    // Preview tiles cap at 3: ready connectors -> enabled devices -> attention connectors
+    assertEquals(listOf("conn:github", "conn:slack", "device:mobile.calendar.query_events"), summary.previewTiles.map { it.id })
     assertEquals("/connector-icons/github.svg", summary.previewTiles.first().iconUrl)
     assertEquals("https://gw.example.com", summary.previewTiles.first().origin)
   }
@@ -91,41 +84,30 @@ class ConnectAppsSummaryTest {
   @Test
   fun classifiesDisabledConfiguredAndAttentionConsistentlyAcrossView2AndBadges() {
     val disabledConnector = CapabilityItem("jira", "Jira", "Issues", "disabled", status = "disabled")
-    val installedButDisabledPlugin = CapabilityItem("old-sync", "Old Sync", "Sync", "installed", status = "disabled")
     val configuredConnector = CapabilityItem("linear", "Linear", "Tasks", "configured", status = null)
-    val configuredInstalledPlugin = CapabilityItem("needs-acct", "Needs Acct", "Plugin", "installed", status = "account_missing")
-    val attentionPluginWithNullStatus = CapabilityItem("voice-bridge", "Voice Bridge", "Voice", "attention", status = null)
     val attentionConnector = CapabilityItem("gmail", "Gmail", "Mail", "attention", status = "auth_expired")
-    val disabledPlugin = CapabilityItem("legacy-plugin", "Legacy", "Old", "disabled", status = null)
     val availableConnector = CapabilityItem("slack", "Slack", "Chat", "available", status = "account_missing")
-    val availablePlugin = CapabilityItem("wiki", "Wiki", "Docs", "available", status = "not_installed")
 
     assertEquals(ConnectAppCapabilityState.Disabled, classifyConnectAppCapability(disabledConnector, CapabilityCategory.Connections))
-    assertEquals(ConnectAppCapabilityState.Disabled, classifyConnectAppCapability(installedButDisabledPlugin, CapabilityCategory.Plugins))
     assertEquals(ConnectAppCapabilityState.Configured, classifyConnectAppCapability(configuredConnector, CapabilityCategory.Connections))
-    assertEquals(ConnectAppCapabilityState.Configured, classifyConnectAppCapability(configuredInstalledPlugin, CapabilityCategory.Plugins))
-    assertEquals(ConnectAppCapabilityState.Attention, classifyConnectAppCapability(attentionPluginWithNullStatus, CapabilityCategory.Plugins))
-    assertEquals(ConnectAppCapabilityState.Disabled, classifyConnectAppCapability(disabledPlugin, CapabilityCategory.Plugins))
+    assertEquals(ConnectAppCapabilityState.Attention, classifyConnectAppCapability(attentionConnector, CapabilityCategory.Connections))
     assertEquals(ConnectAppCapabilityState.Available, classifyConnectAppCapability(availableConnector, CapabilityCategory.Connections))
-    assertEquals(ConnectAppCapabilityState.Available, classifyConnectAppCapability(availablePlugin, CapabilityCategory.Plugins))
 
     val summary = ConnectAppsSummary(
       connectors = listOf(disabledConnector, configuredConnector, attentionConnector, availableConnector),
-      plugins = listOf(attentionPluginWithNullStatus, installedButDisabledPlugin, configuredInstalledPlugin, disabledPlugin, availablePlugin),
       loaded = true,
     )
 
-    // Only Ready and Attention count toward connected/installed totals (matching iOS & Harmony)
+    // Only Ready and Attention count toward connected totals (matching iOS & Harmony)
     assertEquals(listOf("gmail"), summary.connectedConnectors.map { it.id })
-    assertEquals(listOf("voice-bridge"), summary.installedPlugins.map { it.id })
-    assertEquals(2, summary.connectedCount)
+    assertEquals(1, summary.connectedCount)
 
     // Attention items still appear in preview tiles when no ready items/devices fill all 3 slots
-    assertEquals(listOf("conn:gmail", "plugin:voice-bridge"), summary.previewTiles.map { it.id })
+    assertEquals(listOf("conn:gmail"), summary.previewTiles.map { it.id })
   }
 
   @Test
-  fun fillsPreviewTilesWithEnabledDeviceCapabilitiesWhenConnectorsAndPluginsUnderThree() {
+  fun fillsPreviewTilesWithEnabledDeviceCapabilitiesWhenConnectorsUnderThree() {
     val connector = CapabilityItem("github", "GitHub", "Repos", "connected", status = "ready")
     val device = ConnectedDevice(
       id = "phone-1",
@@ -162,12 +144,10 @@ class ConnectAppsSummaryTest {
     val partialFailure = ConnectAppsSummary(
       loaded = true,
       connectorsFailed = true,
-      pluginsFailed = false,
       devicesFailed = false,
     )
     assertTrue(partialFailure.hasAnySourceFailure)
     assertTrue(partialFailure.connectorsFailed)
-    assertFalse(partialFailure.pluginsFailed)
     assertFalse(partialFailure.devicesFailed)
     assertFalse(ConnectAppsSummary(loaded = true).hasAnySourceFailure)
 

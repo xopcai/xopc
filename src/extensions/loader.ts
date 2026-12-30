@@ -44,7 +44,7 @@ import { ManifestRegistry } from './manifest-registry.js';
 import { normalizeExtensionManifest } from './normalize-manifest.js';
 import { checkEngineCompatibility } from './engine-check.js';
 import { ensureExtensionProdDependencies, needsExtensionProdDependencies } from './install.js';
-import { containedPath } from './agent-plugins/contained-path.js';
+import { containedPath } from './contained-path.js';
 import { PACKAGE_VERSION } from '../package-version.js';
 import { ExtensionApiImpl, createExtensionLogger, createPathResolver } from './api.js';
 import { validateSpeechProviderContracts } from './speech-provider-contracts.js';

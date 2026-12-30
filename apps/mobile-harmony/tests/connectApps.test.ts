@@ -35,7 +35,6 @@ import {
   filterDeviceCapabilities,
   isCapabilityDisabled,
   isConnectorConnected,
-  isPluginInstalled,
   matchesCustomMcpQuery,
   needsCapabilityAttention,
   selectConnectAppsPreviewItems,
@@ -68,16 +67,7 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
       { id: 'c5', name: 'CustomMCP', group: 'configured', status: 'account_missing' },
       { id: 'c6', name: 'DisabledConn', group: 'disabled', status: 'disabled' },
       { id: 'mcp:setup', name: 'Add MCP', group: 'connected', status: 'ready' },
-    ];
-    const plugins: XopcCapabilityItem[] = [
-      { id: 'p1', name: 'Weather', group: 'installed', iconUrl: 'https://example.com/weather.png' },
-      { id: 'p2', name: 'Jira', group: 'available', status: 'not_installed' },
-      { id: 'p3', name: 'GitHub', group: 'installed', iconUrl: 'https://example.com/github.png' },
-      { id: 'p4', name: 'DisabledTool', group: 'disabled' },
-      { id: 'p5', name: 'PreparingTool', group: 'attention', status: 'not_installed' },
-      { id: 'p6', name: 'BlockedTool', group: 'attention', status: 'account_missing' },
-      { id: 'p7', name: 'ConfiguredPlugin', group: 'configured', status: 'account_missing' },
-      { id: 'p8', name: 'InstalledMissingAcct', group: 'installed', status: 'account_missing' },
+      { id: 'c7', name: 'GitHub', group: 'connected', iconUrl: 'https://example.com/github.png' },
     ];
 
     expect(effectiveCapabilityStatus('connections', connections[0])).toBe('ready');
@@ -94,34 +84,21 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(needsCapabilityAttention('connections', connections[4])).toBe(false);
     expect(isConnectorConnected(connections[6])).toBe(false);
 
-    // Disabled items are explicitly flagged disabled and excluded from connected/installed counts
+    // Disabled items are explicitly flagged disabled and excluded from connected counts
     expect(isCapabilityDisabled('connections', connections[5])).toBe(true);
     expect(isConnectorConnected(connections[5])).toBe(false);
     expect(needsCapabilityAttention('connections', connections[5])).toBe(false);
 
-    expect(isPluginInstalled(plugins[0])).toBe(true);
-    expect(isPluginInstalled(plugins[1])).toBe(false);
-    expect(isCapabilityDisabled('plugins', plugins[3])).toBe(true);
-    expect(isPluginInstalled(plugins[3])).toBe(false);
-    expect(isPluginInstalled(plugins[4])).toBe(true);
-    expect(needsCapabilityAttention('plugins', plugins[4])).toBe(true);
-    expect(isPluginInstalled(plugins[5])).toBe(true);
-    expect(needsCapabilityAttention('plugins', plugins[5])).toBe(true);
-    expect(classifyConnectCapability('plugins', plugins[6])).toBe('configured');
-    expect(isPluginInstalled(plugins[6])).toBe(false);
-    expect(classifyConnectCapability('plugins', plugins[7])).toBe('configured');
-    expect(isPluginInstalled(plugins[7])).toBe(false);
-
-    // Ready connectors -> ready plugins -> enabled devices -> attention items (cap 3)
-    const preview = selectConnectAppsPreviewItems(connections, plugins, [], 3);
+    // Ready connectors -> enabled devices -> attention connectors (cap 3)
+    const preview = selectConnectAppsPreviewItems(connections, [], 3);
     expect(preview.map((item) => `${item.category}:${item.id}`)).toEqual([
       'connections:c1',
-      'plugins:p1',
-      'plugins:p3',
+      'connections:c7',
+      'connections:c3',
     ]);
   });
 
-  it('fills sidebar preview tiles with enabled device capabilities when connectors/plugins < 3', () => {
+  it('fills sidebar preview tiles with enabled device capabilities when connectors < 3', () => {
     const connections: XopcCapabilityItem[] = [
       { id: 'c1', name: 'Notion', group: 'connected', iconUrl: 'https://example.com/notion.png' },
     ];
@@ -132,7 +109,7 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
       { name: 'mobile.file.pick', title: 'Files', titleZh: '文件', allowed: true },
     ];
 
-    const preview = selectConnectAppsPreviewItems(connections, [], caps, 3);
+    const preview = selectConnectAppsPreviewItems(connections, caps, 3);
     expect(preview.map((item) => `${item.category}:${item.id}`)).toEqual([
       'connections:c1',
       'device:mobile.calendar.query_events',
@@ -165,20 +142,11 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
   });
 
   it('optimistically updates device capability with targeted reload and preserves generation guard', async () => {
-    mockLoadCapabilities.mockImplementation(async (category: string) => {
-      if (category === 'connections') {
-        return {
-          items: [
-            { id: 'conn-1', name: 'Notion', group: 'connected', iconUrl: 'https://example.com/n.png' },
-            { id: 'conn-2', name: 'Gmail', group: 'available' },
-          ],
-        };
-      }
-      return {
-        items: [
-          { id: 'plug-1', name: 'Search', group: 'installed', iconUrl: 'https://example.com/s.png' },
-        ],
-      };
+    mockLoadCapabilities.mockResolvedValue({
+      items: [
+        { id: 'conn-1', name: 'Notion', group: 'connected', iconUrl: 'https://example.com/n.png' },
+        { id: 'conn-2', name: 'Gmail', group: 'available' },
+      ],
     });
     const baseDevice = {
       id: 'dev-1',
@@ -203,16 +171,14 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     await vm.load();
     expect(vm.loaded).toBe(true);
     expect(vm.connectedConnectors).toHaveLength(1);
-    expect(vm.installedPlugins).toHaveLength(1);
     expect(vm.enabledDeviceCapabilities).toHaveLength(1);
-    expect(vm.connectedTotalCount).toBe(3);
+    expect(vm.connectedTotalCount).toBe(2);
     expect(vm.previewItems.map((i) => `${i.category}:${i.id}`)).toEqual([
       'connections:conn-1',
-      'plugins:plug-1',
       'device:mobile.calendar.query_events',
     ]);
 
-    // Targeted reload succeeds without re-fetching remote connectors/plugins
+    // Targeted reload succeeds without re-fetching remote connectors
     mockLoadCapabilities.mockClear();
     mockLoadDeviceConnections.mockResolvedValueOnce({
       currentDeviceId: 'dev-1',
@@ -253,11 +219,8 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
   });
 
   it('tracks per-source errors and preserves cached data on offline refresh', async () => {
-    mockLoadCapabilities.mockImplementation(async (category: string) => {
-      if (category === 'connections') {
-        return { items: [{ id: 'conn-1', name: 'Notion', group: 'connected' }] };
-      }
-      throw new Error('PLUGINS_OFFLINE');
+    mockLoadCapabilities.mockResolvedValueOnce({
+      items: [{ id: 'conn-1', name: 'Notion', group: 'connected' }],
     });
     mockLoadDeviceConnections.mockRejectedValueOnce(new Error('DEVICES_OFFLINE'));
 
@@ -266,7 +229,6 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(vm.loaded).toBe(true);
     expect(vm.error).toBe('');
     expect(vm.connectionsError).toBe(false);
-    expect(vm.pluginsError).toBe(true);
     expect(vm.devicesError).toBe(true);
     expect(vm.hasPartialError).toBe(true);
     expect(vm.connections).toHaveLength(1);
@@ -278,7 +240,6 @@ describe('ConnectAppsViewModel & unified Connect Apps sheet', () => {
     expect(vm.loaded).toBe(true);
     expect(vm.connections).toHaveLength(1);
     expect(vm.connectionsError).toBe(true);
-    expect(vm.pluginsError).toBe(true);
     expect(vm.devicesError).toBe(true);
     expect(vm.error).toBe('LOAD_FAILED');
   });

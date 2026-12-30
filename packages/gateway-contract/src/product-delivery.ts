@@ -224,8 +224,6 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
         'capabilities/connectors': '/capabilities/connectors',
         skills: '/capabilities/skills',
         'capabilities/skills': '/capabilities/skills',
-        extensions: '/capabilities/extensions',
-        'capabilities/extensions': '/capabilities/extensions',
         'capabilities/devices': '/capabilities/devices',
         'capabilities/voice': '/settings/capabilities/models?configure=speech',
         'capabilities/image': '/settings/capabilities/models?configure=image',

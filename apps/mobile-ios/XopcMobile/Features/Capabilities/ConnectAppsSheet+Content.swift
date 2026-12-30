@@ -52,8 +52,6 @@ extension ConnectAppsSheet {
             return store.devicesFailed
         case .connections:
             return store.connectionsFailed
-        case .plugins:
-            return store.pluginsFailed
         }
     }
 
@@ -90,8 +88,6 @@ extension ConnectAppsSheet {
                     deviceTabContent
                 case .connections:
                     connectionsTabContent
-                case .plugins:
-                    pluginsTabContent
                 }
             }
             .padding(.horizontal, 16)
@@ -105,7 +101,6 @@ extension ConnectAppsSheet {
     @ViewBuilder
     var allTabContent: some View {
         let matchedConnections = filteredItems(store.visibleConnections, query: trimmedDiscoverQuery)
-        let matchedPlugins = filteredItems(store.plugins, query: trimmedDiscoverQuery)
         let matchedDeviceCaps = trimmedDiscoverQuery.isEmpty
             ? []
             : filteredDeviceCapabilities(store.deviceCapabilities, query: trimmedDiscoverQuery)
@@ -114,16 +109,10 @@ extension ConnectAppsSheet {
         if !matchedConnections.isEmpty || showAddMCP {
             sectionTitle("connect_apps_tab_connections")
             ForEach(matchedConnections) { item in
-                capabilityRow(item, category: .connections, showKindBadge: true)
+                capabilityRow(item)
             }
             if showAddMCP {
                 addCustomMcpRow
-            }
-        }
-        if !matchedPlugins.isEmpty {
-            sectionTitle("connect_apps_tab_plugins")
-            ForEach(matchedPlugins) { item in
-                capabilityRow(item, category: .plugins, showKindBadge: true)
             }
         }
         if !matchedDeviceCaps.isEmpty {
@@ -132,7 +121,7 @@ extension ConnectAppsSheet {
                 deviceCapabilityRow(cap)
             }
         }
-        if matchedConnections.isEmpty, matchedPlugins.isEmpty, matchedDeviceCaps.isEmpty, !showAddMCP, !store.isLoading, !store.loadError {
+        if matchedConnections.isEmpty, matchedDeviceCaps.isEmpty, !showAddMCP, !store.isLoading, !store.loadError {
             emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
                 query = ""
             }
@@ -177,7 +166,7 @@ extension ConnectAppsSheet {
     var connectionsTabContent: some View {
         let matched = filteredItems(store.visibleConnections, query: trimmedDiscoverQuery)
         ForEach(matched) { item in
-            capabilityRow(item, category: .connections, showKindBadge: false)
+            capabilityRow(item)
         }
         let showAddMCP = trimmedDiscoverQuery.isEmpty || matchesCustomMCP(query: trimmedDiscoverQuery)
         if showAddMCP {
@@ -186,20 +175,6 @@ extension ConnectAppsSheet {
         if matched.isEmpty, !showAddMCP, !store.isLoading, !store.loadError {
             emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
                 query = ""
-            }
-        }
-    }
-
-    @ViewBuilder
-    var pluginsTabContent: some View {
-        let matched = filteredItems(store.plugins, query: trimmedDiscoverQuery)
-        if matched.isEmpty, !store.isLoading, !store.loadError {
-            emptySearchState(hasQuery: !trimmedDiscoverQuery.isEmpty) {
-                query = ""
-            }
-        } else {
-            ForEach(matched) { item in
-                capabilityRow(item, category: .plugins, showKindBadge: false)
             }
         }
     }
@@ -232,19 +207,12 @@ extension ConnectAppsSheet {
                 deviceErrorBanner
 
                 let connectors = filteredItems(store.connectedConnectors, query: trimmedInstalledQuery)
-                let plugins = filteredItems(store.installedPlugins, query: trimmedInstalledQuery)
                 let deviceCaps = filteredDeviceCapabilities(store.enabledDeviceCapabilities, query: trimmedInstalledQuery)
 
                 if !connectors.isEmpty {
                     sectionTitle("connect_apps_section_external_connectors")
                     ForEach(connectors) { item in
-                        capabilityRow(item, category: .connections, showKindBadge: false)
-                    }
-                }
-                if !plugins.isEmpty {
-                    sectionTitle("connect_apps_section_installed_plugins")
-                    ForEach(plugins) { item in
-                        capabilityRow(item, category: .plugins, showKindBadge: false)
+                        capabilityRow(item)
                     }
                 }
                 if !deviceCaps.isEmpty {
@@ -253,7 +221,7 @@ extension ConnectAppsSheet {
                         installedDeviceCapabilityRow(cap)
                     }
                 }
-                if connectors.isEmpty, plugins.isEmpty, deviceCaps.isEmpty, !(store.isLoading && !store.hasLoadedOnce), !store.loadError {
+                if connectors.isEmpty, deviceCaps.isEmpty, !(store.isLoading && !store.hasLoadedOnce), !store.loadError {
                     if trimmedInstalledQuery.isEmpty {
                         MobileEmptyState(
                             message: AppLocalization.string("connect_apps_installed_empty", locale: locale),

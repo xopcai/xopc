@@ -8,7 +8,6 @@ export type ProductSectionId =
   | 'capabilities-connectors'
   | 'capabilities-devices'
   | 'capabilities-channels'
-  | 'capabilities-extensions'
   | 'apps-library'
   | 'me-overview';
 
@@ -42,7 +41,7 @@ const spaceSections = [
   { id: 'space-library', domain: 'space', path: '/notes' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
-export const CAPABILITY_SECTIONS = ['extensions', 'skills', 'connectors', 'devices', 'agents', 'channels'] as const;
+export const CAPABILITY_SECTIONS = ['skills', 'connectors', 'devices', 'agents', 'channels'] as const;
 export type CapabilitySection = typeof CAPABILITY_SECTIONS[number];
 
 const capabilitySections = CAPABILITY_SECTIONS.map((section) => ({
@@ -128,7 +127,7 @@ export const FLAT_SIDEBAR_NAV_ENTRIES: readonly FlatNavEntry[] = [
   { id: 'nav:work-tasks', sectionId: 'work-tasks', group: 'work', path: '/tasks' },
   { id: 'nav:space-library', sectionId: 'space-library', group: 'space', path: '/notes' },
   { id: 'nav:apps-library', sectionId: 'apps-library', group: 'apps', path: '/apps' },
-  { id: 'nav:capabilities', sectionId: 'capabilities-extensions', group: 'capabilities', path: '/capabilities/extensions' },
+  { id: 'nav:capabilities', sectionId: 'capabilities-skills', group: 'capabilities', path: '/capabilities/skills' },
 ] as const;
 
 export const MOBILE_PRIMARY_SECTIONS: readonly ProductSectionId[] = [

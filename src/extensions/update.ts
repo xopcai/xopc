@@ -1,21 +1,13 @@
 /**
- * Post-update extension sync — refresh lockfile-managed npm / store extensions.
+ * Post-update extension sync — refresh lockfile-managed npm extensions.
  */
 
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import semver from 'semver';
 
-import {
-  downloadExtensionStoreZipBuffer,
-  resolveExtensionZipDownloadUrl,
-  resolveExtensionsStoreBaseUrl,
-  verifyStoreArtifactSha256,
-} from '../agent/skills/marketplace/adapters/store/store-api-client.js';
 import type { Config } from '../config/schema.js';
 import { resolveBundledExtensionsDir, resolveExtensionsDir } from '../config/paths.js';
-import { loadConfig } from '../config/loader.js';
 import type { UpdateChannel } from '../infra/update-channels.js';
 import { createLogger } from '../utils/logger.js';
 import type { InstallResult } from './install.js';
@@ -24,7 +16,6 @@ import {
   finalizeStagedExtensionInstall,
   rollbackStagedExtensionInstall,
   stageExtensionNpm,
-  stageExtensionStoreZip,
   type StagedExtensionInstall,
 } from './install-transaction.js';
 import {
@@ -32,7 +23,6 @@ import {
   getExtensionLockfileManager,
   type ExtensionLockEntry,
 } from './lockfile.js';
-import * as marketplace from './marketplace.js';
 
 const log = createLogger('ExtensionUpdate');
 
@@ -120,9 +110,8 @@ function readInstalledExtensionVersion(targetDir: string, extensionId: string): 
   }
 }
 
-async function resolveNpmPackageForId(extensionId: string): Promise<string | undefined> {
-  const found = await marketplace.findExtension(extensionId);
-  return found?.npmPackage;
+async function resolveNpmPackageForId(_extensionId: string): Promise<string | undefined> {
+  return undefined;
 }
 
 async function upsertNpmExtensionLock(
@@ -132,9 +121,8 @@ async function upsertNpmExtensionLock(
   spec: string,
 ): Promise<void> {
   if (!result.extensionId) return;
-  const reg = await marketplace.findExtension(result.extensionId);
-  const resolved = reg?.npmPackage ?? spec;
-  let ver = reg?.version ?? '0.0.0';
+  const resolved = spec;
+  let ver = '0.0.0';
   try {
     const raw = readFileSync(join(targetDir, result.extensionId, MANIFEST), 'utf-8');
     const m = JSON.parse(raw) as { version?: string };
@@ -151,49 +139,6 @@ async function upsertNpmExtensionLock(
     installedIntegrity: computeExtensionDirectoryIntegrity(join(targetDir, result.extensionId)),
     ...installedSnapshots(targetDir, result.extensionId),
   });
-}
-
-async function installExtensionFromStoreWithLock(params: {
-  storeBase: string;
-  packageName: string;
-  expectedExtensionId: string;
-  version?: string;
-  targetDir: string;
-  lock: ReturnType<typeof getExtensionLockfileManager>;
-}): Promise<{ ok: true; extensionId: string; version: string } | { ok: false; error: string }> {
-  try {
-    const { downloadUrl, version, sha256 } = await resolveExtensionZipDownloadUrl(
-      params.storeBase,
-      params.packageName,
-      params.version,
-    );
-    const buf = await downloadExtensionStoreZipBuffer(params.storeBase, downloadUrl);
-    verifyStoreArtifactSha256(buf, sha256);
-    const transaction = await stageExtensionStoreZip(buf, params.targetDir);
-    if (transaction.extensionId !== params.expectedExtensionId) {
-      rollbackStagedExtensionInstall(transaction);
-      return {
-        ok: false,
-        error: `Expected extension ${params.expectedExtensionId}, received ${transaction.extensionId}`,
-      };
-    }
-    await commitStagedWithLock(transaction, params.lock, () => params.lock.upsert(
-      transaction.extensionId,
-      {
-        name: transaction.extensionId,
-        version,
-        resolved: params.packageName,
-        source: 'store',
-        artifactUrl: downloadUrl,
-        integrity: `sha256-${createHash('sha256').update(buf).digest('base64')}`,
-        installedIntegrity: computeExtensionDirectoryIntegrity(transaction.targetDir),
-        ...installedSnapshots(params.targetDir, transaction.extensionId),
-      },
-    ));
-    return { ok: true, extensionId: transaction.extensionId, version };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
 }
 
 function listBundledExtensionIds(): Set<string> {
@@ -246,46 +191,12 @@ async function updateSingleExtension(params: {
   extensionId: string;
   entry: ExtensionLockEntry;
   targetDir: string;
-  storeBase: string;
   lock: ReturnType<typeof getExtensionLockfileManager>;
   timeoutMs?: number;
   logger?: ExtensionUpdateLogger;
 }): Promise<ExtensionUpdateTask> {
-  const { extensionId, entry, targetDir, storeBase, lock, timeoutMs, logger } = params;
+  const { extensionId, entry, targetDir, lock, timeoutMs, logger } = params;
   const currentVersion = readInstalledExtensionVersion(targetDir, extensionId);
-
-  if (entry.source === 'store') {
-    const pkgName = entry.resolved?.trim() || extensionId;
-    const result = await installExtensionFromStoreWithLock({
-      storeBase,
-      packageName: pkgName,
-      expectedExtensionId: extensionId,
-      targetDir,
-      lock,
-    });
-    if (result.ok === false) {
-      logger?.error?.(`Failed to update ${extensionId}: ${result.error}`);
-      return {
-        extensionId,
-        status: 'error',
-        message: result.error,
-        currentVersion,
-      };
-    }
-    const nextVersion = result.version;
-    const status =
-      currentVersion && nextVersion && currentVersion === nextVersion ? 'unchanged' : 'updated';
-    return {
-      extensionId,
-      status,
-      currentVersion,
-      nextVersion,
-      message:
-        status === 'unchanged'
-          ? `${extensionId} is up to date (${currentVersion}).`
-          : `Updated ${extensionId}: ${currentVersion ?? 'unknown'} -> ${nextVersion}.`,
-    };
-  }
 
   if (entry.source !== 'npm') {
     return {
@@ -353,9 +264,7 @@ export async function updateNpmInstalledExtensions(params: {
   logger?: ExtensionUpdateLogger;
 }): Promise<{ tasks: ExtensionUpdateTask[]; status: 'ok' | 'error' | 'skipped' }> {
   const logger = params.logger ?? {};
-  const config = params.config ?? loadConfig();
   const targetDir = resolveExtensionsDir();
-  const storeBase = resolveExtensionsStoreBaseUrl(config);
   const lock = getExtensionLockfileManager();
   const data = await lock.load();
 
@@ -394,7 +303,6 @@ export async function updateNpmInstalledExtensions(params: {
       extensionId,
       entry,
       targetDir,
-      storeBase,
       lock,
       timeoutMs: params.timeoutMs,
       logger,

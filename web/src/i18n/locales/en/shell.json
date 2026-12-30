@@ -19,7 +19,6 @@
     "connectors": "Connections",
     "channels": "Channels",
     "agents": "Agents",
-    "extensions": "Plugins",
     "logs": "Diagnostic logs",
     "settingsAppearance": "Preferences",
     "settingsOverview": "Overview",
@@ -56,7 +55,6 @@
       "capabilities-connectors": "Connections",
       "capabilities-devices": "Devices",
       "capabilities-channels": "Channels",
-      "capabilities-extensions": "Plugins",
       "apps-library": "Apps",
       "me-overview": "Memory"
     },
@@ -372,7 +370,6 @@
     "routes": {
       "chatSubtitle": "Open chat",
       "agentsSubtitle": "Manage agents and their capabilities",
-      "extensionsSubtitle": "Discover and manage plugins",
       "localAppsSubtitle": "Build, schedule, and pin your personal apps across desktop and mobile",
       "usageSubtitle": "Review AI calls, tokens, and estimated cost",
       "logsSubtitle": "Gateway diagnostic logs",

@@ -32,6 +32,8 @@ class MessageActionsTest {
     assertEquals("https://example.com/mcp",
       messageLinkTarget("xopc://capabilities/mcp?id=example&url=https%3A%2F%2Fexample.com%2Fmcp")?.summary)
     assertNull(messageLinkTarget("xopc://capabilities/mcp?id=example&url=http%3A%2F%2Fexample.com"))
+    assertNull(messageLinkTarget("xopc://open?kind=settings&id=capabilities/plugins"))
+    assertNull(messageLinkTarget("/capabilities/plugins"))
     assertNull(messageLinkTarget("/settings/not-a-section"))
     assertNull(messageLinkTarget("/notes/%2fsecret"))
     assertNull(messageLinkTarget("//external.example/settings/language"))

@@ -5,7 +5,6 @@
  */
 
 import { createSkillLoader } from './index.js';
-import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
 import { resolveBundledSkillsDir, resolveStateDir } from '../../config/paths.js';
 import { createLogger } from '../../utils/logger.js';
 import { createSkillConfigManager, isSkillEnabled } from './config.js';
@@ -46,7 +45,6 @@ export class SkillManager {
   private version = 0;
   private searchIndex?: SkillSearchIndex;
   private searchIndexVersion = -1;
-  private pluginRevision = '';
   private loadedAt = 0;
   private reloadInProgress = false;
   private reloadPending = false;
@@ -104,7 +102,6 @@ export class SkillManager {
       try {
         const result = load();
         this.applyLoadResult(result);
-        this.pluginRevision = new AgentPluginStore().revisionKey();
         this.lastReloadOk = true;
         this.lastReloadError = undefined;
         log.info({ count: result.skills.length, version: this.version }, 'Skills reloaded');
@@ -141,7 +138,6 @@ export class SkillManager {
    * Get the skill prompt to append to system prompt
    */
   getPrompt(): string {
-    this.refreshPlugins();
     return this.skillPrompt;
   }
 
@@ -176,12 +172,7 @@ export class SkillManager {
    * Get all loaded skills
    */
   getSkills(): Skill[] {
-    this.refreshPlugins();
     return [...this.skills];
-  }
-
-  private refreshPlugins(): void {
-    if (!this.reloadInProgress && this.pluginRevision !== new AgentPluginStore().revisionKey()) this.reload();
   }
 
   getDiagnostics(): SkillDiagnostic[] {
@@ -189,7 +180,6 @@ export class SkillManager {
   }
 
   getVersion(): string {
-    this.refreshPlugins();
     return String(this.version);
   }
 
@@ -273,7 +263,6 @@ export class SkillManager {
    * Search a visible subset of skills using the cached bilingual BM25 index.
    */
   searchSkills(visibleSkills: Skill[], options: SkillSearchOptions = {}): SkillSearchResult {
-    this.refreshPlugins();
     if (!this.searchIndex || this.searchIndexVersion !== this.version) {
       this.searchIndex = new SkillSearchIndex(this.skills);
       this.searchIndexVersion = this.version;
@@ -286,7 +275,6 @@ export class SkillManager {
    * Find a skill by name
    */
   findSkill(name: string): Skill | undefined {
-    this.refreshPlugins();
     return this.skills.find(s => s.name === name);
   }
 
@@ -294,7 +282,6 @@ export class SkillManager {
    * Check if a skill exists
    */
   hasSkill(name: string): boolean {
-    this.refreshPlugins();
     return this.skills.some(s => s.name === name);
   }
 

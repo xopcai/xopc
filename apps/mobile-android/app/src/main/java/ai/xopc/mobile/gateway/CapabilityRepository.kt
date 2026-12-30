@@ -22,7 +22,7 @@ data class CapabilityPage(val items: List<CapabilityItem>, val incomplete: Boole
 
 internal class CapabilityRepository(private val gateway: GatewaySession) {
   fun panel(category: String, id: String, locale: String, command: JSONObject?): JSONObject {
-    require(category in setOf("plugins", "skills", "connections", "agents", "channels"))
+    require(category in setOf("skills", "connections", "agents", "channels"))
     val key = URLEncoder.encode(id, "UTF-8")
     val language = URLEncoder.encode(locale, "UTF-8")
     val callbackTarget = if (category == "connections" && BuildConfig.BUILD_TYPE == "beta") "&callbackTarget=android-beta" else ""
@@ -33,7 +33,7 @@ internal class CapabilityRepository(private val gateway: GatewaySession) {
   }
 
   fun load(category: String, locale: String): CapabilityPage {
-    require(category in setOf("plugins", "skills", "connections", "agents", "channels"))
+    require(category in setOf("skills", "connections", "agents", "channels"))
     val language = URLEncoder.encode(locale, "UTF-8")
     val response = JSONObject(gateway.request("/api/capabilities/mobile-catalog?category=$category&locale=$language"))
     require(response.getBoolean("ok")) { "CAPABILITIES_NOT_AVAILABLE" }

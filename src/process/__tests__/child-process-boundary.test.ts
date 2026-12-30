@@ -13,7 +13,6 @@ const allowed = new Set([
   'src/agent/tools/repository-search.ts',
   'src/browser/providers/browser-ext-install.ts',
   'src/browser/providers/playwright-install.ts',
-  'src/cli/commands/extension-marketplace.ts',
   'src/cli/commands/extension-pack.ts',
   'src/daemon/launchd.ts',
   'src/daemon/schtasks.ts',

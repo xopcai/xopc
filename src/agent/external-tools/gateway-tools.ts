@@ -13,7 +13,6 @@ import {
   resolveNativeChannelIdForConnector,
   suppressedComposioConnectorIdsForChannels,
 } from '../../connectors/channel-overlap.js';
-import { resolvePluginConnectionCandidate } from '../../connectors/plugin-connection.js';
 import { resolveConnectionCandidate } from '../../connectors/connection-candidates.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
 import { connectionBindings, requireSessionConnection, publishConnectionWait, reviseCurrentConnectionObjective } from '../../storage/sqlite/connection-wait-repository.js';
@@ -132,8 +131,6 @@ export function createExternalToolGatewayTools(
   const requireSchema = Type.Object({
     requirements: Type.Array(Type.Object({
       candidateRef: Type.String(),
-      pluginCapability: Type.Optional(Type.String({ pattern: '^(server|skill):[^\\s]+$', maxLength: 180,
-        description: 'For a specific plugin server or skill, use the exact discovered server:name or skill:name. Omit for general plugin setup.' })),
       accountId: Type.Optional(Type.String()),
       accountSelector: Type.Optional(Type.String({ maxLength: 100 })),
     }), { minItems: 1, maxItems: 5 }),
@@ -166,8 +163,6 @@ export function createExternalToolGatewayTools(
               && listConnectorConnections({ principalId: principal.principalId, connectorId: need.target.connectorId })
                 .some(connection => connection.id === need.connectionId && connection.status === 'active');
           }
-          if (need.target.type === 'plugin') return need.key === item.candidateRef && Boolean(need.connectionId)
-            && (!item.pluginCapability || need.capabilities.includes(item.pluginCapability));
           const storeTarget = parseStoreConnectorCandidateRef(item.candidateRef);
           return Boolean(storeTarget && need.target.packageName === storeTarget.packageName
             && need.target.version === storeTarget.version && need.connectionId);
@@ -199,12 +194,6 @@ export function createExternalToolGatewayTools(
         principalId: principal.principalId, agentId: principal.agentId ?? 'main', summary: params.purpose, checkpoint: params.checkpoint,
         needs: await Promise.all(effectiveRequirements.map(async item => {
           const storeRef = parseStoreConnectorCandidateRef(item.candidateRef);
-          const plugin = await resolvePluginConnectionCandidate(item.candidateRef, config);
-          if (plugin) {
-            if (item.accountId || item.accountSelector) throw new Error('Choose the plugin account in its connection form.');
-            return item.pluginCapability ? { ...plugin, capabilities: [item.pluginCapability] } : plugin;
-          }
-          if (item.pluginCapability) throw new Error('pluginCapability requires a plugin candidate.');
           const plan = storeRef && config
             ? await getStoreConnectorInstallPlan(config, storeRef.packageName, storeRef.version)
             : undefined;

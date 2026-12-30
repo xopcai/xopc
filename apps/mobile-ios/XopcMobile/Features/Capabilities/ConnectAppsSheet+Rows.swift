@@ -8,35 +8,24 @@ struct ConnectAppRowCTA {
 }
 
 extension ConnectAppsSheet {
-    func capabilityRow(_ item: CapabilityCatalogItem, category: CapabilityCategory, showKindBadge: Bool) -> some View {
-        let cta = rowCTA(for: item, category: category)
+    func capabilityRow(_ item: CapabilityCatalogItem) -> some View {
+        let cta = rowCTA(for: item)
         return Button {
-            openCapabilityDetail(item, category: category)
+            openCapabilityDetail(item)
         } label: {
             HStack(spacing: 12) {
                 CapabilityLogo(
                     reference: item.iconUrl,
                     origin: configuration.baseURL,
                     label: item.name,
-                    symbol: category.symbol,
+                    symbol: CapabilityCategory.connections.symbol,
                     extent: 42
                 )
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: item.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(mobileTheme.foreground)
-                            .lineLimit(1)
-                        if showKindBadge {
-                            Text(category == .connections ? "connect_apps_badge_connector" : "connect_apps_badge_plugin")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(mobileTheme.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(mobileTheme.grouped, in: Capsule())
-                                .lineLimit(1)
-                        }
-                    }
+                    Text(verbatim: item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
                     if let description = item.description, !description.isEmpty {
                         Text(verbatim: description)
                             .font(.footnote)
@@ -59,7 +48,7 @@ extension ConnectAppsSheet {
             .contentShape(.rect)
         }
         .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16), restingBackground: mobileTheme.panel))
-        .accessibilityIdentifier("connect-apps-item-\(category.rawValue)-\(item.id)")
+        .accessibilityIdentifier("connect-apps-item-connections-\(item.id)")
     }
 
     func deviceCapabilityRow(_ capability: ReportedDeviceCapability) -> some View {
@@ -249,12 +238,11 @@ extension ConnectAppsSheet {
         )
     }
 
-    func openCapabilityDetail(_ item: CapabilityCatalogItem, category: CapabilityCategory) {
-        let resolvedID = category == .connections ? item.id : (item.targetId ?? item.id)
+    func openCapabilityDetail(_ item: CapabilityCatalogItem) {
         activeDetail = ConnectAppsDetailTarget(
-            id: "\(category.rawValue):\(resolvedID)",
-            category: category,
-            itemID: resolvedID,
+            id: "connections:\(item.id)",
+            category: .connections,
+            itemID: item.id,
             name: item.name,
             summary: item.description ?? "",
             iconUrl: item.iconUrl
@@ -290,18 +278,15 @@ extension ConnectAppsSheet {
             || AppLocalization.string("connect_apps_add_custom_mcp_subtitle", locale: locale).localizedCaseInsensitiveContains(needle)
     }
 
-    func rowCTA(
-        for item: CapabilityCatalogItem,
-        category: CapabilityCategory
-    ) -> ConnectAppRowCTA {
-        switch SidebarConnectSummaryStore.classify(item, category: category) {
+    func rowCTA(for item: CapabilityCatalogItem) -> ConnectAppRowCTA {
+        switch SidebarConnectSummaryStore.classify(item, category: .connections) {
         case .disabled:
             ConnectAppRowCTA(label: "capability_disabled", foreground: mobileTheme.secondary, background: mobileTheme.grouped)
         case .attention:
             ConnectAppRowCTA(label: "connect_apps_cta_attention", foreground: mobileTheme.warningForeground, background: mobileTheme.warningFill)
         case .ready:
             ConnectAppRowCTA(
-                label: category == .connections ? "connect_apps_cta_connected" : "connect_apps_cta_installed",
+                label: "connect_apps_cta_connected",
                 foreground: mobileTheme.secondary,
                 background: mobileTheme.grouped
             )
@@ -309,7 +294,7 @@ extension ConnectAppsSheet {
             ConnectAppRowCTA(label: "capability_configured", foreground: mobileTheme.secondary, background: mobileTheme.grouped)
         case .available:
             ConnectAppRowCTA(
-                label: category == .connections ? "connect_apps_cta_connect" : "connect_apps_cta_install",
+                label: "connect_apps_cta_connect",
                 foreground: mobileTheme.foreground,
                 background: mobileTheme.grouped
             )

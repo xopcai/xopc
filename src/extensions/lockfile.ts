@@ -41,7 +41,7 @@ export function computeExtensionDirectoryIntegrity(extensionDir: string): string
 // Types
 // ============================================
 
-export type ExtensionSource = 'npm' | 'local' | 'git' | 'store';
+export type ExtensionSource = 'npm' | 'local' | 'git';
 
 export interface ExtensionLockEntry {
   /** Extension ID */

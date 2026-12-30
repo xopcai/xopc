@@ -113,7 +113,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
 
 internal enum class CapabilityCategory(val key: String, val title: Int, val icon: Int) {
-  Plugins("plugins", R.string.capability_plugins, R.drawable.action_capabilities),
   Skills("skills", R.string.capability_skills, R.drawable.action_task_list),
   Connections("connections", R.string.capability_connections, R.drawable.action_phone),
   Devices("devices", R.string.capability_devices, R.drawable.action_phone),
@@ -131,13 +130,13 @@ internal fun effectiveCapabilityStatus(row: CapabilityItem, category: Capability
     "attention" -> if (category == CapabilityCategory.Connections) "auth_expired" else "account_missing"
     "configured" -> "account_missing"
     "disabled" -> "disabled"
-    "available" -> if (category == CapabilityCategory.Plugins) "not_installed" else "account_missing"
+    "available" -> "account_missing"
     else -> null
   }
 }
 
 private fun capabilityActionString(status: String?, category: CapabilityCategory): Int? {
-  if (category != CapabilityCategory.Connections && category != CapabilityCategory.Plugins && category != CapabilityCategory.Channels) {
+  if (category != CapabilityCategory.Connections && category != CapabilityCategory.Channels) {
     return null
   }
   return when (status) {
@@ -203,7 +202,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
 ) {
   val category = remember(initialCategoryKey) {
     initialCategoryKey?.let { key -> CapabilityCategory.entries.firstOrNull { it.key == key } }
-      ?: CapabilityCategory.Plugins
+      ?: CapabilityCategory.Skills
   }
   val scope = rememberCoroutineScope()
   val currentLoad by rememberUpdatedState(onLoad)

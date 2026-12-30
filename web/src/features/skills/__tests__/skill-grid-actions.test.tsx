@@ -55,20 +55,6 @@ describe('skill grid actions', () => {
     expect(host.textContent).not.toContain(sk.statusEnabled);
   });
 
-  it('routes plugin authorization through the existing use action', async () => {
-    const row: SkillCatalogEntry = {
-      ...skill, source: 'global', origin: 'plugin:lark',
-      plugin: { id: 'lark', name: 'Lark', title: '飞书', active: true, authorizationStatus: 'required', readiness: 'degraded' },
-    };
-    const props = catalogProps(row);
-    await act(async () => root.render(<SkillsPageCatalogContent {...props} />));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="授权 spreadsheets"]')!.click());
-    expect(props.onUseSkillInChat).toHaveBeenCalledExactlyOnceWith({ name: row.name, source: 'catalog' });
-    expect(props.onSkillToggle).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('飞书');
-    expect(host.textContent).not.toContain('需要授权');
-  });
-
   it('enables a disabled skill without starting a chat', async () => {
     const props = catalogProps({ ...skill, enabled: false });
     await act(async () => root.render(<SkillsPageCatalogContent {...props} />));

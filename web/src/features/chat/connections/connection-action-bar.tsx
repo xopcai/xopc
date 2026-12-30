@@ -1,22 +1,16 @@
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ConnectionNeedView } from '@xopcai/gateway-contract';
 import { Check, ChevronRight, Link2, Loader2, X } from 'lucide-react';
-import { Skeleton } from '@/components/ui/skeleton';
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
 import { buildInitialDraft, type InstallDraft } from '@/features/connectors/components/install-connector-draft';
 import { fetchStoreConnectorInstallPlan } from '@/features/connectors/connectors-api';
-import type { ExtensionApiRow } from '@/features/extensions/types';
-import { fetchJson } from '@/lib/fetch';
-import { apiUrl } from '@/lib/url';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useConnectionWait } from './use-connection-wait';
 import { ConnectionAccountPrompt } from './connection-account-prompt';
 import { McpSetupActionBar } from './mcp-setup-action-bar';
-
-const AgentPluginDialog = lazy(() => import('@/features/extensions/agent-plugin-dialog').then(module => ({ default: module.AgentPluginDialog })));
 
 const copy = {
   zh: { waiting: '未连账号', reconnectRequired: '授权已过期', install: '一键安装', installing: '正在准备安装', connect: '去连接', reconnect: '去续签', reopen: '重新打开授权页', details: '查看详情', skip: '跳过连接', cancel: '取消这个目标',
@@ -49,7 +43,6 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
   const [replacement, setReplacement] = useState<{ needKey: string; candidateRef: string; label: string }>();
   const [installDraft, setInstallDraft] = useState<InstallDraft>();
   const [installNeedKey, setInstallNeedKey] = useState<string>();
-  const [pluginDialog, setPluginDialog] = useState<{ waitId: string; extension?: ExtensionApiRow; source?: string }>();
   const [preparingInstall, setPreparingInstall] = useState(false);
   const [installError, setInstallError] = useState<string>();
   const language = useLocaleStore(state => state.language);
@@ -66,7 +59,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
   const checking = wait.recoveryStage === 'checking_connection' || wait.recoveryStage === 'checking_tools';
   const accountNeed = wait.needs.find(need => need.phase === 'choose_account');
   const capabilityFailed = wait.needs.some(need => need.capabilityError);
-  if (wait.phase === 'ready' && !checking && !wait.recoveryError && !wait.needs.some(need => need.target.type === 'plugin')) return <McpSetupActionBar conversationId={conversationId} />;
+  if (wait.phase === 'ready' && !checking && !wait.recoveryError) return <McpSetupActionBar conversationId={conversationId} />;
   const stateLabel = wait.recoveryStage === 'checking_connection' ? t.checkingConnection
     : wait.recoveryStage === 'checking_tools' ? t.checkingTools : queued ? wait.resolution === 'skipped' ? t.queuedSkipped : t.queued
       : wait.recoveryError === 'check_failed' ? t.checkFailed : wait.recoveryError ? t.interrupted
@@ -75,7 +68,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
   const mainLabel = queued || checking ? t.details : wait.recoveryError ? t.retry : wait.phase === 'review_scope' ? t.scope
     : single && first.phase === 'install' ? (preparingInstall ? t.installing : `${t.install} ${first.label}`)
     : single && first.phase === 'connect' ? (language === 'zh' ? `连接 ${first.label}` : `Connect ${first.label}`)
-      : single && first.phase === 'reconnect' ? t.reconnect : single && first.phase === 'authorizing' && first.target.type !== 'plugin' ? t.check : t.details;
+      : single && first.phase === 'reconnect' ? t.reconnect : single && first.phase === 'authorizing' ? t.check : t.details;
   async function prepareStoreInstall(need: ConnectionNeedView = first) {
     if (need.target.type !== 'store-connector') return;
     setPreparingInstall(true);
@@ -100,36 +93,16 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
       setPreparingInstall(false);
     }
   }
-  async function openPlugin(need: ConnectionNeedView) {
-    if (need.target.type !== 'plugin' || !wait) return;
-    setPreparingInstall(true);
-    setInstallError(undefined);
-    try {
-      const { target, pluginId } = need;
-      const extension = pluginId ? (await fetchJson<{ payload: ExtensionApiRow }>(apiUrl(
-        `/api/extensions/agent-plugins/${encodeURIComponent(pluginId)}`,
-      ))).payload : undefined;
-      const source = 'packageName' in target && !extension ? `store:${target.packageName}@${target.version}` : undefined;
-      if ((!extension && !source) || !await act('connect', need.key)) return;
-      setOpen(false);
-      setPluginDialog({ waitId: wait.id, extension, source });
-    } catch (error) {
-      setInstallError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPreparingInstall(false);
-    }
-  }
   function primaryAction() {
     if (queued || checking) setOpen(true);
     else if (wait?.recoveryError) void act('check');
     else if (wait?.phase === 'review_scope') setOpen(true);
-    else if (single && first.target.type === 'plugin' && ['install', 'connect', 'reconnect', 'authorizing'].includes(first.phase)) void openPlugin(first);
     else if (single && first.phase === 'install') void prepareStoreInstall();
     else if (single && ['connect', 'reconnect'].includes(first.phase)) void act('connect', first.key);
     else if (single && first.phase === 'authorizing') void act('check');
     else setOpen(true);
   }
-  const authorizingSingle = single && first.phase === 'authorizing' && first.target.type !== 'plugin' && !queued && !checking && !wait.recoveryError;
+  const authorizingSingle = single && first.phase === 'authorizing' && !queued && !checking && !wait.recoveryError;
   const showSafetyNote = !queued && !checking && !wait.recoveryError && !capabilityFailed && wait.phase === 'needs_connection';
   return <div className="mb-2">
     <section className="rounded-xl border border-edge bg-surface-panel px-3 py-2" aria-label={stateLabel}>
@@ -197,10 +170,6 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
               <div className="flex items-center justify-between gap-3"><span className="text-sm font-medium text-fg">{need.label}{need.accountSelector ? ` · ${need.accountSelector}` : ''}</span>
                 {need.capabilityError ? <button type="button" disabled={busy || queued} className={secondary} onClick={() => void act('check')}>{t.retry}</button>
                   : need.phase === 'ready' ? <span className="text-xs text-fg-muted"><Check className="mr-1 inline size-3" />{t.ready}</span>
-                  : need.target.type === 'plugin' && need.phase !== 'blocked' ?
-                    <button type="button" disabled={busy || queued || preparingInstall} className={primary} onClick={() => void openPlugin(need)}>
-                      {need.phase === 'install' ? t.install : need.phase === 'reconnect' ? t.reconnect : t.connect}
-                    </button>
                   : need.phase === 'authorizing' ? <button type="button" disabled={busy} className={secondary} onClick={() => void act('check')}>{t.check}</button>
                     : need.phase === 'install' ? <button type="button" disabled={busy || queued || preparingInstall} className={primary} onClick={() => void prepareStoreInstall(need)}>{t.install}</button>
                       : need.phase !== 'blocked' && need.phase !== 'choose_account' ? <button type="button" disabled={busy || queued} className={primary} onClick={() => void act('connect', need.key)}>{need.phase === 'reconnect' ? t.reconnect : t.connect}</button> : null}
@@ -215,7 +184,7 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
                   onClick={() => { void act('replace_source', need.key, undefined, replacement.candidateRef); setReplacement(undefined); }}>{t.confirmReplace} {replacement.label}</button>}
               </div> : null}
               {need.reason && <p className="text-xs text-fg-muted">{need.reason}</p>}
-              {need.phase === 'authorizing' && need.target.type !== 'plugin' && <div className="flex items-center justify-between text-xs text-fg-muted"><span>{t.authorizing}</span><button type="button" disabled={busy} className="text-accent" onClick={() => void act('reopen', need.key)}>{t.reopen}</button></div>}
+              {need.phase === 'authorizing' && <div className="flex items-center justify-between text-xs text-fg-muted"><span>{t.authorizing}</span><button type="button" disabled={busy} className="text-accent" onClick={() => void act('reopen', need.key)}>{t.reopen}</button></div>}
 
             </div>)}
             <a href="#/capabilities/connectors" className="text-sm text-accent" onClick={() => setOpen(false)}>{t.all}</a>
@@ -228,9 +197,6 @@ export function ConnectionActionBar({ conversationId }: { conversationId: string
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-    {pluginDialog?.waitId === wait.id ? <Suspense fallback={<Skeleton className="mt-2 h-10 w-full" />}>
-      <AgentPluginDialog extension={pluginDialog.extension} initialSource={pluginDialog.source} connectionFlow onClose={() => setPluginDialog(undefined)} />
-    </Suspense> : null}
     {installDraft ? <InstallConnectorDialog
       draft={installDraft}
       onChange={setInstallDraft}

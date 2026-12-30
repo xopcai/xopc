@@ -258,7 +258,7 @@ export function registerTuiRoutes(authenticated: Hono, deps: AuthenticatedRouteD
     } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400); }
   });
   authenticated.get('/api/tui/capabilities/:kind', (c) => {
-    const kind = z.enum(['skills', 'mcp', 'plugins']).safeParse(c.req.param('kind'));
+    const kind = z.enum(['skills', 'mcp']).safeParse(c.req.param('kind'));
     if (!kind.success) return c.json({ ok: false, error: 'Unknown capability kind' }, 400);
     try {
       const conversationId = c.req.query('conversationId')?.trim();
