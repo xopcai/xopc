@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -142,10 +141,9 @@ internal fun GatewayProfilesScreen(
           ) {
             ActionIcon(R.drawable.action_add, size = XopcDesignTokens.IconHeader, color = MaterialTheme.colorScheme.primary)
           }
-          DropdownMenu(
+          XopcDropdownMenu(
             expanded = addMenuExpanded,
             onDismissRequest = { addMenuExpanded = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
           ) {
             if (cloudProfile == null && cloudActions.enabled) {
               DropdownMenuItem(

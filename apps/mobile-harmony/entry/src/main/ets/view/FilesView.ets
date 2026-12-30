@@ -1,5 +1,5 @@
 import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
-import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcContextMenuOptions, xopcSheetOptions } from '../common/dialogActions';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage } from '../common/userError';
 import { XopcFile, XopcFileSpace } from '../model/files';
@@ -173,9 +173,7 @@ export struct XopcFilesView {
                 compact: true,
                 symbol: file.kind === 'directory' ? $r('sys.symbol.folder') : $r('sys.symbol.doc'),
                 onOpen: (): void => { void this.model.open(file); } })
-            }.bindContextMenu(this.hasContextActions(file) ? this.fileContextMenu(file) : undefined, ResponseType.LongPress, {
-              hapticFeedbackMode: HapticFeedbackMode.ENABLED,
-            })
+            }.bindContextMenu(this.hasContextActions(file) ? this.fileContextMenu(file) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
           }, (file: XopcFile): string => file.id)
           if (!this.model.busy && !this.model.error && !this.model.items.length && (!!this.model.space || !!this.search.trim() || !this.model.spaces.length)) {
             ListItem() {

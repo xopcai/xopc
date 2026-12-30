@@ -7,11 +7,10 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
-import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcContextMenuOptions, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import {
-  XOPC_MOTION_EXIT_MS,
-  XOPC_MOTION_MICRO_MS,
   XOPC_MOTION_STANDARD_MS,
+  xopcFloatingMenuTransition,
   xopcStandardCurve,
   xopcWithMotion,
 } from '../common/motionTokens';
@@ -2414,16 +2413,6 @@ export struct XopcHomeView {
     }
   }
 
-  private moreMenuTransition(): TransitionEffect {
-    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
-    return TransitionEffect.asymmetric(
-      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
-        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
-      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
-        .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
-    );
-  }
-
   @Builder
   moreCardFace(card: XopcMoreCard) {
     Column({ space: 12 }) {
@@ -2491,18 +2480,17 @@ export struct XopcHomeView {
           if (this.isRootTabClickSuppressed()) return;
           this.moreMenuCardKey = `${pushed}:${card.id}`;
         }))
-        .bindContextMenu(this.moreMenuCardKey === `${pushed}:${card.id}`, this.morePinMenu(card.page, pushed), {
+        .bindContextMenu(this.moreMenuCardKey === `${pushed}:${card.id}`, this.morePinMenu(card.page, pushed), xopcContextMenuOptions({
           placement: Placement.Bottom,
-          transition: this.moreMenuTransition(),
+          transition: xopcFloatingMenuTransition(this.layout.reduceMotion),
           modalMode: ModalMode.TARGET_WINDOW,
-          hapticFeedbackMode: HapticFeedbackMode.ENABLED,
           onDisappear: (): void => {
             if (this.moreMenuCardKey === `${pushed}:${card.id}`) this.moreMenuCardKey = '';
             const action = this.moreMenuAction;
             this.moreMenuAction = undefined;
             action?.();
           },
-        })
+        }))
     }
   }
 

@@ -122,9 +122,9 @@ extension ChatSidebarView {
         GeometryReader { geometry in
             if let anchor, displayOptionsOpen {
                 let rect = geometry[anchor]
-                Color.clear.contentShape(Rectangle())
-                    .onTapGesture { displayOptionsOpen = false }
-                    .accessibilityHidden(true)
+                MobileFloatingMenuScrim(edges: .vertical) {
+                    displayOptionsOpen = false
+                }
                 SidebarDisplayOptionsMenuLayout(anchor: rect) {
                     SidebarDisplayOptionsMenu(
                         groupBy: store.groupBy, sortBy: store.sortBy, filter: store.filter, archivedOnly: store.archivedOnly,
@@ -138,6 +138,7 @@ extension ChatSidebarView {
                         onDismiss: { displayOptionsOpen = false }
                     )
                 }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
             }
         }
         .allowsHitTesting(displayOptionsOpen)
@@ -147,8 +148,32 @@ extension ChatSidebarView {
         GeometryReader { geometry in
             if let anchor, let menu = allVisibleConversations.first(where: { $0.key == menuConversationID }) {
                 let row = geometry[anchor]
-                Color.clear.contentShape(Rectangle()).onTapGesture { dismissConversationMenu() }.accessibilityHidden(true)
+                let showProjectSubtitle = store.archivedOnly || store.groupBy != .projects || menu.status == "pinned"
+                let projectName = showProjectSubtitle ? menu.projectId.flatMap { store.projectNames[$0] } : nil
+                let relativeTime = SidebarOrdering.compactRelativeTime(isoString: menu.updatedAt)
+                let running = isRunning(menu)
+                let unread = unreadCount(for: menu)
+                MobileFloatingMenuScrim(edges: .vertical) {
+                    dismissConversationMenu()
+                }
+
                 SidebarConversationMenuLayout(row: row) {
+                    SidebarConversationRowLabel(
+                        name: menu.displayName,
+                        projectName: projectName,
+                        relativeTime: relativeTime,
+                        selected: true,
+                        menuTarget: false,
+                        showsIndicator: running || unread > 0,
+                        isAutomationRun: menu.isAutomationRun,
+                        isAutomationSetup: menu.isAutomationSetup,
+                        activeScheduleMode: menu.activeSchedule?.mode,
+                        spotlight: true
+                    )
+                    .scaleEffect(reduceMotion ? 1.0 : 1.015)
+                    .onTapGesture { dismissConversationMenu() }
+                    .accessibilityHidden(true)
+
                     let menuContent = SidebarConversationMenu(
                         conversation: menu,
                         canMarkRead: canMarkRead(menu),
@@ -159,13 +184,13 @@ extension ChatSidebarView {
                         menuContent
                         ScrollView { menuContent }
                     }
-                    .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
+                    .mobileFloatingMenuSurface()
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("chat-sidebar-conversation-menu")
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { dismissConversationMenu() }
                 }
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: UnitPoint(
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: UnitPoint(
                     x: row.minX / max(1, geometry.size.width), y: row.midY / max(1, geometry.size.height)
                 ))))
             }
@@ -210,6 +235,7 @@ extension ChatSidebarView {
     }
 
     func performConversationAction(_ action: SidebarConversationAction, conversation: ConversationSummary) {
+        guard menuConversationID != nil, !menuClosing else { return }
         switch action {
         case .markRead, .pin, .unpin, .archive, .unarchive:
             onConversationAction(action, conversation)

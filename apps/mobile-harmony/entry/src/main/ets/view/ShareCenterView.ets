@@ -1,5 +1,5 @@
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
-import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcContextMenuOptions, xopcSheetOptions } from '../common/dialogActions';
 import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcShareItem, XopcShareResult } from '../model/share';
@@ -104,9 +104,7 @@ export struct XopcShareCenterView {
     }.id('share-record-' + item.id).width('100%').padding(14)
       .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
       .bindContextMenu(this.active(item) && !this.model.busyId && !this.model.loading && !this.model.error
-        ? this.itemMenu(item) : undefined, ResponseType.LongPress, {
-        hapticFeedbackMode: HapticFeedbackMode.ENABLED,
-      })
+        ? this.itemMenu(item) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
   }
 
   private filters: XopcSegmentOption[] = [

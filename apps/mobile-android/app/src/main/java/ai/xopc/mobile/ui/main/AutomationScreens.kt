@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,12 +106,10 @@ internal fun AutomationFilterMenuButton(
         size = XopcDesignTokens.IconHeader,
       )
     }
-    DropdownMenu(
+    XopcDropdownMenu(
       expanded = open,
       onDismissRequest = { open = false },
       offset = DpOffset(0.dp, 8.dp),
-      shape = themedCorners(22),
-      containerColor = scheme.surfaceContainerHigh,
       modifier = Modifier.widthIn(min = 216.dp).testTag("automation-filter-menu"),
     ) {
       options.forEach { (key, labelRes) ->
@@ -657,7 +654,7 @@ private fun AutomationCardMenu(item: AutomationSummary, busy: Boolean, onEdit: (
     IconButton(onClick = { open = true }, enabled = !busy, modifier = Modifier.testTag("automation-card-menu-${item.id}")) {
       ActionIcon(R.drawable.action_more_horizontal, contentDescription = stringResource(R.string.automation_more))
     }
-    DropdownMenu(open, { open = false }, shape = themedCorners(18)) {
+    XopcDropdownMenu(open, { open = false }) {
       if (item.canEditSchedule) DropdownMenuItem(text = { Text(stringResource(R.string.automation_edit)) },
         modifier = Modifier.testTag("automation-card-edit"), onClick = { open = false; onEdit(item.id) })
       if (item.canToggle) DropdownMenuItem(text = {

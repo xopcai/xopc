@@ -1,7 +1,13 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { vibrator } from '@kit.SensorServiceKit';
+import { XOPC_DISABLED_OPACITY, XOPC_RADIUS_MD, XOPC_RADIUS_SM } from '../common/designTokens';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
-import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, xopcClickEffect, xopcStandardCurve } from '../common/motionTokens';
+import {
+  XOPC_MOTION_MICRO_MS,
+  xopcClickEffect,
+  xopcFloatingMenuTransition,
+  xopcScrimTransition,
+} from '../common/motionTokens';
 import {
   filterUnpinnedSidebarSessions,
   formatCompactSidebarTime,
@@ -100,8 +106,13 @@ export struct XopcChatSidebar {
   @Local menuClosing: boolean = false;
   @Local menuOffsetX: number = 0;
   @Local menuOffsetY: number = 0;
-  @Local menuWidth: number = 220;
+  @Local menuWidth: number = 240;
   @Local menuHeight: number = 0;
+  @Local menuRowOffsetX: number = 0;
+  @Local menuRowOffsetY: number = 0;
+  @Local menuRowWidth: number = 240;
+  @Local menuRowHeight: number = 48;
+  @Local menuShowProjectSubtitle: boolean = false;
   @Local displayOptionsOpen: boolean = false;
   @Local displayOptionsSubmenu: string = '';
   @Local displayOptionsOffsetX: number = 14;
@@ -326,7 +337,7 @@ export struct XopcChatSidebar {
     this.onMenuVisibilityChange(false);
   }
 
-  private openMenu(item: XopcSessionItem, anchorId: string, haptic: boolean = false): void {
+  private openMenu(item: XopcSessionItem, anchorId: string, showProjectSubtitle: boolean = false, haptic: boolean = false): void {
     if (!this.interactive || this.menuConversation || this.menuClosing || this.actionsBusy || this.displayOptionsOpen) return;
     const context = this.getUIContext();
     const components = context.getComponentUtils();
@@ -335,17 +346,32 @@ export struct XopcChatSidebar {
     const row = components.getRectangleById(anchorId);
     if (!host.size.width || !list.size.height || !row.size.height) return;
     const width = context.px2vp(list.size.width);
+    const listLeft = context.px2vp(list.windowOffset.x - host.windowOffset.x);
     const top = context.px2vp(list.windowOffset.y - host.windowOffset.y);
     const bottom = top + context.px2vp(list.size.height);
+    const rowLeft = context.px2vp(row.windowOffset.x - host.windowOffset.x);
     const rowTop = context.px2vp(row.windowOffset.y - host.windowOffset.y);
-    const below = rowTop + context.px2vp(row.size.height) + 6;
-    this.menuWidth = Math.min(220, width);
-    const estimatedHeight = item.status === 'archived' ? 104 : (this.canMarkRead(item) ? 276 : 232);
-    this.menuHeight = Math.min(estimatedHeight, bottom - top);
-    const above = rowTop - this.menuHeight - 6;
-    this.menuOffsetX = context.px2vp(list.windowOffset.x - host.windowOffset.x);
-    this.menuOffsetY = Math.max(top, Math.min(bottom - this.menuHeight,
-      below + this.menuHeight <= bottom || above < top ? below : above));
+    const rowWidth = context.px2vp(row.size.width);
+    const rowHeight = context.px2vp(row.size.height);
+    const gap = 8;
+    this.menuRowOffsetX = rowLeft;
+    this.menuRowOffsetY = Math.max(top, Math.min(bottom - rowHeight, rowTop));
+    this.menuRowWidth = rowWidth;
+    this.menuRowHeight = rowHeight;
+    this.menuShowProjectSubtitle = showProjectSubtitle;
+    this.menuWidth = Math.min(240, Math.max(180, width));
+    const estimatedHeight = item.status === 'archived' ? 122 : (this.canMarkRead(item) ? 314 : 266);
+    const spaceBelow = Math.max(0, bottom - (this.menuRowOffsetY + rowHeight + gap));
+    const spaceAbove = Math.max(0, this.menuRowOffsetY - gap - top);
+    const placeBelow = spaceBelow >= estimatedHeight || spaceBelow >= spaceAbove;
+    const sideSpace = placeBelow ? spaceBelow : spaceAbove;
+    const maxHeight = sideSpace >= 96 ? sideSpace : Math.max(96, bottom - top);
+    this.menuHeight = Math.min(estimatedHeight, maxHeight);
+    const below = this.menuRowOffsetY + rowHeight + gap;
+    const above = this.menuRowOffsetY - this.menuHeight - gap;
+    const maxMenuX = Math.max(listLeft, listLeft + width - this.menuWidth);
+    this.menuOffsetX = Math.max(listLeft, Math.min(maxMenuX, rowLeft));
+    this.menuOffsetY = Math.max(top, Math.min(bottom - this.menuHeight, placeBelow ? below : above));
     this.menuConversation = item;
     this.onMenuVisibilityChange(true);
     if (haptic) {
@@ -373,16 +399,6 @@ export struct XopcChatSidebar {
       this.onMenuVisibilityChange(false);
       if (action && !immediate) void this.performMenuAction(item, action);
     }, delay);
-  }
-
-  private menuTransition(): TransitionEffect {
-    if (this.layout.reduceMotion) return TransitionEffect.IDENTITY;
-    return TransitionEffect.asymmetric(
-      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
-        .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
-      TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
-        .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
-    );
   }
 
   private async performMenuAction(item: XopcSessionItem, action: string): Promise<void> {
@@ -417,49 +433,125 @@ export struct XopcChatSidebar {
   }
 
   @Builder
-  menuItem(action: string, label: Resource, icon: Resource, allowed: boolean = true) {
+  menuItem(
+    action: string,
+    label: Resource,
+    icon: Resource,
+    allowed: boolean = true,
+    emphasized: boolean = false,
+    disabledBadge: Resource | undefined = undefined,
+  ) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 10 }) {
+      Row({ space: 12 }) {
         SymbolGlyph(icon).fontSize(19)
-          .fontColor([action === 'delete' ? this.colors.danger : this.colors.foreground])
+          .fontColor([!allowed ? this.colors.foreground : action === 'delete' ? this.colors.danger : emphasized ? this.colors.accent : this.colors.foreground])
+          .opacity(allowed ? 1 : XOPC_DISABLED_OPACITY)
           .accessibilityLevel('no')
-        Text(label).fontSize(16).fontColor(action === 'delete' ? this.colors.danger : this.colors.foreground)
+        Text(label).fontSize(16)
+          .fontColor(!allowed ? this.colors.foreground : action === 'delete' ? this.colors.danger : emphasized ? this.colors.accent : this.colors.foreground)
+          .opacity(allowed ? 1 : XOPC_DISABLED_OPACITY)
+          .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.Start)
+        if (disabledBadge !== undefined) {
+          Text(disabledBadge)
+            .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            .borderRadius(999).backgroundColor(this.colors.grouped)
+        }
       }.width('100%').alignItems(VerticalAlign.Center)
-    }.id('chat-sidebar-action-' + action).height(44).width('100%')
-      .padding({ left: 14, right: 14 }).borderRadius(0)
+    }.id('chat-sidebar-action-' + action).height(46).width('100%')
+      .padding({ left: 12, right: 12 }).borderRadius(this.colors.corner(10))
       .backgroundColor(Color.Transparent).accessibilityText(label)
       .enabled(allowed)
-      .opacity(allowed ? 1 : 0.38)
       .onClick((): void => { this.dismissMenu(action); })
+  }
+
+  @Builder
+  spotlightRow(item: XopcSessionItem) {
+    Row({ space: 8 }) {
+      if (this.hasLiveIndicatorFor(item)) {
+        Circle().width(6).height(6).fill(this.colors.accent).accessibilityLevel('no')
+      }
+      Column({ space: 2 }) {
+        Text(this.titleFor(item) || $r('app.string.sessions'))
+          .fontSize(14.5).fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontWeight(FontWeight.Medium)
+          .width('100%').textAlign(TextAlign.Start)
+        if (this.menuShowProjectSubtitle && this.projectNameFor(item).length > 0) {
+          Text(this.projectNameFor(item))
+            .fontSize(11.5).fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%').textAlign(TextAlign.Start)
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (hasActiveScheduleSession(item)) {
+        SymbolGlyph(item.activeSchedule?.mode === 'direct' ? $r('sys.symbol.clock') : $r('sys.symbol.eye'))
+          .fontSize(12).fontColor([this.colors.success]).accessibilityLevel('no')
+      }
+      if (isAutomationSetupSession(item)) {
+        SymbolGlyph($r('sys.symbol.bolt'))
+          .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+      } else if (isAutomationRunSession(item)) {
+        SymbolGlyph($r('sys.symbol.clock'))
+          .fontSize(12).fontColor([this.colors.secondary]).accessibilityLevel('no')
+      }
+      if (this.formatRelativeTime(item).length > 0) {
+        Text(this.formatRelativeTime(item))
+          .fontSize(11.5).fontColor(this.colors.tertiary).maxLines(1)
+      }
+    }.width(this.menuRowWidth).constraintSize({ minHeight: this.menuRowHeight })
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .backgroundColor(this.colors.panel)
+      .borderRadius(this.colors.corner(XOPC_RADIUS_SM))
+      .border({ width: 0.5, color: this.colors.border })
+      .scale(this.layout.reduceMotion ? { x: 1, y: 1 } : { x: 1.015, y: 1.015 })
+      .alignItems(VerticalAlign.Center)
+      .position({ x: this.menuRowOffsetX, y: this.menuRowOffsetY })
+      .transition(xopcFloatingMenuTransition(this.layout.reduceMotion))
+      .accessibilityLevel('no')
+      .onClick((): void => { this.dismissMenu(); })
   }
 
   @Builder
   conversationMenu(item: XopcSessionItem) {
     Scroll() {
       Column() {
-        if (item.status === 'archived') {
-          this.menuItem('unarchive', $r('app.string.unarchive'), $r('sys.symbol.archivebox'))
-          this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
-        } else {
-          if (this.canMarkRead(item)) {
-            this.menuItem('mark-read', $r('app.string.sessions_mark_read'), $r('sys.symbol.checkmark_circle'))
-          }
-          if (item.status === 'pinned') {
-            this.menuItem('unpin', $r('app.string.unpin'), $r('sys.symbol.pin'))
+        Column({ space: 2 }) {
+          if (item.status === 'archived') {
+            this.menuItem('unarchive', $r('app.string.unarchive'), $r('sys.symbol.archivebox'))
           } else {
-            this.menuItem('pin', $r('app.string.pin'), $r('sys.symbol.pin'))
+            if (this.canMarkRead(item)) {
+              this.menuItem('mark-read', $r('app.string.sessions_mark_read'), $r('sys.symbol.checkmark_circle'), true, true)
+            }
+            if (item.status === 'pinned') {
+              this.menuItem('unpin', $r('app.string.unpin'), $r('sys.symbol.pin'))
+            } else {
+              this.menuItem('pin', $r('app.string.pin'), $r('sys.symbol.pin'))
+            }
+            this.menuItem('rename', $r('app.string.sessions_rename'), $r('sys.symbol.pencil_line'))
+            this.menuItem('share', $r('app.string.chat_share'), $r('sys.symbol.share'))
+            this.menuItem('archive', $r('app.string.archive'), $r('sys.symbol.archivebox'))
           }
-          this.menuItem('rename', $r('app.string.sessions_rename'), $r('sys.symbol.pencil_line'))
-          this.menuItem('share', $r('app.string.chat_share'), $r('sys.symbol.share'))
-          this.menuItem('archive', $r('app.string.archive'), $r('sys.symbol.archivebox'))
-          this.menuItem('delete', $r('app.string.delete'), $r('sys.symbol.trash'), this.canDelete(item))
-        }
-      }.width('100%').padding({ top: 6, bottom: 6 })
+        }.width('100%').padding(6)
+
+        Column().width('100%').height(5).backgroundColor(this.colors.surface).accessibilityLevel('no')
+
+        Column() {
+          this.menuItem(
+            'delete',
+            $r('app.string.delete'),
+            $r('sys.symbol.trash'),
+            this.canDelete(item),
+            false,
+            this.canDelete(item) ? undefined : $r('app.string.status_running'),
+          )
+        }.width('100%').padding(6)
+      }.width('100%')
     }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
       .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
-      .borderRadius(this.colors.corner(18)).clip(true)
+      .borderRadius(this.colors.corner(XOPC_RADIUS_MD)).clip(true)
+      .border({ width: 0.5, color: this.colors.border })
       .position({ x: this.menuOffsetX, y: this.menuOffsetY })
-      .transition(this.menuTransition())
+      .transition(xopcFloatingMenuTransition(this.layout.reduceMotion))
   }
 
   @Builder
@@ -643,9 +735,10 @@ export struct XopcChatSidebar {
     }.id('chat-sidebar-display-options-card').width(this.displayOptionsWidth)
       .constraintSize({ maxHeight: this.displayOptionsMaxHeight })
       .scrollBar(BarState.Off)
-      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clip(true)
+      .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(XOPC_RADIUS_MD)).clip(true)
+      .border({ width: 0.5, color: this.colors.border })
       .position({ x: this.displayOptionsOffsetX, y: this.displayOptionsOffsetY })
-      .transition(this.menuTransition())
+      .transition(xopcFloatingMenuTransition(this.layout.reduceMotion))
   }
 
   @Builder
@@ -724,17 +817,17 @@ export struct XopcChatSidebar {
       .accessibilitySelected(this.selectedConversationId === item.key)
       .accessibilityDescription(this.unreadDescriptionFor(item))
       .attributeModifier(new XopcSidebarMenuAccessibility((): void => {
-        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key));
+        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), showProjectSubtitle);
       }))
       .onClick((): void => { this.onOpenConversation(item.key); }, SIDEBAR_TAP_SLOP_VP)
       .onMouse((event: MouseEvent): void => {
         if (event.button === MouseButton.Right && event.action === MouseAction.Release) {
           event.stopPropagation();
-          this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key));
+          this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), showProjectSubtitle);
         }
       })
       .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
-        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), true);
+        this.openMenu(item, customAnchorId || ('chat-sidebar-conversation-' + item.key), showProjectSubtitle, true);
       }))
   }
 
@@ -880,7 +973,8 @@ export struct XopcChatSidebar {
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .accessibilityLevel('no').onClick((): void => { this.onClose(); })
       Column() {
-        this.headerBar()
+        Column() {
+          this.headerBar()
 
         List({ space: 2 }) {
           if (this.hasActiveDisplayFilter()) {
@@ -1145,20 +1239,30 @@ export struct XopcChatSidebar {
             .onClick((): void => { this.onOpenConnectApps(); }, SIDEBAR_TAP_SLOP_VP)
         }.id('chat-sidebar-toolbar').width('100%').justifyContent(FlexAlign.SpaceBetween)
           .margin({ top: 8, bottom: 8 }).alignItems(VerticalAlign.Center)
+        }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.Start)
+          .blur(this.menuConversation || this.displayOptionsOpen ? 4 : 0)
       }.id('chat-sidebar').width('84%').constraintSize({ maxWidth: 350 }).height('100%')
         .padding({ left: 14, right: 14, top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 8 })
         .alignItems(HorizontalAlign.Start).backgroundColor(this.colors.panel)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .translate({ x: (this.reveal - 1) * this.drawerWidth })
         .accessibilityLevel(this.menuConversation || this.displayOptionsOpen ? 'no-hide-descendants' : 'auto')
-      if (this.menuConversation || this.menuClosing || this.displayOptionsOpen) {
+      if (this.menuClosing) {
         Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+          .accessibilityLevel('no')
+      }
+      if (this.menuConversation || this.displayOptionsOpen) {
+        Column().width('100%').height('100%')
+          .backgroundColor(this.colors.scrim).opacity(0.72)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+          .transition(xopcScrimTransition(this.layout.reduceMotion))
           .accessibilityLevel('no').onClick((): void => {
             if (this.displayOptionsOpen) this.closeDisplayOptions();
             else this.dismissMenu();
           })
       }
       if (this.menuConversation) {
+        this.spotlightRow(this.menuConversation)
         this.conversationMenu(this.menuConversation)
       }
       if (this.displayOptionsOpen) {

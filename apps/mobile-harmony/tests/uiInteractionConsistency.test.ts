@@ -18,6 +18,9 @@ vi.hoisted(() => {
     SheetSize: { LARGE: 'LARGE', MEDIUM: 'MEDIUM' },
     SheetKeyboardAvoidMode: { NONE: 0, TRANSLATE_AND_RESIZE: 1, RESIZE_ONLY: 2, TRANSLATE_AND_SCROLL: 3 },
     ClickEffectLevel: { LIGHT: 0 },
+    MenuPreviewMode: { NONE: 0, IMAGE: 1 },
+    HapticFeedbackMode: { DISABLED: 0, ENABLED: 1, AUTO: 2 },
+    BlurStyle: { NONE: 0 },
   });
 });
 
@@ -28,7 +31,7 @@ import {
   xopcPagerAnimated,
   xopcPagerDuration,
 } from '../entry/src/main/ets/common/motionTokens.ets';
-import { xopcSheetOptions } from '../entry/src/main/ets/common/dialogActions.ets';
+import { xopcContextMenuOptions, xopcSheetOptions } from '../entry/src/main/ets/common/dialogActions.ets';
 import { appThemeColors } from '../entry/src/main/ets/common/themePalette.ets';
 
 const etsRoot = new URL('../entry/src/main/ets/', import.meta.url).pathname;
@@ -228,5 +231,35 @@ describe('HarmonyOS UI & interaction unification guard', () => {
       expect(source, `${view} must adopt XopcPageBottomSearchBar`).toContain('XopcPageBottomSearchBar(');
       expect(source, `${view} must not render top-expanded XopcPageSearchField`).not.toContain('XopcPageSearchField(');
     }
+  });
+
+  it('routes every bindContextMenu through unified xopcContextMenuOptions and adopts Proposal A sidebar popovers', () => {
+    const ctx = xopcContextMenuOptions();
+    expect(ctx.preview).toBe(MenuPreviewMode.IMAGE);
+    expect(ctx.hapticFeedbackMode).toBe(HapticFeedbackMode.ENABLED);
+    expect(ctx.backgroundColor).toBe(appThemeColors.panel);
+    expect(ctx.backgroundBlurStyle).toBe(BlurStyle.NONE);
+    expect(ctx.borderRadius).toBeGreaterThan(0);
+    expect(ctx.previewBorderRadius).toBe(ctx.borderRadius);
+    expect(ctx.outlineWidth).toBe(0.5);
+    expect(ctx.outlineColor).toBe(appThemeColors.border);
+
+    for (const file of uiFiles) {
+      const rel = relative(etsRoot, file);
+      const source = readFileSync(file, 'utf8');
+      const matches = source.match(/\.bindContextMenu\(/g);
+      if (matches && matches.length > 0) {
+        const routed = source.match(/xopcContextMenuOptions\(/g) ?? [];
+        expect(routed.length, `${rel} must route every bindContextMenu through xopcContextMenuOptions`).toBeGreaterThanOrEqual(matches.length);
+      }
+    }
+
+    const sidebar = readFileSync(join(etsRoot, 'view', 'ChatSidebar.ets'), 'utf8');
+    expect(sidebar).toContain('xopcFloatingMenuTransition(');
+    expect(sidebar).toContain('xopcScrimTransition(');
+    expect(sidebar).not.toContain('private menuTransition(');
+
+    const home = readFileSync(join(etsRoot, 'view', 'HomeView.ets'), 'utf8');
+    expect(home).not.toContain('private moreMenuTransition(');
   });
 });

@@ -93,6 +93,7 @@ struct ChatSidebarView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .blur(radius: (menuConversationID != nil || displayOptionsOpen) ? 2.5 : 0)
         .background(mobileTheme.panel.ignoresSafeArea(edges: .vertical))
         .accessibilityHidden(menuConversationID != nil || displayOptionsOpen)
         .overlayPreferenceValue(SidebarDisplayOptionsAnchor.self) { anchor in

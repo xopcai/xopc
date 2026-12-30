@@ -13,6 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,8 +44,9 @@ internal fun SidebarDisplayOptionsButton(
   }
   val label = stringResource(R.string.sidebar_display_options)
   val hasActiveFilter = display.archivedOnly || display.filter != SidebarSessionFilter.All
+  var triggerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
 
-  Box {
+  Box(Modifier.onGloballyPositioned { triggerBoundsInRoot = it.boundsInRoot() }) {
     IconButton(
       onClick = {
         open = !open
@@ -68,16 +72,16 @@ internal fun SidebarDisplayOptionsButton(
       )
     }
 
-    MoreCardMenu(
+    XopcFloatingMenuPopup(
       visible = visible,
+      anchorBoundsInRoot = triggerBoundsInRoot,
       onDismiss = {
         open = false
         expandedSection = null
       },
       alignToEnd = true,
-      menuWidth = 236.dp,
+      menuWidth = 240.dp,
       bottomClearance = 72.dp,
-      containerColor = scheme.surfaceContainerHigh,
     ) {
       Column(
         Modifier.padding(vertical = 6.dp).testTag("chat-sidebar-display-options-menu"),

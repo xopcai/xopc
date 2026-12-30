@@ -12,15 +12,17 @@ struct SidebarConversationRowLabel: View {
     var isAutomationRun = false
     var isAutomationSetup = false
     var activeScheduleMode: String?
+    var spotlight = false
 
     var body: some View {
+        let cornerRadius = mobileTheme.corner(spotlight ? 12 : 10)
         HStack(spacing: 8) {
             if showsIndicator {
                 Circle().fill(mobileTheme.action).frame(width: 7, height: 7).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .font(.subheadline.weight(selected || spotlight ? .semibold : .regular))
                     .foregroundStyle(mobileTheme.foreground)
                     .lineLimit(1)
                 if let projectName, !projectName.isEmpty {
@@ -57,8 +59,16 @@ struct SidebarConversationRowLabel: View {
         .frame(minHeight: projectName == nil ? 42 : 48)
         .padding(.horizontal, 10)
         .contentShape(.rect)
-        .background(menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
-                    in: .rect(cornerRadius: mobileTheme.corner(10)))
+        .background(
+            spotlight ? mobileTheme.panel : menuTarget ? mobileTheme.active : selected ? mobileTheme.accentSoft : .clear,
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        )
+        .overlay {
+            if spotlight {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(mobileTheme.border, lineWidth: 0.5)
+            }
+        }
     }
 }
 
@@ -102,15 +112,42 @@ struct SidebarConversationMenuLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        guard let menu = subviews.first else { return }
-        let width = min(220, max(1, bounds.width - 24))
-        let bottom = max(12, bounds.height - 60)
-        let height = min(bottom - 8, menu.sizeThatFits(.init(width: width, height: nil)).height)
-        let below = row.maxY + 6
-        let above = row.minY - height - 6
-        let menuY = below + height <= bottom || above < 8 ? below : above
+        guard let first = subviews.first else { return }
+        let spotlight: LayoutSubview? = subviews.count >= 2 ? first : nil
+        let menu = subviews.count >= 2 ? subviews[1] : first
+        let topSafe: CGFloat = 8
+        let bottom = max(topSafe + 120, bounds.height - 60)
+
+        let anchorMinY: CGFloat
+        let anchorMaxY: CGFloat
+        if let spotlight {
+            let spotlightHeight = max(row.height, spotlight.sizeThatFits(.init(width: row.width, height: nil)).height)
+            let clampedRowY = max(topSafe, min(row.minY, bottom - spotlightHeight))
+            spotlight.place(
+                at: CGPoint(x: bounds.minX + row.minX, y: bounds.minY + clampedRowY),
+                anchor: .topLeading,
+                proposal: .init(width: row.width, height: spotlightHeight)
+            )
+            anchorMinY = clampedRowY
+            anchorMaxY = clampedRowY + spotlightHeight
+        } else {
+            anchorMinY = row.minY
+            anchorMaxY = row.maxY
+        }
+
+        let width = min(240, max(1, bounds.width - 24))
+        let gap: CGFloat = 8
+        let naturalHeight = menu.sizeThatFits(.init(width: width, height: nil)).height
+        let spaceBelow = max(0, bottom - (anchorMaxY + gap))
+        let spaceAbove = max(0, (anchorMinY - gap) - topSafe)
+        let placeBelow = spaceBelow >= naturalHeight || spaceBelow >= spaceAbove
+        let sideSpace = placeBelow ? spaceBelow : spaceAbove
+        let maxHeight = sideSpace >= 120 ? sideSpace : max(120, bottom - topSafe)
+        let height = min(maxHeight, naturalHeight)
+        let rawMenuY = placeBelow ? anchorMaxY + gap : anchorMinY - gap - height
+        let menuY = max(topSafe, min(rawMenuY, bottom - height))
         menu.place(at: CGPoint(x: bounds.minX + min(max(12, row.minX), bounds.width - width - 12),
-                               y: bounds.minY + max(8, min(menuY, bottom - height))),
+                               y: bounds.minY + menuY),
                    anchor: .topLeading, proposal: .init(width: width, height: height))
     }
 }
@@ -248,38 +285,83 @@ struct SidebarConversationMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if conversation.status == "archived" {
-                actionButton(.unarchive, "取消归档", icon: "tray.and.arrow.up", conversation: conversation)
-                Divider().padding(.horizontal, 12)
-                actionButton(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete)
-            } else {
-                if canMarkRead {
-                    actionButton(.markRead, "标为已读", icon: "checkmark.circle", conversation: conversation)
-                }
-                if conversation.status == "pinned" {
-                    actionButton(.unpin, "取消置顶", icon: "pin.slash", conversation: conversation)
+            VStack(alignment: .leading, spacing: 2) {
+                if conversation.status == "archived" {
+                    actionButton(.unarchive, "取消归档", icon: "tray.and.arrow.up")
                 } else {
-                    actionButton(.pin, "置顶", icon: "pin", conversation: conversation)
+                    if canMarkRead {
+                        actionButton(.markRead, "标为已读", icon: "checkmark.circle", emphasized: true)
+                    }
+                    if conversation.status == "pinned" {
+                        actionButton(.unpin, "取消置顶", icon: "pin.slash")
+                    } else {
+                        actionButton(.pin, "置顶", icon: "pin")
+                    }
+                    actionButton(.rename, "重命名", icon: "pencil")
+                    actionButton(.share, "分享", icon: "square.and.arrow.up")
+                    actionButton(.archive, "归档", icon: "archivebox")
                 }
-                actionButton(.rename, "重命名", icon: "pencil", conversation: conversation)
-                actionButton(.share, "分享", icon: "square.and.arrow.up", conversation: conversation)
-                actionButton(.archive, "归档", icon: "archivebox", conversation: conversation)
-                Divider().padding(.horizontal, 12)
-                actionButton(.delete, "删除", icon: "trash", conversation: conversation).disabled(!canDelete)
             }
+            .padding(6)
+
+            MobileFloatingMenuDangerDivider()
+
+            VStack(alignment: .leading, spacing: 0) {
+                actionButton(
+                    .delete,
+                    "删除",
+                    icon: "trash",
+                    enabled: canDelete,
+                    disabledBadge: canDelete ? nil : "运行中"
+                )
+            }
+            .padding(6)
         }
-        .padding(.vertical, 6)
     }
 
-    private func actionButton(_ action: SidebarConversationAction, _ title: LocalizedStringKey, icon: String, conversation _: ConversationSummary) -> some View {
-        Button(role: action == .delete ? .destructive : nil) {
+    private func actionButton(
+        _ action: SidebarConversationAction,
+        _ title: LocalizedStringKey,
+        icon: String,
+        emphasized: Bool = false,
+        enabled: Bool = true,
+        disabledBadge: LocalizedStringKey? = nil
+    ) -> some View {
+        let tint: Color = {
+            if !enabled {
+                return mobileTheme.foreground.opacity(MobileDesignTokens.disabledOpacity)
+            }
+            if action == .delete {
+                return mobileTheme.danger
+            }
+            if emphasized {
+                return mobileTheme.action
+            }
+            return mobileTheme.foreground
+        }()
+        return Button(role: action == .delete ? .destructive : nil) {
             onAction(action)
         } label: {
-            Label { Text(title) } icon: { Image(systemName: icon).frame(width: 22) }
-                .font(.body).foregroundStyle(action == .delete ? mobileTheme.danger : mobileTheme.foreground)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14).contentShape(Rectangle())
+            HStack(spacing: 10) {
+                Label { Text(title) } icon: { Image(systemName: icon).frame(width: 22) }
+                    .font(.body)
+                    .foregroundStyle(tint)
+                Spacer(minLength: 8)
+                if let disabledBadge {
+                    Text(disabledBadge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(mobileTheme.grouped, in: Capsule())
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .padding(.horizontal, 12)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityIdentifier("chat-sidebar-action-\(action.rawValue)")
     }
 }

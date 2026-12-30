@@ -1,4 +1,5 @@
 import { UIContext } from '@kit.ArkUI';
+import { XOPC_RADIUS_MD } from './designTokens';
 import { appThemeColors } from './themePalette';
 
 export type XopcSheetPreset = 'compact' | 'medium' | 'large' | 'immersive';
@@ -32,6 +33,40 @@ export interface XopcHandoffDialogOptions {
 }
 
 export type XopcHandoffDialogAction = 'handoff' | 'blank' | 'cancel';
+
+export interface XopcContextMenuOverrides {
+  placement?: Placement;
+  transition?: TransitionEffect;
+  modalMode?: ModalMode;
+  aboutToAppear?: () => void;
+  onDisappear?: () => void;
+}
+
+/**
+ * Unified HarmonyOS long-press context menu options (Proposal A):
+ * - Native spotlight lift + dimmed blurred backdrop (`MenuPreviewMode.IMAGE`)
+ * - Semantic `panel` surface + themed `RadiusMd` corners
+ * - Canonical light haptic feedback (`HapticFeedbackMode.ENABLED`)
+ */
+export function xopcContextMenuOptions(overrides?: XopcContextMenuOverrides): ContextMenuOptions {
+  const corner = appThemeColors.corner(XOPC_RADIUS_MD);
+  const options: ContextMenuOptions = {
+    preview: MenuPreviewMode.IMAGE,
+    previewBorderRadius: corner,
+    hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+    backgroundColor: appThemeColors.panel,
+    backgroundBlurStyle: BlurStyle.NONE,
+    borderRadius: corner,
+    outlineWidth: 0.5,
+    outlineColor: appThemeColors.border,
+  };
+  if (overrides?.placement !== undefined) options.placement = overrides.placement;
+  if (overrides?.transition !== undefined) options.transition = overrides.transition;
+  if (overrides?.modalMode !== undefined) options.modalMode = overrides.modalMode;
+  if (overrides?.aboutToAppear) options.aboutToAppear = overrides.aboutToAppear;
+  if (overrides?.onDisappear) options.onDisappear = overrides.onDisappear;
+  return options;
+}
 
 export function xopcSheetOptions(preset: XopcSheetPreset, overrides?: XopcSheetOverrides): SheetOptions {
   let height: SheetSize | Length = SheetSize.LARGE;

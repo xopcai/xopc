@@ -71,7 +71,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -2779,11 +2778,9 @@ private fun AndroidManagedBrowserPreview(
                 contentDescription = stringResource(R.string.assistant_message_more),
               )
             }
-            DropdownMenu(
+            XopcDropdownMenu(
               expanded = overflowMenuOpen,
               onDismissRequest = { overflowMenuOpen = false },
-              shape = RoundedCornerShape(18.dp),
-              containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
               if (!status?.url.isNullOrBlank()) {
                 DropdownMenuItem(

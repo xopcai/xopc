@@ -444,6 +444,35 @@ class UiArchitectureGuardTest {
   }
 
   @Test
+  fun unifiedFloatingAndDropdownMenusWithoutLegacyMoreCardMenu() {
+    assertTrue(
+      "Legacy MoreCardMenu.kt must be removed in favor of XopcFloatingMenu.kt",
+      !File(uiMainDir(), "MoreCardMenu.kt").exists(),
+    )
+    val legacyRefs = uiMainKotlinFiles()
+      .filter { it.readText().contains("MoreCardMenu(") }
+      .map { it.name }
+    assertTrue("Replace legacy MoreCardMenu with XopcFloatingMenuPopup in: $legacyRefs", legacyRefs.isEmpty())
+
+    val rawDropdownOffenders = uiMainKotlinFiles()
+      .filter { it.name != "XopcFloatingMenu.kt" }
+      .filter { Regex("""(?<!Xopc)\bDropdownMenu\s*\(""").containsMatchIn(it.readText()) }
+      .map { it.name }
+    assertTrue("Use XopcDropdownMenu instead of raw DropdownMenu in: $rawDropdownOffenders", rawDropdownOffenders.isEmpty())
+
+    val unusedDropdownImports = uiMainKotlinFiles()
+      .filter { it.name != "XopcFloatingMenu.kt" }
+      .filter { it.readText().contains("import androidx.compose.material3.DropdownMenu\n") }
+      .map { it.name }
+    assertTrue("Remove unused DropdownMenu imports in: $unusedDropdownImports", unusedDropdownImports.isEmpty())
+
+    val floatingMenu = File(uiMainDir(), "XopcFloatingMenu.kt").readText()
+    assertTrue(floatingMenu.contains("internal fun XopcDropdownMenu("))
+    assertTrue(floatingMenu.contains("internal fun XopcFloatingMenuPopup("))
+    assertTrue(floatingMenu.contains("internal fun XopcMenuDangerSeparator("))
+  }
+
+  @Test
   fun xopcSwitchMaintainsWcagContrastAcrossAllPalettes() {
     fun contrastRatio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Float {
       val la = a.luminance()

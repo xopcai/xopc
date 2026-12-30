@@ -150,7 +150,7 @@ internal fun PreviewHeader(title: String, onClose: () -> Unit, closeTag: String 
         IconButton(onClick = { menu = true }) {
           Icon(painterResource(R.drawable.action_more_horizontal), stringResource(R.string.conversations_more_actions))
         }
-        DropdownMenu(menu, { menu = false }) { actions { menu = false } }
+        XopcDropdownMenu(menu, { menu = false }) { actions { menu = false } }
       }
     } else {
       Spacer(Modifier.width(48.dp))

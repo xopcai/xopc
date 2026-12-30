@@ -3,7 +3,7 @@ import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget
 import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
-import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcContextMenuOptions, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { XopcTaskChatHeader } from './TaskChatHeader';
@@ -756,7 +756,7 @@ export struct XopcChatView {
       : sideChatIsRunning(entry) ? this.colors.accentSoft : this.colors.panel)
     .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
     .hitTestBehavior(HitTestMode.Default)
-    .bindContextMenu(this.sideChatCollarMenu(entry), ResponseType.LongPress)
+    .bindContextMenu(this.sideChatCollarMenu(entry), ResponseType.LongPress, xopcContextMenuOptions())
     .onClick((): void => { this.dismissComposer(); this.sideChats.openSheet(entry.id); })
   }
 
@@ -3498,11 +3498,10 @@ export struct XopcChatView {
                     if (chatMessagePreviewEligible(item.item.id, this.latestMessageId, this.preferences.collapseLongMessages)
                       && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
                   }, CHAT_MESSAGE_TAP_SLOP_VP)
-                  .bindContextMenu((item.item.text || isQuotableChatRow(item.item)) ? this.userMessageMenu(item.item) : undefined, ResponseType.LongPress, {
-                    hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+                  .bindContextMenu((item.item.text || isQuotableChatRow(item.item)) ? this.userMessageMenu(item.item) : undefined, ResponseType.LongPress, xopcContextMenuOptions({
                     aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => { this.finishUserMenu(item.item); }
-                  })
+                    onDisappear: (): void => { this.finishUserMenu(item.item); },
+                  }))
                   if (this.reactionFor(item.item)) {
                     Stack({ alignContent: Alignment.TopStart }) {
                       Text(this.reactionFor(item.item)?.emoji ?? '').id('chat-agent-reaction-' + item.item.id)
@@ -3570,11 +3569,10 @@ export struct XopcChatView {
                     }
                   })
                   .bindContextMenu((!item.item.live || !!this.chat.runId) && this.selectingMessageId !== item.item.id && !this.usesDirectInlineSelection(item.item)
-                    ? this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress, {
-                    hapticFeedbackMode: HapticFeedbackMode.ENABLED,
+                    ? this.assistantMessageMenu(item.item) : undefined, ResponseType.LongPress, xopcContextMenuOptions({
                     aboutToAppear: (): void => { this.beginMessageMenu(); },
-                    onDisappear: (): void => { this.finishAssistantMenu(item.item); }
-                  })
+                    onDisappear: (): void => { this.finishAssistantMenu(item.item); },
+                  }))
                 if (this.showsAssistantFooterBar(item.item)) {
                   this.assistantFooterBar(item.item)
                 }
@@ -4131,6 +4129,8 @@ export struct XopcChatView {
         }.width('100%')
       }
     }.id('chat-header-read-aloud-menu').width(176).padding(4)
+      .borderRadius(this.colors.corner(16))
+      .border({ width: 0.5, color: this.colors.border })
   }
 
   @Builder

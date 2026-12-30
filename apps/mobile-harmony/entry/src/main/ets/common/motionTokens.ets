@@ -92,6 +92,30 @@ export function xopcPopTransition(reduceMotion: boolean = layoutState.reduceMoti
     .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() });
 }
 
+/** Asymmetric floating menu & spotlight transition aligned with iOS/Android Proposal A chrome. */
+export function xopcFloatingMenuTransition(reduceMotion: boolean = layoutState.reduceMotion): TransitionEffect {
+  if (reduceMotion) {
+    return TransitionEffect.IDENTITY;
+  }
+  return TransitionEffect.asymmetric(
+    TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+      .animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+    TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+      .animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
+  );
+}
+
+/** Asymmetric backdrop scrim fade aligned with floating menu enter/exit timings. */
+export function xopcScrimTransition(reduceMotion: boolean = layoutState.reduceMotion): TransitionEffect {
+  if (reduceMotion) {
+    return TransitionEffect.IDENTITY;
+  }
+  return TransitionEffect.asymmetric(
+    TransitionEffect.opacity(0).animation({ duration: XOPC_MOTION_EXIT_MS, curve: xopcStandardCurve() }),
+    TransitionEffect.opacity(0).animation({ duration: XOPC_MOTION_MICRO_MS, curve: xopcStandardCurve() }),
+  );
+}
+
 export function xopcClickEffect(): ClickEffect {
   return { level: ClickEffectLevel.LIGHT, scale: 0.98 };
 }

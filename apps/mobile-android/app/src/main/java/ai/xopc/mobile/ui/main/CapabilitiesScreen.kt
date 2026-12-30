@@ -51,7 +51,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -505,7 +504,7 @@ private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, me: 
 private fun CapabilityItemIcon(item: CapabilityItem, category: CapabilityCategory, origin: String?,
   me: MeUiState, avatars: Map<String, Bitmap>, extent: Dp = 48.dp) {
   when {
-    item.isAssistant -> AssistantAvatar(me.agentAvatar, me.agent?.appearance.orEmpty(), extent, active = false)
+    item.isAssistant -> AssistantAvatar(me.agentAvatar, me.agent?.appearance.orEmpty(), extent, active = false, loading = me.agentAvatarLoading)
     category == CapabilityCategory.Agents -> AgentAvatar(avatars[item.id], item.avatar.orEmpty(), item.id, extent, active = false)
     item.id == "mcp:setup" -> CapabilityLogo(null, origin, "", R.drawable.action_link, extent)
     else -> CapabilityLogo(item.iconUrl, origin,
@@ -1255,7 +1254,7 @@ private fun CapabilityInput(field: JSONObject, values: Map<String, String>, busy
                 modifier = Modifier.testTag("capability-field-$id")) {
                 Text(options.firstOrNull { it.optString("id") == value }?.optString("label") ?: rawLabel)
               }
-              DropdownMenu(open, onDismissRequest = { open = false }) {
+              XopcDropdownMenu(open, onDismissRequest = { open = false }) {
                 options.forEach { option ->
                   DropdownMenuItem(text = { Text(option.optString("label")) },
                     onClick = { change(option.getString("id")); open = false })

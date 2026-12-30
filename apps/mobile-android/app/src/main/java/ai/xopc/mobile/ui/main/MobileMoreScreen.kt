@@ -44,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -427,6 +429,7 @@ internal fun MoreCard(
       }
     }
   }
+  var cardBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
   LaunchedEffect(pinMenu.isIdle, pinMenu.currentState) {
     if (pinMenu.isIdle && !pinMenu.currentState) {
       val action = queuedMenuAction
@@ -434,7 +437,7 @@ internal fun MoreCard(
       action?.invoke()
     }
   }
-  Box(modifier) {
+  Box(modifier.onGloballyPositioned { cardBoundsInRoot = it.boundsInRoot() }) {
     val interaction = if (editing) Modifier else Modifier.combinedClickable(
       onClick = onClick, role = Role.Button, hapticFeedbackEnabled = false,
       onLongClick = {
@@ -458,7 +461,12 @@ internal fun MoreCard(
       }
     }
     if (!editing) {
-      MoreCardMenu(pinMenu, onDismiss = { pinMenu.targetState = false }) {
+      XopcFloatingMenuPopup(
+        visible = pinMenu,
+        anchorBoundsInRoot = cardBoundsInRoot,
+        onDismiss = { pinMenu.targetState = false },
+        menuWidth = 236.dp,
+      ) {
         if (pinTargets.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)) {
           Text(pinAction, style = MaterialTheme.typography.titleSmall)
           Text(stringResource(R.string.more_pin_replace), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)

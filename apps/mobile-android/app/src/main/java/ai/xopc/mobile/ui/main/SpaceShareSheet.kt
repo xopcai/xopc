@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -536,7 +535,7 @@ internal fun SpaceShareSheet(
                       Text(inviteRole.label, style = MaterialTheme.typography.labelMedium)
                     }
                   }
-                  DropdownMenu(expanded = roleMenuOpen, onDismissRequest = { roleMenuOpen = false }) {
+                  XopcDropdownMenu(expanded = roleMenuOpen, onDismissRequest = { roleMenuOpen = false }) {
                     SpaceShareCollaboratorRole.entries.forEach { role ->
                       DropdownMenuItem(
                         text = { Text(role.label) },

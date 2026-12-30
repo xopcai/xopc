@@ -22,7 +22,7 @@ import {
   composerExpanded,
   composerHasPayload,
 } from '../common/composerLayout';
-import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcContextMenuOptions, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import {
   formatSideChatRemaining,
@@ -616,7 +616,7 @@ export struct XopcSideChatSheet {
                     .alignItems(HorizontalAlign.Start)
                     .backgroundColor(chatUserImageOnly(row) ? Color.Transparent : this.colors.chat.bubble)
                     .borderRadius(this.colors.corner(18))
-                    .bindContextMenu(row.text ? this.userRowMenu(row) : undefined, ResponseType.LongPress)
+                    .bindContextMenu(row.text ? this.userRowMenu(row) : undefined, ResponseType.LongPress, xopcContextMenuOptions())
                 }.width('100%').justifyContent(FlexAlign.End)
               } else if (row.role === 'assistant') {
                 Column({ space: 2 }) {
@@ -643,7 +643,7 @@ export struct XopcSideChatSheet {
                         .padding({ left: 14, right: 14, top: 13, bottom: 13 })
                         .backgroundColor(this.colors.assistantBubble)
                         .borderRadius(this.colors.corner(20))
-                        .bindContextMenu(this.assistantRowMenu(row), ResponseType.LongPress)
+                        .bindContextMenu(this.assistantRowMenu(row), ResponseType.LongPress, xopcContextMenuOptions())
                     }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
                   }
                   if (!this.endedReason && (row.live === true || !!chatStageStatus(row))) {

@@ -39,7 +39,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -352,7 +351,7 @@ internal fun SideChatModalSheet(
               )
             }
           }
-          DropdownMenu(expanded = switcherOpen, onDismissRequest = { switcherOpen = false }) {
+          XopcDropdownMenu(expanded = switcherOpen, onDismissRequest = { switcherOpen = false }) {
             siblings.forEachIndexed { idx, entry ->
               DropdownMenuItem(
                 text = { Text(SideChatPresentation.pillTitle(entry, isZh, idx + 1, 20)) },
@@ -914,7 +913,7 @@ private fun SideChatAttachAction(
         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
       )
     }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
+    XopcDropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
       DropdownMenuItem(
         text = { Text(stringResource(R.string.assistant_action_photos)) },
         leadingIcon = { Icon(painterResource(R.drawable.action_photo), contentDescription = null, modifier = Modifier.size(20.dp)) },
@@ -1091,7 +1090,7 @@ internal fun SideChatSettingsModalSheet(
                   Text(stringResource(R.string.side_chat_setting_thinking), Modifier.weight(1f))
                   Text(item.config.thinkingLevel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(expanded = thinkingMenuOpen, onDismissRequest = { thinkingMenuOpen = false }) {
+                XopcDropdownMenu(expanded = thinkingMenuOpen, onDismissRequest = { thinkingMenuOpen = false }) {
                   listOf("off", "minimal", "low", "medium", "high", "xhigh", "max").forEach { level ->
                     DropdownMenuItem(
                       text = { Text(level) },
@@ -1336,7 +1335,7 @@ internal fun SideChatCollarChip(
         )
       }
     }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+    XopcDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
       DropdownMenuItem(
         text = { Text(stringResource(R.string.side_chat_title)) },
         onClick = { menuOpen = false; onOpen() },
