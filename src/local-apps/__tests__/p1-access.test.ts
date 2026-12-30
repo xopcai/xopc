@@ -209,3 +209,22 @@ it.each(['file', 'directory'] as const)('rejects a selected %s replaced by a sym
   });
   await expect(f.call('xopc.files.read', { id })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 });
+
+it('lets a brief read captured tasks only in a separately authorized project', async () => {
+  const f = await fixture();
+  const dueAt = Date.now() + 60000;
+  const input = { ...capture, projectId: f.project.id, body: '来源会议：评审', dueAt };
+  const created = await f.call('xopc.tasks.create', input, 'meeting-action', 'meeting');
+  expect(await f.call('xopc.tasks.create', input, 'meeting-action', 'meeting')).toEqual(created);
+  const { model: { task } } = created.data as { model: { task: { id: string } } };
+  expect((await f.call('xopc.tasks.get', { id: task.id }, 'read', 'meeting')).data)
+    .toMatchObject({ task: { dueAt, body: input.body } });
+  const list = () => f.call('xopc.tasks.list', { limit: 100, offset: 0 }, 'list', 'brief');
+  expect((await list()).data).toMatchObject({ total: 1 });
+  f.scopes.tasksRead = { mode: 'selected', ids: [], projectIds: [f.project.id], includeCreated: false };
+  expect((await list()).data).toMatchObject({ total: 2, items: expect.arrayContaining([
+    expect.objectContaining({ task: expect.objectContaining({ id: task.id, dueAt }) }),
+  ]) });
+  f.scopes.tasksRead = { mode: 'none' };
+  await expect(list()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});

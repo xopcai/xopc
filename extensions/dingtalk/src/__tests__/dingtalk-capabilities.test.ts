@@ -21,6 +21,7 @@ function makeCfg(dingtalk: Record<string, unknown>): Config {
 describe('DingTalk channel capabilities', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     setChannelRealtimeEventPublisher(undefined);
   });
 
@@ -232,6 +233,44 @@ describe('DingTalk channel capabilities', () => {
       undefined,
     );
     expect((userRes.details as any).user.name).toBe('Alice');
+  });
+
+  it('doctor skips unconfigured or disabled channel without warning', async () => {
+    vi.stubEnv('DINGTALK_CLIENT_ID', '');
+    vi.stubEnv('DINGTALK_CLIENT_SECRET', '');
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const plugin = new DingTalkChannelPlugin();
+    const unconfigured = await plugin.doctor.check({ cfg: {} as Config });
+    expect(unconfigured).toEqual([
+      expect.objectContaining({
+        id: 'dingtalk.config',
+        status: 'skip',
+      }),
+    ]);
+
+    const disabledRoot = await plugin.doctor.check({ cfg: makeCfg({ enabled: false }) });
+    expect(disabledRoot).toEqual([
+      expect.objectContaining({
+        id: 'dingtalk.config',
+        status: 'skip',
+      }),
+    ]);
+
+    const disabledAccount = await plugin.doctor.check({
+      cfg: makeCfg({ enabled: false, clientId: 'app-id', clientSecret: 'app-secret' }),
+    });
+    expect(disabledAccount).toEqual([
+      expect.objectContaining({
+        id: 'dingtalk.account.default.enabled',
+        status: 'skip',
+      }),
+    ]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const enabledMissingCreds = await plugin.doctor.check({ cfg: makeCfg({ enabled: true }) });
+    expect(enabledMissingCreds.some((r) => r.status === 'warn' || r.status === 'fail')).toBe(true);
   });
 
   it('doctor reports warning when streaming is enabled without cardTemplateId', async () => {

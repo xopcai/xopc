@@ -51,6 +51,23 @@ describe('Bundled channel extension manifest contracts', () => {
         expect(manifest.contracts?.tools).toContain(toolName);
       }
 
+      for (const plugin of registry.channelPlugins) {
+        if (!plugin.doctor?.check) continue;
+        const emptyResults = await plugin.doctor.check({ cfg: {} as Config });
+        expect(
+          emptyResults.filter((r) => r.status === 'warn' || r.status === 'fail'),
+          `${plugin.id} doctor should not warn or fail when unconfigured`,
+        ).toEqual([]);
+
+        const disabledResults = await plugin.doctor.check({
+          cfg: { channels: { [plugin.id]: { enabled: false } } } as unknown as Config,
+        });
+        expect(
+          disabledResults.filter((r) => r.status === 'warn' || r.status === 'fail'),
+          `${plugin.id} doctor should not warn or fail when disabled`,
+        ).toEqual([]);
+      }
+
       api._cleanup();
     },
   );
