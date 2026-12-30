@@ -46,6 +46,7 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 node scripts/prepare-cloud-cell-runti
 
 FROM ${XOPC_NODE_SLIM_IMAGE} AS runtime
 ARG XOPC_PNPM_VERSION
+ARG XOPC_BUILD_COMMIT=""
 ARG XOPC_APT_MIRROR=""
 ARG TARGETARCH=""
 ARG LITESTREAM_VERSION="0.3.13"
@@ -53,12 +54,14 @@ ARG RESTIC_VERSION="0.20.0"
 ARG XOPC_INCLUDE_CHROMIUM="true"
 
 LABEL org.opencontainers.image.source="https://github.com/xopcai/xopc" \
+      org.opencontainers.image.revision=$XOPC_BUILD_COMMIT \
       org.opencontainers.image.url="https://github.com/xopcai/xopc" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.title="xopc-cloud-cell" \
       org.opencontainers.image.description="Hosted Cloud Cell runtime image for xopc Gateway"
 
 ENV NODE_ENV=production \
+    XOPC_BUILD_COMMIT=$XOPC_BUILD_COMMIT \
     HOME=/home/node \
     XOPC_HOME=/home/node \
     XDG_CONFIG_HOME=/home/node/.config \
