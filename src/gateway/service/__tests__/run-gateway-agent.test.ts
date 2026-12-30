@@ -37,8 +37,9 @@ import { TaskConversationRepository } from '../../../tasks/task-conversation-rep
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, getSessionInputState } from '../../../storage/sqlite/session-input-repository.js';
 import { requireSessionConnection, getConnectionWait, updateConnectionWait, queueConnectionResolution } from '../../../storage/sqlite/connection-wait-repository.js';
+import { ConfigSchema } from '../../../config/schema.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
-import { seedComposioCatalog } from '../../../connectors/__tests__/composio-catalog-fixture.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../../connectors/__tests__/test-connector-fixtures.js';
 import { persistInboundAttachments, type InboundAttachmentInput } from '../../../channels/attachments/inbound-persist.js';
 import {
   getExternalAgentDriver,
@@ -218,7 +219,7 @@ describe('runGatewayAgent', () => {
   });
 
   it('honors Task cancellation during metadata startup and runs the next message only once', async () => {
-    seedComposioCatalog(['slack']);
+    const slackConfig = attachStoreComposioToConfig(ConfigSchema.parse({}), [makeStoreComposioDefinition('slack', 'slack', { displayName: 'Slack' })]);
     const conversationId = 'd3dcfc3b-3238-4056-8feb-c95014705996';
     const task = new TaskApplicationService().create(TaskCreateRequestSchema.parse({ idempotencyKey: 'startup-task',
       title: 'Read Slack', body: 'Read Slack', originConversationId: conversationId,
@@ -229,7 +230,7 @@ describe('runGatewayAgent', () => {
       content: 'Read Slack', requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', origin: { type: 'channel', channel: 'webchat' } });
     claimNextSessionInput(conversationId, 'startup-origin-run');
     const required = requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main',
-      summary: 'Read Slack', needs: [resolveConnectionCandidate('composio-slack')] });
+      summary: 'Read Slack', needs: [resolveConnectionCandidate('slack', slackConfig)] });
     finishSessionInputRun(conversationId, 'startup-origin-run', 'suspended');
     const wait = getConnectionWait(required.waitId!)!;
     queueConnectionResolution(updateConnectionWait({ ...wait, intent: { objectiveRevision: wait.objectiveRevision,

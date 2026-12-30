@@ -29,6 +29,15 @@ export type ConnectorConfigField = {
   defaultValue?: unknown;
 };
 
+export type ConnectorSourceProvider = 'official_mcp' | 'community_mcp' | 'composio' | 'cli';
+
+export type ConnectorSourceMeta = {
+  provider: ConnectorSourceProvider;
+  label?: string;
+  official?: boolean;
+  upstreamUrl?: string;
+};
+
 export type ConnectorDefinition = {
   id: string;
   version: string;
@@ -47,7 +56,7 @@ export type ConnectorDefinition = {
   tags?: string[];
   branding?: {
     logoUrl?: string;
-    source?: 'builtin' | 'composio-catalog' | 'registry' | 'extension' | 'custom';
+    source?: 'builtin' | 'registry' | 'extension' | 'custom';
     fetchedAt?: string;
   };
   verificationLevel?: 'verified' | 'beta' | 'experimental';
@@ -78,12 +87,7 @@ export type ConnectorDefinition = {
         type: 'memorySource';
         sourceKind: string;
       };
-  integrationStrategy?: {
-    lane: 'native' | 'mcp' | 'composio';
-    workload: 'core' | 'high_frequency' | 'long_tail';
-    preferred: boolean;
-    alternative?: { kind: 'channel' | 'connector'; id: string };
-  };
+  sourceMeta?: ConnectorSourceMeta;
   provenance?: {
     packageName: string;
     sha256: string;
@@ -102,6 +106,8 @@ export type StoreConnectorCatalogItem = {
   updatedAt: number;
   branding?: { iconUrl: string; iconSha256: string };
   connectorManifest?: unknown;
+  sourceMeta?: ConnectorSourceMeta;
+  benefits?: Array<'understand' | 'act' | 'reach'>;
   regions?: string[];
   tags?: string[];
   localizations?: Partial<Record<'en' | 'zh-CN', { displayName: string; description?: string }>>;
@@ -373,38 +379,12 @@ export async function fetchConnectorCatalog(): Promise<ConnectorDefinition[]> {
   return requirePayload(response, 'Could not load connector catalog.').connectors;
 }
 
-export async function fetchComposioConnectorCatalog(params?: {
-  q?: string;
-  page?: number;
-  pageSize?: number;
-  refresh?: boolean;
-  verification?: 'verified' | 'experimental' | 'all';
-  understanding?: boolean;
-  signal?: AbortSignal;
-}): Promise<{ connectors: ConnectorDefinition[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }> {
-  const search = new URLSearchParams();
-  if (params?.q?.trim()) search.set('q', params.q.trim());
-  if (params?.page) search.set('page', String(params.page));
-  if (params?.pageSize) search.set('pageSize', String(params.pageSize));
-  if (params?.refresh) search.set('refresh', '1');
-  if (params?.verification) search.set('verification', params.verification);
-  if (params?.understanding) search.set('understanding', '1');
-  const suffix = search.size ? `?${search.toString()}` : '';
-  const response = await fetchJson<ApiEnvelope<{
-    connectors: ConnectorDefinition[];
-    meta: { page: number; pageSize: number; total: number; totalPages: number };
-  }>>(
-    apiUrl(`/api/connectors/composio/catalog${suffix}`),
-    { signal: params?.signal },
-  );
-  return requirePayload(response, 'Could not load Composio catalog.');
-}
-
 export async function fetchStoreConnectorCatalog(params?: {
   q?: string;
   page?: number;
   pageSize?: number;
   category?: string;
+  benefit?: 'understand' | 'act' | 'reach';
   sort?: 'downloads' | 'newest';
   signal?: AbortSignal;
 }): Promise<{ items: StoreConnectorCatalogItem[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }> {
@@ -413,6 +393,7 @@ export async function fetchStoreConnectorCatalog(params?: {
   if (params?.page) search.set('page', String(params.page));
   if (params?.pageSize) search.set('pageSize', String(params.pageSize));
   if (params?.category?.trim()) search.set('category', params.category.trim());
+  if (params?.benefit) search.set('benefit', params.benefit);
   if (params?.sort) search.set('sort', params.sort);
   const suffix = search.size ? `?${search.toString()}` : '';
   const response = await fetchJson<ApiEnvelope<{ items: StoreConnectorCatalogItem[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }>>(

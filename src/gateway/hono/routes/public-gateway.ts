@@ -7,7 +7,7 @@ import {
   renderMobileMcpCallbackHtml,
   resolveMobileMcpCallbackOrigin,
 } from '../../../agent/mcp/mobile-oauth-relay.js';
-import { composioLogoResponse } from '../../../connectors/composio-logo.js';
+import { resolveComposioConnectorId } from '../../../connectors/composio.js';
 import {
   appendComposioTriggerEvent,
   applyComposioConnectionLifecycleEvent,
@@ -264,7 +264,9 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
                 entityId: canonicalEntity.entityId,
               }
             : {}),
-          connectorId: normalized.toolkit ? `composio-${normalized.toolkit}` : 'composio',
+          connectorId: normalized.toolkit
+            ? resolveComposioConnectorId(service.currentConfig, normalized.toolkit)
+            : 'composio',
           webhookId,
         },
       });
@@ -506,14 +508,6 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     const response = serveStaticFile(`channel-icons/${path}`, c.req.raw);
     if (response) return response;
     return c.text('Not found', 404);
-  });
-
-  app.get('/connector-icons/composio/:toolkit', async (c) => {
-    try {
-      return await composioLogoResponse(c.req.param('toolkit'));
-    } catch {
-      return c.json({ ok: false, error: 'Connector logo is unavailable.' }, 404);
-    }
   });
 
   /** From `web/public/connector-icons/` (Vite copies to static root). Public: img requests send no Bearer token. */

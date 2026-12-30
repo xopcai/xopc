@@ -41,7 +41,7 @@ describe('cloud-onboarding-concierge', () => {
     expect(rich).toContain('`clarify` tool');
     expect(rich).toContain('`emit_a2ui_surface`');
     expect(rich).toContain('run_day1_brief:');
-    expect(rich).toContain('capabilities/connectors:composio-gmail');
+    expect(rich).toContain('capabilities/connectors:gmail');
     expect(rich).toContain('Instant Test-Run Follow-Up');
   });
 

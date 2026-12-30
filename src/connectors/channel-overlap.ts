@@ -45,11 +45,10 @@ function hasAccountCredential(
   return false;
 }
 
-/** Resolve the native xopc channel ID corresponding to a Composio connector ID (e.g. `composio-slack` -> `slack`). */
+/** Resolve the native xopc channel ID corresponding to a connector ID (e.g. `slack` -> `slack`). */
 export function resolveNativeChannelIdForConnector(connectorId: string): string | undefined {
   const normalized = connectorId.trim().toLowerCase();
-  const toolkit = normalized.startsWith('composio-') ? normalized.slice('composio-'.length) : normalized;
-  return Object.hasOwn(COMPOSIO_NATIVE_CHANNEL_MAP, toolkit) ? COMPOSIO_NATIVE_CHANNEL_MAP[toolkit] : undefined;
+  return Object.hasOwn(COMPOSIO_NATIVE_CHANNEL_MAP, normalized) ? COMPOSIO_NATIVE_CHANNEL_MAP[normalized] : undefined;
 }
 
 /** Check whether the given native channel is enabled and has credentials configured in `config`. */
@@ -87,12 +86,11 @@ export function suppressedComposioConnectorIdsForChannels(params: {
 }): Set<string> {
   const suppressed = new Set<string>();
   for (const [toolkit, channelId] of Object.entries(COMPOSIO_NATIVE_CHANNEL_MAP)) {
-    const connectorId = `composio-${toolkit}`;
-    if (params.activeConnectorIds?.has(connectorId)) continue;
+    if (params.activeConnectorIds?.has(toolkit)) continue;
     const hasExtensionTools = params.availableExtensionNamespaces?.has(channelId) === true;
     const hasEnabledChannel = isNativeChannelConfiguredAndEnabled(params.config, channelId);
     if (hasExtensionTools || hasEnabledChannel) {
-      suppressed.add(connectorId);
+      suppressed.add(toolkit);
     }
   }
   return suppressed;

@@ -15,6 +15,7 @@ import {
   recordSignalEntityWatermark,
 } from '../signal-feeds/index.js';
 import { createLogger } from '../utils/logger.js';
+import { resolveComposioConnectorId } from './composio.js';
 import { ManagedComposioClient } from './composio-managed-client.js';
 import { ensureComposioBackend, listComposioBackends } from './composio-backends.js';
 import {
@@ -152,7 +153,7 @@ export class ManagedComposioEventPoller {
                 entityId: canonicalEntity.entityId,
               }
             : {}),
-          connectorId: toolkit ? `composio-${toolkit}` : 'composio',
+          connectorId: toolkit ? resolveComposioConnectorId(config, toolkit) : 'composio',
           webhookId: event.id,
         },
       });

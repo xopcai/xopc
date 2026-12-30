@@ -9,14 +9,16 @@ import { ConnectorLogo } from '@/features/connectors/components/connector-logo';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
 import { buildInitialDraft, type InstallDraft } from '@/features/connectors/components/install-connector-draft';
 import {
-  fetchComposioConnectorCatalog,
   fetchConnectorInstances,
+  fetchStoreConnectorCatalog,
+  fetchStoreConnectorInstallPlan,
   getComposioSetupStatus,
-  installConnector,
+  installStoreConnector,
   startConnectorAuthorization,
   waitForActiveComposioConnection,
   type ConnectorDefinition,
   type ConnectorInstance,
+  type StoreConnectorCatalogItem,
 } from '@/features/connectors/connectors-api';
 import {
   closeOAuthAuthorizationWindow,
@@ -43,7 +45,35 @@ const NAME_SUGGESTIONS = [
   { key: 'C', value: 'Nova' },
 ] as const;
 
-const PREFERRED_TOOLKITS = ['gmail', 'googlecalendar', 'googledrive', 'github', 'linear'] as const;
+const PREFERRED_IDS = ['gmail', 'google-calendar', 'google-drive', 'github', 'linear'] as const;
+
+function onboardingConnectorFromStoreItem(item: StoreConnectorCatalogItem, language: string): ConnectorDefinition | null {
+  const manifest = item.connectorManifest;
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return null;
+  const record = manifest as Record<string, unknown>;
+  const runtime = record.runtime;
+  if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) return null;
+  const rt = runtime as Record<string, unknown>;
+  if (rt.type !== 'composio' || typeof rt.toolkit !== 'string' || rt.role !== 'toolkit') return null;
+  const localized = item.localizations?.[language.startsWith('zh') ? 'zh-CN' : 'en'];
+  return {
+    id: item.name,
+    version: item.latestVersion ?? 'store',
+    displayName: localized?.displayName ?? (typeof record.displayName === 'string' ? record.displayName : item.name),
+    description: localized?.description ?? (typeof record.description === 'string' ? record.description : item.description),
+    category: 'automation',
+    kind: 'composio',
+    source: 'store',
+    ...(item.branding?.iconUrl ? { branding: { logoUrl: item.branding.iconUrl, source: 'registry' as const } } : {}),
+    capabilities: Array.isArray(record.capabilities)
+      ? record.capabilities.filter((value): value is ConnectorDefinition['capabilities'][number] => typeof value === 'string')
+      : ['tools', 'auth.oauth'],
+    auth: { mode: 'oauth', provider: 'composio' },
+    setup: {},
+    runtime: { type: 'composio', toolkit: rt.toolkit, role: 'toolkit' },
+    sourceMeta: { provider: 'composio', label: 'Composio' },
+  };
+}
 
 function isConnected(instance: ConnectorInstance | undefined): boolean {
   return Boolean(
@@ -117,24 +147,28 @@ export function AssistantOnboarding({
     let cancelled = false;
     setConnectorsLoading(true);
     void Promise.allSettled([
-      fetchComposioConnectorCatalog({ page: 1, pageSize: 24, verification: 'verified' }),
+      fetchStoreConnectorCatalog({ page: 1, pageSize: 24, benefit: 'understand' }),
       fetchConnectorInstances(),
     ]).then(([catalog, current]) => {
       if (cancelled) return;
       if (catalog.status === 'fulfilled') {
-        const preferred = [...PREFERRED_TOOLKITS];
-        const filtered = catalog.value.connectors
-          .filter(item => item.runtime.type === 'composio' && preferred.includes(item.runtime.toolkit as (typeof PREFERRED_TOOLKITS)[number]))
-          .sort((a, b) => preferred.indexOf((a.runtime.type === 'composio' ? a.runtime.toolkit : '') as (typeof PREFERRED_TOOLKITS)[number])
-            - preferred.indexOf((b.runtime.type === 'composio' ? b.runtime.toolkit : '') as (typeof PREFERRED_TOOLKITS)[number]));
-        setConnectors(filtered);
-        setSelectedConnectorId(prev => prev ?? filtered[0]?.id ?? null);
+        const preferred = [...PREFERRED_IDS];
+        const mapped = catalog.value.items
+          .flatMap(item => onboardingConnectorFromStoreItem(item, language) ?? [])
+          .sort((a, b) => {
+            const ai = preferred.indexOf(a.id as (typeof PREFERRED_IDS)[number]);
+            const bi = preferred.indexOf(b.id as (typeof PREFERRED_IDS)[number]);
+            return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+          })
+          .slice(0, 5);
+        setConnectors(mapped);
+        setSelectedConnectorId(prev => prev ?? mapped[0]?.id ?? null);
       }
       if (current.status === 'fulfilled') setInstances(current.value);
       setConnectorsLoading(false);
     });
     return () => { cancelled = true; };
-  }, [nameConfirmed]);
+  }, [language, nameConfirmed]);
 
   useEffect(() => () => {
     authAbortRef.current?.abort();
@@ -205,10 +239,24 @@ export function AssistantOnboarding({
     }
   }, []);
 
+  const openStoreInstallDraft = useCallback(async (connector: ConnectorDefinition) => {
+    try {
+      const plan = await fetchStoreConnectorInstallPlan(connector.id);
+      setInstallDraft(buildInitialDraft(plan.definition, {
+        packageName: plan.packageName,
+        version: plan.version,
+        reviewHash: plan.reviewHash,
+        permissions: plan.permissions,
+      }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
+
   const handleConnectInline = useCallback(async (connector: ConnectorDefinition) => {
     setError(null);
     if (connector.runtime.type !== 'composio') {
-      setInstallDraft(buildInitialDraft(connector));
+      await openStoreInstallDraft(connector);
       return;
     }
 
@@ -227,7 +275,7 @@ export function AssistantOnboarding({
     }
 
     if (!setupConfigured) {
-      setInstallDraft(buildInitialDraft(connector));
+      await openStoreInstallDraft(connector);
       return;
     }
 
@@ -239,7 +287,8 @@ export function AssistantOnboarding({
 
     try {
       if (!existingInstance) {
-        await installConnector(connector.id, {});
+        const plan = await fetchStoreConnectorInstallPlan(connector.id);
+        await installStoreConnector(plan.packageName, {}, plan.version, plan.reviewHash);
       }
       const auth = await startConnectorAuthorization(connector.id);
       if (controller.signal.aborted) {
@@ -249,7 +298,7 @@ export function AssistantOnboarding({
       if (!auth.authorizationUrl) {
         closeOAuthAuthorizationWindow(popup);
         setInlineAuth(null);
-        setInstallDraft(buildInitialDraft(connector));
+        await openStoreInstallDraft(connector);
         return;
       }
       setInlineAuth({ connectorId: connector.id, connectUrl: auth.authorizationUrl, status: 'authorizing' });

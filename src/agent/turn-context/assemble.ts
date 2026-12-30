@@ -13,7 +13,6 @@ import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repo
 import {
   getSessionMetadata,
   isXopcDatabaseOpen,
-  listCachedConnectorCatalogEntries,
   listConnectorConnections,
   listOpenClarifications,
 } from '../../storage/sqlite/index.js';
@@ -228,12 +227,6 @@ function collectCapabilities(params: AssembleTurnContextParams, isGroup: boolean
   if (isXopcDatabaseOpen()) {
     try {
       const catalogNames = new Map<string, string>();
-      for (const entry of listCachedConnectorCatalogEntries()) {
-        if (entry.definition?.displayName) {
-          catalogNames.set(entry.connectorId, entry.definition.displayName);
-        }
-      }
-
       if (!isGroup) {
         const connections = listConnectorConnections();
         for (const conn of connections) {

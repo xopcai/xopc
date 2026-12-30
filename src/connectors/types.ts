@@ -30,9 +30,18 @@ export type ConnectorVerificationLevel = 'verified' | 'beta' | 'experimental';
 
 export type ConnectorBenefit = 'understand' | 'act' | 'reach';
 
+export type ConnectorSourceProvider = 'official_mcp' | 'community_mcp' | 'composio' | 'cli';
+
+export type ConnectorSourceMeta = {
+  provider: ConnectorSourceProvider;
+  label?: string;
+  official?: boolean;
+  upstreamUrl?: string;
+};
+
 export type ConnectorBranding = {
   logoUrl?: string;
-  source?: 'builtin' | 'composio-catalog' | 'registry' | 'extension' | 'custom';
+  source?: 'builtin' | 'registry' | 'extension' | 'custom';
   fetchedAt?: string;
 };
 
@@ -43,16 +52,6 @@ export type ConnectorPermissions = {
   networkDomains?: string[];
   localExec?: boolean;
   filesystem?: string[];
-};
-
-export type ConnectorIntegrationStrategy = {
-  lane: 'native' | 'mcp' | 'composio';
-  workload: 'core' | 'high_frequency' | 'long_tail';
-  preferred: boolean;
-  alternative?: {
-    kind: 'channel' | 'connector';
-    id: string;
-  };
 };
 
 export type ConnectorSecretReference = {
@@ -138,7 +137,7 @@ export type ConnectorDefinition = {
   };
   runtime: ConnectorRuntimeDefinition;
   permissions?: ConnectorPermissions;
-  integrationStrategy?: ConnectorIntegrationStrategy;
+  sourceMeta?: ConnectorSourceMeta;
   provenance?: {
     packageName: string;
     sha256: string;

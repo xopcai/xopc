@@ -1,3 +1,4 @@
+import type { Config } from '../config/schema.js';
 import { getCliAdapter } from './cli/adapterRegistry.js';
 import { getConnectorDefinition, listConnectorCatalog } from './catalog.js';
 export { rankConnectionCandidatesByEcosystem } from './connection-ecosystem.js';
@@ -120,10 +121,8 @@ function matchesConnectorIdentity(query: string, definition: ReturnType<typeof l
 
 function composioCandidate(
   definition: ReturnType<typeof listConnectorCatalog>[number],
-  options?: { allowNonPreferred?: boolean },
 ) {
   if (definition.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit') return undefined;
-  if (!options?.allowNonPreferred && definition.integrationStrategy?.preferred === false) return undefined;
   const toolkit = definition.runtime.toolkit;
   const profile = CAPABILITY_PROFILES.find(item => item.toolkit === toolkit);
   return {
@@ -133,15 +132,21 @@ function composioCandidate(
   };
 }
 
+function findCatalogByToolkit(catalog: ReturnType<typeof listConnectorCatalog>, toolkit: string) {
+  return catalog.find(definition => definition.runtime.type === 'composio' && definition.runtime.toolkit === toolkit);
+}
+
 export interface ConnectionCandidatesOptions {
-  /** Connector IDs to omit (e.g. `composio-slack` when the native Slack channel is active). */
+  /** Optional runtime config so installed Store/managed connectors are included. */
+  config?: Config;
+  /** Connector IDs to omit (e.g. `slack` when the native Slack channel is active). */
   suppressedConnectorIds?: ReadonlySet<string>;
 }
 
 export function connectionCandidates(query: string, options?: ConnectionCandidatesOptions) {
-  const catalog = listConnectorCatalog();
+  const catalog = listConnectorCatalog(options?.config);
   const managed = catalog.filter(definition => definition.runtime.type === 'cli' && matchesConnectorIdentity(query, definition)).map(definition => {
-    const candidate = resolveConnectionCandidate(definition.id);
+    const candidate = resolveConnectionCandidate(definition.id, options?.config);
     return { candidateRef: definition.id, label: candidate.label, capabilities: candidate.capabilities };
   });
   const composio = catalog
@@ -151,10 +156,9 @@ export function connectionCandidates(query: string, options?: ConnectionCandidat
       return candidate ? [candidate] : [];
     });
   const profileAliases = CAPABILITY_PROFILES.filter(item => item.pattern.test(query)).flatMap(item => {
-    const connectorId = `composio-${item.toolkit}`;
-    const definition = getConnectorDefinition(connectorId);
-    if (!definition || definition.integrationStrategy?.preferred === false) return [];
-    return [{ candidateRef: connectorId, label: definition.displayName, capabilities: [...item.capabilities] }];
+    const definition = findCatalogByToolkit(catalog, item.toolkit);
+    if (!definition) return [];
+    return [{ candidateRef: definition.id, label: definition.displayName, capabilities: [...item.capabilities] }];
   });
   const isExplicitExternal = EXPLICIT_EXTERNAL_SERVICE_PATTERN.test(query);
   const explicitlyRequestedComposio = /\bcomposio\b/i.test(query);
@@ -170,8 +174,7 @@ export function connectionCandidates(query: string, options?: ConnectionCandidat
     ? []
     : CAPABILITY_DOMAINS.filter(domain => domain.pattern.test(query)).flatMap(domain =>
         domain.toolkits.flatMap(toolkit => {
-          const connectorId = `composio-${toolkit}`;
-          const definition = getConnectorDefinition(connectorId);
+          const definition = findCatalogByToolkit(catalog, toolkit);
           if (!definition) return [];
           const candidate = composioCandidate(definition);
           return candidate ? [candidate] : [];
@@ -195,8 +198,10 @@ export function connectionCandidates(query: string, options?: ConnectionCandidat
 export function connectionCandidateAlternatives(
   connectorId: string,
   capabilities?: readonly string[],
+  config?: Config,
 ): Array<{ candidateRef: string; label: string }> {
-  const definition = getConnectorDefinition(connectorId);
+  const catalog = listConnectorCatalog(config);
+  const definition = getConnectorDefinition(connectorId, config);
   const toolkit = definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit'
     ? definition.runtime.toolkit
     : undefined;
@@ -212,25 +217,23 @@ export function connectionCandidateAlternatives(
   const alternatives: Array<{ candidateRef: string; label: string }> = [];
   for (const domain of domains) {
     for (const sibling of domain.toolkits) {
-      const siblingId = `composio-${sibling}`;
-      if (seen.has(siblingId)) continue;
-      const siblingDef = getConnectorDefinition(siblingId);
-      if (!siblingDef || siblingDef.integrationStrategy?.preferred === false) continue;
-      seen.add(siblingId);
-      alternatives.push({ candidateRef: siblingId, label: siblingDef.displayName });
+      const siblingDef = findCatalogByToolkit(catalog, sibling);
+      if (!siblingDef || seen.has(siblingDef.id)) continue;
+      seen.add(siblingDef.id);
+      alternatives.push({ candidateRef: siblingDef.id, label: siblingDef.displayName });
       if (alternatives.length >= 4) return alternatives;
     }
   }
   return alternatives;
 }
-export function resolveExactConnectionCandidate(app: string): string {
+export function resolveExactConnectionCandidate(app: string, config?: Config): string {
   const name = app.trim();
-  if (getConnectorDefinition(name)) {
-    resolveConnectionCandidate(name);
+  if (getConnectorDefinition(name, config)) {
+    resolveConnectionCandidate(name, config);
     return name;
   }
   const identity = normalizedIdentity(name);
-  const matches = listConnectorCatalog().filter(definition => {
+  const matches = listConnectorCatalog(config).filter(definition => {
     const runtime = definition.runtime;
     if (runtime.type === 'composio' && runtime.role === 'toolkit') {
       return [definition.id, definition.displayName, runtime.toolkit].some(value => normalizedIdentity(value) === identity);
@@ -242,12 +245,12 @@ export function resolveExactConnectionCandidate(app: string): string {
   return matches[0].id;
 }
 
-export function resolveConnectionCandidate(ref: string) {
-  const definition = getConnectorDefinition(ref);
+export function resolveConnectionCandidate(ref: string, config?: Config) {
+  const definition = getConnectorDefinition(ref, config);
   if (definition?.runtime.type === 'cli') return { key: `${ref}:default`, target: { type: 'connector' as const, connectorId: ref }, label: definition.displayName,
     capabilities: Object.entries(getCliAdapter(definition.runtime.adapterId).curatedActions).filter(([, scope]) => scope === 'read').map(([id]) => id) };
 
-  const candidate = definition ? composioCandidate(definition, { allowNonPreferred: true }) : undefined;
+  const candidate = definition ? composioCandidate(definition) : undefined;
   if (!candidate) throw new Error('Unknown connection candidate. Search for a supported app first.');
   return { key: `${ref}:default`, target: { type: 'connector' as const, connectorId: ref }, label: candidate.label, capabilities: candidate.capabilities };
 }

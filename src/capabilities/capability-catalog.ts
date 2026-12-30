@@ -4,7 +4,6 @@ import { getMcpConnectionCheck } from '../agent/mcp/connection-drafts.js';
 import { listStoreConnectorCatalog } from '../capabilities/store-connector.js';
 import { isBundledChannelExtension } from '../channels/bundled-channel-extensions.js';
 import { buildChannelCatalogForConfig, buildChannelCatalogFromSnapshot, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
-import { listComposioConnectorCatalog } from '../connectors/composio-catalog.js';
 import { getConnectorDefinition, listConnectorCatalog } from '../connectors/catalog.js';
 import { listProjectedConnectorInstances } from '../connectors/status-projection.js';
 import { listAgentPluginInventory } from '../extensions/agent-plugins/inventory.js';
@@ -115,8 +114,7 @@ async function plugins(source: CapabilityCatalogSource, locale: Locale): Promise
 }
 
 async function connections(config: Config, locale: Locale): Promise<CapabilityCatalogPage> {
-  await listComposioConnectorCatalog({ verification: 'verified', pageSize: 1 }).catch(() => undefined);
-  const definitions = listConnectorCatalog();
+  const definitions = listConnectorCatalog(config);
   const instances = listProjectedConnectorInstances(config);
   const rows = new Map<string, MobileCapabilityRow>();
   for (const instance of instances) {

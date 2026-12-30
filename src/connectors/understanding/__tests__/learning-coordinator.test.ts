@@ -1,12 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { seedComposioCatalog } from '../../__tests__/composio-catalog-fixture.js';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../config/schema.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../__tests__/test-connector-fixtures.js';
 import {
   getSqliteDatabase,
   closeXopcDatabase,
@@ -25,9 +25,9 @@ import {
 
 const { ingestComposioConnectedSource } = vi.hoisted(() => ({
   ingestComposioConnectedSource: vi.fn(async () => ({
-    connectorId: 'composio-gmail',
+    connectorId: 'gmail',
     actionId: 'GMAIL_FETCH_EMAILS',
-    sourceInstanceId: 'composio:composio-gmail:gmail-work',
+    sourceInstanceId: 'composio:gmail:gmail-work',
     itemsSeen: 8,
     itemsIndexed: 6,
     sourceItemIds: ['changed-source-item'],
@@ -52,16 +52,18 @@ const identityAdapter = {
 
 describe('connector learning coordinator', () => {
   let stateDir: string;
+  const makeConfig = () => attachStoreComposioToConfig(ConfigSchema.parse({}), [
+    makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' }),
+  ]);
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-learning-coordinator-'));
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
-    seedComposioCatalog();
     seedTestAgentCatalog();
     upsertConnectorInstallation({
-      id: 'composio-gmail-local-owner',
-      connectorId: 'composio-gmail',
+      id: 'gmail-local-owner',
+      connectorId: 'gmail',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -71,8 +73,8 @@ describe('connector learning coordinator', () => {
     });
     upsertConnectorConnection({
       id: 'gmail-work',
-      installationId: 'composio-gmail-local-owner',
-      connectorId: 'composio-gmail',
+      installationId: 'gmail-local-owner',
+      connectorId: 'gmail',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'provider-work',
@@ -92,7 +94,7 @@ describe('connector learning coordinator', () => {
 
   it('automatically bootstraps an eligible connection and schedules the next incremental run', async () => {
     upsertConnectorSyncPolicy({ accountId: 'account:gmail-work', scanEnabled: true });
-    const config = ConfigSchema.parse({});
+    const config = makeConfig();
     const coordinator = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',
@@ -116,7 +118,7 @@ describe('connector learning coordinator', () => {
   });
 
   it('recovers scanning enabled after startup and links the source instance to the existing consent', async () => {
-    const config = ConfigSchema.parse({});
+    const config = makeConfig();
     const coordinator = startConnectorLearningCoordinator({ getConfig: () => config, resolveAgentId: () => 'main',
       initialDelayMs: 60000, composioAdapter: identityAdapter });
     try {
@@ -136,7 +138,7 @@ describe('connector learning coordinator', () => {
 
   it('does not restore revoked source consent even when scanning remains enabled', async () => {
     upsertConnectorSyncPolicy({ accountId: 'account:gmail-work', scanEnabled: true });
-    const coordinator = startConnectorLearningCoordinator({ getConfig: () => ConfigSchema.parse({}), resolveAgentId: () => 'main',
+    const coordinator = startConnectorLearningCoordinator({ getConfig: () => makeConfig(), resolveAgentId: () => 'main',
       initialDelayMs: 60000, composioAdapter: identityAdapter });
     try {
       const grant = listUnderstandingSourceGrants()[0];
@@ -152,7 +154,7 @@ describe('connector learning coordinator', () => {
 
   it('does not bootstrap an account outside the selected agent installation policy', () => {
     upsertConnectorSyncPolicy({ accountId: 'account:gmail-work', scanEnabled: true });
-    const coordinator = startConnectorLearningCoordinator({ getConfig: () => ConfigSchema.parse({}), resolveAgentId: () => 'other', initialDelayMs: 60000 });
+    const coordinator = startConnectorLearningCoordinator({ getConfig: () => makeConfig(), resolveAgentId: () => 'other', initialDelayMs: 60000 });
     try {
       expect(listConnectorLearningJobs({ connectionId: 'gmail-work' })).toEqual([]);
       expect(listUnderstandingSourceGrants()).toEqual([]);
@@ -194,7 +196,7 @@ describe('connector learning coordinator', () => {
   });
 
   it('honors per-connection scan enablement and interval', async () => {
-    const config = ConfigSchema.parse({});
+    const config = makeConfig();
     expect(upsertConnectorSyncPolicy({
       accountId: 'account:gmail-work',
       defaultIntervalMinutes: 15,
@@ -242,7 +244,7 @@ describe('connector learning coordinator', () => {
     ingestComposioConnectedSource.mockRejectedValueOnce(new Error(
       '400 {"error":{"message":"Could not find connected account(s)","slug":"ToolRouterV2_InvalidConnectedAccountIds"}}',
     ));
-    const config = ConfigSchema.parse({});
+    const config = makeConfig();
     const coordinator = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',

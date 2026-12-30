@@ -29,7 +29,6 @@ function definition(overrides: Partial<ConnectorDefinition> = {}): ConnectorDefi
     auth: { mode: 'none' },
     setup: {},
     runtime: { type: 'mcp', serverId: 'filesystem' },
-    integrationStrategy: { lane: 'mcp', workload: 'high_frequency', preferred: true },
     ...overrides,
   };
 }
@@ -88,12 +87,11 @@ describe('buildConnectorHits', () => {
     });
   });
 
-  it('excludes non-product credential connectors and non-preferred built-ins', () => {
+  it('excludes non-product credential connectors', () => {
     const hits = buildConnectorHits({
       query: 'connector',
       catalog: [
         definition({ id: 'credential', runtime: { type: 'composio', toolkit: 'auth', role: 'credential' } }),
-        definition({ id: 'secondary', integrationStrategy: { lane: 'mcp', workload: 'long_tail', preferred: false } }),
       ],
       instances: [],
       labels,

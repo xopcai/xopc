@@ -39,13 +39,13 @@ import { usePageHeaderStore } from '@/stores/page-header-store';
 import { buildNewCustomServerRow } from './build-new-custom-server-row';
 import {
   fetchConnectorCatalog,
-  fetchComposioConnectorCatalog,
   fetchConnectorInstances,
   fetchRecommendedStoreConnections,
   fetchStoreConnectorCatalog,
   fetchStoreConnectorInstallPlan,
   type ConnectorDefinition,
   type ConnectorInstance,
+  type ConnectorSourceMeta,
   type StoreConnectorCatalogItem,
 } from './connectors-api';
 import { CustomMcpServerDialog } from './custom-mcp-server-dialog';
@@ -62,11 +62,6 @@ import {
   connectorFirstValue,
   type ConnectorBenefit,
 } from './utils/connector-benefits';
-import {
-  COMPOSIO_CONNECTOR_SOURCE,
-  STORE_CONNECTOR_SOURCE,
-  type ConnectorDiscoverySource,
-} from './utils/connector-discovery-source';
 import {
   customServerMatchesQuery,
   installedConnectorMatchesQuery,
@@ -89,6 +84,54 @@ type CustomDialogState =
   | { mode: 'edit'; row: McpServerRow }
   | null;
 
+const MARKET_CATEGORY_ALIASES: Record<string, ConnectorDefinition['category']> = {
+  logistics: 'data',
+  commerce: 'data',
+  analytics: 'data',
+  industry: 'data',
+  finance: 'data',
+  projects: 'automation',
+  productivity: 'automation',
+  sales: 'automation',
+  marketing: 'automation',
+  hr: 'automation',
+  dining: 'automation',
+  travel: 'automation',
+  activities: 'automation',
+  design: 'docs',
+  legal: 'docs',
+};
+
+function normalizeMarketCategory(raw: unknown): ConnectorDefinition['category'] {
+  const value = String(raw ?? '');
+  const mapped = MARKET_CATEGORY_ALIASES[value] ?? value;
+  switch (mapped) {
+    case 'code':
+    case 'docs':
+    case 'browser':
+    case 'data':
+    case 'automation':
+    case 'custom':
+      return mapped;
+    default:
+      return 'custom';
+  }
+}
+
+function parseSourceMeta(value: unknown, fallbackProvider: ConnectorSourceMeta['provider']): ConnectorSourceMeta {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { provider: fallbackProvider };
+  const record = value as Record<string, unknown>;
+  const provider = ['official_mcp', 'community_mcp', 'composio', 'cli'].includes(String(record.provider ?? ''))
+    ? record.provider as ConnectorSourceMeta['provider']
+    : fallbackProvider;
+  return {
+    provider,
+    ...(typeof record.label === 'string' && record.label.trim() ? { label: record.label.trim() } : {}),
+    ...(typeof record.official === 'boolean' ? { official: record.official } : {}),
+    ...(typeof record.upstreamUrl === 'string' && record.upstreamUrl.trim() ? { upstreamUrl: record.upstreamUrl.trim() } : {}),
+  };
+}
+
 function connectorFromStoreItem(item: StoreConnectorCatalogItem, language: string): ConnectorDefinition | null {
   const manifest = item.connectorManifest;
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return null;
@@ -101,23 +144,35 @@ function connectorFromStoreItem(item: StoreConnectorCatalogItem, language: strin
   const runtimeRecord = runtime as Record<string, unknown>;
   const authRecord = auth as Record<string, unknown>;
   let connectorRuntime: ConnectorDefinition['runtime'];
+  let fallbackProvider: ConnectorSourceMeta['provider'];
   if (runtimeRecord.type === 'mcp' && typeof runtimeRecord.serverId === 'string') {
     connectorRuntime = { type: 'mcp', serverId: runtimeRecord.serverId };
+    fallbackProvider = runtimeRecord.localPackage ? 'community_mcp' : 'official_mcp';
+  } else if (runtimeRecord.type === 'composio' && typeof runtimeRecord.toolkit === 'string' && runtimeRecord.role === 'toolkit') {
+    connectorRuntime = { type: 'composio', toolkit: runtimeRecord.toolkit, role: 'toolkit' };
+    fallbackProvider = 'composio';
   } else if (runtimeRecord.type === 'cli' && typeof runtimeRecord.adapterId === 'string'
     && typeof runtimeRecord.adapterVersion === 'string' && typeof runtimeRecord.binaryVersion === 'string') {
     connectorRuntime = { type: 'cli', adapterId: runtimeRecord.adapterId, adapterVersion: runtimeRecord.adapterVersion, binaryVersion: runtimeRecord.binaryVersion };
+    fallbackProvider = 'cli';
   } else {
     return null;
   }
-  const category = ['code', 'docs', 'browser', 'data', 'automation', 'custom'].includes(String(record.category ?? ''))
-    ? record.category as ConnectorDefinition['category']
-    : 'custom';
+  const category = normalizeMarketCategory(record.category);
   const authDefinition: ConnectorDefinition['auth'] = connectorRuntime.type === 'cli'
     ? { mode: 'cli' }
     : authRecord.mode === 'oauth'
-    ? { mode: 'oauth', ...(typeof authRecord.clientId === 'string' ? { clientId: authRecord.clientId } : {}) }
+    ? {
+        mode: 'oauth',
+        ...(typeof authRecord.provider === 'string' ? { provider: authRecord.provider } : {}),
+        ...(typeof authRecord.clientId === 'string' ? { clientId: authRecord.clientId } : {}),
+      }
     : authRecord.mode === 'apiKey' ? { mode: 'apiKey' } : { mode: 'none' };
   const localization = item.localizations?.[language.startsWith('zh') ? 'zh-CN' : 'en'];
+  const rawBenefits = item.benefits ?? (Array.isArray(record.benefits) ? record.benefits : undefined);
+  const benefits = Array.isArray(rawBenefits)
+    ? rawBenefits.filter((value): value is ConnectorBenefit => value === 'understand' || value === 'act' || value === 'reach')
+    : undefined;
   return {
     id: item.name,
     version: item.latestVersion ?? 'store',
@@ -132,12 +187,14 @@ function connectorFromStoreItem(item: StoreConnectorCatalogItem, language: strin
     capabilities: Array.isArray(record.capabilities)
       ? record.capabilities.filter((value): value is ConnectorDefinition['capabilities'][number] => typeof value === 'string')
       : [],
+    ...(benefits?.length ? { benefits } : {}),
     tags: Array.isArray(record.tags) ? record.tags.filter((value): value is string => typeof value === 'string') : ['store'],
     auth: authDefinition,
     setup: record.setup && typeof record.setup === 'object' && !Array.isArray(record.setup)
       ? record.setup
       : {},
     runtime: connectorRuntime,
+    sourceMeta: parseSourceMeta(item.sourceMeta ?? record.sourceMeta, fallbackProvider),
   };
 }
 
@@ -182,12 +239,11 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   const [discoverSearchQuery, setDiscoverSearchQuery] = useState(
     understandingIntent || recoveryIntent ? searchParams.get('connector') ?? '' : '',
   );
-  const [selectedSource, setSelectedSource] = useState<ConnectorDiscoverySource>(STORE_CONNECTOR_SOURCE);
-  const discoverSource = understandingIntent ? COMPOSIO_CONNECTOR_SOURCE : selectedSource;
   const [connectorSort, setConnectorSort] = useState<ConnectorSort>('name');
   const [selectedTask, setSelectedTask] = useState<DiscoveryTask>(understandingIntent ? 'understand' : 'all');
-  const showRecommendations = hasToken && initialTabResolved && tab === 'discover' && discoverSource === STORE_CONNECTOR_SOURCE
-    && !discoverSearchQuery.trim() && selectedTask === 'all';
+  const activeTask: DiscoveryTask = understandingIntent ? 'understand' : selectedTask;
+  const showRecommendations = hasToken && initialTabResolved && tab === 'discover'
+    && !discoverSearchQuery.trim() && activeTask === 'all';
   const { data: recommendations } = useSWR(
     showRecommendations ? ['recommended-store-connections', language] : null,
     () => fetchRecommendedStoreConnections(language),
@@ -203,14 +259,6 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
 
   const { data: configData, mutate: mutateConfig } = useGatewayConfigSwr(hasToken);
   const config = configData?.payload?.config;
-  const enabledNativeChannelServices = useMemo(() => {
-    const channels = (config as { channels?: Record<string, { enabled?: boolean } | undefined> } | undefined)?.channels;
-    const enabled = new Set<string>();
-    for (const id of ['slack', 'discord', 'telegram'] as const) {
-      if (channels?.[id]?.enabled === true) enabled.add(id);
-    }
-    return enabled;
-  }, [config]);
   const mcpSettings = useMemo(
     () => (config !== undefined ? normalizeMcpSettingsFromConfig(config) : null),
     [config],
@@ -287,16 +335,17 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
       setState(previous => ({ ...previous, registryCatalog: [] }));
     }
     try {
-      const results = discoverSource === COMPOSIO_CONNECTOR_SOURCE
-        ? await fetchComposioConnectorCatalog({
-            q: query, page, pageSize: 24, understanding: understandingIntent, signal: request.signal,
-          })
-        : await fetchStoreConnectorCatalog({
-            q: query, page, pageSize: 24, sort: connectorSort === 'newest' ? 'newest' : 'downloads', signal: request.signal,
-          }).then(catalog => ({
-            connectors: catalog.items.flatMap(item => connectorFromStoreItem(item, language) ?? []),
-            meta: catalog.meta,
-          }));
+      const results = await fetchStoreConnectorCatalog({
+        q: query,
+        page,
+        pageSize: 24,
+        benefit: activeTask === 'all' ? undefined : activeTask,
+        sort: connectorSort === 'newest' ? 'newest' : 'downloads',
+        signal: request.signal,
+      }).then(catalog => ({
+        connectors: catalog.items.flatMap(item => connectorFromStoreItem(item, language) ?? []),
+        meta: catalog.meta,
+      }));
       if (request.signal.aborted) return;
       setRegistryPage(results.meta.page);
       setRegistryTotalPages(results.meta.totalPages);
@@ -311,7 +360,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     } finally {
       if (!request.signal.aborted) setRegistryLoading(false);
     }
-  }, [connectorSort, discoverSearchQuery, discoverSource, hasToken, language, understandingIntent]);
+  }, [activeTask, connectorSort, discoverSearchQuery, hasToken, language]);
 
   useEffect(() => {
     if (!initialTabResolved || tab !== 'discover' || !hasToken) return;
@@ -372,14 +421,6 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
     } else if (connectorId) {
       const definition = connectorDefinitionsById.get(connectorId);
       if (!definition) {
-        if (connectorId.startsWith('composio-')) {
-          initialTabResolvedRef.current = true;
-          setInitialTabResolved(true);
-          setSelectedSource(COMPOSIO_CONNECTOR_SOURCE);
-          setDiscoverSearchQuery(connectorId.slice('composio-'.length));
-          setTab('discover');
-          return;
-        }
         initialTabResolvedRef.current = true;
         setInitialTabResolved(true);
         setTab('discover');
@@ -469,7 +510,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
         onRefresh={tab === 'connected' && hasToken ? load : undefined}
         refreshing={state.loading}
         refreshLabel={cs.refreshConnections}
-        onBrowseCatalog={() => { setSelectedSource(STORE_CONNECTOR_SOURCE); selectTab('discover'); }}
+        onBrowseCatalog={() => { selectTab('discover'); }}
         onAddCustomServer={openAddCustomServer}
         localConnections={(isCloudModeEnabled()
           ? state.catalog.filter(definition => definition.id !== 'local-files' && definition.id !== 'filesystem')
@@ -553,38 +594,26 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
   )), [visiblePluginConnections]);
   const visibleInstalledCount = visibleInstances.length + visibleCustomServers.length + visiblePluginConnections.length;
 
-  const availableCatalog = useMemo(() => state.registryCatalog.filter(connector => (
-    connector.integrationStrategy?.preferred !== false
-    && (connector.runtime.type !== 'composio'
-      || /\bcomposio\b/i.test(discoverSearchQuery)
-      || !enabledNativeChannelServices.has(connector.runtime.toolkit)
-      || connectorIsInstalled(connector, state.instances))
-  )), [discoverSearchQuery, enabledNativeChannelServices, state.instances, state.registryCatalog]);
   const featured = showRecommendations ? recommendations : undefined;
   const featuredConnectors = useMemo(
     () => new Set(featured?.filter(item => item.type === 'connector').map(item => item.name)),
     [featured],
   );
   const discoveryCatalog = useMemo(() => {
-    const filtered = availableCatalog.filter(connector => (
-      !featuredConnectors.has(connector.id) && (selectedTask === 'all' || connectorBenefitsFor(connector).includes(selectedTask))
+    const filtered = state.registryCatalog.filter(connector => (
+      !featuredConnectors.has(connector.id)
+      && (activeTask === 'all' || connectorBenefitsFor(connector).includes(activeTask))
     ));
-    if (discoverSource === COMPOSIO_CONNECTOR_SOURCE || connectorSort === 'name') {
+    if (connectorSort === 'name') {
       filtered.sort((left, right) => left.displayName.localeCompare(right.displayName, language));
     }
     return filtered;
-  }, [availableCatalog, connectorSort, discoverSource, featuredConnectors, language, selectedTask]);
-  const availableTasks = useMemo(() => CONNECTOR_BENEFIT_ORDER.filter(benefit => (
-    availableCatalog.some(connector => connectorBenefitsFor(connector).includes(benefit))
-  )), [availableCatalog]);
+  }, [activeTask, connectorSort, featuredConnectors, language, state.registryCatalog]);
+  const availableTasks = CONNECTOR_BENEFIT_ORDER;
   const registryCanLoadMore = tab === 'discover' && Boolean(registryTotalPages && registryPage < registryTotalPages);
   const detailInstance = useMemo(() => (
     state.instances.find((instance) => instance.instanceId === detailInstanceId) ?? detailInstanceSnapshot
   ), [detailInstanceId, detailInstanceSnapshot, state.instances]);
-  const sourceOptions = [
-    { value: STORE_CONNECTOR_SOURCE, label: cs.storeSourceName },
-    { value: COMPOSIO_CONNECTOR_SOURCE, label: cs.composioSourceName },
-  ];
   const tabItems = [
     { id: 'connected' as const, label: cs.tabConnected, count: installedCount },
     { id: 'discover' as const, label: cs.tabDiscover },
@@ -743,25 +772,8 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                   ))}
                 </SlidingTabList> : null}
 
-                <div className={cn(
-                  'ml-auto grid w-full gap-2 sm:flex sm:w-auto sm:justify-end',
-                  discoverSource === STORE_CONNECTOR_SOURCE ? 'grid-cols-2' : 'grid-cols-1',
-                )}>
-                  {!understandingIntent ? <div className="min-w-0 sm:w-40">
-                    <PopoverSelect
-                      value={discoverSource}
-                      options={sourceOptions}
-                      placeholder={cs.storeSourceName}
-                      allowEmpty={false}
-                      ariaLabel={cs.registrySourceAria}
-                      triggerClassName="h-9 bg-surface-panel text-xs"
-                      onChange={(source) => {
-                        setSelectedSource(source === COMPOSIO_CONNECTOR_SOURCE ? source : STORE_CONNECTOR_SOURCE);
-                        setSelectedTask('all');
-                      }}
-                    />
-                  </div> : null}
-                  {discoverSource === STORE_CONNECTOR_SOURCE ? <div className="min-w-0 sm:w-40">
+                <div className="ml-auto flex w-full justify-end sm:w-auto">
+                  <div className="min-w-0 sm:w-40">
                     <PopoverSelect
                       value={connectorSort}
                       options={[
@@ -774,7 +786,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                       triggerClassName="h-9 bg-surface-panel text-xs"
                       onChange={(value) => setConnectorSort(value === 'newest' ? 'newest' : 'name')}
                     />
-                  </div> : null}
+                  </div>
                 </div>
               </div>
 
@@ -813,7 +825,7 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
                           }
                           setInstallDraft(buildInitialDraft(selected));
                         }}
-                        onOpenDetails={connector.source === 'store' ? undefined : setDetailConnector}
+                        onOpenDetails={setDetailConnector}
                         t={cs}
                       />
                     ))}
@@ -852,7 +864,14 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
             connector={detailConnector}
             installed={installedIds.has(detailConnector.id) || connectorIsInstalled(detailConnector, state.instances)}
             onClose={() => setDetailConnector(null)}
-            onInstall={(selected) => setInstallDraft(buildInitialDraft(selected))}
+            onInstall={(selected) => {
+              setDetailConnector(null);
+              if (selected.source === 'store') {
+                void openStoreInstall(selected.id);
+                return;
+              }
+              setInstallDraft(buildInitialDraft(selected));
+            }}
             t={cs}
           />
         ) : null}

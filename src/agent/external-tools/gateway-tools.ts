@@ -228,7 +228,7 @@ export function createExternalToolGatewayTools(
               capabilities: plan.definition.capabilities,
             };
           } else {
-            need = resolveConnectionCandidate(item.candidateRef);
+            need = resolveConnectionCandidate(item.candidateRef, config);
           }
           if (item.accountId && need.target.type !== 'connector') throw new Error('This install candidate does not support account selection.');
           if (item.accountId && need.target.type === 'connector'

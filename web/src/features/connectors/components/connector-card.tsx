@@ -5,7 +5,7 @@ import type { ConnectorsSettingsMessages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
 import type { ConnectorDefinition } from '../connectors-api';
-import { connectorDescription } from '../utils/connector-copy';
+import { connectorDescription, connectorSourceLabel } from '../utils/connector-copy';
 import { ConnectorLogo } from './connector-logo';
 
 export function ConnectorCard({
@@ -25,8 +25,9 @@ export function ConnectorCard({
     .filter((capability) => !capability.startsWith('runtime.') && !capability.startsWith('auth.'));
   const visibleCapabilities = humanCapabilities.slice(0, 2);
   const hiddenCapabilityCount = Math.max(0, humanCapabilities.length - visibleCapabilities.length);
-  const actionLabel = connector.source === 'store' ? t.actionInstall : t.actionConnect;
+  const actionLabel = connector.runtime.type === 'composio' ? t.actionConnect : t.actionInstall;
   const description = connectorDescription(connector, t);
+  const sourceLabel = connectorSourceLabel(connector, t);
   const verificationLabel = connector.verificationLevel === 'verified'
     ? t.connectorVerified
     : connector.verificationLevel === 'beta'
@@ -62,7 +63,12 @@ export function ConnectorCard({
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {!installed ? (
                   <span className="inline-flex rounded-full bg-surface-inset px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
-                    {connector.source === 'store' ? t.connectionNotInstalled : t.connectionAccountMissing}
+                    {connector.runtime.type === 'composio' ? t.connectionAccountMissing : t.connectionNotInstalled}
+                  </span>
+                ) : null}
+                {sourceLabel ? (
+                  <span className="inline-flex rounded-full border border-edge px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
+                    {sourceLabel}
                   </span>
                 ) : null}
                 {verificationLabel ? (

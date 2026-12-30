@@ -1263,6 +1263,14 @@
     "composioSetupHint": "登录 XOPC Cloud 即可连接应用，无需配置 Composio。",
     "composioSetupByok": "使用自己的 Composio 项目（高级）",
     "composioSetupManaged": "由 XOPC Cloud 托管",
+    "composioSetupUsingByok": "当前通过你的自定义 Composio 项目连接",
+    "connectorSourceTitle": "连接来源",
+    "connectorSourceLabels": {
+      "official_mcp": "官方 MCP",
+      "community_mcp": "社区 MCP",
+      "composio": "Composio 托管",
+      "cli": "本地 CLI"
+    },
     "composioSetupSignInRequired": "在下方授权 XOPC Cloud 后，即可直接使用应用连接。",
     "composioSetupStepProject": "打开 Composio 并选择你的项目。",
     "composioSetupStepKey": "进入设置 → 项目设置 → API Keys，复制项目密钥。",

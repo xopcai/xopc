@@ -25,7 +25,6 @@ import type {
 } from './composio-session-types.js';
 import { evaluateConnectorExecutionPolicy } from './policy.js';
 import { canAccessConnectorAccount } from './account-access.js';
-import { assertComposioToolkitAvailable } from './excluded-connectors.js';
 import type {
   ConnectorActionMetadata,
   ConnectorConnection,
@@ -50,15 +49,6 @@ export async function assertComposioAccessConfigured(resolver = new CredentialRe
     + 'Open connection service settings or sign in to XOPC Cloud.',
   );
 }
-
-export type ComposioToolkitCatalogItem = {
-  slug: string;
-  name: string;
-  logoUrl?: string;
-  isNoAuth: boolean;
-  connected: boolean;
-  providerConnectionId?: string;
-};
 
 export type ComposioAuthorizeResult = {
   attemptId: string;
@@ -301,32 +291,9 @@ export class ComposioSessionsAdapter {
     };
   }
 
-  async listToolkitCatalog(context: Omit<ComposioSessionContext, 'toolkits'>): Promise<ComposioToolkitCatalogItem[]> {
-    const session = await this.createSession(context);
-    const items: ComposioToolkitCatalogItem[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 20; page++) {
-      const response = await session.toolkits({ limit: 50, cursor });
-      for (const item of response.items) {
-        items.push({
-          slug: item.slug,
-          name: item.name,
-          logoUrl: item.logo,
-          isNoAuth: item.isNoAuth,
-          connected: item.connection?.isActive === true,
-          providerConnectionId: item.connection?.connectedAccount?.id,
-        });
-      }
-      if (!response.cursor || response.cursor === cursor) break;
-      cursor = response.cursor;
-    }
-    return items;
-  }
-
   async authorize(
-    context: ComposioSessionContext & { toolkit: string; authConfigId?: string; installationId?: string; alias?: string; expectedAccountId?: string },
+    context: ComposioSessionContext & { connectorId?: string; toolkit: string; authConfigId?: string; installationId?: string; alias?: string; expectedAccountId?: string },
   ): Promise<ComposioAuthorizeResult> {
-    assertComposioToolkitAvailable(context.toolkit);
     const client = await this.createClient(context.backendId);
     const backendId = client.backendId;
     const providerPrincipalId = createComposioPrincipalId(context.principalId, context.installationScope);
@@ -348,7 +315,7 @@ export class ComposioSessionsAdapter {
       callbackUrl: context.callbackUrl,
       alias: context.alias,
     });
-    const connectorId = `composio-${context.toolkit}`;
+    const connectorId = context.connectorId?.trim() || context.toolkit;
     const pending = upsertConnectorConnection({
       id: `composio-${backendId ? `${backendId}-` : ''}${request.id}`,
       installationId: context.installationId && getConnectorInstallation(context.installationId)
@@ -382,10 +349,10 @@ export class ComposioSessionsAdapter {
 
   /** Verify a project credential using read-only APIs without changing remote or local state. */
   async verifyProjectAccess(
-    context: Pick<ComposioSessionContext, 'principalId' | 'installationScope'>,
+    context: Pick<ComposioSessionContext, 'principalId' | 'installationScope' | 'backendId'>,
     connections: ConnectorConnection[] = [],
   ): Promise<void> {
-    const client = await this.createClient();
+    const client = await this.createClient(context.backendId);
     const providerPrincipalId = createComposioPrincipalId(context.principalId, context.installationScope);
     const storedUserIds = connections.map(connection => connection.metadata.providerPrincipalId);
     if (storedUserIds.some(userId => typeof userId !== 'string' || !userId)) {
@@ -438,10 +405,13 @@ export class ComposioSessionsAdapter {
       const providerConnectionId = readString(row, ['id', 'nanoid', 'connectedAccountId', 'connected_account_id']);
       const toolkit = readString(toolkitRecord, ['slug']) ?? readString(row, ['toolkitSlug', 'toolkit_slug']);
       if (!providerConnectionId || !toolkit) continue;
-      const connectorId = `composio-${toolkit}`;
-      const existing = listStoredConnectorConnections({ principalId: context.principalId, connectorId })
-        .find((connection) => connection.providerConnectionId === providerConnectionId
-          && (connection.metadata.backendId ?? getConnectorAccount(connection.accountId!)?.backendId) === client.backendId);
+      const existing = stored.find((connection) => connection.providerConnectionId === providerConnectionId)
+        ?? listStoredConnectorConnections({ principalId: context.principalId })
+          .find((connection) => connection.provider === 'composio' && connection.providerConnectionId === providerConnectionId
+            && (connection.metadata.backendId ?? getConnectorAccount(connection.accountId!)?.backendId) === client.backendId);
+      const connectorId = existing?.connectorId
+        ?? stored.find((connection) => connection.metadata.toolkit === toolkit)?.connectorId
+        ?? toolkit;
       const identity = row.connectionData && typeof row.connectionData === 'object' && !Array.isArray(row.connectionData)
         ? row.connectionData as Record<string, unknown>
         : {};

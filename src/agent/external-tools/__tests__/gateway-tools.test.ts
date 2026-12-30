@@ -102,7 +102,7 @@ describe('external tool discovery gateway', () => {
 
   it('does not treat a catalog match with no tools as proof of missing authorization', async () => {
     vi.mocked(connectionCandidates).mockReturnValueOnce([{
-      candidateRef: 'composio-slack', label: 'Slack', capabilities: ['tools'],
+      candidateRef: 'slack', label: 'Slack', capabilities: ['tools'],
     }]);
     const search = createExternalToolGatewayTools([]).find(tool => tool.name === EXTERNAL_TOOL_NAMES.search)!;
     const found = payload(await search.execute('search', { query: 'Slack messages' }));
@@ -130,7 +130,7 @@ describe('external tool discovery gateway', () => {
       source: 'composio',
       search: async () => [],
       connectionCandidates: async () => [{
-        candidateRef: 'composio-slack',
+        candidateRef: 'slack',
         source: 'composio',
         label: 'Slack',
         summary: 'Connect Slack',
@@ -141,7 +141,7 @@ describe('external tool discovery gateway', () => {
       execute: async () => ({ content: [], details: {} }),
     };
     vi.mocked(connectionCandidates).mockReturnValueOnce([{
-      candidateRef: 'composio-slack', label: 'Slack', capabilities: ['messages.search'],
+      candidateRef: 'slack', label: 'Slack', capabilities: ['messages.search'],
     }]);
     const search = createExternalToolGatewayTools(
       [extensionProvider, composioProvider],

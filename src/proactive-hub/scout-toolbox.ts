@@ -538,13 +538,15 @@ async function runFetchSourceDetail(
         connectionId: signalConnectionId,
       }, abortSignal);
     } else {
-      const connectorId = `composio-${recipe.toolkit}`;
+      const allToolkitConnections = listConnectorConnections({ principalId: 'local-owner' })
+        .filter(conn => conn.provider === 'composio' && String(conn.metadata.toolkit ?? '').toLowerCase() === recipe.toolkit);
+      const connectorId = allToolkitConnections[0]?.connectorId ?? recipe.toolkit;
       const installation = getConnectorInstallation(`${connectorId}-local-owner`);
       if (!installation?.enabled) {
         return { ok: false, content: `Connector "${connectorId}" is not enabled.`, error: 'connector_disabled' };
       }
       const candidateAgents = [...new Set([ctx.agentId, ...(ctx.connectorAgentId ? [ctx.connectorAgentId] : [])])];
-      const allConnections = listConnectorConnections({ principalId: 'local-owner', connectorId });
+      const allConnections = allToolkitConnections.filter(conn => conn.connectorId === connectorId);
       let effectiveAgentId = ctx.agentId;
       let connections = currentAccountConnections(
         allConnections.filter(conn => canAccessConnectorAccount(conn, installation, ctx.agentId)),

@@ -1263,6 +1263,14 @@
     "composioSetupHint": "Sign in to XOPC Cloud to connect apps with no Composio setup.",
     "composioSetupByok": "Use your own Composio project (advanced)",
     "composioSetupManaged": "Managed by XOPC Cloud",
+    "composioSetupUsingByok": "Connected through your custom Composio project",
+    "connectorSourceTitle": "Connection source",
+    "connectorSourceLabels": {
+      "official_mcp": "Official MCP",
+      "community_mcp": "Community MCP",
+      "composio": "Composio",
+      "cli": "Local CLI"
+    },
     "composioSetupSignInRequired": "Authorize XOPC Cloud below, then app connections are ready to use.",
     "composioSetupStepProject": "Open Composio and select your project.",
     "composioSetupStepKey": "Open Settings → Project Settings → API Keys and copy a project key.",

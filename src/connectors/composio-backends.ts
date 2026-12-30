@@ -58,10 +58,17 @@ export function activateComposioBackend(id: string): void {
 export async function removeComposioBackend(id: string, resolver = new CredentialResolver()): Promise<void> {
   const backend = getComposioBackend(id);
   if (!backend) throw new Error('Connection service not found.');
-  if (backend.active) throw new Error('Select another connection service before removing this one.');
   const inUse = getSqliteDatabase().prepare(`SELECT 1 FROM connector_connections c JOIN connector_accounts a ON a.id = c.account_id
     WHERE a.backend_id = ? AND c.status NOT IN ('revoked') LIMIT 1`).get(id);
   if (inUse) throw new Error('Disconnect the accounts using this service before removing its credentials.');
+  if (backend.active) {
+    if (backend.mode === 'managed') {
+      throw new Error('Select another connection service before removing XOPC Cloud.');
+    }
+    const managed = listComposioBackends().find((candidate) => candidate.mode === 'managed')
+      ?? addComposioBackend({ mode: 'managed', label: 'XOPC Cloud' });
+    activateComposioBackend(managed.id);
+  }
   if (backend.credential_ref && backend.credential_source === 'stored') await resolver.deleteProviderCredential(backend.credential_ref);
   getSqliteDatabase().prepare('DELETE FROM connector_backends WHERE id = ?').run(id);
 }

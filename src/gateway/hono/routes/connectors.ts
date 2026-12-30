@@ -14,8 +14,6 @@ import type { Config } from '../../../config/schema.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { startConnectorAuthorization } from '../../../connectors/auth-provider-registry.js';
 import { getConnectorDefinition, listLocalConnectors } from '../../../connectors/catalog.js';
-import { listComposioConnectorCatalog } from '../../../connectors/composio-catalog.js';
-import { composioLogoResponse } from '../../../connectors/composio-logo.js';
 import {
   executeComposioTool,
   configureComposioApiKey,
@@ -26,6 +24,7 @@ import {
   inspectComposioConnectorHealth,
   listComposioTools,
   refreshComposioConnection,
+  resolveComposioConnectorId,
   revokeComposioConnection,
   setComposioToolkitScope,
   updateComposioConnection,
@@ -131,7 +130,12 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.patch('/api/connectors/composio/accounts/:id', strictRateLimitMiddleware, async (c) => {
     const account = getConnectorAccount(c.req.param('id'));
-    if (!account || account.principalId !== 'local-owner' || !account.connectorId.startsWith('composio-')) {
+    const isComposioAccount = Boolean(account && (
+      account.backendId
+      || listConnectorConnections({ principalId: 'local-owner', connectorId: account.connectorId })
+        .some(conn => conn.accountId === account.id && conn.provider === 'composio')
+    ));
+    if (!account || account.principalId !== 'local-owner' || !isComposioAccount) {
       return c.json({ ok: false, error: 'Account not found.' }, 404);
     }
     const body = await c.req.json().catch(() => null);
@@ -174,7 +178,12 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
 
   authenticated.delete('/api/connectors/composio/accounts/:id', strictRateLimitMiddleware, async (c) => {
     const account = getConnectorAccount(c.req.param('id'));
-    if (!account || account.principalId !== 'local-owner' || !account.connectorId.startsWith('composio-')) {
+    const isComposioAccount = Boolean(account && (
+      account.backendId
+      || listConnectorConnections({ principalId: 'local-owner', connectorId: account.connectorId })
+        .some(conn => conn.accountId === account.id && conn.provider === 'composio')
+    ));
+    if (!account || account.principalId !== 'local-owner' || !isComposioAccount) {
       return c.json({ ok: false, error: 'Account not found.' }, 404);
     }
     updateConnectorAccount(account.id, { enabled: false });
@@ -309,37 +318,6 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
       return c.json({ ok: true, payload: { revoked: true } });
     } catch (error) {
       return c.json({ ok: false, error: errorMessage(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/connectors/composio/catalog', async (c) => {
-    try {
-      const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
-      const verificationParam = c.req.query('verification');
-      const verification = verificationParam === 'verified' || verificationParam === 'experimental'
-        ? verificationParam
-        : 'all';
-      return c.json({
-        ok: true,
-        payload: await listComposioConnectorCatalog({
-          refresh,
-          verification,
-          understanding: c.req.query('understanding') === '1',
-          query: c.req.query('q') ?? '',
-          page: Number(c.req.query('page') ?? '1'),
-          pageSize: Number(c.req.query('pageSize') ?? '24'),
-        }),
-      });
-    } catch (error) {
-      return c.json({ ok: false, error: errorMessage(error) }, 400);
-    }
-  });
-
-  authenticated.get('/api/connectors/composio/:toolkit/logo', async (c) => {
-    try {
-      return await composioLogoResponse(c.req.param('toolkit'));
-    } catch {
-      return c.json({ ok: false, error: 'Connector logo is unavailable.' }, 404);
     }
   });
 
@@ -505,10 +483,11 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
     const selectedAccountIds = row.selectedAccountIds === null ? null : Array.isArray(row.selectedAccountIds)
       ? [...new Set(row.selectedAccountIds.filter((value): value is string => typeof value === 'string').map((value) => value.trim()).filter(Boolean))]
       : undefined;
+    const expectedConnectorId = resolveComposioConnectorId(service.currentConfig as Config, c.req.param('toolkit'));
     if (Array.isArray(row.selectedAccountIds) && (selectedAccountIds?.length !== row.selectedAccountIds.length
       || selectedAccountIds.some(id => {
         const account = getConnectorAccount(id);
-        return !account || account.principalId !== 'local-owner' || account.connectorId !== `composio-${c.req.param('toolkit')}`;
+        return !account || account.principalId !== 'local-owner' || account.connectorId !== expectedConnectorId;
       }))) return c.json({ ok: false, error: 'Select accounts belonging to this application.' }, 400);
     try {
       const policy = updateComposioInstallationPolicy(service.currentConfig as Config, c.req.param('toolkit'), {
@@ -615,7 +594,7 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
       }
       if (typeof body.backendId === 'string') {
         if (!getComposioBackend(body.backendId)) return c.json({ ok: false, error: 'Unknown connection service.' }, 404);
-        await new ComposioSessionsAdapter().listToolkitCatalog({ principalId: 'local-owner', backendId: body.backendId });
+        await new ComposioSessionsAdapter().verifyProjectAccess({ principalId: 'local-owner', backendId: body.backendId });
         activateComposioBackend(body.backendId);
         return c.json({ ok: true, payload: { configured: true } });
       }

@@ -89,7 +89,6 @@ export function buildConnectorHits(args: {
   const builtinHits: Array<Omit<GlobalHit, 'rank'>> = args.catalog.flatMap((definition) => {
     if (
       definition.source !== 'builtin'
-      || definition.integrationStrategy?.preferred === false
       || !isProductConnector(definition)
       || installedConnectorIds.has(definition.id)
     ) return [];

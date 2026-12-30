@@ -339,6 +339,9 @@ function StandardInstallConnectorDialog({
             <p className="text-xs text-fg-subtle">{authConfigRequired ? t.composioCloudAuthUnavailable : t.composioSetupManaged}</p>
           ) : null}
           {isComposioToolkit && composioConfigured && composioSetupStatus?.mode === 'byok' ? (
+            <p className="text-xs text-fg-subtle">{t.composioSetupUsingByok}</p>
+          ) : null}
+          {isComposioToolkit && composioConfigured && composioSetupStatus?.mode === 'byok' ? (
             <details open={authConfigRequired} className="rounded-xl border border-edge bg-surface-base p-3">
               <summary className="cursor-pointer text-xs font-medium text-fg-muted">{t.composioAdvancedSettings}</summary>
               <div className="flex flex-wrap items-start justify-between gap-3">

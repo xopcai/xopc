@@ -100,14 +100,14 @@ function ConnectorServiceForm() {
             <Button variant="ghost" disabled={busy || backend.id === data.backendId} onClick={() => void run(() => selectComposioBackend({ backendId: backend.id }))}>
               {backend.id === data.backendId ? (zh ? '当前服务' : 'Current service') : (zh ? '使用' : 'Use')}
             </Button>
-            <Button variant="ghost" disabled={busy || backend.id === data.backendId} onClick={() => setRemoveId(backend.id)}>{zh ? '移除' : 'Remove'}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => setRemoveId(backend.id)}>{zh ? '移除' : 'Remove'}</Button>
           </div>)}
         </div>
       </details>
     </> : null}
     {failure || error ? <p role="alert" className="text-sm text-danger">{failure ?? String(error)}</p> : null}
     <ConfirmDialog open={Boolean(removeId)} title={zh ? '移除连接服务' : 'Remove connection service'}
-      description={zh ? '移除此服务及其本地保存的密钥，不修改环境变量。需要先切换服务并断开该项目的账号，已有数据不会删除。' : 'Remove this service and its saved key, without changing environment variables. Switch services and disconnect this project’s accounts first. Existing data is retained.'}
+      description={zh ? '移除此服务及其本地保存的密钥（不修改环境变量）。若当前正在使用此服务，移除后将自动切回 XOPC Cloud；若该服务下仍有已连接账号，请先断开账号。已有数据不会删除。' : 'Remove this service and its saved key without changing environment variables. If it is currently active, new connections automatically fall back to XOPC Cloud. Disconnect any accounts using this service first; existing data is retained.'}
       confirmLabel={zh ? '移除' : 'Remove'} cancelLabel={t.modalCancel} destructive
       onCancel={() => setRemoveId(undefined)} onConfirm={() => { const id = removeId; setRemoveId(undefined); if (id) void run(() => removeComposioBackend(id)); }} />
   </div>;

@@ -12,7 +12,8 @@ import { loadTranscriptRowsForSession } from '../../../storage/sqlite/transcript
 import { buildSessionDisplayMessages } from '../../../session/session-context-for-llm.js';
 import { connectionBindings, consumeConnectionResume, getActiveConnectionWait, getConnectionWait, interruptedConnectionMessage, queueConnectionResolution, requireSessionConnection, reviseCurrentConnectionObjective, updateConnectionWait } from '../../../storage/sqlite/connection-wait-repository.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
-import { seedComposioCatalog } from '../../../connectors/__tests__/composio-catalog-fixture.js';
+import { ConfigSchema, type Config } from '../../../config/schema.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../../connectors/__tests__/test-connector-fixtures.js';
 import { connectionObjectiveContext } from '../../../agent/context/connection-objective-context.js';
 import { acceptSessionCommand } from '../../../storage/sqlite/session-creation-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
@@ -27,12 +28,16 @@ const deferred = () => {
 
 describe('connection input continuity', () => {
   let dir: string;
+  let connectorConfig: Config;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'xopc-connection-input-'));
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(dir, 'xopc.db'));
     openXopcDatabase({ path: join(dir, 'xopc.db') });
-    seedComposioCatalog(['slack', 'gmail']);
+    connectorConfig = attachStoreComposioToConfig(ConfigSchema.parse({}), [
+      makeStoreComposioDefinition('slack', 'slack', { displayName: 'Slack' }),
+      makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' }),
+    ]);
     ensureSessionRecord(conversationId, dir, { agentId: 'main', sourceChannel: 'webchat' });
   });
   afterEach(() => {
@@ -46,7 +51,7 @@ describe('connection input continuity', () => {
       requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', origin });
     claimNextSessionInput(conversationId, 'original-run');
     const required = requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main',
-      summary: 'Read Slack messages', needs: [resolveConnectionCandidate('composio-slack')] });
+      summary: 'Read Slack messages', needs: [resolveConnectionCandidate('slack', connectorConfig)] });
     finishSessionInputRun(conversationId, 'original-run', 'suspended');
     const wait = getConnectionWait(required.waitId!)!;
     return updateConnectionWait({ ...wait, intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + 60_000 } }, wait.version);
@@ -78,7 +83,7 @@ describe('connection input continuity', () => {
     if (coalesced) insertSessionInput({ ...prepared, id: 'early-correction-2', conversationId,
       clientMessageId: 'early-correction-2', content: 'And only unread' });
     const required = requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main',
-      summary: 'Read Slack messages', needs: [resolveConnectionCandidate('composio-slack')] });
+      summary: 'Read Slack messages', needs: [resolveConnectionCandidate('slack', connectorConfig)] });
     finishSessionInputRun(conversationId, 'original-run', 'suspended');
     const wait = getConnectionWait(required.waitId!)!;
     getSqliteDatabase().prepare('UPDATE session_inputs SET created_at_ms = ? WHERE id = ?').run(wait.createdAt - 1, 'early-correction');
@@ -491,7 +496,7 @@ describe('connection input continuity', () => {
     const execute = vi.fn(async () => {
       expect(connectionBindings(conversationId)).toEqual([]);
       const next = requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main',
-        summary: 'A different request', needs: [resolveConnectionCandidate('composio-gmail')] });
+        summary: 'A different request', needs: [resolveConnectionCandidate('gmail', connectorConfig)] });
       expect(next.status).toBe('objective_conflict');
       return { status: 'ok', summary: '' };
     });

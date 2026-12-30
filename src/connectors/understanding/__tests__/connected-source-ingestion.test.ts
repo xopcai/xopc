@@ -1,12 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { seedComposioCatalog } from '../../__tests__/composio-catalog-fixture.js';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
-import type { Config } from '../../../config/schema.js';
+import { ConfigSchema, type Config } from '../../../config/schema.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../__tests__/test-connector-fixtures.js';
 import {
   closeXopcDatabase,
   getKnowledgeSourceCursor,
@@ -26,16 +26,22 @@ import { buildConnectorLearningArguments, getConnectorLearningPlan } from '../le
 
 describe('connected source ingestion', () => {
   let stateDir: string;
+  let config: Config;
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-connector-memory-'));
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(stateDir, 'xopc.db') });
-    seedComposioCatalog();
     seedTestAgentCatalog();
+    config = attachStoreComposioToConfig(ConfigSchema.parse({}), [
+      makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' }),
+      makeStoreComposioDefinition('github', 'github', { displayName: 'GitHub' }),
+      makeStoreComposioDefinition('google-calendar', 'googlecalendar', { displayName: 'Google Calendar' }),
+      makeStoreComposioDefinition('linear', 'linear', { displayName: 'Linear' }),
+    ]);
     upsertConnectorInstallation({
-      id: 'composio-gmail-local-owner',
-      connectorId: 'composio-gmail',
+      id: 'gmail-local-owner',
+      connectorId: 'gmail',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -45,8 +51,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'gmail-work',
-      installationId: 'composio-gmail-local-owner',
-      connectorId: 'composio-gmail',
+      installationId: 'gmail-local-owner',
+      connectorId: 'gmail',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_work',
@@ -77,8 +83,8 @@ describe('connected source ingestion', () => {
       },
     }));
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: 'messages',
       streamKind: 'activity',
       actionId: 'GMAIL_FETCH_EMAILS',
@@ -91,11 +97,11 @@ describe('connected source ingestion', () => {
     const [sourceItem] = listKnowledgeSourceItems();
     expect(sourceItem).toMatchObject({
       id: recordId,
-      sourceInstanceId: 'composio:composio-gmail:account:gmail-work',
+      sourceInstanceId: 'composio:gmail:account:gmail-work',
       itemType: 'email',
       synthesisStatus: 'completed',
       metadata: {
-        connectorId: 'composio-gmail',
+        connectorId: 'gmail',
         connectionId: 'gmail-work',
         toolkit: 'gmail',
         people: ['lead@example.com'],
@@ -107,7 +113,7 @@ describe('connected source ingestion', () => {
     expect(chunk?.text).toBeTruthy();
     expect(chunk?.text).not.toContain('sk-this-must-never-enter-memory');
     expect(listKnowledgeSyncRuns()[0]).toMatchObject({
-      sourceInstanceId: 'composio:composio-gmail:account:gmail-work',
+      sourceInstanceId: 'composio:gmail:account:gmail-work',
       status: 'succeeded',
       itemsSeen: 1,
       itemsCreated: 1,
@@ -118,8 +124,8 @@ describe('connected source ingestion', () => {
       result: { messages: [{ id: 'mail-1', subject: 'Quarterly plan approved' }] },
     });
     const updated = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: 'messages',
       streamKind: 'activity',
       actionId: 'GMAIL_FETCH_EMAILS',
@@ -149,8 +155,8 @@ describe('connected source ingestion', () => {
     const plan = getConnectorLearningPlan('gmail')!;
     const stream = plan.streams[0]!;
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: stream.scope,
       streamKind: stream.kind,
       actionId: stream.actionId,
@@ -183,8 +189,8 @@ describe('connected source ingestion', () => {
     const stream = plan.streams[0]!;
 
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: stream.scope,
       streamKind: stream.kind,
       actionId: stream.actionId,
@@ -210,8 +216,8 @@ describe('connected source ingestion', () => {
       result: { data: { messages: [] }, error: null },
     }));
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: 'messages',
       streamKind: 'activity',
       actionId: 'GMAIL_FETCH_EMAILS',
@@ -230,8 +236,8 @@ describe('connected source ingestion', () => {
 
   it('rejects write actions from the memory ingestion path', async () => {
     await expect(ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-gmail',
+      config,
+      connectorId: 'gmail',
       collectionScope: 'messages',
       streamKind: 'activity',
       actionId: 'GMAIL_SEND_EMAIL',
@@ -242,8 +248,8 @@ describe('connected source ingestion', () => {
 
   it('syncs curated GitHub activity through the shared knowledge source adapter', async () => {
     upsertConnectorInstallation({
-      id: 'composio-github-local-owner',
-      connectorId: 'composio-github',
+      id: 'github-local-owner',
+      connectorId: 'github',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -253,8 +259,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'github-work',
-      installationId: 'composio-github-local-owner',
-      connectorId: 'composio-github',
+      installationId: 'github-local-owner',
+      connectorId: 'github',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_github',
@@ -269,8 +275,8 @@ describe('connected source ingestion', () => {
     }));
 
     await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-github',
+      config,
+      connectorId: 'github',
       collectionScope: 'commits',
       streamKind: 'activity',
       actionId: 'GITHUB_LIST_COMMITS',
@@ -280,17 +286,17 @@ describe('connected source ingestion', () => {
     });
 
     expect(listKnowledgeSourceItems()).toContainEqual(expect.objectContaining({
-      sourceInstanceId: 'composio:composio-github:account:github-work',
+      sourceInstanceId: 'composio:github:account:github-work',
       externalId: 'GITHUB_LIST_COMMITS:commit-1',
       itemType: 'development_activity',
-      metadata: expect.objectContaining({ connectorId: 'composio-github' }),
+      metadata: expect.objectContaining({ connectorId: 'github' }),
     }));
   });
 
   it('indexes GitHub repository inventory without turning it into memory', async () => {
     upsertConnectorInstallation({
-      id: 'composio-github-local-owner',
-      connectorId: 'composio-github',
+      id: 'github-local-owner',
+      connectorId: 'github',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -300,8 +306,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'github-work',
-      installationId: 'composio-github-local-owner',
-      connectorId: 'composio-github',
+      installationId: 'github-local-owner',
+      connectorId: 'github',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_github',
@@ -316,8 +322,8 @@ describe('connected source ingestion', () => {
     }));
 
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-github',
+      config,
+      connectorId: 'github',
       collectionScope: 'repositories',
       streamKind: 'inventory',
       actionId: 'GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER',
@@ -336,8 +342,8 @@ describe('connected source ingestion', () => {
 
   it('normalizes calendar events from the provider data envelope', async () => {
     upsertConnectorInstallation({
-      id: 'composio-googlecalendar-local-owner',
-      connectorId: 'composio-googlecalendar',
+      id: 'google-calendar-local-owner',
+      connectorId: 'google-calendar',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -347,8 +353,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'calendar-work',
-      installationId: 'composio-googlecalendar-local-owner',
-      connectorId: 'composio-googlecalendar',
+      installationId: 'google-calendar-local-owner',
+      connectorId: 'google-calendar',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_calendar',
@@ -371,8 +377,8 @@ describe('connected source ingestion', () => {
     }));
 
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-googlecalendar',
+      config,
+      connectorId: 'google-calendar',
       collectionScope: 'events',
       streamKind: 'activity',
       actionId: 'GOOGLECALENDAR_SYNC_EVENTS',
@@ -395,8 +401,8 @@ describe('connected source ingestion', () => {
 
   it('attributes Google Calendar events via self markers, filters declined events, backfills identity, and keeps 250+ events per page', async () => {
     upsertConnectorInstallation({
-      id: 'composio-googlecalendar-local-owner',
-      connectorId: 'composio-googlecalendar',
+      id: 'google-calendar-local-owner',
+      connectorId: 'google-calendar',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -406,8 +412,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'calendar-self',
-      installationId: 'composio-googlecalendar-local-owner',
-      connectorId: 'composio-googlecalendar',
+      installationId: 'google-calendar-local-owner',
+      connectorId: 'google-calendar',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_calendar_self',
@@ -437,8 +443,8 @@ describe('connected source ingestion', () => {
     }));
 
     const result = await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-googlecalendar',
+      config,
+      connectorId: 'google-calendar',
       collectionScope: 'events',
       streamKind: 'activity',
       actionId: 'GOOGLECALENDAR_SYNC_EVENTS',
@@ -458,8 +464,8 @@ describe('connected source ingestion', () => {
 
   it('normalizes Linear issues as work context', async () => {
     upsertConnectorInstallation({
-      id: 'composio-linear-local-owner',
-      connectorId: 'composio-linear',
+      id: 'linear-local-owner',
+      connectorId: 'linear',
       principalId: 'local-owner',
       enabled: true,
       allowedAgentIds: ['main'],
@@ -469,8 +475,8 @@ describe('connected source ingestion', () => {
     });
     upsertConnectorConnection({
       id: 'linear-work',
-      installationId: 'composio-linear-local-owner',
-      connectorId: 'composio-linear',
+      installationId: 'linear-local-owner',
+      connectorId: 'linear',
       provider: 'composio',
       principalId: 'local-owner',
       providerConnectionId: 'ca_linear',
@@ -485,8 +491,8 @@ describe('connected source ingestion', () => {
     }));
 
     await ingestComposioConnectedSource({
-      config: {} as Config,
-      connectorId: 'composio-linear',
+      config,
+      connectorId: 'linear',
       collectionScope: 'issues',
       streamKind: 'activity',
       actionId: 'LINEAR_LIST_ISSUES',
@@ -495,7 +501,7 @@ describe('connected source ingestion', () => {
     });
 
     expect(listKnowledgeSourceItems()).toContainEqual(expect.objectContaining({
-      sourceInstanceId: 'composio:composio-linear:account:linear-work',
+      sourceInstanceId: 'composio:linear:account:linear-work',
       externalId: 'XOPC-42',
       itemType: 'external_task',
       metadata: expect.objectContaining({ people: ['owner@example.com'] }),

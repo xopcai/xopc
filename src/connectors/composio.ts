@@ -118,6 +118,32 @@ function normalizeToolkit(toolkit: string): string {
   return toolkit.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '');
 }
 
+function installedComposioInstances(config: Config | undefined): Array<{ instanceId: string; toolkit: string; record: Record<string, unknown> }> {
+  const result: Array<{ instanceId: string; toolkit: string; record: Record<string, unknown> }> = [];
+  for (const [instanceId, raw] of Object.entries(config?.connectors?.instances ?? {})) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    const runtime = record.runtime;
+    if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) continue;
+    const rt = runtime as Record<string, unknown>;
+    if (rt.type !== 'composio' || rt.role !== 'toolkit' || typeof rt.toolkit !== 'string') continue;
+    result.push({ instanceId, toolkit: normalizeToolkit(rt.toolkit), record });
+  }
+  return result;
+}
+
+export function resolveComposioConnectorId(config: Config | undefined, toolkit: string): string {
+  const normalizedToolkit = normalizeToolkit(toolkit);
+  const installed = installedComposioInstances(config).find(item => item.toolkit === normalizedToolkit);
+  if (installed) return installed.instanceId;
+  if (isXopcDatabaseOpen()) {
+    const existing = listStoredConnectorConnections({ principalId: LOCAL_OWNER_PRINCIPAL })
+      .find(connection => connection.provider === 'composio' && normalizeToolkit(String(connection.metadata.toolkit ?? '')) === normalizedToolkit);
+    if (existing) return existing.connectorId;
+  }
+  return normalizedToolkit;
+}
+
 export function getConfiguredComposioAuthConfigs(
   config: Config | undefined,
   toolkits: string[],
@@ -148,7 +174,7 @@ export function getConfiguredComposioAuthConfigs(
 
 export function getComposioToolkitScope(config: Config | undefined, toolkit: string): ComposioScope {
   const normalizedToolkit = normalizeToolkit(toolkit);
-  const instanceId = `composio-${normalizedToolkit}`;
+  const instanceId = resolveComposioConnectorId(config, normalizedToolkit);
   if (isXopcDatabaseOpen()) {
     const installation = getConnectorInstallation(`${instanceId}-${LOCAL_OWNER_PRINCIPAL}`);
     if (installation?.maxScope === 'admin' || installation?.maxScope === 'write' || installation?.maxScope === 'read') {
@@ -164,7 +190,7 @@ export function getComposioToolkitScope(config: Config | undefined, toolkit: str
 
 export function setComposioToolkitScope(config: Config, toolkit: string, scope: ComposioScope): void {
   const normalizedToolkit = normalizeToolkit(toolkit);
-  const instanceId = `composio-${normalizedToolkit}`;
+  const instanceId = resolveComposioConnectorId(config, normalizedToolkit);
   const record = config.connectors?.instances?.[instanceId];
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
     throw new Error(`Composio connector is not installed: ${toolkit}`);
@@ -188,15 +214,14 @@ export function setComposioToolkitScope(config: Config, toolkit: string, scope: 
 }
 
 function configuredToolkitForAction(config: Config | undefined, slug: string): string | undefined {
-  const toolkits = Object.keys(config?.connectors?.instances ?? {})
-    .filter(id => id.startsWith('composio-')).map(id => id.slice('composio-'.length));
+  const toolkits = installedComposioInstances(config).map(item => item.toolkit);
   return toolkitFromComposioSlug(slug, toolkits.length ? toolkits : undefined);
 }
 
 export function canUseComposioAction(config: Config | undefined, slug: string, tags?: readonly string[]): { ok: true; toolkit?: string; scope: ComposioScope } | { ok: false; reason: string; toolkit?: string; scope: ComposioScope } {
   const action = scopeForComposioAction(slug, tags, configuredToolkitForAction(config, slug));
   if (!action.toolkit) return { ok: false, reason: `Unknown Composio toolkit for action: ${slug}`, scope: action.scope };
-  const installed = config?.connectors?.instances?.[`composio-${action.toolkit}`];
+  const installed = installedComposioInstances(config).find(item => item.toolkit === action.toolkit);
   if (!installed) return { ok: false, reason: `Composio connector is not installed: ${action.toolkit}`, toolkit: action.toolkit, scope: action.scope };
   const allowedScope = getComposioToolkitScope(config, action.toolkit);
   if (COMPOSIO_SCOPE_ORDER[allowedScope] < COMPOSIO_SCOPE_ORDER[action.scope]) {
@@ -354,7 +379,7 @@ function classifyComposioHealthError(error: unknown): {
 
 export function getComposioInstallationPolicy(config: Config | undefined, toolkit: string): ConnectorInstallationPolicy {
   const normalizedToolkit = normalizeToolkit(toolkit);
-  const connectorId = `composio-${normalizedToolkit}`;
+  const connectorId = resolveComposioConnectorId(config, normalizedToolkit);
   const id = `${connectorId}-${LOCAL_OWNER_PRINCIPAL}`;
   const existing = isXopcDatabaseOpen() ? getConnectorInstallation(id) : undefined;
   if (existing) return existing;
@@ -430,6 +455,7 @@ export async function startComposioAuthorize(
   const normalizedToolkit = normalizeToolkit(toolkit);
   const authorization = await new ComposioSessionsAdapter({ resolver }).authorize({
     principalId: LOCAL_OWNER_PRINCIPAL,
+    connectorId,
     toolkit: normalizedToolkit,
     authConfigId,
     installationId: getConnectorInstallation(`${connectorId}-${LOCAL_OWNER_PRINCIPAL}`)?.id,
@@ -447,7 +473,7 @@ export async function startComposioAuthorize(
 
 export async function listComposioTools(toolkit: string, config?: Config, resolver = new CredentialResolver()): Promise<ComposioTool[]> {
   const normalizedToolkit = normalizeToolkit(toolkit);
-  const connectorId = `composio-${normalizedToolkit}`;
+  const connectorId = resolveComposioConnectorId(config, normalizedToolkit);
   const adapter = new ComposioSessionsAdapter({ resolver });
   const installation = config ? getComposioInstallationPolicy(config, normalizedToolkit) : undefined;
   const active = currentAccountConnections(listStoredConnectorConnections({ principalId: LOCAL_OWNER_PRINCIPAL, connectorId }));
@@ -476,10 +502,11 @@ export async function listComposioTools(toolkit: string, config?: Config, resolv
 export async function executeComposioTool(params: { slug: string; accountId?: string; arguments?: unknown; config?: Config }, resolver = new CredentialResolver()): Promise<unknown> {
   const toolkit = configuredToolkitForAction(params.config, params.slug);
   if (!toolkit) throw new Error(`Unknown Composio toolkit for action: ${params.slug}`);
-  const connectorId = `composio-${toolkit}`;
-  if (!params.config?.connectors?.instances?.[connectorId]) {
+  const installed = installedComposioInstances(params.config).find(item => item.toolkit === toolkit);
+  if (!installed) {
     throw new Error(`Composio connector is not installed: ${toolkit}`);
   }
+  const connectorId = installed.instanceId;
   const installation = getComposioInstallationPolicy(params.config, toolkit);
   const adapter = new ComposioSessionsAdapter({ resolver });
   const fresh = await adapter.syncConnections({ principalId: LOCAL_OWNER_PRINCIPAL });

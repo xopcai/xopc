@@ -2,15 +2,20 @@ import type { ConnectionNeed } from '@xopcai/gateway-contract';
 
 /** Supported actions for the task capabilities offered by connection candidates. */
 const CAPABILITY_ACTIONS: Record<string, Record<string, string[]>> = {
-  'composio-slack': { 'messages.search': ['SLACK_SEARCH_ALL', 'SLACK_SEARCH_MESSAGES'] },
-  'composio-gmail': {
+  slack: { 'messages.search': ['SLACK_SEARCH_ALL', 'SLACK_SEARCH_MESSAGES'] },
+  gmail: {
     'email.search': ['GMAIL_FETCH_EMAILS'], 'email.read': ['GMAIL_FETCH_EMAILS', 'GMAIL_GET_EMAIL'],
   },
-  'composio-outlook': {
+  outlook: {
     'email.search': ['OUTLOOK_LIST_MESSAGES'], 'email.read': ['OUTLOOK_LIST_MESSAGES', 'OUTLOOK_GET_MESSAGE'],
   },
-  'composio-googlecalendar': { 'calendar.read': ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_EVENT'] },
-  'composio-googledrive': {
+  'google-calendar': { 'calendar.read': ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_EVENT'] },
+  googlecalendar: { 'calendar.read': ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_EVENT'] },
+  'google-drive': {
+    'files.search': ['GOOGLEDRIVE_FIND_FILE', 'GOOGLEDRIVE_LIST_FILES'],
+    'files.read': ['GOOGLEDRIVE_DOWNLOAD_FILE', 'GOOGLEDRIVE_GET_FILE', 'GOOGLEDRIVE_GET_FILE_METADATA'],
+  },
+  googledrive: {
     'files.search': ['GOOGLEDRIVE_FIND_FILE', 'GOOGLEDRIVE_LIST_FILES'],
     'files.read': ['GOOGLEDRIVE_DOWNLOAD_FILE', 'GOOGLEDRIVE_GET_FILE', 'GOOGLEDRIVE_GET_FILE_METADATA'],
   },
