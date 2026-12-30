@@ -4,6 +4,7 @@
  */
 import type { ReactNode, SVGAttributes } from 'react';
 
+import unboundLogo from '@/components/brand/artwork/unbound.svg';
 import { BrandLogo } from '@/components/shell/brand-logo';
 import { cn } from '@/lib/cn';
 
@@ -18,6 +19,7 @@ const PROVIDERS_WITH_LOGOS = new Set([
   'kimi-coding',
   'minimax',
   'openai',
+  'unbound',
   'xopc-cloud',
 ]);
 
@@ -133,6 +135,8 @@ export function ProviderLogo({ providerId, className }: { providerId: string; cl
     case 'moonshotai':
     case 'moonshotai-cn':
       return <KimiCodingIcon {...props} />;
+    case 'unbound':
+      return <img src={unboundLogo} className={className} alt="" aria-hidden />;
     case 'openai':
       return <OpenAIIcon {...props} />;
     case 'anthropic':
