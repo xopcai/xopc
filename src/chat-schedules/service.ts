@@ -23,12 +23,8 @@ import {
   ScheduleValidationError,
 } from '../infra/schedule-rule.js';
 import { ScheduleTimerLoop } from '../infra/schedule-timer.js';
-import {
-  getUsedInferredDailyMessages,
-  isProactiveSubjectStopped,
-} from '../proactive-hub/proactivity/delivery-governor.js';
-import { getProactivitySettings, isQuiet } from '../proactive-hub/proactivity/settings.js';
-import { isScheduledTickTooLate, LATE_ARRIVAL_SKIP_MS } from '../proactive-hub/time-guards.js';
+import { evaluateScheduledProactiveGate } from '../proactive-hub/proactivity/delivery-governor.js';
+import { detectSleepWakeGap } from '../proactive-hub/time-guards.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -744,8 +740,7 @@ export class ChatScheduleService {
 
   private async runDueSchedules(): Promise<void> {
     const nowMs = this.now();
-    const wokeFromSleep = this.lastLoopTickAtMs !== undefined
-      && nowMs - this.lastLoopTickAtMs > LATE_ARRIVAL_SKIP_MS;
+    const wokeFromSleep = detectSleepWakeGap(this.lastLoopTickAtMs, nowMs);
     this.lastLoopTickAtMs = nowMs;
     const due = listDueChatSchedules(nowMs);
     for (const schedule of due) {
@@ -910,43 +905,23 @@ export class ChatScheduleService {
 
       // Unified proactive governance gate for non-manual scheduled triggers:
       // 1) Sleep-wake late-arrival skip (>5m past due after sleep gap) prevents burst wakeups.
-      // 2) Subject stop & quiet hours / mode_off checks when opted in or undelegated.
+      // 2) Subject stop & quiet hours / mode_off / daily quota checks when opted in or undelegated.
       if (!options.manual) {
-        if (options.wokeFromSleep
-          && current.nextRunAtMs != null
-          && isScheduledTickTooLate(current.nextRunAtMs, nowMs)) {
+        const gate = evaluateScheduledProactiveGate({
+          ownerId: resolveAssistantOwnerId(),
+          now: nowMs,
+          delegated: current.delegated !== false,
+          respectQuietHours: current.respectQuietHours,
+          subjectKey: `chat_schedule:${current.id}`,
+          wokeFromSleep: options.wokeFromSleep,
+          scheduledForMs: current.nextRunAtMs,
+          checkDailyQuota: true,
+        });
+        if (!gate.allowed) {
           const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
-            governanceReason: 'late_arrival_skip',
+            governanceReason: gate.reason,
           });
           return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
-        }
-        const ownerId = resolveAssistantOwnerId();
-        if (isProactiveSubjectStopped(ownerId, `chat_schedule:${current.id}`)) {
-          const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
-            governanceReason: 'subject_stopped',
-          });
-          return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
-        }
-        if (current.respectQuietHours || current.delegated === false) {
-          const settings = getProactivitySettings(ownerId);
-          if (current.delegated === false && settings.mode === 'off') {
-            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
-              governanceReason: 'mode_off',
-            });
-            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
-          }
-          if (isQuiet(nowMs, settings)) {
-            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
-              governanceReason: 'quiet_hours',
-            });
-            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
-          }
-          if (current.delegated === false && getUsedInferredDailyMessages(ownerId, nowMs, settings) >= settings.dailyMessages) {
-            const skippedRun = this.recordSkippedRun(current, runId, roundNumber, 'session_blocked', nextRunAtMs, nowMs, {
-              governanceReason: 'quota_exhausted',
-            });
-            return { triggered: false, run: skippedRun, skipReason: 'session_blocked' };
-          }
         }
       }
 

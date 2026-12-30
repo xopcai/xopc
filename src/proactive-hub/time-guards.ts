@@ -28,6 +28,17 @@ export function isScheduledTickTooLate(
 }
 
 /**
+ * Detects a process sleep/offline gap between consecutive scheduler ticks.
+ */
+export function detectSleepWakeGap(
+  lastTickAtMs: number | undefined,
+  now: number,
+  toleranceMs = LATE_ARRIVAL_SKIP_MS,
+): boolean {
+  return toleranceMs > 0 && lastTickAtMs !== undefined && now - lastTickAtMs > toleranceMs;
+}
+
+/**
  * Validates an IANA timezone string, rejecting `Etc/*` device offsets and invalid names.
  */
 export function resolveSafeIanaTimezone(timezone?: string): string {

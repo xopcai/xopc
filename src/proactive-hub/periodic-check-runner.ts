@@ -1,4 +1,9 @@
-import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema, type ProactiveProvenance } from '@xopcai/gateway-contract';
+import {
+  PROACTIVE_MESSAGE_TYPE,
+  ProactiveMessageSchema,
+  type ProactiveProvenance,
+  type SignalQuickAction,
+} from '@xopcai/gateway-contract';
 import type { ZodType } from 'zod';
 
 import { resolveModel } from '../providers/index.js';
@@ -18,12 +23,13 @@ export interface ProactiveModelCallOptions {
   onControllerChange?: (controller: AbortController | undefined) => void;
   customCall?: (signal: AbortSignal) => Promise<string>;
   resolveModelRef: () => string | undefined;
+  missingModelError?: string;
 }
 
 /**
  * Executes a bounded, read-only single-shot proactive LLM call with unified
  * timeout/shutdown abort handling, error extraction, and text output.
- * Shared by MatterInvestigatorService and ProactivityService.
+ * Shared by ProactiveHubService and ProactivityService.
  */
 export async function executeBoundedProactiveModelCall(options: ProactiveModelCallOptions): Promise<string> {
   if (options.shutdownSignal?.aborted) {
@@ -51,7 +57,7 @@ export async function executeBoundedProactiveModelCall(options: ProactiveModelCa
       ? options.customCall(controller.signal)
       : (async () => {
           const modelRef = options.resolveModelRef();
-          if (!modelRef) throw new Error('Personal model is unavailable');
+          if (!modelRef) throw new Error(options.missingModelError ?? 'Personal model is unavailable');
           const resolvedModel = resolveModel(modelRef);
           return await runWithBoundedLoopRecovery(
             () => completeProactiveWithLoopGuard(
@@ -91,6 +97,9 @@ export async function executeBoundedProactiveModelCall(options: ProactiveModelCa
         controller.signal.addEventListener('abort', rejectAbort, { once: true });
       }
     });
+
+    // Prevent unhandled rejections if the underlying model promise settles after abort wins the race.
+    operationPromise.catch(() => undefined);
 
     return await Promise.race([operationPromise, aborted]);
   } finally {
@@ -132,8 +141,8 @@ export function computeBoundedNextCheckAt(input: {
 
 /**
  * Validates and appends a `PROACTIVE_MESSAGE_TYPE` custom entry into the target
- * Personal Assistant conversation transcript. Shared by Follow-Up Matters and
- * AttentionThread outreach publishing.
+ * Personal Assistant conversation transcript. Shared by ProactiveHub Tier-S chat
+ * escalations, recurring AttentionThread outreach, and one-shot follow-ups.
  */
 export function appendProactiveTranscriptMessage(input: {
   outreachId: string;
@@ -142,7 +151,12 @@ export function appendProactiveTranscriptMessage(input: {
   originTranscriptId: string;
   text: string;
   provenance: ProactiveProvenance;
+  quickActions?: SignalQuickAction[];
   createdAt: number;
+  entryOptions?: {
+    transcriptId?: string;
+    entryId?: string;
+  };
 }): { entryId: string; text: string } {
   const message = ProactiveMessageSchema.parse({
     version: 1,
@@ -152,15 +166,20 @@ export function appendProactiveTranscriptMessage(input: {
     originTranscriptId: input.originTranscriptId,
     text: input.text.slice(0, 12_000),
     provenance: input.provenance,
+    ...(input.quickActions && input.quickActions.length > 0 ? { quickActions: input.quickActions } : {}),
     createdAt: input.createdAt,
   });
-  const entry = appendTranscriptEntry(input.conversationId, {
-    role: 'custom',
-    customType: PROACTIVE_MESSAGE_TYPE,
-    content: message.text,
-    details: message,
-    display: true,
-    timestamp: input.createdAt,
-  });
+  const entry = appendTranscriptEntry(
+    input.conversationId,
+    {
+      role: 'custom',
+      customType: PROACTIVE_MESSAGE_TYPE,
+      content: message.text,
+      details: message,
+      display: true,
+      timestamp: input.createdAt,
+    },
+    input.entryOptions,
+  );
   return { entryId: entry.entry_id, text: message.text };
 }

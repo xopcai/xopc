@@ -14,9 +14,8 @@ import {
   type TrackedMatterRecord,
   type TaskTriggerRecord,
 } from './recurring-task-repository.js';
-import { isProactiveSubjectStopped } from './proactivity/delivery-governor.js';
-import { getProactivitySettings, isQuiet } from './proactivity/settings.js';
-import { isScheduledTickTooLate, LATE_ARRIVAL_SKIP_MS } from './time-guards.js';
+import { buildTaskSubjectKey, evaluateScheduledProactiveGate } from './proactivity/delivery-governor.js';
+import { detectSleepWakeGap } from './time-guards.js';
 
 const log = createLogger('TaskTriggerRunner');
 
@@ -129,7 +128,7 @@ export class TaskTriggerRunner {
 
   async runDueTriggers(): Promise<{ fired: number; skipped: number }> {
     const now = this.now();
-    const wokeFromSleep = this.lastTickAtMs !== undefined && now - this.lastTickAtMs > LATE_ARRIVAL_SKIP_MS;
+    const wokeFromSleep = detectSleepWakeGap(this.lastTickAtMs, now);
     this.lastTickAtMs = now;
 
     // Zero-LLM expiry sweep before running any scheduled triggers.
@@ -154,26 +153,19 @@ export class TaskTriggerRunner {
           continue;
         }
 
-        // Sleep-wake late-arrival skip (>5m overdue after process sleep gap).
-        if (wokeFromSleep && trigger.nextRunAtMs != null && isScheduledTickTooLate(trigger.nextRunAtMs, now)) {
+        // Sleep-wake late-arrival skip, subject-stop, and undelegated quiet-hours / mode_off governance.
+        const gate = evaluateScheduledProactiveGate({
+          ownerId: matter.ownerId,
+          now,
+          delegated: matter.delegated,
+          subjectKey: buildTaskSubjectKey(matter.taskId),
+          wokeFromSleep,
+          scheduledForMs: trigger.nextRunAtMs,
+        });
+        if (!gate.allowed) {
           advanceTaskTriggerSchedule(trigger.triggerId, nextRunAtMs, null, now);
           skipped += 1;
           continue;
-        }
-
-        // Subject-stop and undelegated quiet-hours / mode_off governance.
-        if (isProactiveSubjectStopped(matter.ownerId, `task:${matter.taskId}`)) {
-          advanceTaskTriggerSchedule(trigger.triggerId, nextRunAtMs, null, now);
-          skipped += 1;
-          continue;
-        }
-        if (!matter.delegated) {
-          const settings = getProactivitySettings(matter.ownerId);
-          if (settings.mode === 'off' || isQuiet(now, settings)) {
-            advanceTaskTriggerSchedule(trigger.triggerId, nextRunAtMs, null, now);
-            skipped += 1;
-            continue;
-          }
         }
 
         const result = await this.deps.onTriggerFired({ trigger, matter, now });

@@ -20,6 +20,7 @@ import {
   parseProactiveJsonDecision,
 } from '../periodic-check-runner.js';
 import {
+  detectSleepWakeGap,
   formatLocalPromptTime,
   isScheduledTickTooLate,
   LATE_ARRIVAL_SKIP_MS,
@@ -357,9 +358,7 @@ export class ProactivityService {
   private async evaluate(): Promise<void> {
     const now = this.now();
     const lateSkipMs = this.deps.lateArrivalSkipMs ?? LATE_ARRIVAL_SKIP_MS;
-    const wokeFromSleep = lateSkipMs > 0
-      && this.lastTickAt !== undefined
-      && now - this.lastTickAt > lateSkipMs;
+    const wokeFromSleep = detectSleepWakeGap(this.lastTickAt, now, lateSkipMs);
     this.lastTickAt = now;
     const claimed = runSqliteWriteTransaction((db) => {
       const rows = listDueRecurringWakeups(now, db);

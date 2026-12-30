@@ -12,7 +12,11 @@ import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import { proactiveDeliveryGovernor } from '../proactivity/delivery-governor.js';
+import {
+  evaluateScheduledProactiveGate,
+  proactiveDeliveryGovernor,
+  stopProactiveSubject,
+} from '../proactivity/delivery-governor.js';
 import { getProactivitySettings, patchProactivitySettings } from '../proactivity/repository.js';
 import { saveProactiveItem } from '../repository.js';
 import {
@@ -22,6 +26,7 @@ import {
 } from '../stream-loop-guard.js';
 import {
   clampProactiveItemValidUntil,
+  detectSleepWakeGap,
   EXPLORATION_MAX_LIFETIME_MS,
   formatLocalPromptTime,
   isScheduledTickTooLate,
@@ -97,12 +102,68 @@ describe('ProactiveHub P1 guards & pre-delivery re-check', () => {
     const now = 1_770_000_000_000;
     expect(isScheduledTickTooLate(now - 2 * 60_000, now)).toBe(false);
     expect(isScheduledTickTooLate(now - 10 * 60_000, now)).toBe(true);
+    expect(detectSleepWakeGap(undefined, now)).toBe(false);
+    expect(detectSleepWakeGap(now - 2 * 60_000, now)).toBe(false);
+    expect(detectSleepWakeGap(now - 10 * 60_000, now)).toBe(true);
+    expect(detectSleepWakeGap(now - 10 * 60_000, now, 0)).toBe(false);
 
     const clampedInfo = clampProactiveItemValidUntil('info', now + 72 * 3_600_000, now);
     expect(clampedInfo).toBe(now + EXPLORATION_MAX_LIFETIME_MS);
 
     const blocker = clampProactiveItemValidUntil('blocker', now + 48 * 3_600_000, now);
     expect(blocker).toBe(now + 48 * 3_600_000);
+  });
+
+  it('enforces scheduled proactive gate priority across sleep-wake, subject-stop, mode-off, and quiet hours', () => {
+    const daytime = Date.parse('2026-11-23T10:00:00+08:00');
+    const quietTime = Date.parse('2026-11-23T23:30:00+08:00');
+    patchProactivitySettings(ownerId, {
+      ...getProactivitySettings(ownerId),
+      mode: 'balanced',
+      timezone: 'Asia/Shanghai',
+      quietStart: 22,
+      quietEnd: 8,
+    });
+
+    expect(evaluateScheduledProactiveGate({
+      ownerId,
+      now: daytime,
+      delegated: true,
+      wokeFromSleep: true,
+      scheduledForMs: daytime - 10 * 60_000,
+    })).toEqual({ allowed: false, reason: 'late_arrival_skip' });
+
+    stopProactiveSubject(ownerId, 'task:t-1', 'user_stopped', daytime);
+    expect(evaluateScheduledProactiveGate({
+      ownerId,
+      now: daytime,
+      delegated: true,
+      subjectKey: 'task:t-1',
+    })).toEqual({ allowed: false, reason: 'subject_stopped' });
+
+    expect(evaluateScheduledProactiveGate({
+      ownerId,
+      now: quietTime,
+      delegated: true,
+      respectQuietHours: true,
+    })).toEqual({ allowed: false, reason: 'quiet_hours' });
+
+    expect(evaluateScheduledProactiveGate({
+      ownerId,
+      now: quietTime,
+      delegated: true,
+      respectQuietHours: false,
+    })).toEqual({ allowed: true });
+
+    patchProactivitySettings(ownerId, {
+      ...getProactivitySettings(ownerId),
+      mode: 'off',
+    });
+    expect(evaluateScheduledProactiveGate({
+      ownerId,
+      now: daytime,
+      delegated: false,
+    })).toEqual({ allowed: false, reason: 'mode_off' });
   });
 
   it('marks Tier-S item stale during pre-delivery live re-check without escalating to chat', async () => {

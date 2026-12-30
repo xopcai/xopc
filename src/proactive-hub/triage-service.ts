@@ -1,4 +1,4 @@
-import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema, type SignalQuickAction } from '@xopcai/gateway-contract';
+import type { SignalQuickAction } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
@@ -21,11 +21,9 @@ import {
 import { getProactivitySettings, hasModelCallBudget, isQuiet, reserveModelCall } from './proactivity/settings.js';
 import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import { resolveModel } from '../providers/index.js';
-import { stripCodeFences } from '../providers/model-response.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
 import { TaskRepository } from '../tasks/task-repository.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { getUserProfileSnapshot } from '../user-model/profile.js';
@@ -72,7 +70,11 @@ import {
   wakeDueSnoozedProactiveItems,
   type Gate1AdmissionResult,
 } from './repository.js';
-import { completeProactiveWithLoopGuard, runWithBoundedLoopRecovery } from './stream-loop-guard.js';
+import {
+  appendProactiveTranscriptMessage,
+  executeBoundedProactiveModelCall,
+  parseProactiveJsonDecision,
+} from './periodic-check-runner.js';
 import { runFactScout, type FactScoutRunResult, type RunFactScoutInput } from './fact-scout.js';
 import { clampProactiveItemValidUntil, formatLocalPromptTime } from './time-guards.js';
 import { shouldSuppressProactiveTaskItem } from './delivery-policy.js';
@@ -472,51 +474,33 @@ export class ProactiveHubService {
     prompt: string,
   ): Promise<string | undefined> {
     const ownerId = this.ownerId();
-    if (!reserveModelCall(ownerId, this.now())) return undefined;
-    const controller = new AbortController();
-    this.activeAbort = controller;
-    const timer = setTimeout(() => controller.abort(new Error('Proactive model call timed out')), MODEL_TIMEOUT_MS);
-    try {
-      if (this.deps.callModel) {
-        return await this.deps.callModel(operation, prompt, controller.signal);
-      }
-      const personal = getAssistant(ownerId);
-      const targetAgentId = personal && new AgentCatalogRepository().get(personal.agentId)
-        ? personal.agentId
-        : 'main';
-      const route = resolveModelRouteForRole(
-        this.deps.getConfig(),
-        targetAgentId,
-        operation === 'proactive.fast_triage' ? 'background' : 'understanding',
-      );
-      if (!route.primary) throw new Error('Proactive model is unavailable');
-      const resolvedModel = resolveModel(route.primary);
-      const maxTokens = operation === 'proactive.fast_triage' ? 400 : 1_400;
-      const now = this.now();
-      return await runWithBoundedLoopRecovery(
-        () => completeProactiveWithLoopGuard(
-          resolvedModel,
-          { messages: [{ role: 'user', content: prompt, timestamp: now }] },
-          { signal: controller.signal, maxTokens, temperature: 0 },
-          { operation, conversationId: personal?.conversationId },
-        ),
-        () => completeProactiveWithLoopGuard(
-          resolvedModel,
-          {
-            messages: [{
-              role: 'user',
-              content: `${prompt}\n\n[RECOVERY] Previous output looped. Respond immediately with concise valid JSON only.`,
-              timestamp: now,
-            }],
-          },
-          { signal: controller.signal, maxTokens: Math.max(256, Math.floor(maxTokens / 2)), temperature: 0 },
-          { operation: `${operation}.recover`, conversationId: personal?.conversationId },
-        ),
-      );
-    } finally {
-      clearTimeout(timer);
-      this.activeAbort = undefined;
-    }
+    const now = this.now();
+    if (!reserveModelCall(ownerId, now)) return undefined;
+    const personal = this.deps.callModel ? undefined : getAssistant(ownerId);
+    return await executeBoundedProactiveModelCall({
+      operation,
+      prompt,
+      now,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      maxTokens: operation === 'proactive.fast_triage' ? 400 : 1_400,
+      temperature: 0,
+      conversationId: personal?.conversationId,
+      onControllerChange: (controller) => { this.activeAbort = controller; },
+      customCall: this.deps.callModel
+        ? (signal) => this.deps.callModel!(operation, prompt, signal)
+        : undefined,
+      missingModelError: 'Proactive model is unavailable',
+      resolveModelRef: () => {
+        const targetAgentId = personal && new AgentCatalogRepository().get(personal.agentId)
+          ? personal.agentId
+          : 'main';
+        return resolveModelRouteForRole(
+          this.deps.getConfig(),
+          targetAgentId,
+          operation === 'proactive.fast_triage' ? 'background' : 'understanding',
+        ).primary;
+      },
+    });
   }
 
   private collectReadOnlyKnowledge(signal: CoalescedSignal, anchorProjectId?: string): ScoutReadOnlyContext[] {
@@ -673,7 +657,7 @@ export class ProactiveHubService {
 
         const triageRaw = await this.invokeModel('proactive.fast_triage', triagePrompt);
         if (triageRaw === undefined) return requeueCoalescedSignal(signal, signal.routeHint, this.now());
-        const fast = FastTriageSchema.parse(JSON.parse(stripCodeFences(triageRaw)));
+        const fast = parseProactiveJsonDecision(triageRaw, FastTriageSchema);
         fastCategory = fast.category;
 
         if (fast.route === 'drop') {
@@ -801,7 +785,7 @@ export class ProactiveHubService {
         scoutRaw = await this.invokeModel('proactive.readonly_scout', scoutPrompt);
       }
       if (scoutRaw === undefined) return requeueCoalescedSignal(signal, 'force_scout', this.now());
-      const scout = ScoutEvaluationSchema.parse(JSON.parse(stripCodeFences(scoutRaw)));
+      const scout = parseProactiveJsonDecision(scoutRaw, ScoutEvaluationSchema);
       if (!scout.evidenceRefs.every(ref => allowedEvidenceRefs.has(ref))) {
         throw new Error('Scout referenced unauthorized or fabricated evidence');
       }
@@ -1015,30 +999,21 @@ export class ProactiveHubService {
                 : 'discuss',
           });
         }
-        const message = ProactiveMessageSchema.parse({
-          version: 1,
+        const delivered = appendProactiveTranscriptMessage({
           outreachId: item.id,
           threadId: validThreadUuid,
           conversationId: personal.conversationId,
           originTranscriptId: transcriptId,
-          text: textLines.join('\n').slice(0, 12_000),
+          text: textLines.join('\n'),
           provenance: {
             outreachId: item.id,
             reasonKind: 'prepared',
             authority: 'inferred',
           },
-          ...(quickActions.length > 0 ? { quickActions } : {}),
+          quickActions,
           createdAt: now,
         });
-        const entry = appendTranscriptEntry(personal.conversationId, {
-          role: 'custom',
-          customType: PROACTIVE_MESSAGE_TYPE,
-          content: message.text,
-          details: message,
-          display: true,
-          timestamp: now,
-        });
-        return { entryId: entry.entry_id, deliveryId: reserved.deliveryId, stopBatch: false };
+        return { entryId: delivered.entryId, deliveryId: reserved.deliveryId, stopBatch: false };
       });
 
       if (txResult.stopBatch) {

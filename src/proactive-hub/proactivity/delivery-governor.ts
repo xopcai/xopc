@@ -9,6 +9,7 @@ import { assistantConversationState } from '../../assistant/conversation-state.j
 import { getAssistantByConversation } from '../../assistant/repository.js';
 import { hasPendingAssistantTaskReply } from './attention-repository.js';
 import { getProactivitySettings, isQuiet, localDay } from './settings.js';
+import { isScheduledTickTooLate } from '../time-guards.js';
 
 export const INFERRED_PROACTIVE_MESSAGES_NAMESPACE = 'proactivity-messages';
 export const PROACTIVE_DELIVERY_DEDUPE_NAMESPACE = 'proactivity-delivery-dedupe';
@@ -324,3 +325,64 @@ export class ProactiveDeliveryGovernor {
 }
 
 export const proactiveDeliveryGovernor = new ProactiveDeliveryGovernor();
+
+export type ScheduledProactiveBlockReason =
+  | 'late_arrival_skip'
+  | 'subject_stopped'
+  | 'mode_off'
+  | 'quiet_hours'
+  | 'quota_exhausted';
+
+export type ScheduledProactiveGateResult =
+  | { allowed: true }
+  | { allowed: false; reason: ScheduledProactiveBlockReason };
+
+export interface ScheduledProactiveGateParams {
+  ownerId: string;
+  now: number;
+  delegated: boolean;
+  respectQuietHours?: boolean;
+  subjectKey?: string;
+  wokeFromSleep?: boolean;
+  scheduledForMs?: number | null;
+  lateArrivalToleranceMs?: number;
+  checkDailyQuota?: boolean;
+}
+
+/**
+ * Shared scheduled proactive governance gate for TaskTriggerRunner and ChatScheduleService:
+ * 1) Sleep-wake late-arrival skip (>5m overdue after process sleep gap)
+ * 2) Canonical subject-stop suppression
+ * 3) Mode-off, quiet-hours, and optional daily inferred quota enforcement when undelegated or opted in.
+ */
+export function evaluateScheduledProactiveGate(
+  params: ScheduledProactiveGateParams,
+): ScheduledProactiveGateResult {
+  if (
+    params.wokeFromSleep
+    && params.scheduledForMs != null
+    && isScheduledTickTooLate(params.scheduledForMs, params.now, params.lateArrivalToleranceMs)
+  ) {
+    return { allowed: false, reason: 'late_arrival_skip' };
+  }
+  if (params.subjectKey && isProactiveSubjectStopped(params.ownerId, params.subjectKey)) {
+    return { allowed: false, reason: 'subject_stopped' };
+  }
+  if (!params.delegated || params.respectQuietHours) {
+    const settings = getProactivitySettings(params.ownerId);
+    if (!params.delegated && settings.mode === 'off') {
+      return { allowed: false, reason: 'mode_off' };
+    }
+    if (isQuiet(params.now, settings)) {
+      return { allowed: false, reason: 'quiet_hours' };
+    }
+    if (
+      params.checkDailyQuota
+      && !params.delegated
+      && getUsedInferredDailyMessages(params.ownerId, params.now, settings) >= settings.dailyMessages
+    ) {
+      return { allowed: false, reason: 'quota_exhausted' };
+    }
+  }
+  return { allowed: true };
+}

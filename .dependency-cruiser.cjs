@@ -413,6 +413,14 @@ module.exports = {
       to: { path: '^src/proactive-hub/' },
     },
     {
+      name: 'no-proactive-hub-to-gateway',
+      severity: 'error',
+      comment:
+        'L2 proactive domain (src/proactive-hub/*) must never depend upward on L3 gateway runtime or HTTP route surfaces.',
+      from: { path: '^src/proactive-hub/' },
+      to: { path: '^src/gateway/' },
+    },
+    {
       name: 'no-memory-layer-to-upper-domains',
       severity: 'error',
       comment:
