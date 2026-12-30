@@ -14,6 +14,7 @@ import type { OmniTranscript } from './omniEngine.js';
 import type { OmniRoute } from './omniRoute.js';
 import type { VoiceAgentBroker } from './agentBroker.js';
 import type { VoiceChatPublication } from './chat-publication.js';
+import type { VoiceFastPathService } from './fast-path-tools.js';
 import type { SemanticTurnEvaluator } from './semanticTurnDetector.js';
 
 export interface ResolvedStreamingStt {
@@ -125,6 +126,8 @@ export interface VoiceRealtimeRuntimeOptions {
   sessionExists: (conversationId: string) => Promise<boolean>;
   sessionBusy: (conversationId: string) => boolean;
   agentBroker: VoiceAgentBroker;
+  /** Optional low-latency in-process fast path for read-only lookups and safe local capture. */
+  fastPath?: VoiceFastPathService;
   /** Optional Rust `ort` daemon semantic EOU evaluator (120ms budget, heuristic fallback). */
   semanticTurnEvaluator?: SemanticTurnEvaluator;
   /** Optional `xopc-link-daemon` Rust media bridge for `quic-opus` and `str0m` `webrtc-opus`. */

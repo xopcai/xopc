@@ -1339,6 +1339,7 @@ export class VoiceRealtimeRuntime {
             ...(conversationId && consumed.conversationSessionId && engineOmni.tools ? {
               agent: {
                 broker: this.options.agentBroker,
+                ...(this.options.fastPath ? { fastPath: this.options.fastPath } : {}),
                 conversationId,
                 transcriptId: consumed.conversationSessionId,
                 publish: publication => this.options.publishConversationContent?.(conversationId, consumed.conversationSessionId!, publication)

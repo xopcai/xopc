@@ -22,6 +22,7 @@ import {
 } from '../../voice/language-profile.js';
 import { DurableVoiceAgentBroker } from '../../voice/realtime/agentBroker.js';
 import { publishVoiceChatMessage } from '../../voice/realtime/chat-publication.js';
+import { createGatewayVoiceFastPath } from '../../voice/realtime/fast-path-tools.js';
 import { buildVoiceHistory, voiceMemoryBudget, voicePersonaBudget } from '../../voice/realtime/conversation-context.js';
 import { buildVoiceMemoryContext } from '../../voice/realtime/memory-context.js';
 import { buildVoicePersonaContext } from '../../voice/realtime/persona-context.js';
@@ -142,6 +143,7 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
       return Boolean(runner.getActiveRunId(conversationId))
         || runner.inputs.snapshot(conversationId).inputs.some((input) => input.status === 'queued');
     },
+    fastPath: createGatewayVoiceFastPath({ getConfig: deps.getConfig }),
     agentBroker: new DurableVoiceAgentBroker({
       submit: (input) => deps.getAgentRunner().submitSessionInput(input),
       find: findSessionInput,

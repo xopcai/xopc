@@ -261,4 +261,65 @@ describe('natural voice Agent actions', () => {
     bridge.close();
     test.bridge.close();
   });
+
+  it('splits structured replies into spokenSummary + agent.artifact card while keeping short answers card-free', async () => {
+    const test = setup();
+    const artifact = vi.fn();
+    const bridge = new NaturalAgentTools({
+      broker: test.broker,
+      conversationId: 'chat',
+      transcriptId: 'transcript',
+      callId: 'call',
+      send: test.send,
+      artifact,
+      output: test.output,
+      result: test.result,
+    });
+    await bridge.handle(execute);
+    const codeReply = [
+      '## 重试逻辑',
+      '已为你整理指数退避实现。',
+      '```ts',
+      'export const backoff = (n: number) => Math.min(5000, 200 * 2 ** n);',
+      '```',
+    ].join('\n');
+    test.emit({ type: 'assistant_delta', payload: { delta: codeReply } });
+    test.emit({ type: 'run_end', payload: { status: 'completed' } });
+
+    await vi.waitFor(() => expect(test.result).toHaveBeenCalledOnce());
+    expect(artifact).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: 'task-1',
+      kind: 'code',
+      title: '重试逻辑',
+      preview: expect.stringContaining('export const backoff'),
+    }));
+    const delivered = test.result.mock.calls[0]![1] as Record<string, unknown>;
+    expect(delivered.screenCardShown).toBe(true);
+    expect(delivered.cardTitle).toBe('重试逻辑');
+    expect(delivered.spokenSummary).toBe('已为你整理指数退避实现。');
+
+    bridge.close();
+    test.bridge.close();
+
+    // Short plain reply must not emit a floating card
+    const shortTest = setup();
+    const shortArtifact = vi.fn();
+    const shortBridge = new NaturalAgentTools({
+      broker: shortTest.broker,
+      conversationId: 'chat',
+      transcriptId: 'transcript',
+      callId: 'call',
+      send: shortTest.send,
+      artifact: shortArtifact,
+      output: shortTest.output,
+      result: shortTest.result,
+    });
+    await shortBridge.handle(execute);
+    shortTest.emit({ type: 'assistant_delta', payload: { delta: '明天北京晴，12 到 22 度。' } });
+    shortTest.emit({ type: 'run_end', payload: { status: 'completed' } });
+    await vi.waitFor(() => expect(shortTest.result).toHaveBeenCalledOnce());
+    expect(shortArtifact).not.toHaveBeenCalled();
+    shortBridge.close();
+    shortTest.bridge.close();
+  });
 });

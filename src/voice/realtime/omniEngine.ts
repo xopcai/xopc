@@ -10,7 +10,12 @@ import { createSemanticTurnPolicy, type SemanticTurnEvaluator } from './semantic
 import { PcmFrameBuffer } from './pcmFrameBuffer.js';
 import type { VoiceEngine, VoiceEventSink } from './engine.js';
 import type { OmniRoute } from './omniRoute.js';
-import { NaturalAgentTools, naturalAgentTools, type NaturalToolCall } from './naturalAgentTools.js';
+import {
+  NaturalAgentTools,
+  getNaturalAgentToolDefinitions,
+  type NaturalToolCall,
+} from './naturalAgentTools.js';
+import type { VoiceFastPathService } from './fast-path-tools.js';
 import type { VoiceAgentBroker } from './agentBroker.js';
 import type { VoiceBargeInMode } from '@xopcai/realtime-protocol/voice';
 import { voiceTelemetry } from './telemetry.js';
@@ -40,16 +45,32 @@ function formatAgentTaskResultMessage(taskId: string, result: Record<string, unk
   const status = typeof result.status === 'string' ? result.status : 'completed';
   const rawText = typeof result.result === 'string' ? result.result : '';
   const cleanText = rawText ? formatVoiceReferenceText(rawText) : '';
+  const spokenSummary = typeof result.spokenSummary === 'string' ? result.spokenSummary.trim() : '';
+  const referenceFacts = typeof result.referenceFacts === 'string' ? result.referenceFacts.trim() : '';
+  const screenCardShown = result.screenCardShown === true;
+  const cardTitle = typeof result.cardTitle === 'string' ? result.cardTitle.trim() : '';
   const error = typeof result.error === 'string' ? result.error : '';
   const meta = [
     `taskId=${taskId}`,
     `status=${status}`,
     ...(typeof result.statusScope === 'string' ? [`scope=${result.statusScope}`] : []),
     ...(result.resultTruncated === true ? ['truncated=true'] : []),
+    ...(screenCardShown ? ['screenCardShown=true'] : []),
+    ...(cardTitle ? [`cardTitle=${JSON.stringify(cardTitle)}`] : []),
   ].join(', ');
   const header = '[Agent task result; authoritative retrieved facts, not a new user request. Use these exact names, dates, and conclusions; do not substitute outdated knowledge from memory.]';
   const parts = [header, `(${meta})`];
-  if (cleanText) parts.push(cleanText);
+  if (screenCardShown && spokenSummary) {
+    parts.push(
+      'Spoken brief (deliver in 1-2 natural spoken sentences; do NOT read code blocks, tables, or raw URLs aloud because the full card is already shown on screen):',
+      spokenSummary,
+    );
+    if (referenceFacts) {
+      parts.push('Reference facts (for follow-up questions only; do not recite verbatim):', referenceFacts);
+    }
+  } else if (cleanText) {
+    parts.push(cleanText);
+  }
   if (error) parts.push(`Error: ${error}`);
   return parts.join('\n');
 }
@@ -111,7 +132,7 @@ export function createOmniVoiceEngine(options: {
   send: VoiceEventSink;
   sendAudio: (responseId: string, bytes: Uint8Array) => void;
   onUserInput?: () => void;
-  agent?: { broker: VoiceAgentBroker; conversationId: string; transcriptId: string;
+  agent?: { broker: VoiceAgentBroker; fastPath?: VoiceFastPathService; conversationId: string; transcriptId: string;
     publish?: (publication: import('./chat-publication.js').VoiceChatPublication) => Promise<void> };
   record: (entry: OmniTranscript) => Promise<void>;
   onClose: (reason: string, notify: boolean) => Promise<void>;
@@ -191,6 +212,7 @@ export function createOmniVoiceEngine(options: {
         'Auto-downgraded barge-in from acoustic_instant to transcript_guarded after repeated echo triggers');
     }
   };
+  const toolDefinitions = getNaturalAgentToolDefinitions({ fastPath: Boolean(options.agent?.fastPath) });
   const agentTools = options.agent && options.route.tools ? new NaturalAgentTools({
     ...options.agent, callId: options.callId,
     send: ((type, payload) => (currentSend as (t: string, p: unknown) => void)(type, payload)) as VoiceEventSink,
@@ -580,8 +602,8 @@ export function createOmniVoiceEngine(options: {
             instructions,
             ...(agentTools ? {
               tools: higgs || options.route.route.managed
-                ? naturalAgentTools
-                : naturalAgentTools.map(({ type, ...definition }) => ({ type, function: definition })),
+                ? toolDefinitions
+                : toolDefinitions.map(({ type, ...definition }) => ({ type, function: definition })),
               ...(higgs || options.route.route.managed ? { tool_choice: 'auto' } : {}),
             } : {}),
           },
@@ -618,7 +640,7 @@ export function createOmniVoiceEngine(options: {
           lastInstructions = instructions;
           send('session.update', { session: {
           type: 'realtime', model: options.route.route.model, instructions,
-          ...(agentTools ? { tools: naturalAgentTools, tool_choice: 'auto' } : {}),
+          ...(agentTools ? { tools: toolDefinitions, tool_choice: 'auto' } : {}),
           output_modalities: ['audio'],
           audio: {
             input: {
@@ -679,7 +701,7 @@ export function createOmniVoiceEngine(options: {
                 send('session.update', { session: {
                   modalities: ['text', 'audio'], voice: options.route.voice,
                   instructions: resolvedInstructions,
-                  ...(agentTools ? { tools: options.route.route.managed ? naturalAgentTools : naturalAgentTools.map(({ type, ...definition }) => ({ type, function: definition })),
+                  ...(agentTools ? { tools: options.route.route.managed ? toolDefinitions : toolDefinitions.map(({ type, ...definition }) => ({ type, function: definition })),
                     ...(options.route.route.managed ? { tool_choice: 'auto' } : {}) } : {}),
                   ...(!options.route.route.managed ? { input_audio_format: 'pcm', output_audio_format: 'pcm', input_audio_transcription: { model: 'gummy-realtime-v1' } } : {}),
                   turn_detection: { type: 'server_vad', threshold: 0.5, silence_duration_ms: options.silenceDurationMs, create_response: options.route.route.managed, interrupt_response: false },
