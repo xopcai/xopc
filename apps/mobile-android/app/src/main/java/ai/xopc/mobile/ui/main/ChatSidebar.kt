@@ -19,12 +19,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -686,32 +688,32 @@ internal fun ChatSidebar(
       Row(
         Modifier
           .fillMaxWidth()
-          .padding(start = 4.dp, end = 2.dp, top = 8.dp, bottom = 10.dp),
+          .padding(start = 2.dp, top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Row(
           modifier = Modifier
             .weight(1f)
-            .heightIn(min = 42.dp)
+            .heightIn(min = 44.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onSettings)
-            .padding(end = 8.dp)
+            .padding(end = 6.dp)
             .semantics { contentDescription = "$userDisplayName, $settingsLabel" }
             .testTag("chat-sidebar-settings"),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
           Box(
             modifier = Modifier
-              .size(34.dp)
+              .size(30.dp)
               .clip(CircleShape)
               .background(scheme.primaryContainer),
             contentAlignment = Alignment.Center,
           ) {
             Text(
               text = userInitial,
-              style = MaterialTheme.typography.titleSmall,
+              style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.SemiBold,
               color = scheme.primary,
               maxLines = 1,
@@ -727,22 +729,44 @@ internal fun ChatSidebar(
             modifier = Modifier.weight(1f, fill = false),
           )
         }
-        IconButton(
-          onClick = onSearch,
-          modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(scheme.surfaceContainer)
-            .testTag("chat-sidebar-search"),
+        val searchLabel = stringResource(R.string.conversations_search)
+        val searchInteraction = remember { MutableInteractionSource() }
+        // Each 36dp visual circle sits inside a 40x44dp hit target (2dp side inset each) + 6dp row gap = 10dp visual gap.
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Icon(
-            painterResource(R.drawable.sidebar_search),
-            contentDescription = stringResource(R.string.conversations_search),
-            modifier = Modifier.size(19.dp),
-            tint = scheme.onSurface,
-          )
+          Box(
+            modifier = Modifier
+              .size(width = 40.dp, height = 44.dp)
+              .clickable(
+                interactionSource = searchInteraction,
+                indication = null,
+                role = Role.Button,
+                onClick = onSearch,
+              )
+              .semantics { contentDescription = searchLabel }
+              .testTag("chat-sidebar-search"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Box(
+              modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(scheme.background)
+                .indication(searchInteraction, LocalIndication.current),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                painterResource(R.drawable.sidebar_search),
+                contentDescription = null,
+                modifier = Modifier.size(16.5.dp),
+                tint = scheme.onSurface,
+              )
+            }
+          }
+          SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions)
         }
-        SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions)
       }
 
       if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
@@ -1190,113 +1214,128 @@ internal fun ChatSidebar(
       }
 
       Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("chat-sidebar-toolbar"),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("chat-sidebar-toolbar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         val newChatLabel = stringResource(R.string.assistant_action_new_chat)
-        Surface(
-          onClick = onNew,
-          enabled = !creatingConversation,
-          shape = CircleShape,
-          color = scheme.primaryContainer,
-          contentColor = if (creatingConversation) scheme.onSurfaceVariant else scheme.primary,
-          modifier = Modifier.testTag("chat-sidebar-new").semantics {
-            contentDescription = newChatLabel
-          },
+        val newChatTint = if (creatingConversation) scheme.onSurfaceVariant else scheme.primary
+        val newChatInteraction = remember { MutableInteractionSource() }
+        Box(
+          modifier = Modifier
+            .height(44.dp)
+            .clickable(
+              enabled = !creatingConversation,
+              interactionSource = newChatInteraction,
+              indication = null,
+              role = Role.Button,
+              onClick = onNew,
+            )
+            .semantics { contentDescription = newChatLabel }
+            .testTag("chat-sidebar-new"),
+          contentAlignment = Alignment.Center,
         ) {
           Row(
-            Modifier.heightIn(min = 44.dp).padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .height(34.dp)
+              .clip(CircleShape)
+              .background(scheme.primaryContainer)
+              .indication(newChatInteraction, LocalIndication.current)
+              .padding(start = 10.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(painterResource(R.drawable.sidebar_compose), null, Modifier.size(20.dp))
-            Text(stringResource(R.string.assistant_new_action), style = MaterialTheme.typography.labelLarge)
+            Icon(painterResource(R.drawable.sidebar_compose), null, Modifier.size(16.dp), tint = newChatTint)
+            Text(
+              stringResource(R.string.assistant_new_action),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = newChatTint,
+            )
           }
         }
         Spacer(Modifier.weight(1f))
         val connectAppsLabel = stringResource(R.string.connect_apps_title)
-        val miniTileShape = remember { RoundedCornerShape(6.dp) }
+        val connectInteraction = remember { MutableInteractionSource() }
+        val miniTileShape = remember { RoundedCornerShape(5.5.dp) }
         val miniHaloShape = remember { RoundedCornerShape(7.dp) }
-        Surface(
-          onClick = onConnectApps,
-          shape = CircleShape,
-          color = scheme.surfaceContainer,
+        Box(
           modifier = Modifier
-            .heightIn(min = 44.dp)
+            .height(44.dp)
+            .clickable(
+              interactionSource = connectInteraction,
+              indication = null,
+              role = Role.Button,
+              onClick = onConnectApps,
+            )
             .semantics { contentDescription = connectAppsLabel }
             .testTag("chat-sidebar-connect-apps"),
+          contentAlignment = Alignment.Center,
         ) {
           Row(
             modifier = Modifier
-              .heightIn(min = 44.dp)
-              .padding(horizontal = 10.dp),
+              .height(32.dp)
+              .clip(CircleShape)
+              .background(scheme.background)
+              .indication(connectInteraction, LocalIndication.current)
+              .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy((-5).dp),
           ) {
-            if (connectedCapabilities.isEmpty()) {
-              Box(
-                modifier = Modifier
-                  .background(scheme.surfaceContainer, miniHaloShape)
-                  .padding(1.dp),
-                contentAlignment = Alignment.Center,
-              ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy((-4).dp),
+            ) {
+              if (connectedCapabilities.isEmpty()) {
                 Box(
                   modifier = Modifier
-                    .size(22.dp)
+                    .size(20.dp)
                     .clip(miniTileShape)
-                    .background(scheme.surfaceContainerHigh),
+                    .background(scheme.surface),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(
                     painterResource(R.drawable.more_connections),
                     contentDescription = null,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(11.dp),
                     tint = scheme.onSurfaceVariant,
                   )
                 }
-              }
-            } else {
-              connectedCapabilities.take(3).forEach { tile ->
-                key(tile.id) {
-                  Box(
-                    modifier = Modifier
-                      .background(scheme.surfaceContainer, miniHaloShape)
-                      .padding(1.dp),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    CapabilityLogo(
-                      reference = tile.iconUrl,
-                      origin = tile.origin,
-                      label = if (tile.preferFallbackIcon) "" else tile.name,
-                      fallback = tile.fallbackIcon,
-                      extent = 22.dp,
-                      shape = miniTileShape,
-                    )
+              } else {
+                connectedCapabilities.take(3).forEach { tile ->
+                  key(tile.id) {
+                    Box(
+                      modifier = Modifier
+                        .background(scheme.background, miniHaloShape)
+                        .padding(1.5.dp),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      CapabilityLogo(
+                        reference = tile.iconUrl,
+                        origin = tile.origin,
+                        label = if (tile.preferFallbackIcon) "" else tile.name,
+                        fallback = tile.fallbackIcon,
+                        extent = 19.dp,
+                        shape = miniTileShape,
+                      )
+                    }
                   }
                 }
               }
             }
+            Spacer(Modifier.width(3.dp))
             Box(
               modifier = Modifier
-                .background(scheme.surfaceContainer, miniHaloShape)
-                .padding(1.dp),
+                .size(20.dp)
+                .clip(miniTileShape)
+                .background(scheme.surfaceContainer),
               contentAlignment = Alignment.Center,
             ) {
-              Box(
-                modifier = Modifier
-                  .size(22.dp)
-                  .clip(miniTileShape)
-                  .background(scheme.onSurface),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  painterResource(R.drawable.action_add),
-                  contentDescription = null,
-                  modifier = Modifier.size(13.dp),
-                  tint = scheme.surface,
-                )
-              }
+              Icon(
+                painterResource(R.drawable.action_add),
+                contentDescription = null,
+                modifier = Modifier.size(11.dp),
+                tint = scheme.onSurfaceVariant,
+              )
             }
           }
         }
@@ -1873,7 +1912,7 @@ private fun SidebarMenuItem(
         color = scheme.onSurfaceVariant,
         modifier = Modifier
           .clip(CircleShape)
-          .background(scheme.surfaceContainerLow)
+          .background(scheme.surface)
           .padding(horizontal = 7.dp, vertical = 2.dp),
       )
     }

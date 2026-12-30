@@ -923,43 +923,45 @@ export struct XopcChatSidebar {
 
   @Builder
   headerBar() {
-    Row({ space: 8 }) {
+    Row({ space: 10 }) {
       Button({ type: ButtonType.Normal }) {
-        Row({ space: 10 }) {
+        Row({ space: 9 }) {
           Stack({ alignContent: Alignment.Center }) {
             Text(this.userMonogram())
-              .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.accent)
-          }.width(34).height(34).borderRadius(17).backgroundColor(this.colors.accentSoft)
+              .fontSize(13).fontWeight(FontWeight.Bold).fontColor(this.colors.accent)
+          }.width(30).height(30).borderRadius(15).backgroundColor(this.colors.accentSoft)
             .accessibilityLevel('no')
           Text(this.resolvedUserDisplayName())
-            .fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
+            .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .textAlign(TextAlign.Start)
         }.width('100%').alignItems(VerticalAlign.Center)
-      }.id('chat-sidebar-settings').layoutWeight(1).constraintSize({ minHeight: 44 })
-        .padding({ left: 4, right: 6 }).borderRadius(this.colors.corner(22))
+      }.id('chat-sidebar-settings').layoutWeight(1).constraintSize({ minHeight: 38 })
+        .padding({ left: 2, right: 6 }).borderRadius(this.colors.corner(19))
         .backgroundColor(Color.Transparent)
         .accessibilityText($r('app.string.sidebar_user_settings_hint'))
         .clickEffect(xopcClickEffect())
         .onClick((): void => { this.go('settings'); }, SIDEBAR_TAP_SLOP_VP)
 
-      Row({ space: 8 }) {
+      Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.sidebar_search')).width(19).height(19)
+          Image($r('app.media.sidebar_search')).width(16.5).height(16.5)
             .fillColor(this.colors.foreground)
             .accessibilityLevel('no')
-        }.id('chat-sidebar-search').width(40).height(40).padding(0)
-          .backgroundColor(this.colors.grouped)
+        }.id('chat-sidebar-search').width(36).height(36).padding(0)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .backgroundColor(this.colors.surface)
           .accessibilityText($r('app.string.sessions_search')).clickEffect(xopcClickEffect())
           .onClick((): void => { this.go('sessions-search'); }, SIDEBAR_TAP_SLOP_VP)
 
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-            .fontSize(18)
+            .fontSize(16)
             .fontColor([this.hasActiveDisplayFilter() ? this.colors.accent : this.colors.foreground])
             .accessibilityLevel('no')
-        }.id('chat-sidebar-display-options').width(40).height(40).padding(0)
-          .backgroundColor(this.hasActiveDisplayFilter() ? this.colors.accentSoft : this.colors.grouped)
+        }.id('chat-sidebar-display-options').width(36).height(36).padding(0)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .backgroundColor(this.hasActiveDisplayFilter() ? this.colors.accentSoft : this.colors.surface)
           .accessibilityText($r('app.string.sidebar_display_options')).clickEffect(xopcClickEffect())
           .onClick((): void => { this.openDisplayOptions(); }, SIDEBAR_TAP_SLOP_VP)
       }.alignItems(VerticalAlign.Center)
@@ -1184,17 +1186,18 @@ export struct XopcChatSidebar {
             }
           })
 
-        Row({ space: 8 }) {
+        Row({ space: 10 }) {
           Button({ type: ButtonType.Capsule }) {
-            Row({ space: 8 }) {
-              Image($r('app.media.sidebar_compose')).width(20).height(20)
+            Row({ space: 6 }) {
+              Image($r('app.media.sidebar_compose')).width(16).height(16)
                 .fillColor(this.colors.accent)
                 .accessibilityLevel('no')
-              Text($r('app.string.sidebar_new_action')).fontSize(14).fontWeight(FontWeight.Medium)
+              Text($r('app.string.sidebar_new_action')).fontSize(13.5).fontWeight(FontWeight.Medium)
                 .fontColor(this.colors.accent).maxLines(1)
             }
-          }.id('chat-sidebar-new').constraintSize({ minHeight: 44, minWidth: 44 })
-            .padding({ left: 14, right: 14 }).backgroundColor(this.colors.accentSoft)
+          }.id('chat-sidebar-new').height(34)
+            .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+            .padding({ left: 10, right: 12 }).backgroundColor(this.colors.accentSoft)
             .accessibilityText($r('app.string.new_chat')).clickEffect(xopcClickEffect())
             .onClick((): void => { this.onNew(); }, SIDEBAR_TAP_SLOP_VP)
           Button({ type: ButtonType.Capsule }) {
@@ -1202,43 +1205,46 @@ export struct XopcChatSidebar {
               if (this.connectedPreviewItems.length > 0) {
                 ForEach(this.connectedPreviewItems.slice(0, 3), (item: XopcConnectAppsPreviewItem, index: number): void => {
                   Stack({ alignContent: Alignment.Center }) {
-                    if (item.category === 'device') {
-                      SymbolGlyph(deviceCapabilitySymbol(item.id))
-                        .fontSize(12).fontColor([this.colors.accent]).accessibilityLevel('no')
-                    } else {
-                      XopcCapabilityLogo({
-                        category: item.category,
-                        iconUrl: item.iconUrl ?? '',
-                        label: item.name,
-                        extent: 22,
-                        radius: 6,
-                      })
-                    }
-                  }.width(22).height(22).borderRadius(6).clip(true)
-                    .backgroundColor(item.category === 'device' ? this.colors.accentSoft : Color.Transparent)
+                    Stack({ alignContent: Alignment.Center }) {
+                      if (item.category === 'device') {
+                        SymbolGlyph(deviceCapabilitySymbol(item.id))
+                          .fontSize(11).fontColor([this.colors.accent]).accessibilityLevel('no')
+                      } else {
+                        XopcCapabilityLogo({
+                          category: item.category,
+                          iconUrl: item.iconUrl ?? '',
+                          label: item.name,
+                          extent: 19,
+                          radius: 5.5,
+                        })
+                      }
+                    }.width(19).height(19).borderRadius(5.5).clip(true)
+                      .backgroundColor(item.category === 'device' ? this.colors.accentSoft : this.colors.panel)
+                  }.padding(1.5).borderRadius(7).backgroundColor(this.colors.surface)
                     .margin({ left: index === 0 ? 0 : -4 })
                 }, (item: XopcConnectAppsPreviewItem, index: number): string =>
                   'cap-tile:' + index + ':' + item.category + ':' + item.id + ':' + (item.iconUrl ?? '').slice(-40))
               } else {
                 Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(13).fontColor([this.colors.foreground]).accessibilityLevel('no')
-                }.width(22).height(22).borderRadius(6).backgroundColor(Color.Transparent)
+                  SymbolGlyph($r('sys.symbol.link')).fontSize(11).fontColor([this.colors.secondary]).accessibilityLevel('no')
+                }.width(20).height(20).borderRadius(5.5).backgroundColor(this.colors.panel)
               }
 
               Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.plus')).fontSize(12).fontColor([this.colors.panel]).accessibilityLevel('no')
-              }.width(22).height(22).borderRadius(11).backgroundColor(this.colors.foreground)
-                .margin({ left: 6 })
+                SymbolGlyph($r('sys.symbol.plus')).fontSize(10.5).fontColor([this.colors.secondary]).accessibilityLevel('no')
+              }.width(20).height(20).borderRadius(5.5).backgroundColor(this.colors.input)
+                .margin({ left: 3 })
             }.alignItems(VerticalAlign.Center)
-          }.id('chat-sidebar-connect-apps').constraintSize({ minHeight: 44, minWidth: 44 }).padding({ left: 10, right: 10 })
-            .backgroundColor(this.colors.grouped)
+          }.id('chat-sidebar-connect-apps').height(32).padding({ left: 6, right: 6 })
+            .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+            .backgroundColor(this.colors.surface)
             .accessibilityText(this.connectedAppsCount > 0
               ? $r('app.string.connect_apps_connected_count', this.connectedAppsCount)
               : $r('app.string.connect_apps_title'))
             .clickEffect(xopcClickEffect())
             .onClick((): void => { this.onOpenConnectApps(); }, SIDEBAR_TAP_SLOP_VP)
         }.id('chat-sidebar-toolbar').width('100%').justifyContent(FlexAlign.SpaceBetween)
-          .margin({ top: 8, bottom: 8 }).alignItems(VerticalAlign.Center)
+          .margin({ top: 10, bottom: 10 }).alignItems(VerticalAlign.Center)
         }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.Start)
           .blur(this.menuConversation || this.displayOptionsOpen ? 4 : 0)
       }.id('chat-sidebar').width('84%').constraintSize({ maxWidth: 350 }).height('100%')

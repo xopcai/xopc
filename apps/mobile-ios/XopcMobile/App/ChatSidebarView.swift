@@ -129,11 +129,11 @@ private extension ChatSidebarView {
             Button {
                 onNavigate(.settings)
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 9) {
                     Text(verbatim: userInitials)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(mobileTheme.action)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 30, height: 30)
                         .background(mobileTheme.accentSoft, in: Circle())
                     Text(verbatim: userDisplayName)
                         .font(.subheadline.weight(.semibold))
@@ -141,7 +141,7 @@ private extension ChatSidebarView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .padding(.trailing, 8)
+                .padding(.trailing, 6)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
@@ -151,15 +151,17 @@ private extension ChatSidebarView {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
+            // Each 36pt visual circle sits inside a 40x44pt hit target (2pt side inset each) + 6pt spacing = 10pt visual gap.
+            HStack(spacing: 6) {
                 Button {
                     onNavigate(.conversationSearch)
                 } label: {
-                    sidebarGlyph("SidebarSearch", size: 19)
+                    sidebarGlyph("SidebarSearch", size: 16.5)
                         .foregroundStyle(mobileTheme.foreground)
-                        .frame(width: 44, height: 44)
-                        .background(mobileTheme.grouped, in: Circle())
-                        .contentShape(Circle())
+                        .frame(width: 36, height: 36)
+                        .background(mobileTheme.canvas, in: Circle())
+                        .frame(width: 40, height: 44)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("搜索对话")
@@ -168,22 +170,23 @@ private extension ChatSidebarView {
                 displayOptionsTrigger
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 2)
+        .padding(.leading, 2)
     }
 
     private var bottomToolbar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button(action: onNew) {
-                HStack(spacing: 8) {
-                    sidebarGlyph("SidebarCompose", size: 20)
+                HStack(spacing: 6) {
+                    sidebarGlyph("SidebarCompose", size: 16)
                     Text("新建").font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
                 .foregroundStyle(mobileTheme.action)
-                .padding(.horizontal, 14)
-                .frame(minWidth: 44, minHeight: 44)
+                .padding(.leading, 10)
+                .padding(.trailing, 12)
+                .frame(height: 34)
                 .background(mobileTheme.accentSoft, in: Capsule())
-                .contentShape(Capsule())
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("新建对话")
@@ -200,41 +203,43 @@ private extension ChatSidebarView {
 
     private var connectAppsCapsule: some View {
         Button(action: onOpenConnectApps) {
-            HStack(spacing: 6) {
+            HStack(spacing: 3) {
                 if !connectPreviewItems.isEmpty {
-                    HStack(spacing: -7) {
+                    HStack(spacing: -4) {
                         ForEach(Array(connectPreviewItems.prefix(3).enumerated()), id: \.element.id) { idx, item in
                             CapabilityLogo(
                                 reference: item.iconUrl,
                                 origin: gatewayBaseURL,
                                 label: item.preferSymbol ? "" : item.name,
                                 symbol: item.symbol,
-                                extent: 22,
-                                cornerRadius: 6
+                                extent: 19,
+                                cornerRadius: 5.5
                             )
                             .padding(1.5)
-                            .background(mobileTheme.grouped, in: .rect(cornerRadius: 7.5))
+                            .background(mobileTheme.canvas, in: .rect(cornerRadius: 7))
                             .zIndex(Double(3 - idx))
                         }
                     }
                 } else {
                     Image(systemName: "link")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(mobileTheme.secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
+                        .background(mobileTheme.panel, in: .rect(cornerRadius: 5.5))
                         .accessibilityHidden(true)
                 }
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(mobileTheme.panel)
-                    .frame(width: 22, height: 22)
-                    .background(mobileTheme.foreground, in: Circle())
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(mobileTheme.input, in: .rect(cornerRadius: 5.5))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(mobileTheme.grouped, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 6)
+            .frame(height: 32)
+            .background(mobileTheme.canvas, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("connect_apps_title")
