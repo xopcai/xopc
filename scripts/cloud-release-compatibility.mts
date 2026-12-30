@@ -107,10 +107,14 @@ try {
           await context.close();
         }
       } catch (error) {
-        if (started) console.error(docker('logs', '--tail', '30', container));
+        if (started) {
+          try { console.error(docker('logs', '--tail', '30', container)); } catch { /* Container logs unavailable. */ }
+        }
         throw error;
       } finally {
-        if (started) docker('rm', '-f', container);
+        if (started) {
+          try { docker('rm', '-f', container); } catch { /* Container already removed. */ }
+        }
         await rm(state, { recursive: true, force: true });
       }
     }

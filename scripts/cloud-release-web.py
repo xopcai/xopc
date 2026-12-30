@@ -34,6 +34,8 @@ def require(condition, message):
 
 def exchange(live, standby):
     renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
     at_fdcwd, rename_exchange = -100, 2
     if renameat2(at_fdcwd, os.fsencode(live), at_fdcwd, os.fsencode(standby), rename_exchange):
         error = ctypes.get_errno()
@@ -63,9 +65,13 @@ def switch_web(operation, release_id, previous_digest, candidate_digest, live, r
             require(not standby.exists(), 'A release directory is already staged for this attempt')
             require(not any(path.is_symlink() for root in (live, upload) for path in root.rglob('*')),
                     'Web directories must contain only files and directories')
-            shutil.copytree(live, standby)
-            shutil.copytree(upload, standby, dirs_exist_ok=True)
-            require(index_digest(standby) == candidate_digest, 'Staged Web index has the wrong digest')
+            try:
+                shutil.copytree(live, standby)
+                shutil.copytree(upload, standby, dirs_exist_ok=True)
+                require(index_digest(standby) == candidate_digest, 'Staged Web index has the wrong digest')
+            except Exception:
+                shutil.rmtree(standby, ignore_errors=True)
+                raise
         elif operation == 'activate':
             require(current_digest == previous_digest and index_digest(standby) == candidate_digest,
                     'The expected current and staged Web builds are missing')
@@ -88,6 +94,7 @@ def upload_web(release_id):
     upload = release / 'upload'
     try:
         upload.mkdir(mode=0o755)
+        upload.chmod(0o755)
         with tempfile.TemporaryFile(dir=release) as incoming:
             size = 0
             while chunk := sys.stdin.buffer.read(1024 * 1024):
@@ -98,6 +105,7 @@ def upload_web(release_id):
             with tarfile.open(fileobj=incoming, mode='r:') as archive:
                 unpacked_size = 0
                 for count, member in enumerate(archive, start=1):
+                    require(member.size >= 0, 'Web archive member has invalid size')
                     unpacked_size += member.size
                     require(count <= 10_000 and unpacked_size <= MAX_ARCHIVE_BYTES and not member.issparse(),
                             'Web archive exceeds extraction limits')
@@ -112,6 +120,9 @@ def upload_web(release_id):
                         with archive.extractfile(member) as source, target.open('xb') as output:
                             shutil.copyfileobj(source, output)
                         target.chmod(0o644)
+        for directory in upload.rglob('*'):
+            if directory.is_dir():
+                directory.chmod(0o755)
         require((upload / 'index.html').is_file(), 'Web archive is missing index.html')
     except Exception:
         shutil.rmtree(release)
@@ -119,6 +130,7 @@ def upload_web(release_id):
 
 
 def snapshot_web():
+    require(WEB_ROOT.is_dir() and not WEB_ROOT.is_symlink(), 'Web root must be a real directory')
     with (RELEASE_ROOT / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_SH)
         require(not any(path.is_symlink() for path in WEB_ROOT.rglob('*')), 'Web directory contains a symbolic link')
