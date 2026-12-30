@@ -68,17 +68,15 @@ const WORKBENCH_CANVAS_PATHS = new Set([
   '/projects',
   '/tasks',
   '/tasks/automations',
-  '/tasks/calendar',
   '/space',
   '/apps',
   '/local-apps',
   '/automations',
-  '/calendar',
   '/user-model',
 ]);
 
 function resolvePageTransitionKey(routeKey: string): string {
-  if (routeKey === 'tasks' || routeKey === 'projects' || routeKey === 'automations' || routeKey === 'calendar') {
+  if (routeKey === 'tasks' || routeKey === 'projects' || routeKey === 'automations') {
     return 'work';
   }
   if (routeKey === 'notes' || routeKey === 'space') {
@@ -183,12 +181,12 @@ function AppShellContent() {
   const parentConversationId = useChatRouteConversationId(pathname);
   const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');
   const isAutomationsPath = pathname === '/tasks/automations' || pathname === '/automations';
-  const isTasksSubView = isAutomationsPath || pathname === '/tasks/calendar';
+  const isTasksSubView = isAutomationsPath;
   const taskModalId = pathname.startsWith('/tasks/') && !isTasksSubView
     ? null
     : new URLSearchParams(search).get(TASK_DETAIL_MODAL_PARAM);
   const rawTaskDetailId = matchPath('/tasks/:taskId', pathname)?.params.taskId;
-  const taskDetailId = rawTaskDetailId && rawTaskDetailId !== 'automations' && rawTaskDetailId !== 'calendar' ? rawTaskDetailId : undefined;
+  const taskDetailId = rawTaskDetailId && rawTaskDetailId !== 'automations' ? rawTaskDetailId : undefined;
   const { data: workspaceTask } = useTaskDetailQuery(token ? (taskModalId ?? taskDetailId ?? '') : '', {
     keepPreviousData: false,
     revalidateOnMount: false,
@@ -286,13 +284,13 @@ function AppShellContent() {
   }
 
   // Key for the content area — changes only when moving across top-level domains so
-  // sub-routes and sibling hub tabs (Work: tasks/projects/automations/calendar,
+  // sub-routes and sibling hub tabs (Work: tasks/projects/automations,
   // Library: notes/space) don't re-trigger the enter animation or unmount the shell outlet.
   const routeKey = pathname.split('/')[1] || 'root';
   const pageTransitionKey = resolvePageTransitionKey(routeKey);
   const usesWorkbenchCanvas = routeKey === 'capabilities' || routeKey === 'notes' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
-  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'calendar' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug' || pathname.startsWith('/projects/');
+  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations' || routeKey === 'tasks' || routeKey === 'user-model' || routeKey === 'debug' || pathname.startsWith('/projects/');
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas);
 
   return (

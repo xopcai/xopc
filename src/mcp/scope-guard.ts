@@ -262,7 +262,7 @@ export function createMcpProjectScopeAuthorizer(
       return isAutomationRunAllowed(runId);
     }
 
-    // Fail closed for workspace-wide domains (calendar, agents, local_apps, browser,
+    // Fail closed for workspace-wide domains (agents, local_apps, browser,
     // automation metrics/simulate/product_events) or any unmapped capability when projectIds is set.
     return false;
   };
@@ -391,7 +391,7 @@ export function filterMcpOutputForProjects(
           // Knowledge items are filtered to global/workspace/allowed-project inside xopc.knowledge.search.
           return Boolean(item.id);
         }
-        // Fail closed for non-project-scoped kinds such as calendar_event or unknown future kinds.
+        // Fail closed for non-project-scoped or unknown future kinds.
         return false;
       }),
     };

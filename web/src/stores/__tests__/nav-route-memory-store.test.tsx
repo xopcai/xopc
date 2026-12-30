@@ -38,7 +38,6 @@ describe('nav-route-memory-store', () => {
     expect(routeMemoryKeysForPath('/tasks/task-42')).toEqual(['nav:work-tasks', 'work:tasks']);
     expect(routeMemoryKeysForPath('/projects/p1/notes/n2')).toEqual(['nav:work-tasks', 'work:projects']);
     expect(routeMemoryKeysForPath('/tasks/automations')).toEqual(['nav:work-tasks', 'work:automations']);
-    expect(routeMemoryKeysForPath('/tasks/calendar')).toEqual(['nav:work-tasks', 'work:calendar']);
     expect(routeMemoryKeysForPath('/apps/demo-app')).toEqual(['nav:apps-library']);
     expect(routeMemoryKeysForPath('/capabilities/agents/main')).toEqual(['nav:capabilities', 'capabilities:agents']);
     expect(routeMemoryKeysForPath('/user-model')).toEqual(['nav:me-overview']);

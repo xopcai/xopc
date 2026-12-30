@@ -27,66 +27,30 @@ describe('Voice fast path (quick_lookup & quick_capture)', () => {
     ]);
   });
 
-  it('handles calendar today lookup in-process and produces a structured table card', async () => {
-    const startMs = Date.UTC(2026, 11, 30, 2, 0, 0); // 10:00 Asia/Shanghai
+  it('handles tasks lookup in-process and produces a structured summary card', async () => {
+    const dueMs = Date.UTC(2026, 11, 30, 2, 0, 0);
     const fastPath = createGatewayVoiceFastPath({
       getConfig: () => baseConfig,
       getTimezone: () => 'Asia/Shanghai',
-      calendarService: {
-        getAgenda: vi.fn(() => ({
-          timezone: 'Asia/Shanghai',
-          rangeStart: new Date(startMs).toISOString(),
-          rangeEnd: new Date(startMs + 86_400_000).toISOString(),
-          total: 2,
-          days: [{
-            date: '2026-12-30',
-            occurrences: [
-              {
-                eventId: 'e1',
-                occurrenceId: 'o1',
-                title: '产品评审',
-                startAtMs: startMs,
-                endAtMs: startMs + 3_600_000,
-                allDay: false,
-                timezone: 'Asia/Shanghai',
-                location: '3F 会议室',
-                status: 'confirmed',
-                category: 'meeting',
-                source: 'local',
-              } as any,
-              {
-                eventId: 'e2',
-                occurrenceId: 'o2',
-                title: '语音架构对齐',
-                startAtMs: startMs + 5 * 3_600_000,
-                endAtMs: startMs + 6 * 3_600_000,
-                allDay: false,
-                timezone: 'Asia/Shanghai',
-                status: 'confirmed',
-                category: 'meeting',
-                source: 'local',
-              } as any,
-            ],
-          }],
-          conflicts: [],
-        })),
-        searchEvents: vi.fn(() => []),
+      taskRepository: {
+        list: vi.fn(() => [
+          { id: 't1', title: '产品评审准备', status: 'queued', priority: 'high', dueAt: dueMs } as any,
+          { id: 't2', title: '语音架构对齐', status: 'queued', priority: 'normal' } as any,
+        ]),
+        create: vi.fn() as any,
       },
     });
 
     const res = await fastPath.lookup({
       conversationId: 'conv-1',
-      domain: 'calendar',
-      timeRange: 'today',
+      domain: 'tasks',
       signal: new AbortController().signal,
     });
 
     expect(res.ok).toBe(true);
     expect(res.count).toBe(2);
-    expect(res.spokenFact).toContain('今天共有 2 项日程');
-    expect(res.spokenFact).toContain('产品评审');
-    expect(res.card?.kind).toBe('table');
-    expect(res.card?.preview).toContain('3F 会议室');
+    expect(res.spokenFact).toContain('产品评审准备');
+    expect(res.card?.kind).toBe('summary');
   });
 
   it('handles local notes FTS lookup with xopc deep links', async () => {
@@ -241,7 +205,7 @@ describe('Voice fast path (quick_lookup & quick_capture)', () => {
       id: 'fast-1',
       name: 'quick_lookup',
       responseId: 'resp-1',
-      arguments: JSON.stringify({ domain: 'calendar', timeRange: 'today' }),
+      arguments: JSON.stringify({ domain: 'tasks', timeRange: 'today' }),
     });
     expect(broker.delegate).not.toHaveBeenCalled();
     expect(artifact).toHaveBeenCalledWith(expect.objectContaining({
@@ -282,7 +246,7 @@ describe('Voice fast path (quick_lookup & quick_capture)', () => {
       id: 'fast-float',
       name: 'quick_lookup',
       responseId: 'resp-4',
-      arguments: JSON.stringify({ domain: 'calendar', limit: 2.5 }),
+      arguments: JSON.stringify({ domain: 'tasks', limit: 2.5 }),
     });
     expect(fastPath.lookup).toHaveBeenCalledOnce();
     expect(output).toHaveBeenCalledWith('fast-bad', expect.objectContaining({ error: expect.any(String) }));
@@ -291,39 +255,16 @@ describe('Voice fast path (quick_lookup & quick_capture)', () => {
     bridge.close();
   });
 
-  it('escapes pipe characters in calendar cards, avoids false today prefix on global search, respects tool deny policy, and flags invalid dueAt', async () => {
-    const startMs = Date.UTC(2027, 0, 5, 2, 0, 0);
+  it('respects tool deny policy and flags invalid dueAt', async () => {
     const fastPath = createGatewayVoiceFastPath({
       getConfig: () => baseConfig,
       getTimezone: () => 'Asia/Shanghai',
       isToolDenied: (_conv, tool) => tool === 'web_search',
-      calendarService: {
-        getAgenda: vi.fn() as any,
-        searchEvents: vi.fn(() => [{
-          id: 'e9',
-          title: 'Q1 Sync | Product & Eng',
-          startAtMs: startMs,
-          endAtMs: startMs + 3_600_000,
-          allDay: false,
-          location: 'Room A\nFloor 3',
-        } as any]),
-      },
       taskRepository: {
         list: vi.fn(() => []),
         create: vi.fn((input: any) => ({ id: 't-bad-due', title: input.title, dueAt: input.dueAt }) as any),
       },
     });
-
-    const calRes = await fastPath.lookup({
-      conversationId: 'conv-1',
-      domain: 'calendar',
-      query: 'Q1 Sync',
-      signal: new AbortController().signal,
-    });
-    expect(calRes.spokenFact).toContain('找到与「Q1 Sync」相关的 1 项日程');
-    expect(calRes.spokenFact).not.toContain('今天共有');
-    expect(calRes.card?.preview).toContain('Q1 Sync \\| Product & Eng');
-    expect(calRes.card?.preview).toContain('Room A Floor 3');
 
     const deniedWeb = await fastPath.lookup({
       conversationId: 'conv-1',

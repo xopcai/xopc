@@ -401,10 +401,10 @@ export const BUILTIN_TOOL_CATALOG = [
     deferredGroup: 'workspace',
     readOnly: false,
     scope: 'all',
-    promptSummary: 'Operate xopc projects, notes, calendar, tasks, local apps, and setup flows',
+    promptSummary: 'Operate xopc projects, notes, tasks, local apps, and setup flows',
     description: {
-      en: 'Operate xopc projects, notes, calendar, tasks, local apps, previews, and setup flows.',
-      zh: '操作项目、笔记、日历、任务、本地应用、对话预览与引导配置等对象。',
+      en: 'Operate xopc projects, notes, tasks, local apps, previews, and setup flows.',
+      zh: '操作项目、笔记、任务、本地应用、对话预览与引导配置等对象。',
     },
   },
   {
@@ -1003,7 +1003,7 @@ export const BUILTIN_TOOL_BY_ID: ReadonlyMap<string, BuiltinToolCatalogEntry> = 
 export const BUILTIN_TOOL_IDS: readonly string[] = BUILTIN_TOOL_CATALOG.map((entry) => entry.id);
 
 export const BUILTIN_DEFERRED_GROUP_LABELS: Readonly<Record<BuiltinToolDeferredGroup, string>> = {
-  workspace: 'workspace(project/note/calendar/task/app/ui)',
+  workspace: 'workspace(project/note/task/app/ui)',
   schedule: 'schedule/watch',
   browser: 'browser',
   media: 'media',

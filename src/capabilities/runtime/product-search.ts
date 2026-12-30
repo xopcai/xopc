@@ -1,6 +1,5 @@
 import { ProductReadContracts, type ProductReference } from '@xopcai/gateway-contract';
 
-import type { CalendarService } from '../../calendar/index.js';
 import type { NotesService } from '../../notes/service.js';
 import type { ProjectService } from '../../projects/project-service.js';
 import { registerNoteReadCapabilities } from '../../notes/capabilities/read.js';
@@ -11,14 +10,12 @@ import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js
 import {
   searchAgentsFast,
   searchAutomationsFast,
-  searchCalendarEventsFast,
   searchLocalAppsFast,
   searchNotesFast,
   searchProjectsFast,
   searchSessionsFast,
   searchTasksFast,
 } from '../../storage/sqlite/global-search-repository.js';
-import { formatEventTimeSummary } from '../../agent/tools/calendar-tool-handler.js';
 import { CapabilityDispatcher, CapabilityError, type CapabilityContext } from './dispatcher.js';
 
 export const PRODUCT_SEARCH_KINDS = [
@@ -26,7 +23,6 @@ export const PRODUCT_SEARCH_KINDS = [
   'project',
   'task',
   'note',
-  'calendar_event',
   'automation',
   'local_app',
   'agent',
@@ -46,7 +42,6 @@ export type ProductSearchHit = {
 export function createProductSearch(
   getNotes?: () => NotesService | undefined,
   projects?: ProjectService,
-  getCalendar?: () => CalendarService | undefined,
 ) {
   const dispatcher = new CapabilityDispatcher();
   registerTaskReadCapabilities(dispatcher);
@@ -64,7 +59,7 @@ export function createProductSearch(
       filterReadable?: (ids: readonly string[]) => Set<string>;
       canReadEntry?: (id: string, entryId: string, text: string) => boolean;
     },
-  ) => searchProducts(dispatcher, context, input, sessions, projects, getNotes, getCalendar);
+  ) => searchProducts(dispatcher, context, input, sessions, projects, getNotes);
 }
 
 function excerpt(value: unknown, query: string): string | undefined {
@@ -93,7 +88,6 @@ async function searchProducts(
   } | undefined,
   projects?: ProjectService,
   getNotes?: () => NotesService | undefined,
-  getCalendar?: () => CalendarService | undefined,
 ): Promise<{ hits: ProductSearchHit[]; truncated: boolean }> {
   const { query, limit, projectId, lite = false } = input;
   const visible = new Set(dispatcher.list(context).map(capability => capability.id));
@@ -204,27 +198,6 @@ async function searchProducts(
         }
         truncated = result.total > result.items.length;
       }
-    } else if (kind === 'calendar_event' && !projectId) {
-      const calendar = getCalendar?.();
-      if (calendar) {
-        const fast = searchCalendarEventsFast(query, { limit });
-        for (const event of fast.items) {
-          const timeSummary = formatEventTimeSummary({
-            startAt: new Date(event.startAtMs).toISOString(),
-            endAt: new Date(event.endAtMs).toISOString(),
-            allDay: event.allDay,
-            timezone: event.timezone,
-            source: event.source,
-            location: event.location ?? null,
-          });
-          const payload = lite ? undefined : (() => {
-            const full = calendar.getEvent(event.id);
-            return full ? { event: full } : undefined;
-          })();
-          add(event.id, event.title, timeSummary, event.status, undefined, payload, event.score, event.startAtMs);
-        }
-        truncated = fast.truncated;
-      }
     } else if (kind === 'automation' && useFastSqlitePath && visible.has('xopc.tasks.list')) {
       const fast = searchAutomationsFast(query, { limit, projectId });
       for (const automation of fast.items) {
@@ -286,7 +259,6 @@ async function searchProducts(
     local_app: -0.03,
     automation: -0.02,
     note: 0,
-    calendar_event: 0,
   };
   const hits = pages
     .flatMap(page => page.hits)

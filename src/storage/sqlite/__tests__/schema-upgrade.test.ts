@@ -649,7 +649,10 @@ it('upgrades v329 to v330 backfilling unified global_search and transcript_searc
       JOIN global_search_docs d ON d.doc_id = global_search_fts.rowid
       WHERE global_search_fts MATCH '"评审"' AND d.kind = 'calendar_event'
     `).all();
-    expect(calFts).toEqual([{ entity_id: 'evt-1' }]);
+    // v349 retires calendar_events and purges calendar_event docs from global_search_docs.
+    expect(calFts).toEqual([]);
+    const calTable = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'calendar_events'`).get();
+    expect(calTable).toBeUndefined();
 
     const trFts = db.prepare(`
       SELECT conversation_id FROM transcript_search_fts WHERE transcript_search_fts MATCH '"检索"'
@@ -658,7 +661,6 @@ it('upgrades v329 to v330 backfilling unified global_search and transcript_searc
 
     // Verify FTS5 external-content integrity after backfill and live mutations.
     db.exec(`UPDATE projects SET name = '智能助手桌面端 v2' WHERE project_id = 'proj-zh'`);
-    db.exec(`DELETE FROM calendar_events WHERE event_id = 'evt-1'`);
     expect(() => db.exec(`INSERT INTO global_search_fts(global_search_fts) VALUES ('integrity-check')`)).not.toThrow();
     expect(() => db.exec(`INSERT INTO global_search_trigram(global_search_trigram) VALUES ('integrity-check')`)).not.toThrow();
   } finally { db.close(); }

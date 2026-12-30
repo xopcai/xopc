@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { AutomationService } from '../../automations/service/automation-service.js';
-import { CalendarService } from '../../calendar/service.js';
 import type { CapabilityContext } from '../../capabilities/runtime/dispatcher.js';
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 import { ConfigSchema } from '../../config/schema.js';
@@ -61,7 +60,6 @@ function createHarness() {
     getConfig: () => cfg,
     getProjects: () => projects,
   });
-  const calendar = new CalendarService();
   const localApps = new LocalAppService();
   const files = new FileSpaceService(() => cfg, projects, async () => root);
   const wake = vi.fn();
@@ -78,7 +76,6 @@ function createHarness() {
     getConfig: () => cfg,
     getProjects: () => projects,
     getFiles: () => files,
-    getCalendar: () => calendar,
     onSessionChanged,
     wake,
     stop: vi.fn(),
@@ -125,7 +122,6 @@ describe('full xopc MCP product capabilities parity', () => {
     expect(readIds).toEqual(new Set(h.readCapabilities));
     expect(readIds.has('xopc.sessions.list')).toBe(true);
     expect(readIds.has('xopc.automations.list')).toBe(true);
-    expect(readIds.has('xopc.calendar.agenda')).toBe(true);
     expect(readIds.has('xopc.agents.list')).toBe(true);
     expect(readIds.has('xopc.local_apps.list')).toBe(true);
     expect(readIds.has('xopc.sessions.create')).toBe(false);
@@ -217,31 +213,10 @@ describe('full xopc MCP product capabilities parity', () => {
     expect(deletedAuto.removed).toBe(true);
   });
 
-  it('supports calendar CRUD, knowledge write with sensitivity guard, and agent catalog management via MCP', async () => {
+  it('supports knowledge write with sensitivity guard and agent catalog management via MCP', async () => {
     const h = createHarness();
     const callWrite = (id: string, input: unknown, key: string) =>
       h.dispatcher.call(id, input, h.writeCtx, { ...h.dispatcher.describe(id, h.writeCtx), idempotencyKey: key });
-
-    // Calendar create -> get -> delete
-    const calCreated = await callWrite('xopc.calendar.create', {
-      title: 'Architecture Review',
-      startAt: '2026-12-15T10:00:00+08:00',
-      endAt: '2026-12-15T11:00:00+08:00',
-      timezone: 'Asia/Shanghai',
-    }, 'cal-create-1') as { ok: true; event: { id: string; revision: number; title: string } };
-    expect(calCreated.event.title).toBe('Architecture Review');
-
-    const calGet = await h.dispatcher.call('xopc.calendar.get', { id: calCreated.event.id }, h.readCtx) as {
-      ok: true;
-      event: { title: string };
-    };
-    expect(calGet.event.title).toBe('Architecture Review');
-
-    const calDeleted = await callWrite('xopc.calendar.delete', {
-      id: calCreated.event.id,
-      expectedRevision: calCreated.event.revision,
-    }, 'cal-delete-1') as { ok: true; deleted: boolean };
-    expect(calDeleted.deleted).toBe(true);
 
     // Knowledge write + search + secret rejection
     const kw = await callWrite('xopc.knowledge.write', {

@@ -13,7 +13,7 @@ export function taskDetailModalHref(backgroundPath: string, taskId: string): str
   return `${pathname}?${search.toString()}`;
 }
 
-const RESERVED_TASK_SUBROUTES = new Set(['automations', 'calendar']);
+const RESERVED_TASK_SUBROUTES = new Set(['automations']);
 
 export function taskDetailHref(backgroundPath: string, taskId: string): string {
   const pathname = backgroundPath.split('?')[0] ?? '';

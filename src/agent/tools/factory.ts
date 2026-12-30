@@ -167,7 +167,6 @@ export interface ToolFactoryDeps {
   getAutomationService?: () => AutomationService | undefined;
   /** Gateway: enables the `chat_schedule` conversation follow-up tool. */
   getChatScheduleService?: () => import('../../chat-schedules/index.js').ChatScheduleService | undefined;
-  getCalendarService?: () => import('../../calendar/index.js').CalendarService | undefined;
   getProactiveHubService?: () => import('../../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../../infra/bus/index.js').OutboundMessage) => Promise<void>;
@@ -535,7 +534,6 @@ export class AgentToolsFactory {
       getCurrentAgentId: () => options?.agentId,
       getCurrentConversationId: () => this.deps.getCurrentContext()?.conversationId,
       getAutomationService: this.deps.getAutomationService,
-      getCalendarService: this.deps.getCalendarService,
       getNotesService: this.deps.getNotesService,
       getProjectService: this.deps.getProjectService,
       getLocalAppService: this.deps.getLocalAppService,
@@ -780,7 +778,6 @@ export class AgentToolsFactory {
       ...(this.deps.getBrowserSetupService
         || this.deps.getSelfConfigService
         || this.deps.getAutomationService
-        || this.deps.getCalendarService
         || this.deps.getProjectService
         || this.deps.getNotesService
         || this.deps.getLocalAppService

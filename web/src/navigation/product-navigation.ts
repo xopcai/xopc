@@ -80,8 +80,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
     isPath(pathname, '/chat') ||
     isPath(pathname, '/tasks') ||
     isPath(pathname, '/projects') ||
-    isPath(pathname, '/automations') ||
-    isPath(pathname, '/calendar')
+    isPath(pathname, '/automations')
   ) {
     return 'work';
   }
@@ -103,8 +102,7 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
   if (
     isPath(pathname, '/tasks') ||
     isPath(pathname, '/projects') ||
-    isPath(pathname, '/automations') ||
-    isPath(pathname, '/calendar')
+    isPath(pathname, '/automations')
   ) {
     return 'work-tasks';
   }

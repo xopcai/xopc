@@ -168,7 +168,7 @@ export function buildExternalWarmContextBrief(params: {
 
     const lines: string[] = [
       `## xopc Host Workspace (${modeLabel})`,
-      'You are running inside **xopc**. For durable workspace objects (automations, chat watches, projects, tasks, notes, calendar, memory, sessions, spaces) or host media/UI delivery, ALWAYS prefer xopc MCP tools over runtime-private cron/todo/memory/browser tools unless the user asks for a runtime-local mechanism.',
+      'You are running inside **xopc**. For durable workspace objects (automations, chat watches, projects, tasks, notes, memory, sessions, spaces) or host media/UI delivery, ALWAYS prefer xopc MCP tools over runtime-private cron/todo/memory/browser tools unless the user asks for a runtime-local mechanism.',
     ];
 
     const directOutlets: string[] = [];

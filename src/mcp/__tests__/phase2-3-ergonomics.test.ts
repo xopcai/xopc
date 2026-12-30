@@ -304,17 +304,17 @@ describe('Phase 2 & 3 Agent Ergonomics Contracts', () => {
     expect(overview.counts.updates).toBe(1);
     expect(overview.skippedSections).toEqual(['tasks', 'notes']);
 
-    // Expanded workspace search skips calendar_event under project-scoped grants with explicit reason
+    // Expanded workspace search returns authorized project-scoped kinds
     const search = (await dispatcher.call(
       'xopc.workspace.search',
-      { query: 'Demo', kinds: ['project', 'session', 'calendar_event'] },
+      { query: 'Demo', kinds: ['project', 'session'] },
       ctx,
     )) as { hits: Array<{ kind: string; id: string }>; skippedKinds?: Array<{ kind: string; reason: string }> };
     expect(search.hits.some((h) => h.kind === 'project' && h.id === 'p1')).toBe(true);
     expect(search.hits.some((h) => h.kind === 'session' && h.id === 's1')).toBe(true);
-    expect(search.skippedKinds).toEqual([{ kind: 'calendar_event', reason: 'not_project_scoped' }]);
+    expect(search.skippedKinds ?? []).toEqual([]);
 
-    // scope-guard fails closed on calendar_event and out-of-scope projects
+    // scope-guard fails closed on unknown kinds and out-of-scope projects
     const guarded = filterMcpOutputForProjects(
       'xopc.workspace.search',
       {
@@ -322,7 +322,7 @@ describe('Phase 2 & 3 Agent Ergonomics Contracts', () => {
         hits: [
           { kind: 'project', id: 'p1', title: 'Allowed' },
           { kind: 'project', id: 'p2', title: 'Forbidden' },
-          { kind: 'calendar_event', id: 'cal-1', title: 'Private Dentist' },
+          { kind: 'unknown_future_kind', id: 'unk-1', title: 'Private Item' },
         ],
       },
       ['p1'],

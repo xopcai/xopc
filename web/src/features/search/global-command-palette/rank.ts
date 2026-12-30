@@ -155,7 +155,7 @@ export function hitRank(hit: Omit<GlobalHit, 'rank'>, query: string): number | n
         ? -0.12
         : hit.kind === 'connector' || hit.kind === 'file'
           ? -0.1
-          : hit.kind === 'calendar_event' || hit.kind === 'agent' || hit.kind === 'local_app'
+          : hit.kind === 'agent' || hit.kind === 'local_app'
             ? -0.08
             : hit.kind === 'automation'
               ? -0.06

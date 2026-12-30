@@ -232,14 +232,12 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(auth?.capabilityIds).toContain('xopc.notes.history');
   expect(auth?.capabilityIds).toContain('xopc.agent_runs.agents');
   expect(auth?.capabilityIds).toContain('xopc.automations.list');
-  expect(auth?.capabilityIds).toContain('xopc.calendar.agenda');
   expect(auth?.capabilityIds).toContain('xopc.agents.list');
   expect(auth?.capabilityIds).toContain('xopc.local_apps.list');
   expect(auth?.capabilityIds).not.toContain('xopc.notes.create');
   expect(auth?.capabilityIds).not.toContain('xopc.projects.create');
   expect(auth?.capabilityIds).not.toContain('xopc.sessions.create');
   expect(auth?.capabilityIds).not.toContain('xopc.automations.create');
-  expect(auth?.capabilityIds).not.toContain('xopc.calendar.create');
   expect(auth?.capabilityIds).not.toContain('xopc.knowledge.write');
   expect(auth?.capabilityIds).not.toContain('xopc.agent_runs.start');
   expect(auth?.capabilityIds).not.toContain('xopc.automations.draft');
@@ -271,7 +269,6 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.create');
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.set_enabled');
   expect(writeAuth?.capabilityIds).toContain('xopc.automations.run');
-  expect(writeAuth?.capabilityIds).toContain('xopc.calendar.create');
   // gateway.admin capabilities are excluded by default from hosted external sessions
   expect(writeAuth?.capabilityIds).not.toContain('xopc.agents.create');
   expect(writeAuth?.capabilityIds).not.toContain('xopc.local_apps.record_acceptance');
@@ -443,7 +440,6 @@ it('builds warm context brief respecting privacy tiers and injects both brief an
   expect(rwBrief).toContain('automations');
   expect(rwBrief).toContain('projects');
   expect(rwBrief).toContain('tasks');
-  expect(rwBrief).toContain('calendar');
   expect(rwBrief).toContain('knowledge');
   expect(rwBrief).toContain('over runtime-private cron/todo/memory/browser tools');
 

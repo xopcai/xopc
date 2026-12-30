@@ -10,12 +10,6 @@ export interface AppEventMap {
   'task-updated': {
     id?: string;
   } | undefined;
-  'calendar-updated': {
-    action?: string;
-    eventId?: string;
-    eventIds?: string[];
-    updatedAtMs?: number;
-  } | undefined;
   'project-resource-changed': {
     id?: string;
   } | undefined;

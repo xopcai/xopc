@@ -47,29 +47,6 @@ export function normalizeXopcCapabilityId(toolName: string | undefined): string 
 
 export { resolveCanonicalXopcCapability };
 
-function calendarEventRef(raw: Record<string, unknown>): ProductReference | undefined {
-  const id = deliveryText(raw.eventId) ?? deliveryText(raw.id);
-  if (!id) return undefined;
-  const title = deliveryText(raw.title) ?? 'Calendar event';
-  const startAt = deliveryText(raw.startAt);
-  const endAt = deliveryText(raw.endAt);
-  const summary = clipSummary(
-    startAt && endAt ? `${startAt} – ${endAt}` : startAt ?? raw.notes ?? raw.location,
-  );
-  const rev = typeof raw.revision === 'number' && Number.isFinite(raw.revision)
-    ? String(raw.revision)
-    : deliveryText(raw.revision);
-  return {
-    kind: 'calendar_event',
-    id,
-    title,
-    ...(summary ? { summary } : {}),
-    ...(deliveryText(raw.status) ? { status: deliveryText(raw.status) } : {}),
-    ...(rev ? { revision: rev } : {}),
-    capabilities: ['open', 'edit'],
-  };
-}
-
 function sessionRef(raw: Record<string, unknown>): ProductReference | undefined {
   const id = deliveryText(raw.conversationId) ?? deliveryText(raw.id);
   if (!id) return undefined;
@@ -295,43 +272,6 @@ export function deliveryForMcpCapabilityResult(
         return primary
           ? { version: PRODUCT_DELIVERY_VERSION, operation: action === 'create' ? 'created' : 'updated', primary }
           : undefined;
-      }
-      return undefined;
-    }
-
-    case 'calendar': {
-      if (action === 'get' || action === 'create' || action === 'update') {
-        const eventObj = record(dataRecord.event);
-        const primary = eventObj ? calendarEventRef(eventObj) : undefined;
-        return primary
-          ? {
-              version: PRODUCT_DELIVERY_VERSION,
-              operation: action === 'create' ? 'created' : action === 'update' ? 'updated' : 'opened',
-              primary,
-            }
-          : undefined;
-      }
-      if (action === 'agenda' || action === 'list' || action === 'search') {
-        const rawRows =
-          (Array.isArray(dataRecord.events) ? dataRecord.events : undefined)
-          ?? (Array.isArray(dataRecord.occurrences) ? dataRecord.occurrences : undefined)
-          ?? (Array.isArray(dataRecord.items) ? dataRecord.items : undefined)
-          ?? [];
-        const seen = new Set<string>();
-        const items: ProductReference[] = [];
-        for (const row of rawRows) {
-          const rowRec = record(row);
-          if (!rowRec) continue;
-          const ref = calendarEventRef(rowRec);
-          if (!ref || seen.has(ref.id)) continue;
-          seen.add(ref.id);
-          items.push({ ...ref, capabilities: ['open'] });
-          if (items.length >= 50) break;
-        }
-        if (items.length === 1) {
-          return { version: PRODUCT_DELIVERY_VERSION, operation: 'opened', primary: items[0]! };
-        }
-        return tableDelivery(items, rawRows.length > 50);
       }
       return undefined;
     }

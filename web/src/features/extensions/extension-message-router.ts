@@ -850,7 +850,6 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       '/notes',
       '/tasks',
       '/projects',
-      '/calendar',
       `/extensions/${extensionId}`,
       `/extensions/${ownEncoded}`,
       `/apps/${extensionId}`,

@@ -21,7 +21,7 @@ export function createProductSearchTool(
   getHistoryContext: () => Parameters<typeof canSearchConversation>[1],
   canReadHistory: () => boolean,
 ): AgentToolWithMetadata<typeof schema> {
-  const searchProducts = createProductSearch(deps.getNotesService, deps.getProjectService?.(), deps.getCalendarService);
+  const searchProducts = createProductSearch(deps.getNotesService, deps.getProjectService?.());
   return {
     name: 'product_search',
     label: 'Find chats, projects, tasks, and notes',

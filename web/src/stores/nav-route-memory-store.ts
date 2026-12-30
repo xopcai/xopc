@@ -49,8 +49,6 @@ export function routeMemoryKeysForPath(pathname: string): string[] {
     keys.push('nav:work-tasks');
     if (isPath(pathname, '/tasks/automations')) {
       keys.push('work:automations');
-    } else if (isPath(pathname, '/tasks/calendar')) {
-      keys.push('work:calendar');
     } else {
       keys.push('work:tasks');
     }

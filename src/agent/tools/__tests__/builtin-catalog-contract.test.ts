@@ -87,7 +87,6 @@ describe('BUILTIN_TOOL_CATALOG parity and security contracts', () => {
       getSessionStore: () => ({}) as never,
       getAutomationService: () => ({}) as never,
       getChatScheduleService: () => ({}) as never,
-      getCalendarService: () => ({}) as never,
       getProactiveHubService: () => ({}) as never,
       getNotesService: () => ({}) as never,
       getProjectService: () => ({}) as never,
@@ -249,7 +248,6 @@ describe('BUILTIN_TOOL_CATALOG parity and security contracts', () => {
     const xopcAgent = tools.get('xopc_agent')!;
 
     expect(resolveToolLockMode(xopcUse, { mode: 'note', command: 'list' })).toBe('none');
-    expect(resolveToolLockMode(xopcUse, { mode: 'calendar', command: 'agenda' })).toBe('none');
     expect(resolveToolLockMode(xopcUse, { mode: 'note', command: 'create', dryRun: true })).toBe('none');
     expect(resolveToolLockMode(xopcUse, { mode: 'note', command: 'create' })).toBe('exclusive');
     expect(resolveToolLockMode(xopcUse, { mode: 'automation', command: 'read' })).toBe('exclusive');
@@ -271,7 +269,7 @@ describe('BUILTIN_TOOL_CATALOG parity and security contracts', () => {
     ];
     const mainSection = buildToolingSection({ toolNames, agentId: 'main' });
     expect(mainSection).toContain('Deferred tools (load via `tool_search`):');
-    expect(mainSection).toContain('workspace(project/note/calendar/task/app/ui): xopc_settings, xopc_use');
+    expect(mainSection).toContain('workspace(project/note/task/app/ui): xopc_settings, xopc_use');
     expect(mainSection).toContain('worktree_delivery');
     expect(mainSection).toContain('update_plan');
 

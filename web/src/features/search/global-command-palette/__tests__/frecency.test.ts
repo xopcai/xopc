@@ -30,9 +30,9 @@ describe('command palette frecency', () => {
 
   it('decays frecency score over time', () => {
     const base = 1_700_000_000_000;
-    recordPaletteUsage('route:calendar', base);
-    const fresh = getFrecencyBoost('route:calendar', base);
-    const afterTwoWeeks = getFrecencyBoost('route:calendar', base + 14 * 24 * 60 * 60 * 1000);
+    recordPaletteUsage('route:tasks', base);
+    const fresh = getFrecencyBoost('route:tasks', base);
+    const afterTwoWeeks = getFrecencyBoost('route:tasks', base + 14 * 24 * 60 * 60 * 1000);
     expect(afterTwoWeeks).toBeLessThan(fresh);
   });
 });

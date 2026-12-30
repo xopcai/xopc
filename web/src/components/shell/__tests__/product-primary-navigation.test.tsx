@@ -210,8 +210,6 @@ describe('flat product primary navigation', () => {
     ['/tasks', '/tasks'],
     ['/tasks/task-123', '/tasks'],
     ['/tasks/automations?view=activity', '/tasks'],
-    ['/tasks/calendar', '/tasks'],
-    ['/calendar', '/tasks'],
     ['/automations?view=activity', '/tasks'],
     ['/projects', '/tasks'],
     ['/projects/example/settings', '/tasks'],

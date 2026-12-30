@@ -45,7 +45,6 @@ export interface AgentServiceConfig {
     restoreSecretRef?: import('./embedded/execution-context.js').EmbeddedSecretRestorer;
   };
   getAutomationService?: () => AutomationService | undefined;
-  getCalendarService?: () => import('../calendar/index.js').CalendarService | undefined;
   getChatScheduleService?: () => import('../chat-schedules/index.js').ChatScheduleService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   canConfigureEndpoint?: (endpointId: string) => boolean;

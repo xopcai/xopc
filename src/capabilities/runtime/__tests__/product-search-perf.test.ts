@@ -1,7 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 
-import { CalendarService } from '../../../calendar/service.js';
 import { NotesService } from '../../../notes/service.js';
 import { ProjectService } from '../../../projects/project-service.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
@@ -11,15 +10,14 @@ import { createProductSearch, PRODUCT_SEARCH_KINDS } from '../product-search.js'
 describe('product-search Phase 2 coverage & latency regression', () => {
   useTestDatabase();
 
-  it('searches across all 8 entity kinds (including automations, local apps, agents) under 50ms on realistic volume', async () => {
+  it('searches across all 7 entity kinds (including automations, local apps, agents) under 50ms on realistic volume', async () => {
     const db = getSqliteDatabase();
     const projects = new ProjectService();
     const notes = new NotesService();
-    const calendar = new CalendarService();
     const now = Date.now();
 
     // Seed realistic data volume: 40 projects, 200 notes, 120 tasks, 60 sessions x 30 messages = 1,800 transcript rows,
-    // plus automations, local_apps, calendar events, and agents.
+    // plus automations, local_apps, and agents.
     db.exec('BEGIN');
     const insProj = db.prepare(
       'INSERT INTO projects(project_id, name, slug, description, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -105,14 +103,7 @@ describe('product-search Phase 2 coverage & latency regression', () => {
 
     db.exec('COMMIT');
 
-    calendar.createEvent({
-      title: '星辰发布复盘日程',
-      startAt: '2026-12-23T09:00:00Z',
-      endAt: '2026-12-23T10:00:00Z',
-      timezone: 'UTC',
-    });
-
-    const searchProducts = createProductSearch(() => notes, projects, () => calendar);
+    const searchProducts = createProductSearch(() => notes, projects);
     const ctx = {
       principalId: 'owner',
       surface: 'http' as const,
@@ -134,7 +125,6 @@ describe('product-search Phase 2 coverage & latency regression', () => {
       'note',
       'task',
       'session',
-      'calendar_event',
       'automation',
       'local_app',
       'agent',

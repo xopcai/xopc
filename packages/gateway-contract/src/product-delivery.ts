@@ -11,7 +11,6 @@ export const ProductReferenceKindSchema = z.enum([
   'task',
   'project',
   'note',
-  'calendar_event',
   'automation',
   'follow_up',
   'local_app',
@@ -204,8 +203,6 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
       return `/projects/${id}`;
     case 'note':
       return `/notes/${id}`;
-    case 'calendar_event':
-      return `/calendar?event=${id}`;
     case 'automation':
       return `/automations?automation=${id}${reference.runId ? `&view=run&run=${encodeURIComponent(reference.runId)}` : ''}`;
     case 'follow_up':

@@ -135,16 +135,16 @@ describe('GlobalCommandPaletteHost over SettingsSheet', () => {
     expect(route()).toBe('/chat');
   });
 
-  it('opens with Caps Lock enabled (uppercase K), renders calendar_event hits safely, and keeps backend fuzzy file matches', async () => {
+  it('opens with Caps Lock enabled (uppercase K), renders note hits safely, and keeps backend fuzzy file matches', async () => {
     const { searchGlobal } = await import('@/features/search/global-command-palette/search-api');
     const { searchWorkspaceEntries } = await import('@/features/chat/palette/at-mention-api');
     vi.mocked(searchGlobal).mockResolvedValue([
       {
-        id: 'calendar_event:evt-1',
+        id: 'note:note-1',
         score: 0.1,
         reference: {
-          kind: 'calendar_event',
-          id: 'evt-1',
+          kind: 'note',
+          id: 'note-1',
           title: 'Architecture Review',
           summary: '2026-12-22 10:00',
           capabilities: ['open'],

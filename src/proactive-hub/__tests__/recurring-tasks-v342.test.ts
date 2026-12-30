@@ -196,22 +196,13 @@ describe('Recurring Tasks v342: delegation, triggers, StatusView, and Report Mod
     expect(getRecurringTask(expiring.taskId)?.endedReason).toBe('agreed_expiry');
   });
 
-  it('builds audience-scoped live StatusView with Tracked items, upcoming calendar, and memory plans', () => {
+  it('builds audience-scoped live StatusView with Tracked items and memory plans', () => {
     const now = Date.parse('2026-12-29T10:00:00+08:00');
     createRecurringTask({ ownerId, title: 'Delegated matter', delegated: true, now });
     createRecurringTask({ ownerId, title: 'Secret proactive check', delegated: false, now });
 
-    const db = getSqliteDatabase();
-    db.prepare(`
-      INSERT INTO calendar_events (
-        event_id, title, start_at_ms, end_at_ms, all_day, timezone, status, category,
-        source, recurrence_interval, recurrence_exceptions_json, created_by, revision, created_at_ms, updated_at_ms
-      ) VALUES ('cal-1', 'Design sync', ?, ?, 0, 'Asia/Shanghai', 'confirmed', 'meeting', 'local', 1, '[]', 'user', 1, ?, ?)
-    `).run(now + 2 * 3_600_000, now + 3 * 3_600_000, now, now);
-
     const chatView = buildProactiveStatusView({ ownerId, includeUndelegated: false, timezone: 'Asia/Shanghai', now });
     expect(chatView.trackedMatters.map(i => i.title)).toEqual(['Delegated matter']);
-    expect(chatView.upcomingCalendar.map(c => c.title)).toEqual(['Design sync']);
     expect(chatView.localTime).toBe('2026-12-29 10:00:00 (Asia/Shanghai)');
 
     const decisionView = buildProactiveStatusView({ ownerId, includeUndelegated: true, timezone: 'Asia/Shanghai', now });

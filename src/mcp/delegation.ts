@@ -16,7 +16,6 @@ import {
   type CapabilityContext, type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
 import type { BrowserSessionManager } from '../browser/engine/browser-session-manager.js';
-import type { CalendarService } from '../calendar/index.js';
 import type { Config } from '../config/schema.js';
 import type { ChatScheduleService } from '../chat-schedules/index.js';
 import type { ChatPreviewService } from '../chat-previews/index.js';
@@ -51,7 +50,6 @@ export interface McpDelegationDeps {
   getConfig: () => Config;
   getProjects: () => ProjectService;
   getFiles: () => FileSpaceService;
-  getCalendar?: () => CalendarService | undefined;
   deleteSession?: (conversationId: string) => Promise<{ deleted: boolean }>;
   onSessionChanged?: (conversationId: string, action: 'created' | 'updated' | 'deleted') => void;
   getChatSchedules?: () => ChatScheduleService | undefined;

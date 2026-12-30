@@ -21,7 +21,6 @@ import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import { McpConnectionDrafts } from '../agent/mcp/connection-drafts.js';
 import type { AgentService } from '../agent/service.js';
 import { AutomationService, type AutomationEvent } from '../automations/index.js';
-import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../agent-catalog/bootstrap/application-state.js';
 import {
   browserAssistance,
@@ -207,7 +206,6 @@ export class GatewayService {
   private _agentService: AgentService | null = null;
   private channelManager: ChannelManager;
   private automationService: AutomationService;
-  private calendarService: CalendarService;
   private chatSchedules: ChatScheduleService;
   private notesService: NotesService;
   private sessionIndex: SessionIndex;
@@ -468,11 +466,6 @@ export class GatewayService {
 
     this.sessionIndex = new SessionIndex({ config: this.config });
     this.automationService = new AutomationService();
-    this.calendarService = new CalendarService({
-      onCalendarUpdated: (event) => {
-        this.emit('calendar.updated', event);
-      },
-    });
     this.chatSchedules = new ChatScheduleService();
     this.notesService = new NotesService(new NotesStore());
     this.projects = new ProjectService();
@@ -890,7 +883,6 @@ export class GatewayService {
       browserVault: this.browserVault,
       managedBrowserRuntimes: this.managedBrowserRuntimes,
       automationService: this.automationService,
-      calendarService: this.calendarService,
       chatSchedules: this.chatSchedules,
       notesService: this.notesService,
       projects: this.projects,
@@ -1956,7 +1948,6 @@ export class GatewayService {
     return resolveEffectiveGatewayPort(this.config, this.serviceConfig.listenPort);
   }
   get automationServiceInstance(): AutomationService { return this.automationService; }
-  get calendarServiceInstance(): CalendarService { return this.calendarService; }
   get chatScheduleServiceInstance(): ChatScheduleService { return this.chatSchedules; }
   get notesServiceInstance(): NotesService { return this.notesService; }
   get sessionIndexInstance(): SessionIndex { return this.sessionIndex; }

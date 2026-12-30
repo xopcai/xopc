@@ -13,10 +13,6 @@ export function noteGroupLabel(language: StoredLanguage): string {
   return language === 'zh' ? '笔记' : 'Notes';
 }
 
-export function calendarGroupLabel(language: StoredLanguage): string {
-  return language === 'zh' ? '日程' : 'Calendar';
-}
-
 export function automationGroupLabel(language: StoredLanguage): string {
   return language === 'zh' ? '自动化' : 'Automations';
 }
@@ -40,7 +36,6 @@ function commandPaletteGroupOrder(language: StoredLanguage): Record<string, numb
     [g.navigate]: 0,
     [g.projects]: 1,
     [taskGroupLabel(language)]: 1.5,
-    [calendarGroupLabel(language)]: 1.75,
     [g.connectors]: 2,
     [localAppGroupLabel(language)]: 2.25,
     [agentGroupLabel(language)]: 2.5,
@@ -63,7 +58,6 @@ export function commandPaletteGroupCaps(language: StoredLanguage): Record<string
     [g.navigate]: 12,
     [g.projects]: 8,
     [taskGroupLabel(language)]: 8,
-    [calendarGroupLabel(language)]: 6,
     [g.connectors]: 6,
     [localAppGroupLabel(language)]: 6,
     [agentGroupLabel(language)]: 6,

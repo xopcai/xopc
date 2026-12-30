@@ -17,7 +17,6 @@ import { TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
 import {
   loadAgentBrowserSettingsPage,
   loadAutomationsPage,
-  loadCalendarPage,
   loadTasksPage,
   loadTaskDetailPage,
   loadProjectDetailPage,
@@ -45,7 +44,6 @@ const TracingSettingsPage = lazy(() => import('@/features/tracing/tracing-settin
 const WorkbenchPage = lazy(() => import('@/features/debug-workbench/workbench-page').then(m => ({ default: m.WorkbenchPage })));
 const UsageSettingsPage = lazy(() => loadUsagePage().then((m) => ({ default: m.UsageSettingsPage })));
 const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default: m.AutomationsPage })));
-const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));
 const SetupInteractionPage = lazy(() => import('@/features/settings/setup-interaction-page').then(m => ({ default: m.SetupInteractionPage })));
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
 const TasksPage = lazy(() => loadTasksPage().then((m) => ({ default: m.TasksPage })));
@@ -99,7 +97,7 @@ function RoutedShell() {
 const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
 const AssistantPage = lazy(() => import('@/features/assistant/assistant-page').then(m => ({ default: m.AssistantPage })));
 
-function LegacyTasksSubrouteRedirect({ target }: { target: '/tasks/automations' | '/tasks/calendar' }) {
+function LegacyTasksSubrouteRedirect({ target }: { target: '/tasks/automations' }) {
   const { search, hash, state } = useLocation();
   return <Navigate to={{ pathname: target, search, hash }} state={state} replace />;
 }
@@ -174,14 +172,9 @@ const router = createHashRouter([
         path: 'automations',
         element: <LegacyTasksSubrouteRedirect target="/tasks/automations" />,
       },
-      {
-        path: 'calendar',
-        element: <LegacyTasksSubrouteRedirect target="/tasks/calendar" />,
-      },
       { path: 'user-model', element: <UserModelPage /> },
       { path: 'tasks', element: <TasksPage /> },
       { path: 'tasks/automations', element: <AutomationsPage /> },
-      { path: 'tasks/calendar', element: <CalendarPage /> },
       { path: 'tasks/:taskId', element: <TaskDetailPage /> },
       { path: 'projects', element: <ProjectsPage /> },
       {

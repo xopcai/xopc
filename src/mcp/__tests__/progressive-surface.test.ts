@@ -97,7 +97,6 @@ describe('Progressive MCP disclosure surface', () => {
     expect(names).toContain('xopc_browser_act');
     // Deferred capabilities must not inflate tools/list
     expect(names).not.toContain('xopc_automations_create');
-    expect(names).not.toContain('xopc_calendar_create');
     expect(names).not.toContain('xopc_notes_create');
     // No bloated outputSchema sent in tools/list
     for (const tool of tools) {
@@ -132,7 +131,7 @@ describe('Progressive MCP disclosure surface', () => {
     };
     const dir = JSON.parse(dirRes.content[0]!.text) as { domains: Array<{ domain: string; guideUri?: string }> };
     expect(dir.domains.some(d => d.domain === 'automations' && d.guideUri === 'xopc://guides/automations')).toBe(true);
-    expect(dir.domains.some(d => d.domain === 'calendar')).toBe(true);
+    expect(dir.domains.some(d => d.domain === 'notes')).toBe(true);
 
     // 2. Chinese query matches automations/chat_schedule with exact inputSchema & guideUri
     const zhRes = await client.callTool({ name: 'xopc_discover', arguments: { query: '创建定时任务' } }) as {
@@ -200,7 +199,7 @@ describe('Progressive MCP disclosure surface', () => {
     expect(zeroRes.isError).toBeFalsy();
     const zeroBody = JSON.parse(zeroRes.content[0]!.text) as { capabilities: unknown[]; availableDomains?: string[] };
     expect(zeroBody.capabilities).toEqual([]);
-    expect(zeroBody.availableDomains).toContain('calendar');
+    expect(zeroBody.availableDomains).toContain('notes');
 
     // 7. xopc_call on read-only capability tolerates an accidental idempotencyKey without failing
     postJson.mockResolvedValueOnce({ data: { ok: true, items: [] } });

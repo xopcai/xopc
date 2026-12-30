@@ -1,7 +1,5 @@
 import { SearchProviderRegistry } from '../../agent/tools/search/registry.js';
 import { resolveWebSearchConfig } from '../../agent/tools/search/resolve-config.js';
-import { CalendarService } from '../../calendar/service.js';
-import type { NamedAgendaRange } from '../../calendar/recurrence.js';
 import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profile.js';
 import type { Config } from '../../config/schema.js';
 import { listIndexedMemoryEntries, searchMemoryEntries } from '../../memory-store/index-store.js';
@@ -19,7 +17,7 @@ import type { VoiceScreenCard } from './voice-output-splitter.js';
 
 const log = createLogger('Voice:FastPath');
 
-export type VoiceFastLookupDomain = 'calendar' | 'tasks' | 'notes' | 'memory' | 'web';
+export type VoiceFastLookupDomain = 'tasks' | 'notes' | 'memory' | 'web';
 export type VoiceFastTimeRange = 'today' | 'tomorrow' | 'this_week' | 'recent';
 
 export interface VoiceFastLookupInput {
@@ -67,7 +65,6 @@ export interface VoiceFastPathService {
 
 export interface GatewayVoiceFastPathDeps {
   getConfig: () => Config;
-  calendarService?: Pick<CalendarService, 'getAgenda' | 'searchEvents'>;
   taskRepository?: Pick<TaskRepository, 'list' | 'create'>;
   notesService?: Pick<NotesService, 'createNote'>;
   listNotes?: typeof listNoteRecords;
@@ -92,10 +89,6 @@ function clampLimit(limit?: number, fallback = 5): number {
   return Math.max(1, Math.min(MAX_LIMIT, Math.floor(limit)));
 }
 
-function escapeMarkdownCell(text: string): string {
-  return text.replace(/\r?\n/gu, ' ').replace(/\|/gu, '\\|').trim();
-}
-
 function escapeMarkdownLinkLabel(text: string): string {
   return text.replace(/\r?\n/gu, ' ').replace(/[\[\]]/gu, '').trim();
 }
@@ -105,19 +98,6 @@ function safeOpenUri(raw?: string): string | undefined {
   const trimmed = raw.trim();
   if (/^(?:https?:\/\/|xopc:\/\/)\S+$/iu.test(trimmed)) return trimmed.slice(0, 1_024);
   return undefined;
-}
-
-function formatTimeShort(epochMs: number, timezone: string): string {
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: timezone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(new Date(epochMs));
-  } catch {
-    return new Date(epochMs).toISOString().slice(11, 16);
-  }
 }
 
 function formatDateTimeShort(epochMs: number, timezone: string): string {
@@ -135,20 +115,6 @@ function formatDateTimeShort(epochMs: number, timezone: string): string {
   }
 }
 
-function mapAgendaRange(timeRange?: VoiceFastTimeRange): NamedAgendaRange {
-  if (timeRange === 'tomorrow') return 'tomorrow';
-  if (timeRange === 'this_week') return 'this_week';
-  if (timeRange === 'recent') return 'next_7_days';
-  return 'today';
-}
-
-function rangeDisplayLabel(timeRange?: VoiceFastTimeRange): string {
-  if (timeRange === 'tomorrow') return '明天';
-  if (timeRange === 'this_week') return '本周';
-  if (timeRange === 'recent') return '近七天';
-  return '今天';
-}
-
 async function defaultWebSearch(
   query: string,
   limit: number,
@@ -162,7 +128,6 @@ async function defaultWebSearch(
 }
 
 export function createGatewayVoiceFastPath(deps: GatewayVoiceFastPathDeps): VoiceFastPathService {
-  const calendar = deps.calendarService ?? new CalendarService();
   const tasks = deps.taskRepository ?? new TaskRepository();
   const notes = deps.notesService ?? new NotesService();
   const listNotes = deps.listNotes ?? listNoteRecords;
@@ -204,66 +169,6 @@ export function createGatewayVoiceFastPath(deps: GatewayVoiceFastPathDeps): Voic
       const timezone = resolveTimezone();
 
       try {
-        if (input.domain === 'calendar') {
-          let items: VoiceFastPathItem[] = [];
-          const rangeLabel = rangeDisplayLabel(input.timeRange);
-
-          if (query && !input.timeRange) {
-            const events = calendar.searchEvents({ query, timezone, limit });
-            items = events.slice(0, limit).map((ev) => ({
-              title: ev.title,
-              time: ev.allDay ? '全天' : formatDateTimeShort(ev.startAtMs, timezone),
-              ...(ev.location ? { detail: ev.location } : {}),
-            }));
-          } else {
-            const agenda = calendar.getAgenda({ range: mapAgendaRange(input.timeRange), timezone });
-            const allOccurrences = agenda.days.flatMap((d) => d.occurrences);
-            const filtered = query
-              ? allOccurrences.filter((occ) =>
-                  `${occ.title} ${occ.location ?? ''}`.toLowerCase().includes(query.toLowerCase()),
-                )
-              : allOccurrences;
-            items = filtered.slice(0, limit).map((occ) => ({
-              title: occ.title,
-              time: occ.allDay ? '全天' : formatTimeShort(occ.startAtMs, timezone),
-              ...(occ.location ? { detail: occ.location } : {}),
-            }));
-          }
-
-          const durationMs = performance.now() - started;
-          voiceTelemetry.recordFastPath(durationMs, false);
-
-          const isGlobalSearch = Boolean(query && !input.timeRange);
-          if (items.length === 0) {
-            return {
-              ok: true,
-              count: 0,
-              items: [],
-              spokenFact: query ? `没有找到与「${query}」相关的日程。` : `${rangeLabel}没有安排日程。`,
-            };
-          }
-
-          const topText = items.slice(0, 3).map((item) => `${item.time ? `${item.time} ` : ''}${item.title}`).join('；');
-          const spokenFact = isGlobalSearch
-            ? `找到与「${query}」相关的 ${items.length} 项日程：${topText}${items.length > 3 ? ' 等' : ''}。`
-            : `${rangeLabel}共有 ${items.length} 项日程：${topText}${items.length > 3 ? ' 等' : ''}。`;
-          const tableRows = items
-            .map((item) => `| ${escapeMarkdownCell(item.time ?? '-')} | ${escapeMarkdownCell(item.title)} | ${escapeMarkdownCell(item.detail ?? '-')} |`)
-            .join('\n');
-
-          return {
-            ok: true,
-            count: items.length,
-            items,
-            spokenFact,
-            card: {
-              kind: 'table',
-              title: query ? `日程：${query}` : `${rangeLabel}日程（${items.length}）`,
-              preview: `| 时间 | 事项 | 地点 |\n| --- | --- | --- |\n${tableRows}`,
-            },
-          };
-        }
-
         if (input.domain === 'tasks') {
           const session = resolveSessionMeta(input.conversationId);
           const rows = tasks.list({

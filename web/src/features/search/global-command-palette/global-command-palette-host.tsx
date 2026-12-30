@@ -3,7 +3,6 @@ import {
   AppWindow,
   Bot,
   Cable,
-  Calendar,
   CheckSquare,
   Clock,
   File,
@@ -34,7 +33,6 @@ import { buildDesktopMenuActionHits } from '@/features/search/global-command-pal
 import {
   agentGroupLabel,
   automationGroupLabel,
-  calendarGroupLabel,
   commandPaletteGroupCaps,
   commandPaletteGroupSortKey,
   localAppGroupLabel,
@@ -110,7 +108,7 @@ function kindMatchesScope(kind: GlobalHitKind, scope: PaletteScope): boolean {
   if (scope === 'all') return true;
   switch (scope) {
     case 'content':
-      return kind === 'session' || kind === 'note' || kind === 'task' || kind === 'project' || kind === 'calendar_event';
+      return kind === 'session' || kind === 'note' || kind === 'task' || kind === 'project';
     case 'files':
       return kind === 'file';
     case 'apps':
@@ -127,7 +125,7 @@ function remoteTypesForScope(scope: PaletteScope): string[] | undefined {
     case 'all':
       return undefined;
     case 'content':
-      return ['session', 'project', 'task', 'note', 'calendar_event'];
+      return ['session', 'project', 'task', 'note'];
     case 'apps':
       return ['agent', 'local_app', 'automation'];
     case 'files':
@@ -266,8 +264,6 @@ function iconFor(hit: GlobalHit) {
       return <FolderKanban className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />;
     case 'task':
       return <CheckSquare className="size-3.5 shrink-0 text-accent-fg" aria-hidden />;
-    case 'calendar_event':
-      return <Calendar className="size-3.5 shrink-0 text-accent-fg" aria-hidden />;
     case 'automation':
       return <Clock className="size-3.5 shrink-0 text-accent-fg" aria-hidden />;
     case 'local_app':
@@ -802,7 +798,6 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
       session: groups.sessions,
       task: taskGroupLabel(language),
       note: noteGroupLabel(language),
-      calendar_event: calendarGroupLabel(language),
       automation: automationGroupLabel(language),
       local_app: localAppGroupLabel(language),
       agent: agentGroupLabel(language),
@@ -1217,8 +1212,8 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
                     onChange={(e) => dispatchUi({ type: 'setQuery', value: e.target.value })}
                     placeholder={
                       language === 'zh'
-                        ? '搜索…（支持拼音如 sz / bj、会话、笔记、任务、日程、应用、文件）'
-                        : 'Search… (sessions, notes, tasks, calendar, apps, files, settings, commands)'
+                        ? '搜索…（支持拼音如 sz / bj、会话、笔记、任务、应用、文件）'
+                        : 'Search… (sessions, notes, tasks, apps, files, settings, commands)'
                     }
                     className="w-full bg-transparent py-3 text-sm text-fg outline-none placeholder:text-fg-muted"
                     autoComplete="off"
