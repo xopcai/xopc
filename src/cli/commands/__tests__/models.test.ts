@@ -2,9 +2,12 @@ import { Command } from 'commander';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
-import { providerSupportsOAuth } from '../../../providers/index.js';
+import { refreshUnboundCatalog } from '../../../providers/unbound-catalog.js';
+import { getConfiguredProviders, providerSupportsOAuth } from '../../../providers/index.js';
 import { runCliOAuthLogin } from '../../utils/oauth-login.js';
 import { createModelsCommand } from '../models.js';
+
+vi.mock('../../../providers/unbound-catalog.js', () => ({ refreshUnboundCatalog: vi.fn(async () => true) }));
 
 vi.mock('../../../providers/index.js', () => ({
   getAllModels: vi.fn(() => []),
@@ -69,6 +72,16 @@ describe('Models Command', () => {
     await program.parseAsync(args, { from: 'user' });
 
     expect(JSON.parse(logSpy.mock.calls[0][0])).toMatchObject({ providers: [], models: [] });
+  });
+
+  it('refreshes the Unbound AI catalog only for matching provider selections', async () => {
+    const program = new Command().addCommand(createModelsCommand({} as any));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.mocked(getConfiguredProviders).mockResolvedValueOnce(['unbound']).mockResolvedValueOnce(['unbound']);
+    await program.parseAsync(['models', 'list', '--provider', 'openai', '--json'], { from: 'user' });
+    expect(refreshUnboundCatalog).not.toHaveBeenCalled();
+    await program.parseAsync(['models', 'list', '--provider', 'unbound', '--json'], { from: 'user' });
+    expect(refreshUnboundCatalog).toHaveBeenCalledOnce();
   });
 
   it('passes --provider to the nested auth login action', async () => {
