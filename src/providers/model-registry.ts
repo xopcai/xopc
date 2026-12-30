@@ -377,6 +377,7 @@ export class ModelRegistry {
 
 		return Object.entries(sources).filter(([id, source]) => {
 			if (isRetiredModelProvider(source.providerId)) return false;
+			if (id === 'unbound') return !providers.unbound;
 			if (!id.startsWith('provider:')) return true;
 			const config = providers[source.providerId];
 			return config?.baseUrl === source.baseUrl
@@ -399,7 +400,8 @@ export class ModelRegistry {
 					thinkingLevelMap: model.thinkingLevelMap,
 					...cloudThinkingOverrides(source.providerId, model.id),
 					input: model.input.filter((value): value is 'text' | 'image' => value === 'text' || value === 'image'),
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					cost: model.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					...(sourceId === 'unbound' ? { compat: { supportsStore: false, supportsReasoningEffort: false, maxTokensField: 'max_tokens' as const } } : {}),
 					contextWindow: model.contextWindow,
 					maxTokens: model.maxOutputTokens ?? 16_384,
 				}));

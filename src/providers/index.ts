@@ -168,6 +168,9 @@ export function getAllProviders(): string[] {
 		if (!isRetiredModelProvider(p)) providers.add(p);
 	}
 
+	// Unbound AI has no public model list before a key is configured.
+	providers.add('unbound');
+
 	// Add custom providers from registry
 	for (const m of registry.getAll()) {
 		if (!isRetiredModelProvider(m.provider)) providers.add(m.provider);
@@ -382,6 +385,7 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   'xai': { name: 'xAI', category: 'specialty', supportsApiKey: true },
   'mistral': { name: 'Mistral AI', category: 'specialty', supportsApiKey: true },
   'cerebras': { name: 'Cerebras', category: 'specialty', supportsApiKey: true },
+  unbound: { name: 'Unbound AI', category: 'specialty', supportsApiKey: true },
   'openrouter': { name: 'OpenRouter', category: 'specialty', supportsApiKey: true },
   'huggingface': { name: 'Hugging Face', category: 'specialty', supportsApiKey: true },
   moonshotai: { name: 'Moonshot AI (Kimi · International)', category: 'domestic', supportsApiKey: true },

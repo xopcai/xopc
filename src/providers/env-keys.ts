@@ -19,6 +19,7 @@ export const PROVIDER_ENV_MAP: Record<string, string[]> = {
 	xai: ['XAI_API_KEY'],
 	cerebras: ['CEREBRAS_API_KEY'],
 	mistral: ['MISTRAL_API_KEY'],
+	unbound: ['UNBOUND_API_KEY'],
 	openrouter: ['OPENROUTER_API_KEY'],
 	azure: ['AZURE_OPENAI_API_KEY'],
 	'amazon-bedrock': ['AWS_BEARER_TOKEN_BEDROCK'],

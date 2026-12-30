@@ -56,7 +56,7 @@ export function registerRuntimeProviders(
 ): void {
   for (const [sourceId, source] of Object.entries(catalog.sources)) {
     if (isRetiredModelProvider(source.providerId)) continue;
-    if (sourceId.startsWith('provider:')) {
+    if (sourceId === 'unbound' || sourceId.startsWith('provider:')) {
       registerRuntimeModelProvider(modelRuntime, source.providerId);
       continue;
     }

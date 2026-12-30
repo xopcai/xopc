@@ -23,6 +23,7 @@ export interface CatalogModel {
   thinkingLevelMap?: CustomModel['thinkingLevelMap'];
   contextWindow: number;
   maxOutputTokens: number | null;
+  cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   stability?: 'stable' | 'preview' | 'deprecated';
   priority?: number;
   tier?: string;

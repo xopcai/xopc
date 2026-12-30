@@ -2,6 +2,7 @@ import { evictAllEmbeddedSessionRunners } from '../agent/embedded/session-runner
 import { CredentialResolver } from '../auth/credentials.js';
 import { withOAuthProviderLock } from '../auth/oauth-provider-lock.js';
 import { createLogger } from '../utils/logger.js';
+import { getModelCatalogStore } from './model-catalog-store.js';
 import { getModelRegistry } from './model-registry.js';
 import { getProviderAuthService } from './provider-auth-service.js';
 
@@ -35,6 +36,7 @@ export async function disconnectProviderCore(
       }
       await options.clearCloudCatalog();
     } else {
+      if (provider === 'unbound') getModelCatalogStore().removeSource('unbound');
       (options.refreshModels ?? (() => getModelRegistry().refresh()))();
     }
     (options.evictRunners ?? (() => evictAllEmbeddedSessionRunners('provider_disconnected')))();

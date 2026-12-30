@@ -2,6 +2,7 @@ import { createLogger } from '../utils/logger.js';
 import type { Config } from '../config/schema.js';
 import { loadModelsJson, type ModelsJsonConfig, type ProviderConfig } from '../config/models-json.js';
 import { CredentialResolver } from '../auth/credentials.js';
+import { refreshUnboundCatalog } from './unbound-catalog.js';
 import { getApiKeyFromEnv } from './env-keys.js';
 import { getModelCatalogStore, type ModelCatalogStore } from './model-catalog-store.js';
 import { isLocalCompletionsProvider } from './local-model.js';
@@ -137,6 +138,17 @@ export class ModelCatalogSyncService {
     }
 
     const providers = await this.refreshProviders(sourceErrors['xopc-cloud'] ?? null);
+    try {
+      if (await refreshUnboundCatalog()) {
+        updatedSources.push('unbound');
+        this.options.onUpdated?.(getModelRegistry().getAll().length);
+      }
+    } catch (err) {
+      this.status.sourceErrors = {
+        ...this.status.sourceErrors,
+        unbound: err instanceof Error ? err.message : 'Unbound AI model discovery failed.',
+      };
+    }
     return { updatedSources: [...updatedSources, ...providers] };
   }
 

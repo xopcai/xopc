@@ -13,6 +13,7 @@ import {
 import type { CredentialResolverOptions } from '../auth/credentials.js';
 import { EXTENSION_PROVIDER_BASE_URL } from './constants.js';
 import { createExtensionAwareStreamFn } from './extension-stream-bridge.js';
+import { UNBOUND_BASE_URL, unboundOptions } from './unbound.js';
 import { getApiKey } from './index.js';
 import { finishAiUsageFromMessage, observeAiUsageStream, startAiUsageCall } from '../usage/recorder.js';
 import type { AiUsageContext } from '../usage/types.js';
@@ -63,6 +64,7 @@ export async function resolveModelCallOptions(
   assertCloudCreditBudgetActive();
   assertProviderUsage(model.provider, model.baseUrl);
   if (model.provider === 'xopc-cloud') options = withCloudUsageResponse(options);
+  if (model.provider === 'unbound' && model.baseUrl === UNBOUND_BASE_URL) options = unboundOptions(options);
   const apiKey = options.apiKey ?? await resolveModelCallApiKey(model, credentialOptions);
   if (!apiKey) {
     throw new Error(`No API key for provider: ${model.provider}`);
