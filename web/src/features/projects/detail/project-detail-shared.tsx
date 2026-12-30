@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   MessageSquarePlus,
   Settings,
+  Sparkles,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -17,7 +18,10 @@ import type {
   ProjectFileEntry,
   ProjectSession,
 } from '@/features/projects/api';
-import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
+import {
+  resolveProjectDescription,
+  type ProjectSettingsDraft,
+} from '@/features/projects/project-settings-draft';
 import { cn } from '@/lib/cn';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { interpolateTemplate } from '@/lib/format-template';
@@ -29,6 +33,7 @@ export type TabId =
   | 'files'
   | 'notes'
   | 'sessions'
+  | 'skills'
   | 'settings';
 
 export type WorkspaceMigrationMode = 'follow' | 'fixed';
@@ -40,6 +45,7 @@ export const TABS: Array<{ id: TabId; icon: LucideIcon }> = [
   { id: 'files', icon: Folder },
   { id: 'notes', icon: File },
   { id: 'sessions', icon: MessageSquarePlus },
+  { id: 'skills', icon: Sparkles },
   { id: 'settings', icon: Settings },
 ];
 
@@ -51,11 +57,8 @@ export const PROJECT_FILES_PANEL_WIDTH_MAX = 560;
 
 export function projectSettingsDirty(draft: ProjectSettingsDraft, project: Project): boolean {
   return draft.name !== project.name
-    || draft.description !== (project.description ?? '')
-    || draft.status !== project.status
-    || draft.defaultAgentId !== (project.defaultAgentId ?? '')
-    || draft.brief !== (project.brief ?? '')
-    || draft.instructions !== (project.instructions ?? '');
+    || draft.description !== resolveProjectDescription(project)
+    || draft.defaultAgentId !== (project.defaultAgentId ?? '');
 }
 
 export function clampProjectFilesPanelWidth(px: number): number {
@@ -96,7 +99,7 @@ export function formatDate(value?: string | number, fallback = ''): string {
 
 export function statusTone(status: string): string {
   if (status === 'active') return 'bg-accent-soft text-accent-fg';
-  if (status === 'done') return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
+  if (status === 'completed') return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
   if (status === 'paused') return 'bg-amber-500/10 text-amber-700 dark:text-amber-300';
   if (status === 'archived') return 'bg-surface-inset text-fg-subtle';
   return 'bg-surface-hover text-fg-muted';
@@ -116,17 +119,6 @@ export function inputClass(multiline = false): string {
   return cn(
     'w-full rounded-md border border-edge bg-surface-base px-3 text-sm text-fg outline-none focus:border-accent',
     multiline ? 'min-h-24 py-2 leading-5' : 'min-h-10',
-  );
-}
-
-export function SettingsMetaItem({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="min-w-0 rounded-md bg-surface-base px-3 py-2">
-      <div className="text-xs font-medium text-fg-subtle">{label}</div>
-      <div className={cn('mt-1 min-w-0 truncate text-sm text-fg', mono && 'font-mono text-xs')} title={value}>
-        {value}
-      </div>
-    </div>
   );
 }
 

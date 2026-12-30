@@ -12,8 +12,11 @@ import {
   Folder,
   LayoutDashboard,
   MessageSquarePlus,
+  Pin,
+  PinOff,
   Plus,
   Settings,
+  Sparkles,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -44,12 +47,13 @@ import {
   fetchProjectOperatingView,
   fetchProjectRootFileResource,
   fetchProjectSessions,
+  pinProject,
   saveProjectDigest,
+  unpinProject,
   updateProject,
   type Project,
   type ProjectRootFileResource,
   type ProjectSession,
-  type ProjectStatus,
   type ProjectWithDetails,
 } from '@/features/projects/api';
 import {
@@ -63,6 +67,7 @@ import { ProjectSwitcher } from '@/features/projects/detail/project-switcher';
 import {
   mergeProjectSettingsDraft,
   projectSettingsDraft,
+  resolveProjectDescription,
   type ProjectSettingsDraft,
 } from '@/features/projects/project-settings-draft';
 import type { CreateProjectTaskInput, ProjectTaskBoardHandle } from '@/features/projects/task-board/project-task-board';
@@ -94,6 +99,9 @@ const ProjectTaskBoard = lazy(() =>
 );
 const ProjectFilesTab = lazy(() =>
   import('@/features/projects/detail/project-files-tab').then((m) => ({ default: m.ProjectFilesTab })),
+);
+const ProjectSkillsPanel = lazy(() =>
+  import('@/features/projects/project-skills-panel').then((m) => ({ default: m.ProjectSkillsPanel })),
 );
 const ProjectSettingsTab = lazy(() =>
   import('@/features/projects/detail/project-settings-tab').then((m) => ({ default: m.ProjectSettingsTab })),
@@ -137,6 +145,7 @@ export function ProjectDetailPage() {
   const [creatingBlocker, setCreatingBlocker] = useState(false);
   const [blockerComposerOpen, setBlockerComposerOpen] = useState(false);
   const [taskActionBusyId, setTaskActionBusyId] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
   const taskBoardRef = useRef<ProjectTaskBoardHandle>(null);
   const taskCreatePendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,11 +153,7 @@ export function ProjectDetailPage() {
   const [draft, setDraft] = useState<ProjectSettingsDraft>({
     name: '',
     description: '',
-    status: 'active' as ProjectStatus,
     defaultAgentId: '',
-    workspaceRoot: '',
-    brief: '',
-    instructions: '',
   });
   const draftRef = useRef(draft);
   const defaultTab: TabId = 'overview';
@@ -209,17 +214,18 @@ export function ProjectDetailPage() {
   }, [tab]);
 
   useEffect(() => {
-    if (!projectId || !tabId || isProjectTabId(tabId)) return;
+    if (!projectId) return;
+    if (tabId === 'settings' && hash === '#skills') {
+      navigate(projectTabHref('skills'), { replace: true });
+      return;
+    }
+    if (!tabId || isProjectTabId(tabId)) return;
     if (tabId === 'progress') {
       navigate(`${projectTabHref('overview')}#progress`, { replace: true });
       return;
     }
-    if (tabId === 'skills') {
-      navigate(`${projectTabHref('settings')}#skills`, { replace: true });
-      return;
-    }
     navigate(projectTabHref(defaultTab), { replace: true });
-  }, [defaultTab, navigate, projectId, projectTabHref, tabId]);
+  }, [defaultTab, hash, navigate, projectId, projectTabHref, tabId]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -436,7 +442,18 @@ export function ProjectDetailPage() {
   }, [blockerDraft.reason, blockerDraft.title, project, refreshProjectState]);
 
   const applyProjectUpdate = useCallback((updated: Project) => {
-    setProject((current) => current ? { ...current, ...updated } : null);
+    setProject((current) => {
+      if (!current) return null;
+      const merged: ProjectWithDetails = {
+        ...updated,
+        sessionCount: current.sessionCount,
+        recentSessions: current.recentSessions,
+        milestones: current.milestones,
+        recentUpdates: current.recentUpdates,
+      };
+      projectRef.current = merged;
+      return merged;
+    });
     setSelectedAgentId(updated.defaultAgentId ?? '');
     void fetchProjectRootFileResource(updated.id)
       .then(setProjectRootFileResource)
@@ -445,27 +462,23 @@ export function ProjectDetailPage() {
   }, []);
 
   async function submitProjectSave(snapshot: ProjectSettingsDraft = draftRef.current) {
-    if (!project || !projectSettingsDirty(snapshot, project)) return;
+    const current = projectRef.current;
+    if (!current || !projectSettingsDirty(snapshot, current)) return;
     setError(null);
     try {
-      const updated = await updateProject(project.id, {
+      const updated = await updateProject(current.id, {
         name: snapshot.name.trim(),
-        status: snapshot.status,
         description: snapshot.description,
+        brief: null,
         defaultAgentId: snapshot.defaultAgentId,
-        brief: snapshot.brief,
-        instructions: snapshot.instructions,
-      }, project.version);
+      }, current.version);
       applyProjectUpdate(updated);
       const currentDraft = draftRef.current;
       const normalizedDraft: ProjectSettingsDraft = {
         ...currentDraft,
         name: currentDraft.name === snapshot.name ? updated.name : currentDraft.name,
-        description: currentDraft.description === snapshot.description ? (updated.description ?? '') : currentDraft.description,
-        status: currentDraft.status === snapshot.status ? updated.status : currentDraft.status,
+        description: currentDraft.description === snapshot.description ? resolveProjectDescription(updated) : currentDraft.description,
         defaultAgentId: currentDraft.defaultAgentId === snapshot.defaultAgentId ? (updated.defaultAgentId ?? '') : currentDraft.defaultAgentId,
-        brief: currentDraft.brief === snapshot.brief ? (updated.brief ?? '') : currentDraft.brief,
-        instructions: currentDraft.instructions === snapshot.instructions ? (updated.instructions ?? '') : currentDraft.instructions,
       };
       draftRef.current = normalizedDraft;
       setDraft(normalizedDraft);
@@ -474,6 +487,23 @@ export function ProjectDetailPage() {
       throw err;
     }
   }
+
+  const toggleProjectPin = useCallback(async () => {
+    const current = projectRef.current;
+    if (!current || pinBusy) return;
+    setPinBusy(true);
+    setError(null);
+    try {
+      const updated = current.pinnedAt
+        ? await unpinProject(current.id, current.version)
+        : await pinProject(current.id, current.version);
+      applyProjectUpdate(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPinBusy(false);
+    }
+  }, [applyProjectUpdate, pinBusy]);
 
   const projectConfigDirty = Boolean(project && projectSettingsDirty(draft, project));
   const projectAutosave = useAutosave({
@@ -512,6 +542,17 @@ export function ProjectDetailPage() {
   const headerEnd = useMemo(
     () => project ? (
       <>
+        <Button
+          type="button"
+          variant="ghost"
+          className={cn('size-9 rounded-lg p-0', project.pinnedAt && 'text-accent-fg')}
+          disabled={pinBusy}
+          onClick={() => void toggleProjectPin()}
+          aria-label={project.pinnedAt ? pm.settings.unpinProject : pm.settings.pinProject}
+          title={project.pinnedAt ? pm.settings.unpinProject : pm.settings.pinProject}
+        >
+          {project.pinnedAt ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
+        </Button>
         <Link to={`/space?projectId=${encodeURIComponent(project.id)}`} className="hidden h-9 items-center rounded-lg px-2.5 text-sm text-fg-muted hover:bg-surface-hover md:inline-flex">
           {language === 'zh' ? '成果' : 'Results'}
         </Link>
@@ -531,7 +572,7 @@ export function ProjectDetailPage() {
         </Button>
       </>
     ) : null,
-    [draft, language, onProjectTabLinkClick, openTaskCreate, pm.board.create, pm.common.newChat, project, projectAutosave.status],
+    [draft, language, onProjectTabLinkClick, openTaskCreate, pinBusy, pm.board.create, pm.common.newChat, pm.settings.pinProject, pm.settings.unpinProject, project, projectAutosave.status, toggleProjectPin],
   );
 
   useEffect(() => () => clearPageHeader(), [clearPageHeader]);
@@ -594,27 +635,34 @@ export function ProjectDetailPage() {
     { id: 'files', icon: Folder, label: pm.tabs.files },
     { id: 'notes', icon: File, label: pm.tabs.notes },
     { id: 'sessions', icon: MessageSquarePlus, label: pm.tabs.sessions },
+    { id: 'skills', icon: Sparkles, label: pm.tabs.skills },
   ];
 
   return (
     <main className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden p-3 sm:px-5 sm:py-4 xl:px-6">
       <div className="flex shrink-0 items-start justify-between gap-3">
         <PageTabs
-          items={[...primaryTabItems, {
-            id: 'settings',
-            icon: Settings,
-            label: pm.tabs.settings,
-            suffix: projectConfigDirty ? <span className="size-1.5 rounded-full bg-amber-500" aria-label={pm.settings.unsavedChanges} /> : undefined,
-          }]}
+          items={[
+            ...primaryTabItems,
+            {
+              id: 'settings',
+              icon: Settings,
+              label: pm.tabs.settings,
+              separatorBefore: true,
+              pushEnd: true,
+              suffix: projectConfigDirty ? <span className="size-1.5 rounded-full bg-warning-solid" aria-label={pm.settings.unsavedChanges} /> : undefined,
+            },
+          ]}
           activeTab={tab}
           onChange={navigateProjectTab}
           ariaLabel={pm.navAria}
           tabIdPrefix="project-primary-tab"
+          panelIdPrefix="project-panel"
           className="min-w-0 flex-1"
         />
       </div>
 
-      {error ? <p className="mt-3 shrink-0 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</p> : null}
+      {error ? <p className="mt-3 shrink-0 rounded-lg border border-danger-solid/30 bg-danger-soft px-3 py-2 text-sm text-danger-fg">{error}</p> : null}
 
       <div
         className={cn(
@@ -723,6 +771,19 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
+        {tab === 'skills' ? (
+          <div id="project-panel-skills" role="tabpanel" aria-labelledby="project-primary-tab-skills" className="mx-auto w-full max-w-4xl pb-6">
+            <Suspense fallback={<ProjectTabFallback />}>
+              <ProjectSkillsPanel
+                projectId={project.id}
+                hasFixedWorkspace={Boolean(project.workspaceRoot?.trim())}
+                onOpenSettings={() => navigateProjectTab('settings')}
+                copy={pm.skills}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+
         {tab === 'settings' ? (
           <Suspense fallback={<ProjectTabFallback />}>
             <ProjectSettingsTab
@@ -738,7 +799,6 @@ export function ProjectDetailPage() {
               onProjectUpdated={applyProjectUpdate}
               onAgentsChanged={() => void refreshAgents()}
               onError={setError}
-              focusSkills={hash === '#skills'}
               msg={msg}
               pm={pm}
               wd={wd}

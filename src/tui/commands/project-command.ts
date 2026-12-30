@@ -94,7 +94,7 @@ function formatTuiProject(project: TuiProjectSummary): string {
     project.workspaceRoot ? `Workspace: ${project.workspaceRoot}` : undefined,
     project.sessionCount != null ? `Sessions: ${project.sessionCount}` : undefined,
     project.taskCount != null ? `Tasks: ${project.taskCount} (${project.activeTaskCount ?? 0} active)` : undefined,
-    project.brief ? `Brief: ${project.brief}` : undefined,
+    (project.description || project.brief) ? `Brief: ${project.description || project.brief}` : undefined,
   ];
   return lines.filter(Boolean).join('\n');
 }

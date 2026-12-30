@@ -58,7 +58,7 @@ export class AssistantPromptContext {
       })));
     const project = getProjectForSession(conversationId);
     const projectRows: unknown[] = project ? [{ id: project.id, name: clip(project.name, 60), status: project.status,
-      goal: clip(project.outcome || project.brief || project.description, 140), version: project.version }] : [];
+      goal: clip(project.description || project.brief || project.outcome, 140), version: project.version }] : [];
     if (project && access.knowledge) {
       projectRows.push(...listIndexedMemoryEntries({ projectId: project.id, onlyMatchingProject: true, limit: 8 })
         .filter(entry => inferMemorySensitivity(entry.cleanText) === 'normal')

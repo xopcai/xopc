@@ -1,61 +1,71 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ProjectEnvironmentOptions } from '@xopcai/gateway-contract';
-import { AlertCircle, Archive, ArrowUpRight, Copy, Folder, FolderPlus, Loader2, Pin, PinOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  Archive,
+  ArrowUpRight,
+  Copy,
+  Folder,
+  FolderPlus,
+  GitBranch,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge';
 import { AutosaveStatus } from '@/components/ui/autosave-status';
-import type { AutosaveStatus as AutosaveState } from '@/lib/use-autosave';
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
-import { DirectoryPickerPathField } from '@/features/fs/directory-picker-path-field';
-import {
-  archiveProject,
-  deleteProject,
-  pinProject,
-  relocateProjectWorkspace,
-  restoreProject,
-  unpinProject,
-  type Project,
-  type ProjectRootFileResource,
-  type ProjectStatus,
-  type ProjectWithDetails,
-} from '@/features/projects/api';
-import { fetchJson } from '@/lib/fetch';
-import { apiUrl } from '@/lib/url';
-import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
-import { probeExternalAgentRuntime, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import {
   useExternalRuntimesFast,
   useQuickConnectExternalRuntime,
 } from '@/features/agents/use-external-runtimes-discovery';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { DirectoryPickerPathField } from '@/features/fs/directory-picker-path-field';
+import {
+  archiveProject,
+  deleteProject,
+  fetchProjectEnvironments,
+  relocateProjectWorkspace,
+  removeExecutionEnvironment,
+  restoreProject,
+  type Project,
+  type ProjectRootFileResource,
+  type ProjectWithDetails,
+} from '@/features/projects/api';
+import type { ProjectSettingsDraft } from '@/features/projects/project-settings-draft';
+import {
+  fetchProjectWorkspaceTrust,
+  setProjectWorkspaceTrust,
+} from '@/features/projects/project-skills-api';
+import { probeExternalAgentRuntime, type GatewayAgentRow } from '@/features/settings/agents-admin-api';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
-import { useLocaleStore } from '@/stores/locale-store';
 import { WorkspaceOpenLocationMenu } from '@/features/workspace/workspace-open-location-menu';
 import type { messages } from '@/i18n/messages';
+import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import { cn } from '@/lib/cn';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
+import type { AutosaveStatus as AutosaveState } from '@/lib/use-autosave';
 
 import {
-  Field,
   formatDate,
   getMissingWorkspaceRoot,
   inputClass,
   interpolate,
-  SettingsMetaItem,
-  statusTone,
   type WorkspaceMigrationMode,
 } from './project-detail-shared';
 
-const ProjectSkillsPanel = lazy(() =>
-  import('@/features/projects/project-skills-panel').then((m) => ({ default: m.ProjectSkillsPanel })),
-);
+const DESCRIPTION_RECOMMENDED_MAX = 800;
 
 export function ProjectSettingsTab({
   project,
@@ -70,7 +80,6 @@ export function ProjectSettingsTab({
   onProjectUpdated,
   onAgentsChanged,
   onError,
-  focusSkills = false,
   msg,
   pm,
   wd,
@@ -87,29 +96,35 @@ export function ProjectSettingsTab({
   onProjectUpdated: (updated: Project) => void;
   onAgentsChanged?: () => void;
   onError: (message: string | null) => void;
-  focusSkills?: boolean;
   msg: ReturnType<typeof messages>;
   pm: ReturnType<typeof messages>['projectDetailPage'];
   wd: ReturnType<typeof messages>['chat']['workingDirectory'];
 }) {
   const navigate = useNavigate();
-  const skillsSectionRef = useRef<HTMLDivElement>(null);
-  const zh = useLocaleStore((s) => s.language) === 'zh';
+  const cloudMode = isCloudModeEnabled();
   const [saving, setSaving] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
+  const [removingEnvId, setRemovingEnvId] = useState<string | null>(null);
+  const [missingWorkspaceRoot, setMissingWorkspaceRoot] = useState<string | null>(null);
+  const [workspaceMigrationOpen, setWorkspaceMigrationOpen] = useState(false);
+  const [workspaceMigrationMode, setWorkspaceMigrationMode] = useState<WorkspaceMigrationMode>('fixed');
+  const [workspaceMigrationRoot, setWorkspaceMigrationRoot] = useState('');
 
-  useEffect(() => {
-    if (!focusSkills) return;
-    skillsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [focusSkills]);
-  const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(true);
+  const { installedKinds: installedExternalKinds } = useExternalRuntimesFast(!cloudMode);
   const {
     connectingKind: connectingExternalKind,
     connect: quickConnectExternalRuntime,
   } = useQuickConnectExternalRuntime();
   const hasConnectedExternalAgent = agents.some((agent) => Boolean(agent.override.execution?.kind));
-  const connectableExternalKinds = installedExternalKinds.filter(
-    (kind) => !agents.some((agent) => agent.override.execution?.kind === kind),
-  );
+  const connectableExternalKinds = cloudMode
+    ? []
+    : installedExternalKinds.filter(
+        (kind) => !agents.some((agent) => agent.override.execution?.kind === kind),
+      );
+
   const handleConnectExternalForProject = useCallback(async (kind: ExternalAgentKind) => {
     try {
       const result = await quickConnectExternalRuntime(kind);
@@ -123,19 +138,14 @@ export function ProjectSettingsTab({
       onError(cause instanceof Error ? cause.message : String(cause));
     }
   }, [navigate, onAgentsChanged, onError, onUpdateDraft, quickConnectExternalRuntime]);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [deletingProject, setDeletingProject] = useState(false);
-  const [projectActionBusy, setProjectActionBusy] = useState<'pin' | 'archive' | null>(null);
-  const [missingWorkspaceRoot, setMissingWorkspaceRoot] = useState<string | null>(null);
-  const [workspaceMigrationOpen, setWorkspaceMigrationOpen] = useState(false);
-  const [workspaceMigrationMode, setWorkspaceMigrationMode] = useState<WorkspaceMigrationMode>('fixed');
-  const [workspaceMigrationRoot, setWorkspaceMigrationRoot] = useState('');
 
-  const selectedAgentLabel = agents.find((agent) => agent.id === project.defaultAgentId)?.name || project.defaultAgentId || pm.settings.globalDefaultAgent;
   const selectedDraftAgent = agents.find((agent) => agent.id === draft.defaultAgentId);
   const fixedProjectWorkspace = project.workspaceRoot?.trim() || '';
+
   const { data: envOptions, mutate: revalidateEnvOptions } = useSWR(
-    fixedProjectWorkspace ? ['project-settings-environment-options', project.id, fixedProjectWorkspace] : null,
+    !cloudMode && fixedProjectWorkspace
+      ? ['project-settings-environment-options', project.id, fixedProjectWorkspace]
+      : null,
     async () => (
       await fetchJson<{ options: ProjectEnvironmentOptions }>(
         apiUrl(`/api/projects/${encodeURIComponent(project.id)}/environment-options?mode=local_checkout`),
@@ -143,17 +153,44 @@ export function ProjectSettingsTab({
     ).options,
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
-  const workspaceUnavailable = Boolean(fixedProjectWorkspace && envOptions?.localAvailable === false);
+
+  const workspaceUnavailable = Boolean(!cloudMode && fixedProjectWorkspace && envOptions?.localAvailable === false);
+
+  const { data: environments, mutate: revalidateEnvironments } = useSWR(
+    !cloudMode && fixedProjectWorkspace
+      ? ['project-settings-environments', project.id, fixedProjectWorkspace]
+      : null,
+    async () => fetchProjectEnvironments(project.id),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+
+  const { data: workspaceTrust, isLoading: workspaceTrustLoading, mutate: revalidateTrust } = useSWR(
+    !cloudMode && fixedProjectWorkspace && !workspaceUnavailable
+      ? ['project-settings-workspace-trust', project.id, fixedProjectWorkspace]
+      : null,
+    async () => (await fetchProjectWorkspaceTrust(project.id)).trust,
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+
+  const managedWorktrees = (environments ?? []).filter(
+    (env) => env.kind === 'managed_worktree' && env.status !== 'deleted',
+  );
   const projectIsArchived = project.status === 'archived';
-  const projectIsPinned = Boolean(project.pinnedAt);
   const projectFollowsAgentWorkspace = !fixedProjectWorkspace;
-  const workspaceRootLabel = fixedProjectWorkspace || selectedDraftAgent?.workspace || project.effectiveWorkspaceRoot || pm.common.defaultWorkspace;
+  const workspaceRootLabel = fixedProjectWorkspace
+    || selectedDraftAgent?.workspace
+    || project.effectiveWorkspaceRoot
+    || pm.common.defaultWorkspace;
   const workspaceMigrationPreview = workspaceMigrationMode === 'fixed'
     ? (workspaceMigrationRoot.trim() || pm.settings.workspacePlaceholder)
     : (selectedDraftAgent?.workspace || project.effectiveWorkspaceRoot || pm.common.defaultWorkspace);
   const workspaceMigrationValue = workspaceMigrationMode === 'fixed' ? workspaceMigrationRoot.trim() : '';
   const workspaceMigrationChanged = workspaceMigrationValue !== fixedProjectWorkspace;
-  const workspaceMigrationCanSubmit = workspaceMigrationChanged && (workspaceMigrationMode === 'follow' || Boolean(workspaceMigrationRoot.trim()));
+  const workspaceMigrationCanSubmit = workspaceMigrationChanged
+    && (workspaceMigrationMode === 'follow' || Boolean(workspaceMigrationRoot.trim()));
+
+  const descriptionLength = draft.description.length;
+  const descriptionOverRecommended = descriptionLength > DESCRIPTION_RECOMMENDED_MAX;
 
   function saveProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,10 +204,15 @@ export function ProjectSettingsTab({
     setWorkspaceMigrationOpen(true);
   }, [project.effectiveWorkspaceRoot, project.workspaceRoot]);
 
-  async function copyProjectWorkspacePath() {
-    if (!workspaceRootLabel) return;
-    const ok = await copyTextToClipboard(workspaceRootLabel);
-    showComposerNotification(ok ? 'success' : 'warning', ok ? msg.workspace.pathCopied : msg.clipboard.copyFailed, undefined, { duration: ok ? 2500 : 4000 });
+  async function copyValue(value: string, successLabel: string) {
+    if (!value) return;
+    const ok = await copyTextToClipboard(value);
+    showComposerNotification(
+      ok ? 'success' : 'warning',
+      ok ? successLabel : msg.clipboard.copyFailed,
+      undefined,
+      { duration: ok ? 2200 : 4000 },
+    );
   }
 
   async function submitWorkspaceMigration(options: { createWorkspaceRoot?: boolean } = {}) {
@@ -185,10 +227,11 @@ export function ProjectSettingsTab({
         ...(options.createWorkspaceRoot ? { createWorkspaceRoot: true } : {}),
       }, project.version);
       onProjectUpdated(updated);
-      onUpdateDraft({ workspaceRoot: updated.workspaceRoot ?? '' });
       setWorkspaceMigrationOpen(false);
       setMissingWorkspaceRoot(null);
       void revalidateEnvOptions();
+      void revalidateEnvironments();
+      void revalidateTrust();
     } catch (err) {
       const missingRoot = getMissingWorkspaceRoot(err);
       if (missingRoot) {
@@ -202,36 +245,49 @@ export function ProjectSettingsTab({
     }
   }
 
-  async function toggleProjectPin() {
-    if (projectActionBusy) return;
-    setProjectActionBusy('pin');
+  async function toggleWorkspaceTrust() {
+    if (trustBusy || !fixedProjectWorkspace) return;
+    const nextTrusted = !workspaceTrust?.trusted;
+    setTrustBusy(true);
     onError(null);
     try {
-      const updated = project.pinnedAt
-        ? await unpinProject(project.id, project.version)
-        : await pinProject(project.id, project.version);
-      onProjectUpdated(updated);
+      const result = await setProjectWorkspaceTrust(project.id, nextTrusted);
+      await revalidateTrust(result.trust, { revalidate: false });
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     } finally {
-      setProjectActionBusy(null);
+      setTrustBusy(false);
+    }
+  }
+
+  async function removeWorktree(environmentId: string) {
+    if (removingEnvId) return;
+    setRemovingEnvId(environmentId);
+    onError(null);
+    try {
+      await removeExecutionEnvironment(environmentId);
+      await revalidateEnvironments();
+      showComposerNotification('success', pm.settings.worktreesRemoved, undefined, { duration: 2200 });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemovingEnvId(null);
     }
   }
 
   async function toggleProjectArchive() {
-    if (projectActionBusy) return;
-    setProjectActionBusy('archive');
+    if (archiveBusy) return;
+    setArchiveBusy(true);
     onError(null);
     try {
       const updated = project.status === 'archived'
         ? await restoreProject(project.id, project.version)
         : await archiveProject(project.id, project.version);
       onProjectUpdated(updated);
-      onUpdateDraft({ status: updated.status });
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));
     } finally {
-      setProjectActionBusy(null);
+      setArchiveBusy(false);
     }
   }
 
@@ -249,35 +305,88 @@ export function ProjectSettingsTab({
     }
   }
 
+  const createdLabel = formatDate(project.createdAt);
+  const updatedLabel = formatDate(project.updatedAt);
+
   return (
-    <div id="project-panel-settings" role="tabpanel" aria-labelledby="project-primary-tab-settings" className="grid min-h-full content-start gap-4 pb-1">
-      <form onSubmit={saveProject} onBlurCapture={onBlurCapture} className="grid content-start gap-4">
-        <section className="flex min-w-0 items-start justify-between gap-3 rounded-lg bg-surface-panel p-4 shadow-surface">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-fg">{pm.settings.summaryTitle}</h2>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-fg-muted">{pm.settings.summaryHint}</p>
+    <div
+      id="project-panel-settings"
+      role="tabpanel"
+      aria-labelledby="project-primary-tab-settings"
+      className="mx-auto w-full max-w-3xl space-y-6 pb-8 pt-1"
+    >
+      <form onSubmit={saveProject} onBlurCapture={onBlurCapture} className="space-y-6">
+        {/* Group 1: Basics */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between gap-3 px-0.5">
+            <h2 className="text-xs font-semibold tracking-wide text-fg-subtle">
+              {pm.settings.basicSection}
+            </h2>
+            {autosaveStatus === 'idle' ? (
+              <span className="text-xs text-fg-subtle">{pm.settings.autosaveHint}</span>
+            ) : (
+              <AutosaveStatus status={autosaveStatus} error={autosaveError} />
+            )}
           </div>
-          <div className="flex shrink-0 flex-col items-end gap-2">
-            <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', statusTone(draft.status))}>
-              {pm.settings.statuses[draft.status]}
-            </span>
-            <AutosaveStatus status={autosaveStatus} error={autosaveError} />
+          <div className="divide-y divide-edge-subtle rounded-xl bg-surface-panel shadow-surface">
+            <div className="p-4">
+              <label className="grid gap-1.5 text-sm">
+                <span className="font-medium text-fg-muted">{pm.settings.name}</span>
+                <input
+                  className={inputClass()}
+                  value={draft.name}
+                  onChange={(event) => onUpdateDraft({ name: event.target.value })}
+                />
+              </label>
+            </div>
+            <div className="p-4">
+              <label className="grid gap-1.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-fg-muted">{pm.settings.description}</span>
+                  <span
+                    className={cn(
+                      'text-xs tabular-nums',
+                      descriptionOverRecommended ? 'font-medium text-warning-fg' : 'text-fg-subtle',
+                    )}
+                  >
+                    {interpolate(pm.settings.descriptionCounter, {
+                      count: descriptionLength,
+                      max: DESCRIPTION_RECOMMENDED_MAX,
+                    })}
+                  </span>
+                </div>
+                <textarea
+                  className={inputClass(true)}
+                  value={draft.description}
+                  placeholder={pm.settings.descriptionPlaceholder}
+                  onChange={(event) => onUpdateDraft({ description: event.target.value })}
+                />
+                <span className="text-xs leading-5 text-fg-subtle">{pm.settings.descriptionHint}</span>
+              </label>
+            </div>
           </div>
         </section>
 
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="grid gap-4">
-            <section className="grid gap-4 rounded-lg bg-surface-panel p-4 shadow-surface">
-              <div>
-                <h2 className="text-sm font-semibold text-fg">{pm.settings.detailsTitle}</h2>
-                <p className="mt-1 text-sm leading-6 text-fg-muted">{pm.settings.detailsHint}</p>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label={pm.settings.name}>
-                  <input className={inputClass()} value={draft.name} onChange={(event) => onUpdateDraft({ name: event.target.value })} />
-                </Field>
-                <Field label={pm.settings.defaultAgent}>
-                  <Select className={inputClass()} value={draft.defaultAgentId} onChange={(event) => onUpdateDraft({ defaultAgentId: event.target.value }, true)}>
+        {/* Group 2: Agent & Workspace */}
+        <section className="space-y-2">
+          <h2 className="px-0.5 text-xs font-semibold tracking-wide text-fg-subtle">
+            {pm.settings.executionSection}
+          </h2>
+          <div className="divide-y divide-edge-subtle rounded-xl bg-surface-panel shadow-surface">
+            {/* Default Agent */}
+            <div className="p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-fg">{pm.settings.defaultAgent}</div>
+                  <p className="mt-0.5 text-xs leading-5 text-fg-muted">{pm.settings.defaultAgentHint}</p>
+                </div>
+                <div className="w-full shrink-0 sm:w-60">
+                  <Select
+                    className={inputClass()}
+                    aria-label={pm.settings.defaultAgent}
+                    value={draft.defaultAgentId}
+                    onChange={(event) => onUpdateDraft({ defaultAgentId: event.target.value }, true)}
+                  >
                     <SelectOption value="">{pm.settings.globalDefaultAgent}</SelectOption>
                     {agents.map((agent) => (
                       <SelectOption key={agent.id} value={agent.id}>
@@ -285,181 +394,280 @@ export function ProjectSettingsTab({
                       </SelectOption>
                     ))}
                   </Select>
-                  {connectableExternalKinds.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5" data-project-external-quick-connect>
-                      {connectableExternalKinds.map((kind) => {
-                        const busyKind = connectingExternalKind === kind;
-                        const label = externalRuntimeLabel(kind, 'short');
-                        return (
-                          <button
-                            key={kind}
-                            type="button"
-                            disabled={Boolean(connectingExternalKind)}
-                            onClick={() => void handleConnectExternalForProject(kind)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-base px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:border-edge-strong hover:bg-surface-hover hover:text-fg disabled:cursor-wait disabled:opacity-60"
-                          >
-                            <ExternalRuntimeAvatar kind={kind} size={14} />
-                            {busyKind ? (
-                              <Loader2 className="size-3 animate-spin" aria-hidden />
-                            ) : (
-                              <Plus className="size-3" aria-hidden />
-                            )}
-                            <span>
-                              {busyKind
-                                ? (zh ? `接入 ${label}…` : `Connecting ${label}…`)
-                                : (zh ? `接入 ${label} 并设为默认` : `Connect ${label} as default`)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : !hasConnectedExternalAgent ? (
-                    <button
-                      type="button"
-                      onClick={() => navigate('/capabilities/agents?tab=external')}
-                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
-                    >
-                      <span>{zh ? '接入本机 Claude Code / Codex / Antigravity 作为项目默认智能体' : 'Connect local Claude Code, Codex, or Antigravity for this project'}</span>
-                      <ArrowUpRight className="size-3" aria-hidden />
-                    </button>
-                  ) : null}
-                </Field>
-                <Field label={pm.settings.status}>
-                  {projectIsArchived ? (
-                    <div className="grid min-h-10 content-center rounded-md border border-edge bg-surface-inset px-3 text-sm text-fg-muted">
-                      {pm.settings.statuses.archived}
-                    </div>
-                  ) : (
-                    <Select className={inputClass()} value={draft.status === 'archived' ? 'active' : draft.status} onChange={(event) => onUpdateDraft({ status: event.target.value as ProjectStatus }, true)}>
-                      <SelectOption value="active">{pm.settings.statuses.active}</SelectOption>
-                      <SelectOption value="paused">{pm.settings.statuses.paused}</SelectOption>
-                    </Select>
-                  )}
-                </Field>
-                <Field label={pm.settings.description} hint={pm.settings.descriptionHint}>
-                  <textarea className={inputClass(true)} value={draft.description} onChange={(event) => onUpdateDraft({ description: event.target.value })} />
-                </Field>
-              </div>
-            </section>
-
-            <section className="grid gap-4 rounded-lg bg-surface-panel p-4 shadow-surface">
-              <div>
-                <h2 className="text-sm font-semibold text-fg">{pm.settings.projectGuidanceTitle}</h2>
-                <p className="mt-1 text-sm leading-6 text-fg-muted">{pm.settings.projectGuidanceHint}</p>
-              </div>
-              <Field label={pm.settings.brief} hint={pm.settings.briefHint}>
-                <textarea className={inputClass(true)} value={draft.brief} onChange={(event) => onUpdateDraft({ brief: event.target.value })} />
-              </Field>
-              <Field label={pm.settings.instructions} hint={pm.settings.instructionsHint}>
-                <textarea className={inputClass(true)} value={draft.instructions} onChange={(event) => onUpdateDraft({ instructions: event.target.value })} />
-              </Field>
-            </section>
-          </div>
-
-          <aside className="grid gap-4 xl:sticky xl:top-0">
-            <section className="grid gap-3 rounded-lg bg-surface-panel p-4 shadow-surface">
-              <div>
-                <h2 className="text-sm font-semibold text-fg">{pm.settings.workspaceRoot}</h2>
-                <p className="mt-1 text-xs leading-5 text-fg-subtle">{pm.settings.workspaceIndependentHint}</p>
-              </div>
-              <div className="grid gap-3 rounded-md border border-edge bg-surface-base p-3">
-                <span className="w-fit rounded-md bg-surface-inset px-2 py-0.5 text-xs font-medium text-fg-muted">
-                  {projectFollowsAgentWorkspace ? pm.settings.workspaceModeFollow : pm.settings.workspaceModeFixed}
-                </span>
-                <div className="break-all font-mono text-xs leading-5 text-fg" title={workspaceRootLabel}>
-                  {workspaceRootLabel}
                 </div>
+              </div>
+
+              {connectableExternalKinds.length > 0 ? (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5" data-project-external-quick-connect>
+                  <span className="text-xs text-fg-subtle">{pm.settings.detectedExternalLabel}</span>
+                  {connectableExternalKinds.map((kind) => {
+                    const busyKind = connectingExternalKind === kind;
+                    const label = externalRuntimeLabel(kind, 'short');
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        disabled={Boolean(connectingExternalKind)}
+                        onClick={() => void handleConnectExternalForProject(kind)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-base px-2.5 py-1 text-xs font-medium text-fg-muted transition-colors hover:border-edge-strong hover:bg-surface-hover hover:text-fg disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <ExternalRuntimeAvatar kind={kind} size={14} />
+                        {busyKind ? (
+                          <Loader2 className="size-3 animate-spin" aria-hidden />
+                        ) : (
+                          <Plus className="size-3" aria-hidden />
+                        )}
+                        <span>
+                          {interpolate(
+                            busyKind ? pm.settings.connectingExternal : pm.settings.connectExternalDefault,
+                            { label },
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : !cloudMode && !hasConnectedExternalAgent ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/capabilities/agents?tab=external')}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-fg-muted transition-colors hover:text-fg"
+                >
+                  <span>{pm.settings.connectExternalLink}</span>
+                  <ArrowUpRight className="size-3" aria-hidden />
+                </button>
+              ) : null}
+            </div>
+
+            {/* Project Workspace (Local Mode Only) */}
+            {!cloudMode ? (
+              <div className="p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-fg">{pm.settings.workspaceRoot}</span>
+                      <span className="rounded-md bg-surface-inset px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+                        {projectFollowsAgentWorkspace ? pm.settings.workspaceModeFollow : pm.settings.workspaceModeFixed}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 break-all font-mono text-xs leading-5 text-fg" title={workspaceRootLabel}>
+                      {workspaceRootLabel}
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-fg-subtle">
+                      {projectFollowsAgentWorkspace ? pm.settings.workspaceFollowHint : pm.settings.workspaceFixedHint}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-8 rounded-lg px-2.5 text-xs"
+                      onClick={() => void copyValue(workspaceRootLabel, msg.workspace.pathCopied)}
+                    >
+                      <Copy className="size-3.5" aria-hidden />
+                      {pm.settings.copyWorkspacePath}
+                    </Button>
+                    {projectRootFileResource && !projectFollowsAgentWorkspace ? (
+                      <WorkspaceOpenLocationMenu
+                        resourceId={projectRootFileResource.fileId}
+                        displayName={projectRootFileResource.name}
+                      />
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-8 rounded-lg px-2.5 text-xs"
+                      onClick={openWorkspaceMigration}
+                    >
+                      <FolderPlus className="size-3.5" aria-hidden />
+                      {pm.settings.changeWorkspace}
+                    </Button>
+                  </div>
+                </div>
+
                 {workspaceUnavailable ? (
-                  <div role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start gap-2 rounded-lg border border-warning-solid/30 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning-fg"
+                  >
                     <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    <span>
-                      {zh
-                        ? '当前绑定的目录已不存在或无法访问，请迁移到新目录以恢复项目对话。'
-                        : 'This folder is missing or inaccessible. Move the workspace to a valid folder to restore project chats.'}
-                    </span>
+                    <span>{pm.settings.workspaceUnavailable}</span>
                   </div>
                 ) : null}
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="ghost" className="rounded-lg" onClick={() => void copyProjectWorkspacePath()}>
-                    <Copy className="size-4" aria-hidden />
-                    {pm.settings.copyWorkspacePath}
-                  </Button>
-                  {projectRootFileResource ? (
-                    <WorkspaceOpenLocationMenu
-                      resourceId={projectRootFileResource.fileId}
-                      displayName={projectRootFileResource.name}
+
+                {managedWorktrees.length > 0 ? (
+                  <div
+                    data-project-managed-worktrees
+                    className="mt-3 space-y-2 rounded-lg border border-warning-solid/30 bg-warning-soft px-3 py-2.5 text-xs text-warning-fg"
+                  >
+                    <div>
+                      <div className="font-medium">
+                        {interpolate(pm.settings.worktreesTitle, { count: managedWorktrees.length })}
+                      </div>
+                      <p className="mt-0.5 leading-5 opacity-90">{pm.settings.worktreesHint}</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      {managedWorktrees.map((env) => (
+                        <div
+                          key={env.id}
+                          className="flex items-center justify-between gap-2 rounded-md bg-surface-panel/80 px-2.5 py-1.5 text-fg"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <GitBranch className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                            <span className="truncate font-mono text-[11px]" title={env.rootPath}>
+                              {env.branchName || env.rootPath}
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="h-7 shrink-0 px-2 text-xs text-danger-fg hover:bg-danger-soft"
+                            disabled={removingEnvId === env.id}
+                            onClick={() => void removeWorktree(env.id)}
+                          >
+                            {removingEnvId === env.id ? pm.settings.worktreesRemoving : pm.settings.worktreesRemove}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Workspace Trust (Bidirectional, Local Mode + Available Fixed Workspace Only) */}
+            {!cloudMode && fixedProjectWorkspace && !workspaceUnavailable ? (
+              <div className="flex items-center justify-between gap-4 p-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-fg">{pm.settings.trustTitle}</span>
+                    {workspaceTrust ? (
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[11px] font-medium',
+                          workspaceTrust.trusted
+                            ? 'bg-success-soft text-success-fg'
+                            : 'bg-warning-soft text-warning-fg',
+                        )}
+                      >
+                        {workspaceTrust.trusted ? pm.settings.trusted : pm.settings.untrusted}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-5 text-fg-muted">{pm.settings.trustHint}</p>
+                </div>
+                {workspaceTrustLoading && !workspaceTrust ? (
+                  <Skeleton className="h-6 w-10 shrink-0 rounded-full" />
+                ) : (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(workspaceTrust?.trusted)}
+                    aria-label={pm.settings.trustTitle}
+                    disabled={trustBusy || !workspaceTrust}
+                    onClick={() => void toggleWorkspaceTrust()}
+                    className={cn(
+                      'relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50',
+                      workspaceTrust?.trusted
+                        ? 'border-accent bg-accent'
+                        : 'border-edge bg-surface-inset',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'inline-block size-4 rounded-full bg-surface-panel shadow-sm transition-transform',
+                        workspaceTrust?.trusted ? 'translate-x-5' : 'translate-x-0.5',
+                      )}
                     />
-                  ) : null}
-                  <Button type="button" variant="secondary" className="rounded-lg" onClick={openWorkspaceMigration}>
-                    <FolderPlus className="size-4" aria-hidden />
-                    {pm.settings.migrateWorkspace}
-                  </Button>
-                </div>
+                  </button>
+                )}
               </div>
-            </section>
-
-            <section className="grid gap-3 rounded-lg bg-surface-panel p-4 shadow-surface">
-              <h2 className="text-sm font-semibold text-fg">{pm.settings.currentProjectTitle}</h2>
-              <div className="grid gap-2">
-                <SettingsMetaItem label={pm.settings.defaultAgent} value={selectedAgentLabel} />
-                <SettingsMetaItem label={pm.settings.pinState} value={projectIsPinned ? pm.settings.pinned : pm.settings.notPinned} />
-                <div className="grid grid-cols-2 gap-2">
-                  <SettingsMetaItem label={pm.settings.createdAt} value={formatDate(project.createdAt) || pm.common.never} />
-                  <SettingsMetaItem label={pm.settings.updatedAt} value={formatDate(project.updatedAt) || pm.common.never} />
-                </div>
-              </div>
-            </section>
-
-            <section className="grid gap-4 rounded-lg bg-surface-panel p-4 shadow-surface">
-              <div>
-                <h2 className="text-sm font-semibold text-fg">{pm.settings.managementTitle}</h2>
-                <p className="mt-1 text-xs leading-5 text-fg-subtle">{pm.settings.managementHint}</p>
-              </div>
-              <div className="grid gap-3">
-                <div className="grid gap-3 rounded-md border border-edge bg-surface-base p-3">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-medium text-fg">{projectIsPinned ? pm.settings.pinnedTitle : pm.settings.pinTitle}</h3>
-                    <p className="mt-1 text-xs leading-5 text-fg-subtle">{pm.settings.pinHint}</p>
-                  </div>
-                  <Button type="button" variant="ghost" className="w-fit rounded-lg" disabled={projectActionBusy === 'pin'} onClick={() => void toggleProjectPin()}>
-                    {projectIsPinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
-                    {projectIsPinned ? pm.settings.unpinProject : pm.settings.pinProject}
-                  </Button>
-                </div>
-                <div className="grid gap-3 rounded-md border border-edge bg-surface-base p-3">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-medium text-fg">{projectIsArchived ? pm.settings.restoreTitle : pm.settings.archiveTitle}</h3>
-                    <p className="mt-1 text-xs leading-5 text-fg-subtle">{projectIsArchived ? pm.settings.restoreHint : pm.settings.archiveHint}</p>
-                  </div>
-                  <Button type="button" variant={projectIsArchived ? 'primary' : 'ghost'} className="w-fit rounded-lg" disabled={projectActionBusy === 'archive'} onClick={() => void toggleProjectArchive()}>
-                    {projectIsArchived ? <RotateCcw className="size-4" aria-hidden /> : <Archive className="size-4" aria-hidden />}
-                    {projectIsArchived ? pm.settings.restoreProject : pm.settings.archiveProject}
-                  </Button>
-                </div>
-              </div>
-            </section>
-
-            <section className="grid gap-3 rounded-lg border border-red-500/20 bg-red-500/5 p-4">
-              <div>
-                <h2 className="text-sm font-semibold text-red-700 dark:text-red-300">{pm.settings.dangerTitle}</h2>
-                <p className="mt-1 text-xs leading-5 text-red-700/80 dark:text-red-200/80">{pm.settings.dangerHint}</p>
-              </div>
-              <Button type="button" variant="ghost" className="w-fit text-red-600 hover:bg-red-500/10 hover:text-red-700 focus-visible:ring-red-500 dark:text-red-400 dark:hover:text-red-300" onClick={() => setDeleteConfirmOpen(true)}>
-                <Trash2 className="size-4" aria-hidden />
-                {pm.settings.deleteConfirmAction}
-              </Button>
-            </section>
-          </aside>
-        </div>
+            ) : null}
+          </div>
+        </section>
       </form>
 
-      {/* Keep ProjectSkillsPanel outside <form onBlurCapture> so skill dialogs/inputs never trigger project autosave */}
-      <div ref={skillsSectionRef} id="project-settings-skills">
-        <Suspense fallback={<Skeleton className="h-44 rounded-lg" />}>
-          <ProjectSkillsPanel projectId={project.id} copy={pm.skills} />
-        </Suspense>
-      </div>
+      {/* Group 3: Lifecycle & Danger Zone (outside form to avoid autosave trigger) */}
+      <section className="space-y-2">
+        <h2 className="px-0.5 text-xs font-semibold tracking-wide text-fg-subtle">
+          {pm.settings.lifecycleSection}
+        </h2>
+        <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl bg-surface-panel shadow-surface">
+          <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-fg">
+                {projectIsArchived ? pm.settings.restoreTitle : pm.settings.archiveTitle}
+              </div>
+              <p className="mt-0.5 text-xs leading-5 text-fg-muted">
+                {projectIsArchived ? pm.settings.restoreHint : pm.settings.archiveHint}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant={projectIsArchived ? 'primary' : 'secondary'}
+              className="h-8 w-fit shrink-0 rounded-lg px-3 text-xs"
+              disabled={archiveBusy}
+              onClick={() => void toggleProjectArchive()}
+            >
+              {projectIsArchived ? <RotateCcw className="size-3.5" aria-hidden /> : <Archive className="size-3.5" aria-hidden />}
+              {projectIsArchived ? pm.settings.restoreProject : pm.settings.archiveProject}
+            </Button>
+          </div>
 
+          <div className="flex flex-col gap-3 bg-danger-soft/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-danger-fg">{pm.settings.dangerTitle}</div>
+              <p className="mt-0.5 text-xs leading-5 text-danger-fg/85">{pm.settings.dangerHint}</p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 w-fit shrink-0 rounded-lg border border-danger-solid/25 px-3 text-xs text-danger-fg hover:bg-danger-soft"
+              onClick={() => setDeleteConfirmOpen(true)}
+            >
+              <Trash2 className="size-3.5" aria-hidden />
+              {pm.settings.deleteConfirmAction}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Quiet Footer Metadata */}
+      <footer className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-fg-subtle">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>{pm.settings.projectIdLabel}:</span>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors hover:bg-surface-hover hover:text-fg"
+            onClick={() => void copyValue(project.id, pm.settings.idCopied)}
+            title={project.id}
+          >
+            <span>{project.id.length > 16 ? `${project.id.slice(0, 8)}…${project.id.slice(-4)}` : project.id}</span>
+            <Copy className="size-3" aria-hidden />
+          </button>
+          {project.slug ? (
+            <>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors hover:bg-surface-hover hover:text-fg"
+                onClick={() => void copyValue(project.slug, pm.settings.slugCopied)}
+                title={project.slug}
+              >
+                <span>{project.slug}</span>
+                <Copy className="size-3" aria-hidden />
+              </button>
+            </>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {createdLabel ? <span>{interpolate(pm.settings.createdAt, { time: createdLabel })}</span> : null}
+          {createdLabel && updatedLabel ? <span aria-hidden>·</span> : null}
+          {updatedLabel ? <span>{interpolate(pm.settings.updatedAt, { time: updatedLabel })}</span> : null}
+        </div>
+      </footer>
+
+      {/* Delete Project Confirm Dialog */}
       <Dialog.Root
         open={deleteConfirmOpen}
         onOpenChange={(open) => {
@@ -470,7 +678,7 @@ export function ProjectSettingsTab({
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
           <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-edge bg-surface-overlay p-5 shadow-float focus:outline-none">
             <div className="flex items-start gap-3">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-red-500/10 text-red-600 dark:text-red-400">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-danger-soft text-danger-fg">
                 <AlertCircle className="size-5" strokeWidth={1.75} aria-hidden />
               </span>
               <div className="min-w-0">
@@ -491,7 +699,7 @@ export function ProjectSettingsTab({
               <Button
                 type="button"
                 variant="ghost"
-                className="rounded-lg text-red-600 hover:bg-red-500/10 hover:text-red-700 focus-visible:ring-red-500 dark:text-red-400 dark:hover:text-red-300"
+                className="rounded-lg bg-danger-soft text-danger-fg hover:bg-danger-solid hover:text-white"
                 disabled={deletingProject}
                 onClick={() => void removeProject()}
               >
@@ -503,6 +711,7 @@ export function ProjectSettingsTab({
         </Dialog.Portal>
       </Dialog.Root>
 
+      {/* Change Workspace Dialog */}
       <Dialog.Root
         open={workspaceMigrationOpen}
         onOpenChange={(open) => {
@@ -513,7 +722,9 @@ export function ProjectSettingsTab({
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
           <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex h-[min(34rem,calc(100vh-2rem))] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
             <div className="shrink-0 border-b border-edge px-5 py-4">
-              <Dialog.Title className="text-base font-semibold text-fg">{pm.settings.workspaceMigrationTitle}</Dialog.Title>
+              <Dialog.Title className="text-base font-semibold text-fg">
+                {pm.settings.workspaceMigrationTitle}
+              </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm leading-6 text-fg-muted">
                 {pm.settings.workspaceMigrationDescription}
               </Dialog.Description>
@@ -522,7 +733,14 @@ export function ProjectSettingsTab({
               <div className="grid gap-2 text-sm">
                 <span className="font-medium text-fg-muted">{pm.settings.workspaceMode}</span>
                 <div className="grid gap-2 md:grid-cols-2">
-                  <label className={cn('flex min-h-10 items-start gap-2 rounded-md border px-3 py-2', workspaceMigrationMode === 'fixed' ? 'border-accent bg-accent-soft/40 text-fg' : 'border-edge bg-surface-base text-fg-muted')}>
+                  <label
+                    className={cn(
+                      'flex min-h-10 cursor-pointer items-start gap-2 rounded-md border px-3 py-2',
+                      workspaceMigrationMode === 'fixed'
+                        ? 'border-accent bg-accent-soft/40 text-fg'
+                        : 'border-edge bg-surface-base text-fg-muted',
+                    )}
+                  >
                     <input
                       type="radio"
                       className="mt-0.5 size-4"
@@ -532,10 +750,19 @@ export function ProjectSettingsTab({
                     />
                     <span className="min-w-0">
                       <span className="block font-medium">{pm.settings.workspaceModeFixed}</span>
-                      <span className="block text-xs leading-5 text-fg-subtle">{pm.settings.workspaceMigrationFixedHint}</span>
+                      <span className="block text-xs leading-5 text-fg-subtle">
+                        {pm.settings.workspaceMigrationFixedHint}
+                      </span>
                     </span>
                   </label>
-                  <label className={cn('flex min-h-10 items-start gap-2 rounded-md border px-3 py-2', workspaceMigrationMode === 'follow' ? 'border-accent bg-accent-soft/40 text-fg' : 'border-edge bg-surface-base text-fg-muted')}>
+                  <label
+                    className={cn(
+                      'flex min-h-10 cursor-pointer items-start gap-2 rounded-md border px-3 py-2',
+                      workspaceMigrationMode === 'follow'
+                        ? 'border-accent bg-accent-soft/40 text-fg'
+                        : 'border-edge bg-surface-base text-fg-muted',
+                    )}
+                  >
                     <input
                       type="radio"
                       className="mt-0.5 size-4"
@@ -561,7 +788,7 @@ export function ProjectSettingsTab({
                   autoFocus
                 />
               ) : null}
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-6 text-amber-800 dark:text-amber-200">
+              <div className="rounded-lg border border-warning-solid/30 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning-fg">
                 {pm.settings.workspaceMigrationImpact}
               </div>
               <div className="rounded-lg bg-surface-inset px-3 py-2 text-xs leading-5 text-fg-subtle">
@@ -574,7 +801,13 @@ export function ProjectSettingsTab({
                   {pm.common.cancel}
                 </Button>
               </Dialog.Close>
-              <Button type="button" variant="primary" className="rounded-lg" disabled={saving || !workspaceMigrationCanSubmit} onClick={() => void submitWorkspaceMigration()}>
+              <Button
+                type="button"
+                variant="primary"
+                className="rounded-lg"
+                disabled={saving || !workspaceMigrationCanSubmit}
+                onClick={() => void submitWorkspaceMigration()}
+              >
                 <FolderPlus className="size-4" aria-hidden />
                 {pm.settings.workspaceMigrationConfirm}
               </Button>
@@ -583,14 +816,20 @@ export function ProjectSettingsTab({
         </Dialog.Portal>
       </Dialog.Root>
 
-      <Dialog.Root open={Boolean(missingWorkspaceRoot)} onOpenChange={(open) => {
-        if (!open) setMissingWorkspaceRoot(null);
-      }}>
+      {/* Missing Workspace Folder Create Confirm Dialog */}
+      <Dialog.Root
+        open={Boolean(missingWorkspaceRoot)}
+        onOpenChange={(open) => {
+          if (!open) setMissingWorkspaceRoot(null);
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
           <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
             <div className="border-b border-edge px-5 py-4">
-              <Dialog.Title className="text-base font-semibold text-fg">{pm.settings.workspaceMissingTitle}</Dialog.Title>
+              <Dialog.Title className="text-base font-semibold text-fg">
+                {pm.settings.workspaceMissingTitle}
+              </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm leading-6 text-fg-muted">
                 {missingWorkspaceRoot
                   ? interpolate(pm.settings.workspaceMissingDescription, { workspace: missingWorkspaceRoot })
@@ -606,10 +845,25 @@ export function ProjectSettingsTab({
               </div>
             ) : null}
             <div className="flex justify-end gap-2 border-t border-edge px-5 py-4">
-              <Button type="button" variant="ghost" className="rounded-lg" onClick={() => { setMissingWorkspaceRoot(null); setWorkspaceMigrationOpen(true); }} disabled={saving}>
+              <Button
+                type="button"
+                variant="ghost"
+                className="rounded-lg"
+                onClick={() => {
+                  setMissingWorkspaceRoot(null);
+                  setWorkspaceMigrationOpen(true);
+                }}
+                disabled={saving}
+              >
                 {pm.settings.workspaceMissingBack}
               </Button>
-              <Button type="button" variant="primary" className="rounded-lg" onClick={() => void submitWorkspaceMigration({ createWorkspaceRoot: true })} disabled={saving}>
+              <Button
+                type="button"
+                variant="primary"
+                className="rounded-lg"
+                onClick={() => void submitWorkspaceMigration({ createWorkspaceRoot: true })}
+                disabled={saving}
+              >
                 <FolderPlus className="size-4" aria-hidden />
                 {pm.settings.workspaceMissingCreate}
               </Button>

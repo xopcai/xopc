@@ -57,6 +57,10 @@ export function fetchProjectSkill(projectId: string, skillKey: string): Promise<
   return fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/skills/${encodeURIComponent(skillKey)}`));
 }
 
+export function fetchProjectWorkspaceTrust(projectId: string): Promise<{ ok: true; trust: ProjectWorkspaceTrust }> {
+  return fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/workspace-trust`));
+}
+
 export function setProjectWorkspaceTrust(projectId: string, trusted: boolean): Promise<{ ok: true; trust: ProjectWorkspaceTrust }> {
   return fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/workspace-trust`), {
     method: 'PATCH',

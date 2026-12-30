@@ -86,11 +86,22 @@ describe('formatActiveProjectContextForPrompt', () => {
     expect(text).toContain('# Active Project');
     expect(text).toContain('Project: xopc');
     expect(text).toContain('Workspace root: /tmp/xopc');
-    expect(text).toContain('Ship the Project feature.');
-    expect(text).toContain('Keep work scoped to Project context.');
+    expect(text).toContain('Personal assistant runtime');
+    expect(text).not.toContain('## Project Instructions');
     expect(text).toContain('- Finish project context | state=active/running | priority=high');
     expect(text).toContain('- Project planning | agent=main | updated=2026-07-06T00:00:00.000Z');
     expect(text).toContain('- session_summary | updated=2026-07-06T01:00:00.000Z | Decided to keep Project separate from Agent and Model.');
+  });
+
+  it('falls back to legacy brief when description is empty', () => {
+    seedConversationFixtures();
+    const text = formatActiveProjectContextForPrompt({
+      project: { ...project, description: undefined, brief: 'Ship the Project feature.' },
+      activeTasks: [],
+      recentSessions: [],
+    });
+
+    expect(text).toContain('## Brief\nShip the Project feature.');
   });
 
   it('uses explicit empty markers when there are no active Tasks or sessions', () => {

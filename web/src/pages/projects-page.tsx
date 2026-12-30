@@ -318,7 +318,6 @@ export function ProjectsPage() {
 
   const filters: Array<{ id: ProjectFilter; label: string }> = [
     { id: 'active', label: t.statuses.active },
-    { id: 'paused', label: t.statuses.paused },
     { id: 'archived', label: t.statuses.archived },
     { id: 'all', label: t.all },
   ];
