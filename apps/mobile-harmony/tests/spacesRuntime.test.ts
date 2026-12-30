@@ -23,13 +23,13 @@ async function nodeSha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 describe('HarmonyOS Spaces runtime', () => {
-  it('uses the four-tab default after restoring an order from the old dock', () => {
+  it('uses the five-tab default after restoring an order from the old dock', () => {
     const layout = createEmptySpacesLayout();
     layout.mobileTabOrder = ['conversations', 'notes', 'library'];
 
     const resolved = resolveMobileTabLayout(layout, [], [], Date.now(), true);
 
-    expect(resolved.visibleBottomTabs).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(resolved.visibleBottomTabs).toEqual(['conversations', 'ada', 'notes', 'automations', 'more']);
     expect(resolved.relocatedCoreTabs).toEqual(['library']);
   });
 
@@ -78,6 +78,7 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(resolved.visibleBottomTabs).toEqual([
       'ada',
       'conversations',
+      'automations',
       pinnedSpaceTabId('morning-brief'),
       pinnedSpaceTabId('work-focus'),
     ]);
@@ -90,7 +91,7 @@ describe('HarmonyOS Spaces runtime', () => {
       ['evening-journal'],
       wedMorningMs,
     );
-    expect(attentionResolved.visibleBottomTabs[3]).toBe(pinnedSpaceTabId('evening-journal'));
+    expect(attentionResolved.visibleBottomTabs[4]).toBe(pinnedSpaceTabId('evening-journal'));
   });
 
   it('matches cross-midnight schedule windows accurately', () => {
@@ -355,7 +356,7 @@ describe('HarmonyOS Spaces runtime', () => {
       Date.now(),
       true,
     );
-    expect(resolved.relocatedCoreTabs).toEqual(['conversations', 'notes']);
-    expect(resolved.visibleBottomTabs).toEqual(['library', 'ada', 'more']);
+    expect(resolved.relocatedCoreTabs).toEqual(['conversations', 'notes', 'library']);
+    expect(resolved.visibleBottomTabs).toEqual(['automations', 'ada', 'more']);
   });
 });

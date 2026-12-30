@@ -7,7 +7,7 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
-import { xopcToast } from '../common/dialogActions';
+import { xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_EXIT_MS,
   XOPC_MOTION_MICRO_MS,
@@ -51,8 +51,11 @@ import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
+import { XopcConnectAppsSheet } from './ConnectAppsSheet';
 import { XopcSessionsViewModel } from '../viewmodel/sessionsViewModel';
 import { XopcSidebarDisplayViewModel } from '../viewmodel/sidebarDisplayViewModel';
+import { XopcConnectAppsViewModel } from '../viewmodel/connectAppsViewModel';
+import { cloudRuntimeModel, XopcCloudRuntimeViewModel } from '../viewmodel/cloudRuntimeViewModel';
 import { XopcSidebarGroupBy, XopcSidebarSessionFilter, XopcSidebarSortBy } from '../common/sidebarPreferences';
 import { XopcSessionItem } from '../model/chat';
 import { XopcFloatingTabBar } from './FloatingTabBar';
@@ -193,12 +196,28 @@ export struct XopcHomeView {
   @Local profileOptions: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
   @Local colors: XopcThemeColors = appThemeColors;
   @Local connection: XopcConnectionViewModel = connectionModel;
+  @Local cloudRuntime: XopcCloudRuntimeViewModel = cloudRuntimeModel;
+  @Local connectApps: XopcConnectAppsViewModel = new XopcConnectAppsViewModel();
+  @Local connectAppsOpen: boolean = false;
+  @Local connectAppsView: string = 'discover';
+  private pendingConnectAppsPrompt: string = '';
   @Local capture: XopcNoteRecordingCapture = noteRecordingCapture;
   @Local recordingViewportWidth: number = 0;
   @Local sidebarOpen: boolean = false;
   @Local sidebarMounted: boolean = false;
   @Local sidebarProgress: number = 0;
   @Computed get sidebarWidth(): number { return Math.min(this.recordingViewportWidth * 0.84, 350); }
+  @Computed get sidebarUserDisplayName(): string {
+    if (this.connection.activeIsCloud) {
+      const cloudName = this.cloudRuntime.displayName.trim();
+      if (cloudName.length > 0) return cloudName;
+      const cloudEmail = this.cloudRuntime.email.trim();
+      if (cloudEmail.length > 0) return cloudEmail;
+    }
+    const gatewayName = this.connection.gatewayName.trim();
+    if (gatewayName.length > 0) return gatewayName;
+    return 'XOPC';
+  }
   private sidebarDragging: boolean = false;
   private sidebarGestureSuppressedUntilMs: number = 0;
   private sidebarTransition: number = 0;
@@ -208,6 +227,7 @@ export struct XopcHomeView {
   private adaStack: NavPathStack = new NavPathStack();
   private conversationsStack: NavPathStack = new NavPathStack();
   private notesStack: NavPathStack = new NavPathStack();
+  private automationsStack: NavPathStack = new NavPathStack();
   private libraryStack: NavPathStack = new NavPathStack();
   private moreStack: NavPathStack = new NavPathStack();
   private pinnedSpaceStack: NavPathStack = new NavPathStack();
@@ -215,12 +235,14 @@ export struct XopcHomeView {
   @Local adaDepth: number = 0;
   @Local conversationsDepth: number = 0;
   @Local notesDepth: number = 0;
+  @Local automationsDepth: number = 0;
   @Local libraryDepth: number = 0;
   @Local moreDepth: number = 0;
   @Local pinnedSpaceDepth: number = 0;
   @Local adaTopRoute: string = '';
   @Local conversationsTopRoute: string = '';
   @Local notesTopRoute: string = '';
+  @Local automationsTopRoute: string = '';
   @Local libraryTopRoute: string = '';
   @Local moreTopRoute: string = '';
   @Local ordinaryRootId: string = '';
@@ -262,6 +284,7 @@ export struct XopcHomeView {
   @Local adaScrollRevision: number = 0;
   @Local conversationsScrollRevision: number = 0;
   @Local notesScrollRevision: number = 0;
+  @Local automationsScrollRevision: number = 0;
   @Local libraryScrollRevision: number = 0;
 
   // Isolated Ada (L0) state vs ordinary session-chat (L1) & project-chat (L1) state
@@ -308,6 +331,7 @@ export struct XopcHomeView {
   @Computed get activeStackDepth(): number {
     if (this.selectedTab === 'conversations') return this.conversationsDepth;
     if (this.selectedTab === 'notes') return this.notesDepth;
+    if (this.selectedTab === 'automations') return this.automationsDepth;
     if (this.selectedTab === 'library') return this.libraryDepth;
     if (this.selectedTab === 'more') return this.moreDepth;
     if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceDepth;
@@ -317,6 +341,7 @@ export struct XopcHomeView {
   @Computed get detailRoute(): string {
     if (this.selectedTab === 'conversations') return this.conversationsTopRoute;
     if (this.selectedTab === 'notes') return this.notesTopRoute;
+    if (this.selectedTab === 'automations') return this.automationsTopRoute;
     if (this.selectedTab === 'library') return this.libraryTopRoute;
     if (this.selectedTab === 'more') return this.moreTopRoute;
     if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceTopRoute;
@@ -439,6 +464,7 @@ export struct XopcHomeView {
   private stackFor(tab: XopcMobileTab): NavPathStack {
     if (tab === 'conversations') return this.conversationsStack;
     if (tab === 'notes') return this.notesStack;
+    if (tab === 'automations') return this.automationsStack;
     if (tab === 'library') return this.libraryStack;
     if (tab === 'more') return this.moreStack;
     if (isPinnedSpaceTab(tab)) return this.pinnedSpaceStack;
@@ -476,6 +502,9 @@ export struct XopcHomeView {
     } else if (tab === 'notes') {
       this.notesDepth = depth;
       this.notesTopRoute = depth > 0 ? topName : '';
+    } else if (tab === 'automations') {
+      this.automationsDepth = depth;
+      this.automationsTopRoute = depth > 0 ? topName : '';
     } else if (tab === 'more') {
       this.moreDepth = depth;
       this.moreTopRoute = depth > 0 ? topName : '';
@@ -484,7 +513,7 @@ export struct XopcHomeView {
       this.libraryTopRoute = depth > 0 ? topName : '';
     }
     if (this.adaTopRoute !== 'session-chat' && this.conversationsTopRoute !== 'session-chat'
-      && this.notesTopRoute !== 'session-chat'
+      && this.notesTopRoute !== 'session-chat' && this.automationsTopRoute !== 'session-chat'
       && this.libraryTopRoute !== 'session-chat' && this.moreTopRoute !== 'session-chat') {
       this.sessionChatId = '';
     }
@@ -672,6 +701,7 @@ export struct XopcHomeView {
     this.attachStackInterception('ada', this.adaStack);
     this.attachStackInterception('conversations', this.conversationsStack);
     this.attachStackInterception('notes', this.notesStack);
+    this.attachStackInterception('automations', this.automationsStack);
     this.attachStackInterception('library', this.libraryStack);
     this.attachStackInterception('more', this.moreStack);
     this.tabNav.selectedTab = this.selectedTab;
@@ -715,7 +745,7 @@ export struct XopcHomeView {
           }
           return true;
         }
-        if (target === 'tab' && ['ada', 'conversations', 'notes', 'library', 'more'].includes(tab)) {
+        if (target === 'tab' && ['ada', 'conversations', 'notes', 'automations', 'library', 'more'].includes(tab)) {
           this.selectTab(tab as XopcMobileTab);
           return true;
         }
@@ -783,6 +813,7 @@ export struct XopcHomeView {
     void this.restoreStartupConversationState();
     void this.restoreInitialChat();
     void this.refreshSpaces();
+    void this.connectApps.load();
     this.attentionTimer = setInterval((): void => {
       if (!this.layout.foreground) return;
       if (realtimeClient.currentState() !== 'connected') {
@@ -870,6 +901,7 @@ export struct XopcHomeView {
     this.refreshAssistantUnread();
     void this.restoreInitialChat();
     void this.refreshSpaces();
+    void this.connectApps.load(true);
   }
 
   private resetForGatewaySwitch(): void {
@@ -881,6 +913,7 @@ export struct XopcHomeView {
     this.adaStack.clear(false);
     this.conversationsStack.clear(false);
     this.notesStack.clear(false);
+    this.automationsStack.clear(false);
     this.libraryStack.clear(false);
     this.moreStack.clear(false);
     this.pinnedSpaceStack.clear(false);
@@ -896,6 +929,10 @@ export struct XopcHomeView {
     this.sidebarMounted = false;
     this.sidebarProgress = 0;
     this.sidebarDragging = false;
+    this.connectAppsOpen = false;
+    this.connectAppsView = 'discover';
+    this.pendingConnectAppsPrompt = '';
+    this.connectApps.reset();
     this.selectedTab = 'conversations';
     this.tabNav.selectedTab = 'conversations';
     this.ordinaryRootId = '';
@@ -905,11 +942,13 @@ export struct XopcHomeView {
     this.adaDepth = 0;
     this.conversationsDepth = 0;
     this.notesDepth = 0;
+    this.automationsDepth = 0;
     this.libraryDepth = 0;
     this.moreDepth = 0;
     this.adaTopRoute = '';
     this.conversationsTopRoute = '';
     this.notesTopRoute = '';
+    this.automationsTopRoute = '';
     this.libraryTopRoute = '';
     this.moreTopRoute = '';
     this.tabTopEntries.clear();
@@ -937,6 +976,7 @@ export struct XopcHomeView {
 
   private dockSearchLabel(): Resource {
     if (this.selectedTab === 'notes') return $r('app.string.search_notes');
+    if (this.selectedTab === 'automations') return $r('app.string.search_automations');
     if (this.selectedTab === 'library') return $r('app.string.dock_search_files');
     if (isPinnedSpaceTab(this.selectedTab)) return $r('app.string.dock_search_page');
     return $r('app.string.dock_search_features');
@@ -1054,6 +1094,7 @@ export struct XopcHomeView {
       if (tab === 'ada') this.adaScrollRevision++;
       else if (tab === 'conversations') this.conversationsScrollRevision++;
       else if (tab === 'notes') this.notesScrollRevision++;
+      else if (tab === 'automations') this.automationsScrollRevision++;
       else if (tab === 'library') this.libraryScrollRevision++;
     }
   }
@@ -1297,6 +1338,7 @@ export struct XopcHomeView {
       this.sidebarMounted = true;
     }
     void this.loadSidebarDisplay();
+    void this.connectApps.load();
   }
 
   private currentAssistantConversationId(): string {
@@ -2295,6 +2337,7 @@ export struct XopcHomeView {
 
   private moreShortcutForPage(page: string): XopcReplaceableMobileTab | undefined {
     if (page === 'notes-list') return 'notes';
+    if (page === 'automations') return 'automations';
     if (page === 'library') return 'library';
     return undefined;
   }
@@ -2306,12 +2349,14 @@ export struct XopcHomeView {
 
   private moreShortcutLabel(target: XopcReplaceableMobileTab): Resource {
     if (target === 'notes') return $r('app.string.notes');
+    if (target === 'automations') return $r('app.string.automations');
     if (target === 'library') return $r('app.string.library_title');
     return $r('app.string.conversations');
   }
 
   private moreShortcutIcon(target: XopcReplaceableMobileTab): Resource {
     if (target === 'notes') return $r('app.media.more_notes');
+    if (target === 'automations') return $r('app.media.more_automations');
     if (target === 'library') return $r('app.media.more_library');
     return $r('app.media.chat_dock_conversations');
   }
@@ -2448,6 +2493,28 @@ export struct XopcHomeView {
   }
 
   @Builder
+  automationsTabStack() {
+    Navigation(this.automationsStack) {
+      XopcWorkspaceView({
+        section: 'automations',
+        heading: $r('app.string.automations'),
+        rootTab: true,
+        activePage: this.selectedTab === 'automations' && this.automationsDepth === 0 && this.layout.foreground,
+        bottomChromeInset: this.tabContentBottomInset,
+        dockSearchQuery: this.selectedTab === 'automations' ? this.dockSearchQuery : '',
+        scrollTopRevision: this.automationsScrollRevision,
+        onOpenSidebar: (): void => { this.openSidebar(); },
+        onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
+      })
+    }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
+      .width('100%').height('100%').backgroundColor(this.colors.surface)
+      .visibility(this.selectedTab === 'automations' ? Visibility.Visible : Visibility.Hidden)
+      .zIndex(this.selectedTab === 'automations' ? 2 : 0)
+      .hitTestBehavior(this.selectedTab === 'automations' ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.selectedTab === 'automations' && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
+  }
+
+  @Builder
   libraryTabStack() {
     Navigation(this.libraryStack) {
       XopcSpaceLibraryView({
@@ -2524,6 +2591,23 @@ export struct XopcHomeView {
       .accessibilityLevel(isPinnedSpaceTab(this.selectedTab) && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
   }
 
+  @Builder
+  connectAppsSheet() {
+    XopcConnectAppsSheet({
+      store: this.connectApps,
+      activeView: this.connectAppsView,
+      onActiveViewChange: (view: string): void => { this.connectAppsView = view; },
+      onClose: (): void => {
+        this.connectAppsOpen = false;
+        this.connectAppsView = 'discover';
+      },
+      onUseInChat: (prompt: string): void => {
+        this.pendingConnectAppsPrompt = prompt;
+        this.connectAppsOpen = false;
+      },
+    })
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -2531,6 +2615,7 @@ export struct XopcHomeView {
           this.adaTabStack()
           this.conversationsTabStack()
           this.notesTabStack()
+          this.automationsTabStack()
           this.libraryTabStack()
           this.moreTabStack()
           this.pinnedSpaceTabStack()
@@ -2619,6 +2704,15 @@ export struct XopcHomeView {
             unreadVersion: this.assistant.unreadVersion,
             unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
             display: this.sidebarDisplay,
+            userDisplayName: this.sidebarUserDisplayName,
+            connectedPreviewItems: this.connectApps.previewItems,
+            connectedAppsCount: this.connectApps.connectedTotalCount,
+            onOpenConnectApps: (): void => {
+              this.closeSidebar();
+              this.connectAppsView = 'discover';
+              this.connectAppsOpen = true;
+              void this.connectApps.load(true);
+            },
             onMarkRead: (id: string, transcriptId: string, seq: number): void => {
               void this.assistant.markConversationRead(id, transcriptId, seq);
             },
@@ -2741,6 +2835,24 @@ export struct XopcHomeView {
         swipeState: this.unreadSwipeState,
         assistantName: this.assistant.record?.displayName ?? 'Ada',
       })
+      Column().width(0).height(0)
+        .bindSheet($$this.connectAppsOpen, this.connectAppsSheet, xopcSheetOptions('immersive', {
+          backgroundColor: this.colors.surface,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.RESIZE_ONLY,
+          onWillDismiss: (action: DismissSheetAction): void => {
+            if (action.reason === DismissReason.PRESS_BACK && this.connectAppsView === 'installed') {
+              this.connectAppsView = 'discover';
+              return;
+            }
+            action.dismiss();
+          },
+          onDisappear: (): void => {
+            this.connectAppsView = 'discover';
+            const prompt = this.pendingConnectAppsPrompt;
+            this.pendingConnectAppsPrompt = '';
+            if (prompt) void this.openOrdinaryChat('', prompt, false);
+          },
+        }))
     }.width('100%').height('100%')
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);

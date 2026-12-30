@@ -18,7 +18,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -34,21 +36,37 @@ internal fun MoreCardMenu(
   visible: MutableTransitionState<Boolean>,
   onDismiss: () -> Unit,
   alignToStart: Boolean = false,
+  alignToEnd: Boolean = false,
   menuWidth: Dp = 228.dp,
   bottomClearance: Dp = 8.dp,
+  containerColor: Color = MaterialTheme.colorScheme.surface,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   if (!visible.currentState && !visible.targetState) return
   val density = LocalDensity.current
-  val position = remember(density, alignToStart, bottomClearance) {
-    with(density) { MoreCardMenuPosition(6.dp.roundToPx(), 8.dp.roundToPx(), alignToStart, bottomClearance.roundToPx()) }
+  val position = remember(density, alignToStart, alignToEnd, bottomClearance) {
+    with(density) {
+      MoreCardMenuPosition(
+        gap = 6.dp.roundToPx(),
+        margin = 8.dp.roundToPx(),
+        alignToStart = alignToStart,
+        alignToEnd = alignToEnd,
+        bottomClearance = bottomClearance.roundToPx(),
+      )
+    }
   }
   val motionAllowed = rememberMotionAllowed()
   val enterTime = xopcMotionDuration(XopcMotionTokens.ExitMs, motionAllowed)
   val exitTime = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)
+  val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-    val origin = remember(alignToStart) {
-      androidx.compose.ui.graphics.TransformOrigin(if (alignToStart) 0f else 1f, 0f)
+    val origin = remember(alignToStart, alignToEnd, isRtl) {
+      val pivotX = when {
+        alignToStart -> if (isRtl) 1f else 0f
+        alignToEnd -> if (isRtl) 0f else 1f
+        else -> 0.5f
+      }
+      androidx.compose.ui.graphics.TransformOrigin(pivotX, 0f)
     }
     AnimatedVisibility(
       visibleState = visible,
@@ -67,7 +85,7 @@ internal fun MoreCardMenu(
     ) {
       Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
       ) {
         Column(Modifier.width(menuWidth).verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
       }
@@ -79,6 +97,7 @@ private class MoreCardMenuPosition(
   private val gap: Int,
   private val margin: Int,
   private val alignToStart: Boolean,
+  private val alignToEnd: Boolean,
   private val bottomClearance: Int,
 ) : PopupPositionProvider {
   override fun calculatePosition(
@@ -87,9 +106,9 @@ private class MoreCardMenuPosition(
     val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(0)
     val maxY = (windowSize.height - popupContentSize.height - bottomClearance).coerceAtLeast(0)
     val x = when {
-      !alignToStart -> anchorBounds.center.x - popupContentSize.width / 2
-      layoutDirection == LayoutDirection.Rtl -> anchorBounds.right - popupContentSize.width
-      else -> anchorBounds.left
+      alignToStart -> if (layoutDirection == LayoutDirection.Rtl) anchorBounds.right - popupContentSize.width else anchorBounds.left
+      alignToEnd -> if (layoutDirection == LayoutDirection.Rtl) anchorBounds.left else anchorBounds.right - popupContentSize.width
+      else -> anchorBounds.center.x - popupContentSize.width / 2
     }
     val above = anchorBounds.top - gap - popupContentSize.height
     val below = anchorBounds.bottom + gap

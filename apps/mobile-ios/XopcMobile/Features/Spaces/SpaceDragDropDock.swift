@@ -231,6 +231,12 @@ struct SpaceDragDropDock: View {
         case .notes:
             Image(systemName: "note.text")
                 .font(.caption.weight(.semibold))
+        case .automations:
+            Image("MoreAutomations")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
         case .library:
             Image("ChatDockLibrary")
                 .renderingMode(.template)
@@ -262,6 +268,7 @@ struct SpaceDragDropDock: View {
         case .ada: "Ada"
         case .conversations: nativeLabel(.conversations)
         case .notes: nativeLabel(.notes)
+        case .automations: nativeLabel(.automations)
         case .library: nativeLabel(.library)
         case .more: "More"
         case let .pinnedSpace(spaceID):
@@ -273,6 +280,7 @@ struct SpaceDragDropDock: View {
         switch tab {
         case .conversations: isZh ? "对话" : "Chats"
         case .notes: isZh ? "笔记" : "Notes"
+        case .automations: isZh ? "自动化" : "Automations"
         case .library: isZh ? "资料库" : "Library"
         }
     }

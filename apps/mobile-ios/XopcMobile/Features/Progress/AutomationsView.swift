@@ -4,13 +4,19 @@ import SwiftUI
 
 struct AutomationsView: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: GatewayConfiguration
     let onOpenConversation: (String, String, String) -> Void
+    var onOpenSidebar: (() -> Void)?
+    var onOpenDetail: ((String) -> Void)?
+    var retapToken = 0
+    var dockSearchQuery: String?
+    var dockSearchClearance: CGFloat = 0
 
     @State private var items: [AutomationRecord] = []
     @AppStorage("navigation.automation-filter") private var filter = "all"
-    @State private var pagerProgress = PageScrollProgress()
+    @State private var filterMenuOpen = false
     @State private var searchText = ""
     @State private var searchOpen = false
     @State private var examplesOpen = false
@@ -21,41 +27,57 @@ struct AutomationsView: View {
     @State private var isLoading = true
     @State private var error: String?
 
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var activeSearchQuery: String {
+        (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
-        MobilePagePager(pages: filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
-            automationsList(for: page)
+        ScrollViewReader { proxy in
+            automationsList(for: filter)
+                .onChange(of: retapToken) { _, _ in
+                    if reduceMotion {
+                        proxy.scrollTo("automations-top", anchor: .top)
+                    } else {
+                        withAnimation { proxy.scrollTo("automations-top", anchor: .top) }
+                    }
+                }
         }
-        .accessibilityIdentifier("automations-pager")
         .background(mobileTheme.canvas)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SegmentedTabs(options: filterOptions, selected: filter, label: "筛选", minimumSegmentWidth: 56,
-                          swipeToSelect: true, pagerProgress: pagerProgress)
-            { next in
-                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
-            }
-            .accessibilityIdentifier("automation-filter-tabs")
-            .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
-            .background(mobileTheme.canvas)
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PageBottomSearchBar(
-                "搜索自动化",
-                expanded: $searchOpen,
-                query: $searchText,
-                openID: "automation-open-search",
-                inputID: "automation-search",
-                clearID: "automation-search-clear",
-                closeID: "automation-open-search-close"
-            )
+            if dockSearchQuery == nil {
+                PageBottomSearchBar(
+                    "搜索自动化",
+                    expanded: $searchOpen,
+                    query: $searchText,
+                    openID: "automation-open-search",
+                    inputID: "automation-search",
+                    clearID: "automation-search-clear",
+                    closeID: "automation-open-search-close"
+                )
+            } else {
+                Color.clear.frame(height: dockSearchClearance)
+            }
         }
         .task { await load() }
         .mobilePlainPageTitle(Text("自动化"))
-        .mobileSearchBack(searchOpen || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+        .mobileSearchBack(dockSearchQuery == nil && (searchOpen || !activeSearchQuery.isEmpty)) {
             searchOpen = false
             searchText = ""
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if let onOpenSidebar {
+                ToolbarItem(placement: .topBarLeading) {
+                    MobileHeaderIconButton("侧栏", systemImage: "line.3.horizontal", size: 44, action: onOpenSidebar)
+                        .accessibilityIdentifier("automations-header-sidebar")
+                }
+                .mobileTransparentToolbarItem()
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                filterMenuButton
                 MobileHeaderIconButton("新建自动化", systemImage: "plus", tone: .accent) {
                     searchOpen = false
                     setupPrompt = ""
@@ -77,16 +99,95 @@ struct AutomationsView: View {
         .alert("无法读取自动化", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
 
+    private var filterMenuButton: some View {
+        Button {
+            filterMenuOpen.toggle()
+        } label: {
+            MobileHeaderIconLabel(
+                systemImage: "line.3.horizontal.decrease",
+                tone: filter == "all" ? .neutral : .accent
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: isZh ? "筛选自动化" : "Filter automations"))
+        .accessibilityIdentifier("automation-filter-button")
+        .popover(isPresented: $filterMenuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            filterPopoverContent
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var filterPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(filterOptions) { option in
+                let isSelected = filter == option.id
+                let subtitle = filterCountSubtitle(for: option.id)
+                Button {
+                    filter = option.id
+                    filterMenuOpen = false
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .opacity(isSelected ? 1 : 0)
+                            .frame(width: 20, height: 22)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.title)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(mobileTheme.foreground)
+                            if let subtitle {
+                                Text(verbatim: subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(mobileTheme.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier(option.accessibilityID)
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(minWidth: 216)
+        .background(mobileTheme.panel)
+        .accessibilityIdentifier("automation-filter-menu")
+    }
+
+    private func filterCountSubtitle(for key: String) -> String? {
+        guard key != "all" else { return nil }
+        let count = items.filter { matchesFilter($0, pageFilter: key) }.count
+        if count == 0 {
+            return isZh ? "暂无自动化" : "No automations"
+        }
+        if isZh {
+            return "\(count) 个自动化"
+        }
+        return count == 1 ? "1 automation" : "\(count) automations"
+    }
+
     private func automationsList(for pageFilter: String) -> some View {
         let visible = visibleItems(for: pageFilter)
         return List {
+            Color.clear
+                .frame(height: 0)
+                .id("automations-top")
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             if isLoading, items.isEmpty {
                 ProgressListSkeleton()
-            } else if visible.isEmpty, pageFilter != "all" || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if visible.isEmpty, pageFilter != "all" || !activeSearchQuery.isEmpty {
                 VStack(spacing: 8) {
                     Text("没有匹配的自动化").foregroundStyle(mobileTheme.secondary)
                     Button("清除筛选") {
-                        MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = "all" }
+                        filter = "all"
                         searchText = ""
                     }
                 }
@@ -97,7 +198,7 @@ struct AutomationsView: View {
                     automationRow(automation)
                 }
             }
-            if !isLoading, error == nil, pageFilter == "all", searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !isLoading, error == nil, pageFilter == "all", activeSearchQuery.isEmpty {
                 automationExamplesRows
             }
         }
@@ -109,7 +210,11 @@ struct AutomationsView: View {
     private func automationRow(_ automation: AutomationRecord) -> some View {
         ZStack(alignment: .topTrailing) {
             Button {
-                selectedAutomationID = automation.id
+                if let onOpenDetail {
+                    onOpenDetail(automation.id)
+                } else {
+                    selectedAutomationID = automation.id
+                }
             } label: {
                 AutomationListRow(automation: automation)
                     .padding(.trailing, 38)
@@ -163,15 +268,17 @@ struct AutomationsView: View {
         ]
     }
 
-    private func visibleItems(for pageFilter: String) -> [AutomationRecord] {
-        searchedItems.filter { item in
-            switch pageFilter {
-            case "enabled": item.enabled
-            case "paused": !item.enabled
-            case "attention": ["failed", "timeout", "timed_out"].contains(item.state?.lastRunStatus ?? "")
-            default: true
-            }
+    private func matchesFilter(_ item: AutomationRecord, pageFilter: String) -> Bool {
+        switch pageFilter {
+        case "enabled": item.enabled
+        case "paused": !item.enabled
+        case "attention": ["failed", "timeout", "timed_out"].contains(item.state?.lastRunStatus ?? "")
+        default: true
         }
+    }
+
+    private func visibleItems(for pageFilter: String) -> [AutomationRecord] {
+        searchedItems.filter { matchesFilter($0, pageFilter: pageFilter) }
     }
 
     @MainActor private func toggle(_ automation: AutomationRecord) async {
@@ -199,7 +306,7 @@ struct AutomationsView: View {
     }
 
     private var searchedItems: [AutomationRecord] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = activeSearchQuery
         guard !query.isEmpty else { return items }
         return items.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }

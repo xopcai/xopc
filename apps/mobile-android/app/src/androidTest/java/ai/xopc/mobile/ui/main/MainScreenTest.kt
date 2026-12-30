@@ -2104,7 +2104,14 @@ class MainScreenTest {
 
   private fun openConversationHistory() {
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-history").performClick()
+    composeTestRule.onNodeWithTag("chat-sidebar-search").performClick()
+    Espresso.closeSoftKeyboard()
+    composeTestRule.waitForIdle()
+    if (composeTestRule.onAllNodesWithTag("conversations-clear").fetchSemanticsNodes().isNotEmpty()) {
+      composeTestRule.onNodeWithTag("conversations-clear")
+        .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+      composeTestRule.waitForIdle()
+    }
   }
 
   private fun selectCapability(category: String) {
@@ -2113,10 +2120,7 @@ class MainScreenTest {
     }
     val more = composeTestRule.onNodeWithTag("more-list")
     if (composeTestRule.onAllNodesWithTag("more-list").fetchSemanticsNodes().isEmpty()) {
-      if (composeTestRule.onAllNodesWithTag("chat-sidebar").fetchSemanticsNodes().isEmpty()) {
-        composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-      }
-      composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
+      composeTestRule.onNodeWithTag("floating-tab-more").performClick()
     }
     val entry = "more-capability-$category"
     more.performScrollToNode(hasTestTag(entry))
@@ -2740,27 +2744,22 @@ class MainScreenTest {
     search.assertIsDisplayed()
     val toolbar = composeTestRule.onNodeWithTag("chat-sidebar-toolbar").fetchSemanticsNode().boundsInRoot
     val newChat = composeTestRule.onNodeWithTag("chat-sidebar-new").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val connectApps = composeTestRule.onNodeWithTag("chat-sidebar-connect-apps").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     val searchBounds = search.fetchSemanticsNode().boundsInRoot
+    val displayOptionsBounds = composeTestRule.onNodeWithTag("chat-sidebar-display-options").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     val sidebarSettings = composeTestRule.onNodeWithTag("chat-sidebar-settings").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     assertEquals(toolbar.left, newChat.left, 1f)
-    assertTrue(newChat.width < toolbar.width / 2 && newChat.right < searchBounds.left)
-    assertEquals(newChat.center.y, searchBounds.center.y, 1f)
-    assertEquals(searchBounds.center.y, sidebarSettings.center.y, 1f)
-    assertEquals(searchBounds.right, sidebarSettings.left, 1f)
-    val capsuleInset = with(composeTestRule.density) { 4.dp.toPx() }
-    assertEquals(toolbar.right, sidebarSettings.right + capsuleInset, 1f)
-    for (action in listOf("history", "more")) {
-      val bounds = composeTestRule.onNodeWithTag("chat-sidebar-$action").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-      assertTrue(bounds.bottom < toolbar.top)
-    }
+    assertTrue(newChat.right < connectApps.left)
+    assertEquals(newChat.center.y, connectApps.center.y, 1f)
+    assertTrue(sidebarSettings.bottom < toolbar.top)
+    assertTrue(searchBounds.bottom < toolbar.top)
+    assertTrue(displayOptionsBounds.bottom < toolbar.top)
+    assertTrue(sidebarSettings.right <= searchBounds.left)
+    assertTrue(searchBounds.right <= displayOptionsBounds.left)
     saveAcceptanceScreenshot("sidebar-toolbar.png")
     composeTestRule.onNodeWithTag("chat-sidebar-settings").performClick()
     composeTestRule.onNodeWithTag("settings-screen").assertIsDisplayed()
     Espresso.pressBack()
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
-    composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("more-back").performClick()
     composeTestRule.onNodeWithTag("floating-tab-more").performClick()
     val workshop = composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
     val projects = composeTestRule.onNodeWithTag("more-projects").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -4114,10 +4113,6 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("floating-tab-more").assertIsSelected()
     composeTestRule.onNodeWithTag("floating-tab-conversations").performClick()
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
-    composeTestRule.onNodeWithTag("chat-sidebar-more").performClick()
-    composeTestRule.onNodeWithTag("more-spaces").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("more-back").performClick()
-    composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     composeTestRule.onNodeWithTag("chat-sidebar-conversation-$history").performClick()
     composeTestRule.runOnIdle { assertEquals(history, connection.value.selectedConversationId) }
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
@@ -4758,8 +4753,10 @@ class MainScreenTest {
     saveAcceptanceScreenshot("android-assistant-chat.png")
     composeTestRule.onNodeWithTag("chat-header-sidebar").performClick()
     val newChat = composeTestRule.onNodeWithTag("chat-sidebar-new").fetchSemanticsNode().boundsInRoot
+    val connectApps = composeTestRule.onNodeWithTag("chat-sidebar-connect-apps").fetchSemanticsNode().boundsInRoot
     val settings = composeTestRule.onNodeWithTag("chat-sidebar-settings")
-    assertTrue(kotlin.math.abs(newChat.center.y - settings.fetchSemanticsNode().boundsInRoot.center.y) < 2f)
+    assertTrue(kotlin.math.abs(newChat.center.y - connectApps.center.y) < 2f)
+    assertTrue(settings.fetchSemanticsNode().boundsInRoot.bottom < newChat.top)
     saveAcceptanceScreenshot("android-chat-sidebar.png")
     settings.performClick()
     composeTestRule.onNodeWithTag("settings-screen").assertIsDisplayed()

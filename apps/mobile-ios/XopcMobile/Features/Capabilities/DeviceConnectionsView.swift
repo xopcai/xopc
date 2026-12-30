@@ -1,12 +1,12 @@
 import SwiftUI
 
-private struct ConnectedDeviceFolder: Decodable, Identifiable {
+struct ConnectedDeviceFolder: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let kind: String
     let label: String
 }
 
-private struct ConnectedDevice: Decodable, Identifiable {
+struct ConnectedDevice: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let kind: String
@@ -22,7 +22,7 @@ private struct ConnectedDevice: Decodable, Identifiable {
     }
 }
 
-private struct ReportedDeviceCapability: Decodable, Identifiable {
+struct ReportedDeviceCapability: Decodable, Identifiable, Equatable, Sendable {
     let name: String
     let title: String
     let titleZh: String
@@ -30,14 +30,38 @@ private struct ReportedDeviceCapability: Decodable, Identifiable {
     var id: String {
         name
     }
+
+    var symbolName: String {
+        switch name {
+        case "mobile.file.pick":
+            return "folder"
+        case "mobile.device.get_location":
+            return "mappin.and.ellipse"
+        case "mobile.camera.capture":
+            return "camera"
+        case "mobile.device.get_power":
+            return "battery.75percent"
+        default:
+            if name.hasPrefix("mobile.calendar.") {
+                return "calendar"
+            }
+            if name.hasPrefix("mobile.contacts.") {
+                return "person.crop.rectangle"
+            }
+            if name.hasPrefix("mobile.media.") {
+                return "photo.on.rectangle.angled"
+            }
+            return "iphone"
+        }
+    }
 }
 
-private struct DeviceCapabilityChange: Codable {
+struct DeviceCapabilityChange: Codable, Equatable, Sendable {
     let toolName: String
     let allowed: Bool
 }
 
-private struct DeviceConnectionCatalog: Decodable {
+struct DeviceConnectionCatalog: Decodable, Equatable, Sendable {
     let currentDeviceId: String?
     let devices: [ConnectedDevice]
 }
@@ -168,7 +192,7 @@ extension DeviceConnectionsView {
                 }
                 ForEach(reported) { capability in
                     let local = tools.first { $0.0 == capability.name }
-                    let row = capabilityRow(capability, symbol: local?.3 ?? capabilitySymbol(capability.name))
+                    let row = capabilityRow(capability, symbol: local?.3 ?? capability.symbolName)
                     if local != nil {
                         row.onTapGesture {
                             if !requestRunning {
@@ -197,22 +221,6 @@ extension DeviceConnectionsView {
         case "mobile.media.pick": showPhoto = true
         default: onLocalTool(name)
         }
-    }
-
-    private func capabilitySymbol(_ name: String) -> String {
-        if name.hasPrefix("mobile.calendar.") {
-            return "calendar"
-        }
-        if name.hasPrefix("mobile.contacts.") {
-            return "person.crop.rectangle"
-        }
-        if name.hasPrefix("mobile.media.") {
-            return "photo.on.rectangle.angled"
-        }
-        if name == "mobile.camera.capture" {
-            return "camera"
-        }
-        return name == "mobile.device.get_power" ? "battery.75percent" : "iphone"
     }
 
     private func capabilityRow(_ capability: ReportedDeviceCapability, symbol: String) -> some View {

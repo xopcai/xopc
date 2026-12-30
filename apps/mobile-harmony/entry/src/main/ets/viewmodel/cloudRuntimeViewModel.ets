@@ -11,6 +11,7 @@ export class XopcCloudRuntimeViewModel {
   @Trace accessReason: string = '';
   @Trace creditsBalance: number = -1;
   @Trace email: string = '';
+  @Trace displayName: string = '';
   @Trace cellState: string = '';
 
   constructor() {
@@ -24,6 +25,7 @@ export class XopcCloudRuntimeViewModel {
       this.accessReason = status.accessReason;
       this.creditsBalance = status.creditsBalance;
       this.email = status.email;
+      this.displayName = status.displayName;
       this.cellState = status.cellState;
     });
   }

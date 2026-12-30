@@ -133,12 +133,17 @@ describe('chat bottom region composition', () => {
     expect(chat).not.toContain(".id('chat-composer-voice-call')");
   });
 
-  it('shows history and search in the sidebar and creates drafts at the conversation root', () => {
+  it('shows 4-corner user/search/display-options/connect-apps controls in the sidebar and creates drafts at the conversation root', () => {
     expect(sidebar).toContain("'chat-sidebar-new'");
     expect(sidebar).toContain('this.recentConversations');
     expect(sidebar).toContain("'chat-sidebar-search'");
-    expect(sidebar).toContain("this.go('sessions')");
-    expect(sidebar).toContain("this.go('more')");
+    expect(sidebar).toContain("'chat-sidebar-settings'");
+    expect(sidebar).toContain("'chat-sidebar-display-options'");
+    expect(sidebar).toContain("'chat-sidebar-connect-apps'");
+    expect(sidebar).toContain('onOpenConnectApps');
+    expect(sidebar).not.toContain("'chat-sidebar-history'");
+    expect(sidebar).not.toContain("'chat-sidebar-more'");
+    expect(sidebar).not.toContain("'chat-sidebar-close'");
     expect(sidebar).toContain('.onReachEnd(');
     expect(sessions).toContain("item.key !== this.assistant?.conversationId");
     expect(home).toContain('this.assistant.openOrCreate()');
@@ -199,7 +204,7 @@ describe('chat bottom region composition', () => {
     expect(sessions).not.toContain("padding({ left: 20, right: 20, bottom: 20 }).cachedCount(5)");
   });
 
-  it('keeps the leading new button and trailing search and settings visible while history scrolls', () => {
+  it('keeps the 4-corner sidebar header and bottom toolbar visible while history scrolls', () => {
     const start = sidebar.indexOf('List({ space: 2 })');
     const end = sidebar.indexOf(".id('chat-sidebar-list')");
     const header = sidebar.slice(0, start);
@@ -207,17 +212,21 @@ describe('chat bottom region composition', () => {
     const footer = sidebar.slice(end);
     expect(list).toContain('this.recentPeriodRows()');
     expect(list).not.toContain('chat-sidebar-search');
-    expect(footer).toContain("id('chat-sidebar-toolbar').width('100%')");
-    for (const action of ['new', 'search', 'settings']) {
-      expect(footer).toContain(`'chat-sidebar-${action}'`);
+    expect(list).not.toContain('chat-sidebar-display-options');
+    expect(header).toContain("'chat-sidebar-settings'");
+    expect(header).toContain("'chat-sidebar-search'");
+    expect(header).toContain("'chat-sidebar-display-options'");
+    expect(header).toContain("this.go('settings')");
+    expect(header).toContain("this.go('sessions-search')");
+    for (const removed of ['history', 'more', 'close']) {
+      expect(header).not.toContain(`'chat-sidebar-${removed}'`);
+      expect(footer).not.toContain(`'chat-sidebar-${removed}'`);
     }
-    for (const action of ['history', 'more']) {
-      expect(header).toContain(`'chat-sidebar-${action}'`);
-      expect(footer).not.toContain(`'chat-sidebar-${action}'`);
-    }
-    expect(footer).toContain('Blank().layoutWeight(1)');
-    expect(footer).toContain("this.go('sessions-search')");
-    expect(footer).toContain("this.go('settings')");
+    expect(footer).toContain("id('chat-sidebar-toolbar').width('100%').justifyContent(FlexAlign.SpaceBetween)");
+    expect(footer).toContain("'chat-sidebar-new'");
+    expect(footer).toContain("'chat-sidebar-connect-apps'");
+    expect(footer).toContain('this.onOpenConnectApps()');
+    expect(footer).not.toContain('Blank().layoutWeight(1)');
     expect(footer).toContain('.onReachEnd(');
     expect(list).not.toContain('.sticky(');
     expect(sidebar).not.toContain("$r('app.string.chat_recent_conversations')");

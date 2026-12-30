@@ -114,12 +114,12 @@ enum CapabilityCategory: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-private struct CapabilityCatalogPage: Decodable {
+struct CapabilityCatalogPage: Decodable, Sendable {
     let items: [CapabilityCatalogItem]
     let incomplete: Bool?
 }
 
-private struct CapabilityCatalogItem: Decodable, Identifiable {
+struct CapabilityCatalogItem: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let description: String?
@@ -770,7 +770,7 @@ private struct CapabilityPanelCommand: Encodable {
 }
 
 // swiftlint:disable:next type_body_length
-private struct CapabilitySettingsPanel<Icon: View>: View {
+struct CapabilitySettingsPanel<Icon: View>: View {
     let configuration: GatewayConfiguration
     let category: String
     let itemID: String

@@ -145,6 +145,7 @@ internal class TabDockSearch(private val tab: MobileTab) {
   fun Content() {
     val label = when (tab) {
       MobileTab.Notes -> R.string.notes_search
+      MobileTab.Automations -> R.string.automation_search
       MobileTab.Library -> R.string.notes_search_files
       is MobileTab.PinnedSpace -> R.string.dock_search_page
       else -> R.string.dock_search_hint

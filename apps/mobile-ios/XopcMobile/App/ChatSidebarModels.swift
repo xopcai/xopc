@@ -17,6 +17,26 @@ enum SidebarSessionFilter: String, CaseIterable, Sendable {
     case automation
 }
 
+struct SidebarUserIdentity: Equatable, Sendable {
+    let displayName: String
+    let initials: String
+
+    static func resolve(
+        cloudName: String?,
+        accountName: String?,
+        cloudEmail: String?,
+        accountEmail: String?,
+        gatewayName: String?
+    ) -> SidebarUserIdentity {
+        let candidates = [cloudName, accountName, cloudEmail, accountEmail, gatewayName]
+        let name = candidates
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? "XOPC"
+        let firstChar = name.first.map { String($0).uppercased() } ?? "X"
+        return SidebarUserIdentity(displayName: name, initials: firstChar)
+    }
+}
+
 struct SessionActiveScheduleSummary: Codable, Equatable, Sendable {
     let id: String
     let mode: String

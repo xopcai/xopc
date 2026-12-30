@@ -17,6 +17,7 @@ import {
 const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'library',
   'notes',
+  'automations',
   'conversations',
 ];
 

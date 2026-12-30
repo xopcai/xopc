@@ -23,17 +23,18 @@ struct BottomTabEditorRequest: Identifiable, Equatable, Sendable {
 }
 
 enum BottomTabLayoutEditor {
-    static let defaultReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .conversations]
+    static let defaultReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .automations, .conversations]
     static let minBottomTabs = 2
     static let maxBottomTabs = 5
     static let maxPinnedSpaces = 2
-    private static let defaultNonAdaCoreOrder: [String] = ["conversations", "notes", "library"]
+    private static let defaultNonAdaCoreOrder: [String] = ["conversations", "notes", "automations", "library"]
 
     static func wireToken(for tab: MobileTab) -> String {
         switch tab {
         case .ada: "ada"
         case .conversations: "conversations"
         case .notes: "notes"
+        case .automations: "automations"
         case .library: "library"
         case .more: "more"
         case let .pinnedSpace(spaceID): "pinnedSpace:\(spaceID)"
@@ -87,6 +88,7 @@ enum BottomTabLayoutEditor {
         switch tab {
         case .conversations: .conversations
         case .notes: .notes
+        case .automations: .automations
         case .library: .library
         case .ada, .more, .pinnedSpace: nil
         }
@@ -300,6 +302,7 @@ extension BottomTabLayoutEditor {
         switch tab {
         case .conversations: isZh ? "对话" : "Chats"
         case .notes: isZh ? "笔记" : "Notes"
+        case .automations: isZh ? "自动化" : "Automations"
         case .library: isZh ? "资料库" : "Library"
         }
     }
@@ -308,6 +311,7 @@ extension BottomTabLayoutEditor {
         switch tab {
         case .conversations: "bubble.left.and.bubble.right"
         case .notes: "note.text"
+        case .automations: "clock.arrow.2.circlepath"
         case .library: "archivebox"
         }
     }

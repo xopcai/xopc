@@ -444,6 +444,22 @@ internal class ChatSidebarState {
   }
 }
 
+internal fun resolveSidebarUserDisplayName(
+  bootstrapDisplayName: String?,
+  cloudProfileEmail: String?,
+  bootstrapEmail: String?,
+  profileName: String?,
+): String = listOf(bootstrapDisplayName, cloudProfileEmail, bootstrapEmail, profileName)
+  .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+  ?: "XOPC"
+
+internal fun resolveSidebarUserInitial(displayName: String): String {
+  val trimmed = displayName.trim()
+  if (trimmed.isEmpty()) return "X"
+  val cp = trimmed.codePointAt(0)
+  return String(Character.toChars(cp)).uppercase()
+}
+
 @Composable
 internal fun ChatSidebar(
   state: ChatSidebarState,
@@ -461,9 +477,7 @@ internal fun ChatSidebar(
   onLoadMore: () -> Unit,
   onRetry: () -> Unit,
   onRecent: (String) -> Unit,
-  onHistory: () -> Unit,
   onSettings: () -> Unit,
-  onMore: () -> Unit,
   onNew: () -> Unit,
   canDelete: (ConversationSummary) -> Boolean,
   onConversationAction: (SidebarConversationAction, ConversationSummary) -> Unit,
@@ -471,6 +485,9 @@ internal fun ChatSidebar(
   sidebarDisplay: SidebarDisplayState = SidebarDisplayState(),
   hiddenConversationIds: Set<String> = emptySet(),
   displayActions: SidebarDisplayActions = SidebarDisplayActions(),
+  userDisplayName: String = "XOPC",
+  connectedCapabilities: List<SidebarCapabilityTile> = emptyList(),
+  onConnectApps: () -> Unit = {},
 ) {
   val listState = rememberLazyListState()
   val motionAllowed = rememberMotionAllowed()
@@ -621,42 +638,6 @@ internal fun ChatSidebar(
         .padding(horizontal = 14.dp)
         .testTag("chat-sidebar"),
     ) {
-      Row(
-        Modifier
-          .fillMaxWidth()
-          .padding(start = 12.dp, top = 6.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
-      ) {
-        Text(
-          stringResource(R.string.tab_conversations),
-          Modifier.weight(1f),
-          style = MaterialTheme.typography.titleLarge,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        SidebarIcon(R.string.sidebar_all_conversations, R.drawable.sidebar_history, "chat-sidebar-history", onClick = onHistory)
-        SidebarIcon(R.string.tab_more, R.drawable.chat_dock_more, "chat-sidebar-more", onClick = onMore)
-        IconButton(
-          onClick = onClose,
-          modifier = Modifier
-            .size(44.dp)
-            .testTag("chat-sidebar-close")
-            .background(scheme.surfaceContainer, CircleShape),
-        ) {
-          Icon(
-            painterResource(R.drawable.action_close),
-            dismissLabel,
-            Modifier.size(22.dp),
-            tint = scheme.onSurface,
-          )
-        }
-      }
-
-      if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
-      var inboxCollapsed by remember { mutableStateOf(false) }
-      var pinnedExpanded by remember { mutableStateOf(false) }
       val activeProjectId = remember(selectedConversationId, recentRows, sidebarDisplay) {
         selectedConversationId?.let { id ->
           recentRows.firstOrNull { it.id == id }?.projectId
@@ -664,6 +645,73 @@ internal fun ChatSidebar(
             ?: sidebarDisplay.projectGroups.firstNotNullOfOrNull { g -> g.sessions.firstOrNull { it.id == id }?.projectId }
         }
       }
+      val settingsLabel = stringResource(R.string.settings_title)
+      val userInitial = remember(userDisplayName) { resolveSidebarUserInitial(userDisplayName) }
+      Row(
+        Modifier
+          .fillMaxWidth()
+          .padding(start = 4.dp, end = 2.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 42.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onSettings)
+            .padding(end = 8.dp)
+            .semantics { contentDescription = "$userDisplayName, $settingsLabel" }
+            .testTag("chat-sidebar-settings"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(34.dp)
+              .clip(CircleShape)
+              .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = userInitial,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = scheme.primary,
+              maxLines = 1,
+            )
+          }
+          Text(
+            text = userDisplayName,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+        }
+        IconButton(
+          onClick = onSearch,
+          modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainer)
+            .testTag("chat-sidebar-search"),
+        ) {
+          Icon(
+            painterResource(R.drawable.sidebar_search),
+            contentDescription = stringResource(R.string.conversations_search),
+            modifier = Modifier.size(19.dp),
+            tint = scheme.onSurface,
+          )
+        }
+        SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions)
+      }
+
+      if (actionError != null) XopcInlineBanner(actionError, tone = XopcBannerTone.Danger)
+      var inboxCollapsed by remember { mutableStateOf(false) }
+      var pinnedExpanded by remember { mutableStateOf(false) }
       CompositionLocalProvider(
         LocalViewConfiguration provides sidebarViewConfiguration,
         LocalSidebarRowFormat provides rowFormat,
@@ -674,12 +722,25 @@ internal fun ChatSidebar(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         contentPadding = PaddingValues(bottom = 12.dp),
       ) {
-        if (sidebarDisplay.filter != SidebarSessionFilter.All) {
+        if (sidebarDisplay.filter != SidebarSessionFilter.All || sidebarDisplay.archivedOnly) {
           item("active-filter-chip") {
-            val filterValue = stringResource(
-              if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
-              else R.string.sidebar_filter_chat,
-            )
+            val chipText = when {
+              sidebarDisplay.archivedOnly && sidebarDisplay.filter != SidebarSessionFilter.All -> {
+                val filterValue = stringResource(
+                  if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
+                  else R.string.sidebar_filter_chat,
+                )
+                "${stringResource(R.string.conversations_archived)} · $filterValue"
+              }
+              sidebarDisplay.archivedOnly -> stringResource(R.string.conversations_archived)
+              else -> {
+                val filterValue = stringResource(
+                  if (sidebarDisplay.filter == SidebarSessionFilter.Automation) R.string.sidebar_filter_automation
+                  else R.string.sidebar_filter_chat,
+                )
+                stringResource(R.string.sidebar_filter_chip, filterValue)
+              }
+            }
             Row(
               Modifier
                 .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -690,13 +751,20 @@ internal fun ChatSidebar(
               horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               Text(
-                stringResource(R.string.sidebar_filter_chip, filterValue),
+                chipText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = scheme.primary,
               )
               IconButton(
-                onClick = { displayActions.onSelectFilter(SidebarSessionFilter.All) },
+                onClick = {
+                  if (sidebarDisplay.filter != SidebarSessionFilter.All) {
+                    displayActions.onSelectFilter(SidebarSessionFilter.All)
+                  }
+                  if (sidebarDisplay.archivedOnly) {
+                    displayActions.onToggleArchivedOnly(false)
+                  }
+                },
                 modifier = Modifier.size(20.dp).testTag("chat-sidebar-filter-clear"),
               ) {
                 Icon(
@@ -711,10 +779,7 @@ internal fun ChatSidebar(
         }
         if (sidebarDisplay.archivedOnly) {
           item("archived-heading") {
-            SidebarSectionHeaderRow(
-              title = stringResource(R.string.conversations_archived),
-              trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
-            )
+            SidebarSectionHeaderRow(title = stringResource(R.string.conversations_archived))
           }
           items(archivedRows, key = { "arch:${it.id}" }) { row ->
             SidebarConversationRow(
@@ -755,10 +820,7 @@ internal fun ChatSidebar(
               pinned, selectedConversationId, pinnedExpanded,
             ) { it.id }
             item("pinned-heading") {
-              SidebarSectionHeaderRow(
-                title = stringResource(R.string.conversations_pinned),
-                trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
-              )
+              SidebarSectionHeaderRow(title = stringResource(R.string.conversations_pinned))
             }
             items(pinnedSlice.visibleItems, key = { "pin:${it.id}" }) { row ->
               SidebarConversationRow(
@@ -803,21 +865,16 @@ internal fun ChatSidebar(
             SidebarSectionHeaderRow(
               title = stringResource(R.string.sidebar_projects_heading),
               trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                  IconButton(
-                    onClick = displayActions.onCreateProject,
-                    modifier = Modifier.size(32.dp).testTag("chat-sidebar-new-project"),
-                  ) {
-                    Icon(
-                      painterResource(R.drawable.action_folder),
-                      contentDescription = stringResource(R.string.sidebar_new_project),
-                      modifier = Modifier.size(16.dp),
-                      tint = scheme.onSurfaceVariant,
-                    )
-                  }
-                  if (pinned.isEmpty()) {
-                    SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions)
-                  }
+                IconButton(
+                  onClick = displayActions.onCreateProject,
+                  modifier = Modifier.size(32.dp).testTag("chat-sidebar-new-project"),
+                ) {
+                  Icon(
+                    painterResource(R.drawable.action_folder),
+                    contentDescription = stringResource(R.string.sidebar_new_project),
+                    modifier = Modifier.size(16.dp),
+                    tint = scheme.onSurfaceVariant,
+                  )
                 }
               },
             )
@@ -999,10 +1056,7 @@ internal fun ChatSidebar(
               pinned, selectedConversationId, pinnedExpanded,
             ) { it.id }
             item("pinned-heading") {
-              SidebarSectionHeaderRow(
-                title = stringResource(R.string.conversations_pinned),
-                trailing = { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) },
-              )
+              SidebarSectionHeaderRow(title = stringResource(R.string.conversations_pinned))
             }
             items(pinnedSlice.visibleItems, key = { it.id }) { row ->
               SidebarConversationRow(
@@ -1046,27 +1100,17 @@ internal fun ChatSidebar(
           val periods = recentPeriods
           if (periods.isEmpty()) {
             item("recent-heading") {
-              SidebarSectionHeaderRow(
-                title = stringResource(R.string.conversations_recent),
-                trailing = if (pinned.isEmpty()) {
-                  { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) }
-                } else null,
-              )
+              SidebarSectionHeaderRow(title = stringResource(R.string.conversations_recent))
             }
           } else {
-            periods.forEachIndexed { idx, (period, rows) ->
+            periods.forEach { (period, rows) ->
               val titleRes = when (period) {
                 SidebarRecentPeriod.Today -> R.string.sidebar_period_today
                 SidebarRecentPeriod.Yesterday -> R.string.sidebar_period_yesterday
                 SidebarRecentPeriod.Older -> R.string.sidebar_period_older
               }
               item("period-${period.name}") {
-                SidebarSectionHeaderRow(
-                  title = stringResource(titleRes),
-                  trailing = if (pinned.isEmpty() && idx == 0) {
-                    { SidebarDisplayOptionsButton(sidebarDisplay, activeProjectId, displayActions) }
-                  } else null,
-                )
+                SidebarSectionHeaderRow(title = stringResource(titleRes))
               }
               items(rows, key = { it.id }) { row ->
                 SidebarConversationRow(
@@ -1132,29 +1176,93 @@ internal fun ChatSidebar(
           }
         }
         Spacer(Modifier.weight(1f))
-        Row(Modifier.background(scheme.surfaceContainerLow, CircleShape).padding(horizontal = 4.dp)) {
-          SidebarIcon(R.string.conversations_search, R.drawable.sidebar_search, "chat-sidebar-search", onClick = onSearch)
-          SidebarIcon(R.string.settings_title, R.drawable.sidebar_settings, "chat-sidebar-settings", onClick = onSettings)
+        val connectAppsLabel = stringResource(R.string.connect_apps_title)
+        val miniTileShape = remember { RoundedCornerShape(6.dp) }
+        val miniHaloShape = remember { RoundedCornerShape(7.dp) }
+        Surface(
+          onClick = onConnectApps,
+          shape = CircleShape,
+          color = scheme.surfaceContainer,
+          modifier = Modifier
+            .heightIn(min = 44.dp)
+            .semantics { contentDescription = connectAppsLabel }
+            .testTag("chat-sidebar-connect-apps"),
+        ) {
+          Row(
+            modifier = Modifier
+              .heightIn(min = 44.dp)
+              .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((-5).dp),
+          ) {
+            if (connectedCapabilities.isEmpty()) {
+              Box(
+                modifier = Modifier
+                  .background(scheme.surfaceContainer, miniHaloShape)
+                  .padding(1.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(22.dp)
+                    .clip(miniTileShape)
+                    .background(scheme.surfaceContainerHigh),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    painterResource(R.drawable.more_connections),
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = scheme.onSurfaceVariant,
+                  )
+                }
+              }
+            } else {
+              connectedCapabilities.take(3).forEach { tile ->
+                key(tile.id) {
+                  Box(
+                    modifier = Modifier
+                      .background(scheme.surfaceContainer, miniHaloShape)
+                      .padding(1.dp),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    CapabilityLogo(
+                      reference = tile.iconUrl,
+                      origin = tile.origin,
+                      label = if (tile.preferFallbackIcon) "" else tile.name,
+                      fallback = tile.fallbackIcon,
+                      extent = 22.dp,
+                      shape = miniTileShape,
+                    )
+                  }
+                }
+              }
+            }
+            Box(
+              modifier = Modifier
+                .background(scheme.surfaceContainer, miniHaloShape)
+                .padding(1.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(22.dp)
+                  .clip(miniTileShape)
+                  .background(scheme.onSurface),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  painterResource(R.drawable.action_add),
+                  contentDescription = null,
+                  modifier = Modifier.size(13.dp),
+                  tint = scheme.surface,
+                )
+              }
+            }
+          }
         }
       }
     }
-  }
-}
-
-@Composable
-private fun SidebarIcon(
-  @StringRes label: Int,
-  @DrawableRes drawable: Int,
-  tag: String,
-  onClick: () -> Unit,
-) {
-  IconButton(onClick = onClick, modifier = Modifier.size(44.dp).testTag(tag)) {
-    Icon(
-      painterResource(drawable),
-      stringResource(label),
-      Modifier.size(22.dp),
-      tint = MaterialTheme.colorScheme.onSurface,
-    )
   }
 }
 

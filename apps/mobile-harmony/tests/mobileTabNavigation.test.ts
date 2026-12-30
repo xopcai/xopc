@@ -19,8 +19,8 @@ import {
 
 describe('HarmonyOS multi-stack mobile tab navigation', () => {
   it('enforces the global visibility, edge-swipe, bottom-inset and Ada unread formulas', () => {
-    expect(CORE_MOBILE_TABS).toEqual(['ada', 'conversations', 'notes', 'library']);
-    expect(PRIMARY_MOBILE_TABS).toEqual(['conversations', 'ada', 'notes', 'more']);
+    expect(CORE_MOBILE_TABS).toEqual(['ada', 'conversations', 'notes', 'automations', 'library']);
+    expect(PRIMARY_MOBILE_TABS).toEqual(['conversations', 'ada', 'notes', 'automations', 'more']);
 
     // showBottomTabBar = activeStackDepth === 0 && !keyboardVisible && !fullScreenOverlayActive
     expect(shouldShowBottomTabBar(0, false, false)).toBe(true);
@@ -246,9 +246,8 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     nav.applyNotificationRoute({
       gatewayId: 'g', eventId: 'e6', target: { kind: 'automation_run', runId: 'run-9', automationId: 'auto-3' },
     }, 'ada-1');
-    expect(nav.selectedTab).toBe('more');
-    expect(nav.stackFor('more')).toEqual([
-      { page: 'automations', itemId: 'auto-3' },
+    expect(nav.selectedTab).toBe('automations');
+    expect(nav.stackFor('automations')).toEqual([
       { page: 'automation-run', itemId: 'run-9' },
     ]);
   });
@@ -330,6 +329,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).toContain('private conversationsStack: NavPathStack = new NavPathStack();');
     expect(home).not.toContain('workbenchStack');
     expect(home).toContain('private notesStack: NavPathStack = new NavPathStack();');
+    expect(home).toContain('private automationsStack: NavPathStack = new NavPathStack();');
     expect(home).toContain('private libraryStack: NavPathStack = new NavPathStack();');
     expect(home).toContain("if (page === 'session-chat')");
     expect(home).toContain('this.conversationsTabStack()');
@@ -371,6 +371,8 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     const chatContext = readFileSync(new URL('../entry/src/main/ets/view/ChatContext.ets', import.meta.url), 'utf8');
     expect(workspace).toContain('Swiper(this.filterPager)');
     expect(workspace).toContain('pagerProgress: this.pagerProgress');
+    expect(workspace).toContain("id('automation-filter-button')");
+    expect(workspace).toContain("id('automation-filter-menu')");
     expect(schedule).toContain("id('chat-schedule-pager')");
     expect(chatContext).toContain("id('assistant-reference-pager')");
 
@@ -382,7 +384,10 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
 
     expect(home).toContain('new XopcSessionsViewModel(true)');
     expect(sidebar).toContain('this.recentConversations');
-    expect(sidebar).toContain("this.go('sessions')");
+    expect(sidebar).toContain("'chat-sidebar-settings'");
+    expect(sidebar).toContain("'chat-sidebar-search'");
+    expect(sidebar).toContain("'chat-sidebar-display-options'");
+    expect(sidebar).toContain("'chat-sidebar-connect-apps'");
     expect(sidebar).toContain('.onReachEnd(');
     const moreCardsBlock = home.slice(home.indexOf('const MORE_CARDS:'), home.indexOf('export struct XopcHomeView'));
     for (const route of ['capabilities', 'automations', 'sharing', 'about-you', 'user-goals']) {
@@ -411,7 +416,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
 
     expect(home).toContain("visibleTabs: this.visibleBottomTabs");
     expect(tabBar).not.toContain('maxWidth: this.visibleTabs.length');
-    expect(sidebar).toContain("this.go('more')");
+    expect(home).toContain('XopcConnectAppsSheet({');
     expect(home).toContain('this.moreContent(true)');
     expect(tabBar).not.toMatch(/^\s*Text\((label|this\.adaLabel\(\)|this\.pinnedSpaceLabel\()/m);
     expect(tabBar).toContain("this.iconTab('more'");
@@ -420,6 +425,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(tabBar).toContain(".id('floating-tab-conversations')");
     expect(tabBar).not.toContain("this.iconTab('workbench'");
     expect(tabBar).toContain("this.iconTab('notes'");
+    expect(tabBar).toContain("this.iconTab('automations'");
     expect(tabBar).toContain("this.iconTab('library'");
     expect(tabBar).not.toContain('.backgroundBlurStyle(');
   });

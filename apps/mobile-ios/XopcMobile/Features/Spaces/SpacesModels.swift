@@ -3,12 +3,14 @@ import Foundation
 enum ReplaceableMobileTab: String, Codable, Hashable, Sendable, CaseIterable {
     case conversations
     case notes
+    case automations
     case library
 
     var mobileTab: MobileTab {
         switch self {
         case .conversations: .conversations
         case .notes: .notes
+        case .automations: .automations
         case .library: .library
         }
     }
@@ -17,6 +19,7 @@ enum ReplaceableMobileTab: String, Codable, Hashable, Sendable, CaseIterable {
         switch self {
         case .conversations: .conversations
         case .notes: .notes
+        case .automations: .automations
         case .library: .library
         }
     }

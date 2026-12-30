@@ -6,12 +6,17 @@ struct ChatSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: ChatSidebarStore
     @Binding var menuConversationID: String?
+    @Binding var displayOptionsOpen: Bool
     @State private var menuClosing = false
-    @State private var displayOptionsOpen = false
     let onClose: () -> Void
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
     var onCreateProject: () -> Void = {}
+    var userDisplayName: String = "XOPC"
+    var userInitials: String = "X"
+    var gatewayBaseURL: URL = URL(string: "http://127.0.0.1")!
+    var connectPreviewItems: [SidebarConnectPreviewItem] = []
+    var onOpenConnectApps: () -> Void = {}
     var recentConversations: [ConversationSummary] = []
     var hiddenConversationIDs: Set<String> = []
     var unreadByConversation: [String: ConversationUnreadItem] = [:]
@@ -65,7 +70,12 @@ struct ChatSidebarView: View {
             topBar
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    SidebarActiveFilterChip(filter: store.filter) { store.setFilter(.all); onDisplayOptionsChanged() }
+                    SidebarActiveFilterChip(
+                        filter: store.filter,
+                        archivedOnly: store.archivedOnly,
+                        onClearFilter: { store.setFilter(.all); onDisplayOptionsChanged() },
+                        onClearArchived: { store.setArchivedOnly(false); onDisplayOptionsChanged() }
+                    )
                     if store.archivedOnly {
                         archivedContent
                     } else if store.groupBy == .projects {
@@ -100,6 +110,11 @@ struct ChatSidebarView: View {
                 onClose()
             }
         }
+        .onChange(of: isPresented) { _, presented in
+            if !presented {
+                displayOptionsOpen = false
+            }
+        }
         .onChange(of: menuConversationExists) { _, exists in
             guard !exists else { return }
             menuConversationID = nil
@@ -109,14 +124,51 @@ struct ChatSidebarView: View {
 
 private extension ChatSidebarView {
     var topBar: some View {
-        HStack(spacing: 0) {
-            Text("对话").font(.title2.weight(.semibold)).lineLimit(1)
-            Spacer(minLength: 8)
-            sidebarIcon("全部对话", icon: "SidebarHistory", identifier: "chat-sidebar-history") { onNavigate(.conversations) }
-            sidebarIcon("更多", icon: "ChatDockMore", identifier: "chat-sidebar-more") { onNavigate(.moreBrowse) }
-            circleButton("关闭导航", symbol: "xmark", action: onClose).accessibilityIdentifier("chat-sidebar-close")
+        HStack(spacing: 8) {
+            Button {
+                onNavigate(.settings)
+            } label: {
+                HStack(spacing: 10) {
+                    Text(verbatim: userInitials)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.action)
+                        .frame(width: 34, height: 34)
+                        .background(mobileTheme.accentSoft, in: Circle())
+                    Text(verbatim: userDisplayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.trailing, 8)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("设置") + Text(verbatim: " · \(userDisplayName)"))
+            .accessibilityIdentifier("chat-sidebar-settings")
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 8) {
+                Button {
+                    onNavigate(.conversationSearch)
+                } label: {
+                    sidebarGlyph("SidebarSearch", size: 19)
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(width: 44, height: 44)
+                        .background(mobileTheme.grouped, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("搜索对话")
+                .accessibilityIdentifier("chat-sidebar-search")
+
+                displayOptionsTrigger
+            }
         }
-        .padding(.leading, 10)
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
     }
 
     private var bottomToolbar: some View {
@@ -135,17 +187,57 @@ private extension ChatSidebarView {
             .buttonStyle(.plain)
             .accessibilityLabel("新建对话")
             .accessibilityIdentifier("chat-sidebar-new")
+
             Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                sidebarIcon("搜索对话", icon: "SidebarSearch", identifier: "chat-sidebar-search") { onNavigate(.conversationSearch) }
-                sidebarIcon("设置", icon: "SidebarSettings", identifier: "chat-sidebar-settings") { onNavigate(.settings) }
-            }
-            .padding(.horizontal, 4)
-            .background(mobileTheme.grouped, in: Capsule())
+
+            connectAppsCapsule
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-sidebar-toolbar")
+    }
+
+    private var connectAppsCapsule: some View {
+        Button(action: onOpenConnectApps) {
+            HStack(spacing: 6) {
+                if !connectPreviewItems.isEmpty {
+                    HStack(spacing: -7) {
+                        ForEach(Array(connectPreviewItems.prefix(3).enumerated()), id: \.element.id) { idx, item in
+                            CapabilityLogo(
+                                reference: item.iconUrl,
+                                origin: gatewayBaseURL,
+                                label: item.preferSymbol ? "" : item.name,
+                                symbol: item.symbol,
+                                extent: 22,
+                                cornerRadius: 6
+                            )
+                            .padding(1.5)
+                            .background(mobileTheme.grouped, in: .rect(cornerRadius: 7.5))
+                            .zIndex(Double(3 - idx))
+                        }
+                    }
+                } else {
+                    Image(systemName: "link")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(width: 22, height: 22)
+                        .accessibilityHidden(true)
+                }
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(mobileTheme.panel)
+                    .frame(width: 22, height: 22)
+                    .background(mobileTheme.foreground, in: Circle())
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(mobileTheme.grouped, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("connect_apps_title")
+        .accessibilityIdentifier("chat-sidebar-connect-apps")
     }
 
     @ViewBuilder
@@ -158,10 +250,10 @@ private extension ChatSidebarView {
         }
         let periods = SidebarOrdering.groupRecentByPeriod(unpinned)
         if periods.isEmpty {
-            sectionHeader("最近对话", trailingOptions: pinned.isEmpty)
+            sectionHeader("最近对话")
         } else {
-            ForEach(Array(periods.enumerated()), id: \.element.period.rawValue) { idx, bucket in
-                sectionHeader(LocalizedStringKey(bucket.period.title), trailingOptions: pinned.isEmpty && idx == 0)
+            ForEach(Array(periods.enumerated()), id: \.element.period.rawValue) { _, bucket in
+                sectionHeader(LocalizedStringKey(bucket.period.title))
                 ForEach(bucket.items) { conversation in
                     historyRow(conversation, showProjectSubtitle: true)
                 }
@@ -193,9 +285,6 @@ private extension ChatSidebarView {
             .buttonStyle(.plain)
             .accessibilityLabel("新建项目")
             .accessibilityIdentifier("chat-sidebar-new-project")
-            if pinned.isEmpty {
-                displayOptionsTrigger
-            }
         }
         .padding(.horizontal, 10)
         .padding(.top, 8)
@@ -279,7 +368,7 @@ private extension ChatSidebarView {
             isExpanded: store.pinnedExpanded,
             idOf: \.key
         )
-        sectionHeader("置顶", trailingOptions: true)
+        sectionHeader("置顶")
         ForEach(slice.visibleItems) { conversation in
             historyRow(conversation, showProjectSubtitle: true)
         }
@@ -305,13 +394,10 @@ private extension ChatSidebarView {
         Divider().padding(.horizontal, 8).padding(.vertical, 6)
     }
 
-    func sectionHeader(_ title: LocalizedStringKey, trailingOptions: Bool) -> some View {
+    func sectionHeader(_ title: LocalizedStringKey) -> some View {
         HStack(spacing: 4) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(mobileTheme.secondary).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if trailingOptions {
-                displayOptionsTrigger
-            }
         }
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
     }
@@ -339,7 +425,7 @@ private extension ChatSidebarView {
 
     @ViewBuilder
     var archivedContent: some View {
-        sectionHeader("已归档", trailingOptions: true)
+        sectionHeader("已归档")
         ForEach(archivedRows) { historyRow($0, showProjectSubtitle: true) }
         if store.archivedLoading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
@@ -386,21 +472,19 @@ private extension ChatSidebarView {
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture { displayOptionsOpen = false }
                     .accessibilityHidden(true)
-                SidebarDisplayOptionsMenu(
-                    groupBy: store.groupBy, sortBy: store.sortBy, filter: store.filter, archivedOnly: store.archivedOnly,
-                    canToggleCollapseAll: store.projectGroups.count > 1,
-                    allProjectsCollapsed: store.allProjectsCollapsed(activeProjectID: activeProjectID),
-                    onSelectGroupBy: { store.setGroupBy($0); onDisplayOptionsChanged() },
-                    onSelectSortBy: { store.setSortBy($0) },
-                    onSelectFilter: { store.setFilter($0); onDisplayOptionsChanged() },
-                    onToggleArchivedOnly: { store.setArchivedOnly($0); onDisplayOptionsChanged() },
-                    onToggleCollapseAll: { store.toggleAllProjectsCollapsed(activeProjectID: activeProjectID) },
-                    onDismiss: { displayOptionsOpen = false }
-                )
-                .position(
-                    x: min(max(128, rect.maxX - 116), geometry.size.width - 124),
-                    y: min(rect.maxY + 122, geometry.size.height - 150)
-                )
+                SidebarDisplayOptionsMenuLayout(anchor: rect) {
+                    SidebarDisplayOptionsMenu(
+                        groupBy: store.groupBy, sortBy: store.sortBy, filter: store.filter, archivedOnly: store.archivedOnly,
+                        canToggleCollapseAll: store.projectGroups.count > 1,
+                        allProjectsCollapsed: store.allProjectsCollapsed(activeProjectID: activeProjectID),
+                        onSelectGroupBy: { store.setGroupBy($0); onDisplayOptionsChanged() },
+                        onSelectSortBy: { store.setSortBy($0) },
+                        onSelectFilter: { store.setFilter($0); onDisplayOptionsChanged() },
+                        onToggleArchivedOnly: { store.setArchivedOnly($0); onDisplayOptionsChanged() },
+                        onToggleCollapseAll: { store.toggleAllProjectsCollapsed(activeProjectID: activeProjectID) },
+                        onDismiss: { displayOptionsOpen = false }
+                    )
+                }
             }
         }
         .allowsHitTesting(displayOptionsOpen)
@@ -449,18 +533,6 @@ private extension ChatSidebarView {
     func canMarkRead(_ conversation: ConversationSummary) -> Bool {
         let transcriptID = unreadByConversation[conversation.key]?.transcriptId ?? conversation.transcriptId ?? ""
         return unreadCount(for: conversation) > 0 && !transcriptID.isEmpty
-    }
-
-    func circleButton(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.title3).frame(width: 46, height: 46).background(mobileTheme.card, in: Circle())
-        }.buttonStyle(.plain).accessibilityLabel(title)
-    }
-
-    func sidebarIcon(_ title: LocalizedStringKey, icon: String, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            sidebarGlyph(icon, size: 22).foregroundStyle(mobileTheme.foreground).frame(width: 44, height: 44).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier(identifier)
     }
 
     func row(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {

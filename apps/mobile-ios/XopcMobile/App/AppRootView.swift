@@ -37,6 +37,9 @@ struct AppRootView: View {
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @StateObject private var sidebarStore = ChatSidebarStore()
+    @StateObject private var connectSummaryStore = SidebarConnectSummaryStore()
+    @State private var connectAppsPresented = false
+    @State private var pendingConnectAppsAfterLinkDismiss = false
     @State private var sidebarCreateProjectOpen = false
     @State private var sidebarRecents: [ConversationSummary] = []
     @State private var sidebarNextOffset: Int?
@@ -46,6 +49,7 @@ struct AppRootView: View {
     @State private var sidebarRefreshTask: Task<Void, Never>?
     @State private var sidebarHistoryError = false
     @State private var sidebarMenuConversationID: String?
+    @State private var sidebarDisplayOptionsOpen = false
     @State private var sidebarRenameTarget: ConversationSummary?
     @State private var sidebarRenameText = ""
     @State private var sidebarDeleteTarget: ConversationSummary?
@@ -294,11 +298,12 @@ struct AppRootView: View {
                           !appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     appState.pendingExternalPairingLink = nil
                     setSidebar(false)
-                    if settingsPresented || cloudAuthPresented || pairingSettingsPresented {
+                    if settingsPresented || cloudAuthPresented || pairingSettingsPresented || connectAppsPresented {
                         pendingExternalPairingAfterSheetDismiss = link
                         settingsPresented = false
                         cloudAuthPresented = false
                         pairingSettingsPresented = false
+                        connectAppsPresented = false
                     } else {
                         externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
                     }
@@ -316,16 +321,43 @@ struct AppRootView: View {
                         }
                     )
                 }
+                .sheet(isPresented: $connectAppsPresented, onDismiss: {
+                    if let link = pendingExternalPairingAfterSheetDismiss {
+                        pendingExternalPairingAfterSheetDismiss = nil
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    }
+                }) {
+                    ConnectAppsSheet(
+                        configuration: appState.gatewayConfiguration,
+                        store: connectSummaryStore,
+                        onClose: { connectAppsPresented = false },
+                        onUseInChat: { prompt in
+                            connectAppsPresented = false
+                            appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt, agentSetupLanguage: nil)
+                        }
+                    )
+                    .mobileSheetPreset(.immersive, background: mobileTheme.canvas)
+                }
                 .sheet(item: Binding(get: {
                     if case .route("tasks", _) = messageLinks.destination {
                         return nil
                     }
                     return messageLinks.destination
-                }, set: { messageLinks.destination = $0 })) { link in
+                }, set: { messageLinks.destination = $0 }), onDismiss: {
+                    if let link = pendingExternalPairingAfterSheetDismiss {
+                        pendingExternalPairingAfterSheetDismiss = nil
+                        externalPairingRequest = GatewayPairingRequest(initialLink: link, startInManualEntry: false)
+                    } else if pendingConnectAppsAfterLinkDismiss {
+                        pendingConnectAppsAfterLinkDismiss = false
+                        connectAppsPresented = true
+                    }
+                }) { link in
                     ChatMessageLinkDestination(link: link, appState: appState, router: messageLinks, defaultAgentID: defaultAgentID)
                         .mobileSheetPreset(.large)
                         .modifier(ChatSidebarPresentation(isOpen: linkedProjectChat && projectChat.sidebarOpen,
-                                                          canOpenBySwipe: false, onSetOpen: setSidebar) { sidebar })
+                                                          canOpenBySwipe: false,
+                                                          isMenuOpen: sidebarMenuConversationID != nil || sidebarDisplayOptionsOpen,
+                                                          onSetOpen: setSidebar) { sidebar })
                         .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: linkedProjectChat))
                 }
                 .fullScreenCover(item: Binding(get: {
@@ -386,6 +418,7 @@ struct AppRootView: View {
     private var fullScreenOverlayActive: Bool {
         settingsPresented
             || cloudAuthPresented
+            || connectAppsPresented
             || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
@@ -407,6 +440,7 @@ struct AppRootView: View {
     private var dockSearchTitle: LocalizedStringKey {
         switch appState.selectedTab {
         case .notes: "搜索笔记"
+        case .automations: "搜索自动化"
         case .library: "搜索资料"
         case .pinnedSpace: "在此页查找"
         default: "搜索功能"
@@ -462,6 +496,9 @@ struct AppRootView: View {
                 tabStack(for: .more) { morePage(in: .more, showsSidebar: true) }
                 if appState.selectedTab == .notes || appState.visibleBottomTabs.contains(.notes) || mountedTabs.contains(.notes) {
                     tabStack(for: .notes) { notesRoot }
+                }
+                if appState.selectedTab == .automations || appState.visibleBottomTabs.contains(.automations) || mountedTabs.contains(.automations) {
+                    tabStack(for: .automations) { automationsRoot }
                 }
                 if appState.selectedTab == .library || appState.visibleBottomTabs.contains(.library) || mountedTabs.contains(.library) {
                     tabStack(for: .library) { libraryRoot }
@@ -625,7 +662,7 @@ struct AppRootView: View {
                 }
             }
             .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
-                                              isMenuOpen: sidebarMenuConversationID != nil,
+                                              isMenuOpen: sidebarMenuConversationID != nil || sidebarDisplayOptionsOpen,
                                               onSetOpen: setSidebar) { sidebar })
             .background(mobileTheme.canvas.ignoresSafeArea())
             .coordinateSpace(name: UnreadSwipeClearGeometry.coordinateSpaceName)
@@ -761,15 +798,18 @@ struct AppRootView: View {
                     let configuration = appState.gatewayConfiguration
                     let scope = ComposerDraftStore.accountScope(configuration)
                     sidebarStore.configure(scope: scope)
+                    connectSummaryStore.configure(scope: scope)
                     if sidebarRecents.isEmpty, let cached = await RecentConversationsStore.shared.read(scope: scope),
                        !Task.isCancelled, configuration == appState.gatewayConfiguration, sidebarRecents.isEmpty
                     {
                         sidebarRecents = cached
                     }
                     guard configuration.isUsableForNetwork else { return }
+                    let resolvedLocale = (AppLanguage(rawValue: language) ?? .system).locale
                     async let agents: Void = loadDefaultAgent(using: configuration)
                     async let prewarm: Void = refreshSidebarModeData(using: configuration, allowBackground: true)
-                    _ = await (agents, prewarm)
+                    async let connectPrewarm: Void = connectSummaryStore.refresh(using: configuration, locale: resolvedLocale)
+                    _ = await (agents, prewarm, connectPrewarm)
                 }
                 .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
                                        needsSelection: appState.assistantConversation == nil, retry: homeRetry))
@@ -793,11 +833,15 @@ struct AppRootView: View {
                     }
                     guard !Task.isCancelled else { return }
                     let configuration = appState.gatewayConfiguration
-                    sidebarStore.configure(scope: ComposerDraftStore.accountScope(configuration))
+                    let scope = ComposerDraftStore.accountScope(configuration)
+                    sidebarStore.configure(scope: scope)
+                    connectSummaryStore.configure(scope: scope)
                     guard configuration.isUsableForNetwork else { return }
+                    let resolvedLocale = (AppLanguage(rawValue: language) ?? .system).locale
                     async let agents: Void = loadDefaultAgent(using: configuration)
+                    async let connectRefresh: Void = connectSummaryStore.refresh(using: configuration, locale: resolvedLocale)
                     await refreshSidebarModeData(using: configuration)
-                    await agents
+                    _ = await (agents, connectRefresh)
                 }
                 .onChange(of: unreadState.latestTitlePatch) { _, patch in
                     guard let patch else { return }
@@ -813,8 +857,13 @@ struct AppRootView: View {
                     sidebarRefreshTask?.cancel()
                     sidebarRefreshTask = nil
                     sidebarMenuConversationID = nil
+                    sidebarDisplayOptionsOpen = false
+                    connectAppsPresented = false
+                    pendingConnectAppsAfterLinkDismiss = false
                     setSidebar(false)
-                    sidebarStore.configure(scope: ComposerDraftStore.accountScope(appState.gatewayConfiguration))
+                    let nextScope = ComposerDraftStore.accountScope(appState.gatewayConfiguration)
+                    sidebarStore.configure(scope: nextScope)
+                    connectSummaryStore.configure(scope: nextScope)
                     sidebarRecents = []
                     sidebarRenameTarget = nil
                     sidebarDeleteTarget = nil
@@ -1249,7 +1298,7 @@ struct AppRootView: View {
                     appState.push(.projects, in: tab)
                 }
             case .automations:
-                moreCard("自动化", icon: "MoreAutomations", placement: placement, colors: (purple, purpleFill)) {
+                moreCard("自动化", icon: "MoreAutomations", placement: placement, colors: (purple, purpleFill), pinTab: .automations) {
                     appState.push(.automations, in: tab)
                 }
             case .notes:
@@ -1481,6 +1530,7 @@ struct AppRootView: View {
         switch tab {
         case .conversations: ("对话", "bubble.left")
         case .notes: ("笔记", "note.text")
+        case .automations: ("自动化", "clock.arrow.2.circlepath")
         case .library: ("资料库", "archivebox")
         }
     }
@@ -1517,6 +1567,18 @@ struct AppRootView: View {
             tabBarClearance: notesHasTabBar ? notesTabBarClearance : 0,
             onSearchOpenChange: { notesSearchOpen = $0 },
             onDetailPresentedChange: { notesDetailOpen = $0 }
+        )
+    }
+
+    private var automationsRoot: some View {
+        AutomationsView(
+            configuration: appState.gatewayConfiguration,
+            onOpenConversation: appState.openConversation,
+            onOpenSidebar: { setSidebar(true) },
+            onOpenDetail: { id in appState.push(.automationDetail(id), in: .automations) },
+            retapToken: appState.retapRevision(for: .automations),
+            dockSearchQuery: appState.selectedTab == .automations ? dockSearchQuery : "",
+            dockSearchClearance: MobileDockLayout.searchHeight
         )
     }
 
@@ -1909,12 +1971,25 @@ struct AppRootView: View {
         }
     }
 
+    private var sidebarUserIdentity: SidebarUserIdentity {
+        let activeGatewayName = appState.gatewayProfiles.first { $0.id == appState.activeGatewayProfileID }?.name
+        return SidebarUserIdentity.resolve(
+            cloudName: CloudRuntimeStatus.shared.bootstrap?.user.name,
+            accountName: platformAccount.account?.name,
+            cloudEmail: CloudRuntimeStatus.shared.bootstrap?.user.email,
+            accountEmail: platformAccount.account?.email,
+            gatewayName: activeGatewayName
+        )
+    }
+
     private var sidebar: AnyView {
         let configuration = appState.gatewayConfiguration
+        let identity = sidebarUserIdentity
         return AnyView(
             ChatSidebarView(
                 store: sidebarStore,
                 menuConversationID: $sidebarMenuConversationID,
+                displayOptionsOpen: $sidebarDisplayOptionsOpen,
                 onClose: { setSidebar(false) },
                 onNavigate: { route in
                     leaveLinkedProject()
@@ -1925,6 +2000,20 @@ struct AppRootView: View {
                     startNew()
                 },
                 onCreateProject: { sidebarCreateProjectOpen = true },
+                userDisplayName: identity.displayName,
+                userInitials: identity.initials,
+                gatewayBaseURL: configuration.baseURL,
+                connectPreviewItems: connectSummaryStore.previewItems,
+                onOpenConnectApps: {
+                    let fromLinkedProject = linkedProjectChat
+                    setSidebar(false)
+                    if fromLinkedProject {
+                        pendingConnectAppsAfterLinkDismiss = true
+                        leaveLinkedProject()
+                    } else {
+                        connectAppsPresented = true
+                    }
+                },
                 recentConversations: sidebarRecents.filter {
                     $0.id != appState.assistantConversation?.id && !sidebarHiddenConversationIDs.contains($0.id)
                 },
@@ -2395,6 +2484,7 @@ struct AppRootView: View {
         case .ada: "ada"
         case .conversations: "conversations"
         case .notes: "notes"
+        case .automations: "automations"
         case .library: "library"
         case .more: "more"
         case let .pinnedSpace(spaceID): "space:\(spaceID)"
@@ -2406,6 +2496,7 @@ struct AppRootView: View {
         case "ada": .ada
         case "conversations": .conversations
         case "notes": .notes
+        case "automations": .automations
         case "library": .library
         case "more": .more
         default: nil
@@ -2507,10 +2598,13 @@ struct AppRootView: View {
         let token = appState.gatewayConfiguration.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, let request = XopcQuickActionStore.shared.consume() else { return }
         sidebarMenuConversationID = nil
+        sidebarDisplayOptionsOpen = false
         setSidebar(false)
         closeDockSearch()
         notesSearchOpen = false
         settingsPresented = false
+        connectAppsPresented = false
+        pendingConnectAppsAfterLinkDismiss = false
         tabEditorRequest = nil
         messageLinks.destination = nil
         music.expanded = false
@@ -2648,9 +2742,12 @@ struct AppRootView: View {
     }
 
     private func setSidebar(_ open: Bool) {
-        if !open, sidebarMenuConversationID != nil {
-            MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { sidebarMenuConversationID = nil }
-            return
+        if !open {
+            sidebarDisplayOptionsOpen = false
+            if sidebarMenuConversationID != nil {
+                MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) { sidebarMenuConversationID = nil }
+                return
+            }
         }
         sidebarOpen = open && projectChat.conversationID == nil
         projectChat.sidebarOpen = open && projectChat.conversationID != nil

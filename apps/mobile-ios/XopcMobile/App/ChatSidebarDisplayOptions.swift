@@ -3,31 +3,54 @@ import SwiftUI
 struct SidebarActiveFilterChip: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let filter: SidebarSessionFilter
-    let onClear: () -> Void
+    var archivedOnly: Bool = false
+    let onClearFilter: () -> Void
+    var onClearArchived: () -> Void = {}
 
     var body: some View {
-        if filter != .all {
-            let label: LocalizedStringKey = filter == .automation ? "筛选：自动化" : "筛选：对话"
-            HStack(spacing: 4) {
-                Text(label).font(.caption.weight(.medium)).foregroundStyle(mobileTheme.action)
-                Button(action: onClear) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(mobileTheme.action)
-                        .frame(width: 18, height: 18)
-                        .contentShape(.rect)
+        if filter != .all || archivedOnly {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if filter != .all {
+                        let label: LocalizedStringKey = filter == .automation ? "筛选：自动化" : "筛选：对话"
+                        chip(label: label, clearLabel: "清除筛选", clearID: "chat-sidebar-filter-clear", action: onClearFilter)
+                    }
+                    if archivedOnly {
+                        chip(label: "仅看已归档", clearLabel: "退出已归档", clearID: "chat-sidebar-archived-clear", action: onClearArchived)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除筛选")
-                .accessibilityIdentifier("chat-sidebar-filter-clear")
+                .padding(.horizontal, 10)
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .padding(.vertical, 4)
-            .background(mobileTheme.accentSoft, in: Capsule())
-            .padding(.horizontal, 10)
             .padding(.bottom, 4)
         }
+    }
+
+    private func chip(
+        label: LocalizedStringKey,
+        clearLabel: LocalizedStringKey,
+        clearID: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.action)
+                .lineLimit(1)
+            Button(action: action) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(mobileTheme.action)
+                    .frame(width: 18, height: 18)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(clearLabel)
+            .accessibilityIdentifier(clearID)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(mobileTheme.accentSoft, in: Capsule())
     }
 }
 
@@ -40,18 +63,43 @@ struct SidebarDisplayOptionsButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isActiveFilter ? mobileTheme.action : mobileTheme.secondary)
-                .frame(width: 30, height: 30)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(isActiveFilter ? mobileTheme.action : mobileTheme.foreground)
+                .frame(width: 44, height: 44)
                 .background(
-                    isActiveFilter ? mobileTheme.accentSoft : (isOpen ? mobileTheme.active : .clear),
-                    in: RoundedRectangle(cornerRadius: mobileTheme.corner(8))
+                    isActiveFilter ? mobileTheme.accentSoft : (isOpen ? mobileTheme.active : mobileTheme.grouped),
+                    in: Circle()
                 )
-                .contentShape(.rect)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("显示选项")
         .accessibilityIdentifier("chat-sidebar-display-options")
+    }
+}
+
+struct SidebarDisplayOptionsMenuLayout: Layout {
+    let anchor: CGRect
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard let menu = subviews.first else { return }
+        let width = min(232, max(1, bounds.width - 16))
+        let anchorMaxX = bounds.minX + anchor.maxX
+        let anchorMaxY = bounds.minY + anchor.maxY
+        let maxHeight = max(1, bounds.maxY - anchorMaxY - 20)
+        let measured = menu.sizeThatFits(.init(width: width, height: nil)).height
+        let height = min(maxHeight, measured)
+        let trailingX = min(bounds.maxX - 8, max(bounds.minX + width + 8, anchorMaxX))
+        let topY = min(max(bounds.minY + 8, anchorMaxY + 6), max(bounds.minY + 8, bounds.maxY - height - 8))
+        menu.place(
+            at: CGPoint(x: trailingX, y: topY),
+            anchor: .topTrailing,
+            proposal: .init(width: width, height: height)
+        )
     }
 }
 
@@ -81,6 +129,25 @@ struct SidebarDisplayOptionsMenu: View {
     }
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            menuContent
+            ScrollView {
+                menuContent
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14)))
+        .overlay {
+            RoundedRectangle(cornerRadius: mobileTheme.corner(14))
+                .stroke(mobileTheme.border, lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-sidebar-display-options-menu")
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { onDismiss() }
+    }
+
+    private var menuContent: some View {
         VStack(alignment: .leading, spacing: 2) {
             expandableRow(
                 title: "分组方式",
@@ -192,15 +259,8 @@ struct SidebarDisplayOptionsMenu: View {
                 .accessibilityIdentifier("chat-sidebar-toggle-collapse-all")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
-        .frame(width: 232)
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14)))
-        .overlay {
-            RoundedRectangle(cornerRadius: mobileTheme.corner(14))
-                .stroke(mobileTheme.border, lineWidth: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat-sidebar-display-options-menu")
     }
 
     private func expandableRow(title: LocalizedStringKey, value: LocalizedStringKey, sectionID: String) -> some View {

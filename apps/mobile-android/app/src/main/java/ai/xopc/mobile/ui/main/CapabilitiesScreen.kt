@@ -124,7 +124,7 @@ internal enum class CapabilityCategory(val key: String, val title: Int, val icon
 
 private val capabilityGroups = listOf("attention", "assistant", "expert", "connected", "installed", "configured", "disabled", "available")
 
-private fun effectiveCapabilityStatus(row: CapabilityItem, category: CapabilityCategory): String? {
+internal fun effectiveCapabilityStatus(row: CapabilityItem, category: CapabilityCategory): String? {
   if (category == CapabilityCategory.Agents) return null
   if (!row.status.isNullOrBlank()) return row.status
   return when (row.group) {
@@ -620,7 +620,7 @@ private fun safeHttpsUrl(raw: String?): String? = raw?.takeIf { value ->
 }
 
 @Composable
-private fun CapabilitySettingsPanel(name: String, summary: String, origin: String?, icon: @Composable () -> Unit,
+internal fun CapabilitySettingsPanel(name: String, summary: String, origin: String?, icon: @Composable () -> Unit,
   request: suspend (JSONObject?) -> JSONObject, onChanged: () -> Unit, onChat: (() -> Unit)?, onClose: () -> Unit,
   onUseInChat: ((String) -> Unit)? = null, isMcpSetup: Boolean = false, isConversation: Boolean = false,
   initialFields: Map<String, String> = emptyMap()) {

@@ -28,6 +28,7 @@ class BottomTabLayoutEditorTest {
       listOf(
         MobileTab.Ada,
         MobileTab.Conversations,
+        MobileTab.Automations,
         MobileTab.Library,
         MobileTab.PinnedSpace("brief"),
       ),
@@ -124,16 +125,21 @@ class BottomTabLayoutEditorTest {
     )
     assertTrue(BottomTabLayoutEditor.hasCustomization(reorderedNative))
     assertEquals(
-      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Conversations, MobileTab.Library),
+      listOf(MobileTab.Ada, MobileTab.Notes, MobileTab.Conversations, MobileTab.Automations, MobileTab.Library),
       SpaceScheduleResolver.resolveMobileTabLayout(reorderedNative, installed).visibleBottomTabs,
     )
 
-    // Drag out shrinks 4 -> 3 -> 2 and refuses < 2
-    val three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(SpacesLayout.Empty, MobileTab.Library, installed)
-    assertNotNull(three)
+    // Drag out shrinks 5 -> 4 -> 3 -> 2 and refuses < 2
+    val four = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(SpacesLayout.Empty, MobileTab.Library, installed)
+    assertNotNull(four)
+    assertEquals(
+      listOf(MobileTab.Ada, MobileTab.Conversations, MobileTab.Notes, MobileTab.Automations),
+      SpaceScheduleResolver.resolveMobileTabLayout(four!!, installed).visibleBottomTabs,
+    )
+    val three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(four, MobileTab.Automations, installed)!!
     assertEquals(
       listOf(MobileTab.Ada, MobileTab.Conversations, MobileTab.Notes),
-      SpaceScheduleResolver.resolveMobileTabLayout(three!!, installed).visibleBottomTabs,
+      SpaceScheduleResolver.resolveMobileTabLayout(three, installed).visibleBottomTabs,
     )
     val two = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(three, MobileTab.Notes, installed)!!
     assertEquals(

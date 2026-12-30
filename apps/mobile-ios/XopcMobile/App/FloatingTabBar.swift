@@ -286,6 +286,8 @@ private extension FloatingTabBar {
             Image(systemName: "note.text")
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .accessibilityHidden(true)
+        case .automations:
+            assetIcon("MoreAutomations")
         case .library:
             assetIcon("ChatDockLibrary")
         case .more:
@@ -314,7 +316,7 @@ private extension FloatingTabBar {
             if conversationsUnread > 0 {
                 countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
             }
-        case .notes, .library, .more, .pinnedSpace:
+        case .notes, .automations, .library, .more, .pinnedSpace:
             EmptyView()
         }
     }
@@ -368,6 +370,8 @@ private extension FloatingTabBar {
             isZh ? "对话" : "Chats"
         case .notes:
             isZh ? "笔记" : "Notes"
+        case .automations:
+            isZh ? "自动化" : "Automations"
         case .library:
             isZh ? "资料库" : "Library"
         case .more:
@@ -383,7 +387,7 @@ private extension FloatingTabBar {
             unreadAccessibilityValue(assistantUnread, working: assistantWorking, workingLabel: "正在回答")
         case .conversations:
             unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
-        case .notes, .library, .more, .pinnedSpace:
+        case .notes, .automations, .library, .more, .pinnedSpace:
             Text("")
         }
     }

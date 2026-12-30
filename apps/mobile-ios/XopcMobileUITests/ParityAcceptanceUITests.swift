@@ -90,7 +90,8 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["assistant-setting-model"].exists)
         capture("p0-assistant-keyboard")
         sidebar.tap()
-        app.buttons["chat-sidebar-close"].tap()
+        XCTAssertTrue(app.buttons["chat-sidebar-new"].waitForExistence(timeout: 5))
+        app.dismissHomeSidebar()
         verifyDockSearch(composerFrame)
         verifySidebarSearchAndDraft(field: field, sidebar: sidebar)
     }
@@ -167,11 +168,12 @@ final class ParityAcceptanceUITests: XCTestCase {
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         sidebar.tap()
-        let more = app.buttons["chat-sidebar-more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 5))
-        more.tap()
-        XCTAssertTrue(app.buttons["more-spaces"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        let connectApps = app.buttons["chat-sidebar-connect-apps"]
+        XCTAssertTrue(connectApps.waitForExistence(timeout: 5))
+        connectApps.tap()
+        let closeConnectApps = app.buttons["connect-apps-close"]
+        XCTAssertTrue(closeConnectApps.waitForExistence(timeout: 5))
+        closeConnectApps.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         sidebar.tap()
         let recent = app.buttons["chat-sidebar-conversation-11111111-1111-4111-8111-111111111111"]
@@ -2620,7 +2622,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         capture("long-timeline-after-drag")
         XCTAssertTrue(jump.waitForExistence(timeout: 5))
         XCTAssertTrue(jump.isHittable)
-        XCTAssertFalse(app.buttons["chat-sidebar-close"].isHittable)
+        XCTAssertFalse(app.buttons["chat-sidebar-new"].isHittable)
         XCTAssertFalse(latest.isHittable)
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 6))
@@ -2786,7 +2788,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(app.buttons["assistant-options"].exists)
         XCTAssertTrue(app.buttons["chat-header-voice-call"].exists)
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-close"].tap()
+        app.dismissHomeSidebar()
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
         XCTAssertTrue(existing.waitForExistence(timeout: 5))
@@ -2807,8 +2809,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         detail.buttons.firstMatch.tap()
         XCTAssertTrue(project.waitForExistence(timeout: 6))
         app.navigationBars["项目"].buttons.firstMatch.tap()
-        if app.buttons["chat-sidebar-close"].waitForExistence(timeout: 3) {
-            app.buttons["chat-sidebar-close"].tap()
+        if app.buttons["chat-sidebar-new"].waitForExistence(timeout: 3) {
+            app.dismissHomeSidebar()
         }
         XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 6))
     }
@@ -3023,14 +3025,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.55))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.55))
         edge.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertFalse(app.buttons["chat-sidebar-close"].isHittable)
+        XCTAssertFalse(app.buttons["chat-sidebar-new"].isHittable)
         inside.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(app.buttons["chat-sidebar-more"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["chat-sidebar-list"].waitForExistence(timeout: 5))
         let create = app.buttons["chat-sidebar-new"]
         XCTAssertTrue(create.exists)
         XCTAssertLessThan(create.frame.minX, 30)
         capture("ios-chat-sidebar")
-        app.buttons["chat-sidebar-close"].tap()
+        app.dismissHomeSidebar()
         for name in ["progress", "projects", "automations", "notes", "profile"] {
             tab(name)
             XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
@@ -3041,23 +3043,23 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testSidebarDragThresholdAndDismissal() {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.55))
-        let close = app.buttons["chat-sidebar-close"]
+        let newChat = app.buttons["chat-sidebar-new"]
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 42, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
-        XCTAssertFalse(close.isHittable)
+        XCTAssertFalse(newChat.isHittable)
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(newChat.wait(for: \.isHittable, toEqual: true, timeout: 5))
         let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.55))
         inside.press(forDuration: 0.05, thenDragTo: start)
         let header = app.buttons["chat-header-sidebar"]
         XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertFalse(close.isHittable)
+        XCTAssertFalse(newChat.isHittable)
         header.tap()
-        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        close.tap()
+        XCTAssertTrue(newChat.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.55)).tap()
         XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(newChat.wait(for: \.isHittable, toEqual: true, timeout: 5))
         inside.press(forDuration: 0.05, thenDragTo: start)
         XCTAssertTrue(header.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
@@ -3070,7 +3072,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         let end = start.withOffset(CGVector(dx: app.frame.width * 0.48, dy: 0))
         start.press(forDuration: 0.05, thenDragTo: end)
 
-        XCTAssertTrue(app.buttons["chat-sidebar-close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-sidebar-new"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.62)).tap()
         XCTAssertTrue(workshop.waitForExistence(timeout: 5))
         XCTAssertTrue(workshop.isHittable)
@@ -3088,16 +3090,16 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(table.waitForExistence(timeout: 8))
         let start = table.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         let end = table.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        let sidebarProfile = app.buttons["chat-sidebar-more"]
+        let sidebarSettings = app.buttons["chat-sidebar-settings"]
         let header = table.staticTexts["markdown-table-row-0"]
         let leftEdge = header.frame.minX
 
         end.press(forDuration: 0.05, thenDragTo: start)
-        XCTAssertFalse(sidebarProfile.isHittable)
+        XCTAssertFalse(sidebarSettings.isHittable)
         let scrolledEdge = header.frame.minX
         XCTAssertLessThan(scrolledEdge, leftEdge - 20)
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertFalse(sidebarProfile.isHittable)
+        XCTAssertFalse(sidebarSettings.isHittable)
         XCTAssertGreaterThan(header.frame.minX, scrolledEdge + 20)
 
         // Reload to start the next gesture from the first column.
@@ -3106,7 +3108,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.openHomeDestination("assistant")
         XCTAssertTrue(table.waitForExistence(timeout: 8))
         start.press(forDuration: 0.05, thenDragTo: end)
-        XCTAssertTrue(sidebarProfile.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebarSettings.waitForExistence(timeout: 5))
     }
 
     func testAssistantTabBadgeClearsAfterOpeningTheConversation() async throws {
@@ -3177,7 +3179,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         markRead.tap()
         let unreadCleared = NSCompoundPredicate(notPredicateWithSubpredicate: showsUnread)
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: unreadCleared, object: unread)], timeout: 5)
-        app.buttons["chat-sidebar-close"].tap()
+        app.dismissHomeSidebar()
         XCTAssertTrue(unreadCleared.evaluate(with: tab))
     }
 
@@ -3243,7 +3245,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(first.exists)
         first.tap()
         let sidebarClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"),
-                                                      object: app.buttons["chat-sidebar-close"])
+                                                      object: app.buttons["chat-sidebar-new"])
         await fulfillment(of: [sidebarClosed], timeout: 5)
         XCTAssertTrue(app.textFields["assistant-chat-composer"].isHittable)
     }
@@ -3439,21 +3441,27 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(older.isHittable)
         XCTAssertTrue(search.isHittable)
         let newChat = app.buttons["chat-sidebar-new"]
+        let connectApps = app.buttons["chat-sidebar-connect-apps"]
         let sidebarSettings = app.buttons["chat-sidebar-settings"]
+        let displayOptions = app.buttons["chat-sidebar-display-options"]
         XCTAssertTrue(newChat.isHittable)
+        XCTAssertTrue(connectApps.isHittable)
         XCTAssertTrue(sidebarSettings.isHittable)
-        XCTAssertLessThan(newChat.frame.width, list.frame.width / 2)
-        XCTAssertLessThan(newChat.frame.maxX, search.frame.minX)
-        XCTAssertEqual(newChat.frame.midY, search.frame.midY, accuracy: 1)
-        XCTAssertEqual(search.frame.midY, sidebarSettings.frame.midY, accuracy: 1)
-        XCTAssertEqual(search.frame.maxX, sidebarSettings.frame.minX, accuracy: 1)
-        XCTAssertEqual(newChat.frame.minX, list.frame.minX, accuracy: 1)
-        XCTAssertEqual(sidebarSettings.frame.maxX + 4, list.frame.maxX, accuracy: 1)
-        for name in ["history", "more"] {
-            let action = app.buttons["chat-sidebar-\(name)"]
-            XCTAssertTrue(action.isHittable)
-            XCTAssertLessThan(action.frame.maxY, newChat.frame.minY)
-        }
+        XCTAssertTrue(displayOptions.isHittable)
+        // Top bar: settings (leading) + search & display options (trailing), above the list.
+        XCTAssertEqual(sidebarSettings.frame.midY, search.frame.midY, accuracy: 2)
+        XCTAssertEqual(search.frame.midY, displayOptions.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(sidebarSettings.frame.maxX, search.frame.minX)
+        XCTAssertLessThanOrEqual(search.frame.maxX, displayOptions.frame.minX)
+        XCTAssertLessThanOrEqual(sidebarSettings.frame.maxY, list.frame.minY + 4)
+        // Bottom bar: new chat (leading) + connect apps capsule (trailing), below the list.
+        XCTAssertEqual(newChat.frame.midY, connectApps.frame.midY, accuracy: 2)
+        XCTAssertLessThan(newChat.frame.maxX, connectApps.frame.minX)
+        XCTAssertGreaterThanOrEqual(newChat.frame.minY, list.frame.maxY - 4)
+        XCTAssertLessThan(sidebarSettings.frame.maxY, newChat.frame.minY)
+        XCTAssertFalse(app.buttons["chat-sidebar-close"].exists)
+        XCTAssertFalse(app.buttons["chat-sidebar-history"].exists)
+        XCTAssertFalse(app.buttons["chat-sidebar-more"].exists)
         capture("sidebar-toolbar")
 
         verifySidebarSettingsAndMoreDestinations()
@@ -4411,8 +4419,7 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testGlobalModelSettingsSearchAndPersist() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-more"].tap()
-        XCTAssertTrue(app.tapMoreEntry("more-settings"))
+        app.buttons["chat-sidebar-settings"].tap()
         let entry = app.buttons["settings-models"]
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         if !entry.isHittable {
@@ -4685,15 +4692,16 @@ extension XCUIApplication {
     @discardableResult
     func openHomeSidebar() -> Bool {
         let header = buttons["chat-header-sidebar"]
-        let close = buttons["chat-sidebar-close"]
+        let newChat = buttons["chat-sidebar-new"]
+        let list = scrollViews["chat-sidebar-list"]
         _ = header.waitForExistence(timeout: 3)
         for _ in 0 ..< 6 {
-            if close.isHittable {
+            if newChat.isHittable || list.isHittable {
                 return true
             }
             if header.exists, frame.contains(CGPoint(x: header.frame.midX, y: header.frame.midY)) {
                 tapVisibleRow(header)
-                return close.waitForExistence(timeout: 5)
+                return newChat.waitForExistence(timeout: 5) || list.waitForExistence(timeout: 2)
             }
             let chatTab = buttons["bottom-tab-conversations"]
             if chatTab.isHittable, !chatTab.isSelected {
@@ -4711,7 +4719,23 @@ extension XCUIApplication {
             back.tap()
             _ = back.waitForNonExistence(timeout: 1)
         }
-        return close.isHittable
+        return newChat.isHittable || list.isHittable
+    }
+
+    func dismissHomeSidebar() {
+        let newChat = buttons["chat-sidebar-new"]
+        guard newChat.exists, newChat.isHittable else { return }
+        coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.55)).tap()
+        let dismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == false"),
+            object: newChat
+        )
+        if XCTWaiter.wait(for: [dismissed], timeout: 3) != .completed, newChat.isHittable {
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.55))
+            let end = coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            _ = XCTWaiter.wait(for: [dismissed], timeout: 3)
+        }
     }
 
     var firstProject: XCUIElement {
@@ -4719,6 +4743,7 @@ extension XCUIApplication {
     }
 
     func openMore() {
+        dismissHomeSidebar()
         let tab = buttons["bottom-tab-more"]
         let back = navigationBars.buttons["BackButton"].firstMatch
         if !tab.isHittable, back.isHittable {
@@ -4729,9 +4754,6 @@ extension XCUIApplication {
             if !tab.isSelected || !buttons["more-spaces"].exists {
                 tab.tap()
             }
-        } else if !buttons["more-spaces"].isHittable {
-            XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
-            buttons["chat-sidebar-more"].tap()
         }
     }
 
@@ -4749,7 +4771,7 @@ extension XCUIApplication {
                 return
             }
             XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
-            buttons["chat-sidebar-close"].tap()
+            dismissHomeSidebar()
             return
         }
         let tabMap = [
@@ -4771,7 +4793,16 @@ extension XCUIApplication {
             selectCapability("capability-category-plugins")
             return
         }
-        let sidebar = ["conversations": "history", "profile": "settings", "search": "search"]
+        if destination == "conversations" {
+            XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
+            buttons["chat-sidebar-search"].tap()
+            let closeSearch = buttons["conversations-open-search-close"]
+            if closeSearch.waitForExistence(timeout: 3), closeSearch.isHittable {
+                closeSearch.tap()
+            }
+            return
+        }
+        let sidebar = ["profile": "settings", "search": "search"]
         if let action = sidebar[destination] {
             XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
             buttons["chat-sidebar-\(action)"].tap()

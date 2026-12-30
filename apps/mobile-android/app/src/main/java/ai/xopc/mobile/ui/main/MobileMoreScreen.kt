@@ -99,6 +99,7 @@ internal enum class MoreEntry(val id: String, val label: Int, val profile: Boole
 
   val pinTab: ReplaceableMobileTab?
     get() = when (this) {
+      Automations -> ReplaceableMobileTab.Automations
       Notes -> ReplaceableMobileTab.Notes
       Library -> ReplaceableMobileTab.Library
       else -> null
@@ -465,6 +466,7 @@ internal fun MoreCard(
         pinTargets.forEach { target ->
           val (title, icon) = when (target) {
             ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.more_notes
+            ReplaceableMobileTab.Automations -> R.string.progress_automations to R.drawable.more_automations
             ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.more_library
             ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.chat_dock_conversations
           }

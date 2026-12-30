@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,13 +49,13 @@ internal fun SidebarDisplayOptionsButton(
         if (!open) expandedSection = null
       },
       modifier = Modifier
-        .size(32.dp)
-        .clip(RoundedCornerShape(8.dp))
+        .size(40.dp)
+        .clip(CircleShape)
         .background(
           when {
             hasActiveFilter -> scheme.primaryContainer
             open -> scheme.secondaryContainer
-            else -> Color.Transparent
+            else -> scheme.surfaceContainer
           },
         )
         .testTag("chat-sidebar-display-options"),
@@ -64,8 +63,8 @@ internal fun SidebarDisplayOptionsButton(
       Icon(
         painterResource(R.drawable.settings_sliders),
         contentDescription = label,
-        modifier = Modifier.size(16.dp),
-        tint = if (hasActiveFilter) scheme.primary else scheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+        tint = if (hasActiveFilter) scheme.primary else scheme.onSurface,
       )
     }
 
@@ -75,9 +74,10 @@ internal fun SidebarDisplayOptionsButton(
         open = false
         expandedSection = null
       },
-      alignToStart = false,
+      alignToEnd = true,
       menuWidth = 236.dp,
       bottomClearance = 72.dp,
+      containerColor = scheme.surfaceContainerHigh,
     ) {
       Column(
         Modifier.padding(vertical = 6.dp).testTag("chat-sidebar-display-options-menu"),

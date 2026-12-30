@@ -151,21 +151,21 @@ describe('Spaces records, layout, and bundle archive', () => {
     const afterRemove = layoutStore.removeExtension('local-a');
     expect(afterRemove.mobileTabOrder).toEqual(['conversations', 'pinnedSpace:local-b']);
 
-    // Variable 2..4 bottom tabs: 0 pins with 2 removed native tabs leaves 2 visible tabs (Ada + 1 native)
+    // Variable 2..5 bottom tabs: 0 pins with 3 removed native tabs leaves 2 visible tabs (Ada + 1 native)
     const compact = layoutStore.patchLayout({
       mobilePins: [],
-      replacedMobileTabs: ['library', 'notes'],
+      replacedMobileTabs: ['library', 'notes', 'automations'],
       mobileTabOrder: ['conversations'],
     });
-    expect(compact.replacedMobileTabs).toEqual(['library', 'notes']);
+    expect(compact.replacedMobileTabs).toEqual(['library', 'notes', 'automations']);
     expect(compact.mobileTabOrder).toEqual(['conversations']);
 
-    // Clamping to min 2 visible tabs: 3 replaced native tabs with 0 pins clamps to 2
+    // Clamping to min 2 visible tabs: 4 replaced native tabs with 0 pins clamps to 3
     const clamped = layoutStore.patchLayout({
       mobilePins: [],
-      replacedMobileTabs: ['library', 'notes', 'conversations'],
+      replacedMobileTabs: ['library', 'notes', 'automations', 'conversations'],
     });
-    expect(clamped.replacedMobileTabs).toEqual(['library', 'notes']);
+    expect(clamped.replacedMobileTabs).toEqual(['library', 'notes', 'automations']);
   });
 
   it('keeps More in the saved mobile order after a shortcut replacement', () => {

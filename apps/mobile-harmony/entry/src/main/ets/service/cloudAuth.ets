@@ -140,6 +140,7 @@ export class XopcCloudRuntimeStatus {
   accessReason: string = '';
   creditsBalance: number = -1;
   email: string = '';
+  displayName: string = '';
   cellState: string = '';
   private listeners: XopcCloudRuntimeListener[] = [];
 
@@ -208,8 +209,15 @@ export class XopcCloudRuntimeStatus {
     this.notify();
   }
 
+  setIdentity(email: string, displayName: string): void {
+    this.email = email.trim();
+    this.displayName = displayName.trim();
+    this.notify();
+  }
+
   updateBootstrap(bootstrap: XopcCloudBootstrap): void {
     if (bootstrap.email) this.email = bootstrap.email;
+    if (bootstrap.displayName) this.displayName = bootstrap.displayName.trim();
     if (bootstrap.cellState) this.cellState = bootstrap.cellState;
     this.inviteRequired = bootstrap.accessAllowed === false;
     this.accessRevoked = bootstrap.accessStatus === 'revoked';
@@ -235,6 +243,7 @@ export class XopcCloudRuntimeStatus {
     this.accessReason = '';
     this.creditsBalance = -1;
     this.email = '';
+    this.displayName = '';
     this.cellState = '';
     this.notify();
   }
