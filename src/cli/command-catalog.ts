@@ -30,7 +30,6 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   { commandPath: ['profile', 'create'], exact: true, policy: { loadExtensions: 'never' } },
   { commandPath: ['profile', 'delete'], exact: true, policy: { loadExtensions: 'never' } },
   { commandPath: ['profile', 'switch'], exact: true, policy: { loadExtensions: 'never' } },
-  { commandPath: ['setup'], policy: { loadExtensions: 'never' } },
   { commandPath: ['onboard'], policy: { loadExtensions: 'never' } },
   { commandPath: ['config'], policy: { loadExtensions: 'never' } },
   { commandPath: ['doctor'], policy: { loadExtensions: 'never' } },

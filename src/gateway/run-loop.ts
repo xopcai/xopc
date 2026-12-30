@@ -8,7 +8,6 @@ import { flushCompileCache } from 'node:module';
 import { isRestartEnabled } from '../config/commands.flags.js';
 import { readConfigFileSnapshot } from '../config/config-file.js';
 import { ConfigSchema, type Config } from '../config/schema.js';
-import { runBootstrapMigrationsSync } from '../migrations/runner.js';
 import type { GatewayServer } from './server.js';
 import { acquireGatewayLock, type GatewayLockHandle } from './lock.js';
 import { restartGatewayProcessWithFreshPid } from './respawn.js';
@@ -31,14 +30,11 @@ export type RunGatewayLoopOptions = {
 };
 
 export async function runGatewayLoop(opts: RunGatewayLoopOptions): Promise<void> {
-  const migrations = runBootstrapMigrationsSync(opts.configPath);
   // GatewayService validates channels after bootstrapping the Agent catalog under the lock.
   const readRestartConfig = () => existsSync(opts.configPath)
     ? readConfigFileSnapshot(opts.configPath).config
     : ConfigSchema.parse(undefined);
-  const config = opts.validatedConfig && !migrations.changed
-    ? opts.validatedConfig
-    : readRestartConfig();
+  const config = opts.validatedConfig ?? readRestartConfig();
   setGatewaySigusr1RestartPolicy({ allowExternal: isRestartEnabled(config) });
 
   let lock: GatewayLockHandle | null = await acquireGatewayLock(opts.configPath, { port: opts.port });

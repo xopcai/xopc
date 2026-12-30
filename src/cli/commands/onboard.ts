@@ -34,13 +34,16 @@ function createOnboardCommand(ctx: CLIContext): Command {
       'after',
       formatExamples([
         `${FIRST_RUN_COMMAND}      # Configure model only, then launch locally`,
-        'xopc onboard              # Full interactive setup',
-        'xopc onboard --model      # Configure LLM model only',
-        'xopc onboard --channels   # Configure messaging channels',
-        'xopc onboard --gateway    # Apply default gateway settings (quiet)',
+        'xopc onboard                    # Full interactive setup',
+        'xopc onboard --workspace-only   # Scripting: create config + workspace only',
+        'xopc onboard --model            # Configure LLM model only',
+        'xopc onboard --channels         # Configure messaging channels',
+        'xopc onboard --gateway          # Apply default gateway settings (quiet)',
       ])
     )
     .option('--quick', 'Configure model only, then launch locally')
+    .option('--workspace-only', 'Create config and workspace without running interactive wizards')
+    .option('--workspace <path>', 'Workspace directory path', ctx.workspacePath)
     .option('--model', 'Configure LLM provider and model')
     .option('--channels', 'Configure messaging channels')
     .option('--gateway', 'Configure gateway WebUI')
@@ -64,6 +67,8 @@ function createOnboardCommand(ctx: CLIContext): Command {
 
 type OnboardOptions = {
   quick?: boolean;
+  workspaceOnly?: boolean;
+  workspace?: string;
   model?: boolean;
   channels?: boolean;
   gateway?: boolean;
@@ -78,11 +83,37 @@ async function runOnboard(
   console.log(colors.cyan('\n🚀 Welcome to xopc setup!\n'));
   console.log('═'.repeat(50));
 
-  const workspacePath = ctx.workspacePath;
+  const workspacePath = options.workspace || ctx.workspacePath;
   const configPath = ctx.configPath;
 
   const initResult = await initWorkspace({ configPath, workspacePath });
   let config = initResult.config;
+
+  if (options.workspaceOnly) {
+    if (!options.skipRuntimes) {
+      console.log('\n🧰 Initializing agent tool runtimes:');
+      const runtimes = await provisionEagerRuntimes({
+        stateDir: resolveStateDir(),
+        config: config.runtimeTools,
+      });
+      for (const result of runtimes) {
+        if (result.ok) console.log(`   ✅ ${result.runtime} ${result.resolved?.version}`);
+        else console.warn(`   ⚠️  ${result.runtime}: ${result.error}`);
+      }
+    }
+
+    console.log(initResult.configCreated ? '\n📝 Created config file.' : '\n📝 Config already present (verified).');
+    console.log(initResult.workspaceCreated ? '📁 Created workspace.' : '📁 Workspace already present (verified).');
+    console.log('\n' + '═'.repeat(50));
+    console.log('\n✅ Workspace setup complete!\n');
+    console.log('📁 Files:');
+    console.log('   Config:', configPath);
+    console.log('   Workspace:', workspacePath);
+    console.log('\n🚀 Next Steps:');
+    console.log(`   ${FIRST_RUN_COMMAND}      # Configure a model and start locally`);
+    console.log(`   ${REPAIR_COMMAND}         # Repair a missing config file or state directory`);
+    return;
+  }
 
   // Determine what to configure based on options
   const doModel = options.quick || options.model || options.all || (!options.channels && !options.gateway);
@@ -289,6 +320,6 @@ register({
   factory: createOnboardCommand,
   metadata: {
     category: 'setup',
-    examples: [FIRST_RUN_COMMAND, 'xopc onboard', 'xopc onboard --model', 'xopc onboard --channels'],
+    examples: [FIRST_RUN_COMMAND, 'xopc onboard', 'xopc onboard --workspace-only', 'xopc onboard --model', 'xopc onboard --channels'],
   },
 });

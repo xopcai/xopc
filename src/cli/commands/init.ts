@@ -204,7 +204,7 @@ function createInitCommand(_ctx: CLIContext): Command {
         'xopc init                       # Advanced: default agent (main)',
         'xopc init --agent-id coder      # Advanced: another agent id',
         'xopc init --force               # Advanced: re-run initialization steps',
-        'xopc setup                      # Advanced: config + workspace only',
+        'xopc onboard --workspace-only   # Scripting: config + workspace only',
       ]),
     )
     .option('--force', 'Re-initialize even if directories already exist')

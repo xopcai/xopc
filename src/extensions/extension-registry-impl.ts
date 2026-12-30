@@ -17,7 +17,6 @@ import type {
   ExtensionHookHandler,
   ExtensionRecord,
   ExtensionRegistry,
-  ExtensionMigrationRegistration,
   ExtensionReloadRegistration,
   ExtensionService,
   GatewayMethodHandler,
@@ -47,7 +46,6 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
   channelPlugins: ChannelPlugin[] = [];
   private cliRegistrations: ExtensionCliRegistration[] = [];
   private reloadRegistrations: ExtensionReloadRegistration[] = [];
-  private migrationRegistrations: ExtensionMigrationRegistration[] = [];
   private tuiRegistrations: TuiExtensionRegistration[] = [];
 
   addExtension(record: ExtensionRecord): void {
@@ -216,7 +214,6 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
     this.removeOwnedEntries(this.gatewayMethods, this.gatewayMethodOwners, extensionId);
     this.cliRegistrations = this.cliRegistrations.filter((entry) => entry.extensionId !== extensionId);
     this.reloadRegistrations = this.reloadRegistrations.filter((entry) => entry.extensionId !== extensionId);
-    this.migrationRegistrations = this.migrationRegistrations.filter((entry) => entry.extensionId !== extensionId);
     this.tuiRegistrations = this.tuiRegistrations.filter((entry) => entry.extensionId !== extensionId);
     this.extensions.delete(extensionId);
   }
@@ -305,17 +302,6 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
 
   getReloadRegistrations(): readonly ExtensionReloadRegistration[] {
     return this.reloadRegistrations;
-  }
-
-  addMigrationRegistration(reg: ExtensionMigrationRegistration): void {
-    this.migrationRegistrations = this.migrationRegistrations.filter(
-      (r) => !(r.extensionId === reg.extensionId && r.migration.id === reg.migration.id),
-    );
-    this.migrationRegistrations.push(reg);
-  }
-
-  getMigrationRegistrations(): readonly ExtensionMigrationRegistration[] {
-    return this.migrationRegistrations;
   }
 
   getMatchingReloadRegistrations(changedPaths: string[]): ExtensionReloadRegistration[] {

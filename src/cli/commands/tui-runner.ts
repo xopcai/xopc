@@ -1,5 +1,4 @@
 import { createGatewayCredential } from '../../gateway/credential.js';
-import { detectMigrations } from '../../migrations/runner.js';
 import { bootstrapApplicationStateSync } from '../../agent-catalog/bootstrap/application-state.js';
 import type { TuiOptions } from '../../tui/tui-types.js';
 
@@ -10,14 +9,8 @@ export interface TuiLaunchOverrides {
   openSessionPickerOnStart?: boolean;
 }
 
-export function prepareTuiStartup(configPath: string): void {
+export function prepareTuiStartup(_configPath?: string): void {
   bootstrapApplicationStateSync();
-  const pendingMigrations = detectMigrations(configPath);
-  if (pendingMigrations.length > 0) {
-    console.warn(
-      `xopc has ${pendingMigrations.length} pending migration(s). Run \`xopc doctor --fix\` or open Settings → App management.`,
-    );
-  }
 }
 
 export function resolveTuiOptions(

@@ -549,7 +549,6 @@
         "version-check": "Version",
         "node-version": "Host Node.js",
         "image-providers": "Image providers",
-        "migrations": "Migrations",
         "logs-health": "Logs",
         "browser-playwright": "Browser: Playwright",
         "browser-extension": "Browser: Chrome extension"
@@ -835,16 +834,6 @@
       "confirmClear": "Delete data",
       "confirmUninstall": "Uninstall",
       "cancel": "Cancel",
-      "migrations": {
-        "title": "Upgrade repairs",
-        "checking": "Checking migration status…",
-        "checkFailed": "Could not check migration status.",
-        "upToDate": "Configuration is up to date.",
-        "manualAttention": "Some upgrade repairs need manual attention.",
-        "safeRepairs": "{{count}} safe upgrade repair(s) can be applied.",
-        "apply": "Apply repairs",
-        "applying": "Applying…"
-      },
       "errors": {
         "pendingUpdate": "A downloaded update is waiting to install. Restart to update or wait before uninstalling.",
         "uninstallerNotFound": "Could not find the uninstaller. Remove xopc from Settings → Apps → Installed apps.",

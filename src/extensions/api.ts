@@ -49,8 +49,6 @@ import { registerSpeechProvider as registerSpeechProviderInRegistry } from '../v
 import type { SpeechProviderPlugin } from '../voice/tts/speech-provider-types.js';
 import { registerMediaUnderstandingProvider as registerMediaUnderstandingProviderInRegistry } from '../media-understanding/registry.js';
 import type { MediaUnderstandingProvider } from '../media-understanding/types.js';
-import { registerMigration as registerRuntimeMigration, unregisterMigrationsForSource } from '../migrations/registry.js';
-import type { Migration } from '../migrations/types.js';
 import { getProviderRegistry } from '../providers/plugin-registry.js';
 import {
   registerChannelWebhookRoute,
@@ -242,9 +240,6 @@ export class ExtensionApiImpl implements ExtensionApi {
     const plugin = registration.plugin;
     this._assertContract('channels', plugin.id);
     this._registry.addChannelPlugin(plugin, this.id);
-    for (const migration of plugin.migrations ?? []) {
-      this.registerMigration(migration);
-    }
     this._eventBus.emit('channel:register', plugin);
     this._logger.info(`Registered channel plugin: ${plugin.id}`);
   }
@@ -338,12 +333,6 @@ export class ExtensionApiImpl implements ExtensionApi {
       handler,
     });
     this._logger.info(`Bound manifest command "${commandId}" as /${name}`);
-  }
-
-  registerMigration(migration: Migration): void {
-    this._registry.addMigrationRegistration({ extensionId: this.id, migration });
-    registerRuntimeMigration(`extension:${this.id}`, migration);
-    this._logger.info(`Registered migration: ${migration.id}`);
   }
 
   registerReload(handler: ExtensionReloadHandler): void {
@@ -542,7 +531,6 @@ export class ExtensionApiImpl implements ExtensionApi {
     this._manifestCommands.clear();
 
     this._registry.removeReloadRegistration(this.id);
-    unregisterMigrationsForSource(`extension:${this.id}`);
 
     for (const adapterId of this._registeredMarketplaceAdapterIds) {
       _unregisterMarketplaceAdapter(adapterId);

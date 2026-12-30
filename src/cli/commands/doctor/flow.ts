@@ -17,7 +17,6 @@ import { checkSecurityAudit } from './checks/security-audit.js';
 import { checkWorkspaceStatus } from './checks/workspace-status.js';
 import { checkVersionUpdate } from './checks/version-check.js';
 import { checkChannelPlugins } from './checks/channel-plugins.js';
-import { checkMigrations } from './checks/migrations.js';
 import { checkImageProviders } from './checks/image-providers.js';
 import { checkToolRuntimes } from './checks/tool-runtimes.js';
 import { checkAutomationIntegrity } from './checks/automation-integrity.js';
@@ -26,7 +25,6 @@ const DOCTOR_CHECKS: DoctorCheck[] = [
   checkVersionUpdate,
   checkNodeVersion,
   checkToolRuntimes,
-  checkMigrations,
   checkConfigHealth,
   checkStateIntegrity,
   checkImageProviders,

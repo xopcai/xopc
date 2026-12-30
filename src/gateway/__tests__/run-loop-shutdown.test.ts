@@ -13,10 +13,6 @@ vi.mock('../../config/loader.js', () => ({
   loadConfig: vi.fn(() => ({})),
 }));
 
-vi.mock('../../migrations/runner.js', () => ({
-  runBootstrapMigrationsSync: vi.fn(),
-}));
-
 vi.mock('../lock.js', () => ({
   acquireGatewayLock: mocks.acquireGatewayLock,
 }));
