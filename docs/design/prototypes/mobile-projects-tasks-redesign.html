@@ -1,0 +1,1875 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xopc 移动端项目 & 任务交互优化原型（Before / After）</title>
+  <style>
+    /* =====================================================================
+       xopc Mobile Design Tokens — Synced from Shared/GeneratedTokens.swift
+       ===================================================================== */
+    :root {
+      --canvas: #F5F5F7;
+      --panel: #FFFFFF;
+      --grouped: #F9F9FB;
+      --input: #E4E5E9;
+      --active: #E7E8EC;
+      --border: #E5E6EA;
+      --fg: #141518;
+      --secondary: #52555E;
+      --tertiary: #676B76;
+      --action: #2C5FE8;
+      --action-fg: #1F4FD1;
+      --accent-soft: #F0F5FF;
+      --on-action: #FFFFFF;
+      --card: #FFFFFF;
+      --bubble: #ECEEF2;
+
+      --danger: #A12632;
+      --danger-solid: #D63B47;
+      --danger-soft: #FDECEC;
+      --attention: #FFF2D2;
+      --attention-solid: #D9820B;
+      --on-attention: #734600;
+      --success: #176141;
+      --success-soft: #E6F5EC;
+      --purple: #5C40A3;
+      --purple-soft: #F2EBFF;
+      --scrim: rgba(0, 0, 0, 0.38);
+
+      /* Studio chrome */
+      --studio-bg: #ECEEF2;
+      --studio-panel: #FFFFFF;
+      --studio-border: #DCDFE6;
+      --phone-bezel: #1B1D22;
+      --shadow-phone: 0 24px 60px rgba(20, 21, 24, 0.16), 0 4px 16px rgba(20, 21, 24, 0.08);
+      --shadow-dock: 0 2px 10px rgba(0, 0, 0, 0.08);
+      --shadow-menu: 0 14px 36px rgba(20, 21, 24, 0.18), 0 0 0 0.5px rgba(20, 21, 24, 0.08);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #141518;
+      --panel: #1C1D22;
+      --grouped: #17181C;
+      --input: #272930;
+      --active: #2F323A;
+      --border: #2F3239;
+      --fg: #F3F4F6;
+      --secondary: #A8ACB6;
+      --tertiary: #8F94A0;
+      --action: #749AFF;
+      --action-fg: #AEC4FF;
+      --accent-soft: #1C2844;
+      --on-action: #0D1220;
+      --card: #202228;
+      --bubble: #303542;
+
+      --danger: #FF8383;
+      --danger-solid: #FF5D5D;
+      --danger-soft: #382124;
+      --attention: #352C22;
+      --attention-solid: #FFB84D;
+      --on-attention: #FFBC63;
+      --success: #66D89A;
+      --success-soft: #1A2F24;
+      --purple: #CCB5FF;
+      --purple-soft: #2B2440;
+      --scrim: rgba(0, 0, 0, 0.56);
+
+      --studio-bg: #0D0E11;
+      --studio-panel: #17191E;
+      --studio-border: #282B33;
+      --phone-bezel: #090A0D;
+      --shadow-phone: 0 28px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      --shadow-dock: 0 4px 14px rgba(0, 0, 0, 0.35);
+      --shadow-menu: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      font-family: var(--font-sans);
+      background: var(--studio-bg);
+      color: var(--fg);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font-family: inherit; color: inherit; cursor: pointer; border: none; background: none; padding: 0; }
+    input, textarea, select { font-family: inherit; color: inherit; }
+
+    /* =====================================================================
+       Studio Header Bar
+       ===================================================================== */
+    .studio-bar {
+      position: sticky; top: 0; z-index: 60;
+      background: var(--studio-panel);
+      border-bottom: 1px solid var(--studio-border);
+      padding: 10px 20px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .studio-brand { display: flex; align-items: center; gap: 10px; }
+    .studio-badge {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: var(--action); color: var(--on-action);
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 12px; letter-spacing: -0.04em;
+    }
+    .studio-title { font-weight: 650; font-size: 14px; }
+    .studio-sub { font-size: 12px; color: var(--secondary); }
+    .studio-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .seg-control {
+      display: inline-flex; background: var(--canvas);
+      border: 1px solid var(--studio-border);
+      border-radius: 9px; padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      padding: 5px 11px; border-radius: 7px;
+      font-size: 12px; font-weight: 550; color: var(--secondary);
+      transition: all 0.14s ease;
+    }
+    .seg-btn.active {
+      background: var(--panel); color: var(--fg);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    }
+    .pill-toggle {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border-radius: 9px;
+      border: 1px solid var(--studio-border);
+      background: var(--panel);
+      font-size: 12px; font-weight: 550; color: var(--fg);
+    }
+    .pill-toggle.on {
+      border-color: var(--action);
+      background: var(--accent-soft);
+      color: var(--action-fg);
+    }
+
+    /* =====================================================================
+       Main Container & Compare Mode
+       ===================================================================== */
+    .studio-main {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 20px 20px 64px;
+    }
+
+    .compare-switcher {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px;
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      margin-bottom: 22px;
+    }
+    .compare-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cmp-tab {
+      padding: 7px 13px; border-radius: 9px;
+      font-size: 13px; font-weight: 550; color: var(--secondary);
+      background: var(--canvas);
+      transition: all 0.14s;
+    }
+    .cmp-tab.active {
+      background: var(--action); color: var(--on-action);
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 385px 385px minmax(280px, 1fr);
+      gap: 24px;
+      align-items: start;
+      justify-content: center;
+    }
+    @media (max-width: 1180px) {
+      .compare-grid { grid-template-columns: 385px 385px; }
+      .compare-summary-col { grid-column: 1 / -1; }
+    }
+    @media (max-width: 830px) {
+      .compare-grid { grid-template-columns: 1fr; justify-items: center; }
+    }
+
+    .compare-col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .col-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 650;
+    }
+    .col-badge.before { background: var(--danger-soft); color: var(--danger); }
+    .col-badge.after { background: var(--success-soft); color: var(--success); }
+
+    .summary-card {
+      background: var(--studio-panel);
+      border: 1px solid var(--studio-border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .summary-card h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .delta-item {
+      padding: 10px 12px; border-radius: 12px;
+      background: var(--canvas);
+      display: flex; flex-direction: column; gap: 4px;
+      font-size: 12.5px;
+    }
+    .delta-head { font-weight: 650; color: var(--fg); display: flex; align-items: center; gap: 6px; }
+    .delta-body { color: var(--secondary); line-height: 1.5; }
+    .delta-tag {
+      font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
+    }
+    .delta-tag.cut { background: var(--danger-soft); color: var(--danger); }
+    .delta-tag.add { background: var(--success-soft); color: var(--success); }
+    .delta-tag.fix { background: var(--accent-soft); color: var(--action-fg); }
+
+    /* After-only 5-screen gallery */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(365px, 1fr));
+      gap: 28px 20px;
+      justify-items: center;
+    }
+    .gallery-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 385px; width: 100%; }
+    .gallery-head {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 6px;
+    }
+    .gallery-title { font-size: 13.5px; font-weight: 650; }
+    .gallery-tag {
+      font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px;
+      background: var(--success-soft); color: var(--success);
+    }
+
+    /* Interactive Walkthrough Mode */
+    .wt-layout {
+      display: grid;
+      grid-template-columns: 230px 393px minmax(300px, 1fr);
+      gap: 24px;
+      align-items: start;
+      justify-content: center;
+    }
+    @media (max-width: 1120px) {
+      .wt-layout { grid-template-columns: 393px minmax(280px, 1fr); }
+      .wt-left { grid-column: 1 / -1; }
+    }
+    @media (max-width: 780px) { .wt-layout { grid-template-columns: 1fr; justify-items: center; } }
+
+    .route-btn {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; text-align: left;
+      padding: 8px 10px; border-radius: 10px;
+      font-size: 13px; font-weight: 500; color: var(--fg);
+    }
+    .route-btn:hover { background: var(--canvas); }
+    .route-btn.active { background: var(--accent-soft); color: var(--action-fg); font-weight: 650; }
+    .route-pill {
+      font-size: 10.5px; font-weight: 650; padding: 1px 6px; border-radius: 99px;
+      background: var(--input); color: var(--secondary);
+    }
+    .route-btn.active .route-pill { background: var(--panel); color: var(--action-fg); }
+
+    body.hide-notes .compare-summary-col,
+    body.hide-notes .inline-note { display: none !important; }
+    body.hide-notes .compare-grid { grid-template-columns: 385px 385px; }
+
+    /* =====================================================================
+       iPhone Frame (385 x 780 / 393 x 820)
+       ===================================================================== */
+    .phone-frame {
+      width: 385px; height: 780px;
+      border-radius: 46px;
+      background: var(--phone-bezel);
+      padding: 10px;
+      box-shadow: var(--shadow-phone);
+      position: relative; flex-shrink: 0;
+    }
+    .phone-frame.large { width: 393px; height: 820px; }
+    .phone-screen {
+      width: 100%; height: 100%;
+      border-radius: 36px;
+      background: var(--canvas);
+      overflow: hidden;
+      position: relative;
+      display: flex; flex-direction: column;
+    }
+    .ios-status {
+      height: 46px; padding: 0 24px 0 26px;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; font-weight: 650; color: var(--fg);
+      flex-shrink: 0; position: relative; z-index: 15;
+    }
+    .dynamic-island {
+      position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+      width: 102px; height: 27px; border-radius: 99px; background: #08090B;
+    }
+    .ios-status-icons { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+    .home-indicator {
+      position: absolute; bottom: 7px; left: 50%; transform: translateX(-50%);
+      width: 126px; height: 4.5px; border-radius: 99px;
+      background: var(--fg); opacity: 0.25; z-index: 40; pointer-events: none;
+    }
+
+    /* =====================================================================
+       Mobile Chrome Primitives
+       ===================================================================== */
+    .mob-header {
+      height: 48px; padding: 0 14px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      flex-shrink: 0; position: relative; z-index: 14; background: var(--canvas);
+    }
+    .mob-header-btn {
+      width: 40px; height: 40px; border-radius: 999px;
+      background: var(--panel); color: var(--fg);
+      display: inline-flex; align-items: center; justify-content: center;
+      flex-shrink: 0; transition: transform 0.12s;
+    }
+    .mob-header-btn:active { transform: scale(0.93); }
+    .mob-header-btn.accent { background: var(--active); color: var(--action); }
+    .mob-header-btn.ghost { background: transparent; }
+    .mob-header-title {
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mob-header-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 40px; padding: 0 14px; border-radius: 999px;
+      background: var(--panel); color: var(--fg);
+      font-size: 15px; font-weight: 650;
+      transition: transform 0.12s;
+    }
+    .mob-header-pill:active { transform: scale(0.97); }
+    .mob-header-pill .chev { color: var(--secondary); display: inline-flex; }
+    .mob-header-pill .att-dot {
+      width: 7px; height: 7px; border-radius: 99px; background: var(--attention-solid);
+    }
+    .mob-header-actions { display: flex; align-items: center; gap: 6px; }
+
+    /* Legacy SegmentedTabs (shown only in Before) */
+    .legacy-seg-wrap { padding: 2px 16px 8px; flex-shrink: 0; background: var(--canvas); }
+    .legacy-seg-track {
+      height: 44px; background: var(--input); border-radius: 18px;
+      display: flex; padding: 2px;
+    }
+    .legacy-seg-item {
+      flex: 1; height: 40px; border-radius: 16px;
+      font-size: 13.5px; font-weight: 500; color: var(--secondary);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .legacy-seg-item.active { background: var(--panel); color: var(--action); font-weight: 650; }
+    [data-theme="dark"] .legacy-seg-item.active { background: var(--active); color: var(--fg); }
+
+    /* Scroll Area */
+    .mob-scroll {
+      flex: 1; min-height: 0; overflow-y: auto;
+      padding: 6px 16px 94px;
+      display: flex; flex-direction: column; gap: 8px;
+      scrollbar-width: none;
+    }
+    .mob-scroll::-webkit-scrollbar { display: none; }
+    .mob-scroll.has-tabbar { padding-bottom: 136px; }
+
+    /* Section Header (Light & Calm) */
+    .sec-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 4px 2px;
+      font-size: 12.5px; font-weight: 650; color: var(--secondary);
+    }
+    .sec-head:first-child { padding-top: 2px; }
+    .sec-head-link {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: 12.5px; font-weight: 600; color: var(--action);
+    }
+    .sec-head-dot {
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .sec-count {
+      font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px;
+      background: var(--input); color: var(--secondary); font-variant-numeric: tabular-nums;
+    }
+    .sec-count.warn { background: var(--attention); color: var(--on-attention); }
+
+    /* Cards (18pt borderless white panel) */
+    .mob-glyph {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: var(--input); color: var(--secondary);
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .mob-glyph.accent { background: var(--accent-soft); color: var(--action); }
+    .mob-glyph.warn { background: var(--attention); color: var(--on-attention); }
+    .mob-glyph.danger { background: var(--danger-soft); color: var(--danger); }
+
+    .mob-card {
+      width: 100%; background: var(--panel); border-radius: 18px;
+      padding: 13px 14px;
+      display: flex; flex-direction: column; gap: 8px;
+      text-align: left; position: relative;
+      transition: transform 0.14s ease;
+    }
+    .mob-card:active { transform: scale(0.985); }
+    .mob-card-top { display: flex; align-items: center; gap: 10px; width: 100%; }
+    .mob-card-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .mob-title-line { display: flex; align-items: center; gap: 5px; }
+    .mob-row-title {
+      font-size: 15px; font-weight: 600; color: var(--fg); line-height: 1.3;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .mob-row-state { font-size: 12px; font-weight: 550; color: var(--secondary); }
+    .mob-row-state.active { color: var(--action); }
+    .mob-row-state.danger { color: var(--danger); }
+    .mob-row-state.attention { color: var(--on-attention); }
+    .mob-row-state.success { color: var(--success); }
+    .mob-row-sub {
+      font-size: 13.5px; color: var(--secondary); line-height: 1.42;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .mob-meta-row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--tertiary);
+    }
+    .meta-sep { opacity: 0.45; }
+    .meta-chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 7px;
+      background: var(--canvas); color: var(--secondary);
+      font-size: 11.5px; font-weight: 550;
+    }
+    .meta-chip.accent { background: var(--accent-soft); color: var(--action-fg); }
+
+    /* Swipe reveal demo wrapper */
+    .swipe-wrap {
+      position: relative; width: 100%; border-radius: 18px; overflow: hidden;
+    }
+    .swipe-actions-bg {
+      position: absolute; inset: 0;
+      display: flex; justify-content: flex-end; align-items: stretch;
+    }
+    .swipe-act-btn {
+      width: 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      font-size: 11.5px; font-weight: 650; color: #fff;
+    }
+    .swipe-act-btn.pin { background: var(--action); }
+    .swipe-act-btn.archive { background: #D9820B; }
+    .swipe-foreground {
+      position: relative; z-index: 2;
+      transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .swipe-wrap.swiped .swipe-foreground { transform: translateX(-144px); }
+
+    /* Pills & Quick Action Buttons */
+    .cap-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600; width: fit-content;
+    }
+    .cap-pill.warning { background: var(--attention); color: var(--on-attention); }
+    .cap-pill.danger { background: var(--danger-soft); color: var(--danger); }
+    .cap-pill.success { background: var(--success-soft); color: var(--success); }
+    .cap-pill.accent { background: var(--accent-soft); color: var(--action); }
+    .cap-pill.neutral { background: var(--input); color: var(--secondary); }
+
+    .quick-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 5px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 650;
+      transition: transform 0.12s;
+    }
+    .quick-btn:active { transform: scale(0.95); }
+    .quick-btn.danger { background: var(--danger-soft); color: var(--danger); }
+    .quick-btn.attention { background: var(--attention); color: var(--on-attention); }
+
+    /* Legacy InsetGrouped (only for Before ProjectDetail) */
+    .ig-group { background: var(--panel); border-radius: 14px; overflow: hidden; }
+    .ig-row {
+      padding: 11px 14px; display: flex; align-items: flex-start; gap: 11px;
+      width: 100%; text-align: left; position: relative;
+    }
+    .ig-row + .ig-row::before {
+      content: ""; position: absolute; top: 0; left: 48px; right: 0; height: 0.5px; background: var(--border);
+    }
+
+    /* More Grid */
+    .more-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+    .more-card {
+      background: var(--panel); border-radius: 20px; padding: 14px; min-height: 104px;
+      display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+      text-align: left; position: relative; transition: transform 0.12s;
+    }
+    .more-card:active { transform: scale(0.97); }
+    .more-icon-box { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; }
+    .more-card-top { width: 100%; display: flex; align-items: flex-start; justify-content: space-between; }
+    .more-badge {
+      min-width: 22px; height: 22px; padding: 0 7px; border-radius: 99px;
+      font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .more-badge.warn { background: var(--attention); color: var(--on-attention); }
+    .more-badge.neutral { background: var(--canvas); color: var(--secondary); }
+    .more-card-label { font-size: 15px; font-weight: 600; color: var(--fg); }
+    .more-card-sub { font-size: 11.5px; color: var(--secondary); margin-top: 2px; }
+
+    /* Bottom Search Bar & Floating Tab Bar */
+    .bottom-search-dock {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      padding: 12px 12px 24px;
+      background: linear-gradient(to bottom, transparent 0%, var(--canvas) 45%);
+      pointer-events: none; z-index: 18;
+    }
+    .bottom-search-dock.above-tabbar { bottom: 66px; padding-bottom: 8px; }
+    .search-capsule {
+      pointer-events: auto; height: 46px; border-radius: 24px;
+      background: var(--panel); box-shadow: var(--shadow-dock);
+      display: flex; align-items: center; padding: 0 14px; gap: 10px;
+      color: var(--secondary); font-size: 14.5px;
+    }
+    .search-capsule input { border: none; outline: none; background: transparent; flex: 1; font-size: 14.5px; color: var(--fg); }
+
+    .floating-tab-bar {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      padding: 6px 12px 20px;
+      background: linear-gradient(to bottom, transparent 0%, var(--canvas) 42%);
+      z-index: 20;
+    }
+    .floating-tab-row { display: flex; align-items: center; gap: 2px; padding: 1px 3px; }
+    .tab-slot {
+      flex: 1; height: 44px; border-radius: 999px;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--secondary); position: relative;
+    }
+    .tab-slot.active { color: var(--action); }
+    [data-theme="dark"] .tab-slot.active { color: var(--fg); }
+    .tab-slot.active::before {
+      content: ""; position: absolute; width: 58px; height: 42px; border-radius: 999px;
+      background: rgba(44, 95, 232, 0.13); z-index: 0;
+    }
+    [data-theme="dark"] .tab-slot.active::before { background: var(--active); }
+    .tab-slot > * { position: relative; z-index: 1; }
+    .ada-avatar {
+      width: 22px; height: 22px; border-radius: 99px;
+      background: linear-gradient(135deg, #2C5FE8, #749AFF);
+      color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center;
+    }
+
+    /* Native iOS Popover Menu (Header Dropdown & Trailing Menu) */
+    .ios-menu-backdrop { position: absolute; inset: 0; z-index: 30; }
+    .ios-menu {
+      position: absolute; top: 96px; right: 14px; width: 224px;
+      background: var(--panel); border-radius: 16px;
+      box-shadow: var(--shadow-menu); padding: 6px;
+      z-index: 31; animation: popIn 0.14s ease;
+    }
+    .ios-menu.center { left: 50%; right: auto; transform: translateX(-50%); width: 236px; }
+    .ios-menu-item {
+      width: 100%; padding: 9px 11px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 14px; color: var(--fg); text-align: left;
+    }
+    .ios-menu-item:hover { background: var(--canvas); }
+    .ios-menu-item.selected { background: var(--accent-soft); color: var(--action-fg); font-weight: 600; }
+    .ios-menu-item.danger { color: var(--danger); }
+    .ios-menu-sub { font-size: 11.5px; color: var(--secondary); font-weight: 450; }
+    .ios-menu-sep { height: 0.5px; background: var(--border); margin: 5px 6px; }
+
+    /* Sheets & Confirm Dialogs inside Phone */
+    .mob-scrim {
+      position: absolute; inset: 0; background: var(--scrim); z-index: 34;
+      display: flex; flex-direction: column; justify-content: flex-end;
+      animation: fadeIn 0.16s ease;
+    }
+    .mob-sheet {
+      background: var(--canvas); border-radius: 24px 24px 0 0;
+      display: flex; flex-direction: column; overflow: hidden;
+      animation: slideUp 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .mob-sheet.medium { height: 78%; }
+    .mob-sheet.large { height: 88%; }
+    .sheet-grabber {
+      width: 36px; height: 4.5px; border-radius: 99px; background: var(--border);
+      margin: 8px auto 2px; flex-shrink: 0;
+    }
+    .sheet-nav {
+      height: 44px; padding: 0 16px;
+      display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+    }
+    .sheet-nav-btn { font-size: 15px; font-weight: 500; color: var(--action); }
+    .sheet-nav-btn.muted { color: var(--secondary); }
+    .sheet-nav-title { font-size: 15.5px; font-weight: 650; color: var(--fg); }
+    .sheet-body {
+      flex: 1; min-height: 0; overflow-y: auto;
+      padding: 8px 16px 30px; display: flex; flex-direction: column; gap: 14px;
+      scrollbar-width: none;
+    }
+    .sheet-body::-webkit-scrollbar { display: none; }
+    .form-label { font-size: 12px; font-weight: 600; color: var(--secondary); padding: 0 8px 5px; }
+    .form-card { background: var(--panel); border-radius: 16px; overflow: hidden; }
+    .form-row {
+      padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 14.5px; position: relative; width: 100%; text-align: left;
+    }
+    .form-row + .form-row::before {
+      content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--border);
+    }
+    .form-input { width: 100%; border: none; outline: none; background: transparent; font-size: 14.5px; color: var(--fg); resize: none; }
+    .form-select {
+      border: none; outline: none; background: transparent; font-size: 14px; color: var(--secondary);
+      text-align: right; cursor: pointer;
+    }
+
+    /* Confirm Modal */
+    .mob-dialog-scrim {
+      position: absolute; inset: 0; background: var(--scrim); z-index: 45;
+      display: grid; place-items: center; padding: 24px; animation: fadeIn 0.14s ease;
+    }
+    .mob-dialog {
+      width: 100%; max-width: 290px; background: var(--panel);
+      border-radius: 22px; padding: 18px 16px 14px;
+      box-shadow: var(--shadow-menu); text-align: center;
+    }
+    .mob-dialog-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+    .mob-dialog-msg { font-size: 13px; color: var(--secondary); line-height: 1.45; margin-bottom: 16px; }
+    .mob-dialog-btns { display: flex; gap: 8px; }
+    .mob-dialog-btn {
+      flex: 1; height: 42px; border-radius: 12px; font-size: 14px; font-weight: 650;
+    }
+    .mob-dialog-btn.cancel { background: var(--input); color: var(--fg); }
+    .mob-dialog-btn.danger { background: var(--danger-solid); color: #fff; }
+
+    /* Toast */
+    .mob-toast {
+      position: absolute; bottom: 82px; left: 50%; transform: translateX(-50%);
+      background: var(--fg); color: var(--panel);
+      padding: 8px 14px; border-radius: 999px;
+      font-size: 12.5px; font-weight: 600; white-space: nowrap;
+      z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+      animation: fadeIn 0.15s ease;
+    }
+
+    /* Inline Annotation Note inside Phone */
+    .inline-note {
+      padding: 7px 10px; border-radius: 10px; font-size: 11.5px; line-height: 1.42;
+    }
+    .inline-note.bad { background: var(--danger-soft); color: var(--danger); }
+    .inline-note.good { background: var(--success-soft); color: var(--success); }
+
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes popIn { from { opacity: 0; transform: translateY(-4px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes slideUp { from { transform: translateY(36px); opacity: 0.7; } to { transform: translateY(0); opacity: 1; } }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- Studio Header -->
+  <header class="studio-bar">
+    <div class="studio-brand">
+      <div class="studio-badge">v2</div>
+      <div>
+        <div class="studio-title">xopc 移动端项目 & 任务 · 交互与信息结构优化原型</div>
+        <div class="studio-sub">Header 胶囊下拉替代粗胖 SegmentedTabs · 高信噪比卡片 · 详情页视觉统一 · 对齐桌面极简项目设置</div>
+      </div>
+    </div>
+    <div class="studio-controls">
+      <div class="seg-control">
+        <button class="seg-btn active" id="mode-compare" onclick="setMode('compare')">并排对照（前 vs 后）</button>
+        <button class="seg-btn" id="mode-gallery" onclick="setMode('gallery')">优化后 5 屏全景</button>
+        <button class="seg-btn" id="mode-walkthrough" onclick="setMode('walkthrough')">优化后实机交互</button>
+      </div>
+      <button class="pill-toggle on" id="btn-notes" onclick="toggleNotes()">💡 改造说明</button>
+      <button class="pill-toggle" id="btn-theme" onclick="toggleTheme()"><span id="theme-lbl">🌙 切换深色</span></button>
+    </div>
+  </header>
+
+  <main class="studio-main">
+
+    <!-- ===============================================================
+         MODE 1: SIDE-BY-SIDE COMPARE (Before vs After)
+         =============================================================== -->
+    <section id="view-compare">
+      <div class="compare-switcher">
+        <div class="compare-tabs" id="compare-tabs"></div>
+        <div style="font-size:12px; color:var(--secondary);">
+          👆 两侧手机均支持真实点击（可点优化后的 <strong>Header 下拉菜单</strong>、<strong>项目卡片左滑</strong>、<strong>详情页 ⋯ 按钮</strong>）
+        </div>
+      </div>
+      <div class="compare-grid" id="compare-stage"></div>
+    </section>
+
+    <!-- ===============================================================
+         MODE 2: REDESIGNED 5-SCREEN GALLERY
+         =============================================================== -->
+    <section id="view-gallery" class="hidden">
+      <div class="gallery-grid" id="gallery-stage"></div>
+    </section>
+
+    <!-- ===============================================================
+         MODE 3: LIVE INTERACTIVE WALKTHROUGH (Redesigned App)
+         =============================================================== -->
+    <section id="view-walkthrough" class="hidden">
+      <div class="wt-layout">
+        <aside class="summary-card wt-left">
+          <h3 style="font-size:12.5px; color:var(--secondary); text-transform:uppercase; letter-spacing:0.04em;">直达优化后页面</h3>
+          <div id="wt-routes" style="display:flex; flex-direction:column; gap:4px;"></div>
+          <div style="border-top:1px solid var(--studio-border); padding-top:10px; font-size:12px; color:var(--secondary); line-height:1.5;">
+            <strong>推荐体验路径：</strong><br/>
+            1. 在「项目列表」点顶部 <code>活跃项目 ⌄</code> 切换归档视图<br/>
+            2. 点卡片右侧 <code>⇄ 滑动演示</code> 体验解锁后的左滑置顶/归档<br/>
+            3. 点进项目详情 → 点 <code>⋯</code> 打开重构后的极简「项目设置」<br/>
+            4. 切到「任务列表」点 <code>全部任务 ⌄</code> & 直接点 <code>↻ 断点续跑</code>
+          </div>
+        </aside>
+
+        <div style="display:flex; justify-content:center;">
+          <div class="phone-frame large">
+            <div class="phone-screen" id="wt-phone"></div>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+
+        <aside class="summary-card" id="wt-panel"></aside>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    /* =====================================================================
+       Icons
+       ===================================================================== */
+    const ICO = {
+      menu: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
+      back: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+      plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      gear: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+      search: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>',
+      chevR: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+      chevD: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+      folder: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+      folderSm: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+      checkCircle: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8.5 12.5 11 15 16 9.5"/></svg>',
+      alertCircle: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16" r="0.8" fill="currentColor"/></svg>',
+      alertTri: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>',
+      clock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+      note: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+      wave: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="8" x2="16" y2="16"/><line x1="20" y1="10" x2="20" y2="14"/></svg>',
+      chat: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>',
+      grid: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+      moreCircle: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="15.5" cy="12" r="1" fill="currentColor"/></svg>',
+      pin: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M16 3l5 5-4 4 1 6-6-1-4 4-2-2 4-4-1-6 6 1z"/></svg>',
+      sparkles: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m12 3-1.9 5.8L4.3 10.7l5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9Z"/></svg>',
+      library: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+      user: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
+      target: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>',
+      plug: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>',
+      cal: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+      archive: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><line x1="10" y1="14" x2="14" y2="14"/></svg>',
+      trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>'
+    };
+
+    /* =====================================================================
+       Mutable Demo State (Live Interactive)
+       ===================================================================== */
+    const DATA = {
+      projects: [
+        {
+          id: 'p1', name: 'xopc 核心架构', status: 'active', pinned: true,
+          brief: '个人 AI 助理 Runtime、Gateway 与三端原生客户端架构统一与迭代。',
+          legacyDescription: '（旧 description 字段：现网移动端只改这里，导致保存不刷新！）',
+          defaultAgent: 'Codex', workspaceName: '~/develop/github/xopc', trusted: true,
+          health: 'on_track',
+          sessions: [
+            { id: 's1', title: '重构项目设置极简方案', count: 18, time: '10 分钟前' },
+            { id: 's2', title: '排查 iOS 语音恢复态断连', count: 9, time: '昨天' },
+            { id: 's3', title: '移动端项目与任务视觉盘点', count: 6, time: '12月28日' }
+          ],
+          notes: [
+            { id: 'n1', title: '移动端交互一致性备忘', snippet: '统一 Header 下拉替代 46pt SegmentedTabs…', voice: false },
+            { id: 'n2', title: '架构评审语音速记', snippet: '03:42 · 关于项目技能抽离为独立 Tab 的讨论', voice: true }
+          ],
+          automations: [
+            { id: 'a1', name: '每日夜间回归测试汇总', schedule: '每天 08:30', enabled: true }
+          ]
+        },
+        {
+          id: 'p2', name: '公众号技术专栏', status: 'active', pinned: false,
+          brief: '面向开发者的 AI Agent 工程实践选题、草稿与架构配图沉淀；输出结论先行、简洁克制。',
+          legacyDescription: '',
+          defaultAgent: '默认智能体 (Ada)', workspaceName: null, trusted: false,
+          health: 'unknown',
+          sessions: [{ id: 's4', title: '第 12 期大纲：长程任务断点续跑', count: 12, time: '2 小时前' }],
+          notes: [{ id: 'n3', title: '选题灵感池', snippet: '1. Context Collar 拇指交互 2. 多端 Token 对齐…', voice: false }],
+          automations: []
+        },
+        {
+          id: 'p3', name: '2026 Q3 硬件选型调研', status: 'archived', pinned: false,
+          brief: '本地算力盒与静音 NAS 方案对比结论，已归档备查。',
+          legacyDescription: '',
+          defaultAgent: '默认智能体 (Ada)', workspaceName: null, trusted: false,
+          health: 'unknown',
+          sessions: [], notes: [], automations: []
+        }
+      ],
+      tasks: [
+        {
+          id: 't1', title: '补齐移动端项目设置对单一「项目说明」的读写',
+          status: 'waiting_user', statusLabel: '需要你处理',
+          reason: '检测到旧项目同时有 description 与 brief，请确认合并覆盖策略后继续。',
+          priority: 'high', projectId: 'p1', projectName: 'xopc 核心架构', due: '明天 18:00'
+        },
+        {
+          id: 't2', title: '执行夜间 iOS UI 回归测试并汇总失败用例',
+          status: 'failed', statusLabel: '执行失败',
+          reason: 'Simulator 连接超时（Exit 65），可从第 3 步检查点恢复续跑。',
+          priority: 'critical', projectId: 'p1', projectName: 'xopc 核心架构', due: '今天 21:00'
+        },
+        {
+          id: 't3', title: '同步设计 Token 到 Android 与鸿蒙主题色板',
+          status: 'running', statusLabel: '进行中',
+          reason: '正在执行 pnpm run check:tokens 并校验三端对比度…',
+          priority: 'normal', projectId: 'p1', projectName: 'xopc 核心架构', due: null
+        },
+        {
+          id: 't4', title: '整理第 12 期公众号配图与架构图',
+          status: 'completed', statusLabel: '已完成',
+          reason: '已生成 3 张浅/深色架构图并写入项目笔记。',
+          priority: 'normal', projectId: 'p2', projectName: '公众号技术专栏', due: '12月28日'
+        }
+      ]
+    };
+
+    const APP = {
+      mode: 'compare', // 'compare' | 'gallery' | 'walkthrough'
+      compareKey: 'projects', // 'projects' | 'tasks' | 'project-detail' | 'project-settings' | 'more'
+      // Shared interactive states for redesigned screens
+      projScope: 'active', // 'active' | 'archived' | 'all'
+      projScopeMenu: false,
+      projQuery: '',
+      swipedProjectId: null,
+
+      taskScope: 'all', // 'attention' | 'active' | 'completed' | 'all'
+      taskScopeMenu: false,
+      taskQuery: '',
+
+      detailProjectId: 'p1',
+      detailSection: 'overview',
+      detailSecMenu: false,
+      detailAddMenu: false,
+      detailMoreMenu: false,
+
+      sheet: null, // null | 'project-settings'
+      deleteConfirm: false,
+      toast: null,
+      toastTimer: null,
+
+      // Walkthrough route
+      wtRoute: 'projects' // 'more' | 'projects' | 'project-detail' | 'tasks'
+    };
+
+    function showToast(msg) {
+      APP.toast = msg;
+      clearTimeout(APP.toastTimer);
+      APP.toastTimer = setTimeout(() => { APP.toast = null; renderAll(); }, 2200);
+      renderAll();
+    }
+
+    function statusBarHtml() {
+      return `
+        <div class="ios-status">
+          <span>13:08</span>
+          <div class="dynamic-island"></div>
+          <div class="ios-status-icons"><span>5G</span><span>▮▮▮</span><span>94%</span></div>
+        </div>
+      `;
+    }
+
+    function floatingTabBarHtml(active, interactive) {
+      const go = (r) => interactive ? `onclick="wtGo('${r}')"` : '';
+      return `
+        <div class="floating-tab-bar">
+          <div class="floating-tab-row">
+            <button class="tab-slot ${active==='chats'?'active':''}">${ICO.chat}</button>
+            <button class="tab-slot ${active==='ada'?'active':''}"><span class="ada-avatar">A</span></button>
+            <button class="tab-slot ${active==='notes'?'active':''}">${ICO.note}</button>
+            <button class="tab-slot ${active==='autos'?'active':''}">${ICO.clock}</button>
+            <button class="tab-slot ${active==='more'?'active':''}" ${go('more')}>${ICO.grid}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function bottomSearchHtml(placeholder, aboveTab = false, val = '', onInput = '') {
+      return `
+        <div class="bottom-search-dock ${aboveTab ? 'above-tabbar' : ''}">
+          <div class="search-capsule">
+            ${ICO.search}
+            ${onInput ? `<input value="${val}" placeholder="${placeholder}" oninput="${onInput}" />`
+              : `<span style="flex:1; color:var(--secondary);">${placeholder}</span>`}
+          </div>
+        </div>
+      `;
+    }
+
+    /* =====================================================================
+       BEFORE (As-Is) Renderers — for Side-by-Side Comparison
+       ===================================================================== */
+    function renderBeforeProjects() {
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <span class="mob-header-btn">${ICO.back}</span>
+          <span class="mob-header-title">项目</span>
+          <span class="mob-header-btn accent">${ICO.plus}</span>
+        </div>
+        <div class="legacy-seg-wrap">
+          <div class="legacy-seg-track">
+            <div class="legacy-seg-item active">全部</div>
+            <div class="legacy-seg-item">活跃</div>
+            <div class="legacy-seg-item">已归档</div>
+          </div>
+        </div>
+        <div class="mob-scroll">
+          ${DATA.projects.map(p => `
+            <div class="mob-card">
+              <div class="mob-card-top">
+                <div class="mob-glyph">${ICO.folder}</div>
+                <div class="mob-card-titles">
+                  <div class="mob-row-title">${p.name}</div>
+                  <div class="mob-row-state ${p.status==='active'?'active':''}">${p.status==='archived'?'已归档':'活跃'}</div>
+                </div>
+                <span style="color:var(--tertiary);">${ICO.chevR}</span>
+              </div>
+              <div class="mob-row-sub">${p.brief}</div>
+            </div>
+          `).join('')}
+          <div class="inline-note bad">
+            ❌ 46pt 粗胖分段条吃掉首屏 54pt；默认落「全部」混入已归档；置顶无图钉；缺工作量与工作区提示；横滑 Pager 导致无法左滑置顶/归档。
+          </div>
+        </div>
+        ${bottomSearchHtml('搜索项目')}
+      `;
+    }
+
+    function renderBeforeTasks() {
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <span class="mob-header-btn">${ICO.back}</span>
+          <span class="mob-header-title">任务</span>
+          <span class="mob-header-btn accent">${ICO.plus}</span>
+        </div>
+        <div class="legacy-seg-wrap">
+          <div class="legacy-seg-track">
+            <div class="legacy-seg-item">需关注</div>
+            <div class="legacy-seg-item">进行中</div>
+            <div class="legacy-seg-item">已完成</div>
+            <div class="legacy-seg-item active">全部</div>
+          </div>
+        </div>
+        <div class="mob-scroll">
+          ${DATA.tasks.map(t => `
+            <div class="mob-card">
+              <div class="mob-card-top">
+                <div class="mob-glyph">${t.status==='failed'?ICO.alertTri:t.status==='waiting_user'?ICO.alertCircle:ICO.checkCircle}</div>
+                <div class="mob-card-titles">
+                  <div class="mob-row-title">${t.title}</div>
+                  <div class="mob-row-state ${t.status==='failed'?'danger':t.status==='waiting_user'?'attention':t.status==='running'?'active':''}">${t.statusLabel}</div>
+                </div>
+                <span style="color:var(--tertiary);">${ICO.chevR}</span>
+              </div>
+              <div class="mob-row-sub">${t.reason}</div>
+              ${t.priority==='high'||t.priority==='critical'?`<span class="cap-pill warning">${t.priority==='critical'?'紧急':'高优先级'}</span>`:''}
+              ${t.status==='failed'?`<div><span class="quick-btn danger">↻ 断点续跑</span></div>`:''}
+              ${t.status==='waiting_user'?`<div><span class="quick-btn attention">去处理 →</span></div>`:''}
+            </div>
+          `).join('')}
+          <div class="inline-note bad">
+            ❌ 4 项硬挤在 46pt 粗条里且无计数；卡片不显示所属项目与截止时间；所有状态平铺混在一起。
+          </div>
+        </div>
+        ${bottomSearchHtml('搜索任务')}
+      `;
+    }
+
+    function renderBeforeProjectDetail() {
+      const p = DATA.projects[0];
+      const tasks = DATA.tasks.filter(t => t.projectId === p.id);
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <span class="mob-header-btn">${ICO.back}</span>
+          <span class="mob-header-pill"><span>概览</span><span class="chev">${ICO.chevD}</span></span>
+          <span class="mob-header-btn accent">${ICO.plus}</span>
+        </div>
+        <div class="mob-scroll" style="gap:14px; padding-bottom:28px;">
+          <div class="ig-group" style="padding:15px 14px; display:flex; flex-direction:column; gap:10px;">
+            <div style="font-size:20px; font-weight:700;">${p.name}</div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="cap-pill accent">活跃</span>
+              <span style="font-size:12px; color:var(--secondary);">${p.health}</span>
+            </div>
+            <div style="font-size:14px;">${p.brief}</div>
+          </div>
+          <div>
+            <div class="sec-head" style="padding:0 10px 5px;"><span>对话</span><span>3</span></div>
+            <div class="ig-group">
+              <div class="ig-row" style="color:var(--action); font-weight:550;">${ICO.chat}<span>新建项目对话</span></div>
+              ${p.sessions.slice(0,2).map(s => `<div class="ig-row"><span style="color:var(--action);">${ICO.chat}</span><div><div style="font-weight:500;">${s.title}</div><div style="font-size:12px; color:var(--secondary);">${s.count} 条消息</div></div></div>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="sec-head" style="padding:0 10px 5px;"><span>任务</span><span>${tasks.length} ⊕</span></div>
+            <div class="ig-group">
+              ${tasks.slice(0,2).map(t => `<div class="ig-row"><span style="color:var(--action);">${ICO.checkCircle}</span><div><div style="font-weight:550;">${t.title}</div><div style="font-size:12px; color:var(--secondary);">${t.statusLabel}</div></div></div>`).join('')}
+            </div>
+          </div>
+          <div class="inline-note bad">
+            ❌ insetGrouped 旧列表风格与全站割裂；右上角无 ⋯ 设置入口（项目设置藏在 + 菜单里）；露出英文 <code>on_track</code>；分区计数数字不可点。
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBeforeProjectSettings() {
+      const p = DATA.projects[0];
+      return `
+        ${renderBeforeProjectDetail()}
+        <div class="mob-scrim">
+          <div class="mob-sheet medium" style="height:68%;">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-nav">
+              <span class="sheet-nav-btn muted">关闭</span>
+              <span class="sheet-nav-title">项目设置</span>
+              <span class="sheet-nav-btn" style="font-weight:650;">保存</span>
+            </div>
+            <div class="sheet-body">
+              <div class="form-card">
+                <div class="form-row"><input class="form-input" value="${p.name}" readonly /></div>
+                <div class="form-row"><textarea class="form-input" rows="3" readonly>${p.legacyDescription}</textarea></div>
+              </div>
+              <div class="form-card">
+                <div class="form-row" style="color:var(--action);">📌 取消置顶</div>
+                <div class="form-row" style="color:var(--action);">📦 归档项目</div>
+              </div>
+              <div class="inline-note bad">
+                🐛 读写的是旧 <code>description</code> 字段，与列表/详情显示的 <code>brief</code> 错位；缺默认智能体、工作区状态、删除项目。
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderBeforeMore() {
+      const cards = [
+        ['应用工坊', ICO.sparkles, 'var(--action)', 'var(--accent-soft)'],
+        ['任务', ICO.checkCircle, 'var(--action)', 'var(--accent-soft)'],
+        ['项目', ICO.folder, 'var(--on-attention)', 'var(--attention)'],
+        ['自动化', ICO.clock, 'var(--purple)', 'var(--purple-soft)'],
+        ['笔记', ICO.note, 'var(--success)', 'var(--success-soft)'],
+        ['资料库', ICO.library, 'var(--secondary)', 'var(--input)']
+      ];
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <span class="mob-header-btn">${ICO.menu}</span>
+          <span class="mob-header-title">更多</span>
+          <span class="mob-header-btn">${ICO.gear}</span>
+        </div>
+        <div class="mob-scroll has-tabbar">
+          <div class="more-grid">
+            ${cards.map(([lbl, ic, fg, bg]) => `
+              <div class="more-card">
+                <div class="more-icon-box" style="color:${fg}; background:${bg};">${ic}</div>
+                <div class="more-card-label">${lbl}</div>
+              </div>
+            `).join('')}
+          </div>
+          <div class="inline-note bad">
+            ❌ 静态图标墙：看不到有几条待处理任务；且「项目」与「任务」禁止长按固定到底栏。
+          </div>
+        </div>
+        ${bottomSearchHtml('搜索功能', true)}
+        ${floatingTabBarHtml('more', false)}
+      `;
+    }
+
+    /* =====================================================================
+       AFTER (Redesigned) Renderers — Fully Interactive!
+       ===================================================================== */
+    function renderAfterProjects(interactive = true, showScopeDropdown = false) {
+      const activeCount = DATA.projects.filter(p => p.status !== 'archived').length;
+      const archivedCount = DATA.projects.filter(p => p.status === 'archived').length;
+      const totalCount = DATA.projects.length;
+      const scopeLabels = { active: '活跃项目', archived: '已归档项目', all: '全部项目' };
+
+      const q = APP.projQuery.trim().toLowerCase();
+      const visible = DATA.projects
+        .filter(p => {
+          if (APP.projScope === 'active' && p.status === 'archived') return false;
+          if (APP.projScope === 'archived' && p.status !== 'archived') return false;
+          if (q && !p.name.toLowerCase().includes(q) && !p.brief.toLowerCase().includes(q)) return false;
+          return true;
+        })
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+
+      const menuOpen = showScopeDropdown || (interactive && APP.projScopeMenu);
+
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <button class="mob-header-btn" ${interactive ? 'onclick="wtGo(\'more\')"' : ''} aria-label="返回">${ICO.back}</button>
+          <button class="mob-header-pill" ${interactive ? 'onclick="toggleProjScopeMenu()"' : ''}>
+            <span>${scopeLabels[APP.projScope]}</span>
+            <span class="chev">${ICO.chevD}</span>
+          </button>
+          <button class="mob-header-btn accent" ${interactive ? 'onclick="showToast(\'新建项目弹窗已打开\')"' : ''} aria-label="新建项目">${ICO.plus}</button>
+        </div>
+
+        <div class="mob-scroll">
+          ${visible.map(p => {
+            const openTasks = DATA.tasks.filter(t => t.projectId === p.id && t.status !== 'completed').length;
+            const isSwiped = interactive && APP.swipedProjectId === p.id;
+            return `
+              <div class="swipe-wrap ${isSwiped ? 'swiped' : ''}">
+                <div class="swipe-actions-bg">
+                  <button class="swipe-act-btn pin" onclick="togglePinProject('${p.id}')">
+                    ${ICO.pin}<span>${p.pinned ? '取消置顶' : '置顶'}</span>
+                  </button>
+                  <button class="swipe-act-btn archive" onclick="toggleArchiveProject('${p.id}')">
+                    ${ICO.archive}<span>${p.status==='archived' ? '恢复' : '归档'}</span>
+                  </button>
+                </div>
+                <div class="swipe-foreground">
+                  <div class="mob-card">
+                    <div class="mob-card-top">
+                      <button style="display:flex; align-items:center; gap:10px; flex:1; min-width:0; text-align:left;"
+                        ${interactive ? `onclick="openProjectDetail('${p.id}')"` : ''}>
+                        <div class="mob-glyph ${p.pinned ? 'accent' : ''}">${ICO.folder}</div>
+                        <div class="mob-card-titles">
+                          <div class="mob-title-line">
+                            ${p.pinned ? `<span style="color:var(--action); display:inline-flex;">${ICO.pin}</span>` : ''}
+                            <span class="mob-row-title">${p.name}</span>
+                            ${p.status === 'archived' ? `<span class="cap-pill neutral" style="padding:1px 7px; font-size:10.5px;">已归档</span>` : ''}
+                          </div>
+                          <div class="mob-meta-row">
+                            <span>${p.sessions.length} 对话</span>
+                            <span class="meta-sep">·</span>
+                            <span>${openTasks} 待办任务</span>
+                            ${p.workspaceName ? `<span class="meta-sep">·</span><span>${p.defaultAgent}</span>` : ''}
+                          </div>
+                        </div>
+                      </button>
+                      ${interactive ? `
+                        <button onclick="toggleSwipeDemo('${p.id}')" title="演示左滑操作"
+                          style="font-size:11px; color:var(--secondary); background:var(--canvas); padding:4px 7px; border-radius:8px; flex-shrink:0;">
+                          ${isSwiped ? '收起' : '⇄ 滑动'}
+                        </button>
+                      ` : `<span style="color:var(--tertiary);">${ICO.chevR}</span>`}
+                    </div>
+                    <button style="text-align:left; width:100%;" ${interactive ? `onclick="openProjectDetail('${p.id}')"` : ''}>
+                      <div class="mob-row-sub">${p.brief}</div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+          ${visible.length === 0 ? `<div style="text-align:center; padding:42px 16px; color:var(--secondary);">暂无匹配项目</div>` : ''}
+          <div class="inline-note good">
+            ✅ <strong>首屏多释放 54pt：</strong>粗胖 Tab 收进 Header 下拉（默认只看活跃项目）；卡片去掉冗余“活跃”字样，补齐置顶图钉 + 对话/任务数 + Agent 标识，并解锁行内左滑快捷操作。
+          </div>
+        </div>
+
+        ${bottomSearchHtml('搜索项目名称或说明', false, APP.projQuery, interactive ? 'setProjQuery(this.value)' : '')}
+
+        ${menuOpen ? `
+          <div class="ios-menu-backdrop" onclick="closeAllMenus()"></div>
+          <div class="ios-menu center">
+            <button class="ios-menu-item ${APP.projScope==='active'?'selected':''}" onclick="setProjScope('active')">
+              <div><div>活跃项目</div><div class="ios-menu-sub">${activeCount} 个项目</div></div>
+              <span>${APP.projScope==='active'?'✓':''}</span>
+            </button>
+            <button class="ios-menu-item ${APP.projScope==='archived'?'selected':''}" onclick="setProjScope('archived')">
+              <div><div>已归档</div><div class="ios-menu-sub">${archivedCount} 个项目</div></div>
+              <span>${APP.projScope==='archived'?'✓':''}</span>
+            </button>
+            <div class="ios-menu-sep"></div>
+            <button class="ios-menu-item ${APP.projScope==='all'?'selected':''}" onclick="setProjScope('all')">
+              <div><div>全部项目</div><div class="ios-menu-sub">共 ${totalCount} 个</div></div>
+              <span>${APP.projScope==='all'?'✓':''}</span>
+            </button>
+          </div>
+        ` : ''}
+        ${APP.toast && interactive ? `<div class="mob-toast">${APP.toast}</div>` : ''}
+      `;
+    }
+
+    function renderAfterTasks(interactive = true, showScopeDropdown = false) {
+      const counts = {
+        attention: DATA.tasks.filter(t => t.status === 'waiting_user' || t.status === 'failed').length,
+        active: DATA.tasks.filter(t => t.status === 'running' || t.status === 'queued').length,
+        completed: DATA.tasks.filter(t => t.status === 'completed').length,
+        all: DATA.tasks.length
+      };
+      const scopeLabels = { attention: '需关注任务', active: '进行中任务', completed: '已完成任务', all: '全部任务' };
+      const q = APP.taskQuery.trim().toLowerCase();
+      const matchScope = (t) => {
+        if (APP.taskScope === 'attention') return t.status === 'waiting_user' || t.status === 'failed';
+        if (APP.taskScope === 'active') return t.status === 'running' || t.status === 'queued';
+        if (APP.taskScope === 'completed') return t.status === 'completed';
+        return true;
+      };
+      const visible = DATA.tasks.filter(t => matchScope(t) && (!q || t.title.toLowerCase().includes(q) || t.projectName.toLowerCase().includes(q)));
+
+      const attentionList = visible.filter(t => t.status === 'waiting_user' || t.status === 'failed');
+      const otherList = visible.filter(t => t.status !== 'waiting_user' && t.status !== 'failed');
+      const useGrouped = APP.taskScope === 'all' && attentionList.length > 0;
+      const menuOpen = showScopeDropdown || (interactive && APP.taskScopeMenu);
+
+      const renderTaskCard = (t) => {
+        const isFail = t.status === 'failed';
+        const isWait = t.status === 'waiting_user';
+        const isRun = t.status === 'running';
+        const isDone = t.status === 'completed';
+        const glyphCls = isFail ? 'danger' : isWait ? 'warn' : isRun ? 'accent' : '';
+        const stateCls = isFail ? 'danger' : isWait ? 'attention' : isRun ? 'active' : isDone ? 'success' : '';
+        return `
+          <div class="mob-card">
+            <div class="mob-card-top">
+              <div class="mob-glyph ${glyphCls}">${isFail ? ICO.alertTri : isWait ? ICO.alertCircle : ICO.checkCircle}</div>
+              <div class="mob-card-titles">
+                <div class="mob-row-title">${t.title}</div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span class="mob-row-state ${stateCls}">${t.statusLabel}</span>
+                  ${t.priority === 'critical' || t.priority === 'high' ? `<span class="cap-pill warning" style="padding:1px 7px; font-size:10.5px;">${t.priority==='critical'?'紧急':'高优'}</span>` : ''}
+                </div>
+              </div>
+              <span style="color:var(--tertiary);">${ICO.chevR}</span>
+            </div>
+            <div class="mob-row-sub">${t.reason}</div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding-top:2px;">
+              <div class="mob-meta-row">
+                <span class="meta-chip">${ICO.folderSm} ${t.projectName}</span>
+                ${t.due ? `<span style="display:inline-flex; align-items:center; gap:3px;">${ICO.cal} ${t.due}</span>` : ''}
+              </div>
+              ${isFail ? `<button class="quick-btn danger" ${interactive ? `onclick="resumeTask('${t.id}')"` : ''}>↻ 断点续跑</button>` : ''}
+              ${isWait ? `<button class="quick-btn attention" ${interactive ? `onclick="showToast('已进入任务对话处理阻塞项')"` : ''}>去处理 →</button>` : ''}
+            </div>
+          </div>
+        `;
+      };
+
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <button class="mob-header-btn" ${interactive ? 'onclick="wtGo(\'more\')"' : ''} aria-label="返回">${ICO.back}</button>
+          <button class="mob-header-pill" ${interactive ? 'onclick="toggleTaskScopeMenu()"' : ''}>
+            ${counts.attention > 0 && APP.taskScope !== 'attention' ? `<span class="att-dot"></span>` : ''}
+            <span>${scopeLabels[APP.taskScope]}</span>
+            <span class="chev">${ICO.chevD}</span>
+          </button>
+          <button class="mob-header-btn accent" ${interactive ? 'onclick="showToast(\'新建任务 Sheet 已打开\')"' : ''} aria-label="新建任务">${ICO.plus}</button>
+        </div>
+
+        <div class="mob-scroll">
+          ${useGrouped ? `
+            <div class="sec-head">
+              <span class="sec-head-dot"><span>需要处理</span><span class="sec-count warn">${attentionList.length}</span></span>
+            </div>
+            ${attentionList.map(renderTaskCard).join('')}
+            ${otherList.length ? `
+              <div class="sec-head">
+                <span class="sec-head-dot"><span>进行中与近期</span><span class="sec-count">${otherList.length}</span></span>
+              </div>
+              ${otherList.map(renderTaskCard).join('')}
+            ` : ''}
+          ` : visible.map(renderTaskCard).join('')}
+          ${visible.length === 0 ? `<div style="text-align:center; padding:42px 16px; color:var(--secondary);">暂无匹配任务</div>` : ''}
+          <div class="inline-note good">
+            ✅ Header 下拉自带各状态计数 + 琥珀提示点；默认视图自动将「需要处理」置顶聚合；每张卡片补齐「所属项目 + 截止时间」并与快捷胶囊同行对齐。
+          </div>
+        </div>
+
+        ${bottomSearchHtml('搜索任务或项目', false, APP.taskQuery, interactive ? 'setTaskQuery(this.value)' : '')}
+
+        ${menuOpen ? `
+          <div class="ios-menu-backdrop" onclick="closeAllMenus()"></div>
+          <div class="ios-menu center">
+            <button class="ios-menu-item ${APP.taskScope==='attention'?'selected':''}" onclick="setTaskScope('attention')">
+              <div><div>需关注</div><div class="ios-menu-sub">${counts.attention} 条待处理/失败</div></div>
+              <span>${APP.taskScope==='attention'?'✓':''}</span>
+            </button>
+            <button class="ios-menu-item ${APP.taskScope==='active'?'selected':''}" onclick="setTaskScope('active')">
+              <div><div>进行中</div><div class="ios-menu-sub">${counts.active} 条正在执行</div></div>
+              <span>${APP.taskScope==='active'?'✓':''}</span>
+            </button>
+            <button class="ios-menu-item ${APP.taskScope==='completed'?'selected':''}" onclick="setTaskScope('completed')">
+              <div><div>已完成</div><div class="ios-menu-sub">${counts.completed} 条近期完成</div></div>
+              <span>${APP.taskScope==='completed'?'✓':''}</span>
+            </button>
+            <div class="ios-menu-sep"></div>
+            <button class="ios-menu-item ${APP.taskScope==='all'?'selected':''}" onclick="setTaskScope('all')">
+              <div><div>全部任务</div><div class="ios-menu-sub">共 ${counts.all} 条</div></div>
+              <span>${APP.taskScope==='all'?'✓':''}</span>
+            </button>
+          </div>
+        ` : ''}
+        ${APP.toast && interactive ? `<div class="mob-toast">${APP.toast}</div>` : ''}
+      `;
+    }
+
+    function renderAfterProjectDetail(interactive = true, openSettingsSheet = false) {
+      const p = DATA.projects.find(x => x.id === APP.detailProjectId) || DATA.projects[0];
+      const tasks = DATA.tasks.filter(t => t.projectId === p.id);
+      const sec = APP.detailSection;
+      const secNames = { overview: '概览', conversations: '对话', tasks: '任务', notes: '笔记', automations: '自动化' };
+      const showSheet = openSettingsSheet || (interactive && APP.sheet === 'project-settings');
+
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <button class="mob-header-btn" ${interactive ? 'onclick="wtGo(\'projects\')"' : ''} aria-label="返回">${ICO.back}</button>
+          <button class="mob-header-pill" ${interactive ? 'onclick="toggleDetailSecMenu()"' : ''}>
+            <span>${secNames[sec]}</span>
+            <span class="chev">${ICO.chevD}</span>
+          </button>
+          <div class="mob-header-actions">
+            <button class="mob-header-btn accent" ${interactive ? 'onclick="toggleDetailAddMenu()"' : ''} aria-label="新建">${ICO.plus}</button>
+            <button class="mob-header-btn" ${interactive ? 'onclick="toggleDetailMoreMenu()"' : ''} aria-label="项目操作">${ICO.moreCircle}</button>
+          </div>
+        </div>
+
+        <div class="mob-scroll" style="padding-bottom:32px; gap:10px;">
+          ${sec === 'overview' ? `
+            <div class="mob-card" style="padding:16px; gap:10px;">
+              <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
+                <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:0;">
+                  ${p.pinned ? `<span style="color:var(--action); display:inline-flex;">${ICO.pin}</span>` : ''}
+                  <span style="font-size:19px; font-weight:700; letter-spacing:-0.02em;">${p.name}</span>
+                </div>
+                ${p.status === 'archived' ? `<span class="cap-pill neutral">已归档</span>` : ''}
+              </div>
+              <div style="font-size:14px; color:var(--secondary); line-height:1.5;">${p.brief}</div>
+              <div class="mob-meta-row" style="padding-top:2px;">
+                <span class="meta-chip accent">🤖 ${p.defaultAgent}</span>
+                ${p.workspaceName ? `<span class="meta-chip">${ICO.folderSm} ${p.workspaceName.split('/').pop()} · 已信任</span>` : `<span class="meta-chip">无绑定目录</span>`}
+              </div>
+            </div>
+          ` : ''}
+
+          ${(sec === 'overview' || sec === 'conversations') ? `
+            <div class="sec-head">
+              <span class="sec-head-dot"><span>对话</span><span class="sec-count">${p.sessions.length}</span></span>
+              ${sec === 'overview' ? `<button class="sec-head-link" ${interactive ? 'onclick="setDetailSection(\'conversations\')"' : ''}>全部 ${ICO.chevR}</button>` : ''}
+            </div>
+            ${p.sessions.slice(0, sec === 'overview' ? 2 : 20).map(s => `
+              <div class="mob-card" style="flex-direction:row; align-items:center; gap:11px; padding:12px 14px;">
+                <div class="mob-glyph accent">${ICO.chat}</div>
+                <div style="flex:1; min-width:0;">
+                  <div class="mob-row-title" style="-webkit-line-clamp:1;">${s.title}</div>
+                  <div class="mob-meta-row"><span>${s.count} 条消息</span><span class="meta-sep">·</span><span>${s.time}</span></div>
+                </div>
+                <span style="color:var(--tertiary);">${ICO.chevR}</span>
+              </div>
+            `).join('')}
+          ` : ''}
+
+          ${(sec === 'overview' || sec === 'tasks') ? `
+            <div class="sec-head">
+              <span class="sec-head-dot"><span>任务</span><span class="sec-count">${tasks.length}</span></span>
+              ${sec === 'overview' ? `<button class="sec-head-link" ${interactive ? 'onclick="setDetailSection(\'tasks\')"' : ''}>全部 ${ICO.chevR}</button>` : ''}
+            </div>
+            ${tasks.slice(0, sec === 'overview' ? 2 : 20).map(t => `
+              <div class="mob-card" style="padding:12px 14px;">
+                <div class="mob-card-top">
+                  <div class="mob-glyph ${t.status==='failed'?'danger':t.status==='waiting_user'?'warn':'accent'}">${t.status==='failed'?ICO.alertTri:t.status==='waiting_user'?ICO.alertCircle:ICO.checkCircle}</div>
+                  <div class="mob-card-titles">
+                    <div class="mob-row-title">${t.title}</div>
+                    <div class="mob-row-state ${t.status==='failed'?'danger':t.status==='waiting_user'?'attention':'active'}">${t.statusLabel}${t.due ? ` · ${t.due}` : ''}</div>
+                  </div>
+                  <span style="color:var(--tertiary);">${ICO.chevR}</span>
+                </div>
+              </div>
+            `).join('')}
+          ` : ''}
+
+          ${(sec === 'overview' || sec === 'notes') ? `
+            <div class="sec-head">
+              <span class="sec-head-dot"><span>笔记</span><span class="sec-count">${p.notes.length}</span></span>
+              ${sec === 'overview' ? `<button class="sec-head-link" ${interactive ? 'onclick="setDetailSection(\'notes\')"' : ''}>全部 ${ICO.chevR}</button>` : ''}
+            </div>
+            ${p.notes.slice(0, sec === 'overview' ? 2 : 20).map(n => `
+              <div class="mob-card" style="flex-direction:row; align-items:center; gap:11px; padding:12px 14px;">
+                <div class="mob-glyph">${n.voice ? ICO.wave : ICO.note}</div>
+                <div style="flex:1; min-width:0;">
+                  <div class="mob-row-title" style="-webkit-line-clamp:1;">${n.title}</div>
+                  <div class="mob-row-sub" style="-webkit-line-clamp:1;">${n.snippet}</div>
+                </div>
+                <span style="color:var(--tertiary);">${ICO.chevR}</span>
+              </div>
+            `).join('')}
+          ` : ''}
+
+          ${(sec === 'automations') ? `
+            <div class="sec-head"><span class="sec-head-dot"><span>自动化</span><span class="sec-count">${p.automations.length}</span></span></div>
+            ${p.automations.map(a => `
+              <div class="mob-card" style="flex-direction:row; align-items:center; gap:11px;">
+                <div class="mob-glyph">${ICO.clock}</div>
+                <div style="flex:1;"><div class="mob-row-title">${a.name}</div><div class="mob-meta-row">${a.schedule} · 已启用</div></div>
+              </div>
+            `).join('')}
+          ` : ''}
+
+          <div class="inline-note good">
+            ✅ 告别老旧 insetGrouped，全站统一 <code>18pt</code> 无边框白卡；右上角拆分为 <strong><code>+</code>（纯新建）+ <code>⋯</code>（设置/置顶/归档）</strong>；分区头「全部 ▸」可直接跳转；去掉英文 <code>on_track</code>。
+          </div>
+        </div>
+
+        ${interactive && APP.detailSecMenu ? `
+          <div class="ios-menu-backdrop" onclick="closeAllMenus()"></div>
+          <div class="ios-menu center">
+            ${Object.entries(secNames).map(([k, lbl]) => `
+              <button class="ios-menu-item ${sec===k?'selected':''}" onclick="setDetailSection('${k}')">
+                <span>${lbl}</span><span>${sec===k?'✓':''}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        ${interactive && APP.detailAddMenu ? `
+          <div class="ios-menu-backdrop" onclick="closeAllMenus()"></div>
+          <div class="ios-menu" style="right:58px;">
+            <button class="ios-menu-item" onclick="closeAllMenus(); showToast('新建项目对话（默认 ' + '${p.defaultAgent}' + '）')"><span>新建项目对话</span>${ICO.chat}</button>
+            <button class="ios-menu-item" onclick="closeAllMenus(); showToast('新建项目任务')"><span>新建项目任务</span>${ICO.checkCircle}</button>
+            <button class="ios-menu-item" onclick="closeAllMenus(); showToast('新建项目笔记')"><span>新建项目笔记</span>${ICO.note}</button>
+            <button class="ios-menu-item" onclick="closeAllMenus(); showToast('新建项目自动化')"><span>新建项目自动化</span>${ICO.clock}</button>
+          </div>
+        ` : ''}
+
+        ${interactive && APP.detailMoreMenu ? `
+          <div class="ios-menu-backdrop" onclick="closeAllMenus()"></div>
+          <div class="ios-menu">
+            <button class="ios-menu-item" onclick="openProjectSettingsSheet()"><span>项目设置</span>${ICO.gear}</button>
+            <button class="ios-menu-item" onclick="togglePinProject('${p.id}'); closeAllMenus();"><span>${p.pinned ? '取消置顶' : '置顶项目'}</span>${ICO.pin}</button>
+            <button class="ios-menu-item" onclick="toggleArchiveProject('${p.id}'); closeAllMenus();"><span>${p.status==='archived' ? '恢复项目' : '归档项目'}</span>${ICO.archive}</button>
+          </div>
+        ` : ''}
+
+        ${showSheet ? renderAfterProjectSettingsSheet(p, interactive) : ''}
+        ${APP.toast && interactive ? `<div class="mob-toast">${APP.toast}</div>` : ''}
+      `;
+    }
+
+    function renderAfterProjectSettingsSheet(p, interactive = true) {
+      return `
+        <div class="mob-scrim" ${interactive ? 'onclick="if(event.target===this) closeSheet()"' : ''}>
+          <div class="mob-sheet medium">
+            <div class="sheet-grabber"></div>
+            <div class="sheet-nav">
+              <button class="sheet-nav-btn muted" ${interactive ? 'onclick="closeSheet()"' : ''}>关闭</button>
+              <span class="sheet-nav-title">项目设置</span>
+              <button class="sheet-nav-btn" style="font-weight:650;" ${interactive ? 'onclick="saveProjectSettings()"' : ''}>保存</button>
+            </div>
+            <div class="sheet-body">
+              <div>
+                <div class="form-label">基本信息</div>
+                <div class="form-card">
+                  <div class="form-row">
+                    <input id="edit-proj-name" class="form-input" value="${p.name}" placeholder="项目名称" />
+                  </div>
+                  <div class="form-row">
+                    <textarea id="edit-proj-brief" class="form-input" rows="3" placeholder="一句话说明项目目标，或希望 AI 遵循的特别要求（可选）">${p.brief}</textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="form-label">智能体与工作区</div>
+                <div class="form-card">
+                  <div class="form-row">
+                    <span>默认智能体</span>
+                    <select id="edit-proj-agent" class="form-select">
+                      <option ${p.defaultAgent==='Codex'?'selected':''}>Codex</option>
+                      <option ${p.defaultAgent==='Claude Code'?'selected':''}>Claude Code</option>
+                      <option ${p.defaultAgent==='默认智能体 (Ada)'?'selected':''}>默认智能体 (Ada)</option>
+                    </select>
+                  </div>
+                  <div class="form-row" style="align-items:flex-start;">
+                    <div>
+                      <div>桌面工作区</div>
+                      <div style="font-size:12px; color:var(--secondary); font-family:var(--font-mono); margin-top:2px;">${p.workspaceName || '未绑定本地目录'}</div>
+                    </div>
+                    ${p.workspaceName ? `<span class="cap-pill success" style="font-size:11px;">${ICO.shield} 已信任</span>` : `<span style="font-size:12px; color:var(--tertiary);">桌面端配置</span>`}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="form-label">项目生命周期</div>
+                <div class="form-card">
+                  <button class="form-row" style="color:var(--action);" ${interactive ? `onclick="togglePinProject('${p.id}')"` : ''}>
+                    <span>${p.pinned ? '取消置顶' : '置顶项目'}</span>${ICO.pin}
+                  </button>
+                  <button class="form-row" style="color:var(--action);" ${interactive ? `onclick="toggleArchiveProject('${p.id}')"` : ''}>
+                    <span>${p.status==='archived' ? '恢复项目' : '归档项目'}</span>${ICO.archive}
+                  </button>
+                  <button class="form-row" style="color:var(--danger);" ${interactive ? 'onclick="openDeleteConfirm()"' : ''}>
+                    <span>删除项目</span>${ICO.trash}
+                  </button>
+                </div>
+              </div>
+
+              <div class="inline-note good" style="margin-top:-4px;">
+                ✅ 对齐桌面端极简方案：单一「项目说明」（修复 brief/description 错位）、可切默认智能体、可看桌面工作区信任态、补齐删除项目。
+              </div>
+            </div>
+          </div>
+        </div>
+        ${interactive && APP.deleteConfirm ? `
+          <div class="mob-dialog-scrim">
+            <div class="mob-dialog">
+              <div class="mob-dialog-title">删除「${p.name}」？</div>
+              <div class="mob-dialog-msg">将解除关联对话、任务和笔记的项目归属，不会删除桌面端本地文件。</div>
+              <div class="mob-dialog-btns">
+                <button class="mob-dialog-btn cancel" onclick="closeDeleteConfirm()">取消</button>
+                <button class="mob-dialog-btn danger" onclick="confirmDeleteProject()">删除</button>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderAfterMore(interactive = true) {
+      const attCount = DATA.tasks.filter(t => t.status === 'waiting_user' || t.status === 'failed').length;
+      const actProj = DATA.projects.filter(p => p.status !== 'archived').length;
+      const go = (r) => interactive ? `onclick="wtGo('${r}')"` : '';
+      return `
+        ${statusBarHtml()}
+        <div class="mob-header">
+          <span class="mob-header-btn">${ICO.menu}</span>
+          <span class="mob-header-title">更多</span>
+          <span class="mob-header-btn">${ICO.gear}</span>
+        </div>
+        <div class="mob-scroll has-tabbar">
+          <div class="more-grid">
+            <div class="more-card">
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--action); background:var(--accent-soft);">${ICO.sparkles}</div>
+              </div>
+              <div><div class="more-card-label">应用工坊</div></div>
+            </div>
+            <button class="more-card" ${go('tasks')}>
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--action); background:var(--accent-soft);">${ICO.checkCircle}</div>
+                ${attCount > 0 ? `<span class="more-badge warn">${attCount} 需处理</span>` : ''}
+              </div>
+              <div>
+                <div class="more-card-label">任务</div>
+                <div class="more-card-sub">可长按固定到底栏</div>
+              </div>
+            </button>
+            <button class="more-card" ${go('projects')}>
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--on-attention); background:var(--attention);">${ICO.folder}</div>
+                <span class="more-badge neutral">${actProj}</span>
+              </div>
+              <div>
+                <div class="more-card-label">项目</div>
+                <div class="more-card-sub">可长按固定到底栏</div>
+              </div>
+            </button>
+            <div class="more-card">
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--purple); background:var(--purple-soft);">${ICO.clock}</div>
+              </div>
+              <div><div class="more-card-label">自动化</div></div>
+            </div>
+            <div class="more-card">
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--success); background:var(--success-soft);">${ICO.note}</div>
+              </div>
+              <div><div class="more-card-label">笔记</div></div>
+            </div>
+            <div class="more-card">
+              <div class="more-card-top">
+                <div class="more-icon-box" style="color:var(--secondary); background:var(--input);">${ICO.library}</div>
+              </div>
+              <div><div class="more-card-label">资料库</div></div>
+            </div>
+          </div>
+          <div class="inline-note good">
+            ✅ 「任务」卡片透出实时 <strong>需处理计数</strong>，「项目」显示活跃数；两者均开放<strong>长按固定到底栏</strong>，重度用户可一步直达。
+          </div>
+        </div>
+        ${bottomSearchHtml('搜索功能', true)}
+        ${floatingTabBarHtml('more', interactive)}
+      `;
+    }
+
+    /* =====================================================================
+       Compare Mode Metadata & Renderer
+       ===================================================================== */
+    const COMPARE_SCENES = [
+      {
+        key: 'projects', label: '1. 项目列表',
+        before: () => renderBeforeProjects(),
+        after: () => renderAfterProjects(true),
+        title: '项目列表 · 改造要点',
+        deltas: [
+          { tag: 'cut', t: '移除 46pt 粗胖 SegmentedTabs', d: '全部 / 活跃 / 已归档收进 Header 居中胶囊「活跃项目 ⌄」（带项目计数），与资料库/笔记/对话完全统一，释放 54pt 首屏。' },
+          { tag: 'add', t: '默认落「活跃项目」，卡片去噪增信', d: '不再每张卡片重复写蓝字“活跃”；补齐置顶图钉、对话/待办任务数、以及绑定 Agent 轻标识。' },
+          { tag: 'fix', t: '解除横滑 Pager，解锁左滑快捷操作', d: '去掉横滑翻页后，列表项可像笔记一样原生左滑置顶/归档（点卡片右侧「⇄ 滑动」体验）。' }
+        ]
+      },
+      {
+        key: 'tasks', label: '2. 任务列表',
+        before: () => renderBeforeTasks(),
+        after: () => renderAfterTasks(true),
+        title: '任务列表 · 改造要点',
+        deltas: [
+          { tag: 'cut', t: '4 档分段条收进 Header 胶囊下拉', d: '「全部任务 ⌄」下拉展示各状态实时计数；存在阻塞/失败任务时，胶囊左侧亮起克制琥珀圆点。' },
+          { tag: 'add', t: '默认视图自动按优先级分区', d: '「需要处理」自动浮到列表顶部聚合，无需手动切 Tab，0 点击直达「去处理 → / ↻ 断点续跑」。' },
+          { tag: 'add', t: '卡片补齐「所属项目 + 截止时间」', d: '底部元数据行清晰展示项目胶囊与截止日期，并与快捷操作按钮左右对齐，视觉紧凑。' }
+        ]
+      },
+      {
+        key: 'project-detail', label: '3. 项目详情',
+        before: () => renderBeforeProjectDetail(),
+        after: () => renderAfterProjectDetail(true, false),
+        title: '项目详情 · 改造要点',
+        deltas: [
+          { tag: 'fix', t: '把「项目设置」从 + 菜单里解救出来', d: '右上角拆分为 +（纯粹新建）和 ⋯（项目设置/置顶/归档），符合全站 ellipsis.circle 规范。' },
+          { tag: 'fix', t: '废弃 iOS insetGrouped，统一无边框白卡', d: '所有分区卡片统一 18pt 圆角白底，去掉裸露英文 health（on_track），补齐默认 Agent 与工作区状态轻标签。' },
+          { tag: 'add', t: '分区计数升级为「全部 ▸」可点击跳转', d: '概览页中各区块标题右侧可直接点「全部 ▸」进入对应完整分页。' }
+        ]
+      },
+      {
+        key: 'project-settings', label: '4. 项目设置 Sheet',
+        before: () => renderBeforeProjectSettings(),
+        after: () => renderAfterProjectDetail(true, true),
+        title: '移动端项目设置 · 改造要点',
+        deltas: [
+          { tag: 'fix', t: '修复 description vs brief 字段错位 Bug', d: '与桌面端极简重构对齐，统一收束为单一「项目说明」，彻底解决改完保存不刷新的问题。' },
+          { tag: 'add', t: '补齐默认智能体 + 工作区只读状态', d: '手机端可直接切换项目默认 Agent，并查看桌面目录绑定与信任状态（不做本地迁移重操作）。' },
+          { tag: 'add', t: '补齐「删除项目」与二次确认弹窗', d: '与置顶、归档统一归入「项目生命周期」卡片组，删除前明确告知不删本地文件。' }
+        ]
+      },
+      {
+        key: 'more', label: '5. 「更多」入口',
+        before: () => renderBeforeMore(),
+        after: () => renderAfterMore(true),
+        title: '「更多」入口 · 改造要点',
+        deltas: [
+          { tag: 'add', t: '任务卡片透出实时「需处理」信号', d: '有待处理/失败任务时在卡片右上角展示琥珀胶囊（如 2 需处理），让入口具备状态感知。' },
+          { tag: 'add', t: '开放「项目 / 任务」长按固定到底栏', d: '补齐此前缺失的 pinTab 能力，重度用户可将项目或任务固定到一级底栏。' }
+        ]
+      }
+    ];
+
+    function renderCompare() {
+      document.getElementById('compare-tabs').innerHTML = COMPARE_SCENES.map(s => `
+        <button class="cmp-tab ${APP.compareKey === s.key ? 'active' : ''}" onclick="setCompareKey('${s.key}')">${s.label}</button>
+      `).join('');
+
+      const scene = COMPARE_SCENES.find(s => s.key === APP.compareKey) || COMPARE_SCENES[0];
+      document.getElementById('compare-stage').innerHTML = `
+        <div class="compare-col">
+          <span class="col-badge before">改造前 · 现网样式</span>
+          <div class="phone-frame">
+            <div class="phone-screen">${scene.before()}</div>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+        <div class="compare-col">
+          <span class="col-badge after">改造后 · 优化方案（可交互）</span>
+          <div class="phone-frame">
+            <div class="phone-screen">${scene.after()}</div>
+            <div class="home-indicator"></div>
+          </div>
+        </div>
+        <div class="summary-card compare-summary-col">
+          <h3>${scene.title}</h3>
+          ${scene.deltas.map(item => `
+            <div class="delta-item">
+              <div class="delta-head">
+                <span class="delta-tag ${item.tag}">${item.tag==='cut'?'精简':item.tag==='add'?'增强':'修复'}</span>
+                <span>${item.t}</span>
+              </div>
+              <div class="delta-body">${item.d}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    /* =====================================================================
+       Gallery Mode (All 5 Redesigned Screens)
+       ===================================================================== */
+    function renderGallery() {
+      document.getElementById('gallery-stage').innerHTML = `
+        <div class="gallery-slot">
+          <div class="gallery-head"><span class="gallery-title">1. 「更多」入口（带待处理角标）</span><span class="gallery-tag">L0</span></div>
+          <div class="phone-frame"><div class="phone-screen">${renderAfterMore(false)}</div><div class="home-indicator"></div></div>
+        </div>
+        <div class="gallery-slot">
+          <div class="gallery-head"><span class="gallery-title">2. 项目列表（Header 胶囊下拉）</span><span class="gallery-tag">省 54pt</span></div>
+          <div class="phone-frame"><div class="phone-screen">${renderAfterProjects(false, true)}</div><div class="home-indicator"></div></div>
+        </div>
+        <div class="gallery-slot">
+          <div class="gallery-head"><span class="gallery-title">3. 任务列表（下拉计数 + 需处理置顶）</span><span class="gallery-tag">0 点击直达</span></div>
+          <div class="phone-frame"><div class="phone-screen">${renderAfterTasks(false, false)}</div><div class="home-indicator"></div></div>
+        </div>
+        <div class="gallery-slot">
+          <div class="gallery-head"><span class="gallery-title">4. 项目详情（无边框白卡 + 独立 ⋯）</span><span class="gallery-tag">视觉统一</span></div>
+          <div class="phone-frame"><div class="phone-screen">${renderAfterProjectDetail(false, false)}</div><div class="home-indicator"></div></div>
+        </div>
+        <div class="gallery-slot">
+          <div class="gallery-head"><span class="gallery-title">5. 项目设置 Sheet（对齐桌面极简）</span><span class="gallery-tag">修 Bug</span></div>
+          <div class="phone-frame"><div class="phone-screen">${renderAfterProjectDetail(false, true)}</div><div class="home-indicator"></div></div>
+        </div>
+      `;
+    }
+
+    /* =====================================================================
+       Walkthrough Mode (Live Single Phone)
+       ===================================================================== */
+    function renderWalkthrough() {
+      const routes = [
+        { id: 'more', label: '「更多」入口', pill: 'L0' },
+        { id: 'projects', label: '项目列表（Header 下拉）', pill: 'L1' },
+        { id: 'project-detail', label: '项目详情 & 设置', pill: 'L1' },
+        { id: 'tasks', label: '任务列表（Header 下拉）', pill: 'L1' }
+      ];
+      document.getElementById('wt-routes').innerHTML = routes.map(r => `
+        <button class="route-btn ${APP.wtRoute===r.id?'active':''}" onclick="wtGo('${r.id}')">
+          <span>${r.label}</span><span class="route-pill">${r.pill}</span>
+        </button>
+      `).join('');
+
+      let screen = '';
+      if (APP.wtRoute === 'more') screen = renderAfterMore(true);
+      else if (APP.wtRoute === 'projects') screen = renderAfterProjects(true);
+      else if (APP.wtRoute === 'project-detail') screen = renderAfterProjectDetail(true, false);
+      else if (APP.wtRoute === 'tasks') screen = renderAfterTasks(true);
+      document.getElementById('wt-phone').innerHTML = screen;
+
+      const mapKey = APP.wtRoute === 'project-detail' && APP.sheet === 'project-settings' ? 'project-settings' : APP.wtRoute;
+      const scene = COMPARE_SCENES.find(s => s.key === mapKey) || COMPARE_SCENES[0];
+      document.getElementById('wt-panel').innerHTML = `
+        <h3>${scene.title}</h3>
+        ${scene.deltas.map(item => `
+          <div class="delta-item">
+            <div class="delta-head"><span class="delta-tag ${item.tag}">${item.tag==='cut'?'精简':item.tag==='add'?'增强':'修复'}</span><span>${item.t}</span></div>
+            <div class="delta-body">${item.d}</div>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    /* =====================================================================
+       Interactive Actions
+       ===================================================================== */
+    function renderAll() {
+      if (APP.mode === 'compare') renderCompare();
+      else if (APP.mode === 'gallery') renderGallery();
+      else renderWalkthrough();
+    }
+
+    function setMode(m) {
+      APP.mode = m;
+      closeAllMenus(true);
+      document.getElementById('view-compare').classList.toggle('hidden', m !== 'compare');
+      document.getElementById('view-gallery').classList.toggle('hidden', m !== 'gallery');
+      document.getElementById('view-walkthrough').classList.toggle('hidden', m !== 'walkthrough');
+      document.getElementById('mode-compare').classList.toggle('active', m === 'compare');
+      document.getElementById('mode-gallery').classList.toggle('active', m === 'gallery');
+      document.getElementById('mode-walkthrough').classList.toggle('active', m === 'walkthrough');
+      renderAll();
+    }
+    function setCompareKey(k) { APP.compareKey = k; closeAllMenus(true); APP.sheet = null; renderAll(); }
+    function toggleNotes() {
+      document.body.classList.toggle('hide-notes');
+      document.getElementById('btn-notes').classList.toggle('on', !document.body.classList.contains('hide-notes'));
+    }
+    function toggleTheme() {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      html.setAttribute('data-theme', next);
+      document.getElementById('theme-lbl').textContent = next === 'dark' ? '☀️ 切换浅色' : '🌙 切换深色';
+    }
+
+    function wtGo(route) { APP.wtRoute = route; closeAllMenus(true); APP.sheet = null; renderAll(); }
+    function closeAllMenus(silent = false) {
+      APP.projScopeMenu = false; APP.taskScopeMenu = false;
+      APP.detailSecMenu = false; APP.detailAddMenu = false; APP.detailMoreMenu = false;
+      if (!silent) renderAll();
+    }
+
+    function toggleProjScopeMenu() { APP.projScopeMenu = !APP.projScopeMenu; renderAll(); }
+    function setProjScope(s) { APP.projScope = s; APP.projScopeMenu = false; APP.swipedProjectId = null; renderAll(); }
+    function setProjQuery(q) { APP.projQuery = q; renderAll(); }
+    function toggleSwipeDemo(id) { APP.swipedProjectId = APP.swipedProjectId === id ? null : id; renderAll(); }
+
+    function togglePinProject(id) {
+      const p = DATA.projects.find(x => x.id === id);
+      if (!p) return;
+      p.pinned = !p.pinned;
+      APP.swipedProjectId = null;
+      showToast(p.pinned ? `已置顶「${p.name}」` : `已取消置顶「${p.name}」`);
+    }
+    function toggleArchiveProject(id) {
+      const p = DATA.projects.find(x => x.id === id);
+      if (!p) return;
+      p.status = p.status === 'archived' ? 'active' : 'archived';
+      APP.swipedProjectId = null;
+      showToast(p.status === 'archived' ? `已归档「${p.name}」` : `已恢复「${p.name}」`);
+    }
+    function openProjectDetail(id) {
+      APP.detailProjectId = id; APP.detailSection = 'overview';
+      if (APP.mode === 'compare') { APP.compareKey = 'project-detail'; }
+      else { APP.wtRoute = 'project-detail'; }
+      closeAllMenus(true);
+      renderAll();
+    }
+
+    function toggleTaskScopeMenu() { APP.taskScopeMenu = !APP.taskScopeMenu; renderAll(); }
+    function setTaskScope(s) { APP.taskScope = s; APP.taskScopeMenu = false; renderAll(); }
+    function setTaskQuery(q) { APP.taskQuery = q; renderAll(); }
+    function resumeTask(id) {
+      const t = DATA.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = 'running'; t.statusLabel = '进行中';
+      t.reason = '已从第 3 步检查点恢复，正在重新执行 UI 测试…';
+      showToast('已触发断点续跑');
+    }
+
+    function toggleDetailSecMenu() { APP.detailSecMenu = !APP.detailSecMenu; APP.detailAddMenu = false; APP.detailMoreMenu = false; renderAll(); }
+    function toggleDetailAddMenu() { APP.detailAddMenu = !APP.detailAddMenu; APP.detailSecMenu = false; APP.detailMoreMenu = false; renderAll(); }
+    function toggleDetailMoreMenu() { APP.detailMoreMenu = !APP.detailMoreMenu; APP.detailSecMenu = false; APP.detailAddMenu = false; renderAll(); }
+    function setDetailSection(sec) { APP.detailSection = sec; APP.detailSecMenu = false; renderAll(); }
+
+    function openProjectSettingsSheet() { closeAllMenus(true); APP.sheet = 'project-settings'; renderAll(); }
+    function closeSheet() { APP.sheet = null; APP.deleteConfirm = false; if (APP.mode === 'compare' && APP.compareKey === 'project-settings') APP.compareKey = 'project-detail'; renderAll(); }
+    function saveProjectSettings() {
+      const p = DATA.projects.find(x => x.id === APP.detailProjectId) || DATA.projects[0];
+      const nameEl = document.getElementById('edit-proj-name');
+      const briefEl = document.getElementById('edit-proj-brief');
+      const agentEl = document.getElementById('edit-proj-agent');
+      if (nameEl && nameEl.value.trim()) p.name = nameEl.value.trim();
+      if (briefEl) p.brief = briefEl.value.trim();
+      if (agentEl) p.defaultAgent = agentEl.value;
+      APP.sheet = null;
+      if (APP.mode === 'compare' && APP.compareKey === 'project-settings') APP.compareKey = 'project-detail';
+      showToast('已保存项目设置（项目说明已实时同步）');
+    }
+    function openDeleteConfirm() { APP.deleteConfirm = true; renderAll(); }
+    function closeDeleteConfirm() { APP.deleteConfirm = false; renderAll(); }
+    function confirmDeleteProject() {
+      APP.deleteConfirm = false; APP.sheet = null;
+      showToast('已删除项目（保留桌面本地文件）');
+    }
+
+    // Boot
+    renderAll();
+  </script>
+</body>
+</html>

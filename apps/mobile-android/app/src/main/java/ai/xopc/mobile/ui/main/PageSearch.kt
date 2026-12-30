@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -82,7 +83,7 @@ internal fun PageSidebarButton(tag: String, onClick: () -> Unit, enabled: Boolea
 
 @Composable
 internal fun <T> PageTitleMenu(options: List<SegmentOption<T>>, selected: T, tag: String,
-  modifier: Modifier = Modifier, onOpen: () -> Unit = {}, onSelect: (T) -> Unit) {
+  modifier: Modifier = Modifier, attentionDot: Boolean = false, onOpen: () -> Unit = {}, onSelect: (T) -> Unit) {
   var expanded by remember { mutableStateOf(false) }
   val title = options.firstOrNull { it.value == selected }?.label.orEmpty()
   Box(modifier, contentAlignment = Alignment.Center) {
@@ -95,8 +96,11 @@ internal fun <T> PageTitleMenu(options: List<SegmentOption<T>>, selected: T, tag
       Row(
         modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        if (attentionDot) {
+          Box(Modifier.size(7.dp).background(ai.xopc.mobile.theme.LocalAttentionColors.current.foreground, CircleShape))
+        }
         Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         ActionIcon(R.drawable.action_chevron_down, size = 16.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -106,7 +110,8 @@ internal fun <T> PageTitleMenu(options: List<SegmentOption<T>>, selected: T, tag
       shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
       options.forEach { option ->
         val current = option.value == selected
-        DropdownMenuItem(text = { Text(option.label) },
+        val menuLabel = option.count?.let { "${option.label} ($it)" } ?: option.label
+        DropdownMenuItem(text = { Text(menuLabel) },
           trailingIcon = if (current) ({ Text("✓", style = MaterialTheme.typography.titleMedium) }) else null,
           modifier = Modifier.testTag(option.tag).semantics { this.selected = current },
           onClick = { expanded = false; onSelect(option.value) })

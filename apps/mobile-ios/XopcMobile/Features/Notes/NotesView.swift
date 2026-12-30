@@ -40,11 +40,6 @@ extension NotesView {
                 }
                 .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
             }
-            if onOpenSidebar == nil {
-                SegmentedTabs(options: statusOptions, selected: status, label: "筛选", minimumSegmentWidth: 56, swipeToSelect: true) { status = $0 }
-                    .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-                    .padding(.bottom, 8)
-            }
             ScrollViewReader { scroller in
                 List {
                     Color.clear
@@ -172,12 +167,8 @@ extension NotesView {
                 onDetailPresentedChange?(false)
             }
         }
-        .mobilePageTitle(Text(onOpenSidebar == nil ? LocalizedStringResource("笔记") : selectedStatusTitle)) {
-            if onOpenSidebar == nil {
-                Text("笔记").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
-            } else {
-                MobilePageTitleMenu(options: statusOptions, selected: status, identifier: "notes-page-menu") { status = $0 }
-            }
+        .mobilePageTitle(Text(selectedStatusTitle)) {
+            MobilePageTitleMenu(options: statusOptions, selected: status, identifier: "notes-page-menu") { status = $0 }
         }
         .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !activeFilter.isEmpty)) {
             if searchOpen {

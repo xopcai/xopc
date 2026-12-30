@@ -180,22 +180,7 @@ struct SpaceLibraryView: View {
                 }
             }
             .mobilePageTitle(Text(verbatim: label("资料库", "Library"))) {
-                if onOpenSidebar == nil {
-                    Text("资料库").font(.system(.headline, weight: .medium)).accessibilityAddTraits(.isHeader)
-                } else {
-                    MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { scope = $0 }
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if onOpenSidebar == nil {
-                    SegmentedTabs(options: scopeOptions, selected: scope, label: "资料范围", minimumSegmentWidth: 40,
-                                  swipeToSelect: true, pagerProgress: pagerProgress)
-                    { next in
-                        MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scope = next }
-                    }
-                    .padding(.horizontal, MobileDesignTokens.pagePaddingX).padding(.bottom, 8)
-                    .background(theme.canvas)
-                }
+                MobilePageTitleMenu(options: scopeOptions, selected: scope, identifier: "space-scope-menu") { scope = $0 }
             }
             .mobileSearchBack(onOpenSidebar == nil && (searchOpen || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
                 searchOpen = false

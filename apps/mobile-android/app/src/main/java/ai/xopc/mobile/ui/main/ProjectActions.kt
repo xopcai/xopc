@@ -26,21 +26,21 @@ import java.util.UUID
 
 @Composable
 internal fun ProjectActions(name: String, onChat: () -> Unit, onTask: () -> Unit, onNote: () -> Unit,
-  onAutomation: () -> Unit, onManage: () -> Unit) {
+  onAutomation: () -> Unit) {
   Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Text(name, style = MaterialTheme.typography.titleLarge)
     ContextRow(stringResource(R.string.assistant_new_conversation), "", "project-action-chat", iconRes = R.drawable.action_new_chat, onClick = onChat)
     ContextRow(stringResource(R.string.progress_new_task), "", "project-action-task", iconRes = R.drawable.action_task_list, onClick = onTask)
     ContextRow(stringResource(R.string.notes_new), "", "project-action-note", iconRes = R.drawable.tab_notes, onClick = onNote)
     ContextRow(stringResource(R.string.automation_new), "", "project-action-automation", iconRes = R.drawable.action_clock, onClick = onAutomation)
-    ContextRow(stringResource(R.string.project_manage), "", "project-action-settings", iconRes = R.drawable.action_folder, onClick = onManage)
   }
 }
 
 @Composable
 internal fun ProjectEditor(project: ProgressProject?, busy: Boolean, error: Boolean, onWrite: (ProjectMutation) -> Unit) {
+  val initialDescription = project?.resolvedDescription.orEmpty()
   var name by rememberSaveable(project?.id) { mutableStateOf(project?.name.orEmpty()) }
-  var description by rememberSaveable(project?.id) { mutableStateOf(project?.description.orEmpty()) }
+  var description by rememberSaveable(project?.id) { mutableStateOf(initialDescription) }
   var key by rememberSaveable(project?.id) { mutableStateOf(UUID.randomUUID().toString()) }
   Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp).testTag("project-editor"),
     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -54,7 +54,7 @@ internal fun ProjectEditor(project: ProgressProject?, busy: Boolean, error: Bool
     if (error) Text(stringResource(R.string.project_save_error), color = MaterialTheme.colorScheme.error,
       modifier = Modifier.testTag("project-edit-error"))
     Button(onClick = { onWrite(ProjectMutation.Save(project, name, description, key)) },
-      enabled = !busy && name.isNotBlank() && (project == null || name != project.name || description != project.description),
+      enabled = !busy && name.isNotBlank() && (project == null || name != project.name || description != initialDescription),
       modifier = Modifier.fillMaxWidth().testTag("project-edit-save")) { Text(stringResource(R.string.progress_save)) }
     if (project != null) {
       val pinned = project.pinnedAt != null

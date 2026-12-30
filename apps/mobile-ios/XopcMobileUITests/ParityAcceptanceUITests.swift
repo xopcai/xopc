@@ -1169,7 +1169,7 @@ final class ParityAcceptanceUITests: XCTestCase {
 
     func testTasksAndProjectsJourneys() {
         app.openHomeDestination("tasks")
-        XCTAssertTrue(app.buttons["tasks-filter-all"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["tasks-filter-menu"].waitForExistence(timeout: 8))
         capture("16-tasks-list")
         checkTaskFilters()
         let taskRow = app.descendants(matching: .any)
@@ -1202,7 +1202,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         relaunch()
         app.openHomeDestination("projects")
         capture("19-projects-list")
-        XCTAssertTrue(app.buttons["projects-filter-archived"].exists)
+        XCTAssertTrue(app.buttons["projects-filter-menu"].exists)
         let projectRow = app.firstProject
         if projectRow.waitForExistence(timeout: 2) {
             app.tapVisibleRow(projectRow)
@@ -1722,9 +1722,8 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func checkTaskFilters() {
-        XCTAssertTrue(app.buttons["tasks-filter-completed"].exists)
-        app.buttons["tasks-filter-completed"].tap()
-        app.buttons["tasks-filter-active"].tap()
+        app.selectPageOption("tasks-filter-completed", from: "tasks-filter-menu")
+        app.selectPageOption("tasks-filter-active", from: "tasks-filter-menu")
     }
 
     private func captureTextNoteJourneys() {
@@ -4033,11 +4032,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
         XCTAssertFalse(app.navigationBars["项目"].buttons["刷新"].exists)
-        app.buttons["projects-filter-archived"].tap()
+        app.selectPageOption("projects-filter-archived", from: "projects-filter-menu")
         let empty = app.staticTexts["没有匹配的项目"]
         XCTAssertTrue(empty.waitForExistence(timeout: 5))
         XCTAssertFalse(projects.allElementsBoundByIndex.contains(where: \.isHittable))
-        app.buttons["projects-filter-all"].tap()
+        app.selectPageOption("projects-filter-all", from: "projects-filter-menu")
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         XCTAssertTrue(projects.allElementsBoundByIndex.contains(where: \.isHittable))
         app.buttons["projects-open-search"].tap()

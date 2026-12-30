@@ -100,7 +100,10 @@ export class XopcWorkspaceRepository {
       captured.priority = item.priority || 'normal'; captured.dueAt = item.dueAt;
       body = JSON.stringify(create ? captured : taskPatch(item));
     } else if (section === 'projects') {
-      const patch: XopcProjectWrite = { name: item.title.trim(), description: item.body }; body = JSON.stringify(patch);
+      const patch: XopcProjectWrite = create
+        ? { name: item.title.trim(), description: item.body }
+        : { name: item.title.trim(), description: item.body, brief: null };
+      body = JSON.stringify(patch);
     } else if (section === 'automations') {
       if (create || !item.editable || !item.automation) throw new Error('AUTOMATION_NOT_MOBILE_EDITABLE');
       body = JSON.stringify(scheduledAutomationPatch(item.title, item.body, item.cron ?? '', item.automation, item.automationTimeZone));

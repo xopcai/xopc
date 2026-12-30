@@ -1,10 +1,9 @@
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
-import { SEGMENTED_PAGER_ID_PREFIX } from '../common/chatSidebarGesture';
 import { xopcConfirmDialog, xopcSheetOptions } from '../common/dialogActions';
-import { xopcClickEffect, xopcPagerAnimated, xopcPagerDuration } from '../common/motionTokens';
+import { xopcClickEffect } from '../common/motionTokens';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
-import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcPagerProgress, XopcSegmentedTabs, XopcSegmentOption } from './SegmentedTabs';
+import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentOption } from './SegmentedTabs';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import {
   XopcSection, XopcWorkspaceItem, XopcAutomationRun, XopcMobileTaskDetail,
@@ -118,8 +117,6 @@ export struct XopcWorkspaceView {
   @Local searchOpen: boolean = false;
   @Local automationIdeasOpen: boolean = false;
   @Local filter: string = 'all';
-  private filterPager: SwiperController = new SwiperController();
-  private pagerProgress: XopcPagerProgress = new XopcPagerProgress();
   private listScroller: Scroller = new Scroller();
   @Local agentId: string = '';
   @Local agents: XopcChatAgent[] = [];
@@ -445,10 +442,6 @@ export struct XopcWorkspaceView {
     return this.model.items.filter((item: XopcWorkspaceItem): boolean => this.matchesFilter(item, filter));
   }
 
-  private filterIndex(key: string = this.filter): number {
-    return Math.max(0, this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key));
-  }
-
   private filterCount(filter: string): number {
     return this.model.items.filter((item: XopcWorkspaceItem): boolean => this.matchesFilter(item, filter)).length;
   }
@@ -487,21 +480,8 @@ export struct XopcWorkspaceView {
   }
 
   private selectFilter(key: string): void {
-    const previous = this.filterIndex();
-    const target = this.filterOptions().findIndex((option: XopcSegmentOption): boolean => option.key === key);
     this.filter = key;
     if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', key);
-    if (target >= 0 && target !== previous) {
-      this.filterPager.changeIndex(target, xopcPagerAnimated(this.layout.reduceMotion, target - previous));
-    }
-  }
-
-  private commitFilterIndex(index: number): void {
-    const options = this.filterOptions();
-    const next = options[index]?.key;
-    if (!next || next === this.filter) return;
-    this.filter = next;
-    if (this.section === 'automations') appSettings.rememberPageSelection('automation-filter', next);
   }
 
   private clearListFilters(): void {
@@ -510,8 +490,16 @@ export struct XopcWorkspaceView {
     else this.resetSearchOnClose();
   }
 
+  private headerFilterOptions(): XopcPageTitleOption[] {
+    return this.filterOptions().map((option: XopcSegmentOption): XopcPageTitleOption => ({
+      key: option.key,
+      label: option.label,
+      id: option.testId ?? (this.section + '-filter-' + option.key),
+    }));
+  }
+
   private itemSummary(item: XopcWorkspaceItem): string {
-    if (this.section === 'projects') return item.brief || item.body || item.outcome || '';
+    if (this.section === 'projects') return item.body || item.brief || item.outcome || '';
     return this.section === 'tasks' ? taskDescriptionForDisplay(item.body) : item.body;
   }
 
@@ -1059,30 +1047,9 @@ export struct XopcWorkspaceView {
 
   @Builder
   list() {
-    if (this.section === 'automations') {
-      Column() {
-        this.filterPage(this.filter)
-      }.layoutWeight(1).width('100%')
-    } else {
-      Column({ space: 12 }) {
-        XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, pagerProgress: this.pagerProgress,
-          segmentMin: 56, swipeToSelect: true,
-          onSelect: (key: string): void => { this.selectFilter(key); } })
-      }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 }).alignItems(HorizontalAlign.Start)
-      Swiper(this.filterPager) {
-        ForEach(this.filterOptions(), (option: XopcSegmentOption) => {
-          this.filterPage(option.key)
-        }, (option: XopcSegmentOption): string => option.key)
-      }.id(SEGMENTED_PAGER_ID_PREFIX + this.section).index(this.filterIndex())
-        .loop(false).indicator(false).cachedCount(1)
-        .duration(xopcPagerDuration(this.layout.reduceMotion))
-        .onContentDidScroll((_selected: number, index: number, position: number, length: number): void => {
-          this.pagerProgress.update(index, position, length);
-        })
-        .onAnimationEnd((): void => { this.pagerProgress.reset(); })
-        .onChange((index: number): void => { this.commitFilterIndex(index); })
-        .layoutWeight(1).width('100%').clip(true)
-    }
+    Column() {
+      this.filterPage(this.filter)
+    }.layoutWeight(1).width('100%')
   }
 
   @Builder
@@ -1975,7 +1942,11 @@ export struct XopcWorkspaceView {
           .backgroundColor(Color.Transparent).hitTestBehavior(HitTestMode.None)
       } else {
         XopcPageHeader({
-          heading: this.heading, showStaticTitle: true, plainTitle: true,
+          heading: this.headerFilterOptions().find((option: XopcPageTitleOption): boolean => option.key === this.filter)?.label ?? this.heading,
+          selectedTitle: this.filter,
+          titleOptions: this.headerFilterOptions(),
+          titleMenuId: this.section + '-filter-menu',
+          onSelectTitle: (key: string): void => { this.selectFilter(key); },
           backVisible: true, backEnabled: !this.model.busy || this.searchOpen || this.search.trim().length > 0,
           onBack: (): void => { this.goBack(); },
           actionId: this.section + '-create',

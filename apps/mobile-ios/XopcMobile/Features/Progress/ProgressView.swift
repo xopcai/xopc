@@ -9,8 +9,8 @@ struct TasksView: View {
     var dockSearchQuery: String?
 
     @State private var items: [TaskListItem] = []
+    @State private var projectNames: [String: String] = [:]
     @State private var filter = TaskListFilterGroup.all.rawValue
-    @State private var pagerProgress = PageScrollProgress()
     @State private var searchText = ""
     @State private var searchOpen = false
     @State private var loadedSearch: String?
@@ -24,133 +24,157 @@ struct TasksView: View {
     @State private var createdTaskID: String?
     @State private var selectedTaskID: String?
 
-    private static let filterOptions: [SegmentOption<String>] = TaskListFilterGroup.allCases.map {
-        SegmentOption(id: $0.rawValue, title: $0.title, accessibilityID: $0.accessibilityID)
-    }
-
     private var query: String {
         (dockSearchQuery ?? searchText).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var attentionCount: Int {
+        items.filter { TaskListFilterGroup.attention.matches($0) }.count
+    }
+
+    private var filterOptions: [SegmentOption<String>] {
+        TaskListFilterGroup.allCases.map { group in
+            SegmentOption(
+                id: group.rawValue,
+                title: group.title,
+                count: loadedSearch == query ? items.filter { group.matches($0) }.count : nil,
+                accessibilityID: group.accessibilityID
+            )
+        }
+    }
+
     var body: some View {
-        MobilePagePager(pages: Self.filterOptions.map(\.id), selection: $filter, progress: pagerProgress) { page in
-            tasksList(for: page)
-        }
-        .accessibilityIdentifier("tasks-pager")
-        .background(theme.canvas)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SegmentedTabs(options: Self.filterOptions, selected: filter, label: "筛选",
-                          swipeToSelect: isActive, pagerProgress: pagerProgress)
-            { next in
-                MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = next }
-            }
-            .accessibilityIdentifier("tasks-filter-tabs")
-            .padding(.horizontal, MobileDesignTokens.pagePaddingX)
-            .padding(.bottom, 8)
+        tasksList
             .background(theme.canvas)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if dockSearchQuery == nil {
-                PageBottomSearchBar(
-                    "搜索任务",
-                    expanded: $searchOpen,
-                    query: $searchText,
-                    openID: "tasks-open-search",
-                    inputID: "tasks-search",
-                    clearID: "tasks-search-clear",
-                    closeID: "tasks-open-search-close"
-                )
-            }
-        }
-        .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
-            searchOpen = false
-            searchText = ""
-        }
-        .onChange(of: isActive) {
-            if !isActive {
-                searchOpen = false
-            }
-        }
-        .task(id: isActive ? query : nil) {
-            guard isActive, loadedSearch != query else { return }
-            error = nil
-            if !query.isEmpty {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            }
-            await load(search: query)
-        }
-        .toolbar {
-            if isActive {
-                ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
-                        searchOpen = false
-                        creating = true
-                    }
-                    .accessibilityIdentifier("tasks-create")
+            .mobilePageTitle(Text("任务")) {
+                MobilePageTitleMenu(
+                    options: filterOptions,
+                    selected: filter,
+                    identifier: "tasks-filter-menu",
+                    attentionDot: attentionCount > 0 && filter != TaskListFilterGroup.attention.rawValue
+                ) { next in
+                    MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = next }
                 }
-                .mobileTransparentToolbarItem()
             }
-        }
-        .sheet(isPresented: $creating, onDismiss: {
-            guard let taskID = createdTaskID else { return }
-            createdTaskID = nil
-            if let onNavigate {
-                onNavigate(.taskChat(taskID))
-            } else {
-                selectedTaskID = taskID
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if dockSearchQuery == nil {
+                    PageBottomSearchBar(
+                        "搜索任务",
+                        expanded: $searchOpen,
+                        query: $searchText,
+                        openID: "tasks-open-search",
+                        inputID: "tasks-search",
+                        clearID: "tasks-search-clear",
+                        closeID: "tasks-open-search-close"
+                    )
+                }
             }
-            Task { await load(search: query) }
-        }) {
-            TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
-        }
-        .navigationDestination(item: $selectedTaskID) { taskID in
-            TaskConversationView(configuration: configuration, taskID: taskID)
-        }
-        .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
-            if !$0 {
-                quickActionError = nil
+            .mobileSearchBack(isActive && dockSearchQuery == nil && (searchOpen || !query.isEmpty)) {
+                searchOpen = false
+                searchText = ""
             }
-        })) {
-            Button("好", role: .cancel) { quickActionError = nil }
-        } message: {
-            Text(quickActionError ?? "")
-        }
+            .onChange(of: isActive) {
+                if !isActive {
+                    searchOpen = false
+                }
+            }
+            .task(id: isActive ? query : nil) {
+                guard isActive, loadedSearch != query else { return }
+                error = nil
+                if !query.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                }
+                async let loadTasks: Void = load(search: query)
+                async let loadProjects: Void = loadProjectNames()
+                _ = await (loadTasks, loadProjects)
+            }
+            .toolbar {
+                if isActive {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        MobileHeaderIconButton("新建任务", systemImage: "plus", tone: .accent) {
+                            searchOpen = false
+                            creating = true
+                        }
+                        .accessibilityIdentifier("tasks-create")
+                    }
+                    .mobileTransparentToolbarItem()
+                }
+            }
+            .sheet(isPresented: $creating, onDismiss: {
+                guard let taskID = createdTaskID else { return }
+                createdTaskID = nil
+                if let onNavigate {
+                    onNavigate(.taskChat(taskID))
+                } else {
+                    selectedTaskID = taskID
+                }
+                Task { await load(search: query) }
+            }) {
+                TaskEditorView(configuration: configuration) { createdTaskID = $0.id }
+            }
+            .navigationDestination(item: $selectedTaskID) { taskID in
+                TaskConversationView(configuration: configuration, taskID: taskID)
+            }
+            .alert("操作失败", isPresented: Binding(get: { quickActionError != nil }, set: {
+                if !$0 {
+                    quickActionError = nil
+                }
+            })) {
+                Button("好", role: .cancel) { quickActionError = nil }
+            } message: {
+                Text(quickActionError ?? "")
+            }
     }
 }
 
 private extension TasksView {
-    func tasksList(for pageFilter: String) -> some View {
-        let visible = visibleItems(for: pageFilter)
+    var tasksList: some View {
+        let visible = visibleItems
+        let attentionItems = filter == TaskListFilterGroup.all.rawValue
+            ? visible.filter { TaskListFilterGroup.attention.matches($0) }
+            : []
+        let remainingItems = attentionItems.isEmpty
+            ? visible
+            : visible.filter { !TaskListFilterGroup.attention.matches($0) }
+
         return List {
             if visible.isEmpty, isLoading || loadedSearch != query, error == nil {
                 ProgressListSkeleton()
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
             } else if visible.isEmpty, nextOffset == nil, error == nil {
-                let filtered = !query.isEmpty || pageFilter != "all"
+                let filtered = !query.isEmpty || filter != TaskListFilterGroup.all.rawValue
                 VStack(spacing: 8) {
                     Text(filtered ? "没有匹配的任务" : "暂无任务").foregroundStyle(theme.secondary)
                     if !filtered {
                         Button("新建任务") { creating = true }
-                    } else if dockSearchQuery == nil || pageFilter != "all" {
+                    } else if dockSearchQuery == nil || filter != TaskListFilterGroup.all.rawValue {
                         Button("清除筛选") {
-                            MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { filter = "all" }
+                            MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) { filter = TaskListFilterGroup.all.rawValue }
                             searchText = ""
                         }
                     }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            ForEach(visible) { item in
-                taskListRow(item)
+            } else {
+                if !attentionItems.isEmpty {
+                    sectionHeaderRow("需要处理", count: attentionItems.count, emphasized: true)
+                    ForEach(attentionItems) { taskListRow($0) }
+                    if !remainingItems.isEmpty {
+                        sectionHeaderRow("进行中与近期", count: remainingItems.count, emphasized: false)
+                    }
+                }
+                ForEach(remainingItems) { taskListRow($0) }
             }
             if loadedSearch == query, let offset = nextOffset {
                 Button("加载更多") { Task { await load(search: query, offset: offset) } }
                     .disabled(isLoading)
                     .accessibilityIdentifier("tasks-load-more")
-                    .task(id: pageFilter == filter ? offset : nil) {
-                        guard isActive, pageFilter == filter, nextOffset == offset, !isLoading else { return }
+                    .task(id: offset) {
+                        guard isActive, nextOffset == offset, !isLoading else { return }
                         await load(search: query, offset: offset)
                     }
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
@@ -160,6 +184,25 @@ private extension TasksView {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await load(search: query) }
+    }
+
+    private func sectionHeaderRow(_ title: LocalizedStringKey, count: Int, emphasized: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.secondary)
+            Text("\(count)")
+                .font(.caption2.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(emphasized ? theme.warningForeground : theme.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(emphasized ? theme.warningFill : theme.input, in: Capsule())
+            Spacer(minLength: 0)
+        }
+        .listRowInsets(EdgeInsets(top: 10, leading: MobileDesignTokens.pagePaddingX + 4, bottom: 2,
+                                  trailing: MobileDesignTokens.pagePaddingX))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private func openTask(_ taskID: String) {
@@ -172,122 +215,70 @@ private extension TasksView {
 
     private func taskListRow(_ item: TaskListItem) -> some View {
         let statusLower = item.displayStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let showsQuickAction = statusLower == "failed" || statusLower == "waiting_user"
-        return Group {
-            if showsQuickAction {
-                quickActionTaskRow(item, statusLower: statusLower)
-            } else {
-                standardTaskRow(item, statusLower: statusLower)
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
-                                  trailing: MobileDesignTokens.pagePaddingX))
-        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-    }
-
-    private func quickActionTaskRow(_ item: TaskListItem, statusLower: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isFailed = statusLower == "failed"
+        let isWaiting = statusLower == "waiting_user"
+        let projectName = item.task.projectId.flatMap { projectNames[$0] }
+        return VStack(alignment: .leading, spacing: 8) {
             Button {
                 openTask(item.id)
             } label: {
-                taskRowHeaderBody(item, statusLower: statusLower)
+                taskCardBody(item, statusLower: statusLower)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("task-\(item.id)")
 
-            HStack(spacing: 8) {
-                if statusLower == "failed" {
-                    quickResumeButton(for: item)
-                } else if statusLower == "waiting_user" {
-                    quickHandleButton(for: item)
+            if projectName != nil || item.task.dueAt != nil || isFailed || isWaiting {
+                HStack(spacing: 8) {
+                    taskMetadataLine(projectName: projectName, dueAt: item.task.dueAt)
+                    Spacer(minLength: 4)
+                    if isFailed {
+                        quickResumeButton(for: item)
+                    } else if isWaiting {
+                        quickHandleButton(for: item)
+                    }
                 }
-                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
         .background(theme.panel, in: .rect(cornerRadius: theme.corner(18)))
+        .listRowInsets(EdgeInsets(top: 4, leading: MobileDesignTokens.pagePaddingX, bottom: 4,
+                                  trailing: MobileDesignTokens.pagePaddingX))
+        .listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 
-    private func quickResumeButton(for item: TaskListItem) -> some View {
-        let isResuming = resumingTaskIDs.contains(item.id)
-        return Button {
-            Task { await quickResumeTask(item.id) }
-        } label: {
-            HStack(spacing: 5) {
-                if isResuming {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(theme.danger)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption2.weight(.semibold))
-                }
-                Text("断点续跑")
-                    .font(.caption.weight(.semibold))
-            }
-            .foregroundStyle(theme.danger)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(theme.dangerSoft, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isResuming)
-        .accessibilityIdentifier("task-quick-resume-\(item.id)")
-    }
-
-    private func quickHandleButton(for item: TaskListItem) -> some View {
-        Button {
-            openTask(item.id)
-        } label: {
-            HStack(spacing: 4) {
-                Text("去处理")
-                    .font(.caption.weight(.semibold))
-                Image(systemName: "arrow.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(theme.onAttention)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(theme.attention, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("task-quick-handle-\(item.id)")
-    }
-
-    private func standardTaskRow(_ item: TaskListItem, statusLower: String) -> some View {
-        Button {
-            openTask(item.id)
-        } label: {
-            ProgressRow(
-                title: item.task.title,
-                subtitle: item.presentation?.reason ?? item.task.contract?.objective ?? item.task.body,
-                state: taskPresentationLabel(item.displayStatus),
-                date: item.task.updatedAt.millisecondsDate,
-                symbol: "checkmark.circle", workspaceStyle: true,
-                active: ["queued", "running"].contains(statusLower),
-                priority: item.task.priority
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("task-\(item.id)")
-    }
-
-    private func taskRowHeaderBody(_ item: TaskListItem, statusLower: String) -> some View {
+    private func taskCardBody(_ item: TaskListItem, statusLower: String) -> some View {
         let subtitle = item.presentation?.reason ?? item.task.contract?.objective ?? item.task.body
-        let stateColor: Color = statusLower == "failed" ? theme.danger : theme.onAttention
+        let stateColor: Color = switch statusLower {
+        case "failed": theme.danger
+        case "waiting_user": theme.onAttention
+        case "completed": theme.success
+        case "running", "queued": theme.action
+        default: theme.secondary
+        }
+        let symbol = statusLower == "failed" ? "exclamationmark.triangle"
+            : statusLower == "waiting_user" ? "exclamationmark.circle" : "checkmark.circle"
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                MobileListGlyph(systemImage: statusLower == "failed" ? "exclamationmark.triangle" : "exclamationmark.circle")
+                MobileListGlyph(systemImage: symbol)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.task.title)
                         .mobileTextStyle(.rowTitle)
                         .foregroundStyle(theme.foreground)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(LocalizedStringKey(taskPresentationLabel(item.displayStatus)))
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(stateColor)
+                    HStack(spacing: 6) {
+                        Text(LocalizedStringKey(taskPresentationLabel(item.displayStatus)))
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(stateColor)
+                        if let priority = item.task.priority, priority == "critical" || priority == "high" {
+                            Text(priority == "critical" ? "紧急" : "高优先级")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.warningForeground)
+                                .padding(.horizontal, 7).padding(.vertical, 1.5)
+                                .background(theme.warningFill, in: Capsule())
+                        }
+                    }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
@@ -301,16 +292,70 @@ private extension TasksView {
                     .foregroundStyle(theme.secondary)
                     .lineLimit(2)
             }
-            if let priority = item.task.priority, priority == "critical" || priority == "high" {
-                Text(priority == "critical" ? "紧急" : "高优先级")
-                    .mobileTextStyle(.caption)
-                    .foregroundStyle(theme.warningForeground)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(theme.warningFill, in: Capsule())
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
+    }
+
+    private func taskMetadataLine(projectName: String?, dueAt: Int64?) -> some View {
+        HStack(spacing: 8) {
+            if let projectName, !projectName.isEmpty {
+                Label(projectName, systemImage: "folder")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(theme.canvas, in: .rect(cornerRadius: theme.corner(7)))
+            }
+            if let dueAt {
+                Label {
+                    Text(dueAt.millisecondsDate, format: .dateTime.month().day().hour().minute())
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+                .font(.caption2)
+                .foregroundStyle(theme.secondary)
+                .lineLimit(1)
+            }
+        }
+    }
+
+    private func quickResumeButton(for item: TaskListItem) -> some View {
+        let isResuming = resumingTaskIDs.contains(item.id)
+        return Button {
+            Task { await quickResumeTask(item.id) }
+        } label: {
+            HStack(spacing: 5) {
+                if isResuming {
+                    ProgressView().controlSize(.mini).tint(theme.danger)
+                } else {
+                    Image(systemName: "arrow.clockwise").font(.caption2.weight(.semibold))
+                }
+                Text("断点续跑").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(theme.danger)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(theme.dangerSoft, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isResuming)
+        .accessibilityIdentifier("task-quick-resume-\(item.id)")
+    }
+
+    private func quickHandleButton(for item: TaskListItem) -> some View {
+        Button {
+            openTask(item.id)
+        } label: {
+            HStack(spacing: 4) {
+                Text("去处理").font(.caption.weight(.semibold))
+                Image(systemName: "arrow.right").font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(theme.onAttention)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(theme.attention, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("task-quick-handle-\(item.id)")
     }
 
     @MainActor private func quickResumeTask(_ taskID: String) async {
@@ -326,10 +371,20 @@ private extension TasksView {
         }
     }
 
-    private func visibleItems(for pageFilter: String) -> [TaskListItem] {
+    private var visibleItems: [TaskListItem] {
         guard loadedSearch == query else { return [] }
-        let group = TaskListFilterGroup(rawValue: pageFilter) ?? .all
+        let group = TaskListFilterGroup(rawValue: filter) ?? .all
         return items.filter { group.matches($0) }
+    }
+
+    @MainActor private func loadProjectNames() async {
+        let scope = ComposerDraftStore.accountScope(configuration)
+        if let cached: [ProjectRecord] = MobileListCache.shared.read(.projects, scope: scope) {
+            projectNames = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0.name) })
+        }
+        if let loaded = try? await GatewayClient(configuration: configuration).fetchProjects().items {
+            projectNames = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0.name) })
+        }
     }
 
     @MainActor private func load(search: String, offset: Int = 0) async {

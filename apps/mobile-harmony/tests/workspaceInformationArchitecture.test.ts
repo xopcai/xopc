@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView.ets', import.meta.url), 'utf8');
 
 describe('workspace mobile information architecture', () => {
-  it('offers section-aware filters including automation attention', () => {
-    expect(workspace).toContain('XopcSegmentedTabs({ options: this.filterOptions()');
+  it('offers section-aware header dropdown filters including automation attention', () => {
+    expect(workspace).toContain("titleMenuId: this.section + '-filter-menu'");
+    expect(workspace).toContain('titleOptions: this.headerFilterOptions()');
+    expect(workspace).not.toContain('XopcSegmentedTabs({ options: this.filterOptions()');
     expect(workspace).toMatch(/key: 'all', (?:testId: [^,]+, )?label:/);
     expect(workspace).toMatch(/key: 'primary', (?:testId: [^,]+, )?label:/);
     expect(workspace).toMatch(/key: 'secondary', (?:testId: [^,]+, )?label:/);

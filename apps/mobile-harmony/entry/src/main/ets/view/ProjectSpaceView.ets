@@ -181,8 +181,8 @@ export struct XopcProjectSpaceView {
   @Builder
   private sectionPage(section: string) {
     Column() {
-      if (section === 'overview' && (this.model.project?.brief || this.model.project?.description)) {
-        Text(this.model.project?.brief || this.model.project?.description || '').fontSize(14).lineHeight(21)
+      if (section === 'overview' && (this.model.project?.description || this.model.project?.brief)) {
+        Text(this.model.project?.description || this.model.project?.brief || '').fontSize(14).lineHeight(21)
           .fontColor(this.colors.secondary).width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 10 })
       }
       Refresh({ refreshing: this.model.loading && !!this.model.project }) {
@@ -190,15 +190,18 @@ export struct XopcProjectSpaceView {
         if (this.model.loading && !this.model.project) {
           ListItem() { XopcListSkeleton() }
         }
-        if (section === 'sessions') {
+        if (section === 'overview' || section === 'sessions') {
+          if (section === 'overview' && this.model.sessions.length) {
+            ListItem() { XopcSectionLabel({ heading: $r('app.string.conversations') }) }
+          }
           if (this.model.sessionsError) {
             ListItem() { XopcInlineBanner({ message: $r('app.string.project_section_error'), actionLabel: $r('app.string.retry'), onAction: (): void => { void this.model.load(this.projectId); } }) }
           } else if (this.model.loading && !this.model.sessions.length) {
             ListItem() { XopcListSkeleton() }
-          } else if (!this.model.sessions.length) {
+          } else if (section === 'sessions' && !this.model.sessions.length) {
             ListItem() { XopcEmptyHint({ message: $r('app.string.project_no_sessions'), centered: true }) }
           }
-          ForEach(this.model.sessions, (item: XopcSessionItem) => {
+          ForEach(section === 'overview' ? this.model.sessions.slice(0, 3) : this.model.sessions, (item: XopcSessionItem) => {
             ListItem() { this.sessionCard(item) }
           }, (item: XopcSessionItem): string => item.key)
         }

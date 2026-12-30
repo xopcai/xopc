@@ -1701,16 +1701,14 @@ struct AppRootView: View {
                 configuration: configuration,
                 isActive: appState.selectedTab == tab && appState.path(for: tab).last == .tasks,
                 onNavigate: { appState.push($0, in: tab) }
-            )
-            .mobilePlainPageTitle(Text("任务")))
+            ))
         case .projects:
             return AnyView(ProjectsView(
                 configuration: configuration,
                 onOpenConversation: appState.openConversation,
                 isActive: appState.selectedTab == tab && appState.path(for: tab).last == .projects,
                 onNavigate: { appState.push($0, in: tab) }
-            )
-            .mobilePlainPageTitle(Text("projects_tab")))
+            ))
         case .automations:
             return AnyView(AutomationsView(configuration: configuration, onOpenConversation: appState.openConversation))
         case .notes:
@@ -1787,7 +1785,12 @@ struct AppRootView: View {
                 appState.openTaskChat(taskID: nextTaskID, in: tab)
             })
         case let .projectDetail(projectID):
-            return AnyView(ProjectDetailView(configuration: configuration, projectID: projectID, onOpenConversation: appState.openConversation))
+            return AnyView(ProjectDetailView(
+                configuration: configuration,
+                projectID: projectID,
+                onOpenConversation: appState.openConversation,
+                onProjectDeleted: { appState.pop(in: tab) }
+            ))
         case let .automationDetail(automationID):
             return AnyView(AutomationDetailView(configuration: configuration, automationID: automationID, onOpenConversation: appState.openConversation))
         case let .noteDetail(noteID):
