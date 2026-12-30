@@ -1,3 +1,4 @@
+import { ProviderLogo } from '@/features/onboarding/provider-icons';
 import type { ModelSetupUse } from '@xopcai/gateway-contract';
 import {
   CheckCircle2,
@@ -485,6 +486,7 @@ function ProviderPickButton({
         prominent && 'bg-surface-base/80',
       )}
     >
+      {row.id === 'unbound' && <ProviderLogo providerId={row.id} className="size-8 shrink-0" />}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-medium text-fg">{row.name}</span>

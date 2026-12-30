@@ -124,6 +124,11 @@ export function ProviderSetupPanel({ providerId, row, modelIds, existingConnecti
         if (!fresh.configured) throw new Error(zh ? '请先连接此服务。' : 'Connect this service first.');
         setPreview(fresh); setDone(true); onApplied?.(); return;
       }
+      if (providerId === 'unbound' && savedCredential && !preview.uses.some(use => use.choices.length)) {
+        setPreview(fresh);
+        setRequest({ ...request, selected: [] });
+        return;
+      }
       const before = preview.uses.filter(use => selected.includes(use.id)).map(use => request.overrides?.[use.id] ?? use.recommended);
       const after = fresh.uses.filter(use => selected.includes(use.id)).map(use => request.overrides?.[use.id] ?? use.recommended);
       if (preview.revision !== fresh.revision || JSON.stringify(before) !== JSON.stringify(after)) {

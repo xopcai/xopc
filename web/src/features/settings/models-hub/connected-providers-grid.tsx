@@ -5,6 +5,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached, type ConfiguredModel } from '@/features/chat/api/registry-api';
+import { ProviderLogo } from '@/features/onboarding/provider-icons';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import {
   mergeProviderRows,
@@ -219,6 +220,7 @@ function ProviderCard({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <CheckCircle2 className="size-4 shrink-0 text-success-fg" aria-hidden />
+        {card.id === 'unbound' && !card.isCustom && <ProviderLogo providerId={card.id} className="size-6 shrink-0" />}
         <span className="min-w-0 text-sm font-semibold leading-snug text-fg">{card.name}</span>
         {card.isCustom ? (
           <span className="shrink-0 rounded bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
