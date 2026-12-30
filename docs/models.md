@@ -52,6 +52,18 @@ xopc models auth login --provider <provider>
 
 Keep provider keys out of `xopc.json` when the credential store, auth profile, or environment variable can be used instead.
 
+### Unbound AI
+
+In **Settings → Capabilities → Models → Add provider**, choose **Unbound AI**, connect your [individual API key](https://useunbound.ai/settings/api/keys), then select a model. On the CLI, enter the key at the prompt or set `UNBOUND_API_KEY`.
+
+```bash
+xopc providers set-key unbound
+xopc models list --provider unbound
+xopc models set unbound/<listed-model-id>
+```
+
+xopc reads the [account catalog](https://useunbound.ai/docs/api/list-models) at `https://api.useunbound.ai/v1/models` and uses pi's Chat Completions adapter. Agent models need streaming, tools, published context and output limits, and USD token rates. Image input requires both vision support and the image input modality. Spicy, Studio and simulated models are excluded. Discovery makes no generation request.
+
 ## One-page model service setup
 
 Open **Add provider** in model settings or choose a service during first-run setup. The same page connects an account/API key and previews **Chat and tasks**, **Image understanding**, **Image generation**, **Background tasks**, **Recorded audio recognition**, **Speech synthesis**, and **Realtime conversation**. Voice uses appear only with bindings supported by that service; unsupported uses remain unavailable. Connected services expose **Configure model uses** from management; each use on the settings page also has a **Change** action.
