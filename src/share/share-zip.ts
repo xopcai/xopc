@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline as pipelineAsync } from 'node:stream/promises';
 import { createDeflateRaw, crc32 } from 'node:zlib';
 
-import { isPathUnderWorkspace } from '../gateway/workspace-editor-path.js';
+import { isPathUnderWorkspace } from '../infra/workspace-path.js';
 import type { DirectoryShareRecord } from './share-types.js';
 
 // ── Minimal streaming ZIP encoder (ZIP64-aware) ───────────────────────────────

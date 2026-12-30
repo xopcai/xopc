@@ -11,7 +11,7 @@ import {
 
 import { CredentialResolver } from '../auth/credentials.js';
 import { CapabilityError } from '../capabilities/runtime/errors.js';
-import { extensionAssetMimeType } from '../gateway/hono/lib/extension-assets.js';
+import { extensionAssetMimeType } from '../infra/http/asset-mime.js';
 import {
   HostedPublicationPublisher,
   HostedShareBindingStore,

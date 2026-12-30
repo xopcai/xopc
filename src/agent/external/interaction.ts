@@ -11,7 +11,7 @@ import {
 
 import { currentDeviceExecutionActor, deviceExecutionPrincipalId } from '../../endpoint-tools/execution-actor.js';
 import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.js';
-import { hasGatewayScope } from '../../gateway/security/gateway-scopes.js';
+import { hasGatewayScope } from '../../infra/gateway-scopes.js';
 import type { ResolveClarificationResult } from '../../storage/sqlite/clarification-wait-repository.js';
 import {
   buildExternalRememberScope,

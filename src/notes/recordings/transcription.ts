@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { NoteRecording, NoteRecordingSegment } from '@xopcai/gateway-contract';
 
-import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../../gateway/chat-limits.js';
+import { MAX_NOTE_RECORDING_DURATION_SECONDS } from '../../infra/chat-limits.js';
 import { withRetry } from '../../infra/retry.js';
 import { getModelCatalogStore } from '../../providers/model-catalog-store.js';
 import { AudioNormalizationError, forEachNormalizedAudioSegment, isMostlySilentPcm } from '../../voice/audio/normalize.js';

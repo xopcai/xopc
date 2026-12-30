@@ -4,7 +4,7 @@ import net from 'node:net';
 import { getTailnetIPv4Sync } from '../infra/tailscale.js';
 import type { Config } from '../config/schema.js';
 import type { GatewayBindMode } from '../config/schema.js';
-import { isLoopbackHost } from '../gateway/host.js';
+import { isLoopbackHost } from '../infra/network-host.js';
 
 export type { GatewayBindMode };
 

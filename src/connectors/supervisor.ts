@@ -1,5 +1,5 @@
 import type { Config } from '../config/schema.js';
-import { withGatewayConfigWriteLock } from '../gateway/hono/lib/config-write-lock.js';
+import { withGatewayConfigWriteLock } from '../infra/config-write-lock.js';
 import { createLogger } from '../utils/logger.js';
 import { testConnectorInstance } from './health.js';
 import { listConnectorInstances } from './instances.js';

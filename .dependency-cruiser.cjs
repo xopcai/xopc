@@ -437,6 +437,29 @@ module.exports = {
       to: { path: '^src/gateway/security/cloud-edge-assertion\\.ts$' },
     },
     {
+      name: 'no-config-to-gateway',
+      severity: 'error',
+      comment:
+        'L0 config layer (src/config/*) must never depend upward on L3 gateway modules.',
+      from: { path: '^src/config/' },
+      to: { path: '^src/gateway/' },
+    },
+    {
+      name: 'no-non-gateway-to-sunk-gateway-primitives',
+      severity: 'error',
+      comment:
+        'Non-gateway modules must import shared limits, workspace-path, asset-mime, config-write-lock, and gateway-scope primitives from `src/infra/*` rather than `src/gateway/*`.',
+      from: { path: '^src/', pathNot: '^src/gateway/' },
+      to: {
+        path: [
+          '^src/gateway/chat-limits\\.ts$',
+          '^src/gateway/workspace-editor-path\\.ts$',
+          '^src/gateway/hono/lib/',
+          '^src/gateway/security/gateway-scopes\\.ts$',
+        ],
+      },
+    },
+    {
       name: 'no-memory-layer-to-upper-domains',
       severity: 'error',
       comment:

@@ -3,7 +3,7 @@ import { stat, readFile } from 'node:fs/promises';
 import { resolve as resolvePath, relative as relPathPosix, join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { isPathUnderWorkspace } from '../gateway/workspace-editor-path.js';
+import { isPathUnderWorkspace } from '../infra/workspace-path.js';
 import { resolveMimeType, shareResponseContentType } from './share-store.js';
 import type { SiteShareRecord, SiteStaticSource } from './site-share-types.js';
 

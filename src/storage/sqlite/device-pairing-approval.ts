@@ -11,7 +11,7 @@ import { browserEnrollmentPublicKeyThumbprint } from '../../browser/enrollment.j
 import {
   DEFAULT_BROWSER_EXTENSION_SCOPES,
   DEFAULT_MOBILE_SCOPES,
-} from '../../gateway/security/gateway-scopes.js';
+} from '../../infra/gateway-scopes.js';
 import { createDevice, getDevice, revokeDevice, registerInitialDeviceRefreshToken } from './device-access-repository.js';
 import type { DeviceRoute } from './device-pairing-repository.js';
 import { getOrCreateGatewayIdentity } from './gateway-identity-repository.js';
