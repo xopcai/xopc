@@ -15,7 +15,6 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
     getConfig: () => service.currentConfig,
     getProjects: () => service.projects,
     getFiles: () => getGatewayFileSpaceService(service),
-    getCalendar: () => service.calendarServiceInstance,
     deleteSession: conversationId => service.sessions.delete(conversationId),
     onSessionChanged: conversationId => service.emit('session.updated', { key: conversationId }),
     getChatSchedules: () => service.chatScheduleServiceInstance,

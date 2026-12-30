@@ -111,8 +111,8 @@ describe('AppShell hub route transition stability', () => {
     const projectsChunk = createDeferredLazy(() => (
       <HeaderBackedPage main={<TasksSectionSwitcher active="projects" />} body="Projects view" />
     ));
-    const calendarChunk = createDeferredLazy(() => (
-      <HeaderBackedPage main={<TasksSectionSwitcher active="calendar" />} body="Calendar view" />
+    const automationsChunk = createDeferredLazy(() => (
+      <HeaderBackedPage main={<TasksSectionSwitcher active="automations" />} body="Automations view" />
     ));
 
     const router = createMemoryRouter(
@@ -125,7 +125,7 @@ describe('AppShell hub route transition stability', () => {
               element: <HeaderBackedPage main={<TasksSectionSwitcher active="tasks" />} body="Tasks view" />,
             },
             { path: 'projects', element: <projectsChunk.LazyComponent /> },
-            { path: 'tasks/calendar', element: <calendarChunk.LazyComponent /> },
+            { path: 'tasks/automations', element: <automationsChunk.LazyComponent /> },
           ],
         },
       ],
@@ -164,22 +164,22 @@ describe('AppShell hub route transition stability', () => {
       // Same wrapper DOM node means no page-enter remount flash between Work hub tabs.
       expect(container.querySelector('#app-main-content > div')).toBe(mainWrapper);
 
-      // Navigate to Calendar — uses workbench canvas consistently and stays in the same Work wrapper.
+      // Navigate to Automations — uses workbench canvas consistently and stays in the same Work wrapper.
       await act(async () => {
-        await router.navigate('/tasks/calendar');
+        await router.navigate('/tasks/automations');
       });
       expect(container.querySelector('#app-main-content [aria-busy="true"]')).toBeNull();
 
       await act(async () => {
-        calendarChunk.resolve();
+        automationsChunk.resolve();
       });
-      expect(container.querySelector('[data-testid="primary-header"] h1')?.textContent).toBe('Calendar');
-      expect(container.textContent).toContain('Calendar view');
+      expect(container.querySelector('[data-testid="primary-header"] h1')?.textContent).toBe('Automations');
+      expect(container.textContent).toContain('Automations view');
       expect(container.querySelector('#app-main-content > div')).toBe(mainWrapper);
       expect(container.querySelector('#app-main-content')?.parentElement?.className).toContain('bg-surface-base');
     } finally {
       projectsChunk.resolve();
-      calendarChunk.resolve();
+      automationsChunk.resolve();
       router.dispose();
     }
   });

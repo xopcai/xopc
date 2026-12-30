@@ -25,7 +25,7 @@ export function withReturnTo(path: string, returnTo?: string | null): string {
 }
 
 const RETURN_AWARE_DETAIL_PREFIXES = ['/notes/', '/tasks/', '/projects/'] as const;
-const NON_DETAIL_TASK_ROUTES = new Set(['/tasks/automations', '/tasks/calendar']);
+const NON_DETAIL_TASK_ROUTES = new Set(['/tasks/automations']);
 
 /** Adds an origin only to detail routes whose pages know how to consume it. */
 export function withDetailReturnTo(path: string, returnTo?: string | null): string {

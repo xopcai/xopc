@@ -78,12 +78,7 @@ describe('MCP product delivery and clickable links', () => {
       'Open in xopc: [Release review](xopc://open?kind=session&id=conv-123)',
     );
 
-    // Calendar create & automation run
-    const calPayload = { ok: true, event: { id: 'evt-7', title: 'Design sync', startAt: '2026-12-16T10:00:00Z' } };
-    expect(formatMcpOpenInXopcHint('xopc.calendar.create', calPayload)).toBe(
-      'Open in xopc: [Design sync](xopc://open?kind=calendar_event&id=evt-7)',
-    );
-
+    // Automation run
     const autoRunPayload = { ok: true, run: { id: 'run-5', automationId: 'auto-3', automationName: 'Daily digest' } };
     expect(formatMcpOpenInXopcHint('xopc.automations.run', autoRunPayload)).toBe(
       'Open in xopc: [Daily digest](xopc://open?kind=automation&id=auto-3&view=run&runId=run-5)',

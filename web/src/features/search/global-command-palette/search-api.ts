@@ -8,7 +8,6 @@ export type GlobalSearchHitKind =
   | 'task'
   | 'session'
   | 'note'
-  | 'calendar_event'
   | 'automation'
   | 'local_app'
   | 'agent';

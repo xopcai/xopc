@@ -18,7 +18,6 @@ import {
 
 import { mcpBrowserTools, registerBrowserTools } from './browser-tools.js';
 import { isAdminCapability } from './capability-registry.js';
-import { mcpCalendarTools, registerCalendarTools } from './calendar-tools.js';
 import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpMediaDeliveryTools, registerMediaDeliveryTools } from './media-delivery-tools.js';
@@ -98,7 +97,6 @@ const genericObjectOutput = z.record(z.string(), z.unknown());
 
 const productTools = {
   ...mcpBrowserTools,
-  ...mcpCalendarTools,
   ...mcpChatScheduleTools,
   ...mcpDelegationTools,
   ...mcpFileTools,
@@ -453,7 +451,7 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
   {
     id: 'workspace-write',
     label: 'Workspace Read & Write',
-    description: 'Core workspace read plus creating/updating/deleting sessions, projects, notes, tasks, and calendar events.',
+    description: 'Core workspace read plus creating/updating/deleting sessions, projects, notes, and tasks.',
     includesWrite: true,
     capabilityIds: [
       'xopc.workspace.search',
@@ -468,8 +466,6 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
       'xopc.task_runs.list', 'xopc.task_runs.get', 'xopc.task_runs.cancel',
       'xopc.sessions.list', 'xopc.sessions.search', 'xopc.sessions.read', 'xopc.sessions.create', 'xopc.sessions.update', 'xopc.sessions.delete',
       'xopc.files.spaces', 'xopc.files.list', 'xopc.files.search', 'xopc.files.get',
-      'xopc.calendar.agenda', 'xopc.calendar.list', 'xopc.calendar.search', 'xopc.calendar.get',
-      'xopc.calendar.check_conflicts', 'xopc.calendar.find_free_slots', 'xopc.calendar.create', 'xopc.calendar.update', 'xopc.calendar.delete',
       'xopc.knowledge.list', 'xopc.knowledge.search', 'xopc.knowledge.write',
     ],
   },
@@ -565,7 +561,6 @@ export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delega
     checkBrowserReadiness: delegation.checkBrowserReadiness,
     getActiveRunId: delegation.getActiveRunId,
   });
-  registerCalendarTools(dispatcher, delegation.getCalendar);
   registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
   registerMcpDelegation(dispatcher, delegation);
   registerMediaDeliveryTools(dispatcher, {

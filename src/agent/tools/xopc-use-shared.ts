@@ -5,7 +5,6 @@ import {
 } from '@xopcai/gateway-contract';
 
 import type { AutomationService } from '../../automations/index.js';
-import type { CalendarService } from '../../calendar/index.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
@@ -25,7 +24,6 @@ export const XOPC_USE_MODES = [
   'project',
   'automation',
   'note',
-  'calendar',
   'task',
   'task_run',
   'local_app',
@@ -68,7 +66,6 @@ export interface XopcUseToolDeps {
   getCurrentAgentId?: () => string | undefined;
   getCurrentConversationId?: () => string | undefined;
   getAutomationService?: () => AutomationService | undefined;
-  getCalendarService?: () => CalendarService | undefined;
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
   getLocalAppService?: () => LocalAppService | undefined;
@@ -103,7 +100,6 @@ export const XOPC_USE_COMMANDS_BY_MODE: Record<XopcUseMode, readonly string[]> =
     'replay_event', 'retry_delivery', 'read', 'read_all', 'prepare_source', 'draft', 'repair_draft', 'simulate',
   ],
   note: ['list', 'get', 'project_summaries', 'history', 'snapshot', 'create', 'append', 'preview_edit', 'update', 'delete'],
-  calendar: ['agenda', 'list', 'search', 'get', 'create', 'upsert', 'batch_upsert', 'update', 'delete', 'check_conflicts', 'find_free_slots'],
   task: [
     'list', 'get', 'create', 'update_dependencies', 'add_context', 'remove_context',
     'command', 'delete', 'metrics', 'delegated_tasks', 'collaboration', 'collaboration_post',
@@ -187,9 +183,8 @@ export function recoveryHintForXopcError(message: string, details: XopcUseDetail
             : /\bautomation\b/i.test(lower) ? 'automation'
               : /\btask.?run\b/i.test(lower) ? 'task_run'
                 : /\btask\b/i.test(lower) ? 'task'
-                  : /\bcalendar|event\b/i.test(lower) ? 'calendar'
-                    : /\blocal.?app\b/i.test(lower) ? 'local_app'
-                      : details.mode;
+                  : /\blocal.?app\b/i.test(lower) ? 'local_app'
+                    : details.mode;
     const tool = details.typed && inferredMode === details.mode ? `xopc_${inferredMode}` : `mode="${inferredMode}",`;
     return `Run ${tool} command="list" to discover valid IDs before retrying.`;
   }

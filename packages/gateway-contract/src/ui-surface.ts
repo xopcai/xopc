@@ -89,7 +89,6 @@ export const HostEffectProductLocatorSchema = z.strictObject({
     'task',
     'project',
     'note',
-    'calendar_event',
     'automation',
     'follow_up',
     'local_app',

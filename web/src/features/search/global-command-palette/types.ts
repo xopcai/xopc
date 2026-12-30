@@ -6,7 +6,6 @@ export type GlobalHitKind =
   | 'task'
   | 'session'
   | 'note'
-  | 'calendar_event'
   | 'automation'
   | 'local_app'
   | 'agent'

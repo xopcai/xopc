@@ -6,7 +6,6 @@ import type { CapabilityDispatcher } from '../../capabilities/runtime/dispatcher
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 
 import { handleAgent, handleAutomation, handleDirectAdminCommand } from './xopc-use-admin.js';
-import { executeCalendarCommand } from './calendar-tool-handler.js';
 import { deliveryForXopcResult, deliveryText } from './xopc-use-delivery.js';
 import {
   ensureArgs,
@@ -35,7 +34,6 @@ const XOPC_USE_MODE_DOCS: Record<XopcUseMode, string> = {
   project: 'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context)',
   automation: 'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all)',
   note: 'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete)',
-  calendar: 'calendar (agenda|list|search|get|create|upsert|batch_upsert|update|delete|check_conflicts|find_free_slots)',
   task: 'task (list|get|create|update_dependencies|add_context|remove_context|command|delete)',
   task_run: 'task_run (list|get|cancel|feedback)',
   agent: 'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge)',
@@ -51,7 +49,7 @@ const XOPC_USE_MODE_DOCS: Record<XopcUseMode, string> = {
 function buildXopcUseSchema(activeModes: readonly XopcUseMode[]) {
   const activeSet = new Set(activeModes);
   const modeDocOrder: readonly XopcUseMode[] = [
-    'project', 'automation', 'note', 'calendar', 'task', 'task_run',
+    'project', 'automation', 'note', 'task', 'task_run',
     'agent', 'local_app', 'chat_preview', 'settings', 'setup', 'browser_setup', 'mcp_setup', 'context',
   ];
   const commandDocs = modeDocOrder
@@ -73,7 +71,7 @@ function buildXopcUseSchema(activeModes: readonly XopcUseMode[]) {
 const XopcUseToolSchema = buildXopcUseSchema(XOPC_USE_MODES);
 
 const XOPC_USE_READ_ONLY_COMMANDS = new Set([
-  'list', 'get', 'search', 'agenda', 'check_conflicts', 'find_free_slots',
+  'list', 'get', 'search',
   'project_summaries', 'history', 'snapshot', 'preview_edit', 'resolve_workspace',
   'list_milestones', 'list_updates', 'list_context', 'inspect', 'resolve',
   'layout_get', 'records_collections', 'records_list', 'store_search', 'changes', 'open',
@@ -118,7 +116,7 @@ export function createXopcUseTool(
   if (suppressed.has('automation')) dedicatedHints.push('`automation`');
   if (suppressed.has('chat_preview')) dedicatedHints.push('`xopc_chat_preview`');
   const descriptionParts = [
-    'Operate xopc workspace objects (projects, notes, calendar, tasks, TaskRuns, local apps, setup, and context resolution).',
+    'Operate xopc workspace objects (projects, notes, tasks, TaskRuns, local apps, setup, and context resolution).',
     ...(!suppressed.has('task') ? [
       'Immediate task: mode=task, command=create, args={title, objective, body, createMode:"start", agentId:"coder"} (omit createMode for backlog). Start existing: command=command, args={taskId, type:"start", expectedVersion, commandArgs:{executor:{kind:"agent",agentId:"main"}}}.',
     ] : []),
@@ -162,26 +160,6 @@ export function createXopcUseTool(
 
       const taskDirect = await handleDirectTaskRead(details, args, deps, capabilities, signal);
       if (taskDirect) return taskDirect;
-
-      if (mode === 'calendar') {
-        const calendar = deps.getCalendarService?.();
-        if (!calendar) return errorText('Calendar service is unavailable', details);
-        try {
-          const conversationId = deps.getCurrentConversationId?.();
-          const outcome = executeCalendarCommand(calendar, command, args, { dryRun, conversationId });
-          if (outcome.result.ok === false && typeof outcome.result.error === 'string') {
-            return errorText(outcome.result.error, details);
-          }
-          return okText({
-            ...details,
-            result: outcome.result,
-            ...(outcome.delivery ? { delivery: outcome.delivery } : {}),
-          });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          return errorText(message, details);
-        }
-      }
 
       try {
         const conversationId = deps.getCurrentConversationId?.();

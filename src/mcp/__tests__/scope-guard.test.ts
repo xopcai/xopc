@@ -32,7 +32,6 @@ describe('MCP project scope guard (fail-closed)', () => {
     initDb();
     const authorize = createMcpProjectScopeAuthorizer(
       [
-        'xopc.calendar.list',
         'xopc.agents.list',
         'xopc.local_apps.list',
         'xopc.browser.read',
@@ -42,7 +41,6 @@ describe('MCP project scope guard (fail-closed)', () => {
       ['proj-a'],
     );
 
-    expect(await authorize('xopc.calendar.list', {})).toBe(false);
     expect(await authorize('xopc.agents.list', {})).toBe(false);
     expect(await authorize('xopc.local_apps.list', {})).toBe(false);
     expect(await authorize('xopc.browser.read', {})).toBe(false);

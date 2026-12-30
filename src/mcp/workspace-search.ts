@@ -9,12 +9,12 @@ import { McpKnowledgeSearchOutput } from './user-context-tools.js';
 import { McpFileSearchOutput } from './workspace-files.js';
 
 const SearchKindSchema = z.enum([
-  'project', 'task', 'note', 'file', 'knowledge', 'session', 'calendar_event',
+  'project', 'task', 'note', 'file', 'knowledge', 'session',
 ]);
 type SearchKind = z.infer<typeof SearchKindSchema>;
 
 const ALL_SEARCH_KINDS: readonly SearchKind[] = [
-  'project', 'task', 'note', 'file', 'knowledge', 'session', 'calendar_event',
+  'project', 'task', 'note', 'file', 'knowledge', 'session',
 ];
 
 export const WorkspaceSearchOutput = z.object({
@@ -54,10 +54,10 @@ export const ProjectOverviewOutput = z.object({
 export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void {
   dispatcher.register(defineReadCapability({
     id: 'xopc.workspace.search', majorVersion: 1, effect: 'read', surfaces: ['mcp'], scopes: ['workspace.read'],
-    description: 'Search across projects, tasks, notes, workspace files, curated knowledge memory, sessions, and calendar events that this connection is authorized to read. Returns truncatedKinds/skippedKinds when results are incomplete.',
+    description: 'Search across projects, tasks, notes, workspace files, curated knowledge memory, and sessions that this connection is authorized to read. Returns truncatedKinds/skippedKinds when results are incomplete.',
     input: z.strictObject({
       query: z.string().trim().min(1).max(4096),
-      kinds: z.array(SearchKindSchema).min(1).max(7).optional(),
+      kinds: z.array(SearchKindSchema).min(1).max(6).optional(),
       projectId: z.string().trim().min(1).max(200).optional(),
       limitPerKind: z.number().int().min(1).max(20).default(5),
     }),
@@ -68,7 +68,6 @@ export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void 
       const listInput = { search: query, limit: limitPerKind, ...(projectId ? { projectId } : {}) };
       const skippedKinds: Array<{ kind: SearchKind; reason: 'not_granted' | 'not_project_scoped' | 'error' }> = [];
       const truncatedKinds: SearchKind[] = [];
-      const isProjectScoped = Boolean(projectId || context.mcpProjectIds?.length);
 
       const runKind = async <T>(
         kind: SearchKind,
@@ -76,10 +75,6 @@ export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void 
         fn: () => Promise<{ items: T[]; hasMore?: boolean }>,
       ): Promise<T[]> => {
         if (!wanted.has(kind)) return [];
-        if (kind === 'calendar_event' && isProjectScoped) {
-          if (kinds?.includes(kind)) skippedKinds.push({ kind, reason: 'not_project_scoped' });
-          return [];
-        }
         if (!visible.has(requiredCapability)) {
           if (kinds?.includes(kind)) skippedKinds.push({ kind, reason: 'not_granted' });
           return [];
@@ -97,7 +92,7 @@ export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void 
         }
       };
 
-      const [projects, tasks, notes, files, knowledge, sessions, calendarEvents] = await Promise.all([
+      const [projects, tasks, notes, files, knowledge, sessions] = await Promise.all([
         runKind('project', 'xopc.projects.list', async () => {
           const parsed = LocalAppProjectListSchema.parse(
             await dispatcher.call('xopc.projects.list', { search: query, limit: limitPerKind }, context),
@@ -139,14 +134,6 @@ export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void 
           const hasMore = parsed.items.length > limitPerKind;
           return { items: parsed.items.slice(0, limitPerKind), hasMore };
         }),
-        runKind('calendar_event', 'xopc.calendar.search', async () => {
-          const raw = await dispatcher.call('xopc.calendar.search', { query, limit: Math.min(30, limitPerKind + 1) }, context) as {
-            events?: Array<{ id?: string; title?: string; notes?: string; startAt?: number }>;
-            items?: Array<{ id?: string; title?: string; notes?: string; startAt?: number }>;
-          };
-          const items = Array.isArray(raw?.events) ? raw.events : Array.isArray(raw?.items) ? raw.items : [];
-          return { items: items.slice(0, limitPerKind), hasMore: items.length > limitPerKind };
-        }),
       ]);
 
       return {
@@ -175,14 +162,6 @@ export function registerWorkspaceSearch(dispatcher: CapabilityDispatcher): void 
             title: item.name ?? item.conversationId,
             snippet: item.snippet?.slice(0, 320),
           })),
-          ...calendarEvents
-            .filter((ev): ev is { id: string; title?: string; notes?: string } => typeof ev?.id === 'string')
-            .map(ev => ({
-              kind: 'calendar_event' as const,
-              id: ev.id,
-              title: ev.title,
-              snippet: ev.notes?.slice(0, 320),
-            })),
         ],
         hasMore: truncatedKinds.length > 0,
         ...(truncatedKinds.length > 0 ? { truncatedKinds } : {}),

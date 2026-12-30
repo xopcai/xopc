@@ -51,7 +51,7 @@ describe('hitRank', () => {
 
   it('does not crash in sortHits if a hit ever has an empty or missing groupLabel', () => {
     const hits = [
-      { kind: 'calendar_event' as const, id: 'cal:1', title: 'Standup', rank: 0, groupLabel: undefined as unknown as string, run: () => {} },
+      { kind: 'note' as const, id: 'note:1', title: 'Standup', rank: 0, groupLabel: undefined as unknown as string, run: () => {} },
       { kind: 'route' as const, id: 'route:1', title: 'Standup', rank: 0, groupLabel: 'Navigate', run: () => {} },
     ];
     expect(() => sortHits(hits)).not.toThrow();

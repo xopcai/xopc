@@ -3,11 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { ProjectService } from '../../../projects/project-service.js';
 import { NotesService } from '../../../notes/service.js';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
-import { CalendarService } from '../../../calendar/service.js';
 import { ensureSessionRecord } from '../session-repository.js';
 import { appendTranscriptEntry } from '../transcript-repository.js';
 import {
-  searchCalendarEventsFast,
   searchNotesFast,
   searchProjectsFast,
   searchSessionsFast,
@@ -86,20 +84,6 @@ describe('global-search-repository (v330 unified FTS + trigram)', () => {
 
     expect(searchTasksFast('索引缓存', { limit: 5 }).items.map((t) => t.id)).toEqual([created.model.task.id]);
     expect(searchTasksFast('ripgrep', { limit: 5 }).items.map((t) => t.id)).toEqual([created.model.task.id]);
-  });
-
-  it('searches calendar events directly via FTS without a 500-row cap', () => {
-    const calendar = new CalendarService();
-    const { event } = calendar.createEvent({
-      title: 'Cmd+K 性能验收评审会',
-      startAt: '2026-12-22T10:00:00Z',
-      endAt: '2026-12-22T11:00:00Z',
-      timezone: 'UTC',
-      notes: '验证 P95 延迟低于 150ms',
-    });
-
-    expect(searchCalendarEventsFast('验收评审', { limit: 5 }).items.map((e) => e.id)).toEqual([event.id]);
-    expect(searchCalendarEventsFast('150ms', { limit: 5 }).items.map((e) => e.id)).toEqual([event.id]);
   });
 
   it('searches session transcripts in a single indexed pass with English prefixes and CJK substrings', () => {

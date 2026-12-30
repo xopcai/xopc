@@ -3198,51 +3198,6 @@ CREATE TABLE chat_schedule_runs (
 CREATE INDEX idx_chat_schedule_runs_schedule
   ON chat_schedule_runs(schedule_id, triggered_at_ms DESC);
 
-CREATE TABLE calendar_events (
-  event_id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  start_at_ms INTEGER NOT NULL,
-  end_at_ms INTEGER NOT NULL,
-  all_day INTEGER NOT NULL DEFAULT 0 CHECK(all_day IN (0, 1)),
-  timezone TEXT NOT NULL DEFAULT 'UTC',
-  status TEXT NOT NULL DEFAULT 'confirmed'
-    CHECK(status IN ('confirmed', 'tentative', 'cancelled')),
-  category TEXT NOT NULL DEFAULT 'work'
-    CHECK(category IN ('work', 'meeting', 'focus', 'personal', 'deadline', 'other')),
-  location TEXT,
-  meeting_url TEXT,
-  notes TEXT,
-  source TEXT NOT NULL DEFAULT 'manual',
-  source_url TEXT,
-  external_key TEXT,
-  recurrence_freq TEXT
-    CHECK(recurrence_freq IS NULL OR recurrence_freq IN ('daily', 'weekdays', 'weekly', 'monthly')),
-  recurrence_interval INTEGER NOT NULL DEFAULT 1 CHECK(recurrence_interval >= 1),
-  recurrence_until_ms INTEGER,
-  recurrence_count INTEGER CHECK(recurrence_count IS NULL OR recurrence_count >= 1),
-  recurrence_exceptions_json TEXT NOT NULL DEFAULT '[]',
-  created_by TEXT NOT NULL DEFAULT 'user' CHECK(created_by IN ('user', 'agent')),
-  conversation_id TEXT,
-  revision INTEGER NOT NULL DEFAULT 1,
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL,
-  CHECK(end_at_ms >= start_at_ms)
-);
-
-CREATE INDEX idx_calendar_events_range
-  ON calendar_events(start_at_ms, end_at_ms);
-
-CREATE INDEX idx_calendar_events_recurrence
-  ON calendar_events(recurrence_freq, start_at_ms)
-  WHERE recurrence_freq IS NOT NULL;
-
-CREATE UNIQUE INDEX idx_calendar_events_source_external_key
-  ON calendar_events(source, external_key)
-  WHERE external_key IS NOT NULL AND external_key != '';
-
-CREATE INDEX idx_calendar_events_updated
-  ON calendar_events(updated_at_ms DESC);
-
 CREATE TABLE conversation_ui_surfaces (
   surface_id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
@@ -3751,44 +3706,6 @@ BEGIN
     content = excluded.content,
     search_title = excluded.search_title,
     search_content = excluded.search_content;
-END;
-
-CREATE TRIGGER global_search_calendar_ai AFTER INSERT ON calendar_events BEGIN
-  INSERT INTO global_search_docs(kind, entity_id, title, content, search_title, search_content)
-  VALUES (
-    'calendar_event',
-    NEW.event_id,
-    COALESCE(NEW.title, ''),
-    TRIM(COALESCE(NEW.notes, '') || ' ' || COALESCE(NEW.location, '') || ' ' || COALESCE(NEW.source, '') || ' ' || COALESCE(NEW.source_url, '')),
-    xopc_memory_search_text(COALESCE(NEW.title, '')),
-    xopc_memory_search_text(TRIM(COALESCE(NEW.notes, '') || ' ' || COALESCE(NEW.location, '') || ' ' || COALESCE(NEW.source, '') || ' ' || COALESCE(NEW.source_url, '')))
-  )
-  ON CONFLICT(kind, entity_id) DO UPDATE SET
-    title = excluded.title,
-    content = excluded.content,
-    search_title = excluded.search_title,
-    search_content = excluded.search_content;
-END;
-
-CREATE TRIGGER global_search_calendar_au AFTER UPDATE OF title, notes, location, source, source_url ON calendar_events BEGIN
-  INSERT INTO global_search_docs(kind, entity_id, title, content, search_title, search_content)
-  VALUES (
-    'calendar_event',
-    NEW.event_id,
-    COALESCE(NEW.title, ''),
-    TRIM(COALESCE(NEW.notes, '') || ' ' || COALESCE(NEW.location, '') || ' ' || COALESCE(NEW.source, '') || ' ' || COALESCE(NEW.source_url, '')),
-    xopc_memory_search_text(COALESCE(NEW.title, '')),
-    xopc_memory_search_text(TRIM(COALESCE(NEW.notes, '') || ' ' || COALESCE(NEW.location, '') || ' ' || COALESCE(NEW.source, '') || ' ' || COALESCE(NEW.source_url, '')))
-  )
-  ON CONFLICT(kind, entity_id) DO UPDATE SET
-    title = excluded.title,
-    content = excluded.content,
-    search_title = excluded.search_title,
-    search_content = excluded.search_content;
-END;
-
-CREATE TRIGGER global_search_calendar_ad AFTER DELETE ON calendar_events BEGIN
-  DELETE FROM global_search_docs WHERE kind = 'calendar_event' AND entity_id = OLD.event_id;
 END;
 
 CREATE TRIGGER global_search_note_ai AFTER INSERT ON notes BEGIN

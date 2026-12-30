@@ -15,7 +15,6 @@ export type GlobalSearchEntityKind =
   | 'project'
   | 'task'
   | 'note'
-  | 'calendar_event'
   | 'automation'
   | 'local_app'
   | 'agent';
@@ -56,21 +55,6 @@ export interface FastTaskHit {
   status: string;
   projectId?: string;
   updatedAt: number;
-  score: number;
-}
-
-export interface FastCalendarHit {
-  id: string;
-  title: string;
-  startAtMs: number;
-  endAtMs: number;
-  allDay: boolean;
-  timezone: string;
-  status: string;
-  source: string;
-  location?: string | null;
-  notes?: string | null;
-  updatedAtMs: number;
   score: number;
 }
 
@@ -469,63 +453,6 @@ export function searchTasksFast(
     };
   });
   scored.sort((a, b) => a.score - b.score || b.updatedAt - a.updatedAt);
-
-  return {
-    items: scored.slice(0, options.limit),
-    truncated: scored.length > options.limit || candidates.size >= candidateLimit,
-  };
-}
-
-export function searchCalendarEventsFast(
-  rawQuery: string,
-  options: { limit: number },
-): { items: FastCalendarHit[]; truncated: boolean } {
-  const candidateLimit = Math.max(options.limit * 4, 32);
-  const candidates = queryGlobalDocsByKind('calendar_event', rawQuery, candidateLimit);
-  if (candidates.size === 0) return { items: [], truncated: false };
-
-  const ids = [...candidates.keys()];
-  const placeholders = ids.map(() => '?').join(', ');
-  const db = getSqliteDatabase();
-  const rows = db.prepare(`
-    SELECT event_id, title, start_at_ms, end_at_ms, all_day, timezone, status, source, location, notes, updated_at_ms
-    FROM calendar_events
-    WHERE event_id IN (${placeholders})
-      AND status != 'cancelled'
-  `).all(...ids) as Array<{
-    event_id: string;
-    title: string;
-    start_at_ms: number;
-    end_at_ms: number;
-    all_day: number;
-    timezone: string;
-    status: string;
-    source: string;
-    location: string | null;
-    notes: string | null;
-    updated_at_ms: number;
-  }>;
-
-  const normalizedQuery = rawQuery.normalize('NFKC').trim().toLowerCase();
-  const tokens = globalSearchTokens(rawQuery);
-  const scored: FastCalendarHit[] = rows.map((row) => {
-    const match = candidates.get(row.event_id)!;
-    return {
-      id: row.event_id,
-      title: row.title,
-      startAtMs: row.start_at_ms,
-      endAtMs: row.end_at_ms,
-      allDay: row.all_day === 1,
-      timezone: row.timezone,
-      status: row.status,
-      source: row.source,
-      location: row.location,
-      notes: row.notes,
-      updatedAtMs: row.updated_at_ms,
-      score: computeUnifiedScore(row.title, normalizedQuery, tokens, match.rank, row.updated_at_ms, match.penalty),
-    };
-  });
-  scored.sort((a, b) => a.score - b.score || b.startAtMs - a.startAtMs);
 
   return {
     items: scored.slice(0, options.limit),

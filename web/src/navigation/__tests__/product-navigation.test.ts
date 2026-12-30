@@ -17,7 +17,7 @@ describe('product navigation', () => {
     ]);
   });
 
-  it('consolidates Tasks, Projects, Automations, and Calendar under Work and Library under Notes/Files', () => {
+  it('consolidates Tasks, Projects, and Automations under Work and Library under Notes/Files', () => {
     const work = PRODUCT_DOMAINS.find((domain) => domain.id === 'work');
     expect(work?.sections.map((section) => section.path)).toEqual(['/tasks']);
     const space = PRODUCT_DOMAINS.find((domain) => domain.id === 'space');
@@ -42,8 +42,6 @@ describe('product navigation', () => {
   it.each([
     ['/', null],
     ['/work', null],
-    ['/calendar', 'work'],
-    ['/tasks/calendar', 'work'],
     ['/chat/abc', 'work'],
     ['/tasks/task-1', 'work'],
     ['/tasks/automations', 'work'],
@@ -69,11 +67,9 @@ describe('product navigation', () => {
     expect(productDomainAtPath(pathname)).toBe(domain);
   });
 
-  it('maps Automations and Calendar routes under Tasks', () => {
+  it('maps Automations routes under Tasks', () => {
     expect(productSectionAtLocation('/tasks/automations', '?view=activity')).toBe('work-tasks');
     expect(productSectionAtLocation('/automations', '?view=activity&status=running')).toBe('work-tasks');
-    expect(productSectionAtLocation('/tasks/calendar')).toBe('work-tasks');
-    expect(productSectionAtLocation('/calendar')).toBe('work-tasks');
   });
 
   it('keeps detail routes associated with their unified parent section', () => {

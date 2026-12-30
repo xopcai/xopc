@@ -29,11 +29,11 @@ export const XOPC_DISCOVER_TOOL: Tool = {
     properties: {
       query: {
         type: 'string',
-        description: 'Concise intent or capability keywords (English or Chinese, e.g. "create calendar event" or "定时任务").',
+        description: 'Concise intent or capability keywords (English or Chinese, e.g. "create automation" or "定时任务").',
       },
       domain: {
         type: 'string',
-        description: 'Optional domain filter (e.g. projects, tasks, notes, calendar, automations, chat_schedule, sessions, files, knowledge, agent_runs, local_apps, media, rich_ui).',
+        description: 'Optional domain filter (e.g. projects, tasks, notes, automations, chat_schedule, sessions, files, knowledge, agent_runs, local_apps, media, rich_ui).',
       },
       limit: {
         type: 'integer',
@@ -62,7 +62,7 @@ export const XOPC_CALL_TOOL: Tool = {
       capability: {
         type: 'string',
         minLength: 1,
-        description: 'Canonical capability ID (e.g. "xopc.calendar.create") or underscored name (e.g. "xopc_calendar_create").',
+        description: 'Canonical capability ID (e.g. "xopc.notes.create") or underscored name (e.g. "xopc_notes_create").',
       },
       input: {
         type: 'object',

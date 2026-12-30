@@ -653,21 +653,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     () => import('./mcp.js').then((m) => m.registerMcpRoutes),
   ),
   authBundle(
-    'calendar',
-    templates(
-      '/api/calendar/occurrences',
-      '/api/calendar/agenda',
-      '/api/calendar/sources',
-      '/api/calendar/events',
-      '/api/calendar/events/upsert',
-      '/api/calendar/events/batch-upsert',
-      '/api/calendar/events/:eventId',
-      '/api/calendar/conflicts',
-      '/api/calendar/free-slots',
-    ),
-    () => import('./calendar.js').then((m) => m.registerCalendarRoutes),
-  ),
-  authBundle(
     'screenshot-ai',
     exact('/api/screenshot/analyze'),
     () => import('./screenshot-ai.js').then((m) => m.registerScreenshotAiRoutes),

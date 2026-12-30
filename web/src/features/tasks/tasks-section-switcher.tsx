@@ -1,4 +1,4 @@
-import { Calendar, FolderKanban, Target, Workflow } from 'lucide-react';
+import { FolderKanban, Target, Workflow } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
@@ -7,7 +7,7 @@ import { preloadRouteForPath } from '@/lib/route-preload';
 import { useLocaleStore } from '@/stores/locale-store';
 import { resolveRememberedRoute, useNavRouteMemoryStore } from '@/stores/nav-route-memory-store';
 
-export type TasksHubSection = 'tasks' | 'projects' | 'automations' | 'calendar';
+export type TasksHubSection = 'tasks' | 'projects' | 'automations';
 
 const SECTIONS: ReadonlyArray<{
   id: TasksHubSection;
@@ -19,7 +19,6 @@ const SECTIONS: ReadonlyArray<{
   { id: 'tasks', to: '/tasks', zh: '任务', en: 'Tasks', icon: Target },
   { id: 'projects', to: '/projects', zh: '项目', en: 'Projects', icon: FolderKanban },
   { id: 'automations', to: '/tasks/automations', zh: '自动化', en: 'Automations', icon: Workflow },
-  { id: 'calendar', to: '/tasks/calendar', zh: '日历', en: 'Calendar', icon: Calendar },
 ];
 
 export function TasksSectionSwitcher({ active }: { active: TasksHubSection }) {

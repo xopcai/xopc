@@ -11,7 +11,6 @@ export function registerSearchRoutes(authenticated: Hono, { service }: Authentic
   const searchProducts = createProductSearch(
     () => service.notesServiceInstance,
     service.projects,
-    () => service.calendarServiceInstance,
   );
   authenticated.get('/api/search', async (c) => {
     const query = c.req.query('q')?.trim() ?? '';

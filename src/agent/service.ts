@@ -301,7 +301,6 @@ export class AgentService {
       gatewaySecretRequest: config.gatewaySecretRequest,
       getAutomationService: config.getAutomationService,
       getChatScheduleService: config.getChatScheduleService,
-      getCalendarService: config.getCalendarService,
       getProactiveHubService: config.getProactiveHubService,
       getBrowserSetupService: config.getBrowserSetupService,
       getBrowserVault: config.getBrowserVault,
