@@ -14,6 +14,7 @@ import {
   type CapabilityDispatcher,
 } from '../capabilities/runtime/dispatcher.js';
 import { resolveAgentWorkspaceDir } from '../agent/agent-scope.js';
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from './id.js';
 import { AgentCatalogRepository } from './repository.js';
 import { AgentCatalogService } from './service.js';
 import { toAgentEntry, type StoredAgent } from './types.js';
@@ -80,6 +81,12 @@ function requireAgent(repository: AgentCatalogRepository, id: string): StoredAge
   return agent;
 }
 
+function assertMutableAgent(id: string): void {
+  if (isBuiltinStarterAgentId(id)) {
+    throw new CapabilityError('FORBIDDEN', builtinAgentReadOnlyError(id));
+  }
+}
+
 function translateMutationError<T>(execute: () => T): T {
   try {
     return execute();
@@ -144,6 +151,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     input: AgentEntrySchema,
     output: AgentMutationOutputSchema,
     execute(input) {
+      assertMutableAgent(input.id);
       const agent = translateMutationError(() => repository.create(input));
       return { ok: true as const, ...view(repository, agent) };
     },
@@ -156,6 +164,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     input: AgentUpdateInputSchema,
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision, patch }) {
+      assertMutableAgent(id);
       const current = requireAgent(repository, id);
       const entry = toAgentEntry(current);
       const agent = translateMutationError(() => repository.update(
@@ -179,6 +188,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     }),
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision, patch }) {
+      assertMutableAgent(id);
       const current = requireAgent(repository, id);
       const entry = toAgentEntry(current);
       const profile = AgentProfileSchema.parse({ ...entry.profile, ...patch });
@@ -207,6 +217,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     input: z.strictObject({ id: AgentEntrySchema.shape.id, expectedRevision: z.number().int().positive() }),
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision }) {
+      assertMutableAgent(id);
       const current = requireAgent(repository, id);
       const entry = toAgentEntry(current);
       const agent = translateMutationError(() => repository.update(id, expectedRevision, { ...entry, enabled: false, id }));
@@ -224,11 +235,13 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
       input: z.strictObject({ id: AgentEntrySchema.shape.id, expectedRevision: z.number().int().positive() }),
       output: AgentDeleteOutputSchema,
       ...(purge ? { prepare: ({ id, expectedRevision }: { id: string; expectedRevision: number }) => {
+        assertMutableAgent(id);
         const current = requireAgent(repository, id);
         if (current.revision !== expectedRevision) throw new CapabilityError('REVISION_CONFLICT', 'Agent changed');
         service.validatePurgeEntry(current, repository.getSettings().defaultAgentId);
       } } : {}),
       execute({ id, expectedRevision }) {
+        assertMutableAgent(id);
         const current = requireAgent(repository, id);
         if (current.revision !== expectedRevision) throw new CapabilityError('REVISION_CONFLICT', 'Agent changed');
         const result = translateMutationError(() => repository.delete(id, { purge }));

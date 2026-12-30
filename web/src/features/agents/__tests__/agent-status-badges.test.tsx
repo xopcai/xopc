@@ -13,8 +13,12 @@ describe('agent status badges', () => {
     );
 
     expect(render('main', true)).toContain(m.listDefaultBadge);
+    expect(render('main', true)).toContain(m.listBuiltInBadge);
     expect(render('coder')).toContain(m.tuiDefaultBadge);
+    expect(render('coder')).toContain(m.listBuiltInBadge);
     expect(render('coder')).not.toContain(m.listCustomBadge);
+    expect(render('coder', false, 'main')).toContain(m.listBuiltInBadge);
+    expect(render('coder', false, 'main')).not.toContain(m.listCustomBadge);
     expect(render('personal-a1b2c3d4e5f6')).toContain(m.listPersonalDefaultBadge);
     expect(render('personal-a1b2c3d4e5f6')).not.toContain(m.listCustomBadge);
     expect(render('writer')).toContain(m.listCustomBadge);

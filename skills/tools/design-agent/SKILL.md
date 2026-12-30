@@ -21,6 +21,7 @@ Use this skill when the user wants to **create a new custom Agent** or **tune an
 
 ## Principles (Soft Choreography over Hard Forms)
 
+- **Built-in baselines are read-only**: Official built-in Agents (`main` and `coder`) are carefully tuned read-only baselines and **cannot** be mutated, disabled, or deleted. When the user wants to tailor `main` or `coder` (change persona, style, instructions, or boundaries), inspect the baseline if helpful and **create a new custom Agent** (`xopc_agent({ command: "create", ... })`) instead; if they want to change models, skills, or tool policies globally, route to global defaults (`xopc_settings`).
 - **Inherit global defaults by default**: Do NOT override models, skills, runtime limits, or tool policies unless the user specifically asks for a different model, stricter safety boundary, or specialized scope.
 - **Never expose internal plumbing**: Never ask the user to choose between `SOUL.md`, `AGENTS.md`, `TOOLS.md`, specialist model intents, or prompt cache tiers. Translate plain-language intent into clean profile fields and minimal overrides yourself.
 - **Preserve unrelated fields on edits**: Always read the target Agent (`xopc_agent({ command: "get", id })`) before patching so concurrent or existing fields are preserved.
@@ -28,8 +29,8 @@ Use this skill when the user wants to **create a new custom Agent** or **tune an
 ## Workflow
 
 ### Step 1: Inspect Current State
-- **Creating**: Check `xopc_agent({ command: "list" })` briefly to avoid duplicate names/IDs and see what global defaults look like.
-- **Tuning an existing Agent**: Call `xopc_agent({ command: "get", id })` first to read its exact `revision` and current overrides.
+- **Creating (or deriving from a built-in baseline)**: Check `xopc_agent({ command: "list" })` briefly to avoid duplicate names/IDs and see what global defaults look like.
+- **Tuning an existing custom Agent**: Call `xopc_agent({ command: "get", id })` first to read its exact `revision` and current overrides. If `id` is `main` or `coder`, explain briefly that built-in baselines stay read-only and create a new dedicated Agent instead.
 
 ### Step 2: At Most One Concise Clarification (Only If Needed)
 If the user's request is already clear (e.g. *"帮我建一个代码审查助手，严格挑 bug 和边界条件，默认中文，直接给结论"*), skip asking and create/update immediately.

@@ -1,5 +1,5 @@
 import { ExternalRuntimePill } from '@/components/brand/external-runtime-badge';
-import { isAssistantRecordId } from '@/features/agents/agent-display-names';
+import { isAssistantRecordId, isBuiltInBaselineAgent } from '@/features/agents/agent-display-names';
 import { ExternalRuntimeStatusDot } from '@/features/agents/external-runtime-config';
 import type { ExternalAgentExecution, ExternalRuntimeStatus } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
@@ -12,7 +12,7 @@ export function AgentStatusBadges({
   showCustom = true,
   className = '',
 }: {
-  agent: { id: string; isDefault: boolean; override?: { execution?: ExternalAgentExecution } };
+  agent: { id: string; isDefault: boolean; readOnly?: boolean; override?: { execution?: ExternalAgentExecution } };
   tuiDefaultAgentId?: string;
   runtimeStatus?: ExternalRuntimeStatus;
   messages: AgentsSettingsMessages;
@@ -20,9 +20,10 @@ export function AgentStatusBadges({
   className?: string;
 }) {
   const isPersonal = isAssistantRecordId(agent.id);
+  const isBuiltIn = isBuiltInBaselineAgent(agent);
   const isTuiDefault = agent.id === tuiDefaultAgentId;
   const executionKind = agent.override?.execution?.kind;
-  const isCustom = !agent.isDefault && !isTuiDefault && !isPersonal && !executionKind;
+  const isCustom = !agent.isDefault && !isTuiDefault && !isPersonal && !isBuiltIn && !executionKind;
   if (isCustom && !showCustom) return null;
 
   return (
@@ -41,6 +42,11 @@ export function AgentStatusBadges({
       {agent.isDefault ? (
         <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
           {messages.listDefaultBadge}
+        </span>
+      ) : null}
+      {isBuiltIn ? (
+        <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+          {messages.listBuiltInBadge}
         </span>
       ) : null}
       {isTuiDefault ? (

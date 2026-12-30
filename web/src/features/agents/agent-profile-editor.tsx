@@ -48,6 +48,7 @@ type Props = {
   agentId: string;
   file: ProfileFileName;
   zh: boolean;
+  readOnly?: boolean;
   onDirtyChange: (dirty: boolean) => void;
 };
 
@@ -66,6 +67,7 @@ export const AgentProfileEditor = forwardRef<AgentProfileEditorHandle, Props>(fu
   agentId,
   file: activeFile,
   zh,
+  readOnly = false,
   onDirtyChange,
 }, ref) {
   const isDark = useThemeStore((state) => state.resolved === 'dark');
@@ -108,11 +110,11 @@ export const AgentProfileEditor = forwardRef<AgentProfileEditorHandle, Props>(fu
     return () => { cancelled = true; };
   }, [agentId, activeFile]);
 
-  const dirty = draft !== baseline;
+  const dirty = !readOnly && draft !== baseline;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const save = useCallback(async () => {
-    if (!dirty) return;
+    if (readOnly || !dirty) return;
     setSaving(true);
     setError(null);
     try {
@@ -126,7 +128,7 @@ export const AgentProfileEditor = forwardRef<AgentProfileEditorHandle, Props>(fu
     } finally {
       setSaving(false);
     }
-  }, [agentId, activeFile, dirty, draft]);
+  }, [agentId, activeFile, dirty, draft, readOnly]);
   useImperativeHandle(ref, () => ({ save }), [save]);
 
   const fileInfo: Record<ProfileFileName, { label: string; description: string }> = {
@@ -153,16 +155,22 @@ export const AgentProfileEditor = forwardRef<AgentProfileEditorHandle, Props>(fu
         <div className="p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h4 className="text-sm font-semibold text-fg">{fileInfo[activeFile].label}</h4><p className="mt-1 text-xs leading-5 text-fg-muted">{fileInfo[activeFile].description}</p></div>
-            <SlidingTabList className="flex rounded-lg bg-surface-hover p-1" role="group" aria-label={zh ? '编辑模式' : 'Editor mode'} indicatorClassName="rounded-md bg-surface-panel shadow-surface">
-              {([
-                ['direct', Pencil, zh ? '直接编辑' : 'Visual'],
-                ['source', Code2, 'Markdown'],
-                ['preview', Eye, zh ? '预览' : 'Preview'],
-              ] as const).map(([value, Icon, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors', mode === value ? 'bg-surface-panel text-fg shadow-surface' : 'text-fg-muted hover:text-fg')}><Icon className="size-3.5" aria-hidden />{label}</button>)}
-            </SlidingTabList>
+            {readOnly ? (
+              <span className="rounded-full bg-surface-hover px-2.5 py-1 text-xs font-medium text-fg-muted">
+                {zh ? '只读' : 'Read-only'}
+              </span>
+            ) : (
+              <SlidingTabList className="flex rounded-lg bg-surface-hover p-1" role="group" aria-label={zh ? '编辑模式' : 'Editor mode'} indicatorClassName="rounded-md bg-surface-panel shadow-surface">
+                {([
+                  ['direct', Pencil, zh ? '直接编辑' : 'Visual'],
+                  ['source', Code2, 'Markdown'],
+                  ['preview', Eye, zh ? '预览' : 'Preview'],
+                ] as const).map(([value, Icon, label]) => <button key={value} type="button" onClick={() => setMode(value)} aria-pressed={mode === value} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors', mode === value ? 'bg-surface-panel text-fg shadow-surface' : 'text-fg-muted hover:text-fg')}><Icon className="size-3.5" aria-hidden />{label}</button>)}
+              </SlidingTabList>
+            )}
           </div>
 
-          {activeFile === 'SOUL.md' && !loading ? (
+          {!readOnly && activeFile === 'SOUL.md' && !loading ? (
             <div className="mt-4">
               <button type="button" disabled={loadFailed} aria-expanded={templateOpen} onClick={() => setTemplateOpen(!templateOpen)} className="text-xs font-medium text-accent hover:underline">{zh ? '使用模板' : 'Use a template'}</button>
               {templateUndo !== null ? <button type="button" className="ml-3 text-xs text-accent hover:underline" onClick={() => { setDraft(templateUndo); setTemplateUndo(null); }}>{zh ? '撤销模板替换' : 'Undo template replacement'}</button> : null}
@@ -180,15 +188,17 @@ export const AgentProfileEditor = forwardRef<AgentProfileEditorHandle, Props>(fu
 
           {error ? <p className="mt-4 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600" role="alert">{error}</p> : null}
           <div className="mt-4 h-[min(40vh,22rem)] min-h-64 overflow-hidden rounded-xl border border-edge bg-surface-panel">
-            {loading ? <EditorFallback /> : loadFailed ? <div className="flex h-full items-center justify-center p-6 text-center text-sm text-fg-muted">{zh ? '无法加载角色配置，未对文件进行任何更改。' : 'Profile documents could not be loaded. No files were changed.'}</div> : mode === 'direct' ? (
-              <Suspense fallback={<EditorFallback />}><BlockEditor key={`${agentId}-${activeFile}-direct`} initialContent={visualContent} onChange={(content) => setDraft(current => replaceProfileMarkdownBody(current, content))} placeholder={zh ? '直接输入内容，或输入 / 使用快捷命令…' : 'Start writing, or type / for commands…'} /></Suspense>
-            ) : mode === 'source' ? (
-              <Suspense fallback={<EditorFallback />}><MarkdownEditor key={`${agentId}-${activeFile}-source`} initialContent={draft} onChange={(content) => setDraft(content)} isDark={isDark} lineWrap className="min-h-0 flex-1" /></Suspense>
-            ) : (
+            {loading ? <EditorFallback /> : loadFailed ? <div className="flex h-full items-center justify-center p-6 text-center text-sm text-fg-muted">{zh ? '无法加载角色配置，未对文件进行任何更改。' : 'Profile documents could not be loaded. No files were changed.'}</div> : readOnly || mode === 'preview' ? (
               <div className="h-full overflow-y-auto p-5">{visualContent.trim() ? <MarkdownView content={visualContent} /> : <p className="text-sm italic text-fg-muted">{zh ? '暂无内容。' : 'No content yet.'}</p>}</div>
+            ) : mode === 'direct' ? (
+              <Suspense fallback={<EditorFallback />}><BlockEditor key={`${agentId}-${activeFile}-direct`} initialContent={visualContent} onChange={(content) => setDraft(current => replaceProfileMarkdownBody(current, content))} placeholder={zh ? '直接输入内容，或输入 / 使用快捷命令…' : 'Start writing, or type / for commands…'} /></Suspense>
+            ) : (
+              <Suspense fallback={<EditorFallback />}><MarkdownEditor key={`${agentId}-${activeFile}-source`} initialContent={draft} onChange={(content) => setDraft(content)} isDark={isDark} lineWrap className="min-h-0 flex-1" /></Suspense>
             )}
           </div>
-          <div className="mt-2 flex justify-end text-xs text-fg-muted" aria-live="polite">{saving ? (zh ? '正在保存角色配置…' : 'Saving profile documents…') : dirty ? (zh ? '角色配置有未保存的更改' : 'Profile documents have unsaved changes') : savedOnce ? (zh ? '文档更改已保存' : 'Document changes saved') : (zh ? '未修改' : 'No changes')}</div>
+          {!readOnly ? (
+            <div className="mt-2 flex justify-end text-xs text-fg-muted" aria-live="polite">{saving ? (zh ? '正在保存角色配置…' : 'Saving profile documents…') : dirty ? (zh ? '角色配置有未保存的更改' : 'Profile documents have unsaved changes') : savedOnce ? (zh ? '文档更改已保存' : 'Document changes saved') : (zh ? '未修改' : 'No changes')}</div>
+          ) : null}
         </div>
       </section>
     </div>

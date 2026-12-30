@@ -19,6 +19,7 @@ vi.mock('@/features/fs/directory-picker-path-field', () => ({ DirectoryPickerPat
 vi.mock('@/features/agents/agent-model-route-editor', () => ({ ModelRouteEditor: ({ label }: { label: string }) => <div>{label}</div> }));
 vi.mock('@/components/block-editor', () => ({ BlockEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => <textarea aria-label="Document" value={initialContent} onChange={event => onChange(event.target.value)} /> }));
 vi.mock('@/components/markdown/markdown-editor', () => ({ MarkdownEditor: ({ initialContent, onChange }: { initialContent: string; onChange: (value: string) => void }) => <textarea aria-label="Source" value={initialContent} onChange={event => onChange(event.target.value)} /> }));
+vi.mock('@/components/markdown/markdown-view', () => ({ MarkdownView: ({ content }: { content: string }) => <div data-testid="markdown-view">{content}</div> }));
 
 import { AgentEditor } from '../agent-editor';
 import { SpecialistProfileEditor } from '../specialist-profile-editor';
@@ -42,9 +43,9 @@ const documentEditor = (title: string) => [...container.querySelectorAll('sectio
 beforeEach(async () => {
   vi.clearAllMocks();
   agent = {
-    id: 'coder', name: 'Coder', workspace: '/workspace', profileDir: '/profile', isDefault: false,
-    override: { id: 'coder', enabled: true, profile: { name: 'Coder', language: 'custom-language' } },
-    effective: { id: 'coder', enabled: true, workspace: '/workspace',
+    id: 'reviewer', name: 'Reviewer', workspace: '/workspace', profileDir: '/profile', isDefault: false,
+    override: { id: 'reviewer', enabled: true, profile: { name: 'Reviewer', language: 'custom-language' } },
+    effective: { id: 'reviewer', enabled: true, workspace: '/workspace',
       models: { chat: { primary: 'test/model', fallbacks: [] }, intents: {} },
       skills: { mode: 'all-enabled', exclude: [] }, tools: {}, runtime: {} }, sources: {},
   };
@@ -58,12 +59,46 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-it('localizes the built-in overview while retaining the stored name in the editor', async () => {
+it('renders built-in baseline agents as strictly read-only with a create-from-baseline action', async () => {
+  const onCreateFromBaseline = vi.fn();
+  const onTuneInChat = vi.fn();
+  const builtInCoder: GatewayAgentRow = {
+    ...agent,
+    id: 'coder',
+    name: 'Coder',
+    readOnly: true,
+    override: { id: 'coder', enabled: true, profile: { name: 'Coder', language: 'en' } },
+  };
+  await act(async () => root.render(
+    <AgentEditor
+      key={builtInCoder.id}
+      agent={builtInCoder}
+      toolIds={['read_file', 'write_file']}
+      zh
+      messages={messages('zh').agentsSettings}
+      onDirtyChange={() => undefined}
+      onClose={() => undefined}
+      onOpenDefaults={() => undefined}
+      onChat={() => undefined}
+      onTuneInChat={onTuneInChat}
+      onCreateFromBaseline={onCreateFromBaseline}
+      onDelete={() => undefined}
+    />,
+  ));
   const overview = container.querySelector('#agent-panel-overview');
   expect(overview?.textContent).toContain('编程助手');
   expect(overview?.textContent).toContain('编写、调试、重构和测试软件。');
+  expect(overview?.textContent).toContain('官方内置智能体为只读基线');
+  expect(button('对话微调')).toBeUndefined();
+  expect(button('保存更改')).toBeUndefined();
+  expect(button('删除')).toBeUndefined();
+  await click(button('基于此新建'));
+  expect(onCreateFromBaseline).toHaveBeenCalledOnce();
+  expect(onTuneInChat).not.toHaveBeenCalled();
+
   await click(tab('个性'));
-  expect(container.querySelector<HTMLInputElement>('input[placeholder="例如：小助"]')?.value).toBe('Coder');
+  expect(container.querySelector('input[placeholder="例如：小助"]')).toBeNull();
+  expect(container.querySelector('[data-testid="markdown-view"]')?.textContent).toContain('Original SOUL.md');
   expect(api.update).not.toHaveBeenCalled();
 });
 
@@ -115,9 +150,9 @@ it('retains identity and all three document drafts across tabs and saves each to
   expect(documentEditor('个性与边界').value).toBe('New personality');
   await click(button('保存更改'));
   expect(api.saveFile.mock.calls).toEqual([
-    ['coder', 'SOUL.md', '---\nkeep: true\n---\nNew personality'],
-    ['coder', 'AGENTS.md', '---\nkeep: true\n---\nNew working instructions'],
-    ['coder', 'TOOLS.md', '---\nkeep: true\n---\nNew tool guidance'],
+    ['reviewer', 'SOUL.md', '---\nkeep: true\n---\nNew personality'],
+    ['reviewer', 'AGENTS.md', '---\nkeep: true\n---\nNew working instructions'],
+    ['reviewer', 'TOOLS.md', '---\nkeep: true\n---\nNew tool guidance'],
   ]);
   expect(api.update.mock.calls[0][1].profile).toEqual({ name: 'New name', language: 'custom-language' });
 });

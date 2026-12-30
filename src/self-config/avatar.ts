@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve as pathResolve } from 'node:path';
 
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../agent-catalog/id.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { AgentCatalogService } from '../agent-catalog/service.js';
 import { resolveStateDir } from '../config/paths-state.js';
@@ -282,6 +283,9 @@ export async function setAvatarFromSource(
   if (!agentId) {
     throw new Error('agentId is required when setting an Agent avatar.');
   }
+  if (isBuiltinStarterAgentId(agentId)) {
+    throw new Error(builtinAgentReadOnlyError(agentId));
+  }
   const repository = new AgentCatalogRepository();
   const current = repository.get(agentId);
   if (!current) {
@@ -427,6 +431,9 @@ export async function deleteAvatarForTarget(
   const agentId = input.agentId?.trim();
   if (!agentId) {
     throw new Error('agentId is required when deleting an Agent avatar.');
+  }
+  if (isBuiltinStarterAgentId(agentId)) {
+    throw new Error(builtinAgentReadOnlyError(agentId));
   }
   const repository = new AgentCatalogRepository();
   const current = repository.get(agentId);

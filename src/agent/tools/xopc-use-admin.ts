@@ -11,6 +11,7 @@ import {
   CapabilityResourceInputSchema,
 } from '@xopcai/gateway-contract';
 
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../../agent-catalog/id.js';
 import { AutomationCreateCapabilityInputSchema, AutomationUpdatePatchSchema } from '../../automations/capabilities/write.js';
 import { getAutomationSetup } from '../../automations/configuration-conversation.js';
 import { AutomationMcpSourceInput, prepareAutomationMcpSource } from '../../automations/mcp-source.js';
@@ -377,6 +378,7 @@ export async function handleAgent(
 ): Promise<unknown> {
   const readCommands = new Set(['list', 'get']);
   const writeCommands = new Set(['create', 'update', 'patch_profile', 'set_default', 'disable', 'delete', 'purge']);
+  const builtInProtectedCommands = new Set(['create', 'update', 'patch_profile', 'disable', 'delete', 'purge']);
   if (!readCommands.has(command) && !writeCommands.has(command)) {
     return { ok: false, error: `Unsupported agent command: ${command}` };
   }
@@ -387,6 +389,10 @@ export async function handleAgent(
     return { ok: false, error: 'idempotencyKey must be a non-empty string' };
   }
   const input = command === 'list' ? {} : fields;
+  const targetId = trimString(fields.id);
+  if (builtInProtectedCommands.has(command) && targetId && isBuiltinStarterAgentId(targetId)) {
+    throw new CapabilityError('FORBIDDEN', builtinAgentReadOnlyError(targetId));
+  }
   const caller: CapabilityContext = {
     principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
     surface: 'agent',

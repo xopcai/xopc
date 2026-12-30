@@ -48,6 +48,10 @@ function presentationFor(agentId: string): BuiltInAgentPresentation | undefined 
   return BUILT_IN_AGENT_PRESENTATIONS[normalized(agentId)];
 }
 
+export function isBuiltInBaselineAgent(agent: { id: string; readOnly?: boolean }): boolean {
+  return agent.readOnly === true || Boolean(presentationFor(agent.id));
+}
+
 export function isAssistantRecordId(agentId: string): boolean {
   return /^personal-[a-f0-9]{12}$/.test(normalized(agentId));
 }

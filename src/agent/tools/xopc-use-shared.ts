@@ -191,6 +191,10 @@ export function recoveryHintForXopcError(message: string, details: XopcUseDetail
   if (/required|missing/i.test(lower) && details.mode === 'settings' && details.command === 'patch') {
     return 'Run settings inspect first, pass { target, patch }, and set confirm:true after a Tier 2 dryRun preview.';
   }
+  if (/read-only baseline/i.test(lower) && details.mode === 'agent') {
+    const tool = details.typed ? 'xopc_agent' : 'xopc_use mode="agent"';
+    return `Built-in baseline agents cannot be mutated. Use ${tool} command="create" to create a new custom Agent, or update global defaults via xopc_settings.`;
+  }
   if (/required|missing/i.test(lower) && details.mode === 'agent' && details.command === 'patch_profile') {
     return 'Read the current agent with command="get", then pass { id, expectedRevision, patch: { name?, description?, style?, language? } }.';
   }

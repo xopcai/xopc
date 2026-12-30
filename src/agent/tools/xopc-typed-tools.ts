@@ -153,7 +153,7 @@ export function createXopcAgentTool(deps: XopcUseToolDeps): AgentToolWithMetadat
     name: 'xopc_agent',
     label: 'XOPC Agent',
     description:
-      'List, inspect, create, or update xopc Agents with typed parameters. Inspect target/revision via get first (target only the current runtime agent unless another is named), use patch_profile { id, expectedRevision, patch } for atomic identity/style/language updates preserving omitted fields, verify the saved result, and retry once on conflict. When creating an Agent, list first, omit Project/custom workspace unless requested, verify it, and explain how to open its own conversation.',
+      'List, inspect, create, or update custom xopc Agents with typed parameters. Built-in baseline Agents (`main`, `coder`) are read-only — create a new Agent when customizing from them. Inspect target/revision via get first, use patch_profile { id, expectedRevision, patch } for atomic identity/style/language updates preserving omitted fields, verify the saved result, and retry once on conflict. When creating an Agent, list first, omit Project/custom workspace unless requested, verify it, and explain how to open its own conversation.',
     parameters: XopcAgentSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',

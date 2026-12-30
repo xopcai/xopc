@@ -33,7 +33,7 @@ export function getMcpConnectionCheck(server: McpServerConfig) {
   return check as { checkedAt?: string; toolCount?: number };
 }
 export class McpDraftError extends Error {
-  constructor(public readonly status: 400 | 404 | 409 | 429 | 500, message: string) { super(message); }
+  constructor(public readonly status: 400 | 403 | 404 | 409 | 429 | 500, message: string) { super(message); }
 }
 type Draft = {
   id: string; owner: string; serverId: string; sourceServerId?: string; revision: string; workspace: string;
