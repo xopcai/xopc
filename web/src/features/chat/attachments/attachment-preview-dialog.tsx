@@ -23,6 +23,16 @@ import { interaction } from '@/lib/interaction';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
 
+function isBlockingDialog(dialog: Element, container: HTMLElement): boolean {
+  if (dialog.contains(container)) return false;
+  if (dialog.getAttribute('data-state') === 'closed') return false;
+  if (dialog.hasAttribute('hidden') || dialog.getAttribute('aria-hidden') === 'true') return false;
+  if (dialog instanceof HTMLElement && (dialog.style.display === 'none' || window.getComputedStyle(dialog).display === 'none')) {
+    return false;
+  }
+  return true;
+}
+
 export function AttachmentPreviewDialog(props: Parameters<typeof AttachmentPreviewContent>[0]) {
   const owner = useWorkspaceOwner();
   useEffect(() => {
@@ -94,7 +104,7 @@ function AttachmentPreviewContent({
       const container = containerRef.current;
       if (!container || container.closest('[inert], [aria-hidden="true"]')) return;
       if (document.querySelector('[data-file-preview-menu]')) return;
-      if (Array.from(document.querySelectorAll('[role="dialog"]')).some((dialog) => !dialog.contains(container))) return;
+      if (Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some((dialog) => isBlockingDialog(dialog, container))) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.isContentEditable || target?.closest(
         'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="slider"], [role="spinbutton"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="separator"]',

@@ -152,7 +152,16 @@ describe('attachment image gallery', () => {
       modal.remove();
     }
 
-    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
-    expect(status()).toBe('1 / 3');
+    const hiddenDialog = document.createElement('div');
+    hiddenDialog.setAttribute('role', 'dialog');
+    hiddenDialog.setAttribute('data-state', 'closed');
+    hiddenDialog.style.display = 'none';
+    document.body.append(hiddenDialog);
+    try {
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+      expect(status()).toBe('1 / 3');
+    } finally {
+      hiddenDialog.remove();
+    }
   });
 });
