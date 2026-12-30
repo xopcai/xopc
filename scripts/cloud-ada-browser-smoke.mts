@@ -69,10 +69,11 @@ export async function verifyAda(
         && ![408, 429].includes(response.status()), { timeout: 75_000 }),
     ]);
     assert(document && document.ok(), 'Ada did not load');
-    assert.equal(webEntry(await document.text()), expectedEntry, 'The browser loaded a different Web build');
     assert(ticket.ok(), `Realtime ticket returned HTTP ${ticket.status()}`);
     const composer = page.locator('[contenteditable="true"]').first();
     await composer.waitFor({ timeout: 60_000 });
+    const entry = await page.locator('script[type="module"][src^="/assets/index-"]').getAttribute('src', { timeout: 10_000 });
+    assert.equal(entry, expectedEntry, 'The browser loaded a different Web build');
     await composer.fill(prompt);
     const inputPath = `/api/sessions/${encodeURIComponent(profile.conversationId)}/inputs`;
     const [input] = await Promise.all([
