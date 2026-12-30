@@ -247,6 +247,129 @@ export async function submitCloudWaitlist(note?: string): Promise<{
   return { ok: true };
 }
 
+export type CloudEmailEntryResult =
+  | {
+      ok: true;
+      action: 'otp_sent';
+      email: string;
+      inviteValidated?: boolean;
+      code?: string;
+    }
+  | {
+      ok: true;
+      action: 'waitlist_eligible' | 'waitlist_pending' | 'waitlist_rejected';
+      email: string;
+    }
+  | {
+      ok: true;
+      action: 'revoked';
+      email: string;
+      reason?: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      errorCode?: string;
+      message?: string;
+    };
+
+export async function requestCloudEmailEntry(
+  email: string,
+  inviteCode?: string,
+): Promise<CloudEmailEntryResult> {
+  const trimmedEmail = email.trim();
+  const trimmedCode = inviteCode?.trim();
+  const res = await fetch('/api/cloud/auth/email-entry', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: trimmedEmail,
+      ...(trimmedCode ? { inviteCode: trimmedCode } : {}),
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | {
+        ok?: boolean;
+        action?: 'otp_sent' | 'waitlist_eligible' | 'waitlist_pending' | 'waitlist_rejected' | 'revoked';
+        email?: string;
+        inviteValidated?: boolean;
+        code?: string;
+        reason?: string;
+        error?: { code?: string; message?: string };
+      }
+    | null;
+  if (!res.ok || !body?.ok || !body.action) {
+    return {
+      ok: false,
+      status: res.status,
+      errorCode: body?.error?.code,
+      message: body?.error?.message,
+    };
+  }
+  if (body.action === 'otp_sent') {
+    return {
+      ok: true,
+      action: 'otp_sent',
+      email: body.email ?? trimmedEmail,
+      ...(body.inviteValidated ? { inviteValidated: true } : {}),
+      ...(body.code ? { code: body.code } : {}),
+    };
+  }
+  if (body.action === 'revoked') {
+    return {
+      ok: true,
+      action: 'revoked',
+      email: body.email ?? trimmedEmail,
+      ...(body.reason ? { reason: body.reason } : {}),
+    };
+  }
+  return {
+    ok: true,
+    action: body.action,
+    email: body.email ?? trimmedEmail,
+  };
+}
+
+export async function submitPublicCloudWaitlist(
+  email: string,
+  note?: string,
+): Promise<{
+  ok: boolean;
+  status?: 'allowed' | 'pending' | 'approved' | 'rejected';
+  errorCode?: string;
+  message?: string;
+}> {
+  const res = await fetch('/api/cloud/access/waitlist/public', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { ...getWebClientMetadataHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: email.trim(),
+      ...(note?.trim() ? { note: note.trim() } : {}),
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json().catch(() => null)) as
+    | {
+        ok?: boolean;
+        status?: 'allowed' | 'pending' | 'approved' | 'rejected';
+        error?: { code?: string; message?: string };
+      }
+    | null;
+  if (!res.ok || !body?.ok) {
+    return {
+      ok: false,
+      errorCode: body?.error?.code,
+      message: body?.error?.message,
+    };
+  }
+  return { ok: true, status: body.status };
+}
+
 let prewarmInFlight: Promise<void> | null = null;
 
 /**

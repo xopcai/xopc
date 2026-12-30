@@ -1,4 +1,4 @@
-import { CheckCircle2, KeyRound, Loader2, LogOut, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
+import { Check, KeyRound, Loader2, LogOut, Mail, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
@@ -11,7 +11,7 @@ import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 /**
- * Rendered when a user is signed in to XOPC Cloud (`VITE_XOPC_CLOUD_MODE=true`),
+ * Rendered when a user is signed in to XOPC Cloud (e.g. via Google/Apple/GitHub OAuth),
  * but the deployment is in `invite_only` launch mode and their account has not yet
  * been allowlisted/invited (or has been suspended by an administrator).
  */
@@ -27,6 +27,7 @@ export function CloudInviteGate() {
   const access = cloudBootstrap?.access;
   const isRevoked = access?.status === 'revoked';
   const [inviteCode, setInviteCode] = useState('');
+  const [inviteExpanded, setInviteExpanded] = useState(access?.waitlistStatus === 'rejected');
   const [waitlistNote, setWaitlistNote] = useState('');
   const [waitlistSubmitted, setWaitlistSubmitted] = useState(access?.waitlistStatus === 'pending');
   const [busy, setBusy] = useState<'redeem' | 'waitlist' | 'refresh' | null>(null);
@@ -34,6 +35,7 @@ export function CloudInviteGate() {
 
   const effectiveWaitlistPending = waitlistSubmitted || access?.waitlistStatus === 'pending';
   const waitlistRejected = access?.waitlistStatus === 'rejected';
+  const userEmail = cloudBootstrap?.user.email ?? '';
 
   const handleRedeem = async (event: FormEvent) => {
     event.preventDefault();
@@ -78,6 +80,7 @@ export function CloudInviteGate() {
         return;
       }
       setWaitlistSubmitted(true);
+      setInviteExpanded(false);
       await refreshCloudBootstrap();
     } catch (err) {
       setError(err instanceof Error ? err.message : (zh ? '提交失败，请重试。' : 'Request failed.'));
@@ -97,148 +100,255 @@ export function CloudInviteGate() {
   };
 
   return (
-    <div className="relative flex min-h-full flex-1 flex-col bg-surface-base">
-      <div className={`flex h-14 shrink-0 items-center justify-end px-3 sm:px-4 ${APP_CHROME_DRAG_CLASS}`}>
+    <div className="relative flex min-h-full flex-1 flex-col overflow-x-hidden bg-surface-base">
+      <div
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          backgroundImage:
+            'radial-gradient(620px 340px at 50% -30px, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 72%)',
+        }}
+        aria-hidden="true"
+      />
+
+      <div className={`relative z-10 flex h-14 shrink-0 items-center justify-end px-3 sm:px-4 ${APP_CHROME_DRAG_CLASS}`}>
         <div className={APP_CHROME_NO_DRAG_CLASS} role="group" aria-label={m.appearanceSettings.pageTitle}>
           <PreferenceSelectFields variant="toolbar" sections={['language', 'theme']} />
         </div>
       </div>
 
-      <main id="app-main-content" className="flex flex-1 flex-col items-center justify-center px-4 py-10 sm:px-6">
-        <div className="w-full max-w-md rounded-xl border border-edge bg-surface-panel p-6 shadow-popover sm:p-8">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <BrandLogo className="size-14 shrink-0" alt={m.appBrand} />
-            <h1 className="text-balance text-xl font-semibold tracking-tight text-fg">
+      <main id="app-main-content" className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6">
+        <div className="flex w-full max-w-[392px] flex-col items-center">
+          <div className="mb-6 flex max-w-[360px] flex-col items-center text-center">
+            {isRevoked ? (
+              <div className="mb-4 flex size-12 items-center justify-center rounded-[14px] bg-danger-soft text-danger" aria-hidden="true">
+                <ShieldAlert className="size-5.5" />
+              </div>
+            ) : effectiveWaitlistPending ? (
+              <div className="mb-4 flex size-12 items-center justify-center rounded-[14px] bg-success-soft text-success" aria-hidden="true">
+                <Check className="size-5.5" strokeWidth={2.2} />
+              </div>
+            ) : (
+              <div className="mb-4 flex size-12 items-center justify-center rounded-[14px] border border-edge bg-surface-panel shadow-surface">
+                <BrandLogo className="size-7 shrink-0" alt={m.appBrand} />
+              </div>
+            )}
+
+            <h1 className="text-balance text-[22px] font-semibold tracking-tight text-fg">
               {isRevoked
                 ? (zh ? '云端访问已暂停' : 'Cloud access suspended')
-                : (zh ? 'XOPC Cloud 邀请制内测' : 'XOPC Cloud Early Access')}
+                : effectiveWaitlistPending
+                  ? (zh ? '已加入白名单队列' : 'You’re on the list')
+                  : waitlistRejected
+                    ? (zh ? '暂未通过内测审核' : 'Request not approved')
+                    : (zh ? '申请加入内测白名单' : 'Request early access')}
             </h1>
-            <p className="max-w-sm text-sm leading-relaxed text-fg-muted">
+
+            <p className="mt-2 text-[13.5px] leading-relaxed text-fg-muted">
               {isRevoked
                 ? (access?.reason || (zh ? '当前账号的云端访问已被管理员暂停，如有疑问请联系支持团队。' : 'Your Cloud access has been suspended by an administrator.'))
-                : (zh
-                  ? '当前处于受邀内测阶段。请输入内测邀请码立即激活云端工作空间，或提交申请等待审核放行。'
-                  : 'XOPC Cloud is currently invite-only. Enter an invite code to unlock your workspace immediately, or join the waitlist.')}
+                : effectiveWaitlistPending
+                  ? (zh
+                    ? `审核通过后将自动为你开通，并发送邮件至 ${userEmail || '你的邮箱'}。`
+                    : `Once approved, we’ll unlock your workspace and email ${userEmail || 'you'}.`)
+                  : waitlistRejected
+                    ? (zh
+                      ? '此前的内测申请暂未通过。如持有邀请码，可直接在下方兑换激活。'
+                      : 'Your previous waitlist request wasn’t approved. You can still redeem an invite code below.')
+                    : (zh
+                      ? 'XOPC Cloud 正在分批开放，审核通过后将第一时间邮件通知你。'
+                      : 'We’re opening XOPC Cloud in waves and will email you as soon as your spot is ready.')}
             </p>
           </div>
 
-          {cloudBootstrap?.user.email ? (
-            <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-edge bg-surface-subtle px-3 py-2 text-xs text-fg-secondary">
-              <span className="truncate font-medium">{cloudBootstrap.user.email}</span>
+          <div className="w-full rounded-2xl border border-edge bg-surface-panel p-6 shadow-elevated">
+            {error ? (
+              <div className="mb-4 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger-fg" role="alert">
+                {error}
+              </div>
+            ) : null}
+
+            {isRevoked ? (
+              <div className="space-y-3">
+                {userEmail ? (
+                  <div className="flex items-center gap-2 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs text-fg-muted">
+                    <Mail className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                    <span className="truncate font-medium">{userEmail}</span>
+                  </div>
+                ) : null}
+                <Button type="button" variant="secondary" className="h-[42px] w-full rounded-[10px]" onClick={() => clearBrowserSession()}>
+                  <LogOut className="mr-1.5 size-4" aria-hidden />
+                  {zh ? '退出当前账号' : 'Sign out'}
+                </Button>
+              </div>
+            ) : effectiveWaitlistPending ? (
+              <>
+                <div className="mb-4 space-y-2.5 rounded-[11px] border border-edge-subtle bg-surface-grouped px-3.5 py-3 text-[13px]">
+                  {userEmail ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-fg-subtle">{zh ? '申请邮箱' : 'Email'}</span>
+                      <span className="truncate font-medium text-fg">{userEmail}</span>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-fg-subtle">{zh ? '当前状态' : 'Status'}</span>
+                    <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11.5px] font-medium text-warning">
+                      {zh ? '等待审核' : 'Pending review'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-[42px] w-full rounded-[10px]"
+                    disabled={busy !== null}
+                    onClick={() => void handleCheckStatus()}
+                  >
+                    {busy === 'refresh' ? (
+                      <Loader2 className="mr-1.5 size-4 animate-spin" aria-hidden />
+                    ) : (
+                      <RefreshCw className="mr-1.5 size-4" aria-hidden />
+                    )}
+                    {zh ? '检查审核状态' : 'Check approval status'}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => clearBrowserSession()}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
+                  >
+                    <LogOut className="size-3.5" aria-hidden />
+                    {zh ? '切换账号' : 'Sign out'}
+                  </button>
+                </div>
+
+                {inviteExpanded ? (
+                  <div className="mt-4 border-t border-edge-subtle pt-4">
+                    <form onSubmit={(e) => void handleRedeem(e)} className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="XOPC-XXXX-XXXX"
+                        value={inviteCode}
+                        onChange={(e) => {
+                          setInviteCode(e.target.value.toUpperCase());
+                          setError(null);
+                        }}
+                        disabled={busy !== null}
+                        className="h-9.5 min-w-0 flex-1 rounded-lg border border-edge bg-surface-grouped px-3 font-mono text-xs tracking-[0.08em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      />
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        className="h-9.5 shrink-0 px-3.5 text-xs"
+                        disabled={busy !== null || !inviteCode.trim()}
+                      >
+                        {busy === 'redeem' ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+                        {zh ? '激活' : 'Unlock'}
+                      </Button>
+                    </form>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {userEmail ? (
+                  <div className="mb-4 flex items-center justify-between gap-2.5 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
+                    <span className="inline-flex min-w-0 items-center gap-2 font-medium text-fg">
+                      <Mail className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                      <span className="truncate">{userEmail}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => clearBrowserSession()}
+                      className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-fg hover:underline"
+                    >
+                      {zh ? '切换账号' : 'Sign out'}
+                    </button>
+                  </div>
+                ) : null}
+
+                {!waitlistRejected ? (
+                  <form onSubmit={(e) => void handleWaitlist(e)} className="space-y-3.5">
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-medium text-fg-muted">
+                        {zh ? '使用场景（选填）' : 'How will you use XOPC? (optional)'}
+                      </span>
+                      <textarea
+                        rows={3}
+                        maxLength={500}
+                        placeholder={zh ? '例如：日常研究整理、代码协作、自动化任务…' : 'e.g. Research, coding workflows, personal assistant…'}
+                        value={waitlistNote}
+                        onChange={(e) => setWaitlistNote(e.target.value)}
+                        disabled={busy !== null}
+                        className="block w-full resize-none rounded-[10px] border border-edge bg-surface-grouped px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      />
+                    </label>
+                    <Button type="submit" variant="primary" className="h-[42px] w-full rounded-[10px]" disabled={busy !== null}>
+                      {busy === 'waitlist' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
+                      {zh ? '提交白名单申请' : 'Request access'}
+                    </Button>
+                  </form>
+                ) : null}
+
+                {inviteExpanded || waitlistRejected ? (
+                  <div className={waitlistRejected ? '' : 'mt-4 border-t border-edge-subtle pt-4'}>
+                    <form onSubmit={(e) => void handleRedeem(e)} className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="XOPC-XXXX-XXXX"
+                        value={inviteCode}
+                        onChange={(e) => {
+                          setInviteCode(e.target.value.toUpperCase());
+                          setError(null);
+                        }}
+                        disabled={busy !== null}
+                        className="h-9.5 min-w-0 flex-1 rounded-lg border border-edge bg-surface-grouped px-3 font-mono text-xs tracking-[0.08em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      />
+                      <Button
+                        type="submit"
+                        variant={waitlistRejected ? 'primary' : 'secondary'}
+                        className="h-9.5 shrink-0 px-3.5 text-xs"
+                        disabled={busy !== null || !inviteCode.trim()}
+                      >
+                        {busy === 'redeem' ? (
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                        ) : (
+                          <KeyRound className="mr-1 size-3.5" aria-hidden />
+                        )}
+                        {zh ? '激活' : 'Unlock'}
+                      </Button>
+                    </form>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          {!isRevoked && !waitlistRejected ? (
+            <p className="mt-4.5 flex items-center justify-center gap-1.5 text-center text-xs text-fg-subtle">
+              <span>
+                {effectiveWaitlistPending
+                  ? (zh ? '拿到了邀请码？' : 'Got an invite code?')
+                  : (zh ? '已有内测邀请码？' : 'Have an invite code?')}
+              </span>
               <button
                 type="button"
-                className="inline-flex shrink-0 items-center gap-1 text-fg-muted hover:text-fg"
-                onClick={() => clearBrowserSession()}
+                onClick={() => {
+                  setInviteExpanded((prev) => !prev);
+                  setError(null);
+                }}
+                className="font-medium text-accent-fg hover:underline"
               >
-                <LogOut className="size-3.5" aria-hidden />
-                {zh ? '切换账号' : 'Sign out'}
+                {zh ? '立即兑换' : 'Redeem now'}
               </button>
-            </div>
+            </p>
           ) : null}
-
-          {error ? (
-            <div className="mt-4 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2.5 text-sm text-fg" role="alert">
-              {error}
-            </div>
-          ) : null}
-
-          {isRevoked ? (
-            <div className="mt-6 flex flex-col items-center gap-3 rounded-lg border border-danger/30 bg-danger/5 p-4 text-center text-sm text-fg-secondary">
-              <ShieldAlert className="size-6 text-danger" aria-hidden />
-              <Button type="button" variant="secondary" className="w-full" onClick={() => clearBrowserSession()}>
-                {zh ? '退出当前账号' : 'Sign out'}
-              </Button>
-            </div>
-          ) : (
-            <>
-              <form onSubmit={(e) => void handleRedeem(e)} className="mt-6 space-y-3">
-                <label className="block text-sm font-medium text-fg">
-                  {zh ? '内测邀请码' : 'Invite code'}
-                  <input
-                    type="text"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="XOPC-XXXX-XXXX"
-                    value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    className="mt-1.5 block w-full rounded-lg border border-edge bg-surface-base px-3 py-2 text-center font-mono text-sm tracking-[0.15em] text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  />
-                </label>
-                <Button type="submit" className="w-full" disabled={busy !== null || !inviteCode.trim()}>
-                  {busy === 'redeem' ? (
-                    <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
-                  ) : (
-                    <KeyRound className="mr-2 size-4" aria-hidden />
-                  )}
-                  {zh ? '激活并进入工作空间' : 'Redeem & unlock workspace'}
-                </Button>
-              </form>
-
-              <div className="mt-6 border-t border-edge-subtle pt-5">
-                {effectiveWaitlistPending ? (
-                  <div className="space-y-3 rounded-lg border border-edge bg-surface-subtle p-3.5 text-sm">
-                    <div className="flex items-start gap-2.5">
-                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
-                      <div className="space-y-1">
-                        <p className="font-medium text-fg">
-                          {zh ? '已加入内测候补队列' : 'You are on the early-access waitlist'}
-                        </p>
-                        <p className="text-xs leading-relaxed text-fg-muted">
-                          {zh
-                            ? '管理员审核通过后即可直接进入，也可以随时在上方输入朋友分享的邀请码立即解锁。'
-                            : 'Once an administrator approves your request, click below to enter — or redeem an invite code above anytime.'}
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="w-full"
-                      disabled={busy !== null}
-                      onClick={() => void handleCheckStatus()}
-                    >
-                      {busy === 'refresh' ? (
-                        <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
-                      ) : (
-                        <RefreshCw className="mr-2 size-4" aria-hidden />
-                      )}
-                      {zh ? '检查是否已通过审核' : 'Check approval status'}
-                    </Button>
-                  </div>
-                ) : (
-                  <form onSubmit={(e) => void handleWaitlist(e)} className="space-y-3">
-                    <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
-                      <Sparkles className="size-4 text-accent" aria-hidden />
-                      <span>{zh ? '还没有邀请码？申请加入内测' : 'Need an invite? Request early access'}</span>
-                    </div>
-                    {waitlistRejected ? (
-                      <p className="text-xs text-fg-muted">
-                        {zh
-                          ? '此前的内测申请暂未通过。如持有有效邀请码，可直接在上方激活。'
-                          : 'Your previous waitlist request was not approved. You can still redeem an invite code above.'}
-                      </p>
-                    ) : (
-                      <>
-                        <textarea
-                          rows={2}
-                          maxLength={500}
-                          placeholder={zh ? '简单介绍你的使用场景或团队（选填）' : 'Briefly tell us how you plan to use XOPC (optional)'}
-                          value={waitlistNote}
-                          onChange={(e) => setWaitlistNote(e.target.value)}
-                          className="block w-full resize-none rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        />
-                        <Button type="submit" variant="secondary" className="w-full" disabled={busy !== null}>
-                          {busy === 'waitlist' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
-                          {zh ? '提交内测申请' : 'Join waitlist'}
-                        </Button>
-                      </>
-                    )}
-                  </form>
-                )}
-              </div>
-            </>
-          )}
         </div>
       </main>
     </div>
