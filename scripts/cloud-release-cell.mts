@@ -6,11 +6,12 @@ import { requiredEnv } from './cloud-ada-browser-smoke.mts';
 
 const image = 'ghcr.io/xopcai/xopc-cloud-cell';
 const digest = requiredEnv('XOPC_CLOUD_CELL_DIGEST');
-const workspaceId = requiredEnv('XOPC_ADA_SMOKE_WORKSPACE_ID');
-const endpoint = requiredEnv('XOPC_ADA_SMOKE_ENDPOINT_ID');
+const workspaceId = process.env.XOPC_ADA_SMOKE_WORKSPACE_ID?.trim();
+const endpoint = process.env.XOPC_ADA_SMOKE_ENDPOINT_ID?.trim();
 const sshConfig = requiredEnv('XOPC_RELEASE_SSH_CONFIG');
 assert(/^sha256:[0-9a-f]{64}$/.test(digest), 'Invalid Cell image digest');
-assert(/^cw_[a-zA-Z0-9_-]+:cell$/.test(endpoint) && endpoint === `cw_${workspaceId}:cell`, 'Invalid Ada canary endpoint');
+assert((!workspaceId && !endpoint) || (workspaceId && endpoint && /^cw_[a-zA-Z0-9_-]+:cell$/.test(endpoint)
+  && endpoint === `cw_${workspaceId}:cell`), 'Invalid Ada canary endpoint');
 
 interface RolloutInfo {
   configuredImage: string;
@@ -32,8 +33,8 @@ function admin<T>(operation: 'stats' | 'refresh' | 'inspect' | 'hibernate' | 'up
   return JSON.parse(output) as T;
 }
 
-function inspectCanary(): Sandbox {
-  const { sandbox } = admin<{ sandbox: Sandbox }>('inspect', endpoint);
+function inspectCanary(cell: string): Sandbox {
+  const { sandbox } = admin<{ sandbox: Sandbox }>('inspect', cell);
   assert.equal(sandbox.workspaceId, workspaceId, 'Cell is outside the dedicated smoke workspace');
   assert(sandbox.backingNodeId && sandbox.providerVolumeId, 'The canary must have a provisioned Machine and volume');
   assert(['online', 'wakeable'].includes(sandbox.lifecycle), `Canary Cell is ${sandbox.lifecycle}`);
@@ -45,9 +46,8 @@ assert(mode === 'preflight' || mode === 'upgrade', 'Expected preflight or upgrad
 const stats = admin<{ imageRollout: RolloutInfo | null; rolloutPaused: { paused: boolean } }>('stats');
 assert.equal(stats.imageRollout?.configuredImage, `${image}:latest`, 'Cloud Edge must track the coordinated Cell image');
 assert.equal(stats.rolloutPaused.paused, false, 'Cloud Cell rollout is paused');
-let sandbox = inspectCanary();
-
 if (mode === 'preflight') {
+  if (endpoint) inspectCanary(endpoint);
   const { imageRollout } = admin<{ imageRollout: RolloutInfo | null }>('refresh');
   assert.equal(imageRollout?.resolvedDigest, digest, 'Cloud Edge and the registry disagree on the current image');
 } else {
@@ -59,14 +59,18 @@ if (mode === 'preflight') {
     await delay(3000);
   }
   assert.equal(observedDigest, digest, 'Cloud Edge did not pick up the promoted Cell image');
-  if (sandbox.imageDigest !== digest) {
-    if (sandbox.lifecycle === 'online') {
-      admin('hibernate', endpoint);
-      sandbox = inspectCanary();
+  if (endpoint) {
+    let sandbox = inspectCanary(endpoint);
+    if (sandbox.imageDigest !== digest) {
+      if (sandbox.lifecycle === 'online') {
+        admin('hibernate', endpoint);
+        sandbox = inspectCanary(endpoint);
+      }
+      assert.equal(sandbox.lifecycle, 'wakeable', 'Canary must hibernate before upgrade');
+      const result = admin<{ toDigest: string | null }>('upgrade', endpoint);
+      assert.equal(result.toDigest, digest, 'Canary did not receive the promoted image');
     }
-    assert.equal(sandbox.lifecycle, 'wakeable', 'Canary must hibernate before upgrade');
-    const result = admin<{ toDigest: string | null }>('upgrade', endpoint);
-    assert.equal(result.toDigest, digest, 'Canary did not receive the promoted image');
   }
-  console.log('Cloud Edge and the Ada canary confirmed the promoted Cell digest');
+  console.log(endpoint ? 'Cloud Edge and the Ada canary confirmed the promoted Cell digest'
+    : 'Cloud Edge confirmed the desired Cell digest for rolling upgrades');
 }
