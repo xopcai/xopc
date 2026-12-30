@@ -170,12 +170,12 @@ export function CloudInviteGate() {
             {isRevoked ? (
               <div className="space-y-3">
                 {userEmail ? (
-                  <div className="flex items-center gap-2 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs text-fg-muted">
+                  <div className="flex items-center gap-2 rounded-lg border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs text-fg-muted">
                     <Mail className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                     <span className="truncate font-medium">{userEmail}</span>
                   </div>
                 ) : null}
-                <Button type="button" variant="secondary" className="h-[42px] w-full rounded-[10px]" onClick={() => clearBrowserSession()}>
+                <Button type="button" variant="secondary" className="h-[42px] w-full rounded-lg" onClick={() => clearBrowserSession()}>
                   <LogOut className="mr-1.5 size-4" aria-hidden />
                   {zh ? '退出当前账号' : 'Sign out'}
                 </Button>
@@ -201,7 +201,7 @@ export function CloudInviteGate() {
                   <Button
                     type="button"
                     variant="secondary"
-                    className="h-[42px] w-full rounded-[10px]"
+                    className="h-[42px] w-full rounded-lg"
                     disabled={busy !== null}
                     onClick={() => void handleCheckStatus()}
                   >
@@ -255,7 +255,7 @@ export function CloudInviteGate() {
             ) : (
               <>
                 {userEmail ? (
-                  <div className="mb-4 flex items-center justify-between gap-2.5 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
+                  <div className="mb-4 flex items-center justify-between gap-2.5 rounded-lg border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
                     <span className="inline-flex min-w-0 items-center gap-2 font-medium text-fg">
                       <Mail className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                       <span className="truncate">{userEmail}</span>
@@ -283,10 +283,10 @@ export function CloudInviteGate() {
                         value={waitlistNote}
                         onChange={(e) => setWaitlistNote(e.target.value)}
                         disabled={busy !== null}
-                        className="block w-full resize-none rounded-[10px] border border-edge bg-surface-grouped px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                        className="block w-full resize-none rounded-lg border border-edge bg-surface-grouped px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
                       />
                     </label>
-                    <Button type="submit" variant="primary" className="h-[42px] w-full rounded-[10px]" disabled={busy !== null}>
+                    <Button type="submit" variant="primary" className="h-[42px] w-full rounded-lg" disabled={busy !== null}>
                       {busy === 'waitlist' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
                       {zh ? '提交白名单申请' : 'Request access'}
                     </Button>

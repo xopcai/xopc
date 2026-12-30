@@ -365,12 +365,12 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(library).toContain('.disableSwipe(this.rootTab)');
     expect(library).toContain("titleMenuId: 'space-scope-menu'");
 
-    // Top-tabbed workspace, schedule, and reference views support horizontal swipe tab switching
+    // Workspace uses header dropdown filters, while schedule and reference views support horizontal swipe tab switching
     const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView.ets', import.meta.url), 'utf8');
     const schedule = readFileSync(new URL('../entry/src/main/ets/view/ChatScheduleSheet.ets', import.meta.url), 'utf8');
     const chatContext = readFileSync(new URL('../entry/src/main/ets/view/ChatContext.ets', import.meta.url), 'utf8');
-    expect(workspace).toContain('Swiper(this.filterPager)');
-    expect(workspace).toContain('pagerProgress: this.pagerProgress');
+    expect(workspace).toContain("titleMenuId: this.section + '-filter-menu'");
+    expect(workspace).toContain('titleOptions: this.headerFilterOptions()');
     expect(workspace).toContain("id('automation-filter-button')");
     expect(workspace).toContain("id('automation-filter-menu')");
     expect(schedule).toContain("id('chat-schedule-pager')");

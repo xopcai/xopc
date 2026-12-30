@@ -77,7 +77,7 @@ export async function setPrimaryModel(
   if (prep.data.changed) service.updateDefaults(prep.data.defaults);
   const agent = repository.get(catalog.defaultAgentId);
   if (agent && agent.workspace !== workspacePath) {
-    await service.update(catalog.defaultAgentId, { workspace: workspacePath });
+    await service.bindWorkspace(catalog.defaultAgentId, workspacePath);
   }
   return modelRef.startsWith('xopc-cloud/') ? setupCloudCapabilities(config) : config;
 }

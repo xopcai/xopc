@@ -33,6 +33,7 @@ import {
   XopcListSkeleton,
   XopcPageBottomSearchBar,
   XopcPageHeader,
+  XopcPageTitleOption,
   XopcPaginationFooter,
 } from './MobileComponents';
 import { automationCronLabel } from '../common/workspaceProtocol';

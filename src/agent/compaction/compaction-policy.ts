@@ -1,5 +1,6 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 
+import type { EffectiveAgentConfig } from '../../agent-config/index.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { normalizeAgentId } from '../../agent-catalog/id.js';
 import { extractProfileAgentId, resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
@@ -51,6 +52,7 @@ export function resolveCompactionModelSelection(params: {
   policy: ResolvedCompactionPolicy;
   conversationId: string;
   activeModel: Model<Api>;
+  effectiveModels?: Partial<EffectiveAgentConfig['models']>;
 }): { summaryModel: Model<Api>; fallbackModels: Model<Api>[] } {
   const activeRef = `${params.activeModel.provider}/${params.activeModel.id}`;
   if (params.policy.model) {
@@ -62,28 +64,33 @@ export function resolveCompactionModelSelection(params: {
     };
   }
 
-  if (isXopcDatabaseOpen()) {
+  let models = params.effectiveModels;
+  if (!models && isXopcDatabaseOpen()) {
     try {
       const catalog = new AgentCatalogRepository();
       const agentId = extractProfileAgentId(params.conversationId);
       const hasAgent = catalog.snapshot().agents.some(
         entry => entry.enabled !== false && normalizeAgentId(entry.id) === normalizeAgentId(agentId),
       );
-      const models = hasAgent
+      models = hasAgent
         ? resolveEffectiveAgentConfigForAgent(agentId).config.models
         : catalog.getSettings().defaults.models;
-      const candidateRef = models.background?.primary ?? models.intents.fast?.primary;
-      if (candidateRef && candidateRef !== activeRef) {
-        const candidateModel = resolveModel(candidateRef) as Model<Api>;
-        if (isProviderConfiguredSync(candidateModel.provider)) {
-          return {
-            summaryModel: candidateModel,
-            fallbackModels: [params.activeModel],
-          };
-        }
+    } catch {
+      // Fall back to active turn model when catalog lookup is unavailable.
+    }
+  }
+  const candidateRef = models?.background?.primary ?? models?.intents?.fast?.primary;
+  if (candidateRef && candidateRef !== activeRef) {
+    try {
+      const candidateModel = resolveModel(candidateRef) as Model<Api>;
+      if (isProviderConfiguredSync(candidateModel.provider)) {
+        return {
+          summaryModel: candidateModel,
+          fallbackModels: [params.activeModel],
+        };
       }
     } catch {
-      // Fall back to active turn model when catalog or model lookup is unavailable.
+      // Fall back to active turn model when model lookup is unavailable.
     }
   }
 

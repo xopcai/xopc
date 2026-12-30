@@ -97,6 +97,31 @@ export class AgentCatalogService {
     return this.repository.update(agentId, revision, next);
   }
 
+  /** Internal workspace binding used by bootstrap and onboarding flows, including the built-in default Agent. */
+  async bindWorkspace(agentIdRaw: string, workspace: string): Promise<StoredAgent> {
+    const agentId = normalizeAgentId(agentIdRaw);
+    const current = this.repository.get(agentId);
+    if (!current) throw new Error(`Agent "${agentId}" not found`);
+    const {
+      revision,
+      provisioningState: _state,
+      provisioningError: _error,
+      sourceKind: _sourceKind,
+      storePackageName: _storePkg,
+      storeVersion: _storeVer,
+      storeSourceHash: _storeHash,
+      storeManifestJson: _storeManifest,
+      customized: _customized,
+      createdAt: _created,
+      updatedAt: _updated,
+      deletedAt: _deleted,
+      ...entry
+    } = current;
+    const next = { ...entry, workspace, id: agentId } as AgentEntry;
+    await this.provision(next);
+    return this.repository.update(agentId, revision, next);
+  }
+
   /** Remove data for an Agent that has already been deleted from the catalog. */
   async purgeEntryData(entry: AgentEntry, defaultAgentId: string): Promise<void> {
     if (entry.id === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(entry.id)) throw new Error(builtinAgentReadOnlyError(entry.id));
