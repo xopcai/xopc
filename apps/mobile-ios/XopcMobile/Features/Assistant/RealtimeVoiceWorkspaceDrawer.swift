@@ -144,26 +144,40 @@ struct RealtimeVoiceApprovalCardView: View {
             .accessibilityIdentifier("voice-approval-safety-guard")
 
             HStack(spacing: 10) {
-                Button(AppLocalization.string("允许继续", locale: locale)) {
-                    onDecision(true)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(approval.riskLevel == .high ? mobileTheme.danger : mobileTheme.action)
-                .disabled(isSubmitting)
-                .accessibilityIdentifier("voice-approval-approve")
-
-                Button(AppLocalization.string("拒绝", locale: locale)) {
+                Button {
                     onDecision(false)
+                } label: {
+                    Text(AppLocalization.string("拒绝", locale: locale))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(12)))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .disabled(isSubmitting)
                 .accessibilityIdentifier("voice-approval-deny")
 
-                Spacer(minLength: 0)
+                Button {
+                    onDecision(true)
+                } label: {
+                    Text(AppLocalization.string("允许继续", locale: locale))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(approval.riskLevel == .high ? Color.white : mobileTheme.onAction)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(
+                            approval.riskLevel == .high ? mobileTheme.danger : mobileTheme.action,
+                            in: .rect(cornerRadius: mobileTheme.corner(12))
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting)
+                .accessibilityIdentifier("voice-approval-approve")
             }
         }
-        .padding(14)
-        .background(approval.riskLevel == .high ? mobileTheme.dangerSoft : mobileTheme.panel, in: .rect(cornerRadius: 18))
+        .padding(16)
+        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(20)))
         .accessibilityIdentifier("voice-approval-card")
     }
 
@@ -461,28 +475,141 @@ struct RealtimeVoiceWorkspaceDrawer: View {
 }
 
 struct RealtimeVoiceOrbView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     let tint: Color
     let muted: Bool
     let activePulse: Bool
     let energetic: Bool
+    var diameter: CGFloat = 196
+    var showRipple: Bool = true
+    var showMuteGlyph: Bool = true
 
     var body: some View {
         TimelineView(.animation(paused: !activePulse)) { timeline in
-            let period = 1.5
-            let angle = (timeline.date.timeIntervalSinceReferenceDate / period) * (.pi * 2)
-            let wave = activePulse ? CGFloat((sin(angle) + 1) * 0.5) : 0
-            let outerScale: CGFloat = activePulse ? (0.96 + wave * (energetic ? 0.22 : 0.12)) : 1.0
-            let middleScale: CGFloat = activePulse ? (0.98 + wave * (energetic ? 0.13 : 0.07)) : 1.0
+            let elapsed = activePulse ? timeline.date.timeIntervalSinceReferenceDate : 0
+            let speed: Double = energetic ? 2.4 : 1.15
+            let phase = elapsed * speed
+            let breathe = activePulse ? CGFloat((sin(phase) + 1) * 0.5) : 0
+            let haloColor = muted ? mobileTheme.input : mobileTheme.accentSoft
 
             ZStack {
-                Circle().fill(tint.opacity(energetic ? 0.14 : 0.08)).frame(width: 212, height: 212).scaleEffect(outerScale)
-                Circle().fill(tint.opacity(energetic ? 0.22 : 0.14)).frame(width: 184, height: 184).scaleEffect(middleScale)
-                Circle().fill(tint.opacity(0.16)).frame(width: 156, height: 156)
-                Image(systemName: muted ? "mic.slash" : "waveform")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(tint)
-                    .symbolEffect(.variableColor.iterative, isActive: activePulse && energetic)
+                Canvas { context, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let radius = min(size.width, size.height) / 2
+
+                    // Atmospheric soft mist halo
+                    let haloScale: CGFloat = activePulse ? (0.94 + breathe * (energetic ? 0.12 : 0.06)) : 0.96
+                    let haloRadius = radius * 0.94 * haloScale
+                    let haloRect = CGRect(
+                        x: center.x - haloRadius,
+                        y: center.y - haloRadius,
+                        width: haloRadius * 2,
+                        height: haloRadius * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: haloRect),
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                haloColor.opacity(muted ? 0.55 : (energetic ? 0.92 : 0.72)),
+                                haloColor.opacity(0.0)
+                            ]),
+                            center: center,
+                            startRadius: radius * 0.18,
+                            endRadius: haloRadius
+                        )
+                    )
+
+                    // Subtle expanding acoustic ripple
+                    if activePulse && !muted && showRipple && diameter >= 120 {
+                        let rippleProgress = CGFloat((elapsed * (energetic ? 0.52 : 0.28)).truncatingRemainder(dividingBy: 1.0))
+                        let rippleRadius = radius * (0.54 + rippleProgress * 0.42)
+                        let rippleRect = CGRect(
+                            x: center.x - rippleRadius,
+                            y: center.y - rippleRadius,
+                            width: rippleRadius * 2,
+                            height: rippleRadius * 2
+                        )
+                        context.stroke(
+                            Path(ellipseIn: rippleRect),
+                            with: .color(tint.opacity(Double(1 - rippleProgress) * (energetic ? 0.34 : 0.18))),
+                            lineWidth: 1.5
+                        )
+                    }
+
+                    // Organic fluid secondary lobe
+                    let amp = radius * (muted ? 0.015 : (energetic ? 0.065 : 0.032))
+                    let baseR = radius * (0.54 + breathe * (energetic ? 0.045 : 0.02))
+                    let outerPath = fluidBlobPath(
+                        center: center,
+                        baseRadius: baseR * 1.12,
+                        amplitude: amp * 1.15,
+                        phase: phase * 0.85 + 0.5
+                    )
+                    context.fill(
+                        outerPath,
+                        with: .color(tint.opacity(muted ? 0.22 : (energetic ? 0.34 : 0.22)))
+                    )
+
+                    // Sculpted luminous primary fluid body (stays luminous in both Light and Dark mode)
+                    let bodyPath = fluidBlobPath(
+                        center: center,
+                        baseRadius: baseR,
+                        amplitude: amp * 0.82,
+                        phase: -phase * 1.05 + 2.1
+                    )
+                    let highlightCenter = CGPoint(
+                        x: center.x - radius * 0.16 + CGFloat(cos(phase * 0.6)) * radius * 0.04,
+                        y: center.y - radius * 0.18 + CGFloat(sin(phase * 0.7)) * radius * 0.04
+                    )
+                    context.fill(
+                        bodyPath,
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                Color.white.opacity(muted ? 0.24 : 0.62),
+                                tint.opacity(muted ? 0.44 : (energetic ? 0.88 : 0.78)),
+                                tint.opacity(muted ? 0.60 : 0.96)
+                            ]),
+                            center: highlightCenter,
+                            startRadius: radius * 0.04,
+                            endRadius: baseR * 1.15
+                        )
+                    )
+                }
+
+                if muted && showMuteGlyph {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.system(size: max(14, diameter * 0.18), weight: .medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                }
+            }
+            .frame(width: diameter, height: diameter)
+        }
+    }
+
+    private func fluidBlobPath(
+        center: CGPoint,
+        baseRadius: CGFloat,
+        amplitude: CGFloat,
+        phase: Double
+    ) -> Path {
+        var path = Path()
+        let steps = 64
+        for step in 0...steps {
+            let theta = (Double(step) / Double(steps)) * (.pi * 2)
+            let w1 = sin(theta * 3 + phase) * Double(amplitude)
+            let w2 = cos(theta * 2 - phase * 0.72) * Double(amplitude) * 0.6
+            let r = baseRadius + CGFloat(w1 + w2)
+            let point = CGPoint(
+                x: center.x + CGFloat(cos(theta)) * r,
+                y: center.y + CGFloat(sin(theta)) * r
+            )
+            if step == 0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
             }
         }
+        path.closeSubpath()
+        return path
     }
 }
