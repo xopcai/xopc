@@ -2,16 +2,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { resolveStateDir } from '../config/paths-state.js';
-import { runProcess } from '../process/run-process.js';
+import { resolveStateDir } from '../../config/paths-state.js';
+import { runProcess } from '../../process/run-process.js';
 import {
   buildResticExcludeFileContent,
   CLOUD_CELL_STATE_INITIALIZED_MARKER,
   CLOUD_CELL_STATE_LAST_PRUNE_MARKER,
   readTenantWorkspaceIgnorePatterns,
-} from '../storage/state-sync-exclusions.js';
-import { createLogger } from '../utils/logger.js';
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
+} from '../../storage/state-sync-exclusions.js';
+import { createLogger } from '../../utils/logger.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
 
 const log = createLogger('Gateway:CloudStateSync');
 

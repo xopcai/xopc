@@ -1,5 +1,5 @@
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
-import type { EndpointRegistry } from '../endpoint-tools/registry.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
+import type { EndpointRegistry } from '../../endpoint-tools/registry.js';
 
 export const CLOUD_CELL_COMPANION_HINT_HEADER = 'x-xopc-companion-hint';
 

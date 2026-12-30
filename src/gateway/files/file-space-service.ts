@@ -1,5 +1,5 @@
-import type { FileSpaceService } from '../files/file-service.js';
-import { createWorkspaceFileSpaceService } from '../files/workspace-file-spaces.js';
+import type { FileSpaceService } from '../../files/file-service.js';
+import { createWorkspaceFileSpaceService } from '../../files/workspace-file-spaces.js';
 
 type GatewayFileSpaceHost = {
   currentConfig: ConstructorParameters<typeof FileSpaceService>[0] extends () => infer T ? T : never;

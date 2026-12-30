@@ -37,7 +37,7 @@ import { SHARE_CONFIG_DEFAULTS } from '../../../../share/share-types.js';
 import { resolveShareUrl, resolveSiteShareUrl } from '../../../../share/share-url.js';
 import { resolveSiteShareConfig } from '../../../../share/site-share-config.js';
 import { getSiteShareStore } from '../../../../share/site-share-store.js';
-import { getGatewayFileSpaceService } from '../../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../../files/file-space-service.js';
 import { resolveScopedMediaReference } from '../../../media-access.js';
 import { cloudCellUnavailableResponse } from '../../../security/cloud-cell-guard.js';
 import { isCloudCellMode } from '../../../security/cloud-edge-assertion.js';

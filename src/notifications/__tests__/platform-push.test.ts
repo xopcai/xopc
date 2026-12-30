@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   __resetCloudCellModelAuthForTests,
   ingestCloudCellModelToken,
-} from '../../gateway/cloud-cell-model-auth.js';
+} from '../../gateway/cloud-cell/cloud-cell-model-auth.js';
 import { getProviderAuthService } from '../../providers/provider-auth-service.js';
 import {
   registerPlatformPushDevice,

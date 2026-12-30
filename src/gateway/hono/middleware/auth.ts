@@ -21,7 +21,7 @@ import {
 } from '../../rate-limit/index.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
 import { EDGE_ASSERTION_HEADER, verifyCloudEdgeAssertion } from '../../security/cloud-edge-assertion.js';
-import { ensureCloudCellCatalogWarm } from '../../cloud-cell-catalog-warm.js';
+import { ensureCloudCellCatalogWarm } from '../../cloud-cell/cloud-cell-catalog-warm.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
   CLOUD_CELL_MODEL_TOKEN_HEADER,
@@ -29,11 +29,11 @@ import {
   CLOUD_CELL_SHARE_URL_HEADER,
   ingestCloudCellModelToken,
   ingestCloudCellShareToken,
-} from '../../cloud-cell-model-auth.js';
+} from '../../cloud-cell/cloud-cell-model-auth.js';
 import {
   CLOUD_CELL_COMPANION_HINT_HEADER,
   ingestCloudCellCompanionHint,
-} from '../../cloud-cell-companion-hint.js';
+} from '../../cloud-cell/cloud-cell-companion-hint.js';
 import { authorizeTrustedProxy } from '../../trusted-proxy.js';
 import {
   authenticateDeviceAccessToken,

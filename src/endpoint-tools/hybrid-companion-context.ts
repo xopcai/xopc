@@ -3,7 +3,7 @@ import { DESKTOP_CHROME_CONTROL_TOOL_NAME } from '@xopcai/browser-control-contra
 import {
   getCloudCellCompanionHints,
   type CloudCellCompanionDeviceHint,
-} from '../gateway/cloud-cell-companion-hint.js';
+} from '../gateway/cloud-cell/cloud-cell-companion-hint.js';
 import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import type { EndpointToolRuntime } from './runtime.js';
 

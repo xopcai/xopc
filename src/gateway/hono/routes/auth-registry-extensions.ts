@@ -26,7 +26,7 @@ import { z } from 'zod';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { localAppDelegationCaller } from '../../security/local-app-delegation-access.js';
 import { assertResourceRequest, localAppConnectorOptions, readAppResourceRequest, resolveAppResourceRequest } from '../../../local-apps/p1-services.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 
 
 function hasNonEmptyConfigSchema(schema: unknown): boolean {

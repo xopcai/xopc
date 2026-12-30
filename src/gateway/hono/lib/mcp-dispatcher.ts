@@ -3,7 +3,7 @@ import { registerMcpProductTools } from '../../../mcp/product-tools.js';
 import { findRemoteMcpGrantByConnectionId } from '../../../mcp/remote-grants.js';
 import { getUiSurface } from '../../../storage/sqlite/ui-surface-repository.js';
 import { buildUiSurfaceStateSnapshot } from '../../../ui-surface/surface-service.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import type { GatewayService } from '../../service.js';
 import { createGatewayProductDispatcher } from '../routes/capability-operations.js';
 import { createDefaultMcpAppRuntimeBridge } from '../routes/mcp-apps.js';

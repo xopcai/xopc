@@ -17,7 +17,7 @@ import { getTunnelService } from '../tunnel/tunnel-service.js';
 import { loadTunnelState } from '../tunnel/tunnel-state.js';
 import { getP2pLinkService } from '../p2p-link/p2p-link-service.js';
 import { isLegacyTunnelHost, markP2pUpgrade, markTunnelUpgrade, P2P_INGRESS, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
-import { CloudCellControlServer } from './cloud-cell-control.js';
+import { CloudCellControlServer } from './cloud-cell/cloud-cell-control.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 
 export interface GatewayServerConfig {

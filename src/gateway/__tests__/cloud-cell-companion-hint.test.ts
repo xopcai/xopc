@@ -5,7 +5,7 @@ import {
   getCloudCellCompanionHints,
   ingestCloudCellCompanionHint,
   waitForExpectedCloudCompanions,
-} from '../cloud-cell-companion-hint.js';
+} from '../cloud-cell/cloud-cell-companion-hint.js';
 import type { EndpointConnectionSnapshot, EndpointRegistry } from '../../endpoint-tools/registry.js';
 
 function encodeHint(devices: unknown[]): string {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearCloudCellCompanionHintsForTests,
   ingestCloudCellCompanionHint,
-} from '../../../gateway/cloud-cell-companion-hint.js';
+} from '../../../gateway/cloud-cell/cloud-cell-companion-hint.js';
 import { buildHybridCompanionPromptContext } from '../../../endpoint-tools/hybrid-companion-context.js';
 import { createCompanionProjectTools } from '../companion-project-tools.js';
 import type { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';

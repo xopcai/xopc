@@ -4,16 +4,16 @@ import type {
   SessionContextItemCategory,
 } from '@xopcai/gateway-contract';
 
-import { resolveEffectiveModelIntents, resolveModelSelector } from '../config/agent-model-intents.js';
-import type { Config } from '../config/schema.js';
-import { extractExternalLinksFromMessages, parseExternalLink } from '../projects/context-link-parser.js';
-import { ProjectContextRepository, type SaveProjectContextInput } from '../projects/project-context-repository.js';
-import { resolveModel } from '../providers/index.js';
-import { completeWithResolvedCredentials } from '../providers/model-call.js';
-import { getSessionConfig } from '../storage/sqlite/config-repository.js';
-import { getCurrentTranscriptId, getSessionMetadata } from '../storage/sqlite/session-repository.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { createLogger } from '../utils/logger.js';
+import { resolveEffectiveModelIntents, resolveModelSelector } from '../../config/agent-model-intents.js';
+import type { Config } from '../../config/schema.js';
+import { extractExternalLinksFromMessages, parseExternalLink } from '../../projects/context-link-parser.js';
+import { ProjectContextRepository, type SaveProjectContextInput } from '../../projects/project-context-repository.js';
+import { resolveModel } from '../../providers/index.js';
+import { completeWithResolvedCredentials } from '../../providers/model-call.js';
+import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
+import { getCurrentTranscriptId, getSessionMetadata } from '../../storage/sqlite/session-repository.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { createLogger } from '../../utils/logger.js';
 import {
   applyCuratedSessionContext,
   listDismissedSessionContextTargets,

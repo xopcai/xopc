@@ -34,7 +34,7 @@ import {
   listSessionContextItems,
   removeSessionContextItem,
   upsertSessionContextItem,
-} from '../../gateway/session-context-items.js';
+} from '../../gateway/session-context/session-context-items.js';
 import { localAppCapabilities } from '../../local-apps/capabilities/runtime.js';
 import type { NoteKind, NoteStatus } from '../../notes/index.js';
 

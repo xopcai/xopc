@@ -36,7 +36,7 @@ import {
 } from '../../../../share/hosted-session-share.js';
 import { publishHostedStaticSite } from '../../../../share/hosted-static-site-publish.js';
 import type { HostedStaticSitePublicationBuilder } from '../../../../share/hosted-static-site-publication.js';
-import { getGatewayFileSpaceService } from '../../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../../files/file-space-service.js';
 import { resolveScopedMediaReference } from '../../../media-access.js';
 import type { GatewayService } from '../../../service.js';
 import { defineGatewayRoute } from '../define-route.js';

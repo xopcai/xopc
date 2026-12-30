@@ -8,8 +8,8 @@ import type {
   SessionContextItemKind,
 } from '@xopcai/gateway-contract';
 
-import { normalizeContextItemInput, type SaveProjectContextInput } from '../projects/project-context-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { normalizeContextItemInput, type SaveProjectContextInput } from '../../projects/project-context-repository.js';
+import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 
 const MAX_SESSION_CONTEXT_ITEMS = 30;
 const MAX_DISMISSED_TARGETS = 100;

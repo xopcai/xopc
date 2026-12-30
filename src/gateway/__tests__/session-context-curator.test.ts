@@ -9,9 +9,9 @@ import { ConfigSchema } from '../../config/schema.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
-import { SessionContextCuratorService } from '../session-context-curator.js';
-import { dismissSessionContextTarget, upsertSessionContextItem } from '../session-context-items.js';
-import { getSessionContextSummary } from '../session-context-summary.js';
+import { SessionContextCuratorService } from '../session-context/session-context-curator.js';
+import { dismissSessionContextTarget, upsertSessionContextItem } from '../session-context/session-context-items.js';
+import { getSessionContextSummary } from '../session-context/session-context-summary.js';
 
 describe('SessionContextCuratorService', () => {
   let directory: string;

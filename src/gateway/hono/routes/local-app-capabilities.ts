@@ -11,7 +11,7 @@ import { localAppCapabilities } from '../../../local-apps/capabilities/runtime.j
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { localAppDelegationCaller } from '../../security/local-app-delegation-access.js';
 import { registerLocalAppRunStreams } from './local-app-run-streams.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import type { Config } from '../../../config/schema.js';
 
 const Digest = z.string().regex(/^[a-f0-9]{64}$/);

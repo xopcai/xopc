@@ -13,12 +13,12 @@ import {
   cloudCellActivityMiddleware,
   createCloudCellControlApp,
   defaultNextWakeAtMs,
-} from '../cloud-cell-control.js';
+} from '../cloud-cell/cloud-cell-control.js';
 import {
   __resetCloudCellModelAuthForTests,
   getCloudCellModelRouterUrl,
   getCloudCellOAuthTokenRecord,
-} from '../cloud-cell-model-auth.js';
+} from '../cloud-cell/cloud-cell-model-auth.js';
 
 describe('Cloud Cell internal control plane & two-phase quiesce', () => {
   it('reports liveness, readiness, status, blocks quiesce when active runs exist unless forced, and checkpoints WAL', async () => {

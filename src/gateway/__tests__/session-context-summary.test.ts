@@ -27,7 +27,7 @@ import { gatewayScopes } from '../hono/middleware/scopes.js';
 import { setGatewayPrincipal } from '../security/gateway-principal.js';
 import type { GatewayScope } from '../security/gateway-scopes.js';
 import type { GatewayService } from '../service.js';
-import { getSessionContextSummary } from '../session-context-summary.js';
+import { getSessionContextSummary } from '../session-context/session-context-summary.js';
 
 describe('session context summary', () => {
   let directory: string;

@@ -81,9 +81,9 @@ import {
   ensureCloudCellCapabilitiesConfigured,
   ensureCloudCellCatalogWarm,
   registerCloudCellCapabilitySetupRunner,
-} from './cloud-cell-catalog-warm.js';
-import { CloudStateSyncService } from './cloud-cell-state-sync.js';
-import type { CloudCellRuntimeHooks } from './cloud-cell-control.js';
+} from './cloud-cell/cloud-cell-catalog-warm.js';
+import { CloudStateSyncService } from './cloud-cell/cloud-cell-state-sync.js';
+import type { CloudCellRuntimeHooks } from './cloud-cell/cloud-cell-control.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { BrowserPreviewRuntime } from '../realtime/browser-preview.js';
 import { RealtimeRuntime } from '../realtime/runtime.js';
@@ -148,7 +148,7 @@ import {
   type ResolvedGatewayAuth,
 } from './auth.js';
 import { registerClarificationChannelRuntime } from './clarify-runtime.js';
-import { getGatewayFileSpaceService } from './file-space-service.js';
+import { getGatewayFileSpaceService } from './files/file-space-service.js';
 import { resolveEffectiveGatewayPort } from './host.js';
 import { resolveReverseProxyPublicUrl } from './public-url.js';
 import { buckets, isGatewayStrictSecurityEnabled } from './rate-limit/index.js';
