@@ -21,6 +21,7 @@ function makeCfg(wecom: Record<string, unknown>): Config {
 describe('WeCom channel capabilities', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     setChannelRealtimeEventPublisher(undefined);
   });
 
@@ -170,6 +171,38 @@ describe('WeCom channel capabilities', () => {
       connected: true,
       streamingEnabled: true,
     });
+  });
+
+  it('doctor skips unconfigured or disabled channel without warning', async () => {
+    vi.stubEnv('WECOM_BOT_ID', '');
+    vi.stubEnv('WECOM_SECRET', '');
+
+    const plugin = new WeComChannelPlugin();
+    const unconfigured = await plugin.doctor.check({ cfg: {} as Config });
+    expect(unconfigured).toEqual([
+      expect.objectContaining({
+        id: 'wecom.config',
+        status: 'skip',
+      }),
+    ]);
+
+    const disabledRoot = await plugin.doctor.check({ cfg: makeCfg({ enabled: false }) });
+    expect(disabledRoot).toEqual([
+      expect.objectContaining({
+        id: 'wecom.config',
+        status: 'skip',
+      }),
+    ]);
+
+    const disabledAccount = await plugin.doctor.check({
+      cfg: makeCfg({ enabled: false, botId: 'bot-1', secret: 'sec-1' }),
+    });
+    expect(disabledAccount).toEqual([
+      expect.objectContaining({
+        id: 'wecom.account.default.enabled',
+        status: 'skip',
+      }),
+    ]);
   });
 
   it('doctor reports missing credentials as unhealthy', async () => {

@@ -22,6 +22,7 @@ import { loadEnterpriseMedia } from '@xopcai/xopc/channels/enterprise/media.js';
 import { WeComConfigSchema } from './schema/config-schema.js';
 import {
   DEFAULT_WECOM_ACCOUNT_ID,
+  getWeComConfig,
   listWeComAccountIds,
   resolveWeComAccount,
   resolveWeComPairingPaths,
@@ -429,8 +430,20 @@ export class WeComChannelPlugin implements ChannelPlugin<ResolvedWeComAccount> {
 
   doctor: ChannelDoctorAdapter = {
     check: async ({ cfg }): Promise<ChannelDoctorCheckResult[]> => {
+      const root = getWeComConfig(cfg);
       const ids = listWeComAccountIds(cfg);
       if (ids.length === 0) {
+        if (root.enabled !== true) {
+          return [
+            {
+              id: 'wecom.config',
+              label: 'WeCom configuration',
+              status: 'skip',
+              message: 'WeCom is not configured.',
+              hints: [],
+            },
+          ];
+        }
         return [
           {
             id: 'wecom.accounts',
@@ -444,6 +457,16 @@ export class WeComChannelPlugin implements ChannelPlugin<ResolvedWeComAccount> {
       const results: ChannelDoctorCheckResult[] = [];
       for (const id of ids) {
         const account = resolveWeComAccount(cfg, id);
+        if (!account.enabled) {
+          results.push({
+            id: `wecom.account.${id}.enabled`,
+            label: `WeCom (${id})`,
+            status: 'skip',
+            message: 'Account is disabled.',
+            hints: [],
+          });
+          continue;
+        }
         if (!account.configured || !account.botId || !account.secret) {
           results.push({
             id: `wecom.account.${id}.credentials`,

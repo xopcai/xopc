@@ -25,6 +25,7 @@ import { DingTalkConfigSchema } from './schema/config-schema.js';
 import {
   DEFAULT_DINGTALK_ACCOUNT_ID,
   dingtalkTransportChanged,
+  getDingTalkConfig,
   listDingTalkAccountIds,
   resolveDingTalkAccount,
   resolveDingTalkPairingPaths,
@@ -509,8 +510,20 @@ export class DingTalkChannelPlugin implements ChannelPlugin<ResolvedDingTalkAcco
 
   doctor: ChannelDoctorAdapter = {
     check: async ({ cfg }): Promise<ChannelDoctorCheckResult[]> => {
+      const root = getDingTalkConfig(cfg);
       const ids = listDingTalkAccountIds(cfg);
       if (ids.length === 0) {
+        if (root.enabled !== true) {
+          return [
+            {
+              id: 'dingtalk.config',
+              label: 'DingTalk configuration',
+              status: 'skip',
+              message: 'DingTalk is not configured.',
+              hints: [],
+            },
+          ];
+        }
         return [
           {
             id: 'dingtalk.accounts',
@@ -524,6 +537,16 @@ export class DingTalkChannelPlugin implements ChannelPlugin<ResolvedDingTalkAcco
       const results: ChannelDoctorCheckResult[] = [];
       for (const id of ids) {
         const account = resolveDingTalkAccount(cfg, id);
+        if (!account.enabled) {
+          results.push({
+            id: `dingtalk.account.${id}.enabled`,
+            label: `DingTalk (${id})`,
+            status: 'skip',
+            message: 'Account is disabled.',
+            hints: [],
+          });
+          continue;
+        }
         if (!account.configured || !account.clientId || !account.clientSecret) {
           results.push({
             id: `dingtalk.account.${id}.credentials`,

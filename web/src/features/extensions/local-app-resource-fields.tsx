@@ -30,6 +30,9 @@ function ResourcePicker({ extensionId, kind, values, onChange, zh }: {
 export function LocalAppResourceFields({ extensionId, permissions, value, onChange, zh }: {
   extensionId: string; permissions: string[]; value: LocalAppResourceScopes; onChange: (next: LocalAppResourceScopes) => void; zh: boolean;
 }) {
+  const captureInProject = ['xopc.tasks.create', 'xopc.tasks.get', 'xopc.projects.list']
+    .every(id => permissions.includes('capability:' + id));
+  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
   const sections: Array<{ key: 'notesRead' | 'notesWrite' | 'tasksRead' | 'tasksWrite' | 'projectsRead' | 'projectsWrite' | 'automationsRead'; label: string; kind: 'notes' | 'tasks' | 'projects' | 'automations'; visible: boolean }> = [
     { key: 'notesRead', label: zh ? '读取笔记的范围' : 'Notes this app may read', kind: 'notes', visible: permissions.some(p => /capability:xopc.notes.(get|list)$/.test(p)) },
     { key: 'notesWrite', label: zh ? '修改与创建笔记的范围' : 'Notes this app may change or create', kind: 'notes', visible: permissions.some(p => /capability:xopc.notes.(create|update|append)$/.test(p)) },
@@ -40,6 +43,22 @@ export function LocalAppResourceFields({ extensionId, permissions, value, onChan
     { key: 'projectsWrite', label: zh ? '更新项目和进度的范围' : 'Projects this app may update', kind: 'projects', visible: permissions.some(p => /capability:xopc.projects.(update|create_milestone|update_milestone|create_update)$/.test(p)) },
   ];
   return <div className="mt-4 space-y-4">
+    {captureInProject ? <fieldset className="rounded-lg border border-edge p-3">
+      <legend className="text-sm font-medium text-fg">{zh ? '按项目设置任务权限' : 'Set task access by project'}</legend>
+      <p className="text-xs text-fg-muted">{zh
+        ? '选择后可替换下方三项范围。应用可读取所选项目、在其中创建任务，并仅回读自己创建的任务。确认授权后生效。'
+        : 'Replace the three scopes below to read selected projects, create tasks there and read back only tasks created by this app. Confirm to grant access.'}</p>
+      <ResourcePicker extensionId={extensionId} kind="projects" values={selectedProjects} onChange={setSelectedProjects} zh={zh} />
+      <button type="button" disabled={!selectedProjects.length} className="mt-2 rounded-md border border-edge px-3 py-1 text-xs text-fg disabled:opacity-50"
+        onClick={() => onChange({ ...value,
+          projectsRead: { mode: 'selected', ids: selectedProjects, projectIds: [], includeCreated: false },
+          tasksWrite: { mode: 'selected', ids: [], projectIds: selectedProjects, includeCreated: false },
+          tasksRead: { mode: 'selected', ids: [], projectIds: [], includeCreated: true },
+        })}>{zh ? '填入所选范围' : 'Apply selection'}</button>
+    </fieldset> : null}
+    {permissions.includes('capability:xopc.tasks.list') ? <p className="text-xs text-fg-muted">{zh
+      ? '要查看其他应用创建的任务，请在读取范围中选择对应项目。该范围包括项目中现有和未来的全部任务。'
+      : 'To see tasks from another app, select its project for task reads. This includes all current and future tasks in that project.'}</p> : null}
     {permissions.some(p => /capability:xopc.connectors./.test(p)) ? <ConnectorResourceFields extensionId={extensionId} value={value} onChange={onChange} zh={zh} /> : null}
     {permissions.includes('capability:xopc.files.read') ? <fieldset className="rounded-lg border border-edge p-3"><legend className="text-sm font-medium text-fg">{zh ? '文件与附件读取' : 'File and attachment reads'}</legend>
       <label className="flex items-start gap-2 text-sm text-fg"><input type="checkbox" checked={value.filesRead.mode === 'selected'} onChange={event => onChange({ ...value, filesRead: event.target.checked ? { mode: 'selected', ids: [] } : { mode: 'none' } })} />{zh ? '允许读取以下选定的工作区文件（每个最多 512 KiB）' : 'Allow reading these selected workspace files (up to 512 KiB each)'}</label>
