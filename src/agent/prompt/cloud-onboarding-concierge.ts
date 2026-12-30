@@ -1,6 +1,6 @@
 import { isUserAutomation } from '../../automations/domain/defaults.js';
 import { listAutomations } from '../../automations/storage/index.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { getSqliteDatabase, isXopcDatabaseOpen, listConnectorConnections } from '../../storage/sqlite/index.js';
 import type { PromptMode } from './types.js';
 

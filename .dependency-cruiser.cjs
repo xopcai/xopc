@@ -421,6 +421,22 @@ module.exports = {
       to: { path: '^src/gateway/' },
     },
     {
+      name: 'no-automations-to-gateway',
+      severity: 'error',
+      comment:
+        'L2 automations domain (src/automations/*) must never depend upward on L3 gateway runtime or HTTP route surfaces.',
+      from: { path: '^src/automations/' },
+      to: { path: '^src/gateway/' },
+    },
+    {
+      name: 'no-non-gateway-to-cloud-edge-assertion',
+      severity: 'error',
+      comment:
+        'Non-gateway modules must import `isCloudCellMode` from `src/infra/cloud-cell-mode.ts` rather than reaching into `src/gateway/security/cloud-edge-assertion.ts`.',
+      from: { path: '^src/', pathNot: '^src/gateway/' },
+      to: { path: '^src/gateway/security/cloud-edge-assertion\\.ts$' },
+    },
+    {
       name: 'no-memory-layer-to-upper-domains',
       severity: 'error',
       comment:

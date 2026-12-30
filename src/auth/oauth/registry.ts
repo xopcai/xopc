@@ -5,7 +5,7 @@ import { googleGeminiCliOAuthProvider } from './google-gemini-cli.js';
 import { kimiCodingOAuthProvider } from './kimi-coding.js';
 import { openaiOAuthProvider } from './openai.js';
 import { xopcCloudOAuthProvider, xopcShareOAuthProvider, xopcTunnelOAuthProvider } from './xopc-cloud.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import type { OAuthProviderInterface } from './types.js';
 
 export type OAuthCloudSupport = 'device_code' | 'edge_managed' | 'unsupported';

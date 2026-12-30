@@ -24,7 +24,7 @@ import {
   type AvatarRollbackSnapshot,
   type SetAvatarInput,
 } from './avatar.js';
-import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import { inspectSelfConfig } from './inspect.js';
 import type {
   SelfConfigAvatarTarget,

@@ -1,5 +1,5 @@
 import { printJsonResults, printResults } from './format.js';
-import { isCloudCellMode } from '../../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../../infra/cloud-cell-mode.js';
 import { isXopcDatabaseOpen } from '../../../storage/sqlite/connection.js';
 import type { CheckResult, DoctorCheck, DoctorContext } from './types.js';
 import { checkNodeVersion } from './checks/node-version.js';

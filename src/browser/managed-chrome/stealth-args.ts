@@ -1,4 +1,4 @@
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 
 export interface ManagedChromeLaunchArgsOptions {
   userDataDir: string;

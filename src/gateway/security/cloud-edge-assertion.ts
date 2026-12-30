@@ -43,9 +43,7 @@ function decodeBase64UrlJson<T>(segment: string): T | null {
   }
 }
 
-export function isCloudCellMode(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.XOPC_CLOUD_CELL === 'true';
-}
+export { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 
 /**
  * Resolves Cloud Cell Edge Assertion auth config from environment variables.

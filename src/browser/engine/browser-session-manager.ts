@@ -5,7 +5,7 @@ import type { BrowserActivityDriver } from '@xopcai/gateway-contract';
 import type { Config } from '../../config/schema.js';
 import { resolveStateDir } from '../../config/paths.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import type { BrowserActionApproval, BrowserApprovalOutcome } from '../browser-approval.js';

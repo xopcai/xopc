@@ -1,5 +1,5 @@
 import type { Config } from '../config/schema.js';
-import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import { getCachedConnectorCatalogEntry, listCachedConnectorCatalogEntries } from '../storage/sqlite/connector-repository.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 

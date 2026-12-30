@@ -1,7 +1,7 @@
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 
 import type { Config } from '../../config/schema.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { createLogger } from '../../utils/logger.js';
 import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
 import {
