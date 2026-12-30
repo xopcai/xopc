@@ -308,17 +308,17 @@ extension UIArchitectureGuardTests {
         #expect(!assistantSources.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView floating header must remain transparent")
         #expect(assistantSources.contains("ChatComposerContextDock("), "AssistantView must dock context chips above the composer")
 
-        let taskDetail = try String(
-            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/TaskDetailView.swift"),
-            encoding: .utf8
-        )
+        let taskDetail = try [
+            "Features/Progress/TaskDetailView.swift",
+            "Features/Progress/TaskDetailView+Actions.swift"
+        ].map { try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
         #expect(taskDetail.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "TaskDetailView chat header must use an opaque canvas bar")
         #expect(taskDetail.contains("ChatComposerContextDock("), "TaskDetailView must dock task details above the composer")
 
-        let progress = try String(
-            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/ProgressView.swift"),
-            encoding: .utf8
-        )
+        let progress = try [
+            "Features/Progress/ProgressView.swift",
+            "Features/Progress/ProjectsView.swift"
+        ].map { try String(contentsOf: Self.iosSourceRoot.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
         #expect(progress.contains("accessibilityIdentifier(\"tasks-pager\")"), "TasksView must support horizontal swipe tab switching")
         #expect(progress.contains("accessibilityIdentifier(\"projects-pager\")"), "ProjectsView must support horizontal swipe tab switching")
 
