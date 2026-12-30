@@ -40,7 +40,7 @@ export function localizeCloudAuthError(input: CloudAuthErrorInput): string {
     || lowerMessage.includes('too many verification emails')
   ) {
     return zh
-      ? '验证码发送过于频繁，请稍后再试（每分钟最多 1 次，每小时最多 3 次）。'
+      ? '验证码发送过于频繁，请稍后再试。'
       : 'Too many verification emails requested. Please wait a moment and try again.';
   }
 
