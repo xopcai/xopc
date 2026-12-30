@@ -231,6 +231,9 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       });
       return c.json({ extensionId: target.extensionId, recordId: record.recordId, deduplicated });
     } catch (error) {
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
+      }
       if (error instanceof z.ZodError) return c.json({ error: '请核对项目、费率及验收金额' }, 400);
       return capabilityHttpError(c, error);
     }
