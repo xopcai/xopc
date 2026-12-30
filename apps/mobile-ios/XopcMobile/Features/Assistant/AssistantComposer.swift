@@ -489,24 +489,13 @@ struct AssistantComposer: View {
     }
 
     private var stopAction: some View {
-        Button {
-            onStop?()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(isStopping ? mobileTheme.secondary.opacity(0.45) : mobileTheme.action)
-                    .frame(width: 32, height: 32)
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(mobileTheme.onAction)
-                    .frame(width: 11, height: 11)
+        ComposerStopButton(
+            isStopping: isStopping,
+            accessibilityID: isActive ? "assistant-chat-stop" : "inactive-assistant-chat-stop",
+            action: {
+                onStop?()
             }
-            .frame(width: 40, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isStopping)
-        .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止生成", locale: locale))
-        .accessibilityIdentifier(isActive ? "assistant-chat-stop" : "inactive-assistant-chat-stop")
+        )
     }
 
     private var messageField: some View {
@@ -756,6 +745,34 @@ struct ComposerSendButton: View {
         }
         .disabled(!enabled)
         .accessibilityLabel(AppLocalization.string("发送", locale: locale))
+        .accessibilityIdentifier(accessibilityID)
+    }
+}
+
+/// Shared stop/abort button reused by main chat and side chat composers.
+struct ComposerStopButton: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
+    var isStopping = false
+    let accessibilityID: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(isStopping ? mobileTheme.action.opacity(0.45) : mobileTheme.action)
+                    .frame(width: 32, height: 32)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(mobileTheme.onAction)
+                    .frame(width: 11, height: 11)
+            }
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isStopping)
+        .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止生成", locale: locale))
         .accessibilityIdentifier(accessibilityID)
     }
 }

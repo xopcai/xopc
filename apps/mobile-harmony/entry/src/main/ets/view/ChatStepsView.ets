@@ -28,9 +28,6 @@ export struct XopcChatStepsView {
   @Param agentAvatarReference: string = '';
   @Param agentFallbackLabel: string = '';
   @Param agentRevision: number = 0;
-  @Param canStop: boolean = false;
-  @Param stopping: boolean = false;
-  @Param onStop: () => void = (): void => {};
 
   @Local displayedText: string = '';
   @Local slotParity: number = 0;
@@ -245,112 +242,86 @@ export struct XopcChatStepsView {
   build() {
     Column({ space: 4 }) {
       Row({ space: 10 }) {
-        Row({ space: 10 }) {
-          XopcAssistantAvatar({
-            extent: 22,
-            activePage: this.animateDots && (this.isActivelyRunning || this.stageStatus === 'waiting'),
-            waiting: this.stageStatus === 'waiting',
-            agentId: this.agentId,
-            appearance: this.agentAppearance,
-            avatarReference: this.agentAvatarReference,
-            fallbackLabel: this.agentFallbackLabel,
-            revision: this.agentRevision,
-            compact: true,
-            working: this.isActivelyRunning,
-          })
-          if (this.stageStatus) {
-            Row() {
-              this.statusText(
-                this.terminalResource,
-                this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
-                false,
-              )
-            }.layoutWeight(1)
-          } else {
-            Stack({ alignContent: Alignment.Start }) {
-              if (this.slotParity === 0) {
-                Stack({ alignContent: Alignment.Start }) {
-                  this.statusText(
-                    this.slot0Text || this.placeholderResource,
-                    this.colors.secondary,
-                    this.animateDots,
-                  )
-                }
-                .width('100%')
-                .height(22)
-                .transition(this.lineTransition())
-              } else {
-                Stack({ alignContent: Alignment.Start }) {
-                  this.statusText(
-                    this.slot1Text || this.placeholderResource,
-                    this.colors.secondary,
-                    this.animateDots,
-                  )
-                }
-                .width('100%')
-                .height(22)
-                .transition(this.lineTransition())
-              }
-            }
-            .layoutWeight(1)
-            .height(22)
-            .clip(true)
-            .opacity(this.animateDots && this.shimmerGlow ? 0.64 : 1.0)
-            .animation({
-              duration: this.animateDots ? LIVE_STATUS_PULSE_MS : 0,
-              curve: Curve.EaseInOut,
-              iterations: this.animateDots ? -1 : 1,
-              playMode: PlayMode.Alternate,
-            })
-          }
-          if (this.canExpandDetails) {
-            SymbolGlyph($r('sys.symbol.chevron_down'))
-              .fontSize(13)
-              .fontColor([this.colors.tertiary])
-              .rotate({ angle: this.detailsExpanded ? 180 : 0 })
-              .animation(this.layout.reduceMotion
-                ? { duration: 0, curve: Curve.Linear }
-                : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
-              .accessibilityLevel('no')
-          }
-        }
-        .layoutWeight(1)
-        .constraintSize({ minHeight: 26 })
-        .padding({ left: 4, right: 8, top: 2, bottom: 2 })
-        .borderRadius(999)
-        .clip(true)
-        .alignItems(VerticalAlign.Center)
-        .hoverEffect(this.canExpandDetails ? HoverEffect.Highlight : HoverEffect.None)
-        .clickEffect(this.canExpandDetails ? xopcClickEffect() : null)
-        .onClick((): void => {
-          if (!this.canExpandDetails) return;
-          this.detailsExpanded = !this.detailsExpanded;
+        XopcAssistantAvatar({
+          extent: 22,
+          activePage: this.animateDots && (this.isActivelyRunning || this.stageStatus === 'waiting'),
+          waiting: this.stageStatus === 'waiting',
+          agentId: this.agentId,
+          appearance: this.agentAppearance,
+          avatarReference: this.agentAvatarReference,
+          fallbackLabel: this.agentFallbackLabel,
+          revision: this.agentRevision,
+          compact: true,
+          working: this.isActivelyRunning,
         })
-
-        if (!this.stageStatus && this.canStop) {
-          Button({ type: ButtonType.Capsule }) {
-            if (this.stopping) {
-              LoadingProgress().width(14).height(14).color(this.colors.secondary)
+        if (this.stageStatus) {
+          Row() {
+            this.statusText(
+              this.terminalResource,
+              this.stageStatus === 'failed' ? this.colors.danger : this.colors.secondary,
+              false,
+            )
+          }.layoutWeight(1)
+        } else {
+          Stack({ alignContent: Alignment.Start }) {
+            if (this.slotParity === 0) {
+              Stack({ alignContent: Alignment.Start }) {
+                this.statusText(
+                  this.slot0Text || this.placeholderResource,
+                  this.colors.secondary,
+                  this.animateDots,
+                )
+              }
+              .width('100%')
+              .height(22)
+              .transition(this.lineTransition())
             } else {
-              Text($r('app.string.stop'))
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
+              Stack({ alignContent: Alignment.Start }) {
+                this.statusText(
+                  this.slot1Text || this.placeholderResource,
+                  this.colors.secondary,
+                  this.animateDots,
+                )
+              }
+              .width('100%')
+              .height(22)
+              .transition(this.lineTransition())
             }
           }
-          .id('chat-live-stop')
-          .height(26)
-          .padding({ left: 10, right: 10 })
-          .backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .enabled(!this.stopping)
-          .accessibilityText($r('app.string.stop'))
-          .onClick((): void => { this.onStop(); })
+          .layoutWeight(1)
+          .height(22)
+          .clip(true)
+          .opacity(this.animateDots && this.shimmerGlow ? 0.64 : 1.0)
+          .animation({
+            duration: this.animateDots ? LIVE_STATUS_PULSE_MS : 0,
+            curve: Curve.EaseInOut,
+            iterations: this.animateDots ? -1 : 1,
+            playMode: PlayMode.Alternate,
+          })
+        }
+        if (this.canExpandDetails) {
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(13)
+            .fontColor([this.colors.tertiary])
+            .rotate({ angle: this.detailsExpanded ? 180 : 0 })
+            .animation(this.layout.reduceMotion
+              ? { duration: 0, curve: Curve.Linear }
+              : { duration: XOPC_MOTION_MICRO_MS, curve: xopcComposerSpring() })
+            .accessibilityLevel('no')
         }
       }
       .width('100%')
       .constraintSize({ minHeight: 26 })
+      .padding({ left: 4, right: 8, top: 2, bottom: 2 })
+      .borderRadius(999)
+      .clip(true)
       .alignItems(VerticalAlign.Center)
+      .hoverEffect(this.canExpandDetails ? HoverEffect.Highlight : HoverEffect.None)
+      .clickEffect(this.canExpandDetails ? xopcClickEffect() : null)
+      .onClick((): void => {
+        if (!this.canExpandDetails) return;
+        this.detailsExpanded = !this.detailsExpanded;
+      })
 
       if (this.detailsExpanded && this.canExpandDetails) {
         Column({ space: 6 }) {

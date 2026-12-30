@@ -334,7 +334,7 @@ class UiArchitectureGuardTest {
   }
 
   @Test
-  fun composerSendButtonUsesCompactCircleWithoutComposerAbort() {
+  fun composerSendAndStopButtonsUseCompactCircleWithoutLiveStatusStop() {
     assertEquals(32f, COMPOSER_ACTION_CIRCLE_SIZE.value)
     assertEquals(40f, COMPOSER_ACTION_TOUCH_WIDTH.value)
     assertEquals(44f, COMPOSER_ACTION_TOUCH_HEIGHT.value)
@@ -348,16 +348,22 @@ class UiArchitectureGuardTest {
         assistantComposer.contains("Modifier.testTag(circleTag)"),
     )
     assertTrue(
-      "Composer must not render an abort button; stop lives on the live execution status",
-      !assistantComposer.contains("testTag(\"assistant-stop\")") && !assistantComposer.contains("testTag(\"assistant-stop-circle\")"),
+      "Composer must render the compact circular stop/abort control during active runs",
+      assistantComposer.contains("ComposerStopButton(") &&
+        assistantComposer.contains("buttonTag: String = \"assistant-composer-stop\""),
     )
     assertTrue(assistantComposer.contains("R.drawable.action_arrow_up"))
     val liveStatus = File(uiMainDir(), "AssistantWaitingBubble.kt").readText()
-    assertTrue(liveStatus.contains("testTag(\"assistant-live-stop\")"))
+    assertTrue(
+      "LiveExecutionStatusBar must remain display-only without a duplicate stop pill",
+      !liveStatus.contains("testTag(\"assistant-live-stop\")"),
+    )
     val sideChat = File(uiMainDir(), "SideChatSheet.kt").readText()
     assertTrue(
-      "SideChat must share ComposerSendButton from AssistantComposer instead of duplicating send button geometry",
-      sideChat.contains("ComposerSendButton(") && assistantComposer.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"),
+      "SideChat must share ComposerSendButton and ComposerStopButton from AssistantComposer",
+      sideChat.contains("ComposerSendButton(") &&
+        sideChat.contains("ComposerStopButton(") &&
+        assistantComposer.contains(".size(COMPOSER_ACTION_CIRCLE_SIZE)"),
     )
   }
 

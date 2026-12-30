@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 const haptics = readFileSync(new URL('../entry/src/main/ets/common/haptics.ets', import.meta.url), 'utf8');
 const motion = readFileSync(new URL('../entry/src/main/ets/common/motionTokens.ets', import.meta.url), 'utf8');
 const chatView = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const chatComposerShared = readFileSync(new URL('../entry/src/main/ets/view/ChatComposerShared.ets', import.meta.url), 'utf8');
 const chatSteps = readFileSync(new URL('../entry/src/main/ets/view/ChatStepsView.ets', import.meta.url), 'utf8');
 const floatingTabBar = readFileSync(new URL('../entry/src/main/ets/view/FloatingTabBar.ets', import.meta.url), 'utf8');
 const mobileComponents = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
@@ -33,9 +34,11 @@ describe('mobile P0-P2 motion, haptics, composer, and browser polish contracts',
     expect(motion).toContain('export function xopcPopTransition(');
   });
 
-  it('provides an inline stop button in the composer while keeping voice input accessible', () => {
-    expect(chatView).toContain(".id('chat-composer-stop')");
-    expect(chatView).toContain('.enabled(!this.chat.stopping)');
+  it('provides an inline stop button in the composer without a duplicate live-status stop pill', () => {
+    expect(chatView).toContain("buttonId: 'chat-composer-stop'");
+    expect(chatView).toContain('XopcChatComposerStopButton({');
+    expect(chatComposerShared).toContain('.enabled(!this.stopping)');
+    expect(chatSteps).not.toContain("chat-live-stop");
     expect(chatView).toContain('XopcAnimatedChatSkeleton({ topClearance: this.overlayHeaderHeight })');
     expect(mobileComponents).toContain('export struct XopcAnimatedChatSkeleton');
   });

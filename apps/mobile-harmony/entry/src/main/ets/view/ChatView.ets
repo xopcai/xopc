@@ -38,6 +38,7 @@ import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
 import {
   XopcChatComposerSendButton,
   XopcChatComposerShell,
+  XopcChatComposerStopButton,
   XopcChatDraftAttachmentStrip,
 } from './ChatComposerShared';
 import { XopcGeneratedMediaRow, XopcGeneratedVideoDrawer } from './GeneratedMediaView';
@@ -2778,17 +2779,12 @@ export struct XopcChatView {
               : !this.editingTurnId && this.chat.canQueue(this.draft)),
           onSend: (): void => { void this.send(); },
         })
-      } else if (this.chat.runId && !this.showVoice) {
-        Button({ type: ButtonType.Circle }) {
-          Column() {}.width(11).height(11).borderRadius(3).backgroundColor(this.colors.chat.onAction)
-        }.id('chat-composer-stop').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
-          .backgroundColor(this.colors.chat.action).opacity(this.chat.stopping ? 0.45 : 1)
-          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .clickEffect(xopcClickEffect())
-          .transition(xopcPopTransition(this.layout.reduceMotion))
-          .enabled(!this.chat.stopping)
-          .accessibilityText($r('app.string.stop'))
-          .onClick((): void => { void this.chat.abort(); })
+      } else if (this.chat.runId && !this.prompt.prompt && !this.chat.activeSecretRequest && !this.showVoice) {
+        XopcChatComposerStopButton({
+          buttonId: 'chat-composer-stop',
+          stopping: this.chat.stopping,
+          onStop: (): void => { void this.chat.abort(); },
+        })
       }
     }
   }
@@ -3592,9 +3588,6 @@ export struct XopcChatView {
                   agentAvatarReference: '',
                   agentFallbackLabel: this.assistant?.displayName ?? '',
                   agentRevision: this.assistant?.revision ?? 0,
-                  canStop: !!this.chat.runId,
-                  stopping: this.chat.stopping,
-                  onStop: (): void => { void this.chat.abort(); },
                 })
               } else if (!this.assistantConversation && (item.item.live || !!chatStageStatus(item.item))) {
                 XopcChatStepsView({
@@ -3608,9 +3601,6 @@ export struct XopcChatView {
                   agentAvatarReference: this.currentChatAgent()?.avatar ?? '',
                   agentFallbackLabel: this.currentChatAgentNameText(),
                   agentRevision: 0,
-                  canStop: !!this.chat.runId && item.item.live === true,
-                  stopping: this.chat.stopping,
-                  onStop: (): void => { void this.chat.abort(); },
                 })
               }
               this.generatedMediaRows({ replyId: item.item.id })

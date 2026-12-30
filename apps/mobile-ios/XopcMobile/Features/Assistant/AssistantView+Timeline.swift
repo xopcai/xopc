@@ -522,11 +522,7 @@ extension AssistantView {
                 agent: currentAgent,
                 progress: state.runProgress,
                 paused: state.clarification != nil || state.activePendingSecretRequest != nil,
-                connected: canSendOnChatConnection,
-                isStopping: state.isStopping,
-                onStop: state.isRunActive ? {
-                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
-                } : nil
+                connected: canSendOnChatConnection
             )
             .id("live-execution-agent")
         } else if isAssistantConversation, state.isRunActive, state.errorMessage == nil,
@@ -540,11 +536,7 @@ extension AssistantView {
                 agent: currentAgent,
                 progress: state.runProgress,
                 paused: false,
-                connected: canSendOnChatConnection,
-                isStopping: state.isStopping,
-                onStop: {
-                    Task { await state.stop(using: GatewayClient(configuration: configuration)) }
-                }
+                connected: canSendOnChatConnection
             )
             .id("live-execution-assistant")
         }

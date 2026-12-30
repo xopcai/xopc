@@ -258,11 +258,7 @@ struct SideChatSheetView: View {
                                     agent: currentAgent,
                                     progress: runProgress,
                                     paused: item?.clarification != nil,
-                                    connected: true,
-                                    isStopping: store.stoppingIDs.contains(sideChatID),
-                                    onStop: item?.isRunning == true ? {
-                                        Task { await store.abort(id: sideChatID, using: configuration) }
-                                    } : nil
+                                    connected: true
                                 )
                                 .id("side-chat-live-status")
                             }
@@ -515,6 +511,7 @@ private extension SideChatSheetView {
     private var composerBar: some View {
         let attachments = draftAttachmentsBinding.wrappedValue
         let hasPayload = !draftTextBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        let showsStop = !hasPayload && item?.isRunning == true && item?.clarification == nil && !isPromoting
         let expanded = isComposerFocused || hasPayload
         let canAttach = attachments.count < AttachmentPolicy.maximumCount && !importingPhotos && !isPromoting
 
@@ -556,12 +553,26 @@ private extension SideChatSheetView {
                     .accessibilityIdentifier("side-chat-composer-input")
                 },
                 trailing: {
-                    ComposerSendButton(
-                        enabled: hasPayload && !importingPhotos && !isPromoting,
-                        accessibilityID: "side-chat-send"
-                    ) {
-                        sendDraft()
+                    ZStack {
+                        if showsStop {
+                            ComposerStopButton(
+                                isStopping: store.stoppingIDs.contains(sideChatID),
+                                accessibilityID: "side-chat-stop"
+                            ) {
+                                Task { await store.abort(id: sideChatID, using: configuration) }
+                            }
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
+                        } else {
+                            ComposerSendButton(
+                                enabled: hasPayload && !importingPhotos && !isPromoting,
+                                accessibilityID: "side-chat-send"
+                            ) {
+                                sendDraft()
+                            }
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.78).combined(with: .opacity))
+                        }
                     }
+                    .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: showsStop)
                 }
             )
             .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: expanded)

@@ -25,8 +25,6 @@ struct LiveExecutionStatusBar: View {
     let progress: AssistantRunProgress
     var paused = false
     var connected = true
-    var isStopping = false
-    var onStop: (() -> Void)?
 
     @State private var displayedText = ""
     @State private var displayedToken = 0
@@ -83,65 +81,40 @@ struct LiveExecutionStatusBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    avatarView
-                    LiveStatusMarqueeSlot(
-                        text: displayedText.isEmpty ? targetPrimaryLine : displayedText,
-                        token: displayedToken,
-                        shimmerActive: motionActive,
-                        marqueeActive: motionActive,
-                        baseColor: textColor,
-                        highlightColor: mobileTheme.foreground,
-                        reduceMotion: reduceMotion
-                    )
-                    if canExpandDetails {
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(mobileTheme.tertiary)
-                            .rotationEffect(.degrees(detailsExpanded ? 180 : 0))
-                            .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: detailsExpanded)
-                            .accessibilityHidden(true)
-                    }
+                avatarView
+                LiveStatusMarqueeSlot(
+                    text: displayedText.isEmpty ? targetPrimaryLine : displayedText,
+                    token: displayedToken,
+                    shimmerActive: motionActive,
+                    marqueeActive: motionActive,
+                    baseColor: textColor,
+                    highlightColor: mobileTheme.foreground,
+                    reduceMotion: reduceMotion
+                )
+                if canExpandDetails {
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .rotationEffect(.degrees(detailsExpanded ? 180 : 0))
+                        .animation(MobileMotion.composerSpring(reduceMotion: reduceMotion), value: detailsExpanded)
+                        .accessibilityHidden(true)
                 }
-                .padding(.leading, 4)
-                .padding(.trailing, 8)
-                .padding(.vertical, 2)
-                .contentShape(Capsule())
-                .contentShape(.hoverEffect, .capsule)
-                .hoverEffect(.highlight, isEnabled: canExpandDetails)
-                .onTapGesture {
-                    toggleDetails()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
-                .accessibilityValue(canExpandDetails ? AppLocalization.string(detailsExpanded ? "已展开" : "已折叠", locale: locale) : "")
-                .accessibilityAddTraits(canExpandDetails ? .isButton : [])
-                .accessibilityAction {
-                    toggleDetails()
-                }
-
-                if isActivelyRunning, let onStop {
-                    Button {
-                        onStop()
-                    } label: {
-                        if isStopping {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .frame(minWidth: 36, minHeight: 26)
-                        } else {
-                            Text(AppLocalization.string("停止", locale: locale))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(mobileTheme.secondary)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 26)
-                                .background(mobileTheme.panel, in: Capsule())
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isStopping)
-                    .accessibilityLabel(AppLocalization.string(isStopping ? "正在停止" : "停止", locale: locale))
-                    .accessibilityIdentifier("assistant-live-stop")
-                }
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 8)
+            .padding(.vertical, 2)
+            .contentShape(Capsule())
+            .contentShape(.hoverEffect, .capsule)
+            .hoverEffect(.highlight, isEnabled: canExpandDetails)
+            .onTapGesture {
+                toggleDetails()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(displayedText.isEmpty ? targetPrimaryLine : displayedText)
+            .accessibilityValue(canExpandDetails ? AppLocalization.string(detailsExpanded ? "已展开" : "已折叠", locale: locale) : "")
+            .accessibilityAddTraits(canExpandDetails ? .isButton : [])
+            .accessibilityAction {
+                toggleDetails()
             }
 
             MobileDisclosureReveal(isExpanded: detailsExpanded && canExpandDetails) {

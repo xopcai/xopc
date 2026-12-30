@@ -404,7 +404,7 @@ internal fun AssistantComposer(connection: ConnectionUiState, composerValue: Tex
       trailingActions = {
         if (!rootChat) AssistantAddAction(connection, actionsOpen, toggleActions, voiceBusy || voiceHeld)
         else if (showRootVoiceToggle) VoiceInputToggle(voiceMode, voiceToggleDisabled, onVoiceToggle)
-        AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld)
+        AssistantComposerButtons(connection, onSendMessage, onStopRun, voiceBusy || voiceHeld, showVoicePad)
       },
     )
     ChatComplianceNotice()
@@ -841,17 +841,42 @@ internal fun ComposerSendButton(
 }
 
 @Composable
+internal fun ComposerStopButton(
+  stopping: Boolean,
+  onClick: () -> Unit,
+  contentDescription: String = stringResource(if (stopping) R.string.assistant_stopping else R.string.assistant_stop),
+  buttonTag: String = "assistant-composer-stop",
+) {
+  val circleColor = if (stopping) LocalChatColors.current.action.copy(alpha = 0.42f) else LocalChatColors.current.action
+  IconButton(
+    onClick = onClick,
+    modifier = Modifier
+      .size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
+      .semantics { this.contentDescription = contentDescription }
+      .testTag(buttonTag),
+    enabled = !stopping,
+  ) {
+    Box(
+      Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(circleColor, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(LocalChatColors.current.onAction))
+    }
+  }
+}
+
+@Composable
 internal fun AssistantComposerButtons(connection: ConnectionUiState,
-  onSendMessage: () -> Unit, onStopRun: () -> Unit = {}, voiceBusy: Boolean) {
+  onSendMessage: () -> Unit, onStopRun: () -> Unit = {}, voiceBusy: Boolean, voiceMode: Boolean = false) {
   val hasPayload = connection.draftText.isNotBlank() || connection.draftRefs.isNotEmpty() ||
     connection.draftAttachments.isNotEmpty()
-  val showStop = !hasPayload && connection.activeRunId != null && !voiceBusy
+  val showStop = !hasPayload && connection.activeRunId != null &&
+    connection.clarification == null && connection.activeSecretRequest == null && !voiceMode && !voiceBusy
   val mode = when {
     hasPayload -> "send"
     showStop -> "stop"
     else -> "none"
   }
-  val view = LocalView.current
   val motionAllowed = rememberMotionAllowed()
   AnimatedContent(
     targetState = mode,
@@ -877,17 +902,10 @@ internal fun AssistantComposerButtons(connection: ConnectionUiState,
         )
       }
       "stop" -> {
-        val stopLabel = stringResource(if (connection.stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
-        val circleColor = if (connection.stoppingRun) LocalChatColors.current.action.copy(alpha = 0.42f) else LocalChatColors.current.action
-        IconButton(onClick = onStopRun,
-          modifier = Modifier.size(width = COMPOSER_ACTION_TOUCH_WIDTH, height = COMPOSER_ACTION_TOUCH_HEIGHT)
-            .semantics { contentDescription = stopLabel }.testTag("assistant-composer-stop"),
-          enabled = !connection.stoppingRun) {
-          Box(Modifier.size(COMPOSER_ACTION_CIRCLE_SIZE).background(circleColor, CircleShape),
-            contentAlignment = Alignment.Center) {
-            Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(LocalChatColors.current.onAction))
-          }
-        }
+        ComposerStopButton(
+          stopping = connection.stoppingRun,
+          onClick = onStopRun,
+        )
       }
       else -> Spacer(Modifier.width(0.dp))
     }

@@ -5,8 +5,10 @@ import {
   ROOT_DOCK_CONTROL_HEIGHT_VP,
 } from '../common/composerLayout';
 import { XOPC_RADIUS_COMPOSER } from '../common/designTokens';
+import { xopcClickEffect, xopcPopTransition } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatAttachment, XopcHistoryMedia } from '../model/chat';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcChatMediaView } from './ChatMediaView';
 
 /** Shared circular send button reused by both main chat and side chat composers. */
@@ -28,6 +30,29 @@ export struct XopcChatComposerSendButton {
       .accessibilityText($r('app.string.send'))
       .enabled(this.buttonEnabled)
       .onClick((): void => { this.onSend(); })
+  }
+}
+
+/** Shared circular stop/abort button reused by both main chat and side chat composers. */
+@ComponentV2
+export struct XopcChatComposerStopButton {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Param buttonId: string = 'chat-composer-stop';
+  @Param stopping: boolean = false;
+  @Event onStop: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Circle }) {
+      Column() {}.width(11).height(11).borderRadius(3).backgroundColor(this.colors.chat.onAction)
+    }.id(this.buttonId).width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
+      .backgroundColor(this.colors.chat.action).opacity(this.stopping ? 0.45 : 1)
+      .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+      .clickEffect(xopcClickEffect())
+      .transition(xopcPopTransition(this.layout.reduceMotion))
+      .enabled(!this.stopping)
+      .accessibilityText($r('app.string.stop'))
+      .onClick((): void => { this.onStop(); })
   }
 }
 

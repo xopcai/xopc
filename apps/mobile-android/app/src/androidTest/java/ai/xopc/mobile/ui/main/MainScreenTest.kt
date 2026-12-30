@@ -1207,7 +1207,8 @@ class MainScreenTest {
     }
     composeTestRule.onNodeWithTag("assistant-actions-toggle").assertExists()
     composeTestRule.onNodeWithTag("assistant-send").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-composer-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-live-stop").assertDoesNotExist()
   }
 
   @Test fun nextTurnSuggestionRendersBelowReplyAndSendsDirectly() {
@@ -4376,8 +4377,8 @@ class MainScreenTest {
         onStopRun = { stops++ })
     }
     composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_running)).assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-live-stop").assertIsEnabled().performClick()
+    composeTestRule.onNodeWithTag("assistant-live-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-composer-stop").assertIsEnabled().performClick()
     assert(stops == 1)
   }
 
@@ -4559,9 +4560,9 @@ class MainScreenTest {
         connection = ConnectionUiState(profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), ""),
           selectedConversationId = id, activeRunId = "run-1", stoppingRun = true))
     }
-    composeTestRule.onNodeWithText(composeTestRule.activity.getString(R.string.assistant_stopping)).assertExists()
-    composeTestRule.onNodeWithTag("assistant-stop").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("assistant-live-stop").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("assistant-live-stop").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("assistant-composer-stop").assertIsNotEnabled()
+    composeTestRule.onNodeWithContentDescription(composeTestRule.activity.getString(R.string.assistant_stopping)).assertExists()
   }
 
   @Test

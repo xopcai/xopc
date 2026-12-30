@@ -156,11 +156,12 @@ describe('HarmonyOS sideChatState helpers', () => {
     expect(chatView).toContain('.bindSheet(this.sideChatQuotaVisible, this.sideChatQuotaSheetBuilder');
     expect(chatView).toContain('if (_rev < 0 || !this.activePage || !this.canOpenSideChat) return false;');
 
-    // Both main chat and side chat share XopcChatComposerShell, XopcChatDraftAttachmentStrip, and XopcChatComposerSendButton.
+    // Both main chat and side chat share XopcChatComposerShell, XopcChatDraftAttachmentStrip, XopcChatComposerSendButton, and XopcChatComposerStopButton.
     for (const source of [chatView, sideChatSheet]) {
       expect(source).toContain('XopcChatComposerShell({');
       expect(source).toContain('XopcChatDraftAttachmentStrip({');
       expect(source).toContain('XopcChatComposerSendButton({');
+      expect(source).toContain('XopcChatComposerStopButton({');
       expect(source).toContain('chatHasAssistantCardContent(');
       expect(source).toContain('chatAssistantBubbleWidth(');
     }

@@ -52,6 +52,7 @@ import { sideChatStore, XopcSideChatStore } from '../viewmodel/sideChatStore';
 import {
   XopcChatComposerSendButton,
   XopcChatComposerShell,
+  XopcChatComposerStopButton,
   XopcChatDraftAttachmentStrip,
 } from './ChatComposerShared';
 import { XopcChatMessageContent } from './ChatMessageContent';
@@ -454,12 +455,20 @@ export struct XopcSideChatSheet {
   @Builder
   private composerRightActions() {
     Row({ space: 4 }) {
-      XopcChatComposerSendButton({
-        buttonId: 'side-chat-send',
-        buttonEnabled: this.hasPayload && !this.isPromoting,
-        dimmedWhenDisabled: true,
-        onSend: (): void => { void this.handleSend(); },
-      })
+      if (!this.hasPayload && this.isRunning && !this.item?.clarification && !this.isPromoting) {
+        XopcChatComposerStopButton({
+          buttonId: 'side-chat-stop',
+          stopping: this.store.isStopping(this.sideChatId),
+          onStop: (): void => { void this.store.abortRun(this.sideChatId); },
+        })
+      } else {
+        XopcChatComposerSendButton({
+          buttonId: 'side-chat-send',
+          buttonEnabled: this.hasPayload && !this.isPromoting,
+          dimmedWhenDisabled: true,
+          onSend: (): void => { void this.handleSend(); },
+        })
+      }
     }
   }
 
@@ -658,9 +667,6 @@ export struct XopcSideChatSheet {
                       agentAvatarReference: this.activeAgent()?.avatar ?? '',
                       agentFallbackLabel: this.activeAgentFallbackLabel(),
                       agentRevision: 0,
-                      canStop: this.isRunning && row.live === true,
-                      stopping: this.store.isStopping(this.sideChatId),
-                      onStop: (): void => { void this.store.abortRun(this.sideChatId); },
                     })
                   }
                 }.width('100%').alignItems(HorizontalAlign.Start)
@@ -677,9 +683,6 @@ export struct XopcSideChatSheet {
                 agentAvatarReference: this.activeAgent()?.avatar ?? '',
                 agentFallbackLabel: this.activeAgentFallbackLabel(),
                 agentRevision: 0,
-                canStop: true,
-                stopping: this.store.isStopping(this.sideChatId),
-                onStop: (): void => { void this.store.abortRun(this.sideChatId); },
               })
             }
             if (this.store.readingTruncated(this.sideChatId) && !!this.endedReason) {

@@ -41,12 +41,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -70,7 +67,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -94,8 +90,6 @@ internal fun LiveExecutionStatusBar(
   agentAvatarReference: String,
   agentId: String,
   agentDisplayName: String,
-  stoppingRun: Boolean = false,
-  onStopRun: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val motionAllowed = rememberMotionAllowed()
@@ -233,111 +227,82 @@ internal fun LiveExecutionStatusBar(
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 26.dp),
+        .heightIn(min = 26.dp)
+        .clip(CircleShape)
+        .background(statusHighlightColor)
+        .then(
+          if (canExpandDetails) {
+            Modifier.clickable(
+              interactionSource = statusInteraction,
+              indication = null,
+            ) {
+              detailsExpanded = !detailsExpanded
+            }
+          } else {
+            Modifier
+          },
+        )
+        .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
+        .semantics(mergeDescendants = true) { contentDescription = displayedText },
     ) {
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 26.dp)
-          .clip(CircleShape)
-          .background(statusHighlightColor)
-          .then(
-            if (canExpandDetails) {
-              Modifier.clickable(
-                interactionSource = statusInteraction,
-                indication = null,
-              ) {
-                detailsExpanded = !detailsExpanded
-              }
-            } else {
-              Modifier
-            },
-          )
-          .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
-          .semantics(mergeDescendants = true) { contentDescription = displayedText },
-      ) {
-        if (isAssistantChat) {
-          AssistantAvatar(
-            avatar = assistantAvatar,
-            appearance = assistantAppearance,
-            extent = 22.dp,
-            active = connected,
-            working = isActivelyRunning,
-            loading = assistantAvatarLoading,
-          )
-        } else {
-          AgentAvatar(
-            avatar = agentAvatar,
-            reference = agentAvatarReference,
-            agentId = agentId,
-            extent = 22.dp,
-            active = connected && (isActivelyRunning || terminalStatus == "suspended"),
-            fallbackName = agentDisplayName,
-            working = isActivelyRunning,
-            waiting = terminalStatus == "suspended",
-          )
-        }
+      if (isAssistantChat) {
+        AssistantAvatar(
+          avatar = assistantAvatar,
+          appearance = assistantAppearance,
+          extent = 22.dp,
+          active = connected,
+          working = isActivelyRunning,
+          loading = assistantAvatarLoading,
+        )
+      } else {
+        AgentAvatar(
+          avatar = agentAvatar,
+          reference = agentAvatarReference,
+          agentId = agentId,
+          extent = 22.dp,
+          active = connected && (isActivelyRunning || terminalStatus == "suspended"),
+          fallbackName = agentDisplayName,
+          working = isActivelyRunning,
+          waiting = terminalStatus == "suspended",
+        )
+      }
 
-        Box(
+      Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
+      ) {
+        AnimatedContent(
+          targetState = displayedText,
           contentAlignment = Alignment.CenterStart,
-          modifier = Modifier.weight(1f).heightIn(min = 22.dp).clipToBounds(),
-        ) {
-          AnimatedContent(
-            targetState = displayedText,
-            contentAlignment = Alignment.CenterStart,
-            transitionSpec = {
-              val transform = if (motionAllowed) {
-                (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 4 } +
-                  fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
-                  (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 4 } +
-                    fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
-              } else {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-              }
-              transform.using(SizeTransform(clip = false) { _, _ -> snap() })
-            },
-            label = "live-execution-ticker",
-          ) { line ->
-            LiveStatusShimmerMarqueeText(
-              text = line,
-              shimmerFraction = shimmerFraction,
-              marqueeActive = animate,
-              baseColor = baseColor,
-              highlightColor = highlightColor,
-            )
-          }
-        }
-        if (canExpandDetails) {
-          Icon(
-            painter = painterResource(R.drawable.action_chevron_down),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-            modifier = Modifier.size(16.dp).rotate(chevronRotation),
+          transitionSpec = {
+            val transform = if (motionAllowed) {
+              (slideInVertically(animationSpec = tween(LIVE_STATUS_ENTER_MS, easing = LIVE_STATUS_SOFT_EASING)) { it / 4 } +
+                fadeIn(tween(LIVE_STATUS_ENTER_MS - 20, delayMillis = 40, easing = LIVE_STATUS_SOFT_EASING))) togetherWith
+                (slideOutVertically(animationSpec = tween(LIVE_STATUS_EXIT_MS, easing = LIVE_STATUS_SOFT_EASING)) { -it / 4 } +
+                  fadeOut(tween(LIVE_STATUS_EXIT_MS - 20, easing = LIVE_STATUS_SOFT_EASING)))
+            } else {
+              fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            }
+            transform.using(SizeTransform(clip = false) { _, _ -> snap() })
+          },
+          label = "live-execution-ticker",
+        ) { line ->
+          LiveStatusShimmerMarqueeText(
+            text = line,
+            shimmerFraction = shimmerFraction,
+            marqueeActive = animate,
+            baseColor = baseColor,
+            highlightColor = highlightColor,
           )
         }
       }
-      if (isActivelyRunning && onStopRun != null) {
-        val stopLabel = stringResource(if (stoppingRun) R.string.assistant_stopping else R.string.assistant_stop)
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-          Surface(
-            onClick = onStopRun,
-            enabled = !stoppingRun,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-              .semantics { contentDescription = stopLabel }
-              .testTag("assistant-live-stop"),
-          ) {
-            Text(
-              text = stopLabel,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-          }
-        }
+      if (canExpandDetails) {
+        Icon(
+          painter = painterResource(R.drawable.action_chevron_down),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+          modifier = Modifier.size(16.dp).rotate(chevronRotation),
+        )
       }
     }
 
