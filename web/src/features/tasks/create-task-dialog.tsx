@@ -5,6 +5,7 @@ import {
   Bot,
   Circle,
   CircleDashed,
+  FileOutput,
   FolderKanban,
   Loader2,
   SignalHigh,
@@ -40,6 +41,17 @@ export interface DefineTaskChatDraft {
   priority: TaskPriority;
 }
 
+const MAX_DERIVED_TITLE = 60;
+
+export function deriveTaskTitleFromGoal(goal: string): string {
+  const normalized = goal.trim().replace(/\s+/g, ' ');
+  if (!normalized) return '';
+  const firstClause = normalized.split(/[。！？\n]|(?<=[.!?])\s/)[0]?.trim() || normalized;
+  return firstClause.length > MAX_DERIVED_TITLE
+    ? `${firstClause.slice(0, MAX_DERIVED_TITLE - 1).trimEnd()}…`
+    : firstClause;
+}
+
 export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'zh' | 'en'): string {
   const zh = language === 'zh';
   const params = new URLSearchParams();
@@ -54,7 +66,7 @@ export function buildDefineTaskChatHref(draft: DefineTaskChatDraft, language: 'z
   if (draft.title.trim()) {
     parts.push(zh ? `标题：${draft.title.trim()}` : `Title: ${draft.title.trim()}`);
   }
-  if (draft.body.trim()) {
+  if (draft.body.trim() && draft.body.trim() !== draft.title.trim()) {
     parts.push(zh ? `说明：${draft.body.trim()}` : `Details: ${draft.body.trim()}`);
   }
   if (draft.priority !== 'normal') {
@@ -132,8 +144,9 @@ export function CreateTaskDialog({
   const copy = taskCopy(language);
   const { agentsSettings } = messages(language);
 
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+  const [goal, setGoal] = useState('');
+  const [filesText, setFilesText] = useState('');
+  const [filesOpen, setFilesOpen] = useState(false);
   const [activationMode, setActivationMode] = useState<'start' | 'capture'>('start');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [projectId, setProjectId] = useState(defaultProjectId);
@@ -142,12 +155,12 @@ export function CreateTaskDialog({
   const [creating, setCreating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const goalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const resetForm = (nextProjectId: string) => {
-    setTitle('');
-    setBody('');
+    setGoal('');
+    setFilesText('');
+    setFilesOpen(false);
     setActivationMode('start');
     setPriority('normal');
     setProjectId(nextProjectId);
@@ -163,20 +176,29 @@ export function CreateTaskDialog({
     if (defaultProjectId) {
       setProjectId((current) => current || defaultProjectId);
     }
-    const timer = window.setTimeout(() => titleInputRef.current?.focus(), 30);
+    const timer = window.setTimeout(() => goalTextareaRef.current?.focus(), 30);
     return () => window.clearTimeout(timer);
   }, [defaultProjectId, open]);
 
   useEffect(() => {
-    const el = bodyTextareaRef.current;
+    const el = goalTextareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.max(76, Math.min(el.scrollHeight, 200))}px`;
-  }, [body, open]);
+    el.style.height = `${Math.max(108, Math.min(el.scrollHeight, 220))}px`;
+  }, [goal, open]);
 
   const selectedProjectName = useMemo(
     () => projects.find((project) => project.id === projectId)?.name,
     [projectId, projects],
+  );
+
+  const parsedExpectedFiles = useMemo(
+    () => filesText
+      .split(/[\n,，]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, 20),
+    [filesText],
   );
 
   const activationOptions = useMemo<PopoverSelectOption[]>(
@@ -234,9 +256,11 @@ export function CreateTaskDialog({
 
   const handleDefineInChat = () => {
     if (!onDefineInChat || creating) return;
+    const trimmedGoal = goal.trim();
+    const derivedTitle = deriveTaskTitleFromGoal(trimmedGoal);
     const payload: DefineTaskChatDraft = {
-      title: title.trim(),
-      body: body.trim(),
+      title: derivedTitle,
+      body: trimmedGoal,
       ...(projectId ? { projectId } : {}),
       ...(selectedProjectName ? { projectName: selectedProjectName } : {}),
       priority,
@@ -247,27 +271,28 @@ export function CreateTaskDialog({
   };
 
   const submitCreate = async () => {
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle || creating) {
-      if (!trimmedTitle) titleInputRef.current?.focus();
+    const trimmedGoal = goal.trim();
+    if (!trimmedGoal || creating) {
+      if (!trimmedGoal) goalTextareaRef.current?.focus();
       return;
     }
 
-    const trimmedBody = body.trim();
+    const derivedTitle = deriveTaskTitleFromGoal(trimmedGoal);
+    const hasDistinctBody = trimmedGoal !== derivedTitle;
 
     setCreating(true);
     setErrorMessage(null);
     try {
       await createTask({
         idempotencyKey: crypto.randomUUID(),
-        title: trimmedTitle,
-        ...(trimmedBody ? { body: trimmedBody } : {}),
+        title: derivedTitle,
+        ...(hasDistinctBody ? { body: trimmedGoal } : {}),
         ...(projectId ? { projectId } : {}),
         ...(agentId ? { delegateAgentId: agentId } : {}),
         priority,
         contract: {
-          objective: trimmedBody || trimmedTitle,
-          expectedOutputs: [],
+          objective: trimmedGoal,
+          expectedOutputs: parsedExpectedFiles,
           constraints: [],
           outputDestinations: [],
         },
@@ -302,8 +327,8 @@ export function CreateTaskDialog({
   };
 
   const shortcutHint = isMacPlatform()
-    ? (zh ? '⌘↵ 创建' : '⌘↵ to create')
-    : (zh ? 'Ctrl+↵ 创建' : 'Ctrl+↵ to create');
+    ? (zh ? '⌘↵ 立即创建' : '⌘↵ to start')
+    : (zh ? 'Ctrl+↵ 立即创建' : 'Ctrl+↵ to start');
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -326,10 +351,10 @@ export function CreateTaskDialog({
                 </>
               ) : null}
               <Dialog.Title className="font-medium text-fg-muted">
-                {zh ? '新建任务' : 'New task'}
+                {zh ? '发起后台任务' : 'New background task'}
               </Dialog.Title>
               <Dialog.Description className="sr-only">
-                {zh ? '创建一个新任务并指定目标、项目和验收标准。' : 'Create a new task with objective, project, and acceptance criteria.'}
+                {zh ? '输入你想让 AI 在后台完成的目标，系统会自动生成标题并执行。' : 'Describe the goal for the background task. A concise title is generated automatically.'}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -345,34 +370,76 @@ export function CreateTaskDialog({
           </div>
 
           <form onSubmit={handleFormSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* Clean writing canvas + property strip */}
+            {/* Goal-first writing canvas + optional property chips */}
             <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-4">
-              <input
-                ref={titleInputRef}
-                id="new-task-title"
-                type="text"
-                required
-                autoComplete="off"
-                aria-label={zh ? '任务标题' : 'Task title'}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder={zh ? '要完成什么目标？' : 'Task title…'}
-                className="w-full bg-transparent text-lg font-semibold leading-7 tracking-tight text-fg placeholder:font-medium placeholder:text-fg-disabled"
-              />
-
               <textarea
-                ref={bodyTextareaRef}
-                id="new-task-body"
-                rows={3}
-                aria-label={zh ? '说明与背景（可选）' : 'Details (optional)'}
-                value={body}
-                onChange={(event) => setBody(event.target.value)}
-                placeholder={zh ? '补充背景、交付要求或约束条件…' : 'Add background, scope, or delivery notes…'}
-                className="mt-1.5 w-full resize-none bg-transparent text-sm leading-relaxed text-fg placeholder:text-fg-disabled"
+                ref={goalTextareaRef}
+                id="new-task-goal"
+                rows={4}
+                required
+                aria-label={zh ? '任务目标' : 'Task goal'}
+                value={goal}
+                onChange={(event) => setGoal(event.target.value)}
+                placeholder={zh
+                  ? '描述你想让 AI 在后台完成的目标，例如：调研 Fly.io 与 Railway 的架构和价格，整理成对比文档…'
+                  : 'Describe what you want AI to accomplish in the background…'}
+                className="w-full resize-none bg-transparent text-base font-medium leading-7 tracking-tight text-fg placeholder:font-normal placeholder:text-fg-disabled focus:outline-none"
               />
 
-              {/* Compact Linear-style property chips */}
+              <p className="mt-1 text-[11px] text-fg-subtle">
+                {zh ? '自动提炼短标题，可直接输入完整目标与约束' : 'A short title is derived automatically from your goal.'}
+              </p>
+
+              {/* Compact optional chips aligned to delegate_task(goal, files?, agentId?, projectId?) */}
               <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={copy.taskProperties}>
+                <PopoverSelect
+                  value={agentId}
+                  options={agentOptions}
+                  placeholder={zh ? '默认主助手' : 'Default agent'}
+                  allowEmpty
+                  emptyLabel={zh ? '默认主助手' : 'Default agent'}
+                  ariaLabel={copy.executorLabel}
+                  onChange={setAgentId}
+                  triggerIcon={<Bot className="size-3.5 shrink-0 text-accent-fg" aria-hidden />}
+                  triggerClassName={cn(CHIP_TRIGGER_BASE, !agentId && 'text-fg-muted')}
+                  contentClassName={CHIP_CONTENT_CLASS}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setFilesOpen((prev) => !prev)}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg border border-edge-subtle bg-surface-grouped/85 px-2.5 text-xs font-medium transition-colors hover:border-edge hover:bg-surface-hover',
+                    parsedExpectedFiles.length > 0 ? 'border-accent/35 bg-accent-soft text-accent-fg' : 'text-fg-muted',
+                  )}
+                >
+                  <FileOutput className="size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    {parsedExpectedFiles.length > 0
+                      ? (zh ? `预期文件 (${parsedExpectedFiles.length})` : `Files (${parsedExpectedFiles.length})`)
+                      : (zh ? '预期文件' : 'Output files')}
+                  </span>
+                </button>
+
+                <PopoverSelect
+                  value={projectId}
+                  options={filteredProjectOptions}
+                  placeholder={zh ? '项目' : 'Project'}
+                  allowEmpty
+                  emptyLabel={zh ? '无（独立任务）' : 'No project'}
+                  ariaLabel={zh ? '所属项目' : 'Project'}
+                  onChange={(value) => {
+                    setProjectId(value);
+                    setProjectSearch('');
+                  }}
+                  triggerIcon={<FolderKanban className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />}
+                  triggerClassName={cn(CHIP_TRIGGER_BASE, !projectId && 'text-fg-muted')}
+                  contentClassName={CHIP_CONTENT_CLASS}
+                  searchPlaceholder={projects.length > 6 ? (zh ? '搜索项目…' : 'Search projects…') : undefined}
+                  searchValue={projects.length > 6 ? projectSearch : undefined}
+                  onSearchChange={projects.length > 6 ? setProjectSearch : undefined}
+                />
+
                 <PopoverSelect
                   value={activationMode}
                   options={activationOptions}
@@ -401,39 +468,23 @@ export function CreateTaskDialog({
                   triggerClassName={cn(CHIP_TRIGGER_BASE, priorityChipTone(priority))}
                   contentClassName={CHIP_CONTENT_CLASS}
                 />
-
-                <PopoverSelect
-                  value={projectId}
-                  options={filteredProjectOptions}
-                  placeholder={zh ? '项目' : 'Project'}
-                  allowEmpty
-                  emptyLabel={zh ? '无（独立任务）' : 'No project'}
-                  ariaLabel={zh ? '所属项目' : 'Project'}
-                  onChange={(value) => {
-                    setProjectId(value);
-                    setProjectSearch('');
-                  }}
-                  triggerIcon={<FolderKanban className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />}
-                  triggerClassName={cn(CHIP_TRIGGER_BASE, !projectId && 'text-fg-muted')}
-                  contentClassName={CHIP_CONTENT_CLASS}
-                  searchPlaceholder={projects.length > 6 ? (zh ? '搜索项目…' : 'Search projects…') : undefined}
-                  searchValue={projects.length > 6 ? projectSearch : undefined}
-                  onSearchChange={projects.length > 6 ? setProjectSearch : undefined}
-                />
-
-                <PopoverSelect
-                  value={agentId}
-                  options={agentOptions}
-                  placeholder={zh ? '执行者' : 'Assignee'}
-                  allowEmpty
-                  emptyLabel={copy.unassigned}
-                  ariaLabel={copy.executorLabel}
-                  onChange={setAgentId}
-                  triggerIcon={<Bot className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />}
-                  triggerClassName={cn(CHIP_TRIGGER_BASE, !agentId && 'text-fg-muted')}
-                  contentClassName={CHIP_CONTENT_CLASS}
-                />
               </div>
+
+              {filesOpen ? (
+                <div className="mt-3 rounded-lg border border-edge-subtle bg-surface-grouped/60 p-2.5">
+                  <label htmlFor="new-task-files" className="block text-[11px] font-medium text-fg-muted">
+                    {zh ? '预期产出文件路径（逗号或换行分隔，用于完成护栏检查）' : 'Expected output file paths (comma or newline separated)'}
+                  </label>
+                  <input
+                    id="new-task-files"
+                    type="text"
+                    value={filesText}
+                    onChange={(event) => setFilesText(event.target.value)}
+                    placeholder={zh ? '例如：docs/comparison.md, reports/summary.csv' : 'e.g. docs/comparison.md, reports/summary.csv'}
+                    className="mt-1.5 h-8 w-full rounded-md border border-edge bg-surface-base px-2.5 text-xs text-fg placeholder:text-fg-disabled focus-visible:border-accent focus-visible:outline-none"
+                  />
+                </div>
+              ) : null}
 
               {onDefineInChat ? (
                 <div className="mt-4 border-t border-edge-subtle pt-3">
@@ -472,10 +523,14 @@ export function CreateTaskDialog({
                   type="submit"
                   variant="primary"
                   className="h-8 px-3.5 text-xs"
-                  disabled={!title.trim() || creating}
+                  disabled={!goal.trim() || creating}
                 >
                   {creating ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-                  {creating ? (zh ? '创建中…' : 'Creating…') : (zh ? '创建任务' : 'Create task')}
+                  {creating
+                    ? (zh ? '创建中…' : 'Creating…')
+                    : activationMode === 'capture'
+                      ? (zh ? '加入队列' : 'Add to queue')
+                      : (zh ? '开始后台执行' : 'Start task')}
                 </Button>
               </div>
             </div>

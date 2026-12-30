@@ -1,5 +1,8 @@
-import { localizedTaskStatus, XopcChatContextStrip } from '../common/chatHeaderPresentation';
+import { XopcChatContextStrip } from '../common/chatHeaderPresentation';
+import { xopcClickEffect } from '../common/motionTokens';
+import { resolveTaskTrayState, XopcTaskTrayState } from '../common/taskManagement';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { XopcWorkspaceItem } from '../model/workspace';
 import { XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { appSettings } from '../service/settings';
 import { XopcAssistantAvatar } from './AssistantAvatar';
@@ -79,50 +82,149 @@ export struct XopcChatContextStripBar {
 
 @ComponentV2
 export struct XopcTaskDetailsCollarChip {
+  @Param taskItem?: XopcWorkspaceItem = undefined;
   @Param taskStatus?: string = undefined;
   @Param projectTitle?: string = undefined;
   @Param needsAttention: boolean = false;
   @Param isActive: boolean = false;
+  @Param actionBusy: boolean = false;
   @Event onOpenTaskDetail: () => void = (): void => {};
+  @Event onTaskAction: (action: string) => void = (_action: string): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
 
+  private tray(): XopcTaskTrayState {
+    return resolveTaskTrayState(this.taskItem, this.taskStatus, appSettings.effectiveLanguage().startsWith('zh'));
+  }
+
+  private trayBackground(tone: string): Resource {
+    if (tone === 'accent') return this.colors.accentSoft;
+    if (tone === 'attention') return this.colors.attentionFill;
+    if (tone === 'danger') return this.colors.dangerSoft;
+    if (tone === 'success') return this.colors.successSoft;
+    return this.colors.panel;
+  }
+
+  private trayForeground(tone: string): Resource {
+    if (tone === 'accent') return this.colors.chat.action;
+    if (tone === 'attention') return this.colors.attentionForeground;
+    if (tone === 'danger') return this.colors.danger;
+    if (tone === 'success') return this.colors.success;
+    return this.colors.foreground;
+  }
+
+  private actionBackground(tray: XopcTaskTrayState): Resource {
+    if (tray.tone === 'danger' && (tray.actionKind === 'resume' || tray.actionKind === 'retry')) {
+      return this.colors.danger;
+    }
+    if (tray.tone === 'attention' && tray.actionKind !== '') {
+      return this.colors.attentionForeground;
+    }
+    if (tray.tone === 'accent' || tray.tone === 'success') {
+      return this.colors.panel;
+    }
+    return this.colors.input;
+  }
+
+  private actionForeground(tray: XopcTaskTrayState): ResourceColor {
+    if (tray.tone === 'danger' && (tray.actionKind === 'resume' || tray.actionKind === 'retry')) {
+      return Color.White;
+    }
+    if (tray.tone === 'attention' && tray.actionKind !== '') {
+      return this.colors.panel;
+    }
+    if (tray.actionKind === 'cancel') return this.colors.danger;
+    if (tray.tone === 'success') return this.colors.success;
+    return this.colors.foreground;
+  }
+
+  private triggerTrayAction(tray: XopcTaskTrayState): void {
+    if (this.actionBusy) return;
+    if (tray.actionKind === 'detail' || !tray.actionKind) {
+      this.onOpenTaskDetail();
+      return;
+    }
+    if (tray.actionKind === 'resolve_wait' && tray.waitId) {
+      this.onTaskAction('resolve_wait:' + tray.waitId);
+      return;
+    }
+    this.onTaskAction(tray.actionKind);
+  }
+
   build() {
-    Row({ space: 6 }) {
+    Row({ space: 8 }) {
       Button({ type: ButtonType.Normal }) {
-        Row({ space: 6 }) {
-          if (this.needsAttention || this.isActive) {
-            Circle().width(6).height(6)
-              .fill(this.needsAttention ? this.colors.attentionForeground : this.colors.accent)
+        Row({ space: 7 }) {
+          if (this.tray().tone === 'accent') {
+            Circle().width(7).height(7).fill(this.colors.accent)
+          } else if (this.tray().tone === 'attention') {
+            SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(14)
+              .fontColor([this.colors.attentionForeground]).accessibilityLevel('no')
+          } else if (this.tray().tone === 'danger') {
+            SymbolGlyph($r('sys.symbol.xmark_circle_fill')).fontSize(14)
+              .fontColor([this.colors.danger]).accessibilityLevel('no')
+          } else if (this.tray().tone === 'success') {
+            SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(14)
+              .fontColor([this.colors.success]).accessibilityLevel('no')
           } else {
-            SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.secondary])
+            SymbolGlyph($r('sys.symbol.info_circle')).fontSize(14)
+              .fontColor([this.colors.secondary]).accessibilityLevel('no')
           }
-          Text(localizedTaskStatus(this.taskStatus, appSettings.effectiveLanguage().startsWith('zh'))
-            ? `${this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.task_detail_title')) ?? '任务详情'} · ${localizedTaskStatus(this.taskStatus, appSettings.effectiveLanguage().startsWith('zh'))}`
-            : $r('app.string.task_detail_title'))
-            .fontSize(12).fontWeight(FontWeight.Medium)
-            .fontColor(this.needsAttention ? this.colors.attentionForeground
-              : this.isActive ? this.colors.chat.action : this.colors.foreground)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11)
-            .fontColor([this.needsAttention ? this.colors.attentionForeground
-              : this.isActive ? this.colors.chat.action : this.colors.secondary])
-        }.alignItems(VerticalAlign.Center)
-      }.id('task-chat-details-tip').constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .backgroundColor(this.needsAttention ? this.colors.attentionFill
-          : this.isActive ? this.colors.accentSoft : this.colors.panel)
-        .borderRadius(16).clip(true)
+          Text(this.tray().title)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.trayForeground(this.tray().tone))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .textAlign(TextAlign.Start)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }
+        .id('task-chat-details-tip')
+        .layoutWeight(1)
+        .constraintSize({ minHeight: 32 })
+        .padding({ left: 2, right: 4, top: 4, bottom: 4 })
+        .backgroundColor(Color.Transparent)
         .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
         .onClick((): void => { this.onOpenTaskDetail(); })
-      if (this.projectTitle) {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.folder')).fontSize(13).fontColor([this.colors.secondary])
-          Text(this.projectTitle).fontSize(12).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .borderRadius(16).backgroundColor(this.colors.panel)
+
+      if (this.tray().actionLabel) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 4 }) {
+            if (this.tray().actionKind === 'cancel') {
+              SymbolGlyph($r('sys.symbol.stop_circle_fill')).fontSize(12)
+                .fontColor([this.colors.danger]).accessibilityLevel('no')
+            } else if (this.tray().actionKind === 'resume' || this.tray().actionKind === 'retry') {
+              SymbolGlyph($r('sys.symbol.play_fill')).fontSize(11)
+                .fontColor([this.actionForeground(this.tray())]).accessibilityLevel('no')
+            }
+            Text(this.tray().actionLabel)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.actionForeground(this.tray()))
+              .maxLines(1)
+          }.alignItems(VerticalAlign.Center)
+        }
+          .id('task-chat-tray-action')
+          .constraintSize({ minHeight: 30 })
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(15)
+          .clip(true)
+          .backgroundColor(this.actionBackground(this.tray()))
+          .enabled(!this.actionBusy)
+          .opacity(this.actionBusy ? 0.6 : 1)
+          .clickEffect(xopcClickEffect())
+          .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+          .onClick((): void => { this.triggerTrayAction(this.tray()); })
       }
-    }.alignItems(VerticalAlign.Center)
+    }
+      .id('task-chat-action-tray')
+      .width('100%')
+      .constraintSize({ minHeight: 42 })
+      .padding({ left: 10, right: 8, top: 5, bottom: 5 })
+      .borderRadius(this.colors.corner(16))
+      .backgroundColor(this.trayBackground(this.tray().tone))
+      .alignItems(VerticalAlign.Center)
   }
 }
 

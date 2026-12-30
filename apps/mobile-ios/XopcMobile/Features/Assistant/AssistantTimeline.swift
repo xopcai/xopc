@@ -113,9 +113,10 @@ extension AssistantState {
             let surfaces = mergedA2uiSurfaces(from: message.deliveries)
             let chatPreviews = latestChatPreviews(from: message.deliveries)
             let mcpApps = mergedMcpAppSurfaces(from: message.deliveries)
+            let voiceCallSummary = message.metadata?.voiceCallSummary
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
                 || !scheduleProposals.isEmpty || !surfaces.isEmpty || !chatPreviews.isEmpty || !mcpApps.isEmpty
-                || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
+                || !resultLinks.isEmpty || !unavailableOutputs.isEmpty || voiceCallSummary != nil
                 || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
@@ -157,6 +158,7 @@ extension AssistantState {
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 transcriptEntryId: message.transcriptEntryId,
                 replyTo: message.metadata?.replyTo,
+                voiceCallSummary: voiceCallSummary,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,
                 timestampMs: message.timestamp?.milliseconds ?? old?.timestampMs
             )

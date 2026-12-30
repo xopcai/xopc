@@ -31,7 +31,7 @@ import { AgentAvatarDisplay } from '@/features/agents/agent-avatar-display';
 import { agentListDisplayName } from '@/features/agents/agent-display-names';
 import { messages } from '@/i18n/messages';
 import { taskChatHref } from '@/features/tasks/task-detail-route';
-import { cancelTask, cancelTaskRun, commandTask, deleteTask, handoffTask, resumeTask, retryTask, updateTask, type TaskDetail } from '@/features/tasks/home-api';
+import { cancelTask, commandTask, deleteTask, followUpTask, handoffTask, resumeTask, retryTask, updateTask, type TaskDetail } from '@/features/tasks/home-api';
 import { taskRetryMessage } from '@/features/tasks/home-task-actions';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { currentTaskReceipt, detailStatusKey, detailStatusTone } from '@/features/tasks/task-detail-summary';
@@ -231,6 +231,18 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
     setError(null);
     try {
       await mutateDetail(await cancelTask(taskId), { revalidate: false });
+    } catch {
+      setError(copy.actionFailed);
+    } finally {
+      setOperationPending('command', false);
+    }
+  }, [copy.actionFailed, mutateDetail, setOperationPending, taskId]);
+
+  const handleQuickFollowUp = useCallback(async (instruction: string) => {
+    setOperationPending('command', true);
+    setError(null);
+    try {
+      await mutateDetail(await followUpTask(taskId, instruction), { revalidate: false });
     } catch {
       setError(copy.actionFailed);
     } finally {
@@ -754,14 +766,6 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
         onDiscussWithPersonal={discussWithPersonal}
         onOpenSchedule={openSchedule}
         onToggleInfo={() => { setMobilePane('overview'); setInfoOpen((open) => !open); }}
-        onCancelActiveRun={() => {
-          if (!activeRun) return;
-          setOperationPending('command', true);
-          setError(null);
-          void mutateDetail(cancelTaskRun(taskId, activeRun.id, activeRun.version), { revalidate: false })
-            .catch(() => setError(copy.actionFailed))
-            .finally(() => setOperationPending('command', false));
-        }}
         onRequestDelete={() => {
           if (deleteBlocked) {
             setError(copy.deleteActiveTaskBlocked);
@@ -772,7 +776,7 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
       />
 
       {infoOpen ? (
-        <section id="task-info-panel" aria-label={language === 'zh' ? '任务管理' : 'Task management'} className="min-w-0 space-y-4 p-4 sm:p-5">
+        <section id="task-info-panel" aria-label={language === 'zh' ? '任务管理' : 'Task management'} className="min-w-0 space-y-4 border-b border-edge-subtle bg-surface-panel/45 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">{language === 'zh' ? '任务信息与管理' : 'Task info & settings'}</h2>
             <Button type="button" variant="ghost" className="min-h-8 px-2.5 text-xs" onClick={() => setInfoOpen(false)}>
@@ -816,8 +820,9 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
             <div className="mt-4 border-t border-edge-subtle pt-3"><PageContextCaptureButton resource={{ kind: 'task', id: detail.task.id, revision: String(detail.task.version) }} disabled={editingTitle || editingDescription || pendingOperations.size > 0} /></div>
           </details>
         </section>
-      ) : (
-        <section className="min-w-0 space-y-4 p-4 sm:p-5">
+      ) : null}
+
+      <section className="min-w-0 space-y-4 p-4 sm:p-5">
           {showCurrentAction ? (
             <TaskCurrentAction ref={currentActionRef} detail={detail} executorName={activeExecutorName} language={language} showDiscussAction={false} onUpdated={(updated) => { void mutateDetail(updated, { revalidate: false }); }} />
           ) : null}
@@ -893,7 +898,6 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
             </TaskDetailDisclosure>
           )}
         </section>
-      )}
       </div>
 
       <div
@@ -912,7 +916,12 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
 
       <aside aria-label={taskChatLabel} className={cn('min-h-0 min-w-0 flex-col bg-surface-panel @min-[52.5rem]/task-detail:flex @min-[52.5rem]/task-detail:flex-none @min-[52.5rem]/task-detail:w-[clamp(22rem,var(--task-chat-panel-width),calc(100%-30.5rem))]', mobilePane === 'chat' ? 'flex flex-1' : 'hidden')}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle px-4 py-3">
-          <h2 className="text-sm font-medium text-fg">{taskChatLabel}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="text-sm font-medium text-fg">{taskChatLabel}</h2>
+            <span className="hidden rounded-md bg-surface-inset px-1.5 py-0.5 text-[11px] font-medium text-fg-subtle sm:inline-flex">
+              {language === 'zh' ? '支持随时追问' : 'Follow-up ready'}
+            </span>
+          </div>
           <div className="flex items-center gap-1">
           {linkedSessions.length > 1 ? <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" className="h-8 px-2 text-xs">{language === 'zh' ? `${linkedSessions.length} 段对话` : `${linkedSessions.length} conversations`}</Button></DropdownMenu.Trigger>
@@ -927,7 +936,38 @@ export function TaskDetailView({ taskId, presentation, onDeleted, onHeaderChange
           </div>
         </div>
         {conversationConversationId ? (
-          <div className="min-h-0 flex-1"><ChatPage embedded conversationId={conversationConversationId} taskId={taskId} /></div>
+          <>
+            {(detail.status === 'running' || detail.status === 'failed' || detail.status === 'completed') ? (
+              <div
+                aria-label={language === 'zh' ? '快捷追问' : 'Quick follow-ups'}
+                className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-edge-subtle bg-surface-base/60 px-3.5 py-2"
+              >
+                {(detail.status === 'running'
+                  ? (language === 'zh'
+                    ? ['补充关键对比细节', '结果整理成表格']
+                    : ['Include key details', 'Summarize as a table'])
+                  : detail.status === 'failed'
+                    ? (language === 'zh'
+                      ? ['基于已有进展直接总结', '跳过卡住的步骤继续']
+                      : ['Summarize confirmed progress', 'Skip the failed step and continue'])
+                    : (language === 'zh'
+                      ? ['展开补充细节', '整理为项目笔记']
+                      : ['Expand with more details', 'Save as a project note'])
+                ).map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={commandPending}
+                    onClick={() => void handleQuickFollowUp(chip)}
+                    className="rounded-full border border-edge bg-surface-panel px-2.5 py-1 text-[11px] font-medium text-fg-muted transition-colors hover:border-edge-strong hover:bg-surface-hover hover:text-fg disabled:opacity-50"
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="min-h-0 flex-1"><ChatPage embedded conversationId={conversationConversationId} taskId={taskId} /></div>
+          </>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             {awaitingAssignment ? (

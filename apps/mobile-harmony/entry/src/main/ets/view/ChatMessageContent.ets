@@ -10,6 +10,7 @@ import { XopcChatStepsView } from './ChatStepsView';
 import { XopcChatImageGrid } from './ChatImageGrid';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcChatResultTail } from './ChatResultTail';
+import { XopcVoiceCallSummaryCard } from './VoiceCallSummaryCard';
 import { chatAnswerText, chatAnswerStarted, chatIsAnswerBlock, artifactMedia } from '../common/chatRichContent';
 import { filePreviewKind } from '../common/filePreview';
 import { chatMessageNeedsPreview, chatMessagePreviewLines } from '../common/chatMessagePreview';
@@ -307,6 +308,14 @@ export struct XopcChatMessageContent {
           }, (ref: XopcContextRef): string => ref.kind + ':' + ref.sourceId)
         }
         if (this.row.role === 'assistant') {
+          if (this.row.voiceCallSummary) {
+            XopcVoiceCallSummaryCard({
+              summary: this.row.voiceCallSummary,
+              onOpenTask: (taskId: string): void => {
+                this.onNavigate({ page: 'task-chat', itemId: taskId });
+              },
+            })
+          } else {
           Repeat<XopcChatBlock>(this.body).each((item: RepeatItem<XopcChatBlock>) => {
             if (item.item.kind === 'text' && item.item.text) {
               XopcChatAnswerView({
@@ -351,6 +360,7 @@ export struct XopcChatMessageContent {
             streaming: this.animateStreaming,
             onReading: this.onReading,
             conversationId: this.conversationId, compactReading: true, onNavigate: this.onNavigate }) }
+          }
         } else if (this.row.role === 'user') {
           if (this.previewMarkdown) {
             XopcMarkdownView({ textSelectable: this.textSelectable, content: this.previewMarkdown,

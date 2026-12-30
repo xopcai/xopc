@@ -49,6 +49,7 @@ export function hasVisibleMessageRow(message: Message, options: {
     || (view.outcome && (view.outcome.status === 'failed' || view.outcome.changeSet
       || view.outcome.evidence.length || view.outcome.deliverables.length))
     || message.taskResultDelivery
+    || message.voiceCallSummary
     || message.personalProvenance
     || (shouldShowAssistantWorkLog(view, options.showAssistantWorkLog) && view.workLog.items.some(item =>
       options.personal || (!view.workLog.compact && options.showAssistantWorkLog)

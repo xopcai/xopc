@@ -43,6 +43,7 @@ import type {
 import { ProactiveProvenanceTail } from '@/features/chat/messages/proactive-provenance-tail';
 import { usesConversationText } from '@/features/chat/messages/assistant-text-surface';
 import { MessageReplyQuote } from '@/features/chat/reply/message-reply-quote';
+import { VoiceCallSummaryCard } from '@/features/voice/realtime/voice-call-summary-card';
 import { buildReplyTargetFromMessage } from '@/features/chat/reply/message-reply-utils';
 import { useSwipeToReply } from '@/features/chat/reply/use-swipe-to-reply';
 import { AsyncHandleTriggerCard } from '@/features/chat/messages/async-handle-trigger-card';
@@ -678,7 +679,12 @@ export const MessageBubble = memo(function MessageBubble({
                 />
               ) : null}
 
-              {(displayForFlow?.length ?? 0) > 0 ? (
+              {isAssistant && message.voiceCallSummary ? (
+                <VoiceCallSummaryCard
+                  summary={message.voiceCallSummary}
+                  language={language === 'zh' ? 'zh' : 'en'}
+                />
+              ) : (displayForFlow?.length ?? 0) > 0 ? (
                 <>
                   <div
                     ref={isUser ? userMessageContentRef : processDisclosure.contentRef}

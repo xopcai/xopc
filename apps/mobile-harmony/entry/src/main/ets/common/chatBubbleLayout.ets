@@ -57,7 +57,7 @@ export function chatTextBubbleWidth(text: string, minimum: number): string {
 }
 
 export function chatPlainAssistantBubbleText(row: XopcChatRow): string {
-  if (row.media?.length || row.refs?.length || row.outcome?.deliverables.length || row.outcome?.status === 'failed'
+  if (row.voiceCallSummary || row.media?.length || row.refs?.length || row.outcome?.deliverables.length || row.outcome?.status === 'failed'
     || row.a2uiUpdates?.length
     || row.deliveries?.some((delivery: XopcProductDelivery): boolean => isRichUiPresentationKind(delivery.presentation?.kind))
     || (!row.live && chatDeliveries(row).length) || row.blocks?.some((block: XopcChatBlock): boolean => block.kind === 'review')) return '';
@@ -92,6 +92,7 @@ export function chatStandardUserBubbleWidth(row: XopcChatRow, displayText: strin
 
 export function chatHasAssistantCardContent(row: XopcChatRow, showFailure: boolean): boolean {
   return chatAnswerStarted(row)
+    || !!row.voiceCallSummary
     || (row.media || []).length > 0
     || (row.refs || []).length > 0
     || (!row.live && (chatDeliveries(row).length > 0 || (row.outcome?.deliverables || []).length > 0))

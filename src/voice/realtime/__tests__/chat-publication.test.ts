@@ -158,4 +158,30 @@ describe('continuous voice Chat boundary', () => {
     expect(enSummary?.text).toBe('**Voice call** · 2m\n\n- Check today news (Running in background)');
     expect(enSummary?.text).not.toContain('uuid-en');
   });
+
+  it('exposes structured voiceCallSummary metadata in client history for native card rendering', async () => {
+    const publication = buildVoiceCallSummaryPublication({
+      callId: 'call-meta-1',
+      durationMs: 95_000,
+      language: 'zh',
+      tasks: [{ taskId: 'task-abc', title: '整理今日新闻', status: 'running', tools: ['web_search'] }],
+      approvals: [],
+      artifacts: [],
+      attachmentsCount: 1,
+    })!;
+    await publishVoiceChatMessage(store, conversationId, transcriptId, publication);
+    const visible = transcriptRowsToClientHistory(loadTranscriptRowsForSession(conversationId));
+    expect(visible).toHaveLength(1);
+    expect(visible[0]?.metadata).toEqual({
+      voiceCallSummary: {
+        callId: 'call-meta-1',
+        durationMs: 95_000,
+        language: 'zh',
+        tasks: [{ taskId: 'task-abc', title: '整理今日新闻', status: 'running', tools: ['web_search'] }],
+        approvals: [],
+        artifacts: [],
+        attachmentsCount: 1,
+      },
+    });
+  });
 });

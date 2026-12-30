@@ -337,7 +337,9 @@ export function mergeAssistantRows(rows: XopcChatRow[]): XopcChatRow[] {
   for (const row of rows) {
     const previous = output[output.length - 1];
     if (!row.sourceIds) row.sourceIds = [row.id];
-    if (row.role !== 'assistant' || previous?.role !== 'assistant' || (row.turnId && previous.turnId && row.turnId !== previous.turnId)) {
+    if (row.role !== 'assistant' || previous?.role !== 'assistant'
+      || !!row.voiceCallSummary || !!previous.voiceCallSummary
+      || (row.turnId && previous.turnId && row.turnId !== previous.turnId)) {
       output.push(row); continue;
     }
     const blocks = previous.blocks || [];

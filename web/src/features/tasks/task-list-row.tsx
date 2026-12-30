@@ -8,7 +8,10 @@ import {
   Clock,
   FolderKanban,
   Loader2,
+  RotateCcw,
+  Square,
 } from 'lucide-react';
+import { useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { TaskListItem } from '@/features/tasks/home-api';
@@ -52,15 +55,20 @@ export function TaskListRow({
   language,
   returnTo,
   now,
+  onResume,
+  onCancel,
 }: {
   item: TaskListItem;
   projectName?: string;
   language: 'zh' | 'en';
   returnTo: string;
   now: Date;
+  onResume?: (taskId: string) => Promise<void> | void;
+  onCancel?: (taskId: string) => Promise<void> | void;
 }) {
   const zh = language === 'zh';
   const copy = taskCopy(language);
+  const [actionBusy, setActionBusy] = useState(false);
   const status = item.presentation.status;
   const statusLabel = formatTaskPresentationStatus(status, language);
   const subtitle = item.presentation.reason ?? item.attention[0]?.summary;
@@ -74,6 +82,18 @@ export function TaskListRow({
     ? new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' }).format(item.task.dueAt)
     : undefined;
 
+  async function runQuickAction(event: MouseEvent, handler?: (taskId: string) => Promise<void> | void) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!handler || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await handler(item.task.id);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   return (
     <li>
       <Link
@@ -81,7 +101,11 @@ export function TaskListRow({
         state={{ taskPreview: { id: item.task.id, title: item.task.title } }}
         onPointerEnter={preloadTaskDetailPage}
         onFocus={preloadTaskDetailPage}
-        className="group flex items-start gap-3 px-4 py-3 transition-colors duration-150 ease-out hover:bg-surface-panel-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:items-center sm:gap-3.5"
+        className={cn(
+          'group flex items-start gap-3 px-4 py-3 transition-colors duration-150 ease-out hover:bg-surface-panel-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:items-center sm:gap-3.5',
+          status === 'waiting_user' && 'bg-warning-soft/25 hover:bg-warning-soft/40',
+          status === 'failed' && 'bg-danger-soft/20 hover:bg-danger-soft/35',
+        )}
       >
         <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center sm:mt-0">
           <TaskStatusGlyph status={status} />
@@ -102,7 +126,19 @@ export function TaskListRow({
           </div>
 
           {subtitle ? (
-            <p className="mt-0.5 truncate text-xs leading-5 text-fg-subtle" title={subtitle}>
+            <p
+              className={cn(
+                'mt-0.5 truncate text-xs leading-5',
+                status === 'waiting_user'
+                  ? 'text-warning-fg'
+                  : status === 'failed'
+                    ? 'text-danger-fg'
+                    : status === 'running'
+                      ? 'text-accent-fg'
+                      : 'text-fg-subtle',
+              )}
+              title={subtitle}
+            >
               {subtitle}
             </p>
           ) : null}
@@ -137,6 +173,31 @@ export function TaskListRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+          {status === 'failed' && onResume ? (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={(event) => void runQuickAction(event, onResume)}
+              className="inline-flex items-center gap-1 rounded-lg bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent-soft/80 disabled:opacity-50"
+            >
+              <RotateCcw className="size-3 shrink-0" aria-hidden />
+              {zh ? '断点续跑' : 'Resume'}
+            </button>
+          ) : null}
+
+          {status === 'running' && onCancel ? (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={(event) => void runQuickAction(event, onCancel)}
+              aria-label={zh ? '停止任务' : 'Stop task'}
+              className="hidden items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-subtle opacity-0 transition-all hover:bg-danger-soft hover:text-danger-fg group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-50 sm:inline-flex"
+            >
+              <Square className="size-3 shrink-0" aria-hidden />
+              {zh ? '停止' : 'Stop'}
+            </button>
+          ) : null}
+
           {item.task.priority !== 'normal' ? (
             <span
               className={cn(

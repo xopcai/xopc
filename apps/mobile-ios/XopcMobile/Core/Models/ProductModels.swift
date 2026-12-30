@@ -200,6 +200,45 @@ struct TaskListItem: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+enum TaskListFilterGroup: String, CaseIterable, Identifiable, Sendable {
+    case attention
+    case active
+    case completed
+    case all
+
+    var id: String {
+        rawValue
+    }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .attention: "需关注"
+        case .active: "进行中"
+        case .completed: "已完成"
+        case .all: "全部"
+        }
+    }
+
+    var accessibilityID: String {
+        "tasks-filter-\(rawValue)"
+    }
+
+    func matches(_ item: TaskListItem) -> Bool {
+        let normalized = item.displayStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch self {
+        case .all:
+            return true
+        case .attention:
+            return ["waiting_user", "failed"].contains(normalized)
+                || (!item.isClosed && !["running", "queued"].contains(normalized) && item.needsUserAttention)
+        case .active:
+            return ["running", "queued"].contains(normalized)
+        case .completed:
+            return ["completed", "cancelled"].contains(normalized)
+        }
+    }
+}
+
 func taskPresentationLabel(_ status: String) -> String {
     AppLocalization.resolve(LocalizedStringResource(stringLiteral: taskPresentationLabels[status] ?? status))
 }
@@ -351,6 +390,25 @@ extension TaskDetailEnvelope {
 
     var pausedWaitID: String? {
         waits?.first(where: { $0.status == "active" && $0.kind == "paused" })?.id
+    }
+
+    var activeWait: TaskWait? {
+        waits?.first(where: { $0.status == "active" })
+    }
+
+    var activeWaitReason: String? {
+        let candidates = [
+            attention?.first?.summary,
+            activeWait?.reason,
+            presentation?.reason
+        ]
+        for candidate in candidates {
+            let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
     }
 
     var activeRootRun: TaskRun? {

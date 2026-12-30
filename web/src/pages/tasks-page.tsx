@@ -15,44 +15,40 @@ import {
   buildDefineTaskChatHref,
   CreateTaskDialog,
 } from '@/features/tasks/create-task-dialog';
-import { listTasks, type TaskListItem } from '@/features/tasks/home-api';
+import { cancelTask, listTasks, resumeTask, type TaskListItem } from '@/features/tasks/home-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { TaskListRow } from '@/features/tasks/task-list-row';
 import { TasksSectionSwitcher } from '@/features/tasks/tasks-section-switcher';
-import { formatTaskStatus } from '@/features/tasks/task-status';
 import { cn } from '@/lib/cn';
+import { showActivity } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
-type TaskStatusFilter = 'open' | 'waiting_user' | 'running' | 'queued' | 'failed' | 'ended' | 'all';
-type TaskGroupKey = 'waiting_user' | 'running' | 'queued' | 'failed' | 'ended';
+type TaskStatusFilter = 'all' | 'attention' | 'active' | 'completed';
+type TaskGroupKey = 'attention' | 'active' | 'completed';
 
 const TASK_PAGE_SIZE = 100;
 
-const GROUP_ORDER: readonly TaskGroupKey[] = ['waiting_user', 'running', 'queued', 'failed', 'ended'];
+const GROUP_ORDER: readonly TaskGroupKey[] = ['attention', 'active', 'completed'];
 
 const GROUP_DOT_TONES: Record<TaskGroupKey, string> = {
-  waiting_user: 'bg-warning-solid',
-  running: 'bg-accent',
-  queued: 'bg-fg-subtle',
-  failed: 'bg-danger-solid',
-  ended: 'bg-success-solid',
+  attention: 'bg-warning-solid',
+  active: 'bg-accent',
+  completed: 'bg-success-solid',
 };
 
 function matchesStatusFilter(item: TaskListItem, filter: TaskStatusFilter): boolean {
   const status: TaskStatus = item.status;
   if (filter === 'all') return true;
-  if (filter === 'open') return status !== 'completed' && status !== 'cancelled';
-  if (filter === 'ended') return status === 'completed' || status === 'cancelled';
-  return status === filter;
+  if (filter === 'attention') return status === 'waiting_user' || status === 'failed';
+  if (filter === 'active') return status === 'running' || status === 'queued';
+  return status === 'completed' || status === 'cancelled';
 }
 
 function groupKeyForStatus(status: TaskStatus): TaskGroupKey {
-  if (status === 'waiting_user') return 'waiting_user';
-  if (status === 'running') return 'running';
-  if (status === 'failed') return 'failed';
-  if (status === 'completed' || status === 'cancelled') return 'ended';
-  return 'queued';
+  if (status === 'waiting_user' || status === 'failed') return 'attention';
+  if (status === 'running' || status === 'queued') return 'active';
+  return 'completed';
 }
 
 function TasksListSkeleton() {
@@ -91,7 +87,7 @@ export function TasksPage() {
   const navigate = useNavigate();
   const returnTo = `${location.pathname}${location.search}`;
 
-  const [filter, setFilter] = useState<TaskStatusFilter>('open');
+  const [filter, setFilter] = useState<TaskStatusFilter>('all');
   const [search, setSearch] = useState('');
   const [projectId, setProjectId] = useState('');
   const [priority, setPriority] = useState<TaskPriority | ''>('');
@@ -153,25 +149,16 @@ export function TasksPage() {
 
   const counts = useMemo(() => {
     const map: Record<TaskStatusFilter, number> = {
-      open: 0,
-      waiting_user: 0,
-      running: 0,
-      queued: 0,
-      failed: 0,
-      ended: 0,
+      attention: 0,
+      active: 0,
+      completed: 0,
       all: allItems.length,
     };
     for (const item of allItems) {
       const status = item.status;
-      if (status === 'completed' || status === 'cancelled') {
-        map.ended += 1;
-      } else {
-        map.open += 1;
-        if (status === 'waiting_user') map.waiting_user += 1;
-        else if (status === 'running') map.running += 1;
-        else if (status === 'failed') map.failed += 1;
-        else map.queued += 1;
-      }
+      if (status === 'waiting_user' || status === 'failed') map.attention += 1;
+      else if (status === 'running' || status === 'queued') map.active += 1;
+      else map.completed += 1;
     }
     return map;
   }, [allItems]);
@@ -192,23 +179,19 @@ export function TasksPage() {
   }, [allItems, filter]);
 
   const groupLabels: Record<TaskGroupKey, string> = useMemo(() => ({
-    waiting_user: formatTaskStatus('waiting_user', language),
-    running: formatTaskStatus('running', language),
-    queued: formatTaskStatus('queued', language),
-    failed: formatTaskStatus('failed', language),
-    ended: zh ? '已结束' : 'Completed & Cancelled',
-  }), [language, zh]);
+    attention: zh ? '需关注' : 'Needs attention',
+    active: zh ? '进行中' : 'In progress',
+    completed: zh ? '已完成' : 'Completed',
+  }), [zh]);
 
-  const shouldGroup = filter === 'open' || filter === 'all';
+  const shouldGroup = filter === 'all';
 
   const groupedItems = useMemo(() => {
     if (!shouldGroup) return [];
     const buckets: Record<TaskGroupKey, TaskListItem[]> = {
-      waiting_user: [],
-      running: [],
-      queued: [],
-      failed: [],
-      ended: [],
+      attention: [],
+      active: [],
+      completed: [],
     };
     for (const item of filteredItems) {
       const key = groupKeyForStatus(item.status);
@@ -221,12 +204,9 @@ export function TasksPage() {
 
   const tabItems = useMemo<PageTabItem<TaskStatusFilter>[]>(() => {
     const definitions: Array<{ id: TaskStatusFilter; label: string }> = [
-      { id: 'open', label: zh ? '进行中与待办' : 'Open' },
-      { id: 'waiting_user', label: formatTaskStatus('waiting_user', language) },
-      { id: 'running', label: formatTaskStatus('running', language) },
-      { id: 'queued', label: formatTaskStatus('queued', language) },
-      { id: 'failed', label: formatTaskStatus('failed', language) },
-      { id: 'ended', label: zh ? '已结束' : 'Ended' },
+      { id: 'attention', label: zh ? '需关注' : 'Needs attention' },
+      { id: 'active', label: zh ? '进行中' : 'In progress' },
+      { id: 'completed', label: zh ? '已完成' : 'Completed' },
       { id: 'all', label: zh ? '全部' : 'All' },
     ];
     return definitions.map((tab) => {
@@ -238,7 +218,41 @@ export function TasksPage() {
         count: showCount ? count : undefined,
       };
     });
-  }, [counts, filter, hasMore, language, zh]);
+  }, [counts, filter, hasMore, zh]);
+
+  const handleQuickResume = async (taskId: string) => {
+    try {
+      await resumeTask(taskId);
+      await mutate();
+      showActivity({
+        tone: 'success',
+        title: zh ? '已触发断点续跑' : 'Task resumed from checkpoint',
+      });
+    } catch (err) {
+      showActivity({
+        tone: 'error',
+        title: zh ? '断点续跑失败' : 'Could not resume task',
+        message: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleQuickCancel = async (taskId: string) => {
+    try {
+      await cancelTask(taskId);
+      await mutate();
+      showActivity({
+        tone: 'info',
+        title: zh ? '已停止任务' : 'Task stopped',
+      });
+    } catch (err) {
+      showActivity({
+        tone: 'error',
+        title: zh ? '停止任务失败' : 'Could not stop task',
+        message: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
 
   const clearSecondaryFilters = () => {
     setSearch('');
@@ -436,6 +450,8 @@ export function TasksPage() {
                           language={language}
                           returnTo={returnTo}
                           now={now}
+                          onResume={handleQuickResume}
+                          onCancel={handleQuickCancel}
                         />
                       ))}
                     </ul>
@@ -454,6 +470,8 @@ export function TasksPage() {
                 language={language}
                 returnTo={returnTo}
                 now={now}
+                onResume={handleQuickResume}
+                onCancel={handleQuickCancel}
               />
             ))}
           </ul>

@@ -99,6 +99,32 @@ data class ConversationArtifact(val artifactId: String, val title: String, val k
   val capabilities: List<String>, val uri: String?, val workspaceRelativePath: String?, val shareUrl: String?)
 data class ConversationOutcome(val status: String, val summary: String?,
   val artifacts: List<ConversationArtifact>)
+data class VoiceCallSummaryTask(
+  val taskId: String,
+  val title: String? = null,
+  val status: String,
+  val tools: List<String> = emptyList(),
+)
+data class VoiceCallSummaryApproval(
+  val requestId: String,
+  val title: String,
+  val decision: String,
+  val riskLevel: String? = null,
+)
+data class VoiceCallSummaryArtifact(
+  val artifactId: String,
+  val kind: String,
+  val title: String,
+)
+data class VoiceCallSummary(
+  val callId: String,
+  val durationMs: Long,
+  val language: String? = null,
+  val tasks: List<VoiceCallSummaryTask> = emptyList(),
+  val approvals: List<VoiceCallSummaryApproval> = emptyList(),
+  val artifacts: List<VoiceCallSummaryArtifact> = emptyList(),
+  val attachmentsCount: Int = 0,
+)
 data class AgentMessageReaction(val emoji: String, val actorName: String)
 data class MessageReplyTo(
   val messageId: String,
@@ -124,7 +150,8 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val transcriptEntryId: String? = null,
   val replyTo: MessageReplyTo? = null,
   val clientMessageId: String? = null,
-  val memoryReceipts: List<MemoryReceipt> = emptyList()) {
+  val memoryReceipts: List<MemoryReceipt> = emptyList(),
+  val voiceCallSummary: VoiceCallSummary? = null) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -2609,6 +2636,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val replyTo = parseMessageReplyTo(metadata?.optJSONObject("replyTo"))
         val references = parseMessageReferences(metadata?.optJSONArray("sourceContexts"))
         val outcome = parseMessageOutcome(metadata?.optJSONObject("turnOutcome"))
+        val voiceCallSummary = parseVoiceCallSummary(metadata?.optJSONObject("voiceCallSummary"))
         val deliveries = item.optJSONArray("deliveries")
         val targets = parseMessageTargets(deliveries)
         val scheduleProposals = ChatScheduleRepository.parseScheduleProposals(deliveries)
@@ -2624,7 +2652,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         }
         val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || media.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
-          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || surfaces.isNotEmpty() ||
+          outcome != null || voiceCallSummary != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() || surfaces.isNotEmpty() ||
           chatPreviews.isNotEmpty() || mcpAppSurfaces.isNotEmpty() || memoryReceipts.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->
             raw.optJSONObject(part)?.optString("type")?.let { it != "text" } == true
@@ -2656,7 +2684,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             transcriptEntryId = transcriptEntryId,
             replyTo = replyTo,
             clientMessageId = clientMessageId,
-            memoryReceipts = memoryReceipts)
+            memoryReceipts = memoryReceipts,
+            voiceCallSummary = voiceCallSummary)
         }
         }.getOrNull()
       }
@@ -2665,6 +2694,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val previous = grouped.lastOrNull()
         val startsNew = startsNewBubbleFlags.getOrElse(idx) { false }
         if (startsNew || message.role != "assistant" || previous?.role != "assistant" ||
+          message.voiceCallSummary != null || previous.voiceCallSummary != null ||
           (message.turnId != null && previous.turnId != null && message.turnId != previous.turnId)) {
           grouped += message
         } else {
@@ -2691,6 +2721,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             replyTo = previous.replyTo ?: message.replyTo,
             memoryReceipts = (previous.memoryReceipts + message.memoryReceipts)
               .distinctBy { it.revisionId ?: "${it.docId}:${it.summary}" },
+            voiceCallSummary = message.voiceCallSummary ?: previous.voiceCallSummary,
           )
         }
       }
@@ -2827,6 +2858,66 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         }
       } ?: emptyList()
       return ConversationOutcome(status, row.optString("summary").takeIf(String::isNotBlank)?.take(1_000), artifacts)
+    }
+
+    internal fun parseVoiceCallSummary(row: JSONObject?): VoiceCallSummary? {
+      if (row == null) return null
+      val callId = row.optString("callId").trim().take(256)
+      if (callId.isBlank()) return null
+      val durationMs = row.optLong("durationMs", 0L).coerceAtLeast(0L)
+      val language = row.optString("language").trim().lowercase().takeIf { it == "zh" || it == "en" }
+      val allowedTaskStatuses = setOf("running", "completed", "failed", "cancelled", "suspended", "queued", "waiting_user")
+      val tasks = row.optJSONArray("tasks")?.let { arr ->
+        (0 until minOf(arr.length(), 50)).mapNotNull { idx ->
+          val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+          val taskId = item.optString("taskId").trim().take(256)
+          if (taskId.isBlank()) return@mapNotNull null
+          val title = item.optString("title")
+            .takeIf { !item.isNull("title") && it.isNotBlank() }
+            ?.trim()?.take(240)
+          val rawStatus = item.optString("status").trim().lowercase()
+          val status = rawStatus.takeIf { it in allowedTaskStatuses } ?: "running"
+          val tools = item.optJSONArray("tools")?.let { toolArr ->
+            (0 until minOf(toolArr.length(), 20)).mapNotNull { tIdx ->
+              toolArr.optString(tIdx).trim().takeIf(String::isNotBlank)?.take(120)
+            }
+          } ?: emptyList()
+          VoiceCallSummaryTask(taskId = taskId, title = title, status = status, tools = tools)
+        }
+      } ?: emptyList()
+      val allowedDecisions = setOf("approved", "rejected", "expired", "pending")
+      val allowedRiskLevels = setOf("low", "medium", "high")
+      val approvals = row.optJSONArray("approvals")?.let { arr ->
+        (0 until minOf(arr.length(), 50)).mapNotNull { idx ->
+          val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+          val requestId = item.optString("requestId").trim().ifBlank { "approval-$idx" }.take(256)
+          val title = item.optString("title").trim().take(240)
+          val rawDecision = item.optString("decision").trim().lowercase()
+          val decision = rawDecision.takeIf { it in allowedDecisions } ?: "pending"
+          val riskLevel = item.optString("riskLevel").trim().lowercase().takeIf { it in allowedRiskLevels }
+          VoiceCallSummaryApproval(requestId = requestId, title = title, decision = decision, riskLevel = riskLevel)
+        }
+      } ?: emptyList()
+      val artifacts = row.optJSONArray("artifacts")?.let { arr ->
+        (0 until minOf(arr.length(), 50)).mapNotNull { idx ->
+          val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+          val artifactId = item.optString("artifactId").trim().ifBlank { "artifact-$idx" }.take(256)
+          val kind = item.optString("kind").trim().take(80)
+          val title = item.optString("title").trim().take(240)
+          if (title.isBlank() && kind.isBlank()) return@mapNotNull null
+          VoiceCallSummaryArtifact(artifactId = artifactId, kind = kind, title = title)
+        }
+      } ?: emptyList()
+      val attachmentsCount = row.optInt("attachmentsCount", 0).coerceAtLeast(0)
+      return VoiceCallSummary(
+        callId = callId,
+        durationMs = durationMs,
+        language = language,
+        tasks = tasks,
+        approvals = approvals,
+        artifacts = artifacts,
+        attachmentsCount = attachmentsCount,
+      )
     }
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A")

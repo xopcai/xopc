@@ -5,19 +5,27 @@ import SwiftUI
 
 struct ChatComposerContextDock<Chips: View, Composer: View>: View {
     let showsCollar: Bool
+    var fullWidth = false
     @ViewBuilder let chips: () -> Chips
     @ViewBuilder let composer: () -> Composer
 
     var body: some View {
         VStack(spacing: 0) {
             MobileDisclosureReveal(isExpanded: showsCollar) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                Group {
+                    if fullWidth {
                         chips()
+                            .padding(.top, MobileDockLayout.topPadding)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                chips()
+                            }
+                            .padding(.top, MobileDockLayout.topPadding)
+                        }
+                        .defaultScrollAnchor(.leading)
                     }
-                    .padding(.top, MobileDockLayout.topPadding)
                 }
-                .defaultScrollAnchor(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, MobileDockLayout.horizontalPadding)
                 .accessibilityElement(children: .contain)

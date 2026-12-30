@@ -5,9 +5,18 @@ import {
   TaskPatchRequestSchema,
   TaskResumeRequestSchema,
   TaskRetryRequestSchema,
+  TaskWaitResolveRequestSchema,
 } from '../../../packages/gateway-contract/src/tasks';
 import { taskDetailItem } from '../entry/src/main/ets/common/workspaceProtocol';
-import { isTerminalTaskStatus, taskCommand, taskRetryRunId } from '../entry/src/main/ets/common/taskManagement';
+import {
+  isTerminalTaskStatus,
+  matchesTaskFilterGroup,
+  resolveTaskTrayState,
+  taskCommand,
+  taskFilterGroup,
+  taskQuickListAction,
+  taskRetryRunId,
+} from '../entry/src/main/ets/common/taskManagement';
 import type { XopcMobileTaskDetailResult } from '../entry/src/main/ets/model/workspace';
 
 const mocks = vi.hoisted(() => {
@@ -225,5 +234,107 @@ describe('Harmony task management', () => {
       'POST',
       JSON.stringify({ expectedVersion: 4, reason: 'Cancelled from mobile' }),
     );
+  });
+
+  it('classifies tasks cleanly into the 4-group mental model and derives inline quick actions', () => {
+    const makeTask = (status: string, actions: string[] = []) => ({
+      id: 't-' + status,
+      title: 'Task ' + status,
+      body: '',
+      status,
+      displayStatus: status,
+      version: 1,
+      editable: true,
+      actions,
+    });
+
+    const waiting = makeTask('waiting_user', ['resume', 'cancel']);
+    const failed = makeTask('failed', ['resume']);
+    const running = makeTask('running', ['cancel']);
+    const queued = makeTask('queued', ['start', 'cancel']);
+    const completed = makeTask('completed', ['reopen']);
+    const cancelled = makeTask('cancelled', ['reopen']);
+    const all = [waiting, failed, running, queued, completed, cancelled];
+
+    expect(all.map(taskFilterGroup)).toEqual([
+      'attention', 'attention', 'in_progress', 'in_progress', 'completed', 'completed',
+    ]);
+    expect(all.filter(item => matchesTaskFilterGroup(item, 'attention')).map(i => i.status)).toEqual(['waiting_user', 'failed']);
+    expect(all.filter(item => matchesTaskFilterGroup(item, 'in_progress')).map(i => i.status)).toEqual(['running', 'queued']);
+    expect(all.filter(item => matchesTaskFilterGroup(item, 'completed')).map(i => i.status)).toEqual(['completed', 'cancelled']);
+    expect(all.filter(item => matchesTaskFilterGroup(item, 'all'))).toHaveLength(6);
+
+    expect(taskQuickListAction(failed)).toEqual({ kind: 'resume', tone: 'danger' });
+    expect(taskQuickListAction(makeTask('failed', []))).toEqual({ kind: 'open_chat', tone: 'danger' });
+    expect(taskQuickListAction(waiting)).toEqual({ kind: 'open_chat', tone: 'attention' });
+    expect(taskQuickListAction(running)).toBeUndefined();
+    expect(taskQuickListAction(completed)).toBeUndefined();
+  });
+
+  it('derives dynamic bottom thumb-zone action tray states across the 6-state lifecycle', () => {
+    const base = taskDetailItem(detail());
+
+    const runningTray = resolveTaskTrayState({ ...base, status: 'running', displayStatus: 'running', actions: ['cancel'] }, undefined, true);
+    expect(runningTray).toMatchObject({ tone: 'accent', actionKind: 'cancel', actionLabel: '停止' });
+
+    const waitingInputTray = resolveTaskTrayState({
+      ...base,
+      status: 'waiting_user',
+      displayStatus: 'waiting_user',
+      actions: ['resolve_wait', 'cancel'],
+      taskDetail: { ...base.taskDetail!, waits: [{ id: 'wait-9', kind: 'user_input', status: 'active', reason: '请确认发布环境' }] },
+    }, undefined, true);
+    expect(waitingInputTray).toMatchObject({ tone: 'attention', title: '请确认发布环境', actionKind: 'detail', actionLabel: '立即处理' });
+
+    const waitingPausedTray = resolveTaskTrayState({
+      ...base,
+      status: 'waiting_user',
+      displayStatus: 'waiting_user',
+      actions: ['resolve_wait', 'cancel'],
+      taskDetail: { ...base.taskDetail!, waits: [{ id: 'wait-pause', kind: 'paused', status: 'active', reason: '已手动暂停' }] },
+    }, undefined, true);
+    expect(waitingPausedTray).toMatchObject({ tone: 'attention', title: '已手动暂停', actionKind: 'resolve_wait', actionLabel: '继续执行', waitId: 'wait-pause' });
+
+    const failedTray = resolveTaskTrayState({
+      ...base,
+      status: 'failed',
+      displayStatus: 'failed',
+      statusReason: '网络连接超时',
+      actions: ['resume'],
+    }, undefined, true);
+    expect(failedTray).toMatchObject({ tone: 'danger', title: '网络连接超时', actionKind: 'resume', actionLabel: '断点续跑' });
+
+    const completedTray = resolveTaskTrayState({ ...base, status: 'completed', displayStatus: 'completed', actions: ['reopen'] }, undefined, true);
+    expect(completedTray).toMatchObject({ tone: 'success', title: '已完成', actionKind: 'detail', actionLabel: '查看详情' });
+
+    const cancelledTray = resolveTaskTrayState({ ...base, status: 'cancelled', displayStatus: 'cancelled', actions: ['reopen'] }, undefined, false);
+    expect(cancelledTray).toMatchObject({ tone: 'neutral', title: 'Cancelled', actionKind: 'reopen', actionLabel: 'Reopen' });
+  });
+
+  it('resolves waits via POST /api/tasks/:id/waits/:waitId/resolve and supports list-level task resume', async () => {
+    const repository = new XopcWorkspaceRepository();
+    const item = taskDetailItem({
+      ...detail(),
+      status: 'waiting_user',
+      task: { ...detail().task, status: 'waiting_user' },
+      allowedCommands: ['resolve_wait', 'cancel'],
+    });
+    mocks.request.mockResolvedValueOnce('{}');
+    await repository.action('tasks', item, 'resolve_wait:wait-7', '', 'key-wait');
+    const [url, method, raw] = mocks.request.mock.calls[0];
+    expect([url, method]).toEqual(['/api/tasks/task%201/waits/wait-7/resolve', 'POST']);
+    expect(TaskWaitResolveRequestSchema.parse(JSON.parse(raw))).toEqual({ idempotencyKey: 'key-wait' });
+
+    const model = new XopcWorkspaceViewModel();
+    const failedItem = taskDetailItem({
+      ...detail(),
+      status: 'failed',
+      task: { ...detail().task, status: 'failed' },
+      allowedCommands: ['resume'],
+    });
+    mocks.request.mockResolvedValueOnce('{}').mockResolvedValueOnce(JSON.stringify({ items: [] }));
+    await model.taskListAction(failedItem, 'resume');
+    expect(mocks.request.mock.calls[1][0]).toBe('/api/tasks/task%201/resume');
+    expect(mocks.request.mock.calls[2][0]).toBe('/api/tasks?search=');
   });
 });

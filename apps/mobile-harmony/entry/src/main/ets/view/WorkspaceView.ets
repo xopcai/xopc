@@ -12,7 +12,14 @@ import {
   XopcMobileTaskContext, XopcMobileTaskSession, XopcMobileTaskAttention
 } from '../model/workspace';
 import { taskDescriptionForDisplay } from '../common/chatDisplay';
-import { isTerminalTaskStatus, taskActiveRootRun, taskPausedWaitId } from '../common/taskManagement';
+import {
+  effectiveTaskStatus,
+  isTerminalTaskStatus,
+  matchesTaskFilterGroup,
+  taskActiveRootRun,
+  taskPausedWaitId,
+  taskQuickListAction,
+} from '../common/taskManagement';
 import { XopcTaskExternalAction, XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceViewModel } from '../viewmodel/workspaceViewModel';
 import { XopcMarkdownView } from './MarkdownView';
@@ -354,13 +361,13 @@ export struct XopcWorkspaceView {
   private firstFilterLabel(): ResourceStr {
     if (this.section === 'projects') return $r('app.string.filter_active');
     if (this.section === 'automations') return $r('app.string.filter_enabled');
-    return $r('app.string.filter_open');
+    return $r('app.string.filter_in_progress');
   }
 
   private secondFilterLabel(): ResourceStr {
     if (this.section === 'projects') return $r('app.string.filter_archived');
     if (this.section === 'automations') return $r('app.string.filter_paused');
-    return $r('app.string.filter_closed');
+    return $r('app.string.filter_completed');
   }
 
   private activeSearchText(): string {
@@ -371,8 +378,7 @@ export struct XopcWorkspaceView {
     if (applySearch && this.section !== 'tasks' && !item.title.toLowerCase().includes(this.activeSearchText().trim().toLowerCase())) return false;
     if (filter === 'all') return true;
     if (this.section === 'tasks') {
-      if (filter === 'attention') return item.status === 'waiting_user' || item.status === 'failed' || (!isTerminalTaskStatus(item.status) && item.needsAttention === true);
-      return filter === 'primary' ? !isTerminalTaskStatus(item.status) : isTerminalTaskStatus(item.status);
+      return matchesTaskFilterGroup(item, filter);
     }
     if (this.section === 'projects') return filter === 'primary' ? item.status !== 'archived' : item.status === 'archived';
     if (filter === 'attention') {
@@ -448,13 +454,18 @@ export struct XopcWorkspaceView {
   }
 
   private filterOptions(): XopcSegmentOption[] {
+    if (this.section === 'tasks') {
+      return [
+        { key: 'attention', testId: 'tasks-filter-attention', label: $r('app.string.filter_attention'), count: this.model.hasMore ? undefined : this.filterCount('attention') },
+        { key: 'in_progress', testId: 'tasks-filter-in_progress', label: $r('app.string.filter_in_progress'), count: this.model.hasMore ? undefined : this.filterCount('in_progress') },
+        { key: 'completed', testId: 'tasks-filter-completed', label: $r('app.string.filter_completed'), count: this.model.hasMore ? undefined : this.filterCount('completed') },
+        { key: 'all', testId: 'tasks-filter-all', label: $r('app.string.filter_all'), count: this.model.hasMore ? undefined : this.filterCount('all') },
+      ];
+    }
     const options: XopcSegmentOption[] = [
       { key: 'all', testId: this.section + '-filter-all', label: $r('app.string.filter_all'), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('all') : undefined },
       { key: 'primary', testId: this.section + '-filter-primary', label: this.firstFilterLabel(), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('primary') : undefined },
     ];
-    if (this.section === 'tasks') {
-      options.push({ key: 'attention', testId: this.section + '-filter-attention', label: $r('app.string.filter_attention'), count: this.model.hasMore ? undefined : this.filterCount('attention') });
-    }
     options.push({ key: 'secondary', testId: this.section + '-filter-secondary', label: this.secondFilterLabel(), count: this.section !== 'automations' && !this.model.hasMore ? this.filterCount('secondary') : undefined });
     if (this.section === 'automations') {
       options.push({ key: 'attention', testId: 'automations-filter-attention', label: $r('app.string.progress_action_required') });
@@ -651,6 +662,40 @@ export struct XopcWorkspaceView {
     return lines.map((line: string): string => '- ' + line).join('\n');
   }
 
+  private primaryTaskActionLabel(item: XopcWorkspaceItem, primary: string): ResourceStr {
+    if (!primary) return $r('app.string.task_conversation_short');
+    if (primary === 'resume' && effectiveTaskStatus(item) === 'failed') {
+      return $r('app.string.task_resume_checkpoint');
+    }
+    return this.label(primary);
+  }
+
+  private secondaryTaskMenuActions(item: XopcWorkspaceItem): string[] {
+    const primary = this.primaryTaskAction(item);
+    const directCancelShown = !isTerminalTaskStatus(item.status) && item.actions.includes('cancel');
+    const extras: string[] = [];
+    if (item.actions.includes('complete') && primary !== 'complete') extras.push('complete');
+    if (item.actions.includes('reopen') && primary !== 'reopen') extras.push('reopen');
+    if (taskPausedWaitId(item) && item.actions.includes('resolve_wait') && primary !== 'resume') extras.push('resume_task');
+    else if (!isTerminalTaskStatus(item.status) && item.actions.includes('add_wait')) extras.push('pause_task');
+    if (taskActiveRootRun(item)?.version) extras.push('stop_run');
+    if (item.actions.includes('cancel') && !directCancelShown) extras.push('cancel');
+    return extras;
+  }
+
+  @Builder
+  taskDetailSecondaryMenu(item: XopcWorkspaceItem) {
+    Menu() {
+      ForEach(this.secondaryTaskMenuActions(item), (actionName: string) => {
+        MenuItem({ content: this.label(actionName) })
+          .id('task-detail-menu-' + actionName)
+          .contentFontColor((actionName === 'cancel' || actionName === 'stop_run') ? this.colors.danger : this.colors.foreground)
+          .enabled(!this.model.busy)
+          .onClick((): void => { void this.action(actionName); })
+      }, (actionName: string): string => actionName)
+    }
+  }
+
   @Builder
   taskActionBar(item: XopcWorkspaceItem) {
     Column() {
@@ -660,7 +705,7 @@ export struct XopcWorkspaceView {
             SymbolGlyph(this.primaryTaskAction(item) ? this.primaryTaskActionSymbol(this.primaryTaskAction(item)) : $r('sys.symbol.message'))
               .fontSize(17)
               .fontColor([this.colors.onAccent])
-            Text(this.primaryTaskAction(item) ? this.label(this.primaryTaskAction(item)) : $r('app.string.task_conversation_short'))
+            Text(this.primaryTaskActionLabel(item, this.primaryTaskAction(item)))
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.onAccent)
@@ -668,6 +713,7 @@ export struct XopcWorkspaceView {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }.justifyContent(FlexAlign.Center).padding({ left: 18, right: 18 })
         }
+          .id('task-primary-action')
           .layoutWeight(1)
           .height(48)
           .padding(0)
@@ -680,8 +726,9 @@ export struct XopcWorkspaceView {
             const primary = this.primaryTaskAction(item);
             if (!primary) {
               this.onNavigate({ page: 'task-chat', itemId: item.id, title: item.title, projectId: item.projectId });
-            } else if (primary === 'start') {
-              this.openSheet('status');
+            } else if (primary === 'start' && !this.agents.some((agent: XopcChatAgent): boolean => agent.id === this.agentId)) {
+              this.agentQuery = '';
+              this.openSheet('agent');
             } else {
               void this.action(primary);
             }
@@ -717,19 +764,41 @@ export struct XopcWorkspaceView {
           .accessibilityText($r('app.string.edit'))
           .onClick((): void => { this.model.editing = true; })
 
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.slider_horizontal_2')).fontSize(19).fontColor([this.colors.foreground])
+        if (!isTerminalTaskStatus(item.status) && item.actions.includes('cancel')) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark_circle')).fontSize(19).fontColor([this.colors.danger])
+          }
+            .id('task-cancel-direct')
+            .width(48)
+            .height(48)
+            .padding(0)
+            .backgroundColor(this.colors.dangerSoft)
+            .enabled(!this.model.busy)
+            .opacity(this.model.busy ? 0.45 : 1)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.task_cancel'))
+            .onClick((): void => { void this.action('cancel'); })
         }
-          .id('task-adjust-status')
-          .width(48)
-          .height(48)
-          .padding(0)
-          .backgroundColor(this.colors.input)
-          .enabled(!this.model.busy)
-          .opacity(this.model.busy ? 0.45 : 1)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText($r('app.string.task_adjust_status'))
-          .onClick((): void => { this.openSheet('status'); })
+
+        if (this.secondaryTaskMenuActions(item).length > 0) {
+          Button({ type: ButtonType.Circle }) {
+            Row({ space: 3 }) {
+              Circle().width(3).height(3).fill(this.colors.foreground)
+              Circle().width(3).height(3).fill(this.colors.foreground)
+              Circle().width(3).height(3).fill(this.colors.foreground)
+            }
+          }
+            .id('task-more-actions')
+            .width(48)
+            .height(48)
+            .padding(0)
+            .backgroundColor(this.colors.input)
+            .enabled(!this.model.busy)
+            .opacity(this.model.busy ? 0.45 : 1)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.more'))
+            .bindMenu(this.taskDetailSecondaryMenu(item), { placement: Placement.TopRight })
+        }
       }
         .width('100%')
         .padding(10)
@@ -900,44 +969,92 @@ export struct XopcWorkspaceView {
 
   @Builder
   workspaceCard(item: XopcWorkspaceItem) {
-    Button({ type: ButtonType.Normal }) {
-      Column({ space: 10 }) {
-        Row({ space: 10 }) {
-          Row() {
-            SymbolGlyph(this.section === 'projects' ? $r('sys.symbol.folder')
-              : $r('sys.symbol.checkmark_circle'))
-              .fontSize(19).fontColor([this.colors.secondary]).accessibilityLevel('no')
-          }.width(36).height(36).justifyContent(FlexAlign.Center)
-            .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
-          Column({ space: 4 }) {
-            Text(item.title || $r('app.string.untitled')).fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.statusLabel(item.displayStatus || item.status)).fontSize(12).fontWeight(FontWeight.Medium)
-              .fontColor((item.displayStatus || item.status) === 'failed' ? this.colors.danger
-                : (item.displayStatus || item.status) === 'waiting_user' ? this.colors.attentionForeground
-                : item.enabled || ['active', 'running', 'queued'].includes(item.displayStatus || item.status)
-                  ? this.colors.accent : this.colors.secondary)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.tertiary])
-        }.width('100%')
-        if (item.statusReason || this.itemSummary(item)) {
-          Text(item.statusReason || this.itemSummary(item)).fontSize(14).lineHeight(20).fontColor(this.colors.secondary)
-            .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        if (this.section === 'tasks' && (item.priority === 'high' || item.priority === 'critical')) {
-          Text(item.priority === 'critical' ? $r('app.string.task_priority_critical') : $r('app.string.task_priority_high'))
-            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.attentionForeground)
-            .backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(9))
-            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-        }
-      }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(HorizontalAlign.Start)
-    }.id(this.section + '-item-' + item.id).width('100%').padding(0).backgroundColor(this.colors.panel)
+    Column({ space: 0 }) {
+      Button({ type: ButtonType.Normal }) {
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
+            Row() {
+              SymbolGlyph(this.section === 'projects' ? $r('sys.symbol.folder')
+                : $r('sys.symbol.checkmark_circle'))
+                .fontSize(19).fontColor([this.colors.secondary]).accessibilityLevel('no')
+            }.width(36).height(36).justifyContent(FlexAlign.Center)
+              .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
+            Column({ space: 4 }) {
+              Text(item.title || $r('app.string.untitled')).fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.foreground).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.statusLabel(item.displayStatus || item.status)).fontSize(12).fontWeight(FontWeight.Medium)
+                .fontColor((item.displayStatus || item.status) === 'failed' ? this.colors.danger
+                  : (item.displayStatus || item.status) === 'waiting_user' ? this.colors.attentionForeground
+                  : (item.displayStatus || item.status) === 'completed' ? this.colors.success
+                  : item.enabled || ['active', 'running', 'queued'].includes(item.displayStatus || item.status)
+                    ? this.colors.accent : this.colors.secondary)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.tertiary])
+          }.width('100%')
+          if (item.statusReason || this.itemSummary(item)) {
+            Text(item.statusReason || this.itemSummary(item)).fontSize(14).lineHeight(20).fontColor(this.colors.secondary)
+              .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.width('100%').padding({
+          left: 14,
+          right: 14,
+          top: 12,
+          bottom: this.section === 'tasks' && (item.priority === 'high' || item.priority === 'critical' || !!taskQuickListAction(item)) ? 8 : 12,
+        }).alignItems(HorizontalAlign.Start)
+      }.id(this.section + '-item-' + item.id).width('100%').padding(0).backgroundColor(Color.Transparent)
+        .onClick((): void => {
+          if (this.section === 'projects') this.onNavigate({ page: 'project-detail', itemId: item.id });
+          else if (this.section === 'tasks') this.onNavigate({ page: 'task-chat', itemId: item.id });
+          else { this.model.open(item.id); }
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
+      if (this.section === 'tasks' && (item.priority === 'high' || item.priority === 'critical' || !!taskQuickListAction(item))) {
+        Row({ space: 8 }) {
+          if (item.priority === 'high' || item.priority === 'critical') {
+            Text(item.priority === 'critical' ? $r('app.string.task_priority_critical') : $r('app.string.task_priority_high'))
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.attentionForeground)
+              .backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(9))
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          }
+          Blank().layoutWeight(1)
+          if (taskQuickListAction(item)?.tone === 'danger') {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.play_fill')).fontSize(11).fontColor([this.colors.danger]).accessibilityLevel('no')
+                Text($r('app.string.task_resume_checkpoint')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.danger)
+              }.alignItems(VerticalAlign.Center)
+            }
+              .id('task-quick-resume-' + item.id)
+              .constraintSize({ minHeight: 30 })
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(15)
+              .backgroundColor(this.colors.dangerSoft)
+              .enabled(!this.model.busy)
+              .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => {
+                if (item.actions.includes('resume')) void this.model.taskListAction(item, 'resume');
+                else this.onNavigate({ page: 'task-chat', itemId: item.id });
+              })
+          } else if (taskQuickListAction(item)?.tone === 'attention') {
+            Button({ type: ButtonType.Normal }) {
+              Text($r('app.string.task_handle_now')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.attentionForeground)
+            }
+              .id('task-quick-handle-' + item.id)
+              .constraintSize({ minHeight: 30 })
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(15)
+              .backgroundColor(this.colors.attentionFill)
+              .enabled(!this.model.busy)
+              .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => {
+                this.onNavigate({ page: 'task-chat', itemId: item.id });
+              })
+          }
+        }.width('100%').padding({ left: 14, right: 14, bottom: 12 }).alignItems(VerticalAlign.Center)
+      }
+    }.width('100%').backgroundColor(this.colors.panel)
       .borderRadius(this.colors.corner(18)).clipShape(this.colors.cornerClip(18))
-      .onClick((): void => {
-        if (this.section === 'projects') this.onNavigate({ page: 'project-detail', itemId: item.id });
-        else if (this.section === 'tasks') this.onNavigate({ page: 'task-chat', itemId: item.id });
-        else { this.model.open(item.id); }
-      }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }
 
   @Builder
@@ -1299,14 +1416,25 @@ export struct XopcWorkspaceView {
     List({ space: 12 }) {
       ListItem() {
         Column({ space: 10 }) {
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 6 }) {
-              Text(this.taskStatusLabel(item)).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([this.colors.accent])
-            }.padding({ left: 12, right: 12 })
-          }.height(32).padding(0).borderRadius(16).backgroundColor(this.colors.accentSoft)
-            .accessibilityText($r('app.string.task_adjust_status')).enabled(!this.model.busy)
-            .onClick((): void => { this.openSheet('status'); })
+          Row({ space: 6 }) {
+            Text(this.taskStatusLabel(item))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(effectiveTaskStatus(item) === 'failed' ? this.colors.danger
+                : effectiveTaskStatus(item) === 'waiting_user' ? this.colors.attentionForeground
+                : effectiveTaskStatus(item) === 'completed' ? this.colors.success
+                : (effectiveTaskStatus(item) === 'running' || effectiveTaskStatus(item) === 'queued') ? this.colors.accent
+                : this.colors.secondary)
+          }
+            .height(28)
+            .padding({ left: 11, right: 11 })
+            .borderRadius(14)
+            .backgroundColor(effectiveTaskStatus(item) === 'failed' ? this.colors.dangerSoft
+              : effectiveTaskStatus(item) === 'waiting_user' ? this.colors.attentionFill
+              : effectiveTaskStatus(item) === 'completed' ? this.colors.successSoft
+              : (effectiveTaskStatus(item) === 'running' || effectiveTaskStatus(item) === 'queued') ? this.colors.accentSoft
+              : this.colors.input)
+            .alignItems(VerticalAlign.Center)
           Text(item.title || $r('app.string.untitled')).fontSize(20).lineHeight(28).fontWeight(FontWeight.Bold)
             .fontColor(this.colors.foreground).width('100%')
           if (this.taskHasReason(info)) {

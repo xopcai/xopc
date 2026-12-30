@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaskDetailPage } from '../task-detail-page';
 import { TaskDetailModal } from '@/features/tasks/task-detail-modal';
-import { cancelTask, commandTask, ensureTaskConversation, fetchTask, resumeTask, type TaskDetail } from '@/features/tasks/home-api';
+import { cancelTask, commandTask, ensureTaskConversation, fetchTask, followUpTask, resumeTask, type TaskDetail } from '@/features/tasks/home-api';
 import { automationApi, type Automation } from '@/features/automations/automation-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { fetchJson } from '@/lib/fetch';
@@ -26,6 +26,7 @@ vi.mock('@/features/tasks/home-api', () => ({
   commandTask: vi.fn(),
   resumeTask: vi.fn(),
   cancelTask: vi.fn(),
+  followUpTask: vi.fn(),
   ensureTaskConversation: vi.fn(),
   fetchTask: vi.fn(),
   deleteTask: vi.fn(),
@@ -105,6 +106,7 @@ describe('task detail 6-state layout', () => {
     vi.mocked(commandTask).mockResolvedValue(state.detail);
     vi.mocked(resumeTask).mockResolvedValue(state.detail);
     vi.mocked(cancelTask).mockResolvedValue(state.detail);
+    vi.mocked(followUpTask).mockResolvedValue(state.detail);
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
@@ -160,6 +162,11 @@ describe('task detail 6-state layout', () => {
     const toolbar = container.querySelector('[aria-label="任务操作"]')!;
     expect(toolbar.textContent).toContain(copy.pauseTask);
     expect(toolbar.textContent).not.toContain('设置执行时间');
+
+    const followUpChip = container.querySelector<HTMLButtonElement>('[aria-label="快捷追问"] button');
+    expect(followUpChip).not.toBeNull();
+    await act(async () => followUpChip?.click());
+    expect(followUpTask).toHaveBeenCalledWith('task-1', '补充关键对比细节');
   });
 
   it('moves the task name into the dialog header after the large title scrolls away', async () => {

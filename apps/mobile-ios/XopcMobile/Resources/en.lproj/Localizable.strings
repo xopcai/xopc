@@ -1783,3 +1783,9 @@
 "connect_apps_browse_all" = "Browse Apps";
 "connect_apps_search_placeholder" = "Search connectors, plugins, and device capabilities";
 "connect_apps_search_installed_placeholder" = "Search connected apps and plugins";
+"断点续跑" = "Resume";
+"去处理" = "Handle";
+"确认继续" = "Confirm";
+"标记完成" = "Mark complete";
+"查看详情" = "Details";
+"继续执行" = "Continue";

@@ -7,6 +7,8 @@ import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } fro
 import { xopcHaptic } from '../common/haptics';
 import { XOPC_MOTION_EXIT_MS, XOPC_MOTION_MICRO_MS, XOPC_MOTION_STANDARD_MS, xopcClickEffect, xopcComposerSpring, xopcFadeTransition, xopcMotionDuration, xopcPopTransition, xopcSnapSpring, xopcStandardCurve, xopcWithMotion } from '../common/motionTokens';
 import { XopcTaskChatHeader } from './TaskChatHeader';
+import { XopcWorkspaceItem } from '../model/workspace';
+import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
 import type { XopcAgentReaction } from '../model/chat';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -325,6 +327,11 @@ export struct XopcChatView {
   @Local memoryRefsActionError: string = '';
   @Local revertedMemoryIds: string[] = [];
   @Local revertingMemoryId: string = '';
+  @Local taskDetailItem?: XopcWorkspaceItem = undefined;
+  @Local taskActionBusy: boolean = false;
+  private taskWorkspaceRepository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
+  private taskRefreshTimer: number = -1;
+  private taskDetailGeneration: number = 0;
 
   @Computed get proactiveStarterEligible(): boolean {
     return !this.assistantConversation && !this.taskId && !this.embedded && !this.automationSetup
@@ -1899,6 +1906,75 @@ export struct XopcChatView {
     this.syncBrowserLiveObservation();
     if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
     this.onStarterScopeChange();
+    if (this.taskId && this.activePage) this.startTaskRefresh();
+  }
+
+  private startTaskRefresh(): void {
+    if (!this.taskId || this.disposed) return;
+    void this.refreshTaskDetail();
+    if (this.taskRefreshTimer === -1) {
+      this.taskRefreshTimer = setInterval((): void => {
+        if (this.taskId && this.activePage && this.layout.foreground && !this.disposed) {
+          void this.refreshTaskDetail();
+        }
+      }, 8000);
+    }
+  }
+
+  private stopTaskRefresh(): void {
+    if (this.taskRefreshTimer !== -1) {
+      clearInterval(this.taskRefreshTimer);
+      this.taskRefreshTimer = -1;
+    }
+    this.taskDetailGeneration++;
+  }
+
+  private async refreshTaskDetail(): Promise<void> {
+    if (!this.taskId || this.disposed) return;
+    const generation = ++this.taskDetailGeneration;
+    try {
+      const item = await this.taskWorkspaceRepository.detail('tasks', this.taskId);
+      if (generation === this.taskDetailGeneration && !this.disposed) {
+        this.taskDetailItem = item;
+      }
+    } catch (_error) {
+      // Task detail page provides explicit retry when offline.
+    }
+  }
+
+  private async handleTaskAction(action: string): Promise<void> {
+    if (!this.taskId || this.taskActionBusy || this.disposed) return;
+    let item = this.taskDetailItem;
+    if (!item) {
+      await this.refreshTaskDetail();
+      item = this.taskDetailItem;
+    }
+    if (!item) return;
+    if (action === 'cancel' || action === 'cancel_task') {
+      const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+        title: $r('app.string.task_cancel'),
+        message: $r('app.string.task_cancel_help'),
+        confirmLabel: $r('app.string.task_cancel'),
+        destructive: true,
+      });
+      if (!confirmed || this.disposed) return;
+    }
+    this.taskActionBusy = true;
+    try {
+      if (action === 'retry') {
+        await this.taskWorkspaceRepository.retryTask(this.taskId);
+      } else {
+        await this.taskWorkspaceRepository.action('tasks', item, action, '', this.taskWorkspaceRepository.uuid());
+      }
+      await this.refreshTaskDetail();
+      if (this.chat.selectedId) {
+        void this.context.load(this.chat.selectedId);
+      }
+    } catch (error) {
+      xopcToast(this.getUIContext(), userErrorMessage((error as Error).message, 'collection'));
+    } finally {
+      this.taskActionBusy = false;
+    }
   }
   private syncBrowserLiveObservation(): void {
     const convId = this.chat.selectedId || this.requestedId;
@@ -2137,8 +2213,8 @@ export struct XopcChatView {
   onConnectionWaitForeground(): void {
     if (this.layout.foreground) this.timestampNowMs = Date.now();
     this.sideChats.onForegroundChanged(this.layout.foreground);
-    if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); }
-    else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); }
+    if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); if (this.taskId) this.startTaskRefresh(); }
+    else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.stopTaskRefresh(); }
     this.syncBrowserLiveObservation();
     if (this.activePage && this.layout.foreground) {
       void this.sideChats.syncAll();
@@ -2150,8 +2226,8 @@ export struct XopcChatView {
     if (!this.activePage) { this.composerNotice.clear(); this.selectingMessageId = ''; this.inlineSelectingRowId = ''; this.inlineSelectingSegmentId = ''; this.inlineSelectedCount = 0; this.inlineMoreMenuRowId = ''; this.resetSwipeReplyImmediate(); }
     this.visible = this.activePage;
     if (!this.activePage) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
-    if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.chat.deactivate(); }
-    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); void this.sideChats.syncAll(); } }
+    if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.stopTaskRefresh(); this.chat.deactivate(); }
+    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); void this.sideChats.syncAll(); if (this.taskId) this.startTaskRefresh(); } }
     this.syncBrowserLiveObservation();
     if (this.activePage && this.layout.foreground) void this.sideChats.syncAll();
   }
@@ -2183,7 +2259,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { this.stopTaskRefresh(); this.resetSwipeReplyImmediate(); this.clearJumpHighlightTimers(); if (this.copiedMessageTimer !== -1) { clearTimeout(this.copiedMessageTimer); this.copiedMessageTimer = -1; } if (this.sideChatSheetVisible) this.sideChats.collapseSheet(); if (this.sideChatQuotaVisible) this.sideChats.closeQuotaSheet(); clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.visible = false; this.disposed = true; this.browserLive.setObservedConversation('', false, false); clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
     if (!this.canManageSchedule) return;
@@ -3844,14 +3920,21 @@ export struct XopcChatView {
       })
     }
     if (this.showsBottomContextCollar()) {
+      if (this.taskId) {
+        Column({ space: 6 }) {
+          this.taskDetailsCollarChip()
+          if (this.desktopChatTarget?.deviceName) {
+            Row() { this.desktopTargetCollarChip() }.width('100%').justifyContent(FlexAlign.Start)
+          }
+        }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
+          .padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP })
+      } else {
       Scroll() {
         Row({ space: 6 }) {
           if (this.focusedStarterBinding && (this.focusedStarterBinding.projectName || this.focusedStarterBinding.evidenceCount > 0)) {
             this.starterContextCollarChip(this.focusedStarterBinding)
           }
-          if (this.taskId) {
-            this.taskDetailsCollarChip()
-          } else if (this.headerContextStrip) {
+          if (this.headerContextStrip) {
             this.chatContextStripBar()
           } else if (this.showsDraftQuickSetupCollar()) {
             this.draftQuickSetupCollarChips()
@@ -3863,6 +3946,7 @@ export struct XopcChatView {
         }.padding({ top: ROOT_DOCK_TOP_PADDING_VP, bottom: ROOT_DOCK_TOP_PADDING_VP }).alignItems(VerticalAlign.Center)
       }.id('chat-context-collar').width(`calc(100% - ${ROOT_DOCK_HORIZONTAL_PADDING_VP * 2}vp)`)
         .align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+      }
     }
     Column() {
       XopcChatComposerShell({
@@ -4252,12 +4336,12 @@ export struct XopcChatView {
   }
 
   private taskContextNeedsAttention(): boolean {
-    const lower = (this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
+    const lower = (this.taskDetailItem?.displayStatus ?? this.taskDetailItem?.status ?? this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
     return lower === 'waiting_user' || lower === 'failed';
   }
 
   private taskContextActive(): boolean {
-    const lower = (this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
+    const lower = (this.taskDetailItem?.displayStatus ?? this.taskDetailItem?.status ?? this.context.summary?.work.task?.status ?? '').trim().toLowerCase();
     return lower === 'running' || lower === 'queued';
   }
 
@@ -4329,13 +4413,18 @@ export struct XopcChatView {
   @Builder
   taskDetailsCollarChip() {
     XopcTaskDetailsCollarChip({
-      taskStatus: this.context.summary?.work.task?.status,
+      taskItem: this.taskDetailItem,
+      taskStatus: this.taskDetailItem?.displayStatus ?? this.taskDetailItem?.status ?? this.context.summary?.work.task?.status,
       projectTitle: this.context.summary?.work.project?.title,
       needsAttention: this.taskContextNeedsAttention(),
       isActive: this.taskContextActive(),
+      actionBusy: this.taskActionBusy,
       onOpenTaskDetail: (): void => {
         this.dismissComposer();
         this.onNavigate({ page: 'task-detail', itemId: this.taskId });
+      },
+      onTaskAction: (action: string): void => {
+        void this.handleTaskAction(action);
       },
     })
   }
@@ -4545,11 +4634,22 @@ export struct XopcChatView {
       this.conversationHeader()
     }
     if (this.taskId) {
-      XopcTaskChatHeader({ taskId: this.taskId, topInset: this.chatTopInset,
+      XopcTaskChatHeader({
+        taskId: this.taskId,
+        topInset: this.chatTopInset,
+        externalItem: this.taskDetailItem,
+        projectTitle: this.context.summary?.work.project?.title ?? this.scopedProjectName,
+        actionBusy: this.taskActionBusy,
         readAloudAction: () => { this.continuousReadButton(); },
         onClose: (): void => { this.onTaskClose(); },
+        onOpenTaskDetail: (): void => {
+          this.dismissComposer();
+          this.onNavigate({ page: 'task-detail', itemId: this.taskId });
+        },
+        onTaskAction: (action: string): void => { void this.handleTaskAction(action); },
         onSearch: (): void => { this.openMessageSearch(); },
-        onOptions: (): void => { this.openSheet('actions'); } })
+        onOptions: (): void => { this.openSheet('actions'); },
+      })
     }
     if (this.pinPlayingMusic) {
       Row() { XopcMusicMiniPlayer({ sticky: true, onOpen: (): void => { this.dismissComposer(); } }) }

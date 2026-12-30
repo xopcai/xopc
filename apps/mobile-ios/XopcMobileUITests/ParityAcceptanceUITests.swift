@@ -1255,7 +1255,7 @@ final class ParityAcceptanceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["优先级"].exists)
         capture("17-task-edit")
         app.buttons["取消"].tap()
-        XCTAssertTrue(app.buttons["task-chat-status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task-chat-edit"].waitForExistence(timeout: 5))
         app.buttons["task-chat-details-close"].tap()
     }
 
@@ -1722,9 +1722,9 @@ final class ParityAcceptanceUITests: XCTestCase {
     }
 
     private func checkTaskFilters() {
-        XCTAssertTrue(app.buttons["tasks-filter-closed"].exists)
-        app.buttons["tasks-filter-closed"].tap()
-        app.buttons["tasks-filter-open"].tap()
+        XCTAssertTrue(app.buttons["tasks-filter-completed"].exists)
+        app.buttons["tasks-filter-completed"].tap()
+        app.buttons["tasks-filter-active"].tap()
     }
 
     private func captureTextNoteJourneys() {
@@ -4086,16 +4086,15 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["task-chat-details-tip"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["确认"].exists)
         app.buttons["task-chat-details-tip"].tap()
-        app.buttons["task-chat-status"].tap()
-        XCTAssertTrue(app.navigationBars["调整状态"].waitForExistence(timeout: 5))
+        let lifecycleMenu = app.buttons["task-detail-lifecycle-menu"]
+        if lifecycleMenu.waitForExistence(timeout: 5) {
+            lifecycleMenu.tap()
+        }
         let complete = app.buttons["task-complete"]
-        XCTAssertTrue(complete.exists)
+        XCTAssertTrue(complete.waitForExistence(timeout: 5))
         XCTAssertTrue(complete.isEnabled)
         let cancel = app.buttons["task-cancel"]
-        if !cancel.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(cancel.exists)
     }
 
     func testTaskConversationKeepsHeaderSettingsAccessible() {
