@@ -12,6 +12,32 @@ function beforeCtx(toolName: string, args: Record<string, unknown> = {}): Before
 }
 
 describe('PreEffectGatePolicy', () => {
+  it('lets a worker verify completion through xopc_use while still blocking further mutations', async () => {
+    const state = { task: { status: 'running' }, run: { status: 'running' } };
+    const policy = createPreEffectGatePolicy({
+      taskGuard: {
+        taskId: 'task-1',
+        taskRunId: 'run-1',
+        expectedConversationId: 'conv-1',
+        expectedAssignmentEpoch: 1,
+        readState: () => state,
+      },
+    });
+    const complete = beforeCtx('xopc_use', {
+      mode: 'task', command: 'command', args: { taskId: 'task-1', type: 'complete' },
+    });
+    expect(await policy.beforeToolCall(complete)).toBeUndefined();
+    state.task.status = 'completed';
+    for (const mode of ['task', 'task_run']) {
+      for (const command of ['get', 'list']) {
+        const args = mode === 'task' ? { taskId: 'task-1' } : { runId: 'run-1' };
+        expect(await policy.beforeToolCall(beforeCtx('xopc_use', { mode, command, args }))).toBeUndefined();
+      }
+    }
+    expect(policy.stopReason?.()).toBe('completed');
+    expect(await policy.beforeToolCall(complete)).toMatchObject({ block: true, terminate: true });
+  });
+
   it('allows read_only tools even when parent signal is aborted or task epoch changed', async () => {
     const controller = new AbortController();
     controller.abort();

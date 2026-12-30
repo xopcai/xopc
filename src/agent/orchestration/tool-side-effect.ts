@@ -131,6 +131,11 @@ export function classifyToolSideEffect(
   }
 
   const record = asRecord(args);
+  // Match the read-only capability routes in handleDirectTaskRead.
+  if (toolName === 'xopc_use' && (record?.mode === 'task' || record?.mode === 'task_run')) {
+    const command = typeof record.command === 'string' ? record.command.trim() : undefined;
+    if (command === 'get' || command === 'list') return 'read_only';
+  }
   if (toolName === 'exec_command') {
     const action = typeof record?.action === 'string' ? record.action : 'run';
     if (action === 'wait' || action === 'status' || action === 'list') {
