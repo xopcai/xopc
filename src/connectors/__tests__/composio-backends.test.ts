@@ -21,15 +21,12 @@ describe('explicit connection services', () => {
     expect(getComposioBackend()?.mode).toBe('byok');
   });
 
-  it('requires switching and revoking accounts before deleting stored credentials', async () => {
+  it('falls back to XOPC Cloud when removing an active BYOK service, and blocks removal while accounts are connected', async () => {
     const credentials = resolver();
     const backend = addComposioBackend({ mode: 'byok', label: 'Work', credentialRef: 'project-work' });
     activateComposioBackend(backend.id);
-    await expect(removeComposioBackend(backend.id, credentials as unknown as CredentialResolver)).rejects.toThrow('another connection service');
-    const cloud = addComposioBackend({ mode: 'managed', label: 'Cloud' });
-    activateComposioBackend(cloud.id);
-    const connection = upsertConnectorConnection({ id: 'work', connectorId: 'composio-gmail', provider: 'composio',
-      principalId: 'local-owner', providerConnectionId: 'ca-work', identity: {}, status: 'active', isDefault: false, metadata: {} });
+    const connection = upsertConnectorConnection({ id: 'work', connectorId: 'gmail', provider: 'composio',
+      principalId: 'local-owner', providerConnectionId: 'ca-work', identity: {}, status: 'active', isDefault: false, metadata: { toolkit: 'gmail' } });
     getSqliteDatabase().prepare('UPDATE connector_accounts SET backend_id = ? WHERE id = ?').run(backend.id, connection.accountId!);
     await expect(removeComposioBackend(backend.id, credentials as unknown as CredentialResolver)).rejects.toThrow('Disconnect');
     expect(credentials.deleteProviderCredential).not.toHaveBeenCalled();
@@ -37,5 +34,6 @@ describe('explicit connection services', () => {
     await removeComposioBackend(backend.id, credentials as unknown as CredentialResolver);
     expect(credentials.deleteProviderCredential).toHaveBeenCalledWith('project-work');
     expect(getComposioBackend(backend.id)).toBeUndefined();
+    expect(getComposioBackend()?.mode).toBe('managed');
   });
 });

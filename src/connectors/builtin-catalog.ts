@@ -48,7 +48,6 @@ export const BUILTIN_CONNECTORS: readonly ConnectorDefinition[] = [
       ],
     },
     runtime: { type: 'memorySource', sourceKind: 'local-folder' },
-    integrationStrategy: { lane: 'native', workload: 'core', preferred: true },
   },
   {
     id: 'filesystem',
@@ -83,6 +82,6 @@ export const BUILTIN_CONNECTORS: readonly ConnectorDefinition[] = [
         args: ['-y', '@modelcontextprotocol/server-filesystem', '{{config.rootPath}}'],
       },
     },
-    integrationStrategy: { lane: 'mcp', workload: 'high_frequency', preferred: true },
+    sourceMeta: { provider: 'official_mcp', label: 'MCP', official: true },
   },
 ];

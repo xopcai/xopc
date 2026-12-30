@@ -1,4 +1,4 @@
-import { seedComposioCatalog } from '../../connectors/__tests__/composio-catalog-fixture.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../connectors/__tests__/test-connector-fixtures.js';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +48,7 @@ vi.mock('../../extensions/agent-plugins/sources.js', () => ({ withAgentPluginSou
 
 vi.mock('../../connectors/auth-provider-registry.js', () => ({
   startConnectorAuthorization: vi.fn(async () => ({
-    connectorId: 'composio-gmail', provider: 'composio', status: 'pending', authorizationUrl: 'https://example.com/authorize',
+    connectorId: 'gmail', provider: 'composio', status: 'pending', authorizationUrl: 'https://example.com/authorize',
     connectionId: 'fixture-provider-account',
   })),
 }));
@@ -149,7 +149,6 @@ it('serves only category metadata to a signed mobile device through the authenti
     { id: 'disabled', enabled: false },
     { id: assistantAgentId('local-owner'), enabled: true, profile: { name: 'Ada' } },
   ] });
-  seedComposioCatalog(['gmail']);
   const ownerToken = 'mobile-catalog-owner-token';
   const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const device = createDevice({ displayName: 'Test mobile', platform: 'ios',
@@ -157,14 +156,14 @@ it('serves only category metadata to a signed mobile device through the authenti
   getSqliteDatabase().prepare('UPDATE devices SET request_proof_version = 1 WHERE device_id = ?').run(device.id);
   const credential = issueDeviceTokenPair(device.id).accessToken;
   const gatewayId = getOrCreateGatewayIdentity().id;
-  let config = ConfigSchema.parse({ gateway: { auth: { mode: 'token', token: ownerToken } },
+  let config = attachStoreComposioToConfig(ConfigSchema.parse({ gateway: { auth: { mode: 'token', token: ownerToken } },
     mcp: { servers: {
       calendar: { type: 'http', url: 'https://calendar.example/mcp', headers: { Authorization: 'private-secret' } },
       setup: { type: 'http', url: 'https://example.com/setup', enabled: false },
     } },
     channels: { telegram: { enabled: true, defaultAccount: 'default',
       accounts: { default: { botToken: 'fixture-bot-secret', groupPolicy: 'allowlist' } } } },
-  });
+  }), [makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' })]);
   const installSkill = vi.fn(async () => ({ skillId: 'safe-test-skill' }));
   const enabledSkills = new Map<string, boolean>();
   const patchSkillEnabled = vi.fn((id: string, enabled: boolean) => { enabledSkills.set(id, enabled); });
@@ -761,7 +760,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(legacyDetails.actions).toContainEqual(expect.objectContaining({ id: 'setup-guide' }));
     expect(await storeAction('setup-guide')).toMatchObject({ links: storeReview.links, steps: storeReview.steps });
     expect(marker.definition.setup).toEqual({});
-    const signIn = panel('connections', 'composio-gmail');
+    const signIn = panel('connections', 'gmail');
     expect((await (await signed(signIn)).json()).payload.actions).toContainEqual({ id: 'authorize', label: 'Connect account' });
     vi.mocked(assertComposioAccessConfigured).mockRejectedValueOnce(new Error('Missing connection service'));
     const missingService = await signed(signIn, 'POST', { action: 'authorize' });
@@ -775,21 +774,21 @@ it('serves only category metadata to a signed mobile device through the authenti
       authorizationUrl: 'https://example.com/authorize', pollAction: 'check',
       actions: [{ id: 'cancel-sign-in', label: 'Cancel sign-in' }],
     });
-    expect(startConnectorAuthorization).toHaveBeenCalledWith(expect.objectContaining({ id: 'composio-gmail' }), config);
-    expect(listConnectorInstances(config)).toContainEqual(expect.objectContaining({ connectorId: 'composio-gmail', enabled: true }));
+    expect(startConnectorAuthorization).toHaveBeenCalledWith(expect.objectContaining({ id: 'gmail' }), config);
+    expect(listConnectorInstances(config)).toContainEqual(expect.objectContaining({ connectorId: 'gmail', enabled: true }));
     vi.mocked(listComposioConnections).mockImplementationOnce(async () => {
       upsertConnectorConnection({
-        id: 'fixture-connection', principalId: 'local-owner', connectorId: 'composio-gmail', provider: 'composio',
-        providerConnectionId: 'fixture-provider-account', isDefault: false, status: 'active', identity: {}, metadata: {},
+        id: 'fixture-connection', principalId: 'local-owner', connectorId: 'gmail', provider: 'composio',
+        providerConnectionId: 'fixture-provider-account', isDefault: false, status: 'active', identity: {}, metadata: { toolkit: 'gmail' },
       });
       return [];
     });
     const connected = (await (await signed(signIn, 'POST', { action: 'check', flow: pending.flow })).json()).payload;
     expect(connected.message).toBe('Connected');
     expect(connected.pollAction).toBeUndefined();
-    expect(connected.chatPrompt).toContain('composio-gmail');
+    expect(connected.chatPrompt).toContain('gmail');
     const afterSignIn = (await (await signed(path + '?category=connections')).json()).payload;
-    expect(afterSignIn.items).toContainEqual(expect.objectContaining({ id: 'composio-gmail', group: 'connected' }));
+    expect(afterSignIn.items).toContainEqual(expect.objectContaining({ id: 'gmail', group: 'connected' }));
     const marketPlugin = panel('plugins', 'meeting-plugin');
     const review = (await (await signed(marketPlugin)).json()).payload;
     expect(review).toMatchObject({ flow: expect.any(String), message: expect.stringContaining('Adds skills to the assistant'),

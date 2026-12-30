@@ -4,7 +4,6 @@ import type {
   ConnectorActionMetadata,
   ConnectorApprovalRecord,
   ConnectorConnection,
-  ConnectorDefinition,
   ConnectorExecutionAuditRecord,
   ConnectorInstallationPolicy,
 } from '../../connectors/types.js';
@@ -77,14 +76,6 @@ type AuditRow = {
   created_at: number;
 };
 
-type CatalogRow = {
-  connector_id: string;
-  provider: string;
-  definition_json: string;
-  fetched_at: number;
-  expires_at: number | null;
-};
-
 type ApprovalRow = {
   id: string;
   wait_id: string | null;
@@ -102,14 +93,6 @@ type ApprovalRow = {
   created_at: number;
   decided_at: number | null;
   consumed_at: number | null;
-};
-
-export type CachedConnectorCatalogEntry = {
-  connectorId: string;
-  provider: string;
-  definition: ConnectorDefinition;
-  fetchedAt: string;
-  expiresAt?: string;
 };
 
 function parseStringArray(value: string): string[] {
@@ -199,22 +182,6 @@ function auditFromRow(row: AuditRow): ConnectorExecutionAuditRecord {
     errorCode: row.error_code ?? undefined,
     createdAt: timestampToIso(row.created_at),
   };
-}
-
-function catalogFromRow(row: CatalogRow): CachedConnectorCatalogEntry | undefined {
-  try {
-    const definition = JSON.parse(row.definition_json) as ConnectorDefinition;
-    if (!definition || typeof definition !== 'object' || definition.id !== row.connector_id) return undefined;
-    return {
-      connectorId: row.connector_id,
-      provider: row.provider,
-      definition,
-      fetchedAt: timestampToIso(row.fetched_at),
-      expiresAt: optionalTimestampToIso(row.expires_at),
-    };
-  } catch {
-    return undefined;
-  }
 }
 
 function approvalFromRow(row: ApprovalRow): ConnectorApprovalRecord {
@@ -342,67 +309,6 @@ export function consumeConnectorApproval(id: string, argumentsHash: string, now 
       .run(now.getTime(), id);
     const updated = db.prepare('SELECT * FROM connector_approvals WHERE id = ?').get(id) as ApprovalRow;
     return approvalFromRow(updated);
-  });
-}
-
-export function upsertConnectorCatalogEntry(input: CachedConnectorCatalogEntry): CachedConnectorCatalogEntry {
-  runSqliteWriteTransaction((db) => {
-    db.prepare(`
-      INSERT INTO connector_catalog_entries (connector_id, provider, definition_json, fetched_at, expires_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(connector_id) DO UPDATE SET
-        provider = excluded.provider,
-        definition_json = excluded.definition_json,
-        fetched_at = excluded.fetched_at,
-        expires_at = excluded.expires_at
-    `).run(
-      input.connectorId,
-      input.provider,
-      JSON.stringify(input.definition),
-      timestampToMs(input.fetchedAt),
-      optionalTimestampToMs(input.expiresAt),
-    );
-  });
-  return input;
-}
-
-export function replaceConnectorCatalogEntries(
-  provider: string,
-  entries: CachedConnectorCatalogEntry[],
-): CachedConnectorCatalogEntry[] {
-  runSqliteWriteTransaction((db) => {
-    db.prepare('DELETE FROM connector_catalog_entries WHERE provider = ?').run(provider);
-    const insert = db.prepare(`
-      INSERT INTO connector_catalog_entries (connector_id, provider, definition_json, fetched_at, expires_at)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    for (const entry of entries) {
-      insert.run(
-        entry.connectorId,
-        provider,
-        JSON.stringify(entry.definition),
-        timestampToMs(entry.fetchedAt),
-        optionalTimestampToMs(entry.expiresAt),
-      );
-    }
-  });
-  return entries;
-}
-
-export function getCachedConnectorCatalogEntry(connectorId: string): CachedConnectorCatalogEntry | undefined {
-  const row = getSqliteDatabase().prepare(
-    'SELECT * FROM connector_catalog_entries WHERE connector_id = ?',
-  ).get(connectorId) as CatalogRow | undefined;
-  return row ? catalogFromRow(row) : undefined;
-}
-
-export function listCachedConnectorCatalogEntries(provider?: string): CachedConnectorCatalogEntry[] {
-  const rows = (provider
-    ? getSqliteDatabase().prepare('SELECT * FROM connector_catalog_entries WHERE provider = ? ORDER BY connector_id').all(provider)
-    : getSqliteDatabase().prepare('SELECT * FROM connector_catalog_entries ORDER BY provider, connector_id').all()) as CatalogRow[];
-  return rows.flatMap((row) => {
-    const entry = catalogFromRow(row);
-    return entry ? [entry] : [];
   });
 }
 

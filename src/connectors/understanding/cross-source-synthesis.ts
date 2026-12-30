@@ -51,8 +51,7 @@ function isPortraitCandidate(candidate: WorkDiscoveryProfileCandidate): candidat
 }
 
 function toolkitFromAdapterId(adapterId: string): string {
-  const raw = adapterId.startsWith('connector:') ? adapterId.slice('connector:'.length) : adapterId;
-  return raw.startsWith('composio-') ? raw.slice('composio-'.length) : raw;
+  return adapterId.startsWith('connector:') ? adapterId.slice('connector:'.length) : adapterId;
 }
 
 function candidatePolicy(candidate: PortraitCandidate): {

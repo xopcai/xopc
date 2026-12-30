@@ -505,6 +505,20 @@ it('invalidates an old objective when a channel account label is logged into a d
 });
 
 it('returns the Notion Store plugin without starting web research or a custom setup', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes('type=plugin')) {
+      return new Response(JSON.stringify({
+        items: [{
+          name: 'notion-office',
+          type: 'plugin',
+          latestVersion: '1.0.0',
+          localizations: { en: { displayName: 'Notion' } },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
   const authorizeResearch = vi.fn(async () => true);
   const result = await service.command('discover', { serviceName: 'Notion', purpose: 'Read my notes' }, { ...context, authorizeResearch });
   expect(result).toMatchObject({ managedIntegrations: [{ kind: 'plugin', managementPath: '/capabilities/extensions?tab=marketplace&q=notion-office' }] });

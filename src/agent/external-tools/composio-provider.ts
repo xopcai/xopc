@@ -108,15 +108,15 @@ function installedConfigToolkits(config: Config | undefined): InstalledComposioT
   });
 }
 
-function composioToolkitFromConnectorId(connectorId: string): string | undefined {
-  const definition = getConnectorDefinition(connectorId);
+function composioToolkitFromConnectorId(connectorId: string, config?: Config): string | undefined {
+  const definition = getConnectorDefinition(connectorId, config);
   return definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit'
     ? definition.runtime.toolkit
     : undefined;
 }
 
-function toolkitFromInstallation(installation: ConnectorInstallationPolicy): string {
-  const toolkit = composioToolkitFromConnectorId(installation.connectorId);
+function toolkitFromInstallation(installation: ConnectorInstallationPolicy, config?: Config): string {
+  const toolkit = composioToolkitFromConnectorId(installation.connectorId, config);
   if (!toolkit) throw new Error(`Connector installation is not a Composio toolkit: ${installation.connectorId}`);
   return toolkit;
 }
@@ -178,7 +178,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
     if (context) available.installations = available.installations.filter(installation => installation.connectorId === context.connectorId);
     if (available.installations.length === 0) return [];
     const settled = await Promise.allSettled(available.installations.map(async (installation) => {
-      const toolkit = toolkitFromInstallation(installation);
+      const toolkit = toolkitFromInstallation(installation, this.deps.getConfig());
       let phase: 'create_session' | 'search' = 'create_session';
       try {
         const bindings = available.context
@@ -269,7 +269,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
     const resolved = this.resolve(toolRef);
     if (!resolved) return undefined;
     if (context && resolved.installation.connectorId !== context.connectorId) return undefined;
-    const toolkit = toolkitFromInstallation(resolved.installation);
+    const toolkit = toolkitFromInstallation(resolved.installation, this.deps.getConfig());
     const action = storedAction(resolved.installation.connectorId, resolved.actionId);
     if (!action || !isToolInputSchema(action.inputSchema) || action.toolkit !== toolkit
       || SCOPE_ORDER[action.scope] > SCOPE_ORDER[resolved.installation.maxScope]) return undefined;
@@ -311,7 +311,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
       if (!hook.allowed) throw new Error(hook.reason ?? 'Connected app tool call blocked by policy hook.');
       executionArgs = hook.params ?? args;
     }
-    const toolkit = toolkitFromInstallation(resolved.installation);
+    const toolkit = toolkitFromInstallation(resolved.installation, this.deps.getConfig());
     const action = storedAction(resolved.installation.connectorId, resolved.actionId);
     if (!action || !isToolInputSchema(action.inputSchema) || action.toolkit !== toolkit) {
       return textResult('The exact action contract is unavailable. Search and describe the tool again.');
@@ -349,7 +349,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
         agentId: available.agentId ?? 'main', summary: `Continue ${action.actionId} using ${toolkit}`,
         needs: [{ key: `${resolved.installation.connectorId}:default`, target: { type: 'connector', connectorId: resolved.installation.connectorId },
           accountId: requestedAccount,
-          label: getConnectorDefinition(resolved.installation.connectorId)?.displayName ?? toolkit,
+          label: getConnectorDefinition(resolved.installation.connectorId, this.deps.getConfig())?.displayName ?? toolkit,
           capabilities: [action.actionId] }],
       });
       publishConnectionWait(available.context.conversationId);
@@ -512,7 +512,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
     const installations = listConnectorInstallations(principal.principalId).filter((installation) => (
       installation.enabled
       && !disabled.has(installation.connectorId)
-      && composioToolkitFromConnectorId(installation.connectorId) !== undefined
+      && composioToolkitFromConnectorId(installation.connectorId, config) !== undefined
       && (
         installation.allowedAgentIds.length === 0
         || Boolean(agentId && installation.allowedAgentIds.includes(agentId))

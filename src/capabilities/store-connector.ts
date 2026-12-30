@@ -9,12 +9,15 @@ import { isPublicMcpTarget } from '../agent/mcp/network-policy.js';
 import type { Config } from '../config/schema.js';
 import { installConnectorDefinition } from '../connectors/install.js';
 import { listConnectorInstances } from '../connectors/instances.js';
-import { assertStoreConnectorAvailable, isExcludedStoreConnector } from '../connectors/excluded-connectors.js';
+import { connectorUnderstandingCapability } from '../connectors/understanding/learning-recipes.js';
 import { validEndpointDomain, type ConnectorEndpointPolicy } from '../connectors/endpoint-policy.js';
 import type {
+  ConnectorBenefit,
   ConnectorDefinition,
   ConnectorInstallInput,
   ConnectorPermissions,
+  ConnectorSourceMeta,
+  ConnectorSourceProvider,
 } from '../connectors/types.js';
 import {
   downloadConnectorStoreZipBuffer,
@@ -290,6 +293,48 @@ function readPinnedLocalRuntime(runtime: JsonRecord, template: JsonRecord): { re
   return { registry: 'npm', name, version };
 }
 
+const CONNECTOR_SOURCE_PROVIDERS = new Set<ConnectorSourceProvider>(['official_mcp', 'community_mcp', 'composio', 'cli']);
+const CONNECTOR_BENEFITS = new Set<ConnectorBenefit>(['understand', 'act', 'reach']);
+const COMPOSIO_TOOLKIT_SLUG = /^[a-z][a-z0-9_]{0,63}$/;
+
+function readSourceMeta(value: unknown, fallbackProvider: ConnectorSourceProvider): ConnectorSourceMeta {
+  if (value === undefined) return { provider: fallbackProvider };
+  const record = asRecord(value, 'Connector sourceMeta');
+  const provider = asString(record.provider, 'Connector sourceMeta.provider') as ConnectorSourceProvider;
+  if (!CONNECTOR_SOURCE_PROVIDERS.has(provider)) {
+    throw new Error(`Unsupported connector sourceMeta.provider: ${provider}`);
+  }
+  const upstreamUrl = record.upstreamUrl === undefined ? undefined : assertSafeRemoteUrl(record.upstreamUrl);
+  return {
+    provider,
+    ...(typeof record.label === 'string' && record.label.trim() ? { label: record.label.trim() } : {}),
+    ...(typeof record.official === 'boolean' ? { official: record.official } : {}),
+    ...(upstreamUrl ? { upstreamUrl } : {}),
+  };
+}
+
+function readBenefits(value: unknown): ConnectorBenefit[] | undefined {
+  if (value === undefined) return undefined;
+  const list = asStringArray(value, 'Connector benefits');
+  const valid = [...new Set(list.filter((item): item is ConnectorBenefit => CONNECTOR_BENEFITS.has(item as ConnectorBenefit)))];
+  return valid.length ? valid : undefined;
+}
+
+function normalizeMarketCategory(raw: unknown): ConnectorDefinition['category'] {
+  const marketCategory = asString(raw, 'Connector category');
+  const categoryAliases: Record<string, ConnectorDefinition['category']> = {
+    logistics: 'data', commerce: 'data', analytics: 'data', projects: 'automation', design: 'docs',
+    productivity: 'automation', industry: 'data', sales: 'automation', marketing: 'automation',
+    finance: 'data', hr: 'automation', legal: 'docs', dining: 'automation', travel: 'automation',
+    activities: 'automation',
+  };
+  const category = categoryAliases[marketCategory] ?? marketCategory;
+  if (!['code', 'docs', 'browser', 'data', 'automation', 'custom'].includes(category)) {
+    throw new Error(`Unsupported connector category: ${marketCategory}`);
+  }
+  return category as ConnectorDefinition['category'];
+}
+
 function readConnectorManifest(
   value: unknown,
   packageName: string,
@@ -303,7 +348,52 @@ function readConnectorManifest(
   if (asString(manifest.id, 'Connector id') !== packageName) {
     throw new Error('Connector manifest id does not match the store package name.');
   }
+  const benefits = readBenefits(manifest.benefits);
   const runtime = asRecord(manifest.runtime, 'Connector runtime');
+  if (runtime.type === 'composio') {
+    const toolkit = asString(runtime.toolkit, 'Composio toolkit');
+    if (!COMPOSIO_TOOLKIT_SLUG.test(toolkit) || runtime.role !== 'toolkit'
+      || Object.keys(runtime).some((key) => !['type', 'toolkit', 'role'].includes(key))) {
+      throw new Error('Store Composio runtime must declare a valid toolkit slug and role "toolkit".');
+    }
+    const auth = asRecord(manifest.auth, 'Connector auth');
+    const authMode = auth.mode;
+    if (authMode !== 'oauth' && authMode !== 'none') {
+      throw new Error('Composio connectors support only oauth or none authentication.');
+    }
+    if (authMode === 'oauth' && auth.provider !== undefined && auth.provider !== 'composio') {
+      throw new Error('Composio connector OAuth provider must be "composio".');
+    }
+    const category = normalizeMarketCategory(manifest.category);
+    const capabilities = asStringArray(manifest.capabilities, 'Connector capabilities');
+    const allowedCapabilities = new Set(['tools', 'resources', 'prompts', 'context', 'events', 'memory_source', 'auth.oauth']);
+    if (capabilities.some((capability) => !allowedCapabilities.has(capability))) {
+      throw new Error('Connector manifest contains an unsupported capability.');
+    }
+    const { setup, keys } = readSetup(manifest.setup, manifest.listing);
+    if (keys.size > 0) throw new Error('Composio connectors cannot declare manual setup secrets or config fields.');
+    const permissions = readPermissions(manifest.permissions, false);
+    const understanding = connectorUnderstandingCapability(toolkit);
+    return {
+      id: packageName,
+      version,
+      displayName: asString(manifest.displayName, 'Connector displayName'),
+      description: asString(manifest.description, 'Connector description'),
+      category,
+      kind: 'composio',
+      source: 'store',
+      capabilities: capabilities as ConnectorDefinition['capabilities'],
+      ...(benefits ? { benefits } : {}),
+      ...(understanding ? { understanding } : {}),
+      ...(Array.isArray(manifest.tags) ? { tags: asStringArray(manifest.tags, 'Connector tags') } : { tags: ['composio', toolkit] }),
+      auth: authMode === 'oauth' ? { mode: 'oauth', provider: 'composio' } : { mode: 'none' },
+      setup: setup as ConnectorDefinition['setup'],
+      runtime: { type: 'composio', toolkit, role: 'toolkit' },
+      permissions,
+      sourceMeta: readSourceMeta(manifest.sourceMeta, 'composio'),
+      provenance: { packageName, sha256 },
+    };
+  }
   if (runtime.type === 'cli') {
     const adapter = getCliAdapter(asString(runtime.adapterId, 'CLI adapter id'));
     if (runtime.adapterVersion !== adapter.version || runtime.binaryVersion !== adapter.binaryVersion
@@ -311,20 +401,22 @@ function readConnectorManifest(
     if (asRecord(manifest.auth, 'Connector auth').mode !== 'cli') throw new Error('CLI connectors require managed CLI authorization.');
     const { setup, keys } = readSetup(manifest.setup, manifest.listing);
     if (keys.size) throw new Error('CLI credentials are managed through authorization.');
-    const category = asString(manifest.category, 'Connector category');
-    if (!['code', 'docs', 'browser', 'data', 'automation', 'custom'].includes(category)) throw new Error('Unsupported connector category.');
+    const category = normalizeMarketCategory(manifest.category);
     const capabilities = asStringArray(manifest.capabilities, 'Connector capabilities');
     if (capabilities.some(value => value !== 'tools')) throw new Error('CLI connectors support tools only.');
     return {
       id: packageName, version, displayName: asString(manifest.displayName, 'Connector displayName'),
-      description: asString(manifest.description, 'Connector description'), category: category as ConnectorDefinition['category'],
-      kind: 'cli', source: 'store', capabilities: ['tools'], auth: { mode: 'cli' }, setup,
+      description: asString(manifest.description, 'Connector description'), category,
+      kind: 'cli', source: 'store', capabilities: ['tools'], ...(benefits ? { benefits } : {}),
+      auth: { mode: 'cli' }, setup,
       runtime: { type: 'cli', adapterId: adapter.id, adapterVersion: adapter.version, binaryVersion: adapter.binaryVersion },
-      permissions: readPermissions(manifest.permissions, true), provenance: { packageName, sha256 },
+      permissions: readPermissions(manifest.permissions, true),
+      sourceMeta: readSourceMeta(manifest.sourceMeta, 'cli'),
+      provenance: { packageName, sha256 },
     };
   }
   if (runtime.type !== 'mcp') {
-    throw new Error('Store connectors must use the MCP runtime.');
+    throw new Error('Store connectors must use the MCP, Composio, or CLI runtime.');
   }
   const serverTemplate = asRecord(runtime.serverTemplate, 'Connector MCP serverTemplate');
   const localPackage = readPinnedLocalRuntime(runtime, serverTemplate);
@@ -347,16 +439,7 @@ function readConnectorManifest(
   const normalizedAuth: ConnectorDefinition['auth'] = authMode === 'oauth'
     ? { mode: 'oauth', ...(clientId ? { clientId } : {}) }
     : { mode: authMode };
-  const marketCategory = asString(manifest.category, 'Connector category');
-  const categoryAliases: Record<string, ConnectorDefinition['category']> = {
-    logistics: 'data', commerce: 'data', analytics: 'data', projects: 'automation', design: 'docs',
-    productivity: 'automation', industry: 'data', sales: 'automation', marketing: 'automation',
-    finance: 'data', hr: 'automation', legal: 'docs',
-  };
-  const category = categoryAliases[marketCategory] ?? marketCategory;
-  if (!['code', 'docs', 'browser', 'data', 'automation', 'custom'].includes(category)) {
-    throw new Error(`Unsupported connector category: ${marketCategory}`);
-  }
+  const category = normalizeMarketCategory(manifest.category);
   const capabilities = asStringArray(manifest.capabilities, 'Connector capabilities');
   const allowedCapabilities = new Set([
     'tools', 'resources', 'prompts', 'context', 'events', 'auth.apiKey', 'auth.oauth',
@@ -395,10 +478,11 @@ function readConnectorManifest(
     version,
     displayName: asString(manifest.displayName, 'Connector displayName'),
     description: asString(manifest.description, 'Connector description'),
-    category: category as ConnectorDefinition['category'],
+    category,
     kind: 'mcp',
     source: 'store',
     capabilities: capabilities as ConnectorDefinition['capabilities'],
+    ...(benefits ? { benefits } : {}),
     ...(Array.isArray(manifest.tags) ? { tags: asStringArray(manifest.tags, 'Connector tags') } : {}),
     auth: normalizedAuth,
     setup: setup as ConnectorDefinition['setup'],
@@ -420,6 +504,7 @@ function readConnectorManifest(
       ...(endpointPolicy ? { endpointPolicy } : {}),
     },
     permissions,
+    sourceMeta: readSourceMeta(manifest.sourceMeta, localPackage ? 'community_mcp' : 'official_mcp'),
     provenance: { packageName, sha256 },
   };
 }
@@ -456,7 +541,7 @@ export function clearStoreConnectorCatalogCache(): void {
 
 export async function listStoreConnectorCatalog(config: Config, params: SkillsStoreListParams) {
   const base = resolveSkillsStoreBaseUrl(config);
-  const cacheKey = JSON.stringify([base, params.q ?? '', params.category ?? '', params.sort ?? '']);
+  const cacheKey = JSON.stringify([base, params.q ?? '', params.category ?? '', params.benefit ?? '', params.sort ?? '']);
   const cached = storeCatalogCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.items;
@@ -467,18 +552,16 @@ export async function listStoreConnectorCatalog(config: Config, params: SkillsSt
   const fetchAll = (async () => {
     const first = await listConnectorPackages(base, { ...params, page: 1, pageSize: 50 });
     const items = [...first.items];
-    // Exclude duplicates before pagination to keep page contents and totals consistent.
     for (let page = 2; page <= first.meta.totalPages; page++) {
       const next = await listConnectorPackages(base, { ...params, page, pageSize: 50 });
       items.push(...next.items);
     }
-    const visible = items.filter((item) => !isExcludedStoreConnector(item.name));
     if (storeCatalogCache.size >= 64) {
       const oldestKey = storeCatalogCache.keys().next().value;
       if (oldestKey !== undefined) storeCatalogCache.delete(oldestKey);
     }
-    storeCatalogCache.set(cacheKey, { expiresAt: Date.now() + STORE_CATALOG_CACHE_TTL_MS, items: visible });
-    return visible;
+    storeCatalogCache.set(cacheKey, { expiresAt: Date.now() + STORE_CATALOG_CACHE_TTL_MS, items });
+    return items;
   })().finally(() => {
     storeCatalogInFlight.delete(cacheKey);
   });
@@ -500,7 +583,6 @@ export async function getStoreConnectorInstallPlan(
   packageName: string,
   version?: string,
 ): Promise<StoreConnectorInstallPlan> {
-  assertStoreConnectorAvailable(packageName);
   const storeBaseUrl = resolveSkillsStoreBaseUrl(config);
   const detail = await fetchStoreConnectorPackageDetail(storeBaseUrl, packageName, version);
   const sha256 = detail.latestVersion.sha256;

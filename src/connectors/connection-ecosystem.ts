@@ -1,14 +1,14 @@
 const CONNECTOR_ECOSYSTEM: Readonly<Record<string, string>> = {
-  'composio-gmail': 'google',
-  'composio-googlecalendar': 'google',
-  'composio-googledrive': 'google',
-  'composio-googledocs': 'google',
-  'composio-googlesheets': 'google',
-  'composio-youtube': 'google',
-  'composio-outlook': 'microsoft',
-  'composio-microsoft_teams': 'microsoft',
-  'composio-one_drive': 'microsoft',
-  'composio-excel': 'microsoft',
+  gmail: 'google',
+  'google-calendar': 'google',
+  'google-drive': 'google',
+  'google-docs': 'google',
+  'google-sheets': 'google',
+  youtube: 'google',
+  outlook: 'microsoft',
+  'microsoft-teams': 'microsoft',
+  'one-drive': 'microsoft',
+  excel: 'microsoft',
 };
 
 /** Prioritize already-connected and same-ecosystem connectors while preserving catalog order on ties. */

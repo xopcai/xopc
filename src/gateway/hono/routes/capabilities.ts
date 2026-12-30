@@ -48,12 +48,17 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
     try {
       const page = Number(c.req.query('page') ?? '1');
       const pageSize = Number(c.req.query('pageSize') ?? '24');
+      const benefitRaw = c.req.query('benefit');
+      const benefit = benefitRaw === 'understand' || benefitRaw === 'act' || benefitRaw === 'reach'
+        ? benefitRaw
+        : undefined;
       const result = await listStoreConnectors(service.currentConfig as Config, {
         q: c.req.query('q'),
         page: Number.isFinite(page) ? Math.max(1, page) : 1,
         pageSize: Number.isFinite(pageSize) ? Math.min(50, Math.max(1, pageSize)) : 24,
         sort: c.req.query('sort') === 'newest' ? 'newest' : 'downloads',
         category: c.req.query('category'),
+        benefit,
       });
       return c.json({ ok: true, payload: result });
     } catch (error) {

@@ -1,7 +1,6 @@
 import type { Config } from '../../config/schema.js';
 import { searchStoreConnectorInstallCandidates } from '../../capabilities/store-connector.js';
 import { suppressedComposioConnectorIdsForChannels } from '../../connectors/channel-overlap.js';
-import { listComposioConnectorCatalog } from '../../connectors/composio-catalog.js';
 import { connectionCandidates } from '../../connectors/connection-candidates.js';
 import { rankConnectionCandidatesByEcosystem } from '../../connectors/connection-ecosystem.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -70,12 +69,12 @@ export async function discoverExternalTools(deps: {
         availableExtensionNamespaces,
       })
     : new Set<string>();
-  if (config && isXopcDatabaseOpen() && result.tools.length === 0 && (!selectedSources.size || selectedSources.has('composio'))) {
-    await listComposioConnectorCatalog({ pageSize: 1 }).catch(() => undefined);
-  }
   const rawCandidates = [
     ...result.connectionCandidates,
-    ...connectionCandidates(params.query, suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : undefined),
+    ...connectionCandidates(params.query, {
+      config,
+      ...(suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : {}),
+    }),
   ]
     .filter((candidate) => !suppressedConnectorIds.has(candidate.candidateRef))
     .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index);

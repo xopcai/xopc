@@ -1700,14 +1700,6 @@ CREATE TABLE "sessions" (
   project_id TEXT
 );
 
-CREATE TABLE "connector_catalog_entries" (
-  connector_id TEXT PRIMARY KEY,
-  provider TEXT NOT NULL,
-  definition_json TEXT NOT NULL,
-  fetched_at INTEGER NOT NULL,
-  expires_at INTEGER
-);
-
 CREATE TABLE "connector_installations" (
   id TEXT PRIMARY KEY,
   connector_id TEXT NOT NULL,
@@ -2659,7 +2651,6 @@ CREATE INDEX idx_sessions_status ON sessions(status);
 
 CREATE INDEX idx_sessions_type ON sessions(session_type);
 
-CREATE INDEX idx_connector_catalog_provider ON connector_catalog_entries(provider, fetched_at DESC);
 
 CREATE INDEX idx_connector_installations_principal
   ON connector_installations(principal_id, enabled, connector_id);

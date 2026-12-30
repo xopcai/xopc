@@ -136,10 +136,11 @@ describe('ComposioSessionsAdapter', () => {
     });
 
     await expect(resolveApiKey('xopc-cloud')).resolves.toBe('cloud-access-token');
-    await expect(adapter.listToolkitCatalog({
+    await adapter.createSession({
       principalId: 'owner',
       installationScope: stateDir,
-    })).resolves.toEqual([expect.objectContaining({ slug: 'gmail' })]);
+      toolkits: ['gmail'],
+    });
 
     expect(directRuntime.construct).toHaveBeenCalledWith(expect.objectContaining({
       apiKey: 'user-composio-key',
@@ -175,21 +176,19 @@ describe('ComposioSessionsAdapter', () => {
     }));
   });
 
-  it('lists dynamic catalog metadata and persists pending authorization', async () => {
+  it('persists pending authorization with explicit connectorId', async () => {
     const adapter = new ComposioSessionsAdapter({ clientFactory: async () => client });
-    await expect(adapter.listToolkitCatalog({ principalId: 'owner', installationScope: stateDir })).resolves.toEqual([
-      expect.objectContaining({ slug: 'gmail', name: 'Gmail', connected: false }),
-    ]);
-    expect(session.toolkits).toHaveBeenCalledWith({ limit: 50, cursor: undefined });
     const authorization = await adapter.authorize({
       principalId: 'owner',
       installationScope: stateDir,
+      connectorId: 'gmail',
       toolkit: 'gmail',
       installationId: 'install-1',
       alias: 'Work',
     });
     expect(authorization.connectUrl).toBe('https://connect.example.test/gmail');
     expect(listConnectorConnections({ principalId: 'owner' })[0]).toMatchObject({
+      connectorId: 'gmail',
       providerConnectionId: 'ca_pending',
       alias: 'Work',
       status: 'pending',
@@ -272,7 +271,7 @@ describe('ComposioSessionsAdapter', () => {
     const connections = await adapter.syncConnections({ principalId: 'owner', installationScope: stateDir });
 
     expect(new Set(connections.map((connection) => connection.accountId)).size).toBe(1);
-    expect(listConnectorAccounts({ principalId: 'owner', connectorId: 'composio-gmail' })).toEqual([
+    expect(listConnectorAccounts({ principalId: 'owner', connectorId: 'gmail' })).toEqual([
       expect.objectContaining({
         identityKey: 'gmail:owner@example.com',
         currentConnectionId: 'composio-ca_new',

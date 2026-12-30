@@ -34,6 +34,8 @@ export interface SkillsStoreListParams {
   sort?: 'downloads' | 'newest';
   /** Adapter-defined category id (exact match against package `categories`). */
   category?: string;
+  /** Connector benefit filter (`understand` | `act` | `reach`). */
+  benefit?: 'understand' | 'act' | 'reach';
 }
 
 /** Category option for marketplace filter chips (from adapter). */
@@ -64,6 +66,15 @@ export interface SkillsStorePackageListItem {
   branding?: { iconUrl: string; iconSha256: string };
   /** Published Connector V1 manifest, present for Store connector listings. */
   connectorManifest?: unknown;
+  /** Connector source provenance metadata, present for Store connector listings. */
+  sourceMeta?: {
+    provider: 'official_mcp' | 'community_mcp' | 'composio' | 'cli';
+    label?: string;
+    official?: boolean;
+    upstreamUrl?: string;
+  };
+  /** Connector user-value benefits (`understand` | `act` | `reach`). */
+  benefits?: Array<'understand' | 'act' | 'reach'>;
   /** Published Agent metadata, present for Store agent listings. */
   agentMeta?: StoreAgentPackageMeta;
   /** Publisher trust metadata. */
@@ -556,6 +567,7 @@ export async function listIntegrationPackages(
   if (params.pageSize != null) sp.set('pageSize', String(params.pageSize));
   if (params.sort) sp.set('sort', params.sort);
   if (params.category?.trim()) sp.set('category', params.category.trim());
+  if (params.benefit?.trim()) sp.set('benefit', params.benefit.trim());
   return fetchJson<SkillsStoreListResponse>(`${base}/api/v1/packages?${sp.toString()}`, { signal: options?.signal });
 }
 

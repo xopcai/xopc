@@ -28,13 +28,13 @@ import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
 import { PluginSetupService } from '../../extensions/agent-plugins/setup.js';
 import { ConnectionRecoveryService, type ConnectionAction } from '../connection-recovery-service.js';
 import { resolveConnectionCandidate } from '../connection-candidates.js';
-import { seedComposioCatalog } from './composio-catalog-fixture.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from './test-connector-fixtures.js';
 import { installConnectorDefinition } from '../install.js';
 import type { ConnectorDefinition } from '../types.js';
 import type { ComposioSessionsAdapter } from '../composio-sessions.js';
 
 const conversationId = "f04efcc8-b008-406b-8c54-760428488f0a";
-const connectorId = 'composio-gmail';
+const connectorId = 'gmail';
 const origin = { type: 'endpoint' as const, endpointId: 'test' };
 
 describe('durable connection recovery', () => {
@@ -52,16 +52,16 @@ describe('durable connection recovery', () => {
     resetXopcDatabaseSingletonForTest();
     seedTestDatabase(join(dir, 'xopc.db'));
     openXopcDatabase({ path: join(dir, 'xopc.db') });
-    seedComposioCatalog();
-    need = resolveConnectionCandidate(connectorId);
     ensureSessionRecord(conversationId, dir, { agentId: "main", sourceChannel: "webchat", sourceChatId: "recovery" });
     config = ConfigSchema.parse({});
-    config.connectors = { instances: {} };
-    config.connectors.instances['composio-gmail'] = {
-      xopcConnector: { managed: true, connectorId: 'composio-gmail', enabled: true },
-      runtime: { type: 'composio', role: 'toolkit', toolkit: 'gmail' },
-    };
-    upsertConnectorInstallation({ id: 'composio-gmail-local-owner', connectorId: 'composio-gmail', principalId: 'local-owner',
+    attachStoreComposioToConfig(config, [
+      makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' }),
+      makeStoreComposioDefinition('outlook', 'outlook', { displayName: 'Outlook' }),
+      makeStoreComposioDefinition('google-calendar', 'googlecalendar', { displayName: 'Google Calendar' }),
+      makeStoreComposioDefinition('slack', 'slack', { displayName: 'Slack' }),
+    ]);
+    need = resolveConnectionCandidate(connectorId, config);
+    upsertConnectorInstallation({ id: 'gmail-local-owner', connectorId: 'gmail', principalId: 'local-owner',
       enabled: true, allowedAgentIds: [], maxScope: 'read', confirmationPolicy: 'writes', selectedAccountIds: null });
     insertSessionInput({ id: 'origin', conversationId, clientMessageId: 'origin', requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content: 'Summarize my unread Gmail messages from last week.', origin });
     claimNextSessionInput(conversationId, 'run-original');
@@ -79,7 +79,7 @@ describe('durable connection recovery', () => {
   }
   function activeConnection(id = 'connection-1') {
     return upsertConnectorConnection({ id, connectorId, provider: 'composio', principalId: 'local-owner',
-      providerConnectionId: id === 'connection-1' ? 'provider-1' : id, identity: { email: `${id}@example.test` }, status: 'active', isDefault: false, metadata: {} });
+      providerConnectionId: id === 'connection-1' ? 'provider-1' : id, identity: { email: `${id}@example.test` }, status: 'active', isDefault: false, metadata: { toolkit: 'gmail' } });
   }
 
   it('marks Gmail authorization as a browser flow for mobile clients', () => {
@@ -91,7 +91,7 @@ describe('durable connection recovery', () => {
 
   it('binds approval to the account and resumes the same objective without accepting changed arguments', async () => {
     const account = activeConnection();
-    upsertConnectorInstallation({ ...getConnectorInstallation('composio-gmail-local-owner')!, maxScope: 'write' });
+    upsertConnectorInstallation({ ...getConnectorInstallation('gmail-local-owner')!, maxScope: 'write' });
     const inputSchema = { type: 'object', properties: { body: { type: 'string' } } };
     upsertConnectorActionMetadata({ connectorId, actionId: 'GMAIL_SEND_EMAIL', toolkit: 'gmail', scope: 'write', curated: true,
       inputSchema, cachedAt: new Date().toISOString() });
@@ -102,7 +102,7 @@ describe('durable connection recovery', () => {
     });
     const provider = new ComposioToolProvider({ getConfig: () => config, getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
       adapter: { syncConnections, executeWithPolicy: execute } as unknown as ComposioSessionsAdapter });
-    const ref = 'composio:composio-gmail-local-owner:GMAIL_SEND_EMAIL';
+    const ref = 'composio:gmail-local-owner:GMAIL_SEND_EMAIL';
     await provider.execute(ref, { body: 'Hello' }, undefined, { toolCallId: 'request' });
     const approval = listConnectorApprovals({ status: 'pending' })[0]!;
     expect(approval.waitId).toBe(getActiveConnectionWait(conversationId)?.id);
@@ -130,7 +130,7 @@ describe('durable connection recovery', () => {
     const execute = vi.fn();
     const provider = new ComposioToolProvider({ getConfig: () => config, getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
       adapter: { syncConnections, executeWithPolicy: execute } as unknown as ComposioSessionsAdapter });
-    const ref = 'composio:composio-gmail-local-owner:GMAIL_FETCH_EMAILS';
+    const ref = 'composio:gmail-local-owner:GMAIL_FETCH_EMAILS';
     const description = JSON.stringify(await provider.describe(ref));
     expect(description).toContain(a.accountId);
     expect(description).not.toContain('secret-account');
@@ -141,7 +141,7 @@ describe('durable connection recovery', () => {
 
   function writeFixture(execute: (input: { beforeExecute?: () => void }) => Promise<unknown>, confirmationPolicy: 'never' | 'writes' = 'never') {
     const connection = activeConnection();
-    upsertConnectorInstallation({ ...getConnectorInstallation('composio-gmail-local-owner')!, maxScope: 'write', confirmationPolicy });
+    upsertConnectorInstallation({ ...getConnectorInstallation('gmail-local-owner')!, maxScope: 'write', confirmationPolicy });
     const action = { connectorId, actionId: 'GMAIL_SEND_EMAIL', toolkit: 'gmail', scope: 'write' as const,
       curated: true, inputSchema: { type: 'object', properties: { body: { type: 'string' } } }, cachedAt: new Date().toISOString() };
     upsertConnectorActionMetadata(action);
@@ -149,7 +149,7 @@ describe('durable connection recovery', () => {
       getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
       adapter: { syncConnections, executeWithPolicy: execute } as unknown as ComposioSessionsAdapter });
     const call = (toolCallId = 'intent', body = 'Hello', approvalId?: string) => provider.execute(
-      'composio:composio-gmail-local-owner:GMAIL_SEND_EMAIL', { body }, approvalId, { toolCallId });
+      'composio:gmail-local-owner:GMAIL_SEND_EMAIL', { body }, approvalId, { toolCallId });
     return { connection, action, call };
   }
 
@@ -165,7 +165,7 @@ describe('durable connection recovery', () => {
     await expect(call('intent', 'Changed')).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
     await call('second-intent');
     expect(execute).toHaveBeenCalledTimes(2);
-    upsertConnectorInstallation({ ...getConnectorInstallation('composio-gmail-local-owner')!, maxScope: 'read' });
+    upsertConnectorInstallation({ ...getConnectorInstallation('gmail-local-owner')!, maxScope: 'read' });
     await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(execute).toHaveBeenCalledTimes(2);
   });
@@ -207,7 +207,7 @@ describe('durable connection recovery', () => {
     const rejected = expect(first).rejects.toMatchObject({ code: 'OUTCOME_UNKNOWN' });
     await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
     await expect(call()).rejects.toMatchObject({ code: 'IN_PROGRESS' });
-    upsertConnectorInstallation({ ...getConnectorInstallation('composio-gmail-local-owner')!, maxScope: 'read' });
+    upsertConnectorInstallation({ ...getConnectorInstallation('gmail-local-owner')!, maxScope: 'read' });
     finish();
     await rejected;
     expect(send).not.toHaveBeenCalled();
@@ -528,10 +528,10 @@ describe('durable connection recovery', () => {
   });
 
   it('shows Slack workspace and user identity in account choices', () => {
-    const slack = resolveConnectionCandidate('composio-slack');
+    const slack = resolveConnectionCandidate('slack', config);
     requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main', summary: 'Read Slack', needs: [slack] });
     for (const [id, workspace] of [['work', 'Acme'], ['community', 'Community']]) {
-      upsertConnectorConnection({ id, connectorId: 'composio-slack', provider: 'composio', principalId: 'local-owner',
+      upsertConnectorConnection({ id, connectorId: 'slack', provider: 'composio', principalId: 'local-owner',
         providerConnectionId: id, identity: { workspace, workspaceId: id, userId: 'mic', username: '@mic' },
         status: 'active', isDefault: false, metadata: {} });
     }
@@ -541,7 +541,7 @@ describe('durable connection recovery', () => {
   });
 
   it('discovers actions for the selected account and uses the existing write confirmation', async () => {
-    const slackId = 'composio-slack';
+    const slackId = 'slack';
     const installation = upsertConnectorInstallation({ id: `${slackId}-local-owner`, connectorId: slackId, principalId: 'local-owner',
       enabled: true, allowedAgentIds: [], maxScope: 'write', confirmationPolicy: 'writes', selectedAccountIds: null });
     const account = upsertConnectorConnection({ id: 'slack-new-action', connectorId: slackId, provider: 'composio', principalId: 'local-owner',
@@ -585,7 +585,7 @@ describe('durable connection recovery', () => {
   });
 
   it('does not advertise schema-less Slack tools and preserves usable contracts across searches', async () => {
-    upsertConnectorInstallation({ id: 'composio-slack-local-owner', connectorId: 'composio-slack', principalId: 'local-owner',
+    upsertConnectorInstallation({ id: 'slack-local-owner', connectorId: 'slack', principalId: 'local-owner',
       enabled: true, allowedAgentIds: [], maxScope: 'read', confirmationPolicy: 'writes', selectedAccountIds: null });
     const search = vi.fn().mockResolvedValue({ toolSchemas: {
       SLACK_SEARCH_ALL: { description: 'Search messages' },
@@ -594,7 +594,7 @@ describe('durable connection recovery', () => {
     const provider = new ComposioToolProvider({ getConfig: () => config, getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
       adapter: { createSession: async () => ({ search }) } as unknown as ComposioSessionsAdapter });
     expect((await provider.search('slack')).map(hit => hit.title)).toEqual(['SLACK_TEST_AUTH']);
-    const ref = 'composio:composio-slack-local-owner:SLACK_TEST_AUTH';
+    const ref = 'composio:slack-local-owner:SLACK_TEST_AUTH';
     expect(await provider.describe(ref)).toBeTruthy();
     search.mockResolvedValue({ toolSchemas: { SLACK_TEST_AUTH: {} } });
     expect(await provider.search('slack')).toEqual([]);
@@ -602,20 +602,15 @@ describe('durable connection recovery', () => {
   });
 
   it('isolates toolkit discovery failures so Twitter cannot block YouTube', async () => {
-    upsertConnectorInstallation({ id: 'composio-gmail-local-owner', connectorId: 'composio-gmail', principalId: 'local-owner',
+    upsertConnectorInstallation({ id: 'gmail-local-owner', connectorId: 'gmail', principalId: 'local-owner',
       enabled: false, allowedAgentIds: [], maxScope: 'read', confirmationPolicy: 'writes', selectedAccountIds: null });
-    config.connectors!.instances = {
-      'composio-twitter': {
-        xopcConnector: { managed: true, connectorId: 'composio-twitter', enabled: true },
-        runtime: { type: 'composio', role: 'toolkit', toolkit: 'twitter' },
-      },
-      'composio-youtube': {
-        xopcConnector: { managed: true, connectorId: 'composio-youtube', enabled: true },
-        runtime: { type: 'composio', role: 'toolkit', toolkit: 'youtube' },
-      },
-    };
+    config.connectors!.instances = {};
+    attachStoreComposioToConfig(config, [
+      makeStoreComposioDefinition('twitter', 'twitter', { displayName: 'X (Twitter)' }),
+      makeStoreComposioDefinition('youtube', 'youtube', { displayName: 'YouTube' }),
+    ]);
     for (const toolkit of ['twitter', 'youtube']) {
-      upsertConnectorInstallation({ id: `composio-${toolkit}-local-owner`, connectorId: `composio-${toolkit}`, principalId: 'local-owner',
+      upsertConnectorInstallation({ id: `${toolkit}-local-owner`, connectorId: toolkit, principalId: 'local-owner',
         enabled: true, allowedAgentIds: [], maxScope: 'read', confirmationPolicy: 'writes', selectedAccountIds: null });
     }
     const createSession = vi.fn(async (context: { toolkits?: string[] }) => {
@@ -658,7 +653,7 @@ describe('durable connection recovery', () => {
     const tool = createExternalToolGatewayTools([], () => ({ conversationId, channel: 'webchat', chatId: conversationId }))
       .find(tool => tool.name === 'xopc_require_connection')!;
     const result = await tool.execute('request-again', {
-      requirements: [{ candidateRef: 'composio-gmail' }], purpose: 'Missing email tools',
+      requirements: [{ candidateRef: 'gmail' }], purpose: 'Missing email tools',
       checkpoint: { completedSteps: [], pendingSteps: ['Read mail'] },
     });
     expect(JSON.stringify(result)).toContain('already_connected');
@@ -735,13 +730,12 @@ describe('durable connection recovery', () => {
 
   it('finishes local setup after selecting an existing Gmail account without another OAuth flow', async () => {
     vi.stubEnv('XOPC_COMPOSIO_API_KEY', 'test-composio-api-key');
-    config.connectors.instances = {};
     requireWait(); activeConnection('connection-1'); activeConnection('connection-2');
     expect(recovery.snapshot(conversationId).wait?.needs[0].phase).toBe('choose_account');
     const selected = await recovery.act(conversationId, action('select_account', { needKey: need.key, accountId: 'account:connection-2' }));
     expect(selected.snapshot.wait?.phase).toBe('queued');
     expect(selected.snapshot.wait?.needs[0].connectionId).toBe('connection-2');
-    expect(Object.keys(config.connectors.instances)).toContain('composio-gmail');
+    expect(Object.keys(config.connectors.instances)).toContain('gmail');
     expect(authorize).not.toHaveBeenCalled();
     expect(drain).toHaveBeenCalledOnce();
   });
@@ -758,14 +752,13 @@ describe('durable connection recovery', () => {
     expect(recovery.snapshot(conversationId).wait?.needs[0].accounts).toHaveLength(1);
   });
 
-  it('continues with a single existing account when local setup is missing', async () => {
+  it('continues with a single existing account without another OAuth flow', async () => {
     vi.stubEnv('XOPC_COMPOSIO_API_KEY', 'test-composio-api-key');
-    config.connectors.instances = {};
     requireWait(); activeConnection();
     expect(recovery.snapshot(conversationId).wait?.phase).toBe('ready');
     expect((await recovery.act(conversationId, action('check'))).snapshot.wait?.phase).toBe('queued');
     expect(authorize).not.toHaveBeenCalled();
-    expect(Object.keys(config.connectors.instances)).toContain('composio-gmail');
+    expect(Object.keys(config.connectors.instances)).toContain('gmail');
   });
 
   it('clears an unrelated pending authorization when the user selects an existing account', async () => {
@@ -1095,7 +1088,7 @@ describe('durable connection recovery', () => {
   });
   it('does not turn an installation policy denial into an OAuth retry', async () => {
     requireWait();
-    upsertConnectorInstallation({ id: 'composio-gmail-local-owner', connectorId: 'composio-gmail', principalId: 'local-owner', enabled: false,
+    upsertConnectorInstallation({ id: 'gmail-local-owner', connectorId: 'gmail', principalId: 'local-owner', enabled: false,
       allowedAgentIds: [], maxScope: 'read', confirmationPolicy: 'writes', selectedAccountIds: null });
     await expect(recovery.act(conversationId, action('connect', { needKey: need.key }))).rejects.toThrow('policy');
     expect(authorize).not.toHaveBeenCalled();
@@ -1148,7 +1141,7 @@ describe('durable connection recovery', () => {
     expect(hits).toHaveLength(1);
     expect(hits[0].title).toBe('GMAIL_FETCH_EMAILS');
     expect(JSON.stringify(hits)).not.toContain('$connect');
-    expect(await provider.describe('composio:composio-gmail-local-owner:$connect')).toBeUndefined();
+    expect(await provider.describe('composio:gmail-local-owner:$connect')).toBeUndefined();
   });
   it('keeps two account selectors distinct while merging repeated needs', () => {
     requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main', summary: 'Compare two inboxes',
@@ -1160,30 +1153,29 @@ describe('durable connection recovery', () => {
   });
   it('requires a deliberate source change and leaves unrelated apps unable to satisfy Gmail', async () => {
     requireWait();
-    await recovery.act(conversationId, action('replace_source', { needKey: need.key, candidateRef: 'composio-outlook' }));
-    expect(getActiveConnectionWait(conversationId)?.needs[0].target).toEqual({ type: 'connector', connectorId: 'composio-outlook' });
+    await recovery.act(conversationId, action('replace_source', { needKey: need.key, candidateRef: 'outlook' }));
+    expect(getActiveConnectionWait(conversationId)?.needs[0].target).toEqual({ type: 'connector', connectorId: 'outlook' });
     expect(getActiveConnectionWait(conversationId)?.summary).toContain('as confirmed by the user');
     expect(drain).not.toHaveBeenCalled();
   });
 
   it('exposes same-domain alternatives for calendar waits and preserves generic tool capability on switch', async () => {
-    const calendarNeed = resolveConnectionCandidate('composio-googlecalendar');
+    const calendarNeed = resolveConnectionCandidate('google-calendar', config);
     requireSessionConnection({ conversationId, principalId: 'local-owner', agentId: 'main', summary: 'Check today schedule', needs: [calendarNeed] });
     const snapshot = recovery.snapshot(conversationId);
-    expect(snapshot.wait?.needs[0].alternatives).toEqual([{ candidateRef: 'composio-outlook', label: 'Outlook' }]);
-    await recovery.act(conversationId, action('replace_source', { needKey: calendarNeed.key, candidateRef: 'composio-outlook' }));
+    expect(snapshot.wait?.needs[0].alternatives).toEqual([{ candidateRef: 'outlook', label: 'Outlook' }]);
+    await recovery.act(conversationId, action('replace_source', { needKey: calendarNeed.key, candidateRef: 'outlook' }));
     const switched = getActiveConnectionWait(conversationId)?.needs[0];
-    expect(switched?.target).toEqual({ type: 'connector', connectorId: 'composio-outlook' });
+    expect(switched?.target).toEqual({ type: 'connector', connectorId: 'outlook' });
     expect(switched?.capabilities).toEqual(['tools']);
   });
 
-  it('installs a missing Gmail connector on the first explicit connect action', async () => {
+  it('starts Gmail OAuth on the first explicit connect action', async () => {
     vi.stubEnv('XOPC_STATE_DIR', dir);
     vi.stubEnv('COMPOSIO_API_KEY', 'test-only-key');
-    delete config.connectors!.instances['composio-gmail'];
     requireWait();
     await recovery.act(conversationId, action('connect', { needKey: need.key }));
-    expect(config.connectors!.instances['composio-gmail']).toBeDefined();
+    expect(config.connectors!.instances.gmail).toBeDefined();
     expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ principalId: 'local-owner', toolkit: 'gmail' }));
   });
   it('does not mistake insufficient action permissions for missing OAuth', () => {

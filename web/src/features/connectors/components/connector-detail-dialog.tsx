@@ -11,7 +11,7 @@ import {
   type ConnectorDefinition,
 } from '../connectors-api';
 import { connectorBenefitsFor } from '../utils/connector-benefits';
-import { connectorDescription } from '../utils/connector-copy';
+import { connectorDescription, connectorSourceLabel } from '../utils/connector-copy';
 import { formatConnectorMessage } from '../utils/connector-i18n';
 import { ConnectorLogo } from './connector-logo';
 
@@ -50,6 +50,7 @@ export function ConnectorDetailDialog({
   t: ConnectorsSettingsMessages;
 }) {
   const description = connectorDescription(connector, t);
+  const sourceLabel = connectorSourceLabel(connector, t);
   const benefits = connectorBenefitsFor(connector);
   const requiredInputs = [
     ...(connector.setup.secrets ?? []).filter((field) => field.required),
@@ -136,6 +137,12 @@ export function ConnectorDetailDialog({
                 {t.connectorTechnicalDetails}
               </summary>
               <div className="space-y-5 border-t border-edge-subtle px-4 py-4">
+                {sourceLabel ? (
+                  <div>
+                    <p className="text-xs font-medium text-fg-muted">{t.connectorSourceTitle}</p>
+                    <p className="mt-1 break-words text-xs text-fg-subtle">{sourceLabel}</p>
+                  </div>
+                ) : null}
                 <div>
                   <p className="flex items-center gap-2 text-xs font-medium text-fg-muted">
                     <Server className="size-3.5" aria-hidden />

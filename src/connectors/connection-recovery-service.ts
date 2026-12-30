@@ -190,7 +190,7 @@ export class ConnectionRecoveryService {
       }
       const id = need.target.connectorId;
       const instance = listConnectorInstances(this.deps.getConfig()).find(instance => instance.connectorId === id);
-      const definition = (instance ? getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) : undefined) ?? getConnectorDefinition(id);
+      const definition = (instance ? getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) : undefined) ?? getConnectorDefinition(id, this.deps.getConfig());
       const authorizationMode = definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit' ? 'browser' : 'desktop';
       const installation = getConnectorInstallation(`${id}-${wait.principalId}`);
       const cli = instance?.materialized.type === 'cli' ? getCliAdapter(instance.materialized.adapterId) : undefined;
@@ -236,7 +236,7 @@ export class ConnectionRecoveryService {
         : active.length > 1 || (need.accountSelector && active.length > 0 && !need.connectionId) ? 'choose_account'
           : need.attempt && need.attempt.expiresAt > Date.now() ? 'authorizing'
             : need.unavailable || all.some(connection => ['expired', 'revoked', 'failed'].includes(connection.status)) ? 'reconnect' : 'connect';
-      const alternatives = connectionCandidateAlternatives(id, need.capabilities);
+      const alternatives = connectionCandidateAlternatives(id, need.capabilities, this.deps.getConfig());
       return { ...need, authorizationMode, alternatives, accountId: selected?.accountId ?? need.accountId, connectionId: selected?.id ?? need.connectionId, phase,
         accounts: active.map(connection => ({ id: connection.accountId!,
           label: [...new Set([getConnectorAccount(connection.accountId!)?.label, connection.identity.workspace,
@@ -289,7 +289,7 @@ export class ConnectionRecoveryService {
         const id = need.target.connectorId;
         const instance = listConnectorInstances(this.deps.getConfig()).find(instance => instance.connectorId === id && instance.enabled);
         if (!instance) throw new Error('Connector setup is unavailable');
-        const definition = getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) ?? getConnectorDefinition(id);
+        const definition = getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) ?? getConnectorDefinition(id, this.deps.getConfig());
         if (definition?.runtime.type === 'cli') {
           const selected = views.find(view => view.key === need.key);
           const connection = selected?.connectionId ? getConnectorConnection(selected.connectionId) : undefined;
@@ -413,7 +413,7 @@ export class ConnectionRecoveryService {
       } else if (action.action === 'replace_source') {
         const need = wait.needs.find(need => need.key === action.needKey);
         if (!need || !this.view(wait).needs.find(item => item.key === need.key)?.alternatives?.some(item => item.candidateRef === action.candidateRef)) throw new Error('Unsupported replacement.');
-        const baseReplacement = resolveConnectionCandidate(action.candidateRef!);
+        const baseReplacement = resolveConnectionCandidate(action.candidateRef!, this.deps.getConfig());
         const hasDomainOverlap = need.capabilities.some(cap => baseReplacement.capabilities.includes(cap));
         const replacement = hasDomainOverlap || need.capabilities.length === 0
           ? baseReplacement
@@ -476,7 +476,7 @@ export class ConnectionRecoveryService {
         if (this.view(wait).needs.find(item => item.key === need.key)?.phase === 'blocked') throw new Error('Connector policy blocks this connection.');
         const id = need.target.connectorId;
         const instance = listConnectorInstances(this.deps.getConfig()).find(item => item.connectorId === id);
-        const definition = (instance ? getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) : undefined) ?? getConnectorDefinition(id);
+        const definition = (instance ? getInstalledConnectorDefinition(this.deps.getConfig(), instance.instanceId) : undefined) ?? getConnectorDefinition(id, this.deps.getConfig());
         if (definition?.runtime.type === 'cli') {
           updateConnectionWait({ ...wait, intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL } }, wait.version);
           publishConnectionWait(conversationId);

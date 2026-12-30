@@ -61,7 +61,7 @@ export function buildCloudOnboardingConciergeContext(
     : '  1. Turn 1: Ask at most 2 brief questions together in one message: (a) what 1–2 topics they want in a daily morning brief (and preferred time), and (b) which 1 everyday tool (Gmail, Google Calendar, GitHub, or Slack) they would like to authorize in one click first.';
 
   const connectorLocatorNote =
-    'Connector deep-link ids for `open_product` (`kind: "settings"`): `capabilities/connectors:composio-gmail` (Gmail), `capabilities/connectors:composio-googlecalendar` (Google Calendar), `capabilities/connectors:composio-github` (GitHub), `capabilities/connectors:composio-slack` (Slack), or `capabilities/connectors` for any other tool.';
+    'Connector deep-link ids for `open_product` (`kind: "settings"`): `capabilities/connectors:gmail` (Gmail), `capabilities/connectors:google-calendar` (Google Calendar), `capabilities/connectors:github` (GitHub), `capabilities/connectors:slack` (Slack), or `capabilities/connectors` for any other tool.';
 
   const turn2Step = hasA2ui
     ? [

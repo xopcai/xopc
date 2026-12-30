@@ -7,10 +7,9 @@ import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest 
 import type { CredentialResolver } from '../../auth/credentials.js';
 import type { Config } from '../../config/schema.js';
 import { getConnectorDefinition, listConnectorCatalog, listLocalConnectors } from '../catalog.js';
-import { replaceConnectorCatalogEntries } from '../../storage/sqlite/connector-repository.js';
-import { seedComposioCatalog } from './composio-catalog-fixture.js';
 import { BUILTIN_CONNECTORS } from '../builtin-catalog.js';
 import { installConnector, installConnectorDefinition, uninstallConnector, updateConnectorConfig } from '../install.js';
+import { makeStoreComposioDefinition } from './test-connector-fixtures.js';
 import { setConnectorEnabled } from '../lifecycle.js';
 import { listConnectorInstances } from '../instances.js';
 import {
@@ -25,7 +24,6 @@ beforeEach(() => {
   resetXopcDatabaseSingletonForTest();
   openXopcDatabase({ path: ':memory:' });
   seedTestAgentCatalog();
-  seedComposioCatalog();
 });
 afterEach(() => {
   closeXopcDatabase(); resetXopcDatabaseSingletonForTest();
@@ -36,44 +34,24 @@ afterEach(() => {
 });
 
 describe('connectors catalog', () => {
-  it('exposes connector-only built-ins without secret values', () => {
+  it('exposes only local built-ins in the local catalog without secret values', () => {
     const ids = listConnectorCatalog().map((connector) => connector.id);
 
     expect(listLocalConnectors().map(item => item.id)).toEqual(['filesystem', 'local-files']);
-    expect(ids).toContain('filesystem');
-    expect(ids).not.toEqual(expect.arrayContaining([
-      'brave-search', 'fetch', 'memory', 'playwright', 'sequential-thinking', 'time',
-    ]));
-    expect(ids).toEqual(expect.arrayContaining([
-      'composio-gmail',
-      'composio-googlecalendar',
-      'composio-googledrive',
-      'composio-github',
-    ]));
+    expect(ids).toEqual(['filesystem', 'local-files']);
     expect(JSON.stringify(listConnectorCatalog())).not.toContain('ghp_');
   });
 
-  it('exposes one product entry per application', () => {
-    const connectors = listConnectorCatalog();
-    const notion = connectors.filter((connector) => connector.displayName === 'Notion');
-    const googleDrive = connectors.filter((connector) => connector.displayName === 'Google Drive');
-    const github = connectors.filter((connector) => connector.displayName === 'GitHub');
-
-    expect(notion.map((connector) => connector.id)).toEqual([]);
-    expect(googleDrive.map((connector) => connector.id)).toEqual(['composio-googledrive']);
-    expect(github.map((connector) => connector.id)).toEqual(['composio-github']);
-  });
-
-  it('resolves an installed Composio definition from its saved snapshot after cache eviction', () => {
-    const definition = getConnectorDefinition('composio-gmail')!;
-    const config = { connectors: { instances: { 'composio-gmail': {
+  it('resolves an installed Store Composio definition from its saved snapshot in config', () => {
+    const definition = makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' });
+    const config = { connectors: { instances: { gmail: {
       runtime: definition.runtime,
       xopcConnector: { managed: true, connectorId: definition.id, definition },
     } } } } as Config;
-    replaceConnectorCatalogEntries('composio', []);
 
-    expect(getConnectorDefinition('composio-gmail')).toBeUndefined();
-    expect(getConnectorDefinition('composio-gmail', config)).toEqual(definition);
+    expect(getConnectorDefinition('gmail')).toBeUndefined();
+    expect(getConnectorDefinition('gmail', config)).toEqual(definition);
+    expect(listConnectorCatalog(config).map(item => item.id)).toContain('gmail');
   });
 
   it('ships a local logo for every core built-in connector', () => {
@@ -192,25 +170,26 @@ describe('connector install and instances', () => {
     expect(listConnectorCatalog().some(item => item.id === 'composio-api-key')).toBe(false);
   });
 
-  it('installs a non-MCP Composio connector instance with scoped action gates', async () => {
+  it('installs a Store Composio connector instance with scoped action gates', async () => {
     const config = {} as Config;
     const resolver = { resolveApiKey: vi.fn().mockResolvedValue('composio_test') } as unknown as CredentialResolver;
+    const gmail = makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' });
 
-    const instance = await installConnector(config, 'composio-gmail', {
+    const instance = await installConnectorDefinition(config, gmail, {
       config: { authConfigId: 'ac_gmail' },
     }, resolver);
 
     expect(instance).toMatchObject({
-      instanceId: 'composio-gmail',
-      connectorId: 'composio-gmail',
-      materialized: { type: 'composio', id: 'composio-gmail', toolkit: 'gmail', role: 'toolkit' },
+      instanceId: 'gmail',
+      connectorId: 'gmail',
+      materialized: { type: 'composio', id: 'gmail', toolkit: 'gmail', role: 'toolkit' },
     });
-    expect(config.connectors?.instances?.['composio-gmail']).toMatchObject({
+    expect(config.connectors?.instances?.gmail).toMatchObject({
       runtime: { type: 'composio', toolkit: 'gmail', role: 'toolkit' },
       scope: 'read',
       xopcConnector: {
         managed: true,
-        connectorId: 'composio-gmail',
+        connectorId: 'gmail',
         config: { authConfigId: 'ac_gmail' },
       },
     });
@@ -231,8 +210,9 @@ describe('connector install and instances', () => {
   it('requires the Composio credential before installing a SaaS toolkit', async () => {
     const config = {} as Config;
     const resolver = { resolveApiKey: vi.fn().mockResolvedValue(null) } as unknown as CredentialResolver;
+    const gmail = makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' });
 
-    await expect(installConnector(config, 'composio-gmail', {}, resolver))
+    await expect(installConnectorDefinition(config, gmail, {}, resolver))
       .rejects.toThrow('Open connection service settings');
     expect(config.connectors?.instances).toBeUndefined();
   });
@@ -242,16 +222,17 @@ describe('connector install and instances', () => {
     const resolver = {
       resolveApiKey: vi.fn(async (provider: string) => provider === 'xopc-cloud' ? 'cloud-token' : null),
     } as unknown as CredentialResolver;
+    const gmail = makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' });
 
-    await expect(installConnector(config, 'composio-gmail', {}, resolver)).resolves.toMatchObject({
-      connectorId: 'composio-gmail',
+    await expect(installConnectorDefinition(config, gmail, {}, resolver)).resolves.toMatchObject({
+      connectorId: 'gmail',
       materialized: { type: 'composio', toolkit: 'gmail', role: 'toolkit' },
     });
     expect(resolver.resolveApiKey).toHaveBeenCalledWith('connector-composio-api-key');
     expect(resolver.resolveApiKey).toHaveBeenCalledWith('xopc-cloud');
   });
 
-  it('rejects installing the retired credential connector', async () => {
+  it('rejects installing an unknown connector id', async () => {
     const config = {} as Config;
     const resolver = { saveApiKey: vi.fn() } as unknown as CredentialResolver;
 
@@ -270,17 +251,16 @@ describe('connector install and instances', () => {
     });
   });
 
-  it('keeps native channels separate while installing GitHub through Composio', async () => {
+  it('installs GitHub through Store Composio and enforces scoped actions', async () => {
     const config = {} as Config;
     const resolver = { resolveApiKey: vi.fn().mockResolvedValue('composio-key') } as unknown as CredentialResolver;
+    const github = makeStoreComposioDefinition('github', 'github', { displayName: 'GitHub' });
 
-    await expect(installConnector(config, 'composio-telegram', {}))
-      .rejects.toThrow('native telegram channel');
-    await expect(installConnector(config, 'composio-github', {}, resolver)).resolves.toMatchObject({
-      connectorId: 'composio-github',
+    await expect(installConnectorDefinition(config, github, {}, resolver)).resolves.toMatchObject({
+      connectorId: 'github',
       materialized: { type: 'composio', toolkit: 'github', role: 'toolkit' },
     });
-    expect(config.connectors?.instances?.['composio-github']).toMatchObject({
+    expect(config.connectors?.instances?.github).toMatchObject({
       scope: 'read',
       runtime: { type: 'composio', toolkit: 'github', role: 'toolkit' },
     });

@@ -13,7 +13,7 @@ import { CredentialResolver } from '../../../../auth/credentials.js';
 import { probeMcpConnection } from '../../../../agent/mcp/connection-setup.js';
 import { McpConversationSetup } from '../../../../agent/mcp/conversation-setup.js';
 import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
-import { seedComposioCatalog } from '../../../../connectors/__tests__/composio-catalog-fixture.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../../../connectors/__tests__/test-connector-fixtures.js';
 import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { AgentPluginStore } from '../../../../extensions/agent-plugins/store.js';
 import type { ExtensionMetadataSnapshot } from '../../../../extensions/extension-metadata-snapshot.js';
@@ -322,9 +322,9 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     }));
 
     // Composio connector immediately explains desktop prerequisite on GET when unconfigured
-    seedComposioCatalog(['gmail']);
+    attachStoreComposioToConfig(readConfig(), [makeStoreComposioDefinition('gmail', 'gmail', { displayName: 'Gmail' })]);
     vi.mocked(assertComposioAccessConfigured).mockRejectedValueOnce(new Error('not configured'));
-    const composioUnready = await getPanel('connections', 'composio-gmail', 'zh-CN');
+    const composioUnready = await getPanel('connections', 'gmail', 'zh-CN');
     expect(composioUnready.status).toBe(200);
     expect(composioUnready.body.payload.message).toContain('电脑端');
     expect(composioUnready.body.payload.steps?.join('\n')).toContain('Composio');

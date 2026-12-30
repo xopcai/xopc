@@ -16,8 +16,9 @@ import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { ensureSessionRecord } from '../../../storage/sqlite/session-repository.js';
 import { claimNextSessionInput, finishSessionInputRun, insertSessionInput, getSessionInputState } from '../../../storage/sqlite/session-input-repository.js';
 import { requireSessionConnection, getConnectionWait, queueConnectionResolution, updateConnectionWait, publishConnectionWait, consumeConnectionResume, cancelConnectionObjective } from '../../../storage/sqlite/connection-wait-repository.js';
+import { ConfigSchema } from '../../../config/schema.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
-import { seedComposioCatalog } from '../../../connectors/__tests__/composio-catalog-fixture.js';
+import { attachStoreComposioToConfig, makeStoreComposioDefinition } from '../../../connectors/__tests__/test-connector-fixtures.js';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { defineTaskContract } from '../../../tasks/task-contract-definition.js';
@@ -32,7 +33,7 @@ describe('GatewayAgentRunner interrupted consumption', () => {
     resetXopcDatabaseSingletonForTest(); seedTestDatabase(join(directory, 'xopc.db')); openXopcDatabase({ path: join(directory, 'xopc.db') });
     let runner: GatewayAgentRunner | undefined;
     try {
-      seedComposioCatalog(['slack']);
+      const slackConfig = attachStoreComposioToConfig(ConfigSchema.parse({}), [makeStoreComposioDefinition('slack', 'slack', { displayName: 'Slack' })]);
       ensureSessionRecord(key, directory, { agentId: 'main', sourceChannel: 'webchat' });
       const task = new TaskApplicationService().create(TaskCreateRequestSchema.parse({ idempotencyKey: 'restart-task',
         title: 'Read Slack', body: 'Read Slack', originConversationId: key,
@@ -43,7 +44,7 @@ describe('GatewayAgentRunner interrupted consumption', () => {
         content: 'Read Slack', requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', origin: { type: 'channel', channel: 'webchat' } });
       claimNextSessionInput(key, 'restart-origin-run');
       const result = requireSessionConnection({ conversationId: key, principalId: 'local-owner', agentId: 'main',
-        summary: 'Read Slack', needs: [resolveConnectionCandidate('composio-slack')] });
+        summary: 'Read Slack', needs: [resolveConnectionCandidate('slack', slackConfig)] });
       finishSessionInputRun(key, 'restart-origin-run', 'suspended');
       const wait = getConnectionWait(result.waitId!)!;
       queueConnectionResolution(updateConnectionWait({ ...wait, intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now()+60_000 } }, wait.version), 'continued');
@@ -105,7 +106,7 @@ describe('GatewayAgentRunner interrupted consumption', () => {
     seedTestDatabase(join(dir, 'xopc.db'));
     openXopcDatabase({ path: join(dir, 'xopc.db') });
     try {
-      seedComposioCatalog(['slack']);
+      const slackConfig = attachStoreComposioToConfig(ConfigSchema.parse({}), [makeStoreComposioDefinition('slack', 'slack', { displayName: 'Slack' })]);
       ensureSessionRecord(key, dir, { agentId: 'main', sourceChannel: 'webchat' });
       const created = new TaskApplicationService().create(TaskCreateRequestSchema.parse({ idempotencyKey: 'cancel-recovery-task',
         title: 'Read Slack', body: 'Read Slack', originConversationId: key,
@@ -116,7 +117,7 @@ describe('GatewayAgentRunner interrupted consumption', () => {
         content: 'Read Slack', requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', origin: { type: 'channel', channel: 'webchat' } });
       claimNextSessionInput(key, 'task-original-run');
       const required = requireSessionConnection({ conversationId: key, principalId: 'local-owner', agentId: 'main',
-        summary: 'Read Slack', needs: [resolveConnectionCandidate('composio-slack')] });
+        summary: 'Read Slack', needs: [resolveConnectionCandidate('slack', slackConfig)] });
       finishSessionInputRun(key, 'task-original-run', 'suspended');
       const initial = getConnectionWait(required.waitId!)!;
       const wait = updateConnectionWait({ ...initial, intent: { objectiveRevision: initial.objectiveRevision, validUntil: Date.now() + 60_000 } }, initial.version);

@@ -10,6 +10,7 @@ import { AssistantOnboarding } from '../assistant-onboarding';
 const mocks = vi.hoisted(() => ({
   fetchJson: vi.fn(),
   fetchCatalog: vi.fn(),
+  fetchInstallPlan: vi.fn(),
   fetchInstances: vi.fn(),
   getSetupStatus: vi.fn(),
   installConnector: vi.fn(),
@@ -35,10 +36,11 @@ vi.mock('@/features/connectors/components/install-connector-dialog', () => ({
 }));
 vi.mock('@/features/connectors/connectors-api', async importOriginal => ({
   ...await importOriginal<typeof import('@/features/connectors/connectors-api')>(),
-  fetchComposioConnectorCatalog: mocks.fetchCatalog,
+  fetchStoreConnectorCatalog: mocks.fetchCatalog,
+  fetchStoreConnectorInstallPlan: mocks.fetchInstallPlan,
   fetchConnectorInstances: mocks.fetchInstances,
   getComposioSetupStatus: mocks.getSetupStatus,
-  installConnector: mocks.installConnector,
+  installStoreConnector: mocks.installConnector,
   startConnectorAuthorization: mocks.startAuth,
   waitForActiveComposioConnection: mocks.waitForActive,
 }));
@@ -60,9 +62,29 @@ describe('chat-native AssistantOnboarding', () => {
     mocks.reservePopup.mockReturnValue({});
     mocks.openPopup.mockResolvedValue(true);
     mocks.getSetupStatus.mockResolvedValue({ configured: true, mode: 'managed' });
-    mocks.installConnector.mockResolvedValue({ instanceId: 'gmail-inst', connectorId: 'composio-gmail', enabled: true, status: 'pending' });
+    mocks.fetchInstallPlan.mockResolvedValue({
+      packageName: 'gmail',
+      version: '1.0.0',
+      reviewHash: 'hash-1',
+      permissions: {},
+      requiresRestart: false,
+      definition: {
+        id: 'gmail',
+        version: '1.0.0',
+        displayName: 'Gmail',
+        description: 'Read and draft email',
+        category: 'automation',
+        kind: 'composio',
+        source: 'store',
+        capabilities: ['tools', 'auth.oauth'],
+        auth: { mode: 'oauth', provider: 'composio' },
+        setup: {},
+        runtime: { type: 'composio', role: 'toolkit', toolkit: 'gmail' },
+      },
+    });
+    mocks.installConnector.mockResolvedValue({ instanceId: 'gmail', connectorId: 'gmail', enabled: true, status: 'pending' });
     mocks.startAuth.mockResolvedValue({
-      connectorId: 'composio-gmail',
+      connectorId: 'gmail',
       provider: 'composio',
       authorizationUrl: 'https://example.test/gmail-oauth',
       connectionId: 'conn-1',
@@ -70,12 +92,28 @@ describe('chat-native AssistantOnboarding', () => {
       status: 'INITIATED',
     });
     mocks.fetchCatalog.mockResolvedValue({
-      connectors: [{
-        id: 'composio-gmail',
-        displayName: 'Gmail',
+      items: [{
+        id: 'pkg-gmail',
+        name: 'gmail',
+        type: 'connector',
+        category: 'productivity',
         description: 'Read and draft email',
-        runtime: { type: 'composio', role: 'toolkit', toolkit: 'gmail' },
+        downloads: 100,
+        author: { username: 'xopc', avatarUrl: null },
+        latestVersion: '1.0.0',
+        updatedAt: Date.now(),
+        connectorManifest: {
+          contractVersion: 1,
+          id: 'gmail',
+          displayName: 'Gmail',
+          description: 'Read and draft email',
+          category: 'productivity',
+          capabilities: ['tools', 'auth.oauth'],
+          auth: { mode: 'oauth', provider: 'composio' },
+          runtime: { type: 'composio', role: 'toolkit', toolkit: 'gmail' },
+        },
       }],
+      meta: { page: 1, pageSize: 24, total: 1, totalPages: 1 },
     });
     mocks.fetchInstances.mockResolvedValue([]);
     mocks.fetchJson.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {

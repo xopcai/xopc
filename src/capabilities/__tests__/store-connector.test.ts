@@ -99,26 +99,54 @@ function mockStore(archive: Buffer, sha256 = createHash('sha256').update(archive
 afterEach(() => vi.restoreAllMocks());
 
 describe('store connector install plans', () => {
-  it.each(['notion', 'todoist-mcp'])('rejects duplicate Store connector %s before downloading artifacts', async (name) => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    await expect(getStoreConnectorInstallPlan(config(), name)).rejects.toThrow('instead of the duplicate Store connector');
-    expect(fetchSpy).not.toHaveBeenCalled();
+  it('accepts a Store Composio connector with sourceMeta and benefits, and attaches understanding capability', async () => {
+    const composioManifest = {
+      contractVersion: 1,
+      id: 'demo-connector',
+      displayName: 'Gmail',
+      description: 'Read and send Gmail messages',
+      category: 'productivity',
+      benefits: ['understand', 'act', 'reach'],
+      sourceMeta: { provider: 'composio', label: 'Composio', official: false, upstreamUrl: 'https://composio.dev/toolkits/gmail' },
+      capabilities: ['tools', 'auth.oauth', 'events', 'context', 'memory_source'],
+      auth: { mode: 'oauth', provider: 'composio' },
+      setup: {},
+      runtime: { type: 'composio', toolkit: 'gmail', role: 'toolkit' },
+      permissions: { data: ['Read Gmail'], networkDomains: ['router.xopc.ai'], localExec: false, filesystem: [] },
+    } as unknown as typeof manifest;
+    mockStore(archiveForManifest(composioManifest), undefined, composioManifest);
+
+    const plan = await getStoreConnectorInstallPlan(config(), 'demo-connector');
+
+    expect(plan.definition).toMatchObject({
+      id: 'demo-connector',
+      kind: 'composio',
+      source: 'store',
+      benefits: ['understand', 'act', 'reach'],
+      sourceMeta: { provider: 'composio', label: 'Composio', official: false },
+      runtime: { type: 'composio', toolkit: 'gmail', role: 'toolkit' },
+      understanding: { mode: 'activity', readOnly: true },
+    });
   });
 
-  it('filters duplicates across pages while retaining Supabase read-only and correct pagination', async () => {
-    const names = [['notion', 'todoist-mcp', 'supabase-readonly'], ['amap', 'linear', 'context7']];
+  it('paginates Store connector listings and forwards benefit filters', async () => {
+    const names = [['gmail', 'github', 'supabase-readonly'], ['amap', 'linear', 'context7']];
+    const seenUrls: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const page = Number(new URL(String(input)).searchParams.get('page'));
+      const url = new URL(String(input));
+      seenUrls.push(url.toString());
+      const page = Number(url.searchParams.get('page'));
       return new Response(JSON.stringify({
         items: names[page - 1]!.map((name) => ({ name, type: 'connector' })),
         meta: { page, pageSize: 3, total: 6, totalPages: 2 },
       }), { headers: { 'Content-Type': 'application/json' } });
     });
-    const first = await listStoreConnectors(config(), { page: 1, pageSize: 2 });
-    expect(first.items.map((item) => item.name)).toEqual(['supabase-readonly', 'amap']);
-    expect(first.meta).toEqual({ page: 1, pageSize: 2, total: 4, totalPages: 2 });
-    const second = await listStoreConnectors(config(), { page: 2, pageSize: 2 });
-    expect(second.items.map((item) => item.name)).toEqual(['linear', 'context7']);
+    const first = await listStoreConnectors(config(), { page: 1, pageSize: 2, benefit: 'understand' });
+    expect(first.items.map((item) => item.name)).toEqual(['gmail', 'github']);
+    expect(first.meta).toEqual({ page: 1, pageSize: 2, total: 6, totalPages: 3 });
+    expect(seenUrls[0]).toContain('benefit=understand');
+    const second = await listStoreConnectors(config(), { page: 2, pageSize: 2, benefit: 'understand' });
+    expect(second.items.map((item) => item.name)).toEqual(['supabase-readonly', 'amap']);
   });
 
   it('accepts a pinned registered CLI adapter and rejects command injection', async () => {

@@ -1,4 +1,3 @@
-import { COMPOSIO_AGENT_READY_TOOLKITS } from './composio-toolkits.js';
 import { isToolInputSchema } from './connection-capabilities.js';
 import { getConnectorLearningPlan } from './understanding/learning-recipes.js';
 import type { ConnectorActionMetadata, ConnectorScope } from './types.js';
@@ -10,7 +9,9 @@ const WRITE_VERBS = /^(?:CREATE|UPDATE|SEND|SENDS|POST|ADD|UPLOAD|REPLY|DRAFT|IN
 const ADMIN_VERBS = /^(?:DELETE[SD]?|REMOVE[SD]?|REVOKE[SD]?|TRASH(?:ES|ED)?|ARCHIVE[SD]?|CANCEL[SL]?|DISCONNECT(?:S|ED)?|DEACTIVATE[SD]?|DISABLE[SD]?|PURGE[SD]?|DROP(?:S|PED)?|RESET[ST]?|WIPE[SD]?|UNINSTALL(?:S|ED)?|DESTROY(?:S|ED)?)$/;
 const PRIVILEGE_TARGETS = /^(?:ADMIN|ADMINS|OWNER|OWNERS|ROLE|ROLES|PERMISSION|PERMISSIONS|COLLABORATOR|COLLABORATORS)$/;
 
-export function toolkitFromComposioSlug(value: string, candidates: readonly string[] = COMPOSIO_AGENT_READY_TOOLKITS): string | undefined {
+const MULTI_WORD_COMPOSIO_TOOLKITS = ['microsoft_teams', 'one_drive'] as const;
+
+export function toolkitFromComposioSlug(value: string, candidates: readonly string[] = MULTI_WORD_COMPOSIO_TOOLKITS): string | undefined {
   const slug = value.trim().toLowerCase();
   if (!/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(slug)) return undefined;
   const matches = candidates.filter(toolkit => slug.startsWith(`${toolkit}_`));
