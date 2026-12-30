@@ -191,7 +191,7 @@ export function TaskListRow({
               disabled={actionBusy}
               onClick={(event) => void runQuickAction(event, onCancel)}
               aria-label={zh ? '停止任务' : 'Stop task'}
-              className="hidden items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-subtle opacity-0 transition-all hover:bg-danger-soft hover:text-danger-fg group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-50 sm:inline-flex"
+              className="hidden items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-fg-subtle opacity-0 transition-[opacity,background-color,color] hover:bg-danger-soft hover:text-danger-fg group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-50 sm:inline-flex"
             >
               <Square className="size-3 shrink-0" aria-hidden />
               {zh ? '停止' : 'Stop'}

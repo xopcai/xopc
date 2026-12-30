@@ -196,7 +196,7 @@ export struct XopcConnectAppsSheet {
         })
 
       Text($r('app.string.connect_apps_title'))
-        .fontSize(17).fontWeight(FontWeight.SemiBold).fontColor(this.colors.foreground)
+        .fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
         .layoutWeight(1).textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: 4 })
 
@@ -227,7 +227,7 @@ export struct XopcConnectAppsSheet {
         })
 
       Text($r('app.string.connect_apps_installed_title'))
-        .fontSize(17).fontWeight(FontWeight.SemiBold).fontColor(this.colors.foreground)
+        .fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
         .layoutWeight(1).textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: 4 })
     }.width('100%').padding({ left: 16, right: 16, top: 16, bottom: 10 }).alignItems(VerticalAlign.Center)
@@ -245,7 +245,7 @@ export struct XopcConnectAppsSheet {
               }
               Text(chip.label)
                 .fontSize(13.5)
-                .fontWeight(this.selectedCategory === chip.id ? FontWeight.SemiBold : FontWeight.Medium)
+                .fontWeight(this.selectedCategory === chip.id ? FontWeight.Bold : FontWeight.Medium)
                 .fontColor(this.selectedCategory === chip.id ? this.colors.panel : this.colors.foreground)
                 .maxLines(1)
             }.alignItems(VerticalAlign.Center)
@@ -418,7 +418,7 @@ export struct XopcConnectAppsSheet {
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.phone')).fontSize(18).fontColor([this.colors.accent]).accessibilityLevel('no')
               Text(this.store.currentDevice?.name || $r('app.string.device_connection_this_phone'))
-                .fontSize(15).fontWeight(FontWeight.SemiBold).fontColor(this.colors.foreground)
+                .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
                 .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }.width('100%').alignItems(VerticalAlign.Center)
             Text($r('app.string.connect_apps_device_subtitle'))

@@ -106,6 +106,21 @@ interface NativeNetResponse {
   quality?: string;
 }
 
+interface NativeUpdateOsStateCommand {
+  cmd: 'update_os_state';
+  environment: XopcNetworkEnvironment;
+  constrained: boolean;
+  foreground: boolean;
+}
+
+interface NativeRecordSampleCommand {
+  cmd: 'record_sample';
+  rttMs?: number;
+  failed: boolean;
+}
+
+type NativeNetCommand = NativeUpdateOsStateCommand | NativeRecordSampleCommand;
+
 function parseWireQuality(value?: string): NetworkQuality {
   if (value === 'good' || value === 'degraded' || value === 'poor' || value === 'offline') {
     return value;
@@ -133,7 +148,7 @@ export class XopcNetBridge {
     this.nativeFailed = false;
   }
 
-  private tryNativeCommand(command: Object): NativeNetResponse | null {
+  private tryNativeCommand(command: NativeNetCommand): NativeNetResponse | null {
     const mod = this.nativeModule;
     if (this.nativeFailed || !mod || !mod.netCreate || !mod.netCommand) return null;
     try {
@@ -170,12 +185,13 @@ export class XopcNetBridge {
     constrained: boolean = false,
     nowMs: number = Date.now()
   ): NetworkQuality {
-    const nativeRes = this.tryNativeCommand({
+    const command: NativeUpdateOsStateCommand = {
       cmd: 'update_os_state',
       environment,
       constrained,
       foreground: true
-    });
+    };
+    const nativeRes = this.tryNativeCommand(command);
     if (nativeRes?.ok === true && nativeRes.quality) {
       this.current = parseWireQuality(nativeRes.quality);
       return this.current;
@@ -192,11 +208,12 @@ export class XopcNetBridge {
   }
 
   recordSample(rttMs?: number, failed: boolean = false, nowMs: number = Date.now()): NetworkQuality {
-    const nativeRes = this.tryNativeCommand({
+    const command: NativeRecordSampleCommand = {
       cmd: 'record_sample',
       rttMs,
       failed
-    });
+    };
+    const nativeRes = this.tryNativeCommand(command);
     if (nativeRes?.ok === true && nativeRes.quality) {
       this.current = parseWireQuality(nativeRes.quality);
       return this.current;

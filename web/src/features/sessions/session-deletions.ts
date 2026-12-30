@@ -15,7 +15,7 @@ function deletionScope({ baseUrl, conversationId }: ReturnType<typeof useGateway
   return JSON.stringify([baseUrl, conversationId]);
 }
 
-useGatewayStore.subscribe((state, previous) => {
+useGatewayStore.subscribe?.((state, previous) => {
   if (deletionScope(state) !== deletionScope(previous)) {
     useDeletions.setState({ scope: '', entries: emptyDeletions });
   }

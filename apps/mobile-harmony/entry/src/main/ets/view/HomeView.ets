@@ -1877,7 +1877,7 @@ export struct XopcHomeView {
         XopcAssistantSettings({ record: this.assistant.record, chatOptions: this.profileOptions,
           canShare: (param as XopcMobileRoute).canShareConversation ?? false,
           memoryAvailable: true,
-          onOpenMemory: (): void => { this.navigate({ page: 'user-goals' }); },
+          onOpenMemory: (): void => { this.navigate({ page: 'user-goals', itemId: '' }); },
           onReloadModels: (): void => {
             const record = this.assistant.record;
             if (record) void this.profileOptions.load(record.conversationId, record.agentId);

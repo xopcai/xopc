@@ -7,8 +7,12 @@ struct RealtimeVoiceMiniBar: View {
     let call: RealtimeVoiceCall
 
     private var orbTint: Color {
-        if call.errorCode != nil { return mobileTheme.danger }
-        if call.phase == .paused || call.muted || call.held { return mobileTheme.secondary }
+        if call.errorCode != nil {
+            return mobileTheme.danger
+        }
+        if call.phase == .paused || call.muted || call.held {
+            return mobileTheme.secondary
+        }
         return mobileTheme.action
     }
 

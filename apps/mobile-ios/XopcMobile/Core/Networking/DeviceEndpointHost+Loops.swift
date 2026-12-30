@@ -339,7 +339,7 @@ extension DeviceEndpointHost {
                 markInboundFrameReceived(kind: frame["kind"] as? String)
                 if frame["kind"] as? String == "realtime.pong" {
                     let rttMs = Int64(max(0, Date().timeIntervalSince(lastPingSentAt) * 1000))
-                    if rttMs <= 10_000 {
+                    if rttMs <= 10000 {
                         Task { await XopcNetBridge.shared.recordSample(rttMs: rttMs, failed: false) }
                     }
                     acknowledgeEnvironment((frame["payload"] as? [String: Any])?["environmentSequence"] as? Int)

@@ -80,7 +80,7 @@ export async function closeEmbeddedBrowser(workspaceTabId: string) {
   return true;
 }
 
-useGatewayStore.subscribe((state, previous) => {
+useGatewayStore.subscribe?.((state, previous) => {
   if (state.baseUrl !== previous.baseUrl || (previous.conversationId && state.conversationId !== previous.conversationId)) {
     useEmbeddedBrowserStore.setState({ tabs: {}, pendingGrants: {} });
     void window.electronAPI?.browser?.release().catch(() => {});

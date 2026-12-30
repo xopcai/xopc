@@ -12,6 +12,6 @@ export function savePreviewView(id: string, update: Partial<PreviewViewState>) {
   while (views.size > 100) views.delete(views.keys().next().value!);
 }
 export function deletePreviewView(id: string) { views.delete(id); }
-useGatewayStore.subscribe((state, previous) => {
+useGatewayStore.subscribe?.((state, previous) => {
   if (state.baseUrl !== previous.baseUrl || state.conversationId !== previous.conversationId) views.clear();
 });

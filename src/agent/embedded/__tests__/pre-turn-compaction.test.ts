@@ -1,4 +1,4 @@
-import { IdleCompactionScheduler } from '../../memory/idle-compaction-scheduler.js';
+import { IdleCompactionScheduler } from '../../compaction/idle-compaction-scheduler.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { EmbeddedStreamEvent } from '../types.js';

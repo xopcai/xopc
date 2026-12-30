@@ -423,32 +423,32 @@ struct ProbeAndIsolationTests {
         let bridge = XopcNetBridge()
         #expect(await bridge.quality() == .good)
 
-        let poor = await bridge.recordSample(rttMs: 950, failed: false, nowMs: 1_000)
+        let poor = await bridge.recordSample(rttMs: 950, failed: false, nowMs: 1000)
         #expect(poor == .poor)
         let poorPolicy = await bridge.policy()
         #expect(poorPolicy.pauseP2Background == true)
         #expect(poorPolicy.imageTarget.maxDimension == 1280)
 
         // Rapid good samples before 10s hysteresis must stay poor.
-        for i in 0 ..< 6 {
-            let q = await bridge.recordSample(rttMs: 40, failed: false, nowMs: Int64(2_000 + i * 500))
-            #expect(q == .poor)
+        for index in 0 ..< 6 {
+            let quality = await bridge.recordSample(rttMs: 40, failed: false, nowMs: Int64(2000 + index * 500))
+            #expect(quality == .poor)
         }
         // After 10s stability window, quality upgrades cleanly.
-        let recovered = await bridge.recordSample(rttMs: 40, failed: false, nowMs: 13_000)
+        let recovered = await bridge.recordSample(rttMs: 40, failed: false, nowMs: 13000)
         #expect(recovered == .good)
 
         // Constrained OS path (Low Data Mode) immediately forces poor; offline forces offline.
-        let constrained = await bridge.updateOsState(environment: .cellular, offline: false, constrained: true, nowMs: 14_000)
+        let constrained = await bridge.updateOsState(environment: .cellular, offline: false, constrained: true, nowMs: 14000)
         #expect(constrained == .poor)
-        let offline = await bridge.updateOsState(environment: .other, offline: true, constrained: false, nowMs: 15_000)
+        let offline = await bridge.updateOsState(environment: .other, offline: true, constrained: false, nowMs: 15000)
         #expect(offline == .offline)
     }
 
     @Test func rebindRequestPreservesReverseProxySubpathAcrossRouteSwitches() throws {
         let proxyBase = try #require(URL(string: "https://proxy.example.com/xopc"))
         let p2pBase = try #require(URL(string: "http://127.0.0.1:49152"))
-        var request = URLRequest(url: try #require(URL(string: "https://proxy.example.com/xopc/api/sessions?limit=50")))
+        var request = try URLRequest(url: #require(URL(string: "https://proxy.example.com/xopc/api/sessions?limit=50")))
         request.setValue("old-proof", forHTTPHeaderField: "X-Xopc-Proof")
 
         let toP2p = GatewayPairedConnection(
