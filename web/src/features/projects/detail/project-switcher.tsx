@@ -100,7 +100,10 @@ export function ProjectSwitcher({
 
   const statusLabel = (project: Project) => pm.statuses[project.status] ?? project.status;
   const subtitle = (project: Project) =>
-    project.description || project.brief || pm.common.defaultWorkspace;
+    project.description?.trim()
+    || project.brief?.trim()
+    || project.workspaceRoot?.trim()
+    || pm.common.defaultWorkspace;
 
   const openCreateDialog = (mode: 'new' | 'directory') => {
     setCreateMode(mode);
