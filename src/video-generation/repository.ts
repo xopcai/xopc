@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto';
-
 import { estimateVideoCostFen, VIDEO_MODELS, type VideoGenerationDraft, type VideoGenerationJob, type VideoGenerationState } from '@xopcai/gateway-contract';
 
 import { getVideoModel } from './settings.js';
-import { mediaGenerationPhase, notifyMediaGenerationAfterCommit } from '../media/generation-changes.js';
+import { notifyMediaGenerationAfterCommit } from '../media/generation-changes.js';
+import {
+  claimMediaGenerationJob,
+  commitMediaGenerationTransition,
+  countActiveMediaGenerationJobs,
+} from '../media/generation/job-queue.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
-import { archiveSpaceGeneratedMedia } from '../space/ingest.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
 type VideoRequest = Pick<VideoGenerationJob, 'id' | 'transcriptId' | 'prompt' | 'duration' | 'ratio' | 'resolution' | 'imageName' | 'modelRef'>;
@@ -72,9 +74,7 @@ export function enqueueVideoJob(conversationId: string, request: VideoRequest, r
         : { error: 'idempotency_conflict' } as const;
     }
     if (getVideoModel() !== request.modelRef) return { error: 'model_changed' } as const;
-    const active = db.prepare(`SELECT count(*) AS count FROM video_generation_jobs
-      WHERE state IN ('queued','submitting','submitted','running','saving')`).get();
-    if (Number(active?.count) >= 3) return { error: 'queue_full' } as const;
+    if (countActiveMediaGenerationJobs(db, 'video_generation_jobs') >= 3) return { error: 'queue_full' } as const;
 
     const now = Date.now();
     const day = Math.floor(now / 86_400_000);
@@ -105,26 +105,16 @@ export function enqueueVideoJob(conversationId: string, request: VideoRequest, r
 }
 
 export function claimVideoJob(now = Date.now()) {
-  return runSqliteWriteTransaction(db => {
-    // A lost submit response can represent a paid request. Resume only work with a known remote ID.
-    const expired = db.prepare(`UPDATE video_generation_jobs SET state = 'submission_unknown', image_bytes = NULL,
-      error = 'The provider may have accepted the request. Check its console before generating again.',
-      lease_token = NULL, lease_until = NULL WHERE state = 'submitting' AND lease_until <= ?
-      RETURNING id, conversation_id, transcript_id`).all(now) as Array<Pick<JobRow, 'id' | 'conversation_id' | 'transcript_id'>>;
-    for (const job of expired) {
-      notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id, {
-        kind: 'video', jobId: job.id, phase: 'submission_unknown',
-      });
-    }
-    const row = db.prepare(`SELECT * FROM video_generation_jobs
-      WHERE state IN ('queued','submitted','running','saving') AND next_attempt_at <= ?
-      AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_attempt_at, rowid LIMIT 1`)
-      .get(now, now) as unknown as JobRow | undefined;
-    if (!row) return null;
-    const token = randomUUID();
-    db.prepare('UPDATE video_generation_jobs SET lease_token = ?, lease_until = ? WHERE id = ?')
-      .run(token, now + 60_000, row.id);
-    return { row, token };
+  // A lost submit response can represent a paid request. Resume only work with a known remote ID.
+  return claimMediaGenerationJob<JobRow>({
+    kind: 'video',
+    table: 'video_generation_jobs',
+    leaseDurationMs: 60_000,
+    now,
+    expiredSubmitting: {
+      clearImageBytes: true,
+      error: 'The provider may have accepted the request. Check its console before generating again.',
+    },
   });
 }
 
@@ -138,7 +128,7 @@ export function updateVideoJob(id: string, token: string, state: VideoGeneration
   providerTaskId?: string; delayMs?: number; error?: string; keepLease?: boolean;
 } = {}): boolean {
   const now = Date.now();
-  const update = (db: ReturnType<typeof getSqliteDatabase>) => db.prepare(`UPDATE video_generation_jobs SET state = ?, error = ?,
+  return commitMediaGenerationTransition('video', id, state, (db) => db.prepare(`UPDATE video_generation_jobs SET state = ?, error = ?,
     provider_task_id = COALESCE(?, provider_task_id), next_attempt_at = ?,
     lease_token = CASE WHEN ? THEN lease_token ELSE NULL END,
     lease_until = CASE WHEN ? THEN lease_until ELSE NULL END,
@@ -146,15 +136,5 @@ export function updateVideoJob(id: string, token: string, state: VideoGeneration
     WHERE id = ? AND lease_token = ? AND lease_until > ?
     RETURNING conversation_id, transcript_id`).get(state, options.error ?? null,
     options.providerTaskId ?? null, now + (options.delayMs ?? 0), Number(options.keepLease ?? false),
-    Number(options.keepLease ?? false), state, id, token, now) as Pick<JobRow, 'conversation_id' | 'transcript_id'> | undefined;
-  if (mediaGenerationPhase(state) === 'pending') return Boolean(update(getSqliteDatabase()));
-  return runSqliteWriteTransaction(db => {
-    const updated = update(db);
-    if (!updated) return false;
-    if (state === 'completed') archiveSpaceGeneratedMedia(db, 'video', id);
-    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id, {
-      kind: 'video', jobId: id, phase: mediaGenerationPhase(state),
-    });
-    return true;
-  });
+    Number(options.keepLease ?? false), state, id, token, now) as Pick<JobRow, 'conversation_id' | 'transcript_id'> | undefined);
 }

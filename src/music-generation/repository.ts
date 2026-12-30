@@ -1,9 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 import type { MusicGenerationJob, MusicJobErrorCode, MusicJobState, MusicMode } from '@xopcai/gateway-contract';
 
-import { mediaGenerationPhase, notifyMediaGenerationAfterCommit } from '../media/generation-changes.js';
-import { archiveSpaceGeneratedMedia } from '../space/ingest.js';
+import { notifyMediaGenerationAfterCommit } from '../media/generation-changes.js';
+import {
+  claimMediaGenerationJob,
+  commitMediaGenerationTransition,
+  countActiveMediaGenerationJobs,
+} from '../media/generation/job-queue.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { configuredMusicModel } from './providers.js';
 
@@ -109,9 +113,9 @@ export async function enqueueMusicJob(conversationId: string, transcriptId: stri
     }
 
     const now = Date.now();
-    const active = db.prepare(`SELECT count(*) AS count FROM music_generation_jobs
-      WHERE state IN ('queued', 'submitting', 'submitted', 'running', 'saving')`).get();
-    if (Number(active?.count) >= 3) return { error: 'The music queue is full. Wait for an active request to finish.' };
+    if (countActiveMediaGenerationJobs(db, 'music_generation_jobs') >= 3) {
+      return { error: 'The music queue is full. Wait for an active request to finish.' };
+    }
 
     const day = Math.floor(now / 86_400_000);
     const configuredLimit = process.env.XOPC_MUSIC_DAILY_LIMIT?.trim();
@@ -137,26 +141,15 @@ export async function enqueueMusicJob(conversationId: string, transcriptId: stri
 }
 
 export function claimMusicJob() {
-  return runSqliteWriteTransaction(db => {
-    const now = Date.now();
-    const expired = db.prepare(`UPDATE music_generation_jobs SET state = 'submission_unknown', error = NULL, error_code = NULL,
-      lease_token = NULL, lease_until = NULL
-      WHERE state = 'submitting' AND lease_until <= ? RETURNING id, conversation_id, transcript_id`)
-      .all(now) as Array<Pick<MusicJobRow, 'id' | 'conversation_id' | 'transcript_id'>>;
-    for (const job of expired) {
-      notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id, {
-        kind: 'music', jobId: job.id, phase: 'submission_unknown',
-      });
-    }
-    const row = db.prepare(`SELECT * FROM music_generation_jobs WHERE state IN ('queued', 'submitted', 'running', 'saving')
-      AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_attempt_at, rowid LIMIT 1`)
-      .get(now, now) as unknown as MusicJobRow | undefined;
-    if (!row) return undefined;
-    const token = randomUUID();
-    db.prepare('UPDATE music_generation_jobs SET lease_token = ?, lease_until = ? WHERE id = ?')
-      .run(token, now + 120_000, row.id);
-    return { row, token };
-  });
+  return claimMediaGenerationJob<MusicJobRow>({
+    kind: 'music',
+    table: 'music_generation_jobs',
+    leaseDurationMs: 120_000,
+    expiredSubmitting: {
+      error: null,
+      clearErrorCode: true,
+    },
+  }) ?? undefined;
 }
 
 export function updateMusicJob(id: string, token: string, state: MusicJobState, options: {
@@ -164,7 +157,7 @@ export function updateMusicJob(id: string, token: string, state: MusicJobState, 
   delayMs?: number; keepLease?: boolean;
 } = {}): boolean {
   const now = Date.now();
-  const update = (db: ReturnType<typeof getSqliteDatabase>) => db.prepare(`UPDATE music_generation_jobs SET state = ?, error = ?, error_code = ?,
+  return commitMediaGenerationTransition('music', id, state, (db) => db.prepare(`UPDATE music_generation_jobs SET state = ?, error = ?, error_code = ?,
     provider_task_id = COALESCE(?, provider_task_id), duration_ms = COALESCE(?, duration_ms), next_attempt_at = ?,
     lease_token = CASE WHEN ? THEN lease_token END, lease_until = CASE WHEN ? THEN lease_until END
     WHERE id = ? AND lease_token = ? AND lease_until > ?
@@ -172,15 +165,5 @@ export function updateMusicJob(id: string, token: string, state: MusicJobState, 
     state, options.error ?? null, options.errorCode ?? null,
     options.taskId ?? null, options.durationMs ?? null, now + (options.delayMs ?? 0),
     Number(options.keepLease ?? false), Number(options.keepLease ?? false), id, token, now,
-  ) as Pick<MusicJobRow, 'conversation_id' | 'transcript_id'> | undefined;
-  if (mediaGenerationPhase(state) === 'pending') return Boolean(update(getSqliteDatabase()));
-  return runSqliteWriteTransaction(db => {
-    const updated = update(db);
-    if (!updated) return false;
-    if (state === 'completed') archiveSpaceGeneratedMedia(db, 'music', id);
-    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id, {
-      kind: 'music', jobId: id, phase: mediaGenerationPhase(state),
-    });
-    return true;
-  });
+  ) as Pick<MusicJobRow, 'conversation_id' | 'transcript_id'> | undefined);
 }
