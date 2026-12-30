@@ -10,6 +10,7 @@ import {
 } from '../../storage/sqlite/index.js';
 import {
   createTaskBudgetPolicy,
+  DEFAULT_TASK_BUDGET,
 } from '../task-budget-policy.js';
 import { clearTaskLiveActivity, getTaskLiveActivity, recordTaskLiveStart } from '../task-live-activity.js';
 
@@ -40,7 +41,15 @@ describe('TaskBudgetPolicy', () => {
     closeXopcDatabase();
   });
 
-  it('requests a single partial handoff at 80% cost and hard-stops after handoff turn', async () => {
+  it('uses 10x scaled default task budget limits for ordinary background tasks', () => {
+    expect(DEFAULT_TASK_BUDGET).toEqual({
+      maxDurationMs: 150 * 60 * 1000,
+      maxToolCalls: 600,
+      handoffRatio: 0.8,
+    });
+  });
+
+  it('requests a single partial handoff at 80% cost and completes cleanly after handoff turn', async () => {
     let spentMicrousd = 1_000_000; // $1.00
     let nowMs = 10_000;
     recordTaskLiveStart('task-budget-1', 'run-1', true);
@@ -87,10 +96,12 @@ describe('TaskBudgetPolicy', () => {
     expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
     // During the handoff turn itself, publish_artifacts is still allowed (up to bounded finalize calls)
     expect(await budget.policy.beforeToolCall(toolContext('publish_artifacts'))).toBeUndefined();
-    // Completing the handoff turn stops the run with stopReason = limit
+    // Completing the handoff turn stops the run cleanly as completed so the delivered summary is preserved
     expect(budget.policy.shouldStopAfterTurn(turnContext(false))).toBe(true);
-    expect(budget.policy.stopReason?.()).toBe('limit');
-    // Subsequent model request is refused
+    expect(budget.policy.stopReason?.()).toBe('completed');
+    expect(budget.policy.stopMessage?.()).toBeUndefined();
+    expect(budget.snapshot()).toMatchObject({ handoffCompleted: true, stopReason: 'cost' });
+    // Subsequent model request is still refused
     expect(budget.policy.beforeModelRequest?.()).toContain('cost');
 
     const live = getTaskLiveActivity('task-budget-1', 'run-1');
@@ -260,7 +271,102 @@ describe('TaskBudgetPolicy', () => {
     expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
     expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
     expect(budget.policy.shouldStopAfterTurn(turnContext(false))).toBe(true);
+    expect(budget.policy.stopReason?.()).toBe('completed');
+    expect(budget.snapshot()).toMatchObject({ handoffCompleted: true, stopReason: 'total_tokens' });
+  });
+
+  it('still completes gracefully when writing the Reserve handoff summary nudges usage past 100%', () => {
+    let tokens = 85_000;
+    const budget = createTaskBudgetPolicy({
+      taskId: 'task-budget-1',
+      runId: 'run-graceful-over-100',
+      limits: { maxTotalTokens: 100_000, handoffRatio: 0.8 },
+      readCumulativeUsage: () => ({
+        totalTokens: tokens,
+        estimatedCostMicrousd: 0,
+        unknownCostCalls: 0,
+        durationMs: 0,
+        costCompleteness: 'unknown',
+      }),
+    });
+
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.snapshot().phase).toBe('reserve');
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+
+    // Final summary generation pushes token usage slightly over 100%
+    tokens = 103_000;
+    expect(budget.policy.shouldStopAfterTurn(turnContext(false))).toBe(true);
+    expect(budget.policy.stopReason?.()).toBe('completed');
+    expect(budget.policy.stopMessage?.()).toBeUndefined();
+    expect(budget.snapshot().handoffCompleted).toBe(true);
+  });
+
+  it('does not mark handoffCompleted when the Reserve handoff reply itself aborted or failed', () => {
+    const budget = createTaskBudgetPolicy({
+      taskId: 'task-budget-1',
+      runId: 'run-handoff-aborted',
+      limits: { maxTotalTokens: 100_000, handoffRatio: 0.8 },
+      readCumulativeUsage: () => ({
+        totalTokens: 85_000,
+        estimatedCostMicrousd: 0,
+        unknownCostCalls: 0,
+        durationMs: 0,
+        costCompleteness: 'unknown',
+      }),
+    });
+
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.snapshot().phase).toBe('reserve');
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+
+    // Provider abort during the handoff reply must not prematurely seal handoffCompleted
+    expect(budget.policy.shouldStopAfterTurn({
+      toolResults: [],
+      message: { role: 'assistant', stopReason: 'aborted', content: [] },
+      messages: [],
+    } as never)).toBe(false);
+    expect(budget.snapshot().handoffCompleted).toBe(false);
+
+    // Subsequent clean recovery reply completes the handoff normally
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn({
+      toolResults: [],
+      message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Final summary' }] },
+      messages: [],
+    } as never)).toBe(true);
+    expect(budget.snapshot().handoffCompleted).toBe(true);
+    expect(budget.policy.stopReason?.()).toBe('completed');
+  });
+
+  it('reports limit with specific stopMessage when closing retries are exhausted without a final summary', () => {
+    let tokens = 95_000;
+    const budget = createTaskBudgetPolicy({
+      taskId: 'task-budget-1',
+      runId: 'run-closing-limit',
+      limits: { maxTotalTokens: 100_000, handoffRatio: 0.8 },
+      readCumulativeUsage: () => ({
+        totalTokens: tokens,
+        estimatedCostMicrousd: 0,
+        unknownCostCalls: 0,
+        durationMs: 0,
+        costCompleteness: 'unknown',
+      }),
+    });
+
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    expect(budget.snapshot().phase).toBe('closing');
+
+    // Model keeps calling tools across all 3 closing model requests without returning a summary
+    for (let i = 0; i < 2; i++) {
+      expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+      expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(false);
+    }
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn(turnContext(true))).toBe(true);
     expect(budget.policy.stopReason?.()).toBe('limit');
+    expect(budget.policy.stopMessage?.()).toContain('total_tokens');
+    expect(budget.snapshot().handoffCompleted).toBe(false);
   });
 
   it('forces immediate Closing phase when loop guard signals 6 consecutive no-progress calls', async () => {

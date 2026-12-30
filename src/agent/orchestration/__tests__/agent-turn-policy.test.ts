@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createAgentTurnPolicy, toolPolicyIds } from '../agent-turn-policy.js';
+import { composeAgentTurnPolicies, createAgentTurnPolicy, toolPolicyIds } from '../agent-turn-policy.js';
 
 function beforeContext(toolName = 'exec_command') {
   return {
@@ -46,6 +46,7 @@ describe('agent turn policy', () => {
     await expect(policy.beforeToolCall(beforeContext())).resolves.toMatchObject({
       block: true,
       terminate: true,
+      reason: 'exec_command exceeded its per-turn call limit (3/2).',
     });
     expect(authorizeToolCall).toHaveBeenCalledTimes(2);
 
@@ -61,14 +62,21 @@ describe('agent turn policy', () => {
     await policy.afterToolCall(afterContext(false));
     await policy.afterToolCall(afterContext(true));
     expect(policy.shouldStopAfterTurn(stopContext(2))).toBe(true);
+    expect(policy.stopReason?.()).toBe('limit');
+    expect(policy.stopMessage?.()).toContain('Maximum tool failures per turn reached (2/2)');
   });
 
-  it('uses assistant rounds as a hard safety fuse', () => {
+  it('uses assistant rounds as a hard safety fuse and exposes diagnostic stopMessage', () => {
     const policy = createAgentTurnPolicy({ maxTurns: 3 });
 
     expect(policy.shouldStopAfterTurn(stopContext(1))).toBe(false);
     expect(policy.shouldStopAfterTurn(stopContext(2))).toBe(false);
     // A repair continuation has its own newMessages, but shares the run budget.
     expect(policy.shouldStopAfterTurn(stopContext(1))).toBe(true);
+    expect(policy.stopReason?.()).toBe('limit');
+    expect(policy.stopMessage?.()).toContain('Maximum turns per run reached (3/3)');
+
+    const composed = composeAgentTurnPolicies(policy);
+    expect(composed.stopMessage?.()).toContain('Maximum turns per run reached (3/3)');
   });
 });

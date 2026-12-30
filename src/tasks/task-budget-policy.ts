@@ -36,6 +36,7 @@ export interface TaskBudgetSnapshot {
   costAvailable: boolean;
   handoffRequested: boolean;
   handoffRequestStarted: boolean;
+  handoffCompleted: boolean;
   handoffReason?: TaskBudgetDimension;
   stopReason?: TaskBudgetDimension;
 }
@@ -77,8 +78,8 @@ const HANDOFF_ALLOWED_TOOLS = new Set([
 
 /** Default safety & wind-down budget for ordinary background tasks so exploration converges instead of spiraling indefinitely. */
 export const DEFAULT_TASK_BUDGET: TaskBudgetSpec = {
-  maxDurationMs: 15 * 60 * 1000,
-  maxToolCalls: 60,
+  maxDurationMs: 150 * 60 * 1000,
+  maxToolCalls: 600,
   handoffRatio: 0.8,
 };
 
@@ -110,9 +111,11 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
   let handoffFinalizeCalls = 0;
   let handoffRequested = false;
   let handoffRequestStarted = false;
+  let handoffCompleted = false;
   let closingModelRequests = 0;
   let handoffReason: TaskBudgetDimension | undefined;
   let stopReason: TaskBudgetDimension | undefined;
+  let stopDetail: string | undefined;
   let continuation: string | undefined;
 
   const measure = (refreshUsage = true) => {
@@ -197,6 +200,32 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     return `Task entered final Closing phase (reason: ${reason}). Only finalization tools (publish_artifacts, task_collaboration) remain available. Immediately publish verified deliverables and deliver a concise summary; stop all new exploration.`;
   };
 
+  const formatExhaustedDetail = (
+    reason: TaskBudgetDimension,
+    measured: ReturnType<typeof measure>,
+  ): string => {
+    switch (reason) {
+      case 'tool_calls':
+        return options.limits.maxToolCalls
+          ? `Task budget exhausted (tool_calls: ${toolCalls}/${options.limits.maxToolCalls}). Partial progress and evidence have been preserved.`
+          : 'Task budget exhausted (tool_calls). Partial progress and evidence have been preserved.';
+      case 'duration':
+        return options.limits.maxDurationMs
+          ? `Task budget exhausted (duration: ${Math.round(measured.elapsedMs / 1000)}s/${Math.round(options.limits.maxDurationMs / 1000)}s). Partial progress and evidence have been preserved.`
+          : 'Task budget exhausted (duration). Partial progress and evidence have been preserved.';
+      case 'total_tokens':
+        return options.limits.maxTotalTokens
+          ? `Task budget exhausted (total_tokens: ${measured.totalTokens}/${options.limits.maxTotalTokens}). Partial progress and evidence have been preserved.`
+          : 'Task budget exhausted (total_tokens). Partial progress and evidence have been preserved.';
+      case 'cost':
+        return options.limits.maxCostMicrousd
+          ? `Task budget exhausted (cost: ${measured.estimatedCostMicrousd}/${options.limits.maxCostMicrousd} microusd). Partial progress and evidence have been preserved.`
+          : 'Task budget exhausted (cost). Partial progress and evidence have been preserved.';
+      default:
+        return `Task budget exhausted (${reason}). Partial progress and evidence have been preserved.`;
+    }
+  };
+
   const emitSnapshot = (measured = measure()): TaskBudgetSnapshot => {
     const snap: TaskBudgetSnapshot = {
       taskId: options.taskId,
@@ -215,6 +244,7 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
       costAvailable: measured.costAvailable,
       handoffRequested,
       handoffRequestStarted,
+      handoffCompleted,
       ...(handoffReason ? { handoffReason } : {}),
       ...(stopReason ? { stopReason } : {}),
     };
@@ -273,21 +303,27 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     beforeModelRequest(signal) {
       signal?.throwIfAborted();
       const measured = measure();
+      if (handoffCompleted) {
+        emitSnapshot(measured);
+        return `Task budget handoff already completed (${stopReason ?? handoffReason ?? 'duration'}); no additional model request is permitted.`;
+      }
       const hard = firstAtThreshold(measured.ratios, 1);
       if (hard || stopReason) {
         stopReason ??= hard;
+        stopDetail ??= formatExhaustedDetail(stopReason!, measured);
         emitSnapshot(measured);
         log.warn(
           { taskId: options.taskId, runId: options.runId, stopReason },
           `Task hard budget limit reached (${stopReason}); stopping model request`,
         );
-        return `Task budget exhausted (${stopReason}). Partial progress and evidence have been preserved.`;
+        return stopDetail;
       }
       if (phase === 'closing') {
         if (closingModelRequests >= MAX_CLOSING_MODEL_REQUESTS) {
           stopReason = handoffReason ?? 'duration';
+          stopDetail ??= `Task budget handoff already completed (${stopReason}); no additional model request is permitted.`;
           emitSnapshot(measured);
-          return `Task budget handoff already completed (${stopReason}); no additional model request is permitted.`;
+          return stopDetail;
         }
         closingModelRequests += 1;
         handoffRequestStarted = true;
@@ -301,14 +337,22 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     async beforeToolCall(context, signal) {
       signal?.throwIfAborted();
       const measured = measure(false);
+      if (handoffCompleted) {
+        emitSnapshot(measured);
+        return {
+          block: true,
+          reason: `Task budget handoff already completed (${stopReason ?? handoffReason ?? 'duration'}); no additional tool call is permitted.`,
+        };
+      }
       const hard = firstAtThreshold(measured.ratios, 1);
       if (hard || stopReason) {
         stopReason ??= hard;
+        stopDetail ??= formatExhaustedDetail(stopReason!, measured);
         emitSnapshot(measured);
         return {
           block: true,
           terminate: true,
-          reason: `Task budget exhausted (${stopReason}).`,
+          reason: stopDetail,
         };
       }
 
@@ -379,18 +423,41 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
 
     shouldStopAfterTurn(context) {
       const measured = measure(true);
+      const assistantStopReason = (context as { message?: { stopReason?: string } }).message?.stopReason;
+      const replyFailedOrTruncated = assistantStopReason === 'error'
+        || assistantStopReason === 'aborted'
+        || assistantStopReason === 'length';
+      // Graceful Reserve/Closing wind-down: the model obeyed the handoff prompt and returned a
+      // completed tool-free final summary. Treat this as a completed handoff rather than a hard
+      // failure, even if generating the summary itself nudged elapsed time or tokens past 100%.
+      if (!stopReason && context.toolResults.length === 0) {
+        if (
+          (phase === 'closing' && closingModelRequests >= 1)
+          || (phase === 'reserve' && handoffRequestStarted)
+        ) {
+          if (replyFailedOrTruncated) {
+            emitSnapshot(measured);
+            return false;
+          }
+          handoffCompleted = true;
+          stopReason = handoffReason ?? 'duration';
+          emitSnapshot(measured);
+          return true;
+        }
+      }
       const hard = firstAtThreshold(measured.ratios, 1);
       if (hard || stopReason) {
         stopReason ??= hard;
+        if (!handoffCompleted) {
+          stopDetail ??= formatExhaustedDetail(stopReason!, measured);
+        }
         emitSnapshot(measured);
         return true;
       }
       if (phase === 'closing') {
-        if (
-          closingModelRequests >= 1
-          && (context.toolResults.length === 0 || closingModelRequests >= MAX_CLOSING_MODEL_REQUESTS)
-        ) {
+        if (closingModelRequests >= MAX_CLOSING_MODEL_REQUESTS) {
           stopReason = handoffReason ?? 'duration';
+          stopDetail ??= `Task budget closing limit reached (${stopReason}) without a final summary.`;
           emitSnapshot(measured);
           return true;
         }
@@ -398,11 +465,6 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
         return false;
       }
       if (phase === 'reserve') {
-        if (handoffRequestStarted && context.toolResults.length === 0) {
-          stopReason = handoffReason ?? 'duration';
-          emitSnapshot(measured);
-          return true;
-        }
         if (handoffRequestStarted && context.toolResults.length > 0) {
           reserveToolTurns += 1;
           const closingHit = firstAtThreshold(measured.ratios, closingRatio);
@@ -434,7 +496,12 @@ export function createTaskBudgetPolicy(options: CreateTaskBudgetPolicyOptions) {
     },
 
     stopReason() {
+      if (handoffCompleted) return 'completed';
       return stopReason ? 'limit' : 'completed';
+    },
+
+    stopMessage() {
+      return handoffCompleted ? undefined : stopDetail;
     },
   };
 
