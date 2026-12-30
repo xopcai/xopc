@@ -14,7 +14,7 @@ import {
   patchFocusRule,
   summarizeFocusRulesForPrompt,
 } from '../focus-rules.js';
-import { admitSignalAtGate1 } from '../repository.js';
+import { admitSignalAtGate1, claimDueCoalescedSignals } from '../repository.js';
 
 const OWNER = 'local-owner';
 const NOW = 1_797_120_000_000;
@@ -102,5 +102,40 @@ describe('Proactive Focus Rules', () => {
 
     expect(deleteFocusRule(OWNER, watchRule.id)).toBe(true);
     expect(listFocusRules(OWNER, { enabledOnly: true })).toEqual([]);
+  });
+
+  it('keeps briefing updates out of a force_scout fold for the same entity', () => {
+    createFocusRule(OWNER, {
+      title: 'Release digest',
+      instruction: 'Include daily reports in the briefing',
+      mode: 'briefing_topic',
+      scope: 'global',
+      enabled: true,
+      keywords: ['daily report'],
+    }, NOW);
+
+    for (const [index, title] of ['Review requested', 'Daily report', 'Daily report update', 'Review updated'].entries()) {
+      const event = makeEvent({
+        id: `release-${index}`,
+        type: 'signal.inbound.release.update',
+        source: 'signal-hook:release',
+        trust: 'untrusted_webhook',
+        payload: {
+          title,
+          entityKey: 'hook:release:issue:pay-42',
+          _hookDefaultRoute: 'force_scout',
+          _hookFoldWindowMs: 60_000,
+        },
+      });
+      expect(admitSignalAtGate1(OWNER, event, NOW + index).outcome)
+        .toBe(index < 2 ? 'buffered' : 'coalesced');
+    }
+
+    const signals = claimDueCoalescedSignals(NOW + 120_000);
+    expect(signals).toHaveLength(2);
+    expect(signals).toEqual(expect.arrayContaining([
+      expect.objectContaining({ routeHint: 'digest_only', eventIds: ['release-1', 'release-2'] }),
+      expect.objectContaining({ routeHint: 'force_scout', eventIds: ['release-0', 'release-3'] }),
+    ]));
   });
 });
