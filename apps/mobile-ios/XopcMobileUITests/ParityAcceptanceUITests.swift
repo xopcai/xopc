@@ -4747,10 +4747,8 @@ extension XCUIApplication {
             back.tap()
             _ = tab.waitForExistence(timeout: 2)
         }
-        if tab.waitForExistence(timeout: 2), tab.isHittable {
-            if !tab.isSelected || !buttons["more-spaces"].exists {
-                tab.tap()
-            }
+        if tab.waitForExistence(timeout: 2), tab.isHittable, !tab.isSelected || !buttons["more-spaces"].exists {
+            tab.tap()
         }
     }
 
@@ -4762,29 +4760,15 @@ extension XCUIApplication {
 
     func openHomeDestination(_ destination: String) {
         if destination == "assistant" {
-            let tab = buttons["bottom-tab-ada"]
-            if tab.waitForExistence(timeout: 3), tab.isHittable {
-                tab.tap()
-                return
-            }
-            XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
-            dismissHomeSidebar()
+            openAssistantHomeTab()
             return
         }
         let tabMap = [
             "notes": "bottom-tab-notes",
             "library": "bottom-tab-library"
         ]
-        if let tabID = tabMap[destination] {
-            let back = navigationBars.buttons["BackButton"].firstMatch
-            if !buttons["bottom-tab-more"].isHittable, back.exists, back.isHittable {
-                back.tap()
-            }
-            let tab = buttons[tabID]
-            if tab.waitForExistence(timeout: 5), tab.isHittable {
-                tab.tap()
-                return
-            }
+        if let tabID = tabMap[destination], tapBottomTabAfterBackIfNeeded(tabID) {
+            return
         }
         if destination == "capabilities" {
             selectCapability("capability-category-plugins")
@@ -4812,5 +4796,26 @@ extension XCUIApplication {
             "userGoals": "goals"
         ][destination] ?? destination
         XCTAssertTrue(tapMoreEntry("more-\(entry)"))
+    }
+
+    private func openAssistantHomeTab() {
+        let tab = buttons["bottom-tab-ada"]
+        if tab.waitForExistence(timeout: 3), tab.isHittable {
+            tab.tap()
+            return
+        }
+        XCTAssertTrue(openHomeSidebar(), "Could not open navigation")
+        dismissHomeSidebar()
+    }
+
+    private func tapBottomTabAfterBackIfNeeded(_ tabID: String) -> Bool {
+        let back = navigationBars.buttons["BackButton"].firstMatch
+        if !buttons["bottom-tab-more"].isHittable, back.exists, back.isHittable {
+            back.tap()
+        }
+        let tab = buttons[tabID]
+        guard tab.waitForExistence(timeout: 5), tab.isHittable else { return false }
+        tab.tap()
+        return true
     }
 }

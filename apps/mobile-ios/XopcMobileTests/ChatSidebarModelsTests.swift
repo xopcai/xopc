@@ -212,7 +212,9 @@ final class ChatSidebarModelsTests: XCTestCase {
         )
         XCTAssertEqual(fallback, SidebarUserIdentity(displayName: "XOPC", initials: "X"))
     }
+}
 
+final class SidebarConnectSummaryStoreTests: XCTestCase {
     @MainActor
     func testSidebarConnectSummaryStoreCountsAndPreviewOrder() {
         let store = SidebarConnectSummaryStore()

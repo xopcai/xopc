@@ -429,7 +429,7 @@ export class ChromeBridgeRelay {
 
         if (clientMsg.kind === 'realtime.hello') {
           const { ticket, endpoint } = clientMsg.payload;
-          if (!this.tickets.has(ticket)) {
+          if (!ticket || !this.tickets.has(ticket)) {
             ws.close(4401, 'INVALID_REALTIME_TICKET');
             return;
           }

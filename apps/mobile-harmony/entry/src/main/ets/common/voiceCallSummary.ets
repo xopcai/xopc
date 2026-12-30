@@ -51,9 +51,10 @@ export function parseVoiceCallSummary(raw: Object | undefined | null): XopcVoice
       const rawTools = entry['tools'];
       let tools: string[] | undefined = undefined;
       if (Array.isArray(rawTools)) {
+        const toolList = rawTools as Array<Object | undefined>;
         const filtered: string[] = [];
-        for (let j = 0; j < rawTools.length; j++) {
-          const tool = rawTools[j];
+        for (let j = 0; j < toolList.length; j++) {
+          const tool = toolList[j];
           if (typeof tool === 'string' && tool.trim()) filtered.push(tool.trim());
         }
         if (filtered.length > 0) tools = filtered;

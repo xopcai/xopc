@@ -94,37 +94,38 @@ struct TaskConversationCommandTests {
         #expect(allItems.filter(TaskListFilterGroup.all.matches).map(\.id) == allItems.map(\.id))
     }
 
-    @Test func decodesStructuredVoiceCallSummaryMetadataAndProjectsTimeline() throws {
-        let fullJSON = #"""
-        {
-          "id": "msg-voice-1",
-          "role": "assistant",
-          "content": "**语音通话** · 1分35秒\n\n- 整理今日新闻（后台处理中）",
-          "metadata": {
-            "voiceCallSummary": {
-              "callId": "call-meta-1",
-              "durationMs": 95000,
-              "language": "zh",
-              "tasks": [
-                { "taskId": "task-abc", "title": "整理今日新闻", "status": "running", "tools": ["web_search"] },
-                { "taskId": "task-uuid", "title": "550e8400-e29b-41d4-a716-446655440000", "status": "completed" },
-                { "taskId": "task-blank", "status": "suspended" }
-              ],
-              "approvals": [
-                { "requestId": "req-1", "title": "发送邮件给团队", "decision": "approved", "riskLevel": "high" }
-              ],
-              "artifacts": [
-                { "artifactId": "art-1", "kind": "code", "title": "report.py" }
-              ],
-              "attachmentsCount": 2
-            }
-          }
+    private static let voiceCallSummaryFixtureJSON = #"""
+    {
+      "id": "msg-voice-1",
+      "role": "assistant",
+      "content": "**语音通话** · 1分35秒\n\n- 整理今日新闻（后台处理中）",
+      "metadata": {
+        "voiceCallSummary": {
+          "callId": "call-meta-1",
+          "durationMs": 95000,
+          "language": "zh",
+          "tasks": [
+            { "taskId": "task-abc", "title": "整理今日新闻", "status": "running", "tools": ["web_search"] },
+            { "taskId": "task-uuid", "title": "550e8400-e29b-41d4-a716-446655440000", "status": "completed" },
+            { "taskId": "task-blank", "status": "suspended" }
+          ],
+          "approvals": [
+            { "requestId": "req-1", "title": "发送邮件给团队", "decision": "approved", "riskLevel": "high" }
+          ],
+          "artifacts": [
+            { "artifactId": "art-1", "kind": "code", "title": "report.py" }
+          ],
+          "attachmentsCount": 2
         }
-        """#
-        let wire = try JSONDecoder().decode(WireMessage.self, from: Data(fullJSON.utf8))
+      }
+    }
+    """#
+
+    @Test func decodesStructuredVoiceCallSummaryMetadataAndProjectsTimeline() throws {
+        let wire = try JSONDecoder().decode(WireMessage.self, from: Data(Self.voiceCallSummaryFixtureJSON.utf8))
         let summary = try #require(wire.metadata?.voiceCallSummary)
         #expect(summary.callId == "call-meta-1")
-        #expect(summary.durationMs == 95_000)
+        #expect(summary.durationMs == 95000)
         #expect(summary.formattedDuration(isChinese: true) == "1分35秒")
         #expect(summary.formattedDuration(isChinese: false) == "1m 35s")
         #expect(summary.tasks.count == 3)

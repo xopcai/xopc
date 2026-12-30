@@ -835,11 +835,11 @@ export struct XopcChatSidebar {
         Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
             Text(this.userMonogram())
-              .fontSize(15).fontWeight(FontWeight.SemiBold).fontColor(this.colors.accent)
+              .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.colors.accent)
           }.width(34).height(34).borderRadius(17).backgroundColor(this.colors.accentSoft)
             .accessibilityLevel('no')
           Text(this.resolvedUserDisplayName())
-            .fontSize(16).fontWeight(FontWeight.SemiBold).fontColor(this.colors.foreground)
+            .fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .textAlign(TextAlign.Start)
         }.width('100%').alignItems(VerticalAlign.Center)

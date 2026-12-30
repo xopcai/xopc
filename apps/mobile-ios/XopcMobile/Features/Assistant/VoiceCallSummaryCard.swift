@@ -7,8 +7,12 @@ struct VoiceCallSummaryCard: View {
 
     private var isChinese: Bool {
         if let lang = summary.language?.lowercased() {
-            if lang == "zh" { return true }
-            if lang == "en" { return false }
+            if lang == "zh" {
+                return true
+            }
+            if lang == "en" {
+                return false
+            }
         }
         return locale.language.languageCode?.identifier == "zh"
     }
@@ -257,13 +261,13 @@ struct VoiceCallSummaryCard: View {
     private func approvalColors(for decision: String, highRisk: Bool) -> (foreground: Color, background: Color) {
         switch decision.lowercased() {
         case "approved":
-            return (mobileTheme.success, mobileTheme.successSoft)
+            (mobileTheme.success, mobileTheme.successSoft)
         case "rejected":
-            return (mobileTheme.danger, mobileTheme.dangerSoft)
+            (mobileTheme.danger, mobileTheme.dangerSoft)
         case "pending":
-            return highRisk ? (mobileTheme.danger, mobileTheme.dangerSoft) : (mobileTheme.onAttention, mobileTheme.attention)
+            highRisk ? (mobileTheme.danger, mobileTheme.dangerSoft) : (mobileTheme.onAttention, mobileTheme.attention)
         default:
-            return (mobileTheme.secondary, mobileTheme.panel)
+            (mobileTheme.secondary, mobileTheme.panel)
         }
     }
 

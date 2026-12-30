@@ -11,10 +11,10 @@ import {
   XopcProactivitySettingsResponse,
 } from '../model/assistant';
 import {
-  XopcPayload,
   XopcSessionInteractionPolicyPatch,
   XopcSessionInteractionPolicyPayload,
 } from '../model/chat';
+import { XopcPayload } from '../model/realtime';
 import { XopcHttpError } from '../service/transport';
 import { gatewaySession } from '../service/gatewaySession';
 

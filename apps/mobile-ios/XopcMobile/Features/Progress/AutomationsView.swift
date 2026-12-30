@@ -98,8 +98,10 @@ struct AutomationsView: View {
                                               prompt: $setupPrompt, onClosed: { Task { await load() } }))
         .alert("无法读取自动化", isPresented: errorBinding) { Button("好", role: .cancel) {} } message: { Text(error ?? "未知错误") }
     }
+}
 
-    private var filterMenuButton: some View {
+private extension AutomationsView {
+    var filterMenuButton: some View {
         Button {
             filterMenuOpen.toggle()
         } label: {

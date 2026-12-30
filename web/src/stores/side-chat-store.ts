@@ -295,7 +295,7 @@ export const useSideChatStore = create<SideChatPaneState>((set, get) => {
   };
 });
 
-useGatewayStore.subscribe((state, previous) => {
+useGatewayStore.subscribe?.((state, previous) => {
   if (state.conversationId && !previous.conversationId && state.baseUrl === previous.baseUrl) {
     const restored = readState();
     useSideChatStore.setState(restored);

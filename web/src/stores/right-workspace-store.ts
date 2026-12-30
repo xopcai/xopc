@@ -695,7 +695,7 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
   };
 });
 
-useGatewayStore.subscribe((state, previous) => {
+useGatewayStore.subscribe?.((state, previous) => {
   if (state.baseUrl !== previous.baseUrl || (previous.conversationId !== undefined && state.conversationId !== previous.conversationId)) useRightWorkspaceStore.getState().reset();
   else if (state.conversationId && !previous.conversationId) useRightWorkspaceStore.setState({ panes: read().panes });
 });

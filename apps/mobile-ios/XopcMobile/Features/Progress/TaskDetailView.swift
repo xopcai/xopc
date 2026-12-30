@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct TaskConversationView: View {
-    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.mobileTheme) var mobileTheme
     let configuration: GatewayConfiguration
     let taskID: String
     var returnLabel: LocalizedStringKey?
@@ -11,24 +11,24 @@ struct TaskConversationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(RealtimeVoiceCall.self) private var voiceCall
-    @State private var detail: TaskDetailEnvelope?
+    @State var detail: TaskDetailEnvelope?
     @State private var conversation: ConversationSelection?
     @State private var nestedTaskID: String?
-    @State private var error: String?
-    @State private var showingDetails = false
-    @State private var showingConversation = false
-    @State private var confirmsCancelInChat = false
-    @State private var confirmsCancelInDetails = false
+    @State var error: String?
+    @State var showingDetails = false
+    @State var showingConversation = false
+    @State var confirmsCancelInChat = false
+    @State var confirmsCancelInDetails = false
     @State private var optionsRevision = 0
     @State private var searchRevision = 0
     @State private var readAloudOwner = UUID()
-    @State private var editingTask: TaskRecord?
+    @State var editingTask: TaskRecord?
     @State private var projectName: String?
-    @State private var actionBusy = false
-    @State private var taskComposerFocused = false
-    @State private var runningDotPulse = false
-    @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State var actionBusy = false
+    @State var taskComposerFocused = false
+    @State var runningDotPulse = false
+    @Environment(\.locale) var locale
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var body: some View {
         if opensDetails {
@@ -76,11 +76,11 @@ struct TaskConversationView: View {
         }
     }
 
-    private var taskStatusLower: String {
+    var taskStatusLower: String {
         detail?.displayStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     }
 
-    private var taskNeedsAttention: Bool {
+    var taskNeedsAttention: Bool {
         ["waiting_user", "failed"].contains(taskStatusLower)
     }
 
@@ -88,11 +88,11 @@ struct TaskConversationView: View {
         ["queued", "running"].contains(taskStatusLower)
     }
 
-    private var isChineseLocale: Bool {
+    var isChineseLocale: Bool {
         locale.language.languageCode?.identifier == "zh"
     }
 
-    private var localizedTaskStatus: String? {
+    var localizedTaskStatus: String? {
         ChatHeaderPresentation.localizedTaskStatus(
             detail?.displayStatus,
             isZh: isChineseLocale
@@ -109,11 +109,11 @@ struct TaskConversationView: View {
         }
     }
 
-    private var hasActionableTray: Bool {
+    var hasActionableTray: Bool {
         detail != nil && ["running", "queued", "waiting_user", "failed", "completed"].contains(taskStatusLower)
     }
 
-    private var trimmedPresentationReason: String? {
+    var trimmedPresentationReason: String? {
         let trimmed = detail?.presentation?.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -218,281 +218,6 @@ struct TaskConversationView: View {
 }
 
 extension TaskConversationView {
-    private func canCancel(_ detail: TaskDetailEnvelope) -> Bool {
-        let allowed = detail.allowedCommands ?? []
-        if allowed.contains("cancel") {
-            return true
-        }
-        return allowed.isEmpty && ["queued", "running", "waiting_user", "failed"].contains(taskStatusLower)
-    }
-
-    private func canReopen(_ detail: TaskDetailEnvelope) -> Bool {
-        let allowed = detail.allowedCommands ?? []
-        if allowed.contains("reopen") {
-            return true
-        }
-        return allowed.isEmpty && detail.isClosed
-    }
-
-    private func canComplete(_ detail: TaskDetailEnvelope) -> Bool {
-        (detail.allowedCommands ?? []).contains("complete") && !detail.isClosed
-    }
-
-    private func taskComposerDock(_ composer: AssistantComposer) -> some View {
-        let showTray = hasActionableTray && (!taskComposerFocused || taskNeedsAttention)
-        return ChatComposerContextDock(showsCollar: showTray, fullWidth: true) {
-            if let detail, hasActionableTray {
-                thumbZoneActionTray(detail)
-            }
-        } composer: {
-            composer
-        }
-        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showTray)
-    }
-
-    @ViewBuilder
-    private func thumbZoneActionTray(_ detail: TaskDetailEnvelope) -> some View {
-        switch taskStatusLower {
-        case "running", "queued":
-            runningActionTray(detail)
-        case "waiting_user":
-            waitingUserActionTray(detail)
-        case "failed":
-            failedActionTray(detail)
-        case "completed":
-            completedActionTray
-        default:
-            EmptyView()
-        }
-    }
-
-    private func runningActionTray(_ detail: TaskDetailEnvelope) -> some View {
-        let liveLabel = trimmedPresentationReason
-            ?? localizedTaskStatus
-            ?? AppLocalization.resolve(taskStatusLower == "queued" ? "排队中" : "进行中")
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(mobileTheme.action)
-                .frame(width: 7, height: 7)
-                .opacity(taskStatusLower == "running" && runningDotPulse && !reduceMotion ? 0.35 : 1)
-                .animation(
-                    taskStatusLower == "running" && !reduceMotion
-                        ? .easeInOut(duration: 1.0).repeatForever(autoreverses: true)
-                        : nil,
-                    value: runningDotPulse
-                )
-                .onAppear {
-                    if taskStatusLower == "running", !reduceMotion {
-                        runningDotPulse = true
-                    }
-                }
-                .accessibilityHidden(true)
-
-            Text(verbatim: liveLabel)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(mobileTheme.actionFg)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                Task { await runCancel(detail.task) }
-            } label: {
-                HStack(spacing: 4) {
-                    if actionBusy {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(mobileTheme.actionFg)
-                    } else {
-                        Image(systemName: "stop.fill")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    Text("停止")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(mobileTheme.actionFg)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(mobileTheme.card, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(actionBusy)
-            .accessibilityIdentifier("task-tray-stop")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("task-action-tray-running")
-    }
-
-    private func waitingUserActionTray(_ detail: TaskDetailEnvelope) -> some View {
-        let allowed = detail.allowedCommands ?? []
-        let waitMessage = detail.activeWaitReason ?? AppLocalization.resolve("需要你处理")
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.onAttention)
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
-                Text(verbatim: waitMessage)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.onAttention)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            HStack(spacing: 8) {
-                if let pausedWaitID = detail.pausedWaitID, allowed.isEmpty || allowed.contains("resolve_wait") {
-                    trayPrimaryButton(
-                        title: "继续执行",
-                        systemImage: "play.fill",
-                        foreground: mobileTheme.onAction,
-                        background: mobileTheme.onAttention,
-                        accessibilityID: "task-tray-continue"
-                    ) {
-                        Task { await runResolveWait(detail.task, waitID: pausedWaitID) }
-                    }
-                } else if allowed.contains("resume") {
-                    trayPrimaryButton(
-                        title: "继续执行",
-                        systemImage: "play.fill",
-                        foreground: mobileTheme.onAction,
-                        background: mobileTheme.onAttention,
-                        accessibilityID: "task-tray-continue"
-                    ) {
-                        Task { await runResume(detail.task) }
-                    }
-                } else {
-                    let isUserInput = detail.activeWait?.kind == "user_input"
-                    Text(isUserInput
-                         ? (isChineseLocale ? "可直接在下方回复继续" : "Reply below to continue")
-                         : (isChineseLocale ? "点击查看详情处理" : "Open details to review"))
-                        .font(.caption2)
-                        .foregroundStyle(mobileTheme.onAttention.opacity(0.85))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    showingDetails = true
-                } label: {
-                    Text("查看详情")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAttention)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(mobileTheme.card.opacity(0.85), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("task-tray-details")
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(mobileTheme.attention, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("task-action-tray-waiting")
-    }
-
-    private func failedActionTray(_ detail: TaskDetailEnvelope) -> some View {
-        let reason = trimmedPresentationReason ?? detail.activeWaitReason ?? AppLocalization.resolve("执行失败")
-        return HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.danger)
-                .accessibilityHidden(true)
-
-            Text(verbatim: reason)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(mobileTheme.danger)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            trayPrimaryButton(
-                title: "断点续跑",
-                systemImage: "arrow.clockwise",
-                foreground: mobileTheme.onAction,
-                background: mobileTheme.danger,
-                accessibilityID: "task-tray-resume"
-            ) {
-                Task { await runResume(detail.task) }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(mobileTheme.dangerSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("task-action-tray-failed")
-    }
-
-    private var completedActionTray: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.success)
-                .accessibilityHidden(true)
-
-            Text("已完成")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(mobileTheme.success)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                showingDetails = true
-            } label: {
-                Text("查看详情")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(mobileTheme.success)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(mobileTheme.card, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("task-tray-details")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(mobileTheme.successSoft, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14), style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("task-action-tray-completed")
-    }
-
-    private func trayPrimaryButton(
-        title: LocalizedStringKey,
-        systemImage: String,
-        foreground: Color,
-        background: Color,
-        accessibilityID: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if actionBusy {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(foreground)
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.caption2.weight(.semibold))
-                }
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(background, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(actionBusy)
-        .accessibilityIdentifier(accessibilityID)
-    }
-
     private var taskHeader: some View {
         let trimmedProject = projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let projectLabel = (trimmedProject?.isEmpty == false) ? trimmedProject : nil
@@ -563,7 +288,9 @@ extension TaskConversationView {
                             .accessibilityIdentifier("task-menu-complete")
                         }
                         if canCancel(detail) {
-                            if !canComplete(detail) { Divider() }
+                            if !canComplete(detail) {
+                                Divider()
+                            }
                             Button("取消任务", role: .destructive) {
                                 confirmsCancelInChat = true
                             }
@@ -595,210 +322,8 @@ extension TaskConversationView {
         .background(mobileTheme.canvas.ignoresSafeArea(edges: .top))
     }
 
-    private func taskActions(_ detail: TaskDetailEnvelope) -> some View {
-        let allowed = detail.allowedCommands ?? []
-        let primary = contextualPrimaryAction(detail, allowed: allowed)
-        let showComplete = canComplete(detail) && primary.accessibilityID != "task-complete"
-        let showCancel = canCancel(detail)
-        let showReopen = canReopen(detail) && primary.accessibilityID != "task-primary-reopen"
-
-        return HStack(spacing: 10) {
-            primaryActionButton(primary)
-
-            if opensDetails, primary.accessibilityID != "task-detail-open-chat" {
-                dockIconButton(
-                    systemImage: "bubble.left.and.bubble.right",
-                    label: "任务对话",
-                    accessibilityID: "task-detail-open-chat",
-                    emphasized: true
-                ) {
-                    openTaskChat()
-                }
-            }
-
-            if primary.accessibilityID != "task-chat-edit" {
-                dockIconButton(
-                    systemImage: "pencil",
-                    label: "编辑任务",
-                    accessibilityID: "task-chat-edit"
-                ) {
-                    editingTask = detail.task
-                }
-            }
-
-            if showComplete, showCancel {
-                Menu {
-                    Button("标记完成", systemImage: "checkmark.circle") {
-                        Task { await runCommand(detail.task, command: "complete") }
-                    }
-                    .accessibilityIdentifier("task-complete")
-                    Button("取消任务", systemImage: "xmark.circle", role: .destructive) {
-                        confirmsCancelInDetails = true
-                    }
-                    .accessibilityIdentifier("task-cancel")
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .frame(width: 48, height: 48)
-                        .background(mobileTheme.card, in: Circle())
-                        .contentShape(Circle())
-                }
-                .disabled(actionBusy)
-                .accessibilityLabel("更多操作")
-                .accessibilityIdentifier("task-detail-lifecycle-menu")
-            } else if showCancel {
-                dockIconButton(
-                    systemImage: "xmark.circle",
-                    label: "取消任务",
-                    accessibilityID: "task-cancel",
-                    destructive: true
-                ) {
-                    confirmsCancelInDetails = true
-                }
-            } else if showComplete {
-                dockIconButton(
-                    systemImage: "checkmark.circle",
-                    label: "标记完成",
-                    accessibilityID: "task-complete"
-                ) {
-                    Task { await runCommand(detail.task, command: "complete") }
-                }
-            } else if showReopen {
-                dockIconButton(
-                    systemImage: "arrow.counterclockwise",
-                    label: "重新打开",
-                    accessibilityID: "task-reopen"
-                ) {
-                    Task { await runCommand(detail.task, command: "reopen") }
-                }
-            }
-        }
-        .padding(10)
-        .background(mobileTheme.panel, in: Capsule())
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-    }
-
-    private func primaryActionButton(_ primary: PrimaryTaskAction) -> some View {
-        Button {
-            primary.action()
-        } label: {
-            HStack(spacing: 8) {
-                if actionBusy {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(mobileTheme.onAction)
-                } else {
-                    Image(systemName: primary.systemImage)
-                        .font(.subheadline.weight(.semibold))
-                }
-                Text(primary.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(mobileTheme.onAction)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(mobileTheme.action, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(actionBusy)
-        .opacity(actionBusy ? 0.72 : 1)
-        .accessibilityIdentifier(primary.accessibilityID)
-    }
-
-    private func dockIconButton(
-        systemImage: String,
-        label: LocalizedStringKey,
-        accessibilityID: String,
-        emphasized: Bool = false,
-        destructive: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        let fg: Color = destructive ? mobileTheme.danger : (emphasized ? mobileTheme.action : mobileTheme.foreground)
-        let bg: Color = destructive ? mobileTheme.dangerSoft : (emphasized ? mobileTheme.accentSoft : mobileTheme.card)
-        return Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.medium))
-                .foregroundStyle(fg)
-                .frame(width: 48, height: 48)
-                .background(bg, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(actionBusy)
-        .accessibilityLabel(Text(label))
-        .accessibilityIdentifier(accessibilityID)
-    }
-
-    private func openTaskChat() {
-        if let onOpenTaskChat {
-            onOpenTaskChat(taskID)
-        } else {
-            showingConversation = true
-        }
-    }
-
-    private struct PrimaryTaskAction {
-        let title: LocalizedStringKey
-        let systemImage: String
-        let accessibilityID: String
-        let action: () -> Void
-    }
-
-    private func contextualPrimaryAction(_ detail: TaskDetailEnvelope, allowed: [String]) -> PrimaryTaskAction {
-        if taskStatusLower == "failed" || allowed.contains("resume") {
-            let label: LocalizedStringKey = taskStatusLower == "failed" ? "断点续跑" : "继续执行"
-            return PrimaryTaskAction(title: label, systemImage: "play.fill", accessibilityID: "task-primary-resume") {
-                Task { await runResume(detail.task) }
-            }
-        }
-        if let pausedWaitID = detail.pausedWaitID, allowed.contains("resolve_wait") {
-            return PrimaryTaskAction(title: "继续执行", systemImage: "play.fill", accessibilityID: "task-primary-resume") {
-                Task { await runResolveWait(detail.task, waitID: pausedWaitID) }
-            }
-        }
-        if let activeWait = detail.activeWait, allowed.contains("resolve_wait") {
-            return PrimaryTaskAction(title: "确认继续", systemImage: "checkmark", accessibilityID: "task-primary-resolve-wait") {
-                Task { await runResolveWait(detail.task, waitID: activeWait.id, decision: "approved") }
-            }
-        }
-        let displayStatus = detail.displayStatus
-        if opensDetails, ["running", "queued"].contains(displayStatus) {
-            return PrimaryTaskAction(title: "查看执行对话", systemImage: "bubble.left.and.bubble.right.fill", accessibilityID: "task-detail-open-chat") {
-                openTaskChat()
-            }
-        }
-        if detail.isClosed, canReopen(detail) {
-            return PrimaryTaskAction(title: "重新打开", systemImage: "arrow.counterclockwise", accessibilityID: "task-primary-reopen") {
-                Task { await runCommand(detail.task, command: "reopen") }
-            }
-        }
-        if allowed.contains("start"), let agentID = detail.conversation?.currentExecutorAgentId ?? detail.task.delegateAgentId, !agentID.isEmpty {
-            return PrimaryTaskAction(title: "开始执行", systemImage: "play.fill", accessibilityID: "task-primary-start") {
-                Task { await runCommand(detail.task, command: "start", agentID: agentID) }
-            }
-        }
-        if opensDetails {
-            return PrimaryTaskAction(title: "进入任务对话", systemImage: "bubble.left.and.bubble.right.fill", accessibilityID: "task-detail-open-chat") {
-                openTaskChat()
-            }
-        }
-        if canComplete(detail) {
-            return PrimaryTaskAction(title: "标记完成", systemImage: "checkmark.circle", accessibilityID: "task-complete") {
-                Task { await runCommand(detail.task, command: "complete") }
-            }
-        }
-        return PrimaryTaskAction(title: "编辑任务", systemImage: "pencil", accessibilityID: "task-chat-edit") {
-            editingTask = detail.task
-        }
-    }
-
-    @MainActor private func runCommand(_ task: TaskRecord, command: String, agentID: String? = nil,
-                                       waitID: String? = nil) async
+    @MainActor func runCommand(_ task: TaskRecord, command: String, agentID: String? = nil,
+                               waitID: String? = nil) async
     {
         guard !actionBusy else { return }
         actionBusy = true
@@ -813,7 +338,7 @@ extension TaskConversationView {
         }
     }
 
-    @MainActor private func runResume(_ task: TaskRecord) async {
+    @MainActor func runResume(_ task: TaskRecord) async {
         guard !actionBusy else { return }
         actionBusy = true
         defer { actionBusy = false }
@@ -825,7 +350,7 @@ extension TaskConversationView {
         }
     }
 
-    @MainActor private func runCancel(_ task: TaskRecord) async {
+    @MainActor func runCancel(_ task: TaskRecord) async {
         guard !actionBusy else { return }
         actionBusy = true
         defer { actionBusy = false }
@@ -837,7 +362,7 @@ extension TaskConversationView {
         }
     }
 
-    @MainActor private func runResolveWait(_ task: TaskRecord, waitID: String, decision: String? = nil, note: String? = nil) async {
+    @MainActor func runResolveWait(_ task: TaskRecord, waitID: String, decision: String? = nil, note: String? = nil) async {
         guard !actionBusy else { return }
         actionBusy = true
         defer { actionBusy = false }
