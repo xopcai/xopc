@@ -2410,9 +2410,13 @@ html.dark .chat-messages::-webkit-scrollbar-thumb:hover {
 }
 
 /* Custom tab structures share the same sliding surface as PageTabs. */
-.sliding-tab-list > :not([data-sliding-indicator]) {
+.sliding-tab-list > :not([data-sliding-indicator]):not([data-sortable-tab-pocket]) {
   position: relative;
   z-index: 1;
+}
+
+.sliding-tab-list > [data-tab-dragging="true"] {
+  z-index: 20;
 }
 
 .sliding-tab-list[data-sliding-ready="true"] :is([data-sliding-active="true"], [role="tab"][aria-selected="true"], button[aria-pressed="true"], a[aria-current="page"]):not([data-tab-dragging="true"]) {

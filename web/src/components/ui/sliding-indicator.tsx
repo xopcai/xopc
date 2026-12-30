@@ -11,11 +11,16 @@ export function useSlidingIndicator(
   itemSelector: string,
   selectedSelector: string,
   inset = 0,
+  disabled = false,
 ) {
   const [bounds, setBounds] = useState<IndicatorBounds | null>(null);
 
   // Remeasure after every commit, including label, order and selection changes.
   useLayoutEffect(() => {
+    if (disabled) {
+      setBounds((previous) => (previous === null ? previous : null));
+      return;
+    }
     const track = trackRef.current;
     if (!track) return;
     const measure = () => {
@@ -47,7 +52,7 @@ export function useSlidingIndicator(
     };
   });
 
-  return bounds;
+  return disabled ? null : bounds;
 }
 
 /** A single persistent surface shared by page tabs and segmented controls. */

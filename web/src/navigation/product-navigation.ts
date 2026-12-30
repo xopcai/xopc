@@ -33,6 +33,32 @@ export type FlatNavEntry = {
   path: string;
 };
 
+export const WORK_SECTIONS = ['tasks', 'projects', 'automations'] as const;
+export type WorkSection = typeof WORK_SECTIONS[number];
+
+export function workSectionPath(section: WorkSection): string {
+  switch (section) {
+    case 'tasks':
+      return '/tasks';
+    case 'projects':
+      return '/projects';
+    case 'automations':
+      return '/tasks/automations';
+  }
+}
+
+export const LIBRARY_SECTIONS = ['notes', 'files'] as const;
+export type LibrarySection = typeof LIBRARY_SECTIONS[number];
+
+export function librarySectionPath(section: LibrarySection): string {
+  switch (section) {
+    case 'notes':
+      return '/notes';
+    case 'files':
+      return '/space';
+  }
+}
+
 const workSections = [
   { id: 'work-tasks', domain: 'work', path: '/tasks' },
 ] as const satisfies readonly ProductSectionDefinition[];

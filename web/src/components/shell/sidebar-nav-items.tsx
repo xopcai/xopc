@@ -53,6 +53,10 @@ import {
   resolveRememberedRoute,
   useNavRouteMemoryStore,
 } from '@/stores/nav-route-memory-store';
+import {
+  resolveDefaultHubPath,
+  useSectionTabOrderStore,
+} from '@/stores/section-tab-order-store';
 
 export { DEFAULT_VISIBLE_NAV_ITEMS };
 export const MORE_SEARCH_THRESHOLD = 12;
@@ -112,6 +116,7 @@ export function SidebarNavItems({
   const moveToOverflow = useNavOrderStore((state) => state.moveToOverflow);
   const resetNav = useNavOrderStore((state) => state.resetNav);
   const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
+  const sectionTabOrders = useSectionTabOrderStore((state) => state.orders);
 
   const dragPhase = useNavDragStore((state) => state.phase);
   const dragSource = useNavDragStore((state) => state.source);
@@ -131,10 +136,17 @@ export function SidebarNavItems({
     const active = entry.group === 'capabilities'
       ? activeDomain === 'capabilities'
       : activeSection === entry.sectionId;
+    const defaultPath = entry.group === 'capabilities'
+      ? resolveDefaultHubPath('capabilities', sectionTabOrders)
+      : entry.group === 'work'
+        ? resolveDefaultHubPath('work', sectionTabOrders)
+        : entry.group === 'space'
+          ? resolveDefaultHubPath('library', sectionTabOrders)
+          : entry.path;
     return {
       id: entry.id,
       label: entry.group === 'capabilities' ? copy.domains.capabilities : copy.sections[entry.sectionId],
-      to: resolveRememberedRoute(rememberedRoutes, entry.id, entry.path, active),
+      to: resolveRememberedRoute(rememberedRoutes, entry.id, defaultPath, active),
       Icon: PRODUCT_SECTION_ICONS[entry.sectionId],
       active,
       group: entry.group,

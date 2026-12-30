@@ -19,6 +19,10 @@ import {
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
+import {
+  resolveDefaultCapabilitySection,
+  useSectionTabOrderStore,
+} from '@/stores/section-tab-order-store';
 
 const SkillsPage = lazy(() => import('@/features/skills/skills-page').then(module => ({ default: module.SkillsPage })));
 const ConnectorsPage = lazy(() => import('@/features/connectors/connectors-page').then(module => ({ default: module.ConnectorsPage })));
@@ -51,8 +55,10 @@ export function CapabilitiesPage() {
   const copy = messageBundle.capabilitiesHub;
   const { section: sectionParam, detailId } = useParams<{ section?: string; detailId?: string }>();
   const [searchParams] = useSearchParams();
+  const tabOrders = useSectionTabOrderStore(state => state.orders);
+  const defaultSection = resolveDefaultCapabilitySection(tabOrders);
   const parsedSection = parseCapabilitySection(sectionParam);
-  const section = parsedSection ?? CAPABILITY_SECTIONS[0];
+  const section = parsedSection ?? defaultSection;
   const sectionTitle = messageBundle.productNavigation.sections[`capabilities-${section}`];
   const setPageHeader = usePageHeaderStore(state => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore(state => state.clearPageHeader);
@@ -77,7 +83,7 @@ export function CapabilitiesPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, cloudMode, currentContribution, hasToken, headerMain, language, section, setPageHeader]);
 
-  if (!parsedSection) return <Navigate to={capabilityPath(CAPABILITY_SECTIONS[0])} replace />;
+  if (!parsedSection) return <Navigate to={capabilityPath(defaultSection)} replace />;
   if (section === 'connectors' && searchParams.get('tab') === 'devices') {
     const next = new URLSearchParams(searchParams);
     next.delete('tab');
