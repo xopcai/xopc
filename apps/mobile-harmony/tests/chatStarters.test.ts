@@ -435,11 +435,13 @@ describe('HarmonyOS starter deck strings & UI compliance', () => {
   it('wires ChatStarterDeck with Calm Intelligence primitives', () => {
     const deck = readFileSync(new URL('../entry/src/main/ets/view/ChatStarterDeck.ets', import.meta.url), 'utf8');
     const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+    const dialogActions = readFileSync(new URL('../entry/src/main/ets/common/dialogActions.ets', import.meta.url), 'utf8');
     expect(deck).toContain('xopcSheetOptions(');
+    expect(deck).toContain('xopcContextMenuOptions(');
     expect(deck).toContain('XopcSheetHeader(');
     expect(deck).toContain('xopcMoreIcon()');
     expect(deck).toContain('xopcCloseIcon()');
-    expect(deck).toContain('HapticFeedbackMode.ENABLED');
+    expect(dialogActions).toContain('hapticFeedbackMode: HapticFeedbackMode.ENABLED');
     expect(deck).toContain('xopcClickEffect()');
     expect(deck).not.toMatch(/['"]#[0-9a-fA-F]{6,8}['"]/);
     expect(deck).not.toContain('this.colors.scrim');

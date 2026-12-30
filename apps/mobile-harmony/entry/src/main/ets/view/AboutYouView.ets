@@ -462,11 +462,8 @@ export struct XopcAboutYouView {
           Text($r('app.string.memory_search_empty')).fontSize(14).fontColor(this.colors.secondary)
             .width('100%').padding(18).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
         } else {
-          Column() {
-            ForEach(this.model.searchHits, (hit: XopcMemorySearchHit, idx: number) => {
-              if (idx > 0) {
-                Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
-              }
+          Column({ space: 8 }) {
+            ForEach(this.model.searchHits, (hit: XopcMemorySearchHit) => {
               Row({ space: 10 }) {
                 Column({ space: 4 }) {
                   Row({ space: 6 }) {
@@ -480,6 +477,7 @@ export struct XopcAboutYouView {
                 SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
               }
                 .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
                 .clickEffect(xopcClickEffect())
                 .onClick((): void => {
                   this.closeSearch();
@@ -487,7 +485,7 @@ export struct XopcAboutYouView {
                   else void this.model.openDoc(hit.docId);
                 })
             }, (hit: XopcMemorySearchHit): string => hit.docId + ':' + hit.entryKey)
-          }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+          }.width('100%')
         }
       }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 56, bottom: 32 })
     }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
@@ -633,7 +631,7 @@ export struct XopcAboutYouView {
           .clickEffect(xopcClickEffect())
           .onClick((): void => { this.openAddEntry('profile', this.goalsSection()?.title ?? DEFAULT_GOALS_SECTION); })
       }.width('100%').padding({ left: 4, right: 4 })
-      Column() {
+      Column({ space: 8 }) {
         if ((this.goalsSection()?.entries.length ?? 0) === 0) {
           Row({ space: 10 }) {
             Column() {
@@ -647,13 +645,11 @@ export struct XopcAboutYouView {
             SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
           }
             .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+            .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
             .clickEffect(xopcClickEffect())
             .onClick((): void => { this.openAddEntry('profile', this.goalsSection()?.title ?? DEFAULT_GOALS_SECTION); })
         } else {
-          ForEach(this.goalsSection()!.entries, (entry: XopcMemoryParsedEntry, idx: number) => {
-            if (idx > 0) {
-              Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 44, right: 14 })
-            }
+          ForEach(this.goalsSection()!.entries, (entry: XopcMemoryParsedEntry) => {
             Row({ space: 11 }) {
               Checkbox()
                 .select(entry.checked === true)
@@ -673,10 +669,13 @@ export struct XopcAboutYouView {
                 this.entryBadgesRow(entry, true)
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 .onClick((): void => { this.openEditEntry('profile', entry); })
-            }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Top)
+            }
+              .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+              .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+              .alignItems(VerticalAlign.Top)
           }, (entry: XopcMemoryParsedEntry): string => entry.entryKey)
         }
-      }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+      }.width('100%')
     }.width('100%')
   }
 
@@ -684,11 +683,8 @@ export struct XopcAboutYouView {
   private unifiedProfileSection() {
     Column({ space: 8 }) {
       this.sectionHeading($r('app.string.memory_profile_group_title'), '')
-      Column() {
-        ForEach(this.nonGoalProfileSections(), (sec: XopcMemoryParsedSection, secIdx: number) => {
-          if (secIdx > 0) {
-            Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
-          }
+      Column({ space: 8 }) {
+        ForEach(this.nonGoalProfileSections(), (sec: XopcMemoryParsedSection) => {
           if (sec.entries.length === 0) {
             Row({ space: 8 }) {
               Text(sec.title).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -703,10 +699,11 @@ export struct XopcAboutYouView {
               SymbolGlyph($r('sys.symbol.plus')).fontSize(14).fontColor([this.colors.tertiary])
             }
               .width('100%').padding({ left: 14, right: 14, top: 14, bottom: 14 })
+              .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
               .clickEffect(xopcClickEffect())
               .onClick((): void => { this.openAddEntry('profile', sec.title); })
           } else {
-            Column() {
+            Column({ space: 6 }) {
               Row() {
                 Text(sec.title).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary).layoutWeight(1)
                 Button({ type: ButtonType.Circle }) {
@@ -715,12 +712,9 @@ export struct XopcAboutYouView {
                   .width(24).height(24).padding(0)
                   .backgroundColor(this.colors.input)
                   .onClick((): void => { this.openAddEntry('profile', sec.title); })
-              }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 4 })
+              }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 2 })
 
-              ForEach(sec.entries, (entry: XopcMemoryParsedEntry, entryIdx: number) => {
-                if (entryIdx > 0) {
-                  Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
-                }
+              ForEach(sec.entries, (entry: XopcMemoryParsedEntry) => {
                 Row({ space: 10 }) {
                   Column({ space: 4 }) {
                     Text(entry.cleanText).fontSize(14.5).lineHeight(21).fontColor(this.colors.foreground).width('100%')
@@ -728,14 +722,17 @@ export struct XopcAboutYouView {
                   }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                   SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
                 }
-                  .width('100%').padding({ left: 14, right: 14, top: 10, bottom: 11 })
+                  .width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                  .borderRadius(this.colors.corner(12)).backgroundColor(this.colors.surface)
                   .clickEffect(xopcClickEffect())
                   .onClick((): void => { this.openEditEntry('profile', entry); })
               }, (entry: XopcMemoryParsedEntry): string => entry.entryKey)
-            }.width('100%')
+            }
+              .width('100%').padding({ left: 6, right: 6, bottom: 8 })
+              .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
           }
         }, (sec: XopcMemoryParsedSection): string => sec.title)
-      }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+      }.width('100%')
     }.width('100%')
   }
 
@@ -773,15 +770,12 @@ export struct XopcAboutYouView {
           .onClick((): void => { this.openCreateDocPicker(); })
       }.width('100%').padding({ left: 4, right: 4 })
 
-      Column() {
+      Column({ space: 8 }) {
         if (this.notebookDisplayRows().length === 0) {
           Text($r('app.string.memory_section_empty')).fontSize(13).fontColor(this.colors.secondary)
-            .width('100%').padding(16)
+            .width('100%').padding(16).borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
         } else {
-          ForEach(this.notebookDisplayRows(), (row: XopcNotebookDisplayRow, idx: number) => {
-            if (idx > 0) {
-              Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 60, right: 14 })
-            }
+          ForEach(this.notebookDisplayRows(), (row: XopcNotebookDisplayRow) => {
             Row({ space: 12 }) {
               Column() {
                 SymbolGlyph(row.icon).fontSize(16).fontColor([this.notebookIconFg(row.kind)])
@@ -805,11 +799,12 @@ export struct XopcAboutYouView {
               }
             }
               .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+              .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
               .clickEffect(xopcClickEffect())
               .onClick((): void => { void this.model.openDoc(row.doc.docId); })
           }, (row: XopcNotebookDisplayRow): string => row.doc.docId)
         }
-      }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+      }.width('100%')
     }.width('100%')
   }
 
@@ -881,11 +876,8 @@ export struct XopcAboutYouView {
         } else {
           Column({ space: 8 }) {
             this.sectionHeading($r('app.string.memory_timeline_changes_title'), `${this.model.revisions.length}`)
-            Column() {
-              ForEach(this.model.revisions, (rev: XopcMemoryRevision, idx: number) => {
-                if (idx > 0) {
-                  Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
-                }
+            Column({ space: 8 }) {
+              ForEach(this.model.revisions, (rev: XopcMemoryRevision) => {
                 Column({ space: 8 }) {
                   Row({ space: 8 }) {
                     Column({ space: 4 }) {
@@ -930,9 +922,10 @@ export struct XopcAboutYouView {
                   }
                 }
                   .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+                  .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
                   .onClick((): void => { this.toggleRevExpanded(rev.revisionId); })
               }, (rev: XopcMemoryRevision): string => rev.revisionId)
-            }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+            }.width('100%')
           }.width('100%')
         }
       }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 80 })
@@ -958,7 +951,7 @@ export struct XopcAboutYouView {
           // Group 1: Memory Behavior
           Column({ space: 8 }) {
             this.sectionHeading($r('app.string.memory_settings_group_behavior'), '')
-            Column() {
+            Column({ space: 8 }) {
               Row({ space: 12 }) {
                 Column({ space: 2 }) {
                   Text($r('app.string.memory_setting_enabled')).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -973,9 +966,9 @@ export struct XopcAboutYouView {
                       sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
                     });
                   })
-              }.width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
-
-              Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
+              }
+                .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+                .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
 
               Row({ space: 12 }) {
                 Column({ space: 2 }) {
@@ -991,9 +984,9 @@ export struct XopcAboutYouView {
                       sensitiveWritePolicy: this.model.settings.sensitiveWritePolicy,
                     });
                   })
-              }.width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
-
-              Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
+              }
+                .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+                .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
 
               Column({ space: 10 }) {
                 Text($r('app.string.memory_setting_sensitive')).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
@@ -1013,15 +1006,17 @@ export struct XopcAboutYouView {
                     });
                   }
                 })
-              }.width('100%').padding({ left: 14, right: 14, top: 13, bottom: 14 })
-            }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+              }
+                .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 14 })
+                .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            }.width('100%')
           }.width('100%')
         }
 
         // Group 2: Maintenance & Markdown Source
         Column({ space: 8 }) {
           this.sectionHeading($r('app.string.memory_settings_group_maintenance'), '')
-          Column() {
+          Column({ space: 8 }) {
             Row({ space: 12 }) {
               Column({ space: 2 }) {
                 Text($r('app.string.memory_consolidate_now')).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -1032,12 +1027,12 @@ export struct XopcAboutYouView {
                 .fontSize(13.5).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
             }
               .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+              .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
               .enabled(!this.model.consolidating)
               .clickEffect(xopcClickEffect())
               .onClick((): void => { void this.model.consolidate(); })
 
             if (this.model.profileDoc) {
-              Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
               Row({ space: 12 }) {
                 Column({ space: 2 }) {
                   Text($r('app.string.memory_settings_raw_title')).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
@@ -1046,10 +1041,11 @@ export struct XopcAboutYouView {
                 SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
               }
                 .width('100%').padding({ left: 14, right: 14, top: 13, bottom: 13 })
+                .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
                 .clickEffect(xopcClickEffect())
                 .onClick((): void => { this.openRawEditor(this.model.profileDoc); })
             }
-          }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+          }.width('100%')
 
           if (this.model.tree) {
             Column({ space: 2 }) {
@@ -1085,15 +1081,12 @@ export struct XopcAboutYouView {
                 sec.entries.length > 0 ? `${sec.entries.length}` : '',
                 sec.title !== '历史变更' ? (): void => { this.openAddEntry(doc.docId, sec.title); } : undefined
               )
-              Column() {
+              Column({ space: 8 }) {
                 if (sec.entries.length === 0) {
                   Text($r('app.string.memory_section_empty')).fontSize(13).fontColor(this.colors.secondary)
-                    .width('100%').padding(14)
+                    .width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
                 } else {
-                  ForEach(sec.entries, (entry: XopcMemoryParsedEntry, idx: number) => {
-                    if (idx > 0) {
-                      Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
-                    }
+                  ForEach(sec.entries, (entry: XopcMemoryParsedEntry) => {
                     Row({ space: 10 }) {
                       if (entry.checked === true || entry.checked === false) {
                         Checkbox()
@@ -1115,10 +1108,13 @@ export struct XopcAboutYouView {
                         this.entryBadgesRow(entry, true)
                       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                         .onClick((): void => { this.openEditEntry(doc.docId, entry); })
-                    }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Top)
+                    }
+                      .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                      .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+                      .alignItems(VerticalAlign.Top)
                   }, (entry: XopcMemoryParsedEntry): string => entry.entryKey)
                 }
-              }.width('100%').borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
+              }.width('100%')
             }.width('100%')
           }, (sec: XopcMemoryParsedSection): string => sec.title)
         }.width('100%').padding({ left: 16, right: 16, top: XOPC_PAGE_HEADER_HEIGHT_VP + 8, bottom: 36 })
@@ -1165,21 +1161,24 @@ export struct XopcAboutYouView {
         .height(130).width('100%').padding(12).borderRadius(this.colors.corner(14))
         .backgroundColor(this.colors.input).fontColor(this.colors.foreground)
         .onChange((val: string): void => { this.entryText = val; })
-      Column() {
+      Column({ space: 8 }) {
         Row({ space: 12 }) {
           Text($r('app.string.memory_toggle_pinned')).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.entryPinned })
             .onChange((val: boolean): void => { this.entryPinned = val; })
-        }.width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        }
+          .width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.surface)
         if (this.entryDocId === 'profile') {
-          Divider().color(this.colors.border).strokeWidth(0.5).margin({ left: 14, right: 14 })
           Row({ space: 12 }) {
             Text($r('app.string.memory_toggle_hard_rule')).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.entryHardRule })
               .onChange((val: boolean): void => { this.entryHardRule = val; })
-          }.width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          }
+            .width('100%').padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.surface)
         }
-      }.width('100%').borderRadius(this.colors.corner(14)).backgroundColor(this.colors.surface)
+      }.width('100%')
       Blank().layoutWeight(1)
       Row({ space: 10 }) {
         if (this.entryKey) {

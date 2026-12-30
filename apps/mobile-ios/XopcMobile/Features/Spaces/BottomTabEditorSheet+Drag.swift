@@ -262,4 +262,54 @@ extension BottomTabEditorSheet {
 
         return 0
     }
+
+    func floatingDragPill(for source: EditorDragSource) -> some View {
+        let accentColor = hoverRemoveZone ? mobileTheme.danger : mobileTheme.action
+        return HStack(spacing: 8) {
+            floatingDragIcon(for: source, accentColor: accentColor)
+            Text(source.label)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.foreground)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 180, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(hoverRemoveZone ? mobileTheme.dangerSoft : mobileTheme.panel, in: Capsule())
+        .overlay(Capsule().stroke(accentColor, lineWidth: 1.5))
+    }
+
+    @ViewBuilder
+    private func floatingDragIcon(for source: EditorDragSource, accentColor: Color) -> some View {
+        switch source {
+        case let .space(space, label):
+            SpaceAppIconView(
+                iconUrl: space.iconUrl,
+                icon: space.icon,
+                title: label,
+                seed: space.extensionId,
+                size: 24,
+                cornerRadius: 7
+            )
+        case let .relocatedNative(tab, _):
+            nativeTabGlyph(tab, iconSize: 16, font: .caption.weight(.semibold))
+                .foregroundStyle(accentColor)
+        case let .barTab(tab, _, label):
+            if case let .pinnedSpace(extID) = tab {
+                let space = space(forExtensionID: extID)
+                SpaceAppIconView(
+                    iconUrl: space?.iconUrl,
+                    icon: space?.icon,
+                    title: label,
+                    seed: extID,
+                    size: 24,
+                    cornerRadius: 7
+                )
+            } else if let native = BottomTabLayoutEditor.replaceableTab(for: tab) {
+                nativeTabGlyph(native, iconSize: 16, font: .caption.weight(.semibold))
+                    .foregroundStyle(accentColor)
+            }
+        }
+    }
 }

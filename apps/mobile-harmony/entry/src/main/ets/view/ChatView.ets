@@ -4124,7 +4124,6 @@ export struct XopcChatView {
       }
     }.id('chat-header-read-aloud-menu').width(176).padding(4)
       .borderRadius(this.colors.corner(16))
-      .border({ width: 0.5, color: this.colors.border })
   }
 
   @Builder

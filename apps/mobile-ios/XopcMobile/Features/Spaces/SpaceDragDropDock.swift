@@ -206,8 +206,10 @@ struct SpaceDragDropDock: View {
             }
         )
     }
+}
 
-    private func slotAcceptsDrop(_ tab: MobileTab) -> Bool {
+private extension SpaceDragDropDock {
+    func slotAcceptsDrop(_ tab: MobileTab) -> Bool {
         switch BottomTabLayoutEditor.evaluateDrop(
             layout: layout,
             draggedExtensionID: draggedSpace.extensionId,
@@ -220,7 +222,7 @@ struct SpaceDragDropDock: View {
     }
 
     @ViewBuilder
-    private func dockIcon(for tab: MobileTab) -> some View {
+    func dockIcon(for tab: MobileTab) -> some View {
         switch tab {
         case .ada:
             Image(systemName: "sparkles")
@@ -262,11 +264,11 @@ struct SpaceDragDropDock: View {
         }
     }
 
-    private func space(for spaceID: String) -> SpaceSummary? {
+    func space(for spaceID: String) -> SpaceSummary? {
         spaces.first { $0.extensionId == spaceID || $0.id == spaceID }
     }
 
-    private func tabLabel(for tab: MobileTab) -> String {
+    func tabLabel(for tab: MobileTab) -> String {
         switch tab {
         case .ada: "Ada"
         case .conversations: nativeLabel(.conversations)
@@ -279,7 +281,7 @@ struct SpaceDragDropDock: View {
         }
     }
 
-    private func nativeLabel(_ tab: ReplaceableMobileTab) -> String {
+    func nativeLabel(_ tab: ReplaceableMobileTab) -> String {
         switch tab {
         case .conversations: isZh ? "对话" : "Chats"
         case .notes: isZh ? "笔记" : "Notes"

@@ -177,7 +177,7 @@ struct ComplianceConfigState: Codable, Sendable, Equatable {
                 id: "off",
                 label: "Off",
                 description: "Disable compliance disclosures and implicit metadata embedding."
-            ),
+            )
         ]
     )
 }
@@ -191,7 +191,7 @@ struct ComplianceIdentityPatch: Codable, Sendable, Equatable {
 
 /// Pure-Swift TC260 Intelligent Dialogue §8.2b 800Hz "AI" Morse cue WAV synthesizer.
 enum AigcAudioCueSynth {
-    private static let sampleRate: Int = 16_000
+    private static let sampleRate: Int = 16000
 
     static func buildMorseAiWav(
         frequencyHz: Double = 800,
@@ -200,15 +200,15 @@ enum AigcAudioCueSynth {
     ) -> Data {
         let freq = min(1000, max(600, frequencyHz))
         let unit = min(150, max(100, unitMs)) / 1000.0
-        let db = min(0, max(-3, relativeDb))
-        let amplitude = 0.28 * pow(10.0, db / 20.0)
+        let clampedDb = min(0, max(-3, relativeDb))
+        let amplitude = 0.28 * pow(10.0, clampedDb / 20.0)
 
         // Morse "AI": dot(1t) gap(1t) dash(3t) letter-gap(3t) dot(1t) gap(1t) dot(1t) tail(1t)
         let segments: [(Bool, Double)] = [
             (true, 1), (false, 1), (true, 3),
             (false, 3),
             (true, 1), (false, 1), (true, 1),
-            (false, 1),
+            (false, 1)
         ]
 
         let rampSamples = max(1, Int(Double(sampleRate) * 0.01))
@@ -260,7 +260,7 @@ enum AigcAudioCueSynth {
         return data
     }
 
-    private static func appendLE<T: FixedWidthInteger>(_ data: inout Data, _ value: T) {
+    private static func appendLE(_ data: inout Data, _ value: some FixedWidthInteger) {
         var little = value.littleEndian
         withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
     }

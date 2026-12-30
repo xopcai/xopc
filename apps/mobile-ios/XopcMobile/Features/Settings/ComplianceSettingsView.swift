@@ -11,7 +11,9 @@ struct ComplianceSettingsView: View {
     @State private var reportDetail = ""
     @State private var reportSubmitted = false
 
-    private var store: ComplianceStore { ComplianceStore.shared }
+    private var store: ComplianceStore {
+        ComplianceStore.shared
+    }
 
     private var isChinese: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -162,9 +164,7 @@ struct ComplianceSettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(isChinese ? "人工智能生成合成内容标识说明" : "AI-Generated Content Labeling Disclosure")
                         .font(.headline)
-                    Text(isChinese
-                        ? "xopc 遵循《人工智能生成合成内容标识办法》及 GB 45438—2025 要求，在对话界面、生成图片/视频/音乐、实时语音与通话摘要中展示显式标识，并在导出文件元数据中嵌入包含 ContentProducer 与 ProduceID 的隐式标识。"
-                        : "xopc displays explicit labels across chats, generated media, live voice calls, and call summaries, and embeds GB 45438 implicit metadata in exported files when enabled by the active compliance profile.")
+                    Text(disclosureSummary)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text(isChinese
@@ -223,8 +223,20 @@ struct ComplianceSettingsView: View {
         }
         .presentationDetents([.medium])
     }
+}
 
-    private func profileTitle(_ id: String) -> String {
+private extension ComplianceSettingsView {
+    var disclosureSummary: String {
+        if isChinese {
+            return "xopc 遵循《人工智能生成合成内容标识办法》及 GB 45438—2025 要求，在对话界面、生成图片/视频/音乐、实时语音与通话摘要中展示显式标识，并在导出文件元数据中嵌入包含 ContentProducer 与 ProduceID 的隐式标识。"
+        }
+        return [
+            "xopc displays explicit labels across chats, generated media, live voice calls, and call summaries,",
+            "and embeds GB 45438 implicit metadata in exported files when enabled by the active compliance profile."
+        ].joined(separator: " ")
+    }
+
+    func profileTitle(_ id: String) -> String {
         switch id {
         case "cn-gb45438": isChinese ? "中国国标 (cn-gb45438)" : "China GB 45438"
         case "minimal": isChinese ? "基础透明 (minimal)" : "Minimal"
@@ -233,7 +245,7 @@ struct ComplianceSettingsView: View {
         }
     }
 
-    private func sourceTitle(_ source: String) -> String {
+    func sourceTitle(_ source: String) -> String {
         switch source {
         case "env_locked": isChinese ? "环境变量锁定" : "Env locked"
         case "env": isChinese ? "环境变量" : "Environment"
@@ -243,7 +255,7 @@ struct ComplianceSettingsView: View {
         }
     }
 
-    private func profileOptionTitle(_ option: ComplianceProfileOption) -> String {
+    func profileOptionTitle(_ option: ComplianceProfileOption) -> String {
         switch option.id {
         case "auto": isChinese ? "自动匹配（推荐）" : "Auto (Recommended)"
         case "cn-gb45438": isChinese ? "中国国标合规 (cn-gb45438)" : "China GB 45438 (cn-gb45438)"
@@ -253,7 +265,7 @@ struct ComplianceSettingsView: View {
         }
     }
 
-    private func profileOptionDescription(_ option: ComplianceProfileOption) -> String {
+    func profileOptionDescription(_ option: ComplianceProfileOption) -> String {
         switch option.id {
         case "auto":
             isChinese ? "根据已连接的云端区域自动匹配（中国区启用国标合规，其余使用基础透明）。" : option.description

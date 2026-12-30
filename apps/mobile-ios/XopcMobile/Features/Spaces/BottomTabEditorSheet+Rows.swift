@@ -21,22 +21,7 @@ extension BottomTabEditorSheet {
     }
 
     func relocatedNativeRow(_ nativeTab: ReplaceableMobileTab) -> some View {
-        let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
-        let selectedForReplace = isFull ? selectedTab : nil
-        let actionTitle: String = {
-            if let sel = selectedForReplace {
-                return isZh ? "替换「\(tabTitle(for: sel))」" : "Replace \(tabTitle(for: sel))"
-            }
-            return !isFull ? (isZh ? "加入底栏" : "Add") : (isZh ? "放回底栏" : "Restore")
-        }()
-        let subtitle: String = {
-            if let sel = selectedForReplace {
-                return isZh ? "将替换「\(tabTitle(for: sel))」" : "Replaces \(tabTitle(for: sel))"
-            }
-            return !isFull
-                ? (isZh ? "拖动进入底栏即可新增" : "Drag into bottom bar to add")
-                : (isZh ? "拖动进入底栏槽位即可替换" : "Drag onto a slot to replace")
-        }()
+        let copy = relocatedNativeRowCopy()
         let isDraggingThis: Bool = {
             if case let .relocatedNative(tab, _) = dragSource {
                 return tab == nativeTab
@@ -52,33 +37,52 @@ extension BottomTabEditorSheet {
                 .contentShape(.rect)
                 .highPriorityGesture(relocatedImmediateDragGesture(nativeTab))
 
-            if nativeTab == .notes {
-                Image("ChatDockNotes")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 17, height: 17)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                Image(systemName: nativeSymbol(nativeTab))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
-            }
+            nativeTabGlyph(nativeTab, iconSize: 17, font: .subheadline.weight(.medium))
+                .foregroundStyle(mobileTheme.secondary)
+                .frame(width: 28, height: 28)
+                .background(mobileTheme.grouped, in: RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(nativeLabel(nativeTab)).font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.foreground)
-                Text(subtitle).font(.caption2).foregroundStyle(mobileTheme.tertiary)
+                Text(copy.subtitle).font(.caption2).foregroundStyle(mobileTheme.tertiary)
             }
             Spacer()
-            relocatedTabAction(nativeTab, title: actionTitle)
+            relocatedTabAction(nativeTab, title: copy.actionTitle)
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 10)
         .opacity(isDraggingThis ? 0.4 : 1.0)
         .gesture(relocatedLongPressDragGesture(nativeTab))
+    }
+
+    @ViewBuilder
+    func nativeTabGlyph(_ tab: ReplaceableMobileTab, iconSize: CGFloat, font: Font) -> some View {
+        if tab == .notes {
+            Image("ChatDockNotes")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: iconSize, height: iconSize)
+        } else {
+            Image(systemName: nativeSymbol(tab))
+                .font(font)
+        }
+    }
+
+    private func relocatedNativeRowCopy() -> (actionTitle: String, subtitle: String) {
+        let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
+        if isFull, let sel = selectedTab {
+            let target = tabTitle(for: sel)
+            return (
+                isZh ? "替换「\(target)」" : "Replace \(target)",
+                isZh ? "将替换「\(target)」" : "Replaces \(target)"
+            )
+        }
+        return (
+            !isFull ? (isZh ? "加入底栏" : "Add") : (isZh ? "放回底栏" : "Restore"),
+            !isFull
+                ? (isZh ? "拖动进入底栏即可新增" : "Drag into bottom bar to add")
+                : (isZh ? "拖动进入底栏槽位即可替换" : "Drag onto a slot to replace")
+        )
     }
 
     private func relocatedTabAction(_ nativeTab: ReplaceableMobileTab, title: String) -> some View {
@@ -298,70 +302,6 @@ extension BottomTabEditorSheet {
                     clearDragState()
                 }
             }
-    }
-
-    func floatingDragPill(for source: EditorDragSource) -> some View {
-        HStack(spacing: 8) {
-            switch source {
-            case let .space(space, label):
-                SpaceAppIconView(
-                    iconUrl: space.iconUrl,
-                    icon: space.icon,
-                    title: label,
-                    seed: space.extensionId,
-                    size: 24,
-                    cornerRadius: 7
-                )
-            case let .relocatedNative(tab, _):
-                if tab == .notes {
-                    Image("ChatDockNotes")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                        .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
-                } else {
-                    Image(systemName: nativeSymbol(tab))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
-                }
-            case let .barTab(tab, _, label):
-                if case let .pinnedSpace(extID) = tab {
-                    let space = space(forExtensionID: extID)
-                    SpaceAppIconView(
-                        iconUrl: space?.iconUrl,
-                        icon: space?.icon,
-                        title: label,
-                        seed: extID,
-                        size: 24,
-                        cornerRadius: 7
-                    )
-                } else if let native = BottomTabLayoutEditor.replaceableTab(for: tab) {
-                    if native == .notes {
-                        Image("ChatDockNotes")
-                            .renderingMode(.template)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 16, height: 16)
-                            .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
-                    } else {
-                        Image(systemName: nativeSymbol(native))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
-                    }
-                }
-            }
-            Text(source.label)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.foreground)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 180, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(hoverRemoveZone ? mobileTheme.dangerSoft : mobileTheme.panel, in: Capsule())
-        .overlay(Capsule().stroke(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action, lineWidth: 1.5))
     }
 
     @ViewBuilder
