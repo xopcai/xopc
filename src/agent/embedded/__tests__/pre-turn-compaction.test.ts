@@ -29,6 +29,7 @@ vi.mock('../../reply/apply-turn-user-enrichment.js', () => ({
 }));
 
 vi.mock('../../../providers/index.js', () => ({
+  isProviderConfiguredSync: () => true,
   resolveModel: (modelRef: string) => {
     const [provider, id] = modelRef.split('/');
     return { provider, id };

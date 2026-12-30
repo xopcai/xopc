@@ -99,7 +99,7 @@ export async function initWorkspaceCore(options: InitWorkspaceCoreOptions): Prom
     const defaultAgentId = repository.getSettings().defaultAgentId;
     const agent = repository.get(defaultAgentId);
     if (agent && agent.workspace !== persistedWorkspaceRoot) {
-      await new AgentCatalogService(repository).update(defaultAgentId, { workspace: persistedWorkspaceRoot });
+      await new AgentCatalogService(repository).bindWorkspace(defaultAgentId, persistedWorkspaceRoot);
     }
   }
 

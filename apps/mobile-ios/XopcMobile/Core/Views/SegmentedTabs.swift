@@ -26,14 +26,19 @@ struct MobilePageTitleMenu<Value: Hashable>: View {
         Menu {
             ForEach(options) { option in
                 Button { onSelect(option.id) } label: {
-                    if option.id == selected { Label(menuTitle(option), systemImage: "checkmark") }
-                    else { Text(verbatim: menuTitle(option)) }
+                    if option.id == selected {
+                        Label(menuTitle(option), systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: menuTitle(option))
+                    }
                 }
                 .accessibilityIdentifier(option.accessibilityID).accessibilityAddTraits(option.id == selected ? .isSelected : [])
             }
         } label: {
             HStack(spacing: 6) {
-                if attentionDot { Circle().fill(theme.warningForeground).frame(width: 7, height: 7).accessibilityHidden(true) }
+                if attentionDot {
+                    Circle().fill(theme.warningForeground).frame(width: 7, height: 7).accessibilityHidden(true)
+                }
                 if let option = options.first(where: { $0.id == selected }) {
                     Text(option.title).font(.headline).foregroundStyle(theme.foreground).lineLimit(1)
                 }
@@ -68,13 +73,7 @@ enum HorizontalSwipeDecision {
         canScrollLeft: Bool,
         canScrollRight: Bool
     ) -> Bool {
-        if rightOnly {
-            return canScrollLeft
-        }
-        if leftOnly {
-            return canScrollRight
-        }
-        return canScrollLeft || canScrollRight
+        rightOnly ? canScrollLeft : (leftOnly ? canScrollRight : canScrollLeft || canScrollRight)
     }
 }
 

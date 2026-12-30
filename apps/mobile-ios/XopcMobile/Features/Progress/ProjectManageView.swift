@@ -235,7 +235,7 @@ struct ProjectManageView: View {
     }
 
     @MainActor private func loadAgents() async {
-        agents = (try? await GatewayClient(configuration: configuration).fetchAgents().agents) ?? []
+        agents = await (try? GatewayClient(configuration: configuration).fetchAgents().agents) ?? []
     }
 
     private func perform(_ operation: @escaping (GatewayClient) async throws -> ProjectRecord) {

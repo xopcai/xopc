@@ -121,3 +121,14 @@ struct ProjectSessionCard: View {
         .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(18)))
     }
 }
+
+enum ProjectLoadResult: Sendable {
+    case project(ProjectRecord)
+    case projectFailed(String)
+    case sessions([ConversationSummary])
+    case tasks([TaskListItem])
+    case notes([NoteSummary])
+    case automations([AutomationRecord])
+    case agents([AgentSummary])
+    case failed(String)
+}

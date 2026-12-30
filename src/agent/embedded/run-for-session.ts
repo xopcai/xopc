@@ -330,6 +330,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
           },
           conversationId,
           activeModel: model,
+          effectiveModels: effective?.models,
         }).summaryModel as typeof model;
         const candidate = await sessionStore.prepareCompaction(conversationId,
           summaryModel,

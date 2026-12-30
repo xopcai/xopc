@@ -400,7 +400,9 @@ struct ProjectDetailView: View {
         let current = draftProjectID == projectID ? localChats : try store.readProjectDrafts(configuration, projectID: draftProjectID)
         let next = [draft] + current
         try store.saveProjectDrafts(next, configuration, projectID: draftProjectID)
-        if draftProjectID == projectID { localChats = next }
+        if draftProjectID == projectID {
+            localChats = next
+        }
     }
 
     private func removeLocalChat(_ draft: ConversationSelection) {
@@ -410,7 +412,9 @@ struct ProjectDetailView: View {
             let current = draftProjectID == projectID ? localChats : try store.readProjectDrafts(configuration, projectID: draftProjectID)
             let next = current.filter { $0.id != draft.id }
             try store.saveProjectDrafts(next, configuration, projectID: draftProjectID)
-            if draftProjectID == projectID { localChats = next }
+            if draftProjectID == projectID {
+                localChats = next
+            }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -436,7 +440,11 @@ struct ProjectDetailView: View {
         isLoading = true
         error = nil
         projectLoadError = nil
-        defer { if revision == loadRevision { isLoading = false } }
+        defer {
+            if revision == loadRevision {
+                isLoading = false
+            }
+        }
         do { localChats = try ComposerDraftStore().readProjectDrafts(configuration, projectID: projectID) }
         catch { self.error = error.localizedDescription }
         await loadProjectSections(revision: revision)
@@ -451,7 +459,7 @@ struct ProjectDetailView: View {
             group.addTask { do { return try await .tasks(client.fetchTasks(projectID: id).items) } catch { return .failed(error.localizedDescription) } }
             group.addTask { do { return try await .notes(client.fetchNotes(projectID: id).items) } catch { return .failed(error.localizedDescription) } }
             group.addTask { do { return try await .automations(client.fetchAutomations(projectID: id)) } catch { return .failed(error.localizedDescription) } }
-            group.addTask { .agents(await (try? client.fetchAgents().agents) ?? []) }
+            group.addTask { await .agents((try? client.fetchAgents().agents) ?? []) }
             for await result in group {
                 guard !Task.isCancelled, revision == loadRevision else { group.cancelAll(); return }
                 apply(result)
@@ -464,7 +472,9 @@ struct ProjectDetailView: View {
         case let .project(record): project = record
         case let .projectFailed(message):
             projectLoadError = message
-            if project != nil { error = message }
+            if project != nil {
+                error = message
+            }
         case let .sessions(rows):
             sessions = rows
             reconcileLocalDrafts(with: rows)
@@ -484,16 +494,5 @@ struct ProjectDetailView: View {
             try ComposerDraftStore().saveProjectDrafts(unsent, configuration, projectID: projectID)
             localChats = unsent
         } catch { self.error = error.localizedDescription }
-    }
-
-    private enum ProjectLoadResult: Sendable {
-        case project(ProjectRecord)
-        case projectFailed(String)
-        case sessions([ConversationSummary])
-        case tasks([TaskListItem])
-        case notes([NoteSummary])
-        case automations([AutomationRecord])
-        case agents([AgentSummary])
-        case failed(String)
     }
 }

@@ -471,9 +471,13 @@ struct ProjectRecord: Decodable, Identifiable, Hashable, Sendable {
 
     var resolvedDescription: String? {
         let primary = description?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let primary, !primary.isEmpty { return primary }
+        if let primary, !primary.isEmpty {
+            return primary
+        }
         let legacy = brief?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let legacy, !legacy.isEmpty { return legacy }
+        if let legacy, !legacy.isEmpty {
+            return legacy
+        }
         return nil
     }
 

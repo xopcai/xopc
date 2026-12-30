@@ -634,10 +634,10 @@ export function CloudAuthLanding() {
                         if (error) setError(null);
                       }}
                       disabled={busy !== null}
-                      className="block h-[42px] w-full rounded-[10px] border border-edge bg-surface-grouped px-3.5 text-sm text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      className="block h-[42px] w-full rounded-lg border border-edge bg-surface-grouped px-3.5 text-sm text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
                     />
                   </label>
-                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-[10px]" disabled={busy !== null}>
+                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-lg" disabled={busy !== null}>
                     {busy === 'email-entry' ? (
                       <Loader2 className="size-4 animate-spin" aria-hidden />
                     ) : (
@@ -719,14 +719,14 @@ export function CloudAuthLanding() {
                       onPaste={handleOtpPaste}
                       disabled={busy !== null}
                       aria-label={zh ? `验证码第 ${index + 1} 位` : `Digit ${index + 1}`}
-                      className="h-12 w-full rounded-[10px] border border-edge bg-surface-grouped text-center font-mono text-lg font-semibold text-fg transition-colors focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      className="h-12 w-full rounded-lg border border-edge bg-surface-grouped text-center font-mono text-lg font-semibold text-fg transition-colors focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
                     />
                   ))}
                 </div>
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-[42px] w-full rounded-[10px]"
+                  className="h-[42px] w-full rounded-lg"
                   disabled={busy !== null || otpCode.length < 6}
                 >
                   {busy === 'otp-verify' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
@@ -750,7 +750,7 @@ export function CloudAuthLanding() {
 
             {step === 'request' ? (
               <>
-                <div className="mb-4 flex items-center justify-between gap-2.5 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
+                <div className="mb-4 flex items-center justify-between gap-2.5 rounded-lg border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
                   <span className="inline-flex min-w-0 items-center gap-2 font-medium text-fg">
                     <Mail className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
                     <span className="truncate">{email}</span>
@@ -776,10 +776,10 @@ export function CloudAuthLanding() {
                       value={waitlistNote}
                       onChange={(e) => setWaitlistNote(e.target.value)}
                       disabled={busy !== null}
-                      className="block w-full resize-none rounded-[10px] border border-edge bg-surface-grouped px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                      className="block w-full resize-none rounded-lg border border-edge bg-surface-grouped px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-disabled transition-colors hover:border-edge-strong focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
                     />
                   </label>
-                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-[10px]" disabled={busy !== null}>
+                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-lg" disabled={busy !== null}>
                     {busy === 'waitlist' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
                     {zh ? '提交白名单申请' : 'Request access'}
                   </Button>
@@ -803,7 +803,7 @@ export function CloudAuthLanding() {
                     </span>
                   </div>
                 </div>
-                <Button type="button" variant="secondary" className="h-[42px] w-full rounded-[10px]" onClick={resetToEmailEntry}>
+                <Button type="button" variant="secondary" className="h-[42px] w-full rounded-lg" onClick={resetToEmailEntry}>
                   {zh ? '使用其他邮箱' : 'Use a different email'}
                 </Button>
                 {renderInlineInviteDrawer()}
@@ -812,7 +812,7 @@ export function CloudAuthLanding() {
 
             {step === 'rejected' ? (
               <>
-                <div className="mb-4 flex items-center justify-between gap-2.5 rounded-[10px] border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
+                <div className="mb-4 flex items-center justify-between gap-2.5 rounded-lg border border-edge-subtle bg-surface-grouped px-3 py-2 text-xs">
                   <span className="truncate font-medium text-fg">{email}</span>
                   <button
                     type="button"
@@ -835,9 +835,9 @@ export function CloudAuthLanding() {
                       setError(null);
                     }}
                     disabled={busy !== null}
-                    className="block h-[42px] w-full rounded-[10px] border border-edge bg-surface-grouped px-3.5 text-center font-mono text-sm tracking-[0.12em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+                    className="block h-[42px] w-full rounded-lg border border-edge bg-surface-grouped px-3.5 text-center font-mono text-sm tracking-[0.12em] text-fg uppercase placeholder:text-fg-disabled focus-visible:border-accent focus-visible:bg-surface-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
                   />
-                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-[10px]" disabled={busy !== null || !inviteCode.trim()}>
+                  <Button type="submit" variant="primary" className="h-[42px] w-full rounded-lg" disabled={busy !== null || !inviteCode.trim()}>
                     {busy === 'invite-check' ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden /> : null}
                     {zh ? '兑换邀请码并继续' : 'Redeem & continue'}
                   </Button>
@@ -846,7 +846,7 @@ export function CloudAuthLanding() {
             ) : null}
 
             {step === 'revoked' ? (
-              <Button type="button" variant="secondary" className="h-[42px] w-full rounded-[10px]" onClick={resetToEmailEntry}>
+              <Button type="button" variant="secondary" className="h-[42px] w-full rounded-lg" onClick={resetToEmailEntry}>
                 {zh ? '使用其他邮箱' : 'Use a different email'}
               </Button>
             ) : null}
