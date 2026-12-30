@@ -56,7 +56,7 @@ internal fun AssistantSettings(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      AssistantAvatar(state.agentAvatar, state.agent?.appearance ?: "loopi", 40.dp, active = false)
+      AssistantAvatar(state.agentAvatar, state.agent?.appearance ?: "loopi", 40.dp, active = false, loading = state.agentAvatarLoading)
       Column(Modifier.weight(1f)) {
         Text(
           state.agent?.displayName ?: stringResource(R.string.assistant_title),

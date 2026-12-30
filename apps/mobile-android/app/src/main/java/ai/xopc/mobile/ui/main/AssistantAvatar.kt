@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -60,6 +61,38 @@ private fun Modifier.workingAvatarPulse(active: Boolean): Modifier {
   }
 }
 
+private val assistantAvatarCache = LruCache<String, Bitmap>(32)
+
+private fun assistantAvatarCacheKey(gatewayId: String, agentId: String): String = "$gatewayId:$agentId"
+
+internal fun cachedAssistantAvatar(gatewayId: String, agentId: String): Bitmap? {
+  if (gatewayId.isBlank() || agentId.isBlank()) return null
+  return assistantAvatarCache.get(assistantAvatarCacheKey(gatewayId, agentId))
+}
+
+internal fun storeAssistantAvatar(gatewayId: String, agentId: String, bitmap: Bitmap) {
+  if (gatewayId.isBlank() || agentId.isBlank()) return
+  assistantAvatarCache.put(assistantAvatarCacheKey(gatewayId, agentId), bitmap)
+}
+
+internal fun clearAssistantAvatarCache() {
+  assistantAvatarCache.evictAll()
+}
+
+internal fun hasAssistantAvatarCacheEntries(): Boolean = assistantAvatarCache.size() > 0
+
+internal enum class AssistantAvatarVisualState { CustomImage, LoadingPlaceholder, BuiltInLoopi }
+
+internal fun resolveAssistantAvatarVisualState(
+  hasAvatar: Boolean,
+  appearance: String,
+  loading: Boolean,
+): AssistantAvatarVisualState = when {
+  hasAvatar && appearance == "custom" -> AssistantAvatarVisualState.CustomImage
+  appearance == "custom" && loading -> AssistantAvatarVisualState.LoadingPlaceholder
+  else -> AssistantAvatarVisualState.BuiltInLoopi
+}
+
 @Composable
 internal fun AssistantAvatar(
   avatar: Bitmap?,
@@ -68,25 +101,30 @@ internal fun AssistantAvatar(
   active: Boolean,
   modifier: Modifier = Modifier,
   working: Boolean = false,
+  loading: Boolean = false,
 ) {
-  if (avatar != null && appearance == "custom") {
-    Image(
-      avatar.asImageBitmap(),
+  when (resolveAssistantAvatarVisualState(avatar != null, appearance, loading)) {
+    AssistantAvatarVisualState.CustomImage -> Image(
+      requireNotNull(avatar).asImageBitmap(),
       contentDescription = null,
       contentScale = ContentScale.Crop,
       modifier = modifier.size(extent).clip(CircleShape).workingAvatarPulse(active && working),
     )
-  } else {
-    val background = when (appearance) {
-      "loopi-care" -> MaterialTheme.colorScheme.tertiaryContainer
-      "loopi-curious" -> MaterialTheme.colorScheme.secondaryContainer
-      else -> MaterialTheme.colorScheme.surface
-    }
-    Box(
-      modifier.size(extent).clip(CircleShape).background(background),
-      contentAlignment = Alignment.Center,
-    ) {
-      LoopiIcon(extent = extent, compact = extent.value < 32f, active = active, working = working)
+    AssistantAvatarVisualState.LoadingPlaceholder -> Box(
+      modifier.size(extent).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    )
+    AssistantAvatarVisualState.BuiltInLoopi -> {
+      val background = when (appearance) {
+        "loopi-care" -> MaterialTheme.colorScheme.tertiaryContainer
+        "loopi-curious" -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surface
+      }
+      Box(
+        modifier.size(extent).clip(CircleShape).background(background),
+        contentAlignment = Alignment.Center,
+      ) {
+        LoopiIcon(extent = extent, compact = extent.value < 32f, active = active, working = working)
+      }
     }
   }
 }

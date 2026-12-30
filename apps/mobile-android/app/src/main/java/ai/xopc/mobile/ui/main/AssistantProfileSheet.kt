@@ -530,6 +530,7 @@ internal fun AssistantProfileSheet(
               agentName = agentName.ifBlank { state.agent?.displayName ?: "Ada" },
               avatar = avatarPreview ?: state.agentAvatar,
               appearance = if (avatarPreview != null) "custom" else agentAppearance,
+              avatarLoading = avatarPreview == null && state.agentAvatarLoading,
               appearanceExpanded = appearanceExpanded,
               avatarError = avatarError,
               enabled = !busy && !state.agentLoading,
@@ -830,6 +831,7 @@ private fun AssistantProfileHero(
   agentName: String,
   avatar: Bitmap?,
   appearance: String,
+  avatarLoading: Boolean,
   appearanceExpanded: Boolean,
   avatarError: Boolean,
   enabled: Boolean,
@@ -850,6 +852,7 @@ private fun AssistantProfileHero(
       appearance = appearance,
       extent = 84.dp,
       active = true,
+      loading = avatarLoading,
       modifier = Modifier
         .clip(CircleShape)
         .testTag("assistant-setting-avatar")

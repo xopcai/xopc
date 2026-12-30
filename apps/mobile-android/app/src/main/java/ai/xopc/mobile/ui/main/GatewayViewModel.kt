@@ -138,8 +138,12 @@ class GatewayViewModel internal constructor(application: Application, internal v
     clearChatStartersSnapshots = chatStarters::clearCachedSnapshots,
     clearInMemoryChatCaches = ::clearInMemorySnapshots,
     hasChatMetadataMemoryEntries = ::hasInMemoryChatCaches,
-    clearMediaMemoryCaches = ::clearCapabilityLogoCache,
-    hasMediaMemoryEntries = ::hasCapabilityLogoCacheEntries,
+    clearMediaMemoryCaches = {
+      clearCapabilityLogoCache()
+      clearAssistantAvatarCache()
+      clearDiskAssistantAvatars()
+    },
+    hasMediaMemoryEntries = { hasCapabilityLogoCacheEntries() || hasAssistantAvatarCacheEntries() },
     spaceBundleCache = SpaceBundleCache.shared(application),
   )
   internal val mutableState = MutableStateFlow(ConnectionUiState(restoring = true))
@@ -192,6 +196,7 @@ class GatewayViewModel internal constructor(application: Application, internal v
   internal var sharesJob: Job? = null
   internal var sharesRevision = 0
   internal var assistantJob: Job? = null
+  @Volatile internal var assistantAvatarGeneration: Int = 0
   @Volatile internal var viewedAdaConversationId: String? = null
   @Volatile internal var viewedAdaTranscriptId: String? = null
   @Volatile internal var viewedSessionConversationId: String? = null

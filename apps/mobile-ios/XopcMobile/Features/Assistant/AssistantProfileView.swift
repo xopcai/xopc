@@ -689,6 +689,13 @@ struct AssistantProfileView: View {
                 throw GatewayClientError.server("头像不能超过 512 KB")
             }
             try await GatewayClient(configuration: configuration).uploadAssistantAvatar(data: jpeg)
+            AssistantAvatarCache.shared.storeUploadedAssistantAvatar(
+                image: image,
+                data: jpeg,
+                configuration: configuration,
+                agentID: record.agentId,
+                revision: record.revision
+            )
             avatarPreview = image
             appearance = "custom"
             MobileMotion.perform(reduceMotion: reduceMotion) {

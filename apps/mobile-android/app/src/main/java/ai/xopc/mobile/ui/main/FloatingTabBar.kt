@@ -102,6 +102,7 @@ internal fun FloatingTabBar(
   assistantAppearance: String,
   assistantUnread: Int,
   assistantActive: Boolean,
+  assistantAvatarLoading: Boolean = false,
   conversationsUnread: Int = 0,
   conversationsActive: Boolean = false,
   tabs: List<MobileTab> = MobileTab.primaryTabs,
@@ -265,6 +266,7 @@ internal fun FloatingTabBar(
               appearance = assistantAppearance,
               extent = 22.dp,
               active = selected || assistantActive,
+              loading = assistantAvatarLoading,
             )
           }
 

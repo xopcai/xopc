@@ -16,6 +16,7 @@ import {
 } from '../common/mobileCacheCore';
 import { assistantAudioAutoplay } from './assistantAudioAutoplay';
 import { clearCapabilityIconCache, hasCapabilityIconCache } from './capabilityIcon';
+import { clearAssistantAvatarCache, hasAssistantAvatarCache } from './assistantAvatar';
 import { chatHistoryCache } from './chatHistoryCache';
 import { clearChatMediaCache, hasChatMediaMemoryCache } from './chatMedia';
 import { isChatMediaPlaybackPathActive } from './chatMediaPlayback';
@@ -127,10 +128,11 @@ class HarmonyMobileCacheStores implements MobileCacheStoresPort {
 
   clearCapabilityIconMemory(): void {
     clearCapabilityIconCache();
+    clearAssistantAvatarCache();
   }
 
   hasCapabilityIconMemory(): boolean {
-    return hasCapabilityIconCache();
+    return hasCapabilityIconCache() || hasAssistantAvatarCache();
   }
 
   async clearWebStorage(): Promise<void> {

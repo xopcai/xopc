@@ -14,6 +14,7 @@ import {
 } from '../model/assistant';
 import { XopcAssistantSettingsViewModel } from '../viewmodel/assistantSettingsViewModel';
 import { XopcAssistantAvatar } from './AssistantAvatar';
+import { storeAssistantAvatarCache } from '../service/assistantAvatar';
 import { XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatOptions } from './ChatOptions';
@@ -197,6 +198,7 @@ export struct XopcAssistantSettings {
         JSON.stringify({ base64: image.data, mimeType: image.mimeType }));
       gatewaySession.assertConnection(connection);
       this.avatarPreview = 'data:' + image.mimeType + ';base64,' + image.data;
+      storeAssistantAvatarCache(this.model.record.agentId, this.avatarPreview, this.model.record.revision);
       this.appearance = 'custom';
       this.appearanceExpanded = false;
       await this.save();

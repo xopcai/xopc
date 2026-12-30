@@ -89,6 +89,7 @@ internal fun LiveExecutionStatusBar(
   paused: Boolean,
   assistantAvatar: Bitmap?,
   assistantAppearance: String,
+  assistantAvatarLoading: Boolean = false,
   agentAvatar: Bitmap?,
   agentAvatarReference: String,
   agentId: String,
@@ -264,6 +265,7 @@ internal fun LiveExecutionStatusBar(
             extent = 22.dp,
             active = connected,
             working = isActivelyRunning,
+            loading = assistantAvatarLoading,
           )
         } else {
           AgentAvatar(

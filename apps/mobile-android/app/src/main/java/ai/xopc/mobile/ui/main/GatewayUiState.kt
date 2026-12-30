@@ -204,6 +204,7 @@ data class MeUiState(
   val bosonVoiceLoading: Boolean = false,
   val bosonVoiceError: Boolean = false,
   val agentAvatar: Bitmap? = null,
+  val agentAvatarLoading: Boolean = false,
   val loading: Boolean = false,
   val error: Boolean = false,
 )
