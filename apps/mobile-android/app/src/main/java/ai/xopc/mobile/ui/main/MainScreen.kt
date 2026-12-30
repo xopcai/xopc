@@ -3889,6 +3889,7 @@ private class MainContentScope(
                   onBack = ::popCurrentRoute,
                   initialDocId = aboutRoute?.itemId,
                   initialSection = aboutRoute?.startSection,
+                  focusGoals = route is MobileRoute.UserGoals,
                   memorySyncRevision = connection.memorySyncRevision,
                 )
               }

@@ -225,12 +225,15 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(taskHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
   });
 
-  it('adopts bottom-docked XopcPageBottomSearchBar across all collection sub-pages', () => {
-    for (const view of ['FilesView.ets', 'CapabilitiesView.ets', 'SpaceLibraryView.ets', 'WorkspaceView.ets', 'AboutYouView.ets']) {
+  it('adopts bottom-docked XopcPageBottomSearchBar across collection sub-pages and top search in AboutYouView', () => {
+    for (const view of ['FilesView.ets', 'CapabilitiesView.ets', 'SpaceLibraryView.ets', 'WorkspaceView.ets']) {
       const source = readFileSync(join(etsRoot, 'view', view), 'utf8');
       expect(source, `${view} must adopt XopcPageBottomSearchBar`).toContain('XopcPageBottomSearchBar(');
       expect(source, `${view} must not render top-expanded XopcPageSearchField`).not.toContain('XopcPageSearchField(');
     }
+    const aboutYou = readFileSync(join(etsRoot, 'view', 'AboutYouView.ets'), 'utf8');
+    expect(aboutYou, 'AboutYouView must expose top search toggle without bottom-docked search').toContain("searchId: 'about-you-search-open'");
+    expect(aboutYou, 'AboutYouView must not dock bottom search bar').not.toContain('XopcPageBottomSearchBar(');
   });
 
   it('routes every bindContextMenu through unified xopcContextMenuOptions and adopts Proposal A sidebar popovers', () => {

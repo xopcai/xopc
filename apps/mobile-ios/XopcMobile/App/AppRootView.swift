@@ -1805,8 +1805,10 @@ struct AppRootView: View {
         case let .libraryAutomationRun(runID):
             return AnyView(AutomationRunDetailView(configuration: configuration, runID: runID,
                                                    initialRun: nil, onOpenConversation: appState.openConversation))
-        case .aboutYou, .userGoals:
+        case .aboutYou:
             return AnyView(UserUnderstandingView(configuration: configuration))
+        case .userGoals:
+            return AnyView(UserUnderstandingView(configuration: configuration, focusGoals: true))
         case .shareCenter:
             return AnyView(ShareCenterView(configuration: configuration))
         case let .capabilities(initialCategory):

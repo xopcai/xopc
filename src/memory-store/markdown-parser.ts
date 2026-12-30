@@ -395,7 +395,7 @@ export function buildDefaultProfileMarkdown(now = Date.now()): string {
   })}
 
 ## ${NARRATIVE_SECTION_TITLE}
-还没有足够的了解。你可以直接在上方输入一句话介绍自己，或在日常对话中告诉助手你的习惯与偏好，这里会自动沉淀为清晰可读的个人画像。
+还没有足够的了解。你可以直接在下方用一句话介绍自己，或在日常对话中告诉助手你的习惯与偏好，这里会自动沉淀为清晰可读的个人画像。
 
 ## 身份与背景
 

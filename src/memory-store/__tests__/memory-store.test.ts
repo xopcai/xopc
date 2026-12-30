@@ -9,6 +9,7 @@ import { runDreamingConsolidation } from '../dreaming.js';
 import { runMemoryJsonCompletion } from '../llm-helper.js';
 import { MemorySidecarCache, verifyRecallItemsFreshness } from '../sidecar-cache.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { inferMemorySensitivity } from '../sensitivity.js';
 import { MemoryFileStore, resetMemoryFileStoreForTest } from '../index.js';
 
@@ -445,5 +446,38 @@ describe('MemoryFileStore (Markdown-first + SQLite FTS5 shadow index)', () => {
     );
     expect(cache.getVerifiedBundle('conv-sidecar')).toBeUndefined();
     expect(verifyRecallItemsFreshness(tier1Before.items)).toHaveLength(0);
+  });
+
+  it('resolves raw UUID project memory titles from the SQLite projects table', async () => {
+    const projectId = '38f73704-9021-4ac0-9ec9-7d605720f547';
+    const now = Date.now();
+    getSqliteDatabase()
+      .prepare('INSERT INTO projects (project_id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(projectId, 'xopc', 'xopc', now, now);
+
+    // Simulate an existing project notebook file whose title was stored as raw UUID
+    const created = await store.createDoc({
+      kind: 'project',
+      title: projectId,
+      slug: projectId,
+      projectId,
+    }, { actor: 'agent_tool' });
+    await store.patchDoc(created.docId, {
+      action: 'add',
+      section: '决策与规范',
+      content: '三端交互统一遵循 Calm Intelligence',
+    }, { actor: 'user' });
+
+    const tree = store.getTree();
+    expect(tree.projects.find((p) => p.projectId === projectId)?.title).toBe('xopc');
+
+    const doc = store.readDoc(created.docId);
+    expect(doc?.frontmatter.title).toBe('xopc');
+
+    const hits = store.search('Calm Intelligence');
+    expect(hits.some((h) => h.docTitle === 'xopc')).toBe(true);
+
+    const revisions = store.listRevisions({ docId: created.docId });
+    expect(revisions.every((r) => r.docTitle === 'xopc')).toBe(true);
   });
 });

@@ -345,14 +345,19 @@ extension UIArchitectureGuardTests {
             "Features/Capabilities/CapabilitiesView.swift",
             "Features/Profile/SpaceLibraryView.swift",
             "Features/Progress/ProgressView.swift",
-            "Features/Progress/AutomationsView.swift",
-            "Features/Profile/ProfileView.swift"
+            "Features/Progress/AutomationsView.swift"
         ] {
             let text = try String(contentsOf: Self.iosSourceRoot.appendingPathComponent(rel), encoding: .utf8)
             #expect(text.contains("PageBottomSearchBar("), "\(rel) must adopt bottom PageBottomSearchBar")
             #expect(!text.contains("PageSearchField("), "\(rel) must not render top PageSearchField")
             #expect(!text.contains("PageSearchButton("), "\(rel) must not render top PageSearchButton")
         }
+        let profile = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Profile/ProfileView.swift"),
+            encoding: .utf8
+        )
+        #expect(profile.contains("about-you-search-toggle"), "ProfileView must expose top search toggle")
+        #expect(!profile.contains("PageBottomSearchBar("), "ProfileView must not dock bottom search bar")
     }
 
     @Test func notesAndConversationsAdoptBottomActionSearchBar() throws {

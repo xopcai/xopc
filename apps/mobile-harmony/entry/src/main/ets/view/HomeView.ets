@@ -1871,7 +1871,7 @@ export struct XopcHomeView {
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
         .onBackPressed((): boolean => this.notesListBackHandler?.() ?? false)
     } else if (page === 'user-goals') {
-      XopcAboutYouView({ initialId: '', onExit: (): void => { this.popActiveStack(); },
+      XopcAboutYouView({ initialId: '', focusGoals: true, onExit: (): void => { this.popActiveStack(); },
         onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
     } else if (page === 'assistant-overview') {
       NavDestination() {
