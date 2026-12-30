@@ -1,8 +1,24 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.MemoryDocMeta
+import ai.xopc.mobile.gateway.MemoryParsedDoc
+import ai.xopc.mobile.gateway.MemoryParsedEntry
+import ai.xopc.mobile.gateway.MemoryPatchRequest
+import ai.xopc.mobile.gateway.MemoryPrivacySettings
+import ai.xopc.mobile.gateway.MemoryRepository
+import ai.xopc.mobile.gateway.MemoryRevision
+import ai.xopc.mobile.gateway.MemorySearchHit
+import ai.xopc.mobile.gateway.MemoryTreeResponse
+import ai.xopc.mobile.theme.LocalAttentionColors
+import ai.xopc.mobile.theme.LocalNoteSemanticColors
+import ai.xopc.mobile.theme.LocalStatusColors
+import ai.xopc.mobile.theme.themedCorners
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,30 +28,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +65,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -57,21 +77,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import ai.xopc.mobile.R
-import ai.xopc.mobile.theme.LocalStatusColors
-import ai.xopc.mobile.theme.themedCorners
-import ai.xopc.mobile.gateway.MemoryDocMeta
-import ai.xopc.mobile.gateway.MemoryParsedDoc
-import ai.xopc.mobile.gateway.MemoryParsedEntry
-import ai.xopc.mobile.gateway.MemoryPatchRequest
-import ai.xopc.mobile.gateway.MemoryPrivacySettings
-import ai.xopc.mobile.gateway.MemoryRepository
-import ai.xopc.mobile.gateway.MemoryRevision
-import ai.xopc.mobile.gateway.MemorySearchHit
-import ai.xopc.mobile.gateway.MemoryTreeResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -79,6 +89,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val DEFAULT_GOALS_SECTION = "当前重点与目标"
+
+private fun isGoalsSectionTitle(title: String): Boolean {
+  val lower = title.trim().lowercase()
+  return lower.contains("目标") || lower.contains("重点") || lower.contains("goal") || lower.contains("focus")
+}
+
+private fun isEmptyNarrative(narrative: String?): Boolean {
+  val text = narrative?.trim().orEmpty()
+  return text.isEmpty() || text.contains("还没有足够的了解") || text.startsWith("Not enough context yet", ignoreCase = true)
+}
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +114,7 @@ internal fun AboutYouScreen(
   initialRevisions: List<MemoryRevision> = emptyList(),
   initialDocId: String? = null,
   initialSection: String? = null,
+  focusGoals: Boolean = false,
   memorySyncRevision: Int = 0,
 ) {
   val sections = listOf("about", "timeline", "settings")
@@ -104,6 +127,7 @@ internal fun AboutYouScreen(
   val pager = key(gatewayId) {
     rememberPagerState(initialPage = sections.indexOf(activeSection).coerceAtLeast(0)) { sections.size }
   }
+  val aboutListState = rememberLazyListState()
   val scope = rememberCoroutineScope()
 
   var tree by remember(gatewayId) { mutableStateOf(initialTree) }
@@ -111,6 +135,9 @@ internal fun AboutYouScreen(
   var revisions by remember(gatewayId) { mutableStateOf(initialRevisions) }
   var settings by remember(gatewayId) { mutableStateOf(MemoryPrivacySettings()) }
   var loading by remember(gatewayId) { mutableStateOf(initialProfileDoc == null && repository != null) }
+  var refreshing by remember(gatewayId) { mutableStateOf(false) }
+  var docRefreshing by remember(gatewayId, initialDocId) { mutableStateOf(false) }
+  var didAutoScrollGoals by rememberSaveable(gatewayId, focusGoals) { mutableStateOf(false) }
   var loadError by remember(gatewayId) { mutableStateOf(false) }
   var revisionsLoaded by remember(gatewayId) { mutableStateOf(initialRevisions.isNotEmpty() || repository == null) }
   var revisionsError by remember(gatewayId) { mutableStateOf(false) }
@@ -124,12 +151,15 @@ internal fun AboutYouScreen(
   var openedDocLoading by remember(gatewayId, openedDocId) { mutableStateOf(false) }
   var openedDocError by remember(gatewayId, openedDocId) { mutableStateOf(false) }
 
-  // Search across all notebooks
+  // Top-expanded global search
   var searchOpen by rememberSaveable(gatewayId) { mutableStateOf(false) }
   var searchQuery by rememberSaveable(gatewayId) { mutableStateOf("") }
   var searchHits by remember(gatewayId) { mutableStateOf<List<MemorySearchHit>>(emptyList()) }
   var searching by remember(gatewayId) { mutableStateOf(false) }
   var searchError by remember(gatewayId) { mutableStateOf(false) }
+
+  // Header overflow menu
+  var overflowMenuOpen by remember { mutableStateOf(false) }
 
   // Quick correction ("AI 眼中的你")
   var quickInput by rememberSaveable(gatewayId) { mutableStateOf("") }
@@ -137,7 +167,8 @@ internal fun AboutYouScreen(
   var toastText by remember { mutableStateOf<String?>(null) }
   var toastRevertId by remember { mutableStateOf<String?>(null) }
 
-  // Dialog states
+  // Sheet / Dialog states
+  var createSheetOpen by remember { mutableStateOf(false) }
   var createDocKind by remember { mutableStateOf<String?>(null) }
   var addingTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // docId to sectionTitle
   var editingTarget by remember { mutableStateOf<Triple<String, String, MemoryParsedEntry>?>(null) } // docId, docKind, entry
@@ -150,9 +181,9 @@ internal fun AboutYouScreen(
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
 
-  suspend fun reloadAll(silent: Boolean = false) {
+  suspend fun reloadAll(silent: Boolean = false, fromRefresh: Boolean = false) {
     val repo = repository ?: return
-    if (!silent) loading = true
+    if (fromRefresh) refreshing = true else if (!silent) loading = true
     try {
       coroutineScope {
         val treeDeferred = async(Dispatchers.IO) { repo.fetchTree() }
@@ -193,13 +224,15 @@ internal fun AboutYouScreen(
     } catch (_: Exception) {
       loadError = true
     } finally {
-      if (!silent) loading = false
+      if (fromRefresh) refreshing = false else if (!silent) loading = false
     }
   }
 
-  suspend fun reloadOpenedDoc(docId: String, silent: Boolean = false) {
+  suspend fun reloadOpenedDoc(docId: String, silent: Boolean = false, fromRefresh: Boolean = false) {
     val repo = repository ?: return
-    if (!silent) {
+    if (fromRefresh) {
+      docRefreshing = true
+    } else if (!silent) {
       openedDocLoading = true
       openedDocError = false
     }
@@ -211,12 +244,38 @@ internal fun AboutYouScreen(
     } catch (_: Exception) {
       openedDocError = true
     } finally {
-      if (!silent) openedDocLoading = false
+      if (fromRefresh) docRefreshing = false else if (!silent) openedDocLoading = false
+    }
+  }
+
+  fun runConsolidate() {
+    if (consolidating || repository == null) return
+    scope.launch {
+      consolidating = true
+      try {
+        val res = withContext(Dispatchers.IO) { repository.consolidate() }
+        toastText = res.summary
+        toastRevertId = null
+        reloadAll(silent = true)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        toastText = context.getString(R.string.memory_consolidate_failed)
+      } finally {
+        consolidating = false
+      }
     }
   }
 
   LaunchedEffect(gatewayId, repository) {
     if (repository != null && initialProfileDoc == null) reloadAll()
+  }
+
+  LaunchedEffect(focusGoals, profileDoc != null) {
+    if (focusGoals && !didAutoScrollGoals && profileDoc != null && activeSection == "about") {
+      didAutoScrollGoals = true
+      runCatching { aboutListState.animateScrollToItem(1) }
+    }
   }
 
   LaunchedEffect(memorySyncRevision) {
@@ -239,7 +298,7 @@ internal fun AboutYouScreen(
       searchError = false
       return@LaunchedEffect
     }
-    delay(250)
+    delay(220)
     searching = true
     searchError = false
     try {
@@ -260,18 +319,19 @@ internal fun AboutYouScreen(
     }
   }
 
+  LaunchedEffect(toastText) {
+    if (toastText != null) {
+      delay(4500)
+      toastText = null
+      toastRevertId = null
+    }
+  }
+
   fun showSection(key: String) {
     val idx = sections.indexOf(key)
     if (idx < 0) return
     activeSection = key
     scope.launch { pager.animateScrollToPage(idx) }
-  }
-
-  fun collapseSearch() {
-    focusManager.clearFocus()
-    keyboard?.hide()
-    if (searchQuery.isBlank()) searchQuery = ""
-    searchOpen = false
   }
 
   fun closeSearch() {
@@ -285,617 +345,682 @@ internal fun AboutYouScreen(
     if (openedDocId != null) openedDocId = null else closeSearch()
   }
 
+  val canvasColor = MaterialTheme.colorScheme.background
+
   XopcFloatingHeaderScaffold(
     modifier = Modifier.fillMaxSize().padding(insets).testTag("about-you-screen"),
     header = {
-      XopcPageHeader(
-        backTag = "about-you-back",
-        onBack = {
-          when {
-            openedDocId != null -> openedDocId = null
-            searchOpen || searchQuery.isNotBlank() -> closeSearch()
-            else -> onBack()
-          }
-        },
-        title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
-        titleContent = if (openedDocId == null) ({
-          PageTitleMenu(
-            listOf(
-              SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
-              SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
-              SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
+      Box(Modifier.fillMaxWidth()) {
+        // Soft top scrim fade so scrolled text dissolves gently beneath header pills
+        Box(
+          Modifier
+            .fillMaxWidth()
+            .height(74.dp)
+            .background(
+              Brush.verticalGradient(
+                0f to canvasColor,
+                0.65f to canvasColor.copy(alpha = 0.92f),
+                1f to Color.Transparent,
+              ),
             ),
-            activeSection,
-            "about-you-menu",
-            Modifier.fillMaxWidth(),
-            onSelect = ::showSection,
+        )
+        if (searchOpen && openedDocId == null) {
+          AboutYouTopSearchHeader(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it.take(100) },
+            onClose = ::closeSearch,
           )
-        }) else null,
-      ) {
-        if (openedDocId != null) {
-          val doc = openedDoc
-          if (doc != null) {
-            TextButton(onClick = { rawEditorDoc = doc }) {
-              Text(stringResource(R.string.memory_raw_action), style = MaterialTheme.typography.labelLarge)
+        } else {
+          XopcPageHeader(
+            backTag = "about-you-back",
+            onBack = {
+              when {
+                openedDocId != null -> openedDocId = null
+                searchOpen || searchQuery.isNotBlank() -> closeSearch()
+                else -> onBack()
+              }
+            },
+            title = if (openedDocId != null) (openedDoc?.frontmatter?.title ?: stringResource(R.string.memory_notebook_fallback)) else null,
+            titleContent = if (openedDocId == null) ({
+              PageTitleMenu(
+                listOf(
+                  SegmentOption("about", stringResource(R.string.memory_tab_about), "about-you-tab-overview"),
+                  SegmentOption("timeline", stringResource(R.string.memory_tab_timeline), "about-you-tab-timeline"),
+                  SegmentOption("settings", stringResource(R.string.memory_tab_settings), "about-you-tab-settings"),
+                ),
+                activeSection,
+                "about-you-menu",
+                onSelect = ::showSection,
+              )
+            }) else null,
+          ) {
+            if (openedDocId == null) {
+              XopcHeaderIconButton(
+                onClick = { searchOpen = true },
+                modifier = Modifier.testTag("about-you-search-toggle"),
+              ) {
+                ActionIcon(
+                  R.drawable.action_search,
+                  size = XopcDesignTokens.IconHeader,
+                  contentDescription = stringResource(R.string.memory_search_placeholder),
+                )
+              }
+            }
+            Box {
+              XopcHeaderIconButton(
+                onClick = { overflowMenuOpen = true },
+                modifier = Modifier.testTag("about-you-more"),
+              ) {
+                ActionIcon(
+                  R.drawable.action_more_horizontal,
+                  size = XopcDesignTokens.IconHeader,
+                  contentDescription = stringResource(R.string.memory_raw_action),
+                )
+              }
+              XopcDropdownMenu(
+                expanded = overflowMenuOpen,
+                onDismissRequest = { overflowMenuOpen = false },
+                modifier = Modifier.widthIn(min = 200.dp),
+              ) {
+                val targetDoc = if (openedDocId != null) openedDoc else profileDoc
+                if (targetDoc != null) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.memory_menu_raw)) },
+                    onClick = {
+                      overflowMenuOpen = false
+                      rawEditorDoc = targetDoc
+                    },
+                  )
+                }
+                if (openedDocId == null) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.memory_menu_consolidate)) },
+                    enabled = !consolidating && repository != null,
+                    onClick = {
+                      overflowMenuOpen = false
+                      runConsolidate()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.memory_menu_settings)) },
+                    onClick = {
+                      overflowMenuOpen = false
+                      showSection("settings")
+                    },
+                  )
+                } else {
+                  val doc = openedDoc
+                  if (doc != null && doc.frontmatter.kind != "profile") {
+                    XopcMenuDangerSeparator()
+                    DropdownMenuItem(
+                      text = { Text(stringResource(R.string.memory_delete_doc), color = MaterialTheme.colorScheme.error) },
+                      onClick = {
+                        overflowMenuOpen = false
+                        confirmDeleteDoc = doc
+                      },
+                    )
+                  }
+                }
+              }
             }
           }
         }
       }
     },
   ) { headerTopPadding ->
-    val activeDocId = openedDocId
-    if (activeDocId != null) {
-      MemoryDocDetailContent(
-        doc = openedDoc,
-        loading = openedDocLoading,
-        loadError = openedDocError,
-        topPadding = headerTopPadding,
-        toastText = toastText,
-        canRevertToast = toastRevertId != null,
-        onRevertToast = {
-          val revId = toastRevertId ?: return@MemoryDocDetailContent
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              withContext(Dispatchers.IO) { repo.revertRevision(revId) }
-              toastText = context.getString(R.string.memory_reverted_notice)
-              toastRevertId = null
-              reloadOpenedDoc(activeDocId)
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_revert_failed)
-            }
-          }
-        },
-        onDismissToast = { toastText = null; toastRevertId = null },
-        onRetry = { scope.launch { reloadOpenedDoc(activeDocId) } },
-        onAddEntry = { sec -> addingTarget = activeDocId to sec },
-        onEditEntry = { entry ->
-          editingTarget = Triple(activeDocId, openedDoc?.frontmatter?.kind ?: "topic", entry)
-        },
-        onTogglePin = { entry ->
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val (_, updated) = withContext(Dispatchers.IO) {
-                repo.patchDoc(activeDocId, MemoryPatchRequest(action = "toggle_pin", entryKey = entry.entryKey))
-              }
-              openedDoc = updated
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_action_failed)
-            }
-          }
-        },
-        onToggleCheck = { entry ->
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val (_, updated) = withContext(Dispatchers.IO) {
-                repo.patchDoc(activeDocId, MemoryPatchRequest(action = "toggle_check", entryKey = entry.entryKey))
-              }
-              openedDoc = updated
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_action_failed)
-            }
-          }
-        },
-        onForgetEntry = { entry ->
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val (receipt, updated) = withContext(Dispatchers.IO) {
-                repo.patchDoc(activeDocId, MemoryPatchRequest(action = "remove", entryKey = entry.entryKey))
-              }
-              openedDoc = updated
-              toastText = context.getString(R.string.memory_forgotten_notice)
-              toastRevertId = receipt.revisionId
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_forget_failed)
-            }
-          }
-        },
-        onDeleteDoc = {
-          openedDoc?.let { confirmDeleteDoc = it }
-        },
-      )
-    } else {
-      Box(Modifier.fillMaxSize()) {
-      if (searchQuery.trim().isNotEmpty()) {
-      LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (searching) {
-          item { XopcListSkeleton(rows = 3) }
-        } else if (searchError) {
-          item {
-            XopcErrorState(
-              message = stringResource(R.string.memory_search_failed),
-              retryLabel = stringResource(R.string.memory_retry),
-              onRetry = {
-                val q = searchQuery.trim()
-                if (q.isNotEmpty() && repository != null) {
-                  scope.launch {
-                    searching = true
-                    searchError = false
-                    try {
-                      searchHits = withContext(Dispatchers.IO) { repository.search(q) }
-                    } catch (e: CancellationException) {
-                      throw e
-                    } catch (_: Exception) {
-                      searchError = true
-                    } finally {
-                      searching = false
-                    }
-                  }
+    Box(Modifier.fillMaxSize()) {
+      val activeDocId = openedDocId
+      val listBottomPadding = if (toastText != null) 84.dp else 36.dp
+      if (activeDocId != null) {
+        MemoryDocDetailContent(
+          doc = openedDoc,
+          loading = openedDocLoading,
+          refreshing = docRefreshing,
+          loadError = openedDocError,
+          topPadding = headerTopPadding,
+          bottomPadding = listBottomPadding,
+          onRefresh = { scope.launch { reloadOpenedDoc(activeDocId, fromRefresh = true) } },
+          onRetry = { scope.launch { reloadOpenedDoc(activeDocId) } },
+          onAddEntry = { sec -> addingTarget = activeDocId to sec },
+          onEditEntry = { entry ->
+            editingTarget = Triple(activeDocId, openedDoc?.frontmatter?.kind ?: "topic", entry)
+          },
+          onToggleCheck = { entry ->
+            scope.launch {
+              val repo = repository ?: return@launch
+              try {
+                val (_, updated) = withContext(Dispatchers.IO) {
+                  repo.patchDoc(activeDocId, MemoryPatchRequest(action = "toggle_check", entryKey = entry.entryKey))
                 }
-              },
-            )
-          }
-        } else if (searchHits.isEmpty()) {
-          item {
-            XopcEmptyState(
-              message = stringResource(R.string.memory_search_empty),
-              icon = R.drawable.action_search,
-              actionLabel = stringResource(R.string.conversations_clear),
-              onAction = ::closeSearch,
-            )
-          }
-        } else {
-          itemsIndexed(searchHits, key = { idx, hit -> "${hit.docId}:${hit.entryKey}#$idx" }) { _, hit ->
-            Card(
-              onClick = {
-                closeSearch()
-                if (hit.docId == "profile") showSection("about") else openedDocId = hit.docId
-              },
-              shape = themedCorners(16),
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${hit.docTitle} · ${hit.sectionTitle}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(hit.cleanText, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                openedDoc = updated
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                toastText = context.getString(R.string.memory_action_failed)
               }
             }
-          }
-        }
-      }
-      } else {
-      HorizontalPager(
-        pager,
-        modifier = Modifier.fillMaxSize().testTag("about-you-pager"),
-        key = { sections[it] },
-        flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.33f),
-      ) { index ->
-        when (sections[index]) {
-          "about" -> LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            toastText?.let { bannerText ->
-              item {
-                ToastBanner(bannerText, toastRevertId != null, onRevert = {
-                  val revId = toastRevertId ?: return@ToastBanner
-                  scope.launch {
-                    val repo = repository ?: return@launch
-                    try {
-                      withContext(Dispatchers.IO) { repo.revertRevision(revId) }
-                      toastText = context.getString(R.string.memory_reverted_notice)
-                      toastRevertId = null
-                      reloadAll()
-                    } catch (e: CancellationException) {
-                      throw e
-                    } catch (_: Exception) {
-                      toastText = context.getString(R.string.memory_revert_failed)
-                    }
-                  }
-                }, onDismiss = { toastText = null; toastRevertId = null })
-              }
-            }
-            val currentProfile = profileDoc
-            if (loading && currentProfile == null) {
-              item { XopcListSkeleton(rows = 4) }
-            } else if (loadError && currentProfile == null) {
-              item {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Text(stringResource(R.string.memory_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  Button(onClick = { scope.launch { reloadAll() } }) { Text(stringResource(R.string.memory_retry)) }
-                }
-              }
-            } else if (currentProfile != null) {
-              // Hero Card: "AI 眼中的你" + One-Line Correction Box
-              item {
-                Card(
-                  shape = themedCorners(18),
-                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                  modifier = Modifier.fillMaxWidth().testTag("ai-portrait-card"),
-                ) {
-                  Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.memory_portrait_title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                    Text(
-                      currentProfile.narrativeSummary ?: stringResource(R.string.memory_portrait_empty),
-                      style = MaterialTheme.typography.bodyLarge,
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      OutlinedTextField(
-                        value = quickInput,
-                        onValueChange = { quickInput = it.take(400) },
-                        placeholder = {
-                          Text(
-                            stringResource(R.string.memory_quick_correct_placeholder),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                          )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                      )
-                      Button(
-                        enabled = !quickBusy && quickInput.isNotBlank() && repository != null,
-                        onClick = {
-                          val text = quickInput.trim()
-                          scope.launch {
-                            val repo = repository ?: return@launch
-                            quickBusy = true
-                            try {
-                              val res = withContext(Dispatchers.IO) { repo.quickCorrect(text) }
-                              quickInput = ""
-                              profileDoc = res.doc
-                              toastText = context.getString(R.string.memory_quick_correct_done, res.receipts.size)
-                              toastRevertId = res.receipts.firstOrNull()?.revisionId
-                              reloadAll(silent = true)
-                            } catch (e: CancellationException) {
-                              throw e
-                            } catch (_: Exception) {
-                              toastText = context.getString(R.string.memory_quick_correct_failed)
-                            } finally {
-                              quickBusy = false
-                            }
-                          }
-                        },
-                      ) {
-                        if (quickBusy) CircularProgressIndicator(
-                          Modifier.size(16.dp),
-                          strokeWidth = 2.dp,
-                          color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        else Text(stringResource(R.string.memory_quick_correct_submit))
-                      }
-                    }
-                  }
-                }
-              }
-
-              // Core Profile Sections
-              val visibleSections = currentProfile.sections.filter {
-                it.title != "AI 眼中的你" && !it.title.equals("about you", ignoreCase = true)
-              }
-              itemsIndexed(visibleSections, key = { idx, sec -> "${sec.title}#$idx" }) { _, sec ->
-                MemorySectionCard(
-                  sectionTitle = sec.title,
-                  entries = sec.entries,
-                  onAdd = if (sec.title == "历史变更") null else { { addingTarget = "profile" to sec.title } },
-                  onEdit = { editingTarget = Triple("profile", "profile", it) },
-                  onTogglePin = { entry ->
-                    scope.launch {
-                      val repo = repository ?: return@launch
-                      try {
-                        val (_, updated) = withContext(Dispatchers.IO) {
-                          repo.patchDoc("profile", MemoryPatchRequest(action = "toggle_pin", entryKey = entry.entryKey))
-                        }
-                        profileDoc = updated
-                      } catch (e: CancellationException) {
-                        throw e
-                      } catch (_: Exception) {
-                        toastText = context.getString(R.string.memory_action_failed)
-                      }
-                    }
-                  },
-                  onToggleCheck = { entry ->
-                    scope.launch {
-                      val repo = repository ?: return@launch
-                      try {
-                        val (_, updated) = withContext(Dispatchers.IO) {
-                          repo.patchDoc("profile", MemoryPatchRequest(action = "toggle_check", entryKey = entry.entryKey))
-                        }
-                        profileDoc = updated
-                      } catch (e: CancellationException) {
-                        throw e
-                      } catch (_: Exception) {
-                        toastText = context.getString(R.string.memory_action_failed)
-                      }
-                    }
-                  },
-                  onForget = { entry ->
-                    scope.launch {
-                      val repo = repository ?: return@launch
-                      try {
-                        val (receipt, updated) = withContext(Dispatchers.IO) {
-                          repo.patchDoc("profile", MemoryPatchRequest(action = "remove", entryKey = entry.entryKey))
-                        }
-                        profileDoc = updated
-                        toastText = context.getString(R.string.memory_forgotten_notice)
-                        toastRevertId = receipt.revisionId
-                        reloadAll()
-                      } catch (e: CancellationException) {
-                        throw e
-                      } catch (_: Exception) {
-                        toastText = context.getString(R.string.memory_forget_failed)
-                      }
-                    }
-                  },
+          },
+        )
+      } else if (searchOpen || searchQuery.trim().isNotEmpty()) {
+        LazyColumn(
+          Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = 32.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (searchQuery.trim().isEmpty()) {
+            item {
+              Surface(
+                shape = themedCorners(18),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  stringResource(R.string.memory_search_hint),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.padding(20.dp),
                 )
               }
-
-              // Memory Notebooks ("我的记忆本")
-              tree?.let { t ->
-                item {
-                  MemoryNotebooksCard(
-                    tree = t,
-                    onOpenDoc = { openedDocId = it },
-                    onCreateProject = { createDocKind = "project" },
-                    onCreateTopic = { createDocKind = "topic" },
-                  )
-                }
-              }
-
-              item {
-                OutlinedButton(
-                  onClick = { rawEditorDoc = profileDoc },
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Text(stringResource(R.string.memory_view_raw))
-                }
-              }
             }
-          }
-
-          "timeline" -> LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            toastText?.let { bannerText ->
-              item {
-                ToastBanner(bannerText, toastRevertId != null, onRevert = {
-                  val revId = toastRevertId ?: return@ToastBanner
-                  scope.launch {
-                    val repo = repository ?: return@launch
-                    try {
-                      withContext(Dispatchers.IO) { repo.revertRevision(revId) }
-                      toastText = context.getString(R.string.memory_reverted_notice)
-                      toastRevertId = null
-                      reloadAll()
-                    } catch (e: CancellationException) {
-                      throw e
-                    } catch (_: Exception) {
-                      toastText = context.getString(R.string.memory_revert_failed)
-                    }
-                  }
-                }, onDismiss = { toastText = null; toastRevertId = null })
-              }
-            }
-            tree?.lastDreamingSummary?.let { summary ->
-              item {
-                Card(shape = themedCorners(14), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
-                  Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.memory_last_dreaming), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  }
-                }
-              }
-            }
-            if (loading && !revisionsLoaded) {
-              item { XopcListSkeleton(rows = 3) }
-            } else if ((loadError || revisionsError) && revisions.isEmpty()) {
-              item {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Text(stringResource(R.string.memory_timeline_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  Button(onClick = { scope.launch { reloadAll() } }) { Text(stringResource(R.string.memory_retry)) }
-                }
-              }
-            } else if (revisions.isEmpty()) {
-              item { Text(stringResource(R.string.memory_timeline_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            } else {
-              itemsIndexed(revisions, key = { idx, rev -> "${rev.revisionId}#$idx" }) { _, rev ->
-                val expanded = rev.revisionId in expandedRevIds
-                Card(
-                  onClick = { expandedRevIds = if (expanded) expandedRevIds - rev.revisionId else expandedRevIds + rev.revisionId },
-                  shape = themedCorners(16),
-                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(rev.summary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text("${rev.docTitle} · ${androidActorName(context, rev.actor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (expanded) {
-                      AndroidDiffLines(rev.diffUnified)
-                      if (rev.revertedAt == null && rev.action != "revert" && repository != null) {
-                        OutlinedButton(onClick = {
-                          scope.launch {
-                            try {
-                              withContext(Dispatchers.IO) { repository.revertRevision(rev.revisionId) }
-                              toastText = context.getString(R.string.memory_reverted_notice)
-                              reloadAll(silent = true)
-                            } catch (e: CancellationException) {
-                              throw e
-                            } catch (_: Exception) {
-                              toastText = context.getString(R.string.memory_revert_failed)
-                            }
-                          }
-                        }) { Text(stringResource(R.string.memory_revert_change)) }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          else -> LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = BOTTOM_SEARCH_CLEARANCE),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            toastText?.let { bannerText ->
-              item {
-                ToastBanner(bannerText, toastRevertId != null, onRevert = {
-                  val revId = toastRevertId ?: return@ToastBanner
-                  scope.launch {
-                    val repo = repository ?: return@launch
-                    try {
-                      withContext(Dispatchers.IO) { repo.revertRevision(revId) }
-                      toastText = context.getString(R.string.memory_reverted_notice)
-                      toastRevertId = null
-                      reloadAll()
-                    } catch (e: CancellationException) {
-                      throw e
-                    } catch (_: Exception) {
-                      toastText = context.getString(R.string.memory_revert_failed)
-                    }
-                  }
-                }, onDismiss = { toastText = null; toastRevertId = null })
-              }
-            }
-            if (loading && !settingsLoaded) {
-              item { XopcListSkeleton(rows = 3) }
-            } else if ((loadError || settingsError) && !settingsLoaded) {
-              item {
-                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Text(stringResource(R.string.memory_settings_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                  Button(onClick = { scope.launch { reloadAll() } }) { Text(stringResource(R.string.memory_retry)) }
-                }
-              }
-            } else {
-              item {
-                Card(shape = themedCorners(16), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
-                  Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                      Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.memory_settings_enable_title), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.memory_settings_enable_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                      }
-                      XopcSwitch(checked = settings.memoryEnabled, onCheckedChange = { next ->
-                        val prev = settings
-                        settings = settings.copy(memoryEnabled = next)
-                        scope.launch {
-                          val repo = repository ?: return@launch
-                          try {
-                            withContext(Dispatchers.IO) { repo.updateSettings(memoryEnabled = next) }
-                          } catch (e: CancellationException) {
-                            throw e
-                          } catch (_: Exception) {
-                            settings = prev
-                            toastText = context.getString(R.string.memory_settings_save_failed)
-                          }
-                        }
-                      })
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                      Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.memory_settings_refs_title), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.memory_settings_refs_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                      }
-                      XopcSwitch(checked = settings.showMemoryReferences, onCheckedChange = { next ->
-                        val prev = settings
-                        settings = settings.copy(showMemoryReferences = next)
-                        scope.launch {
-                          val repo = repository ?: return@launch
-                          try {
-                            withContext(Dispatchers.IO) { repo.updateSettings(showMemoryReferences = next) }
-                          } catch (e: CancellationException) {
-                            throw e
-                          } catch (_: Exception) {
-                            settings = prev
-                            toastText = context.getString(R.string.memory_settings_save_failed)
-                          }
-                        }
-                      })
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Text(stringResource(R.string.memory_settings_sensitive_title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      listOf(
-                        "confirm" to stringResource(R.string.memory_settings_sensitive_confirm),
-                        "deny" to stringResource(R.string.memory_settings_sensitive_deny),
-                        "allow" to stringResource(R.string.memory_settings_sensitive_allow),
-                      ).forEach { (key, label) ->
-                        FilterChip(
-                          selected = settings.sensitiveWritePolicy == key,
-                          onClick = {
-                            val prev = settings
-                            settings = settings.copy(sensitiveWritePolicy = key)
-                            scope.launch {
-                              val repo = repository ?: return@launch
-                              try {
-                                withContext(Dispatchers.IO) { repo.updateSettings(sensitiveWritePolicy = key) }
-                              } catch (e: CancellationException) {
-                                throw e
-                              } catch (_: Exception) {
-                                settings = prev
-                                toastText = context.getString(R.string.memory_settings_save_failed)
-                              }
-                            }
-                          },
-                          label = { Text(label) },
-                        )
-                      }
-                    }
-                  }
-                }
-              }
-              item {
-                Button(
-                  enabled = !consolidating && repository != null,
-                  onClick = {
+          } else if (searching) {
+            item { XopcListSkeleton(rows = 3) }
+          } else if (searchError) {
+            item {
+              XopcErrorState(
+                message = stringResource(R.string.memory_search_failed),
+                retryLabel = stringResource(R.string.memory_retry),
+                onRetry = {
+                  val q = searchQuery.trim()
+                  if (q.isNotEmpty() && repository != null) {
                     scope.launch {
-                      val repo = repository ?: return@launch
-                      consolidating = true
+                      searching = true
+                      searchError = false
                       try {
-                        val res = withContext(Dispatchers.IO) { repo.consolidate() }
-                        toastText = res.summary
-                        toastRevertId = null
-                        reloadAll(silent = true)
+                        searchHits = withContext(Dispatchers.IO) { repository.search(q) }
                       } catch (e: CancellationException) {
                         throw e
                       } catch (_: Exception) {
-                        toastText = context.getString(R.string.memory_consolidate_failed)
-                      } finally { consolidating = false }
+                        searchError = true
+                      } finally {
+                        searching = false
+                      }
                     }
-                  },
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  if (consolidating) CircularProgressIndicator(
-                    Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                  )
-                  else Text(stringResource(R.string.memory_consolidate_button))
+                  }
+                },
+              )
+            }
+          } else if (searchHits.isEmpty()) {
+            item {
+              XopcEmptyState(
+                message = stringResource(R.string.memory_search_empty),
+                icon = R.drawable.action_search,
+                actionLabel = stringResource(R.string.conversations_clear),
+                onAction = ::closeSearch,
+              )
+            }
+          } else {
+            item {
+              Surface(
+                shape = themedCorners(18),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column {
+                  searchHits.forEachIndexed { idx, hit ->
+                    if (idx > 0) {
+                      HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                      )
+                    }
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                          closeSearch()
+                          if (hit.docId == "profile") showSection("about") else openedDocId = hit.docId
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                          "${hit.docTitle} · ${hit.sectionTitle}",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = MaterialTheme.colorScheme.primary,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                          hit.cleanText,
+                          style = MaterialTheme.typography.bodyMedium,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          maxLines = 3,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                      ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                  }
                 }
               }
-              tree?.let { t ->
-                item {
-                  Card(shape = themedCorners(16), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                      Text(stringResource(R.string.memory_local_storage_title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                      if (t.memoryDir.isNotBlank()) {
-                        Text(t.memoryDir, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+      } else {
+        XopcPullToRefreshBox(
+          isRefreshing = refreshing,
+          onRefresh = { scope.launch { reloadAll(fromRefresh = true) } },
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          HorizontalPager(
+            pager,
+            modifier = Modifier.fillMaxSize().testTag("about-you-pager"),
+            key = { sections[it] },
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.33f),
+          ) { index ->
+            when (sections[index]) {
+              "about" -> LazyColumn(
+                state = aboutListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = listBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+              ) {
+                val currentProfile = profileDoc
+                if (loading && currentProfile == null) {
+                  item { XopcListSkeleton(rows = 4) }
+                } else if (loadError && currentProfile == null) {
+                  item {
+                    XopcErrorState(
+                      message = stringResource(R.string.memory_load_failed),
+                      retryLabel = stringResource(R.string.memory_retry),
+                      onRetry = { scope.launch { reloadAll() } },
+                    )
+                  }
+                } else if (currentProfile != null) {
+                  // 1. Calm Hero Portrait Card + Recessed Quick Composer
+                  item(key = "hero") {
+                    HeroPortraitCard(
+                      narrativeSummary = currentProfile.narrativeSummary,
+                      quickInput = quickInput,
+                      quickBusy = quickBusy,
+                      canSubmit = !quickBusy && quickInput.isNotBlank() && repository != null,
+                      onQuickInputChange = { quickInput = it.take(400) },
+                      onSubmit = {
+                        val text = quickInput.trim()
+                        if (text.isEmpty()) return@HeroPortraitCard
+                        scope.launch {
+                          val repo = repository ?: return@launch
+                          quickBusy = true
+                          try {
+                            val res = withContext(Dispatchers.IO) { repo.quickCorrect(text) }
+                            quickInput = ""
+                            profileDoc = res.doc
+                            toastText = context.getString(R.string.memory_quick_correct_done, res.receipts.size)
+                            toastRevertId = res.receipts.firstOrNull()?.revisionId
+                            reloadAll(silent = true)
+                          } catch (e: CancellationException) {
+                            throw e
+                          } catch (_: Exception) {
+                            toastText = context.getString(R.string.memory_quick_correct_failed)
+                          } finally {
+                            quickBusy = false
+                          }
+                        }
+                      },
+                    )
+                  }
+
+                  val visibleSections = currentProfile.sections.filter {
+                    it.title != "AI 眼中的你" && !it.title.equals("about you", ignoreCase = true) && it.title != "历史变更"
+                  }
+                  val goalsSection = visibleSections.firstOrNull { isGoalsSectionTitle(it.title) }
+                  val goalsTitle = goalsSection?.title ?: DEFAULT_GOALS_SECTION
+                  val goalsEntries = goalsSection?.entries.orEmpty()
+                  val profileSections = visibleSections.filterNot { it === goalsSection }
+
+                  // 2. Elevated Focus & Goals Card
+                  item(key = "goals") {
+                    GoalsFocusSection(
+                      entries = goalsEntries,
+                      onAdd = { addingTarget = "profile" to goalsTitle },
+                      onEdit = { editingTarget = Triple("profile", "profile", it) },
+                      onToggleCheck = { entry ->
+                        scope.launch {
+                          val repo = repository ?: return@launch
+                          try {
+                            val (_, updated) = withContext(Dispatchers.IO) {
+                              repo.patchDoc("profile", MemoryPatchRequest(action = "toggle_check", entryKey = entry.entryKey))
+                            }
+                            profileDoc = updated
+                          } catch (e: CancellationException) {
+                            throw e
+                          } catch (_: Exception) {
+                            toastText = context.getString(R.string.memory_action_failed)
+                          }
+                        }
+                      },
+                    )
+                  }
+
+                  // 3. Unified Personal Profile Grouped Card (Collapses empty sections into 48dp rows!)
+                  if (profileSections.isNotEmpty()) {
+                    item(key = "profile-group") {
+                      UnifiedProfileGroupSection(
+                        sections = profileSections,
+                        onAdd = { secTitle -> addingTarget = "profile" to secTitle },
+                        onEdit = { editingTarget = Triple("profile", "profile", it) },
+                      )
+                    }
+                  }
+
+                  // 4. Zero-Overflow 3-Column Memory Notebooks Section
+                  tree?.let { t ->
+                    item(key = "notebooks") {
+                      MemoryNotebooksSection(
+                        tree = t,
+                        onOpenDoc = { openedDocId = it },
+                        onCreateNew = {
+                          createDocKind = null
+                          createSheetOpen = true
+                        },
+                      )
+                    }
+                  }
+                }
+              }
+
+              "timeline" -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = listBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+              ) {
+                tree?.lastDreamingSummary?.takeIf { it.isNotBlank() }?.let { summary ->
+                  item {
+                    DreamingStrip(summary)
+                  }
+                }
+                if (loading && !revisionsLoaded) {
+                  item { XopcListSkeleton(rows = 3) }
+                } else if ((loadError || revisionsError) && revisions.isEmpty()) {
+                  item {
+                    XopcErrorState(
+                      message = stringResource(R.string.memory_timeline_load_failed),
+                      retryLabel = stringResource(R.string.memory_retry),
+                      onRetry = { scope.launch { reloadAll() } },
+                    )
+                  }
+                } else if (revisions.isEmpty()) {
+                  item {
+                    XopcEmptyState(
+                      message = stringResource(R.string.memory_timeline_empty),
+                      icon = R.drawable.action_clock,
+                    )
+                  }
+                } else {
+                  item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      SectionHeadingRow(
+                        title = stringResource(R.string.memory_timeline_changes_title),
+                        countText = revisions.size.toString(),
+                      )
+                      Surface(
+                        shape = themedCorners(18),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                      ) {
+                        Column {
+                          revisions.forEachIndexed { idx, rev ->
+                            if (idx > 0) {
+                              HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                              )
+                            }
+                            val expanded = rev.revisionId in expandedRevIds
+                            TimelineRevisionRow(
+                              rev = rev,
+                              expanded = expanded,
+                              canRevert = rev.revertedAt == null && rev.action != "revert" && repository != null,
+                              onToggle = {
+                                expandedRevIds = if (expanded) expandedRevIds - rev.revisionId else expandedRevIds + rev.revisionId
+                              },
+                              onRevert = {
+                                scope.launch {
+                                  val repo = repository ?: return@launch
+                                  try {
+                                    withContext(Dispatchers.IO) { repo.revertRevision(rev.revisionId) }
+                                    toastText = context.getString(R.string.memory_reverted_notice)
+                                    toastRevertId = null
+                                    reloadAll(silent = true)
+                                  } catch (e: CancellationException) {
+                                    throw e
+                                  } catch (_: Exception) {
+                                    toastText = context.getString(R.string.memory_revert_failed)
+                                  }
+                                }
+                              },
+                            )
+                          }
+                        }
                       }
-                      Text(stringResource(R.string.memory_local_storage_stats, t.totalEntries, t.recentRevisionCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                  }
+                }
+              }
+
+              else -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerTopPadding + 8.dp, bottom = listBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+              ) {
+                if (loading && !settingsLoaded) {
+                  item { XopcListSkeleton(rows = 3) }
+                } else if ((loadError || settingsError) && !settingsLoaded) {
+                  item {
+                    XopcErrorState(
+                      message = stringResource(R.string.memory_settings_load_failed),
+                      retryLabel = stringResource(R.string.memory_retry),
+                      onRetry = { scope.launch { reloadAll() } },
+                    )
+                  }
+                } else {
+                  // Group 1: Memory Behavior
+                  item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      SectionHeadingRow(title = stringResource(R.string.memory_settings_group_behavior))
+                      Surface(
+                        shape = themedCorners(18),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                      ) {
+                        Column {
+                          Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                          ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                              Text(stringResource(R.string.memory_settings_enable_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                              Text(stringResource(R.string.memory_settings_enable_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            XopcSwitch(checked = settings.memoryEnabled, onCheckedChange = { next ->
+                              val prev = settings
+                              settings = settings.copy(memoryEnabled = next)
+                              scope.launch {
+                                val repo = repository ?: return@launch
+                                try {
+                                  withContext(Dispatchers.IO) { repo.updateSettings(memoryEnabled = next) }
+                                } catch (e: CancellationException) {
+                                  throw e
+                                } catch (_: Exception) {
+                                  settings = prev
+                                  toastText = context.getString(R.string.memory_settings_save_failed)
+                                }
+                              }
+                            })
+                          }
+                          HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                          )
+                          Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                          ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                              Text(stringResource(R.string.memory_settings_refs_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                              Text(stringResource(R.string.memory_settings_refs_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            XopcSwitch(checked = settings.showMemoryReferences, onCheckedChange = { next ->
+                              val prev = settings
+                              settings = settings.copy(showMemoryReferences = next)
+                              scope.launch {
+                                val repo = repository ?: return@launch
+                                try {
+                                  withContext(Dispatchers.IO) { repo.updateSettings(showMemoryReferences = next) }
+                                } catch (e: CancellationException) {
+                                  throw e
+                                } catch (_: Exception) {
+                                  settings = prev
+                                  toastText = context.getString(R.string.memory_settings_save_failed)
+                                }
+                              }
+                            })
+                          }
+                          HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                          )
+                          Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                          ) {
+                            Text(
+                              stringResource(R.string.memory_settings_sensitive_title),
+                              style = MaterialTheme.typography.bodyLarge,
+                              fontWeight = FontWeight.Medium,
+                            )
+                            SegmentedTabs(
+                              options = listOf(
+                                SegmentOption("confirm", stringResource(R.string.memory_settings_sensitive_confirm), "memory-sensitive-confirm"),
+                                SegmentOption("deny", stringResource(R.string.memory_settings_sensitive_deny), "memory-sensitive-deny"),
+                                SegmentOption("allow", stringResource(R.string.memory_settings_sensitive_allow), "memory-sensitive-allow"),
+                              ),
+                              selected = settings.sensitiveWritePolicy,
+                              onSelect = { key ->
+                                if (key == settings.sensitiveWritePolicy) return@SegmentedTabs
+                                val prev = settings
+                                settings = settings.copy(sensitiveWritePolicy = key)
+                                scope.launch {
+                                  val repo = repository ?: return@launch
+                                  try {
+                                    withContext(Dispatchers.IO) { repo.updateSettings(sensitiveWritePolicy = key) }
+                                  } catch (e: CancellationException) {
+                                    throw e
+                                  } catch (_: Exception) {
+                                    settings = prev
+                                    toastText = context.getString(R.string.memory_settings_save_failed)
+                                  }
+                                }
+                              },
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // Group 2: Maintenance & Markdown Source
+                  item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      SectionHeadingRow(title = stringResource(R.string.memory_settings_group_maintenance))
+                      Surface(
+                        shape = themedCorners(18),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                      ) {
+                        Column {
+                          Row(
+                            Modifier
+                              .fillMaxWidth()
+                              .clickable(enabled = !consolidating && repository != null) { runConsolidate() }
+                              .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                          ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                              Text(
+                                stringResource(R.string.memory_consolidate_button),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                              )
+                              Text(
+                                tree?.lastDreamingSummary?.takeIf { it.isNotBlank() }
+                                  ?: stringResource(R.string.memory_consolidate_idle_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                              )
+                            }
+                            if (consolidating) {
+                              CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                              Text(
+                                stringResource(R.string.memory_consolidate_run),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                              )
+                            }
+                          }
+                          if (profileDoc != null) {
+                            HorizontalDivider(
+                              modifier = Modifier.padding(horizontal = 14.dp),
+                              thickness = 0.5.dp,
+                              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                            Row(
+                              Modifier
+                                .fillMaxWidth()
+                                .clickable { rawEditorDoc = profileDoc }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                              verticalAlignment = Alignment.CenterVertically,
+                              horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                  stringResource(R.string.memory_settings_raw_title),
+                                  style = MaterialTheme.typography.bodyLarge,
+                                  fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                  stringResource(R.string.memory_settings_raw_desc),
+                                  style = MaterialTheme.typography.bodySmall,
+                                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                              }
+                              ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                          }
+                        }
+                      }
+                      tree?.let { t ->
+                        val dir = t.memoryDir.ifBlank { "~/.xopc/memory" }
+                        Text(
+                          "$dir · ${stringResource(R.string.memory_local_storage_stats, t.totalEntries, t.recentRevisionCount)}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                      }
                     }
                   }
                 }
@@ -904,304 +1029,838 @@ internal fun AboutYouScreen(
           }
         }
       }
-      }
-      PageBottomSearchBar(
-        label = stringResource(R.string.memory_search_placeholder),
-        expanded = searchOpen,
-        query = searchQuery,
-        onOpen = { searchOpen = true },
-        onChange = { searchQuery = it.take(100) },
-        onCollapse = ::collapseSearch,
-        onClose = ::closeSearch,
-        maxLength = 100,
-        openTag = "about-you-search-toggle",
-        inputTag = "about-you-search",
-        clearTag = "about-you-search-clear",
-        closeTag = "about-you-search-toggle-close",
-        modifier = Modifier.align(Alignment.BottomCenter),
-      )
+
+      // Floating Bottom Undo / Toast Capsule Bar
+      toastText?.let { bannerText ->
+        XopcUndoBar(
+          message = bannerText,
+          undoLabel = if (toastRevertId != null) stringResource(R.string.memory_undo) else stringResource(R.string.memory_dismiss),
+          onUndo = {
+            val revId = toastRevertId
+            if (revId == null) {
+              toastText = null
+              return@XopcUndoBar
+            }
+            scope.launch {
+              val repo = repository ?: return@launch
+              try {
+                withContext(Dispatchers.IO) { repo.revertRevision(revId) }
+                toastText = context.getString(R.string.memory_reverted_notice)
+                toastRevertId = null
+                reloadAll(silent = true)
+                openedDocId?.let { reloadOpenedDoc(it, silent = true) }
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                toastText = context.getString(R.string.memory_revert_failed)
+              }
+            }
+          },
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        )
       }
     }
   }
 
-  // Create New Project/Topic Dialog
-  createDocKind?.let { kind ->
-    var title by remember { mutableStateOf("") }
-    var summary by remember { mutableStateOf("") }
-    AlertDialog(
-      onDismissRequest = { createDocKind = null },
-      title = { Text(stringResource(if (kind == "project") R.string.memory_create_project_title else R.string.memory_create_topic_title)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(title, { title = it.take(80) }, label = { Text(stringResource(if (kind == "project") R.string.memory_project_name_label else R.string.memory_topic_name_label)) }, singleLine = true)
-          OutlinedTextField(summary, { summary = it.take(200) }, label = { Text(stringResource(R.string.memory_summary_optional)) })
-        }
-      },
-      confirmButton = {
-        TextButton(enabled = title.isNotBlank() && repository != null, onClick = {
-          val t = title.trim()
-          val s = summary.trim().takeIf { it.isNotEmpty() }
-          createDocKind = null
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val created = withContext(Dispatchers.IO) { repo.createDoc(kind, t, s) }
-              reloadAll(silent = true)
-              openedDocId = created.docId
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_create_failed)
-            }
-          }
-        }) { Text(stringResource(R.string.memory_create)) }
-      },
-      dismissButton = { TextButton(onClick = { createDocKind = null }) { Text(stringResource(R.string.memory_cancel)) } },
-    )
-  }
-
-  // Add Entry Dialog
-  addingTarget?.let { (docId, sectionTitle) ->
-    var text by remember { mutableStateOf("") }
-    var pinned by remember { mutableStateOf(false) }
-    var isHardRule by remember { mutableStateOf(false) }
-    AlertDialog(
-      onDismissRequest = { addingTarget = null },
-      title = { Text(stringResource(R.string.memory_add_to_section, sectionTitle)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(text, { text = it.take(600) }, label = { Text(stringResource(R.string.memory_content_label)) }, minLines = 2)
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(pinned, { pinned = it })
-            Text(stringResource(R.string.memory_pin_option), style = MaterialTheme.typography.bodySmall)
-          }
-          if (docId == "profile") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Checkbox(isHardRule, { isHardRule = it })
-              Text(stringResource(R.string.memory_hard_rule_option), style = MaterialTheme.typography.bodySmall)
-            }
-          }
-        }
-      },
-      confirmButton = {
-        TextButton(enabled = text.isNotBlank() && repository != null, onClick = {
-          val content = text.trim()
-          val isTodo = sectionTitle.contains("待办") || sectionTitle.contains("承诺")
-          addingTarget = null
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val (_, updated) = withContext(Dispatchers.IO) {
-                repo.patchDoc(
-                  docId,
-                  MemoryPatchRequest(
-                    action = "add",
-                    section = sectionTitle,
-                    content = content,
-                    pinned = pinned,
-                    isHardRule = if (docId == "profile") isHardRule else null,
-                    checked = if (isTodo) false else null,
-                  ),
-                )
+  // ===== Bottom Sheet: Create New Project / Topic Notebook =====
+  if (createSheetOpen) {
+    var title by remember(createDocKind) { mutableStateOf("") }
+    var summary by remember(createDocKind) { mutableStateOf("") }
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Compact,
+      onDismissRequest = { createSheetOpen = false; createDocKind = null },
+    ) {
+      val kind = createDocKind
+      XopcSheetHeader(
+        title = when (kind) {
+          "project" -> stringResource(R.string.memory_create_project_title)
+          "topic" -> stringResource(R.string.memory_create_topic_title)
+          else -> stringResource(R.string.memory_create_choose_title)
+        },
+        onClose = { createSheetOpen = false; createDocKind = null },
+        onBack = if (kind != null) ({ createDocKind = null }) else null,
+      )
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (kind == null) {
+          val palette = LocalNoteSemanticColors.current
+          NotebookCreateOptionCard(
+            iconRes = R.drawable.action_folder,
+            iconBg = palette.amberBg,
+            iconFg = palette.amberFg,
+            title = stringResource(R.string.memory_create_project_title),
+            subtitle = stringResource(R.string.memory_create_project_desc),
+            onClick = { createDocKind = "project" },
+          )
+          NotebookCreateOptionCard(
+            iconRes = R.drawable.more_notes,
+            iconBg = palette.purpleBg,
+            iconFg = palette.purpleFg,
+            title = stringResource(R.string.memory_create_topic_title),
+            subtitle = stringResource(R.string.memory_create_topic_desc),
+            onClick = { createDocKind = "topic" },
+          )
+        } else {
+          RecessedTextInput(
+            value = title,
+            onValueChange = { title = it.take(80) },
+            placeholder = stringResource(if (kind == "project") R.string.memory_project_name_label else R.string.memory_topic_name_label),
+            singleLine = true,
+          )
+          RecessedTextInput(
+            value = summary,
+            onValueChange = { summary = it.take(200) },
+            placeholder = stringResource(R.string.memory_summary_optional),
+            singleLine = true,
+          )
+          Spacer(Modifier.height(4.dp))
+          Button(
+            enabled = title.isNotBlank() && repository != null,
+            onClick = {
+              val t = title.trim()
+              val s = summary.trim().takeIf { it.isNotEmpty() }
+              createSheetOpen = false
+              createDocKind = null
+              scope.launch {
+                val repo = repository ?: return@launch
+                try {
+                  val created = withContext(Dispatchers.IO) { repo.createDoc(kind, t, s) }
+                  reloadAll(silent = true)
+                  openedDocId = created.docId
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Exception) {
+                  toastText = context.getString(R.string.memory_create_failed)
+                }
               }
-              if (docId == "profile") profileDoc = updated else openedDoc = updated
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_save_failed)
-            }
+            },
+            shape = themedCorners(14),
+            modifier = Modifier.fillMaxWidth().heightIn(min = XopcDesignTokens.ButtonHeightMd),
+          ) {
+            Text(stringResource(R.string.memory_create))
           }
-        }) { Text(stringResource(R.string.memory_save)) }
-      },
-      dismissButton = { TextButton(onClick = { addingTarget = null }) { Text(stringResource(R.string.memory_cancel)) } },
-    )
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
   }
 
-  // Edit Entry Dialog
+  // ===== Bottom Sheet: Add Entry =====
+  addingTarget?.let { (docId, sectionTitle) ->
+    var text by remember(docId, sectionTitle) { mutableStateOf("") }
+    var pinned by remember(docId, sectionTitle) { mutableStateOf(false) }
+    var isHardRule by remember(docId, sectionTitle) { mutableStateOf(false) }
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Medium,
+      onDismissRequest = { addingTarget = null },
+    ) {
+      XopcSheetHeader(
+        title = stringResource(R.string.memory_add_to_section, sectionTitle),
+        onClose = { addingTarget = null },
+      )
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).imePadding(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        RecessedTextInput(
+          value = text,
+          onValueChange = { text = it.take(600) },
+          placeholder = stringResource(R.string.memory_content_label),
+          singleLine = false,
+          minHeight = 112.dp,
+        )
+        EntryOptionsCard(
+          pinned = pinned,
+          onPinnedChange = { pinned = it },
+          showHardRule = docId == "profile",
+          isHardRule = isHardRule,
+          onHardRuleChange = { isHardRule = it },
+        )
+        Button(
+          enabled = text.isNotBlank() && repository != null,
+          onClick = {
+            val content = text.trim()
+            val isCheckable = isGoalsSectionTitle(sectionTitle) || sectionTitle.contains("待办") || sectionTitle.contains("承诺")
+            addingTarget = null
+            scope.launch {
+              val repo = repository ?: return@launch
+              try {
+                val (_, updated) = withContext(Dispatchers.IO) {
+                  repo.patchDoc(
+                    docId,
+                    MemoryPatchRequest(
+                      action = "add",
+                      section = sectionTitle,
+                      content = content,
+                      pinned = pinned,
+                      isHardRule = if (docId == "profile") isHardRule else null,
+                      checked = if (isCheckable) false else null,
+                    ),
+                  )
+                }
+                if (docId == "profile") profileDoc = updated else openedDoc = updated
+                reloadAll(silent = true)
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                toastText = context.getString(R.string.memory_save_failed)
+              }
+            }
+          },
+          shape = themedCorners(14),
+          modifier = Modifier.fillMaxWidth().heightIn(min = XopcDesignTokens.ButtonHeightMd),
+        ) {
+          Text(stringResource(R.string.memory_save))
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+
+  // ===== Bottom Sheet: Edit Entry (with Pin / HardRule / Forget) =====
   editingTarget?.let { (docId, docKind, entry) ->
     var text by remember(entry.entryKey) { mutableStateOf(entry.cleanText) }
     var pinned by remember(entry.entryKey) { mutableStateOf(entry.pinned) }
     var isHardRule by remember(entry.entryKey) { mutableStateOf(entry.isHardRule) }
-    AlertDialog(
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Medium,
       onDismissRequest = { editingTarget = null },
-      title = { Text(stringResource(R.string.memory_edit_title)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(text, { text = it.take(600) }, minLines = 3)
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(pinned, { pinned = it })
-            Text(stringResource(R.string.memory_pin_option), style = MaterialTheme.typography.bodySmall)
-          }
-          if (docKind == "profile") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Checkbox(isHardRule, { isHardRule = it })
-              Text(stringResource(R.string.memory_hard_rule_option), style = MaterialTheme.typography.bodySmall)
-            }
+    ) {
+      XopcSheetHeader(
+        title = stringResource(R.string.memory_edit_title),
+        subtitle = listOfNotNull(androidOriginName(context, entry.origin), entry.entryDate).joinToString(" · "),
+        onClose = { editingTarget = null },
+      )
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).imePadding(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        RecessedTextInput(
+          value = text,
+          onValueChange = { text = it.take(600) },
+          placeholder = stringResource(R.string.memory_content_label),
+          singleLine = false,
+          minHeight = 112.dp,
+        )
+        EntryOptionsCard(
+          pinned = pinned,
+          onPinnedChange = { pinned = it },
+          showHardRule = docKind == "profile",
+          isHardRule = isHardRule,
+          onHardRuleChange = { isHardRule = it },
+        )
+        Row(
+          Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          XopcButton(
+            label = stringResource(R.string.memory_forget),
+            variant = XopcButtonVariant.Danger,
+            enabled = repository != null,
+            onClick = {
+              editingTarget = null
+              scope.launch {
+                val repo = repository ?: return@launch
+                try {
+                  val (receipt, updated) = withContext(Dispatchers.IO) {
+                    repo.patchDoc(docId, MemoryPatchRequest(action = "remove", entryKey = entry.entryKey))
+                  }
+                  if (docId == "profile") profileDoc = updated else openedDoc = updated
+                  toastText = context.getString(R.string.memory_forgotten_notice)
+                  toastRevertId = receipt.revisionId
+                  reloadAll(silent = true)
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Exception) {
+                  toastText = context.getString(R.string.memory_forget_failed)
+                }
+              }
+            },
+          )
+          Button(
+            enabled = text.isNotBlank() && repository != null,
+            onClick = {
+              val content = text.trim()
+              editingTarget = null
+              scope.launch {
+                val repo = repository ?: return@launch
+                try {
+                  val (_, updated) = withContext(Dispatchers.IO) {
+                    repo.patchDoc(
+                      docId,
+                      MemoryPatchRequest(
+                        action = "replace",
+                        content = content,
+                        entryKey = entry.entryKey,
+                        pinned = pinned,
+                        isHardRule = if (docKind == "profile") isHardRule else null,
+                        recordHistory = docKind == "project",
+                      ),
+                    )
+                  }
+                  if (docId == "profile") profileDoc = updated else openedDoc = updated
+                  reloadAll(silent = true)
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Exception) {
+                  toastText = context.getString(R.string.memory_save_failed)
+                }
+              }
+            },
+            shape = themedCorners(14),
+            modifier = Modifier.weight(1f).heightIn(min = XopcDesignTokens.ButtonHeightMd),
+          ) {
+            Text(stringResource(R.string.memory_save))
           }
         }
-      },
-      confirmButton = {
-        TextButton(enabled = text.isNotBlank() && repository != null, onClick = {
-          val content = text.trim()
-          editingTarget = null
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val (_, updated) = withContext(Dispatchers.IO) {
-                repo.patchDoc(
-                  docId,
-                  MemoryPatchRequest(
-                    action = "replace",
-                    content = content,
-                    entryKey = entry.entryKey,
-                    pinned = pinned,
-                    isHardRule = if (docKind == "profile") isHardRule else null,
-                    recordHistory = docKind == "project",
-                  ),
-                )
-              }
-              if (docId == "profile") profileDoc = updated else openedDoc = updated
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_save_failed)
-            }
-          }
-        }) { Text(stringResource(R.string.memory_save)) }
-      },
-      dismissButton = { TextButton(onClick = { editingTarget = null }) { Text(stringResource(R.string.memory_cancel)) } },
-    )
+        Spacer(Modifier.height(12.dp))
+      }
+    }
   }
 
-  // Confirm Delete Notebook Dialog
-  confirmDeleteDoc?.let { targetDoc ->
-    AlertDialog(
-      onDismissRequest = { confirmDeleteDoc = null },
-      title = { Text(stringResource(R.string.memory_delete_doc_title, targetDoc.frontmatter.title)) },
-      text = { Text(stringResource(R.string.memory_delete_doc_message)) },
-      confirmButton = {
-        TextButton(enabled = repository != null, onClick = {
-          confirmDeleteDoc = null
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              withContext(Dispatchers.IO) { repo.deleteDoc(targetDoc.docId) }
-              openedDocId = null
-              toastText = context.getString(R.string.memory_deleted_notice, targetDoc.frontmatter.title)
-              toastRevertId = null
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_delete_failed)
-            }
-          }
-        }) { Text(stringResource(R.string.memory_delete), color = MaterialTheme.colorScheme.error) }
-      },
-      dismissButton = { TextButton(onClick = { confirmDeleteDoc = null }) { Text(stringResource(R.string.memory_cancel)) } },
-    )
-  }
-
-  // Raw Markdown Editor Dialog
+  // ===== Bottom Sheet: Raw Markdown Source Editor =====
   rawEditorDoc?.let { doc ->
     var draft by remember(doc.docId) { mutableStateOf(doc.rawMarkdown) }
-    AlertDialog(
+    XopcBottomSheet(
+      preset = XopcSheetPreset.Large,
       onDismissRequest = { rawEditorDoc = null },
-      title = { Text(doc.relPath, style = MaterialTheme.typography.titleMedium) },
-      text = {
-        OutlinedTextField(
+    ) {
+      XopcSheetHeader(
+        title = doc.relPath,
+        onClose = { rawEditorDoc = null },
+      )
+      Column(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).imePadding(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        RecessedTextInput(
           value = draft,
           onValueChange = { draft = it },
-          textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-          minLines = 10,
-          maxLines = 16,
-          modifier = Modifier.fillMaxWidth().imePadding(),
+          placeholder = "",
+          singleLine = false,
+          minHeight = 260.dp,
+          monospace = true,
+          modifier = Modifier.weight(1f, fill = false),
         )
-      },
-      confirmButton = {
-        TextButton(enabled = repository != null, onClick = {
-          val content = draft
-          rawEditorDoc = null
-          scope.launch {
-            val repo = repository ?: return@launch
-            try {
-              val updated = withContext(Dispatchers.IO) { repo.saveDocRaw(doc.docId, content) }
-              if (doc.docId == "profile") profileDoc = updated else openedDoc = updated
-              reloadAll(silent = true)
-            } catch (e: CancellationException) {
-              throw e
-            } catch (_: Exception) {
-              toastText = context.getString(R.string.memory_save_failed)
+        Button(
+          enabled = repository != null,
+          onClick = {
+            val content = draft
+            rawEditorDoc = null
+            scope.launch {
+              val repo = repository ?: return@launch
+              try {
+                val updated = withContext(Dispatchers.IO) { repo.saveDocRaw(doc.docId, content) }
+                if (doc.docId == "profile") profileDoc = updated else openedDoc = updated
+                reloadAll(silent = true)
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                toastText = context.getString(R.string.memory_save_failed)
+              }
             }
+          },
+          shape = themedCorners(14),
+          modifier = Modifier.fillMaxWidth().heightIn(min = XopcDesignTokens.ButtonHeightMd),
+        ) {
+          Text(stringResource(R.string.memory_save))
+        }
+        Spacer(Modifier.height(12.dp))
+      }
+    }
+  }
+
+  // ===== Confirm Delete Notebook Dialog =====
+  confirmDeleteDoc?.let { targetDoc ->
+    XopcConfirmDialog(
+      onDismiss = { confirmDeleteDoc = null },
+      onConfirm = {
+        confirmDeleteDoc = null
+        scope.launch {
+          val repo = repository ?: return@launch
+          try {
+            withContext(Dispatchers.IO) { repo.deleteDoc(targetDoc.docId) }
+            openedDocId = null
+            toastText = context.getString(R.string.memory_deleted_notice, targetDoc.frontmatter.title)
+            toastRevertId = null
+            reloadAll(silent = true)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            toastText = context.getString(R.string.memory_delete_failed)
           }
-        }) { Text(stringResource(R.string.memory_save)) }
+        }
       },
-      dismissButton = { TextButton(onClick = { rawEditorDoc = null }) { Text(stringResource(R.string.memory_cancel)) } },
+      title = stringResource(R.string.memory_delete_doc_title, targetDoc.frontmatter.title),
+      message = stringResource(R.string.memory_delete_doc_message),
+      confirmLabel = stringResource(R.string.memory_delete),
+      cancelLabel = stringResource(R.string.memory_cancel),
+      destructive = true,
+      confirmEnabled = repository != null,
     )
   }
 }
 
 @Composable
-private fun ToastBanner(text: String, canRevert: Boolean, onRevert: () -> Unit, onDismiss: () -> Unit) {
-  Card(shape = themedCorners(12), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-      if (canRevert) TextButton(onClick = onRevert) { Text(stringResource(R.string.memory_undo)) }
-      TextButton(onClick = onDismiss) { Text(stringResource(R.string.memory_dismiss)) }
+private fun AboutYouTopSearchHeader(
+  query: String,
+  onQueryChange: (String) -> Unit,
+  onClose: () -> Unit,
+) {
+  val focusRequester = remember { FocusRequester() }
+  LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 8.dp)
+      .heightIn(min = XopcDesignTokens.ButtonHeightMd),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    XopcHeaderIconButton(
+      onClick = onClose,
+      modifier = Modifier.testTag("about-you-back"),
+    ) {
+      ActionIcon(R.drawable.action_back, size = XopcDesignTokens.IconHeader, contentDescription = stringResource(R.string.progress_back))
+    }
+    Surface(
+      shape = CircleShape,
+      color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
+      modifier = Modifier.weight(1f).heightIn(min = XopcDesignTokens.ButtonHeightMd),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        ActionIcon(R.drawable.action_search, size = 17.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        BasicTextField(
+          value = query,
+          onValueChange = onQueryChange,
+          singleLine = true,
+          textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+          cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          modifier = Modifier
+            .weight(1f)
+            .focusRequester(focusRequester)
+            .testTag("about-you-search"),
+          decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+              if (query.isEmpty()) {
+                Text(
+                  stringResource(R.string.memory_search_placeholder),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              inner()
+            }
+          },
+        )
+        if (query.isNotEmpty()) {
+          Box(
+            modifier = Modifier
+              .size(28.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.surfaceContainer)
+              .clickable { onQueryChange("") }
+              .testTag("about-you-search-clear"),
+            contentAlignment = Alignment.Center,
+          ) {
+            ActionIcon(R.drawable.action_close, size = 14.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      }
+    }
+    XopcHeaderIconButton(
+      onClick = onClose,
+      modifier = Modifier.testTag("about-you-search-toggle-close"),
+    ) {
+      ActionIcon(R.drawable.action_close, size = XopcDesignTokens.IconHeader, contentDescription = stringResource(R.string.assistant_close))
     }
   }
 }
 
 @Composable
-private fun MemorySectionCard(
-  sectionTitle: String,
-  entries: List<MemoryParsedEntry>,
-  onAdd: (() -> Unit)?,
-  onEdit: (MemoryParsedEntry) -> Unit,
-  onTogglePin: (MemoryParsedEntry) -> Unit,
-  onToggleCheck: ((MemoryParsedEntry) -> Unit)?,
-  onForget: (MemoryParsedEntry) -> Unit,
+private fun HeroPortraitCard(
+  narrativeSummary: String?,
+  quickInput: String,
+  quickBusy: Boolean,
+  canSubmit: Boolean,
+  onQuickInputChange: (String) -> Unit,
+  onSubmit: () -> Unit,
 ) {
-  val context = LocalContext.current
-  Card(shape = themedCorners(16), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
-    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(sectionTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (onAdd != null) TextButton(onClick = onAdd) { Text(stringResource(R.string.memory_section_add)) }
+  val empty = isEmptyNarrative(narrativeSummary)
+  val scheme = MaterialTheme.colorScheme
+  val inputFocusRequester = remember { FocusRequester() }
+  Surface(
+    shape = themedCorners(20),
+    color = scheme.surface,
+    modifier = Modifier.fillMaxWidth().testTag("ai-portrait-card"),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
+          Text(
+            stringResource(R.string.memory_portrait_title),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.primary,
+          )
+        }
+        Text(
+          stringResource(if (empty) R.string.memory_portrait_status_empty else R.string.memory_portrait_status_ready),
+          style = MaterialTheme.typography.labelSmall,
+          color = scheme.onSurfaceVariant,
+        )
       }
-      if (entries.isEmpty()) {
-        Text(stringResource(R.string.memory_section_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      } else {
-        entries.forEachIndexed { idx, entry ->
-          if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-          Row(Modifier.fillMaxWidth().clip(themedCorners(10)).clickable { onEdit(entry) }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
-            if (entry.checked != null && onToggleCheck != null) {
-              Checkbox(checked = entry.checked, onCheckedChange = { onToggleCheck(entry) })
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (entry.pinned) Text(stringResource(R.string.memory_tag_pinned), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                if (entry.isHardRule) Text(stringResource(R.string.memory_tag_hard_rule), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-              }
-              Text(
-                entry.cleanText,
-                style = MaterialTheme.typography.bodyMedium,
-                textDecoration = if (entry.checked == true) TextDecoration.LineThrough else TextDecoration.None,
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+
+      Text(
+        text = if (empty) stringResource(R.string.memory_portrait_empty) else narrativeSummary!!.trim(),
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (empty) scheme.onSurfaceVariant else scheme.onSurface,
+      )
+
+      // Recessed borderless quick-correction capsule
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(CircleShape)
+          .background(scheme.surfaceContainer)
+          .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        BasicTextField(
+          value = quickInput,
+          onValueChange = onQuickInputChange,
+          singleLine = true,
+          textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+          cursorBrush = SolidColor(scheme.primary),
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+          keyboardActions = KeyboardActions(onSend = { if (canSubmit) onSubmit() }),
+          modifier = Modifier.weight(1f).padding(vertical = 5.dp).focusRequester(inputFocusRequester),
+          decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+              if (quickInput.isEmpty()) {
                 Text(
-                  listOfNotNull(androidOriginName(context, entry.origin), entry.entryDate).joinToString(" · "),
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.weight(1f),
+                  stringResource(R.string.memory_quick_correct_placeholder),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(onClick = { onTogglePin(entry) }) {
-                  Text(stringResource(if (entry.pinned) R.string.memory_unpin else R.string.memory_pin), style = MaterialTheme.typography.labelSmall)
+              }
+              inner()
+            }
+          },
+        )
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(if (canSubmit) scheme.primary else scheme.surfaceContainerHigh)
+            .clickable(enabled = canSubmit, onClick = onSubmit),
+          contentAlignment = Alignment.Center,
+        ) {
+          if (quickBusy) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+          } else {
+            ActionIcon(
+              R.drawable.action_arrow_up,
+              size = 16.dp,
+              color = if (canSubmit) scheme.onPrimary else scheme.onSurfaceVariant,
+              contentDescription = stringResource(R.string.memory_quick_correct_submit),
+            )
+          }
+        }
+      }
+
+      if (empty) {
+        val starters = listOf(
+          stringResource(R.string.memory_starter_identity_label) to stringResource(R.string.memory_starter_identity_prompt),
+          stringResource(R.string.memory_starter_style_label) to stringResource(R.string.memory_starter_style_prompt),
+          stringResource(R.string.memory_starter_goal_label) to stringResource(R.string.memory_starter_goal_prompt),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          starters.forEach { (label, prompt) ->
+            Box(
+              modifier = Modifier
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerLow)
+                .clickable {
+                  onQuickInputChange(prompt)
+                  runCatching { inputFocusRequester.requestFocus() }
                 }
-                TextButton(onClick = { onForget(entry) }) {
-                  Text(stringResource(R.string.memory_forget), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+              Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SectionHeadingRow(
+  title: String,
+  countText: String? = null,
+  actionContent: (@Composable () -> Unit)? = null,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Text(
+        title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (!countText.isNullOrBlank()) {
+        Text(
+          countText,
+          style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+        )
+      }
+    }
+    actionContent?.invoke()
+  }
+}
+
+@Composable
+private fun CompactAddIconButton(onClick: () -> Unit, contentDescription: String) {
+  Box(
+    modifier = Modifier
+      .size(28.dp)
+      .clip(CircleShape)
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+      .clickable(onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    ActionIcon(R.drawable.action_add, size = 15.dp, color = MaterialTheme.colorScheme.onSurfaceVariant, contentDescription = contentDescription)
+  }
+}
+
+@Composable
+private fun GoalsFocusSection(
+  entries: List<MemoryParsedEntry>,
+  onAdd: () -> Unit,
+  onEdit: (MemoryParsedEntry) -> Unit,
+  onToggleCheck: (MemoryParsedEntry) -> Unit,
+) {
+  val activeCount = entries.count { it.checked != true }
+  val palette = LocalNoteSemanticColors.current
+  val statusColors = LocalStatusColors.current
+  val scheme = MaterialTheme.colorScheme
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionHeadingRow(
+      title = stringResource(R.string.memory_goals_title),
+      countText = if (entries.isNotEmpty()) stringResource(R.string.memory_goals_active_count, activeCount) else null,
+      actionContent = {
+        CompactAddIconButton(onClick = onAdd, contentDescription = stringResource(R.string.memory_section_add))
+      },
+    )
+    Surface(
+      shape = themedCorners(18),
+      color = scheme.surface,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      if (entries.isEmpty()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onAdd)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Box(
+            modifier = Modifier.size(30.dp).clip(themedCorners(9)).background(palette.amberBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            ActionIcon(R.drawable.more_goals, size = 16.dp, color = palette.amberFg)
+          }
+          Text(
+            stringResource(R.string.memory_goals_empty_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = scheme.onSurfaceVariant)
+        }
+      } else {
+        Column {
+          entries.forEachIndexed { idx, entry ->
+            if (idx > 0) {
+              HorizontalDivider(
+                modifier = Modifier.padding(start = 44.dp, end = 14.dp),
+                thickness = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.5f),
+              )
+            }
+            val done = entry.checked == true
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEdit(entry) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.Top,
+              horizontalArrangement = Arrangement.spacedBy(11.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .padding(top = 2.dp)
+                  .size(20.dp)
+                  .clip(CircleShape)
+                  .background(if (done) statusColors.success else Color.Transparent)
+                  .then(
+                    if (!done) Modifier.border(1.5.dp, scheme.outline, CircleShape) else Modifier,
+                  )
+                  .clickable { onToggleCheck(entry) },
+                contentAlignment = Alignment.Center,
+              ) {
+                if (done) {
+                  ActionIcon(R.drawable.action_check, size = 12.dp, color = scheme.onPrimary)
+                }
+              }
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  entry.cleanText,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = if (done) scheme.onSurfaceVariant else scheme.onSurface,
+                  textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                )
+                EntryBadgesMetaRow(entry)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun UnifiedProfileGroupSection(
+  sections: List<ai.xopc.mobile.gateway.MemoryParsedSection>,
+  onAdd: (String) -> Unit,
+  onEdit: (MemoryParsedEntry) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionHeadingRow(title = stringResource(R.string.memory_profile_group_title))
+    Surface(
+      shape = themedCorners(18),
+      color = scheme.surface,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column {
+        sections.forEachIndexed { secIdx, sec ->
+          if (secIdx > 0) {
+            HorizontalDivider(
+              modifier = Modifier.padding(horizontal = 14.dp),
+              thickness = 0.5.dp,
+              color = scheme.outlineVariant.copy(alpha = 0.5f),
+            )
+          }
+          if (sec.entries.isEmpty()) {
+            val hint = when {
+              sec.title.contains("身份") || sec.title.contains("背景") -> stringResource(R.string.memory_identity_empty_hint)
+              sec.title.contains("偏好") || sec.title.contains("规则") -> stringResource(R.string.memory_preferences_empty_hint)
+              else -> stringResource(R.string.memory_section_empty_hint)
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onAdd(sec.title) }
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                sec.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+              )
+              Spacer(Modifier.weight(1f))
+              Text(
+                hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              ActionIcon(R.drawable.action_add, size = 15.dp, color = scheme.onSurfaceVariant)
+            }
+          } else {
+            Column {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  sec.title,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = scheme.onSurfaceVariant,
+                )
+                CompactAddIconButton(onClick = { onAdd(sec.title) }, contentDescription = stringResource(R.string.memory_section_add))
+              }
+              sec.entries.forEachIndexed { entryIdx, entry ->
+                if (entryIdx > 0) {
+                  HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    thickness = 0.5.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.5f),
+                  )
+                }
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onEdit(entry) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.Top,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(entry.cleanText, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+                    if (entry.pinned || entry.isHardRule) {
+                      EntryBadgesMetaRow(entry, showOrigin = false)
+                    }
+                  }
+                  ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = scheme.onSurfaceVariant)
                 }
               }
             }
@@ -1213,43 +1872,273 @@ private fun MemorySectionCard(
 }
 
 @Composable
-private fun MemoryNotebooksCard(
+private fun EntryBadgesMetaRow(entry: MemoryParsedEntry, showOrigin: Boolean = true) {
+  val context = LocalContext.current
+  val scheme = MaterialTheme.colorScheme
+  val attention = LocalAttentionColors.current
+  val metaText = if (showOrigin) {
+    listOfNotNull(entry.entryDate, androidOriginName(context, entry.origin)).joinToString(" · ")
+  } else ""
+  if (!entry.pinned && !entry.isHardRule && metaText.isEmpty()) return
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    if (entry.pinned) {
+      Box(
+        Modifier
+          .clip(themedCorners(6))
+          .background(scheme.primaryContainer)
+          .padding(horizontal = 6.dp, vertical = 1.dp),
+      ) {
+        Text(stringResource(R.string.memory_tag_pinned), style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+      }
+    }
+    if (entry.isHardRule) {
+      Box(
+        Modifier
+          .clip(themedCorners(6))
+          .background(attention.fill)
+          .padding(horizontal = 6.dp, vertical = 1.dp),
+      ) {
+        Text(stringResource(R.string.memory_tag_hard_rule), style = MaterialTheme.typography.labelSmall, color = attention.foreground)
+      }
+    }
+    if (metaText.isNotEmpty()) {
+      Text(metaText, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+    }
+  }
+}
+
+private data class NotebookRowSpec(
+  val doc: MemoryDocMeta,
+  val kindLabel: String,
+  val iconRes: Int,
+  val iconBg: Color,
+  val iconFg: Color,
+)
+
+@Composable
+private fun MemoryNotebooksSection(
   tree: MemoryTreeResponse,
   onOpenDoc: (String) -> Unit,
-  onCreateProject: () -> Unit,
-  onCreateTopic: () -> Unit,
+  onCreateNew: () -> Unit,
 ) {
-  val projectBadge = stringResource(R.string.memory_badge_project)
-  val topicBadge = stringResource(R.string.memory_badge_topic)
-  val agentBadge = stringResource(R.string.memory_badge_agent)
-  val journalBadge = stringResource(R.string.memory_badge_journal)
-  val docs: List<Pair<MemoryDocMeta, String>> = tree.projects.map { it to projectBadge } +
-    tree.topics.map { it to topicBadge } +
-    tree.agents.map { it to agentBadge } +
-    tree.journals.take(3).map { it to journalBadge }
-  Card(shape = themedCorners(16), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
-    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.memory_notebooks_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        TextButton(onClick = onCreateProject) { Text(stringResource(R.string.memory_add_project)) }
-        TextButton(onClick = onCreateTopic) { Text(stringResource(R.string.memory_add_topic)) }
-      }
-      if (docs.isEmpty()) {
-        Text(stringResource(R.string.memory_notebooks_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  val scheme = MaterialTheme.colorScheme
+  val palette = LocalNoteSemanticColors.current
+  val projectLabel = stringResource(R.string.memory_badge_project)
+  val topicLabel = stringResource(R.string.memory_badge_topic)
+  val agentLabel = stringResource(R.string.memory_badge_agent)
+  val journalLabel = stringResource(R.string.memory_badge_journal)
+
+  val rows = buildList {
+    tree.projects.forEach { add(NotebookRowSpec(it, projectLabel, R.drawable.action_folder, palette.amberBg, palette.amberFg)) }
+    tree.topics.forEach { add(NotebookRowSpec(it, topicLabel, R.drawable.more_notes, palette.purpleBg, palette.purpleFg)) }
+    tree.agents.forEach { add(NotebookRowSpec(it, agentLabel, R.drawable.more_agents, palette.mintBg, palette.mintFg)) }
+    tree.journals.take(3).forEach { add(NotebookRowSpec(it, journalLabel, R.drawable.action_clock, scheme.surfaceContainer, scheme.onSurfaceVariant)) }
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionHeadingRow(
+      title = stringResource(R.string.memory_notebooks_title),
+      countText = if (rows.isNotEmpty()) rows.size.toString() else null,
+      actionContent = {
+        Row(
+          modifier = Modifier
+            .clip(themedCorners(8))
+            .clickable(onClick = onCreateNew)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          ActionIcon(R.drawable.action_add, size = 14.dp, color = scheme.primary)
+          Text(
+            stringResource(R.string.memory_notebooks_new),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.primary,
+          )
+        }
+      },
+    )
+    Surface(
+      shape = themedCorners(18),
+      color = scheme.surface,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      if (rows.isEmpty()) {
+        Text(
+          stringResource(R.string.memory_notebooks_empty),
+          style = MaterialTheme.typography.bodySmall,
+          color = scheme.onSurfaceVariant,
+          modifier = Modifier.padding(16.dp),
+        )
       } else {
-        docs.forEachIndexed { idx, (doc, badge) ->
-          if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-          Row(Modifier.fillMaxWidth().clip(themedCorners(10)).clickable { onOpenDoc(doc.docId) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(doc.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text(badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        Column {
+          rows.forEachIndexed { idx, spec ->
+            if (idx > 0) {
+              HorizontalDivider(
+                modifier = Modifier.padding(start = 60.dp, end = 14.dp),
+                thickness = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.5f),
+              )
+            }
+            val subText = listOfNotNull(spec.kindLabel, spec.doc.summary.takeIf { it.isNotBlank() }).joinToString(" · ")
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenDoc(spec.doc.docId) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Box(
+                modifier = Modifier.size(34.dp).clip(themedCorners(10)).background(spec.iconBg),
+                contentAlignment = Alignment.Center,
+              ) {
+                ActionIcon(spec.iconRes, size = 17.dp, color = spec.iconFg)
               }
-              if (doc.summary.isNotBlank()) {
-                Text(doc.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  spec.doc.title,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.Medium,
+                  color = scheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  subText,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Text(
+                  spec.doc.entryCount.toString(),
+                  style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                  color = scheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+                ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = scheme.onSurfaceVariant)
               }
             }
-            Text(stringResource(R.string.memory_entry_count, doc.entryCount), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DreamingStrip(summary: String) {
+  val scheme = MaterialTheme.colorScheme
+  val palette = LocalNoteSemanticColors.current
+  Surface(
+    shape = themedCorners(14),
+    color = scheme.surface,
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(
+        Modifier.size(30.dp).clip(themedCorners(9)).background(palette.blueBg),
+        contentAlignment = Alignment.Center,
+      ) {
+        ActionIcon(R.drawable.action_lightbulb, size = 15.dp, color = palette.blueFg)
+      }
+      Text(
+        summary,
+        style = MaterialTheme.typography.bodySmall,
+        color = scheme.onSurfaceVariant,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun TimelineRevisionRow(
+  rev: MemoryRevision,
+  expanded: Boolean,
+  canRevert: Boolean,
+  onToggle: () -> Unit,
+  onRevert: () -> Unit,
+) {
+  val context = LocalContext.current
+  val scheme = MaterialTheme.colorScheme
+  val attention = LocalAttentionColors.current
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onToggle)
+      .padding(horizontal = 14.dp, vertical = 13.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.Top,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(rev.summary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = scheme.onSurface)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Box(
+            Modifier.clip(themedCorners(5)).background(scheme.surfaceContainer).padding(horizontal = 6.dp, vertical = 1.dp),
+          ) {
+            Text(androidActorName(context, rev.actor), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+          }
+          Text(
+            rev.docTitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (rev.revertedAt != null) {
+            Box(
+              Modifier.clip(themedCorners(5)).background(attention.fill).padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+              Text(stringResource(R.string.memory_reverted_badge), style = MaterialTheme.typography.labelSmall, color = attention.foreground)
+            }
+          }
+        }
+      }
+      ActionIcon(
+        if (expanded) R.drawable.action_chevron_down else R.drawable.action_chevron_right,
+        size = 14.dp,
+        color = scheme.onSurfaceVariant,
+      )
+    }
+    if (expanded) {
+      AndroidDiffLines(rev.diffUnified)
+      if (canRevert) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+          Box(
+            modifier = Modifier
+              .clip(CircleShape)
+              .background(scheme.primaryContainer)
+              .clickable(onClick = onRevert)
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+          ) {
+            Text(
+              stringResource(R.string.memory_revert_change),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              color = scheme.primary,
+            )
           }
         }
       }
@@ -1261,63 +2150,249 @@ private fun MemoryNotebooksCard(
 private fun MemoryDocDetailContent(
   doc: MemoryParsedDoc?,
   loading: Boolean,
+  refreshing: Boolean,
   loadError: Boolean,
-  topPadding: androidx.compose.ui.unit.Dp,
-  toastText: String?,
-  canRevertToast: Boolean,
-  onRevertToast: () -> Unit,
-  onDismissToast: () -> Unit,
+  topPadding: Dp,
+  bottomPadding: Dp,
+  onRefresh: () -> Unit,
   onRetry: () -> Unit,
   onAddEntry: (String) -> Unit,
   onEditEntry: (MemoryParsedEntry) -> Unit,
-  onTogglePin: (MemoryParsedEntry) -> Unit,
   onToggleCheck: (MemoryParsedEntry) -> Unit,
-  onForgetEntry: (MemoryParsedEntry) -> Unit,
-  onDeleteDoc: () -> Unit,
 ) {
-  LazyColumn(
-    Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 8.dp, bottom = 32.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+  val scheme = MaterialTheme.colorScheme
+  val statusColors = LocalStatusColors.current
+  XopcPullToRefreshBox(
+    isRefreshing = refreshing,
+    onRefresh = onRefresh,
+    modifier = Modifier.fillMaxSize(),
   ) {
-    toastText?.let { bannerText ->
-      item {
-        ToastBanner(bannerText, canRevertToast, onRevert = onRevertToast, onDismiss = onDismissToast)
-      }
-    }
+    LazyColumn(
+      Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 8.dp, bottom = bottomPadding),
+      verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
     if (loading && doc == null) {
       item { XopcListSkeleton(rows = 4) }
     } else if (loadError && doc == null) {
       item {
-        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(stringResource(R.string.memory_doc_load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Button(onClick = onRetry) { Text(stringResource(R.string.memory_retry)) }
-        }
+        XopcErrorState(
+          message = stringResource(R.string.memory_doc_load_failed),
+          retryLabel = stringResource(R.string.memory_retry),
+          onRetry = onRetry,
+        )
       }
     } else if (doc != null) {
       if (doc.frontmatter.summary.isNotBlank()) {
-        item { Text(doc.frontmatter.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item {
+          Text(
+            doc.frontmatter.summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+          )
+        }
       }
       itemsIndexed(doc.sections, key = { idx, sec -> "${sec.title}#$idx" }) { _, sec ->
-        MemorySectionCard(
-          sectionTitle = sec.title,
-          entries = sec.entries,
-          onAdd = if (sec.title == "历史变更") null else { { onAddEntry(sec.title) } },
-          onEdit = onEditEntry,
-          onTogglePin = onTogglePin,
-          onToggleCheck = onToggleCheck,
-          onForget = onForgetEntry,
-        )
-      }
-      if (doc.frontmatter.kind != "profile") {
-        item {
-          Spacer(Modifier.height(4.dp))
-          OutlinedButton(onClick = onDeleteDoc, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.memory_delete_doc), color = MaterialTheme.colorScheme.error)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          SectionHeadingRow(
+            title = sec.title,
+            countText = if (sec.entries.isNotEmpty()) sec.entries.size.toString() else null,
+            actionContent = if (sec.title != "历史变更") ({
+              CompactAddIconButton(onClick = { onAddEntry(sec.title) }, contentDescription = stringResource(R.string.memory_section_add))
+            }) else null,
+          )
+          Surface(
+            shape = themedCorners(18),
+            color = scheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            if (sec.entries.isEmpty()) {
+              Text(
+                stringResource(R.string.memory_section_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable(enabled = sec.title != "历史变更") { onAddEntry(sec.title) }
+                  .padding(14.dp),
+              )
+            } else {
+              Column {
+                sec.entries.forEachIndexed { idx, entry ->
+                  if (idx > 0) {
+                    HorizontalDivider(
+                      modifier = Modifier.padding(horizontal = 14.dp),
+                      thickness = 0.5.dp,
+                      color = scheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                  }
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clickable { onEditEntry(entry) }
+                      .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    if (entry.checked != null) {
+                      val done = entry.checked
+                      Box(
+                        modifier = Modifier
+                          .padding(top = 2.dp)
+                          .size(20.dp)
+                          .clip(CircleShape)
+                          .background(if (done) statusColors.success else Color.Transparent)
+                          .then(if (!done) Modifier.border(1.5.dp, scheme.outline, CircleShape) else Modifier)
+                          .clickable { onToggleCheck(entry) },
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        if (done) ActionIcon(R.drawable.action_check, size = 12.dp, color = scheme.onPrimary)
+                      }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Text(
+                        entry.cleanText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (entry.checked == true) scheme.onSurfaceVariant else scheme.onSurface,
+                        textDecoration = if (entry.checked == true) TextDecoration.LineThrough else TextDecoration.None,
+                      )
+                      EntryBadgesMetaRow(entry)
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
     }
+  }
+  }
+}
+
+@Composable
+private fun NotebookCreateOptionCard(
+  iconRes: Int,
+  iconBg: Color,
+  iconFg: Color,
+  title: String,
+  subtitle: String,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(themedCorners(16))
+      .background(scheme.surfaceContainerLow)
+      .clickable(onClick = onClick)
+      .padding(14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(
+      modifier = Modifier.size(36.dp).clip(themedCorners(10)).background(iconBg),
+      contentAlignment = Alignment.Center,
+    ) {
+      ActionIcon(iconRes, size = 18.dp, color = iconFg)
+    }
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = scheme.onSurface)
+      Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+    }
+    ActionIcon(R.drawable.action_chevron_right, size = 14.dp, color = scheme.onSurfaceVariant)
+  }
+}
+
+@Composable
+private fun EntryOptionsCard(
+  pinned: Boolean,
+  onPinnedChange: (Boolean) -> Unit,
+  showHardRule: Boolean,
+  isHardRule: Boolean,
+  onHardRuleChange: (Boolean) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(themedCorners(14))
+      .background(scheme.surfaceContainerLow),
+  ) {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Column(Modifier.weight(1f)) {
+        Text(stringResource(R.string.memory_pin), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.memory_pin_desc), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+      }
+      XopcSwitch(checked = pinned, onCheckedChange = onPinnedChange)
+    }
+    if (showHardRule) {
+      HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 14.dp),
+        thickness = 0.5.dp,
+        color = scheme.outlineVariant.copy(alpha = 0.5f),
+      )
+      Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Column(Modifier.weight(1f)) {
+          Text(stringResource(R.string.memory_hard_rule_option), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+          Text(stringResource(R.string.memory_hard_rule_desc), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+        XopcSwitch(checked = isHardRule, onCheckedChange = onHardRuleChange)
+      }
+    }
+  }
+}
+
+@Composable
+private fun RecessedTextInput(
+  value: String,
+  onValueChange: (String) -> Unit,
+  placeholder: String,
+  singleLine: Boolean,
+  modifier: Modifier = Modifier,
+  minHeight: Dp = 46.dp,
+  monospace: Boolean = false,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val baseStyle = if (monospace) {
+    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, color = scheme.onSurface)
+  } else {
+    MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface)
+  }
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .heightIn(min = minHeight)
+      .clip(themedCorners(14))
+      .background(scheme.surfaceContainer)
+      .padding(horizontal = 14.dp, vertical = 12.dp),
+    contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+  ) {
+    BasicTextField(
+      value = value,
+      onValueChange = onValueChange,
+      singleLine = singleLine,
+      textStyle = baseStyle,
+      cursorBrush = SolidColor(scheme.primary),
+      modifier = Modifier.fillMaxWidth(),
+      decorationBox = { inner ->
+        Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
+          if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(placeholder, style = baseStyle.copy(color = scheme.onSurfaceVariant))
+          }
+          inner()
+        }
+      },
+    )
   }
 }
 
@@ -1338,7 +2413,7 @@ private fun AndroidDiffLines(diff: String) {
           line,
           style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
           color = fg,
-          modifier = Modifier.fillMaxWidth().background(bg, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+          modifier = Modifier.fillMaxWidth().background(bg, themedCorners(8)).padding(horizontal = 8.dp, vertical = 5.dp),
         )
       }
     }

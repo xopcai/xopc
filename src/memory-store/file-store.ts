@@ -68,6 +68,63 @@ import type {
 const log = createLogger('MemoryFileStore');
 
 const MANAGED_SUBDIRS = ['projects', 'topics', 'agents', 'journal', '.archive'] as const;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuidLike(value: string | undefined): boolean {
+  return Boolean(value && UUID_RE.test(value.trim()));
+}
+
+function lookupProjectDisplayName(candidates: Array<string | undefined>): string | undefined {
+  if (!isXopcDatabaseOpen()) return undefined;
+  const unique = Array.from(new Set(candidates.map((v) => v?.trim()).filter((v): v is string => Boolean(v))));
+  if (unique.length === 0) return undefined;
+  try {
+    const db = getSqliteDatabase();
+    const stmt = db.prepare('SELECT name FROM projects WHERE project_id = ? OR slug = ? LIMIT 1');
+    for (const key of unique) {
+      const row = stmt.get(key, key) as { name?: string } | undefined;
+      const name = row?.name?.trim();
+      if (name) return name;
+    }
+  } catch {
+    // Ignore when projects table is unavailable (e.g. isolated unit tests)
+  }
+  return undefined;
+}
+
+function resolveProjectDocDisplayTitle(
+  currentTitle: string,
+  candidates: Array<string | undefined>,
+): string {
+  const trimmed = currentTitle.trim();
+  const looksOpaque = !trimmed || isUuidLike(trimmed);
+  if (!looksOpaque) return currentTitle;
+  const resolved = lookupProjectDisplayName([trimmed, ...candidates]);
+  if (resolved) return resolved;
+  return trimmed;
+}
+
+function enrichIndexedDocTitle(doc: IndexedMemoryDoc): IndexedMemoryDoc {
+  if (doc.kind !== 'project') return doc;
+  const resolved = resolveProjectDocDisplayTitle(doc.title, [doc.projectId, doc.scopeId]);
+  return resolved === doc.title ? doc : { ...doc, title: resolved };
+}
+
+function enrichParsedDocTitle(doc: ParsedMemoryDoc): ParsedMemoryDoc {
+  if (doc.frontmatter.kind !== 'project') return doc;
+  const resolved = resolveProjectDocDisplayTitle(doc.frontmatter.title, [
+    doc.frontmatter.projectId,
+    doc.frontmatter.scopeId,
+  ]);
+  if (resolved === doc.frontmatter.title) return doc;
+  return {
+    ...doc,
+    frontmatter: {
+      ...doc.frontmatter,
+      title: resolved,
+    },
+  };
+}
 
 let singleton: { rootDir: string; store: MemoryFileStore } | undefined;
 
@@ -304,12 +361,12 @@ export class MemoryFileStore {
 
   listDocs(options?: { includeArchive?: boolean }): IndexedMemoryDoc[] {
     this.ensureInitialized();
-    return listIndexedDocs({ includeArchive: options?.includeArchive });
+    return listIndexedDocs({ includeArchive: options?.includeArchive }).map(enrichIndexedDocTitle);
   }
 
   getTree(): MemoryTreeResponse {
     this.ensureInitialized();
-    const docs = listIndexedDocs({ includeArchive: true });
+    const docs = listIndexedDocs({ includeArchive: true }).map(enrichIndexedDocTitle);
     const profile = docs.find((d) => d.kind === 'profile') ?? null;
     const projects = docs.filter((d) => d.kind === 'project');
     const topics = docs.filter((d) => d.kind === 'topic');
@@ -344,7 +401,7 @@ export class MemoryFileStore {
     if (!existsSync(fullPath)) return undefined;
     const raw = readFileSync(fullPath, 'utf8');
     const mtimeMs = Math.floor(statSync(fullPath).mtimeMs);
-    return parseMemoryDocument(relPath, raw, mtimeMs);
+    return enrichParsedDocTitle(parseMemoryDocument(relPath, raw, mtimeMs));
   }
 
   readDocByPath(relPath: string): ParsedMemoryDoc | undefined {
@@ -353,7 +410,7 @@ export class MemoryFileStore {
     if (!existsSync(fullPath)) return undefined;
     const raw = readFileSync(fullPath, 'utf8');
     const mtimeMs = Math.floor(statSync(fullPath).mtimeMs);
-    return parseMemoryDocument(relPath, raw, mtimeMs);
+    return enrichParsedDocTitle(parseMemoryDocument(relPath, raw, mtimeMs));
   }
 
   readProfile(): ParsedMemoryDoc {
@@ -385,7 +442,8 @@ export class MemoryFileStore {
     if (trimmed.startsWith('project:')) {
       const rawName = trimmed.slice('project:'.length).trim();
       const slug = slugifyDocName(rawName);
-      return { relPath: `projects/${slug}.md`, kind: 'project', title: rawName || slug, scopeType: 'project', scopeId: slug };
+      const displayTitle = resolveProjectDocDisplayTitle(rawName || slug, [rawName, slug]);
+      return { relPath: `projects/${slug}.md`, kind: 'project', title: displayTitle || rawName || slug, scopeType: 'project', scopeId: slug };
     }
     if (trimmed.startsWith('topic:')) {
       const rawName = trimmed.slice('topic:'.length).trim();
@@ -440,15 +498,21 @@ export class MemoryFileStore {
     return this.withFileLock(relPath, () => {
       const fullPath = this.resolveSafePath(relPath);
       if (existsSync(fullPath)) {
-        return parseMemoryDocument(relPath, readFileSync(fullPath, 'utf8'), Math.floor(statSync(fullPath).mtimeMs));
+        return enrichParsedDocTitle(
+          parseMemoryDocument(relPath, readFileSync(fullPath, 'utf8'), Math.floor(statSync(fullPath).mtimeMs)),
+        );
       }
       const scopeType: MemoryScopeType = input.kind === 'project' ? 'project' : input.kind === 'agent' ? 'agent' : 'global';
       const scopeId = input.kind === 'project' ? (input.projectId || slug) : input.kind === 'agent' ? (input.agentId || slug) : '';
       const scope = scopeType === 'global' ? 'global' : `${scopeType}:${scopeId}`;
       const docId = `${input.kind}-${slug}`;
+      const baseTitle = input.title.trim() || slug;
+      const resolvedTitle = input.kind === 'project'
+        ? resolveProjectDocDisplayTitle(baseTitle, [input.projectId, slug])
+        : baseTitle;
       const raw = buildNewDocMarkdown({
         id: docId,
-        title: input.title.trim() || slug,
+        title: resolvedTitle,
         kind: input.kind,
         scope,
         scopeType,
@@ -1065,7 +1129,11 @@ export class MemoryFileStore {
 
   listRevisions(options?: { docId?: string; batchId?: string; limit?: number; beforeCreatedAt?: number }): MemoryRevision[] {
     this.ensureInitialized();
-    return listMemoryRevisions(options);
+    return listMemoryRevisions(options).map((rev) => {
+      if (!isUuidLike(rev.docTitle)) return rev;
+      const resolved = lookupProjectDisplayName([rev.docTitle]);
+      return resolved ? { ...rev, docTitle: resolved } : rev;
+    });
   }
 
   search(
@@ -1080,7 +1148,11 @@ export class MemoryFileStore {
     },
   ): MemorySearchHit[] {
     this.ensureInitialized();
-    return searchMemoryEntries(query, options);
+    return searchMemoryEntries(query, options).map((hit) => {
+      if (!isUuidLike(hit.docTitle)) return hit;
+      const resolved = lookupProjectDisplayName([hit.docTitle]);
+      return resolved ? { ...hit, docTitle: resolved } : hit;
+    });
   }
 
   recordFeedback(entryKey: string, docId: string, feedback: 'helpful' | 'irrelevant'): void {

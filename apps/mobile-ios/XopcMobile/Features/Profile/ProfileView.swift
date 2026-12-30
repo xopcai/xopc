@@ -52,10 +52,25 @@ struct AssistantSettingsRow: View {
     }
 }
 
+private let defaultGoalsSectionTitle = "当前重点与目标"
+
+private func isGoalsSectionTitle(_ title: String) -> Bool {
+    let lower = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return lower.contains("目标") || lower.contains("重点") || lower.contains("goal") || lower.contains("focus")
+}
+
+private func isEmptyPortraitNarrative(_ narrative: String?) -> Bool {
+    let trimmed = narrative?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty
+        || trimmed.contains("还没有足够的了解")
+        || trimmed.lowercased().hasPrefix("not enough context yet")
+}
+
 struct UserUnderstandingView: View {
     let configuration: GatewayConfiguration
     var initialDocId: String?
     var initialSection: Int?
+    var focusGoals = false
     @Environment(\.mobileTheme) private var theme
     @AppStorage("navigation.memory-v2") private var savedSection = 0
     private var section: Int {
@@ -76,18 +91,21 @@ struct UserUnderstandingView: View {
     // Quick correction ("AI 眼中的你" 一句话修正)
     @State private var quickInput = ""
     @State private var quickBusy = false
+    @FocusState private var quickInputFocused: Bool
     @State private var toastText: String?
     @State private var toastRevertId: String?
+    @State private var didScrollToGoals = false
 
-    // Global Search
+    // Top-expanded global search
     @State private var searchOpen = false
     @State private var searchQuery = ""
     @State private var searchHits: [MemorySearchHit] = []
     @State private var searching = false
     @State private var searchError = false
+    @FocusState private var searchFocused: Bool
 
     // Sheets
-    @State private var createKind: String?
+    @State private var createSheetOpen = false
     @State private var editingEntry: MemoryParsedEntry?
     @State private var addingSection: String?
     @State private var rawEditorOpen = false
@@ -99,14 +117,37 @@ struct UserUnderstandingView: View {
     @State private var appliedInitialParams = false
 
     var body: some View {
-        TabView(selection: Binding(get: { section }, set: { selectSection($0) })) {
-            ForEach(0 ... 2, id: \.self) { page in
-                memoryPage(page).tag(page)
+        ZStack(alignment: .bottom) {
+            TabView(selection: Binding(get: { section }, set: { selectSection($0) })) {
+                ForEach(0 ... 2, id: \.self) { page in
+                    memoryPage(page).tag(page)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(theme.canvas.ignoresSafeArea())
+            .accessibilityIdentifier("about-you-pager")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if searchOpen {
+                    topSearchBar
+                }
+            }
+
+            if let toastText {
+                MobileUndoBar(
+                    message: toastText,
+                    undoLabel: toastRevertId != nil ? "撤销" : "关闭"
+                ) {
+                    if let revId = toastRevertId {
+                        Task { await revert(revId) }
+                    } else {
+                        self.toastText = nil
+                        toastRevertId = nil
+                    }
+                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 14)
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(theme.canvas.ignoresSafeArea())
-        .accessibilityIdentifier("about-you-pager")
         .mobilePageTitle(Text("记忆")) {
             MobilePageTitleMenu(options: [
                 SegmentOption(id: 0, title: "关于你", accessibilityID: "about-you-tab-overview"),
@@ -114,27 +155,55 @@ struct UserUnderstandingView: View {
                 SegmentOption(id: 2, title: "设置", accessibilityID: "about-you-tab-settings")
             ], selected: section, identifier: "about-you-menu", onSelect: selectSection)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            PageBottomSearchBar(
-                "搜索全部记忆本",
-                expanded: $searchOpen,
-                query: $searchQuery,
-                maxLength: 100,
-                openID: "about-you-search-toggle",
-                inputID: "about-you-search",
-                clearID: "about-you-search-clear",
-                closeID: "about-you-search-toggle-close"
-            )
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if searchOpen {
+                    MobileHeaderIconButton("关闭搜索", systemImage: "xmark") {
+                        closeSearch()
+                    }
+                    .accessibilityIdentifier("about-you-search-toggle-close")
+                } else {
+                    MobileHeaderIconButton("搜索全部记忆本", systemImage: "magnifyingglass") {
+                        searchOpen = true
+                        searchFocused = true
+                    }
+                    .accessibilityIdentifier("about-you-search-toggle")
+                }
+                Menu {
+                    if profileDoc != nil {
+                        Button {
+                            rawEditorOpen = true
+                        } label: {
+                            Label("查看 / 编辑原文", systemImage: "doc.plaintext")
+                        }
+                    }
+                    Button {
+                        Task { await runConsolidate() }
+                    } label: {
+                        Label("立即整理记忆", systemImage: "sparkles")
+                    }
+                    .disabled(consolidating)
+                    Button {
+                        selectSection(2)
+                    } label: {
+                        Label("记忆与隐私设置", systemImage: "slider.horizontal.3")
+                    }
+                } label: {
+                    MobileHeaderIconLabel(systemImage: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("about-you-more")
+            }
         }
         .mobileSearchBack(searchOpen || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            searchOpen = false
-            searchQuery = ""
+            closeSearch()
         }
         .task(id: configuration) {
             if !appliedInitialParams {
                 appliedInitialParams = true
                 if let initialSection, (0 ... 2).contains(initialSection) {
                     savedSection = initialSection
+                } else if focusGoals {
+                    savedSection = 0
                 }
                 if let initialDocId, !initialDocId.isEmpty, initialDocId != "profile" {
                     deepLinkedDocId = initialDocId
@@ -163,24 +232,36 @@ struct UserUnderstandingView: View {
                 searchError = false
                 return
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
             await performSearch(trimmed)
         }
-        .sheet(isPresented: Binding(get: { createKind != nil }, set: {
-            if !$0 {
-                createKind = nil
-            }
-        })) {
-            if let kind = createKind {
-                MemoryCreateDocSheet(configuration: configuration, kind: kind) {
-                    await refreshAll()
+        .task(id: toastText) {
+            guard toastText != nil else { return }
+            try? await Task.sleep(for: .seconds(4.5))
+            guard !Task.isCancelled else { return }
+            toastText = nil
+            toastRevertId = nil
+        }
+        .sheet(isPresented: $createSheetOpen) {
+            MemoryCreateDocSheet(configuration: configuration) { createdId in
+                await refreshAll()
+                if let createdId {
+                    deepLinkedDocId = createdId
                 }
-                .mobileSheetPreset(.medium)
             }
+            .mobileSheetPreset(.compact)
         }
         .sheet(item: $editingEntry) { entry in
-            MemoryEntryEditSheet(configuration: configuration, docId: "profile", docKind: "profile", entry: entry) {
+            MemoryEntryEditSheet(
+                configuration: configuration,
+                docId: "profile",
+                docKind: "profile",
+                entry: entry,
+                onForget: {
+                    await removeEntry(docId: "profile", entry: entry)
+                }
+            ) {
                 await refreshAll()
             }
             .mobileSheetPreset(.medium)
@@ -207,52 +288,82 @@ struct UserUnderstandingView: View {
         }
     }
 
+    private func closeSearch() {
+        searchFocused = false
+        searchOpen = false
+        searchQuery = ""
+    }
+
+    private var topSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(theme.secondary)
+            TextField("搜索全部记忆本…", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .accessibilityIdentifier("about-you-search")
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("about-you-search-clear")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(theme.panel, in: Capsule())
+        .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+        .padding(.vertical, 6)
+        .background(
+            LinearGradient(
+                colors: [theme.canvas, theme.canvas.opacity(0.92), theme.canvas.opacity(0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
     private func memoryPage(_ page: Int) -> some View {
-        List {
-            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                searchResultsSection
-            } else {
-                if let toastText {
-                    Section {
-                        HStack(spacing: 10) {
-                            Text(toastText).font(.subheadline)
-                            Spacer()
-                            if let revId = toastRevertId {
-                                Button("撤销") { Task { await revert(revId) } }
-                                    .font(.subheadline.weight(.medium))
+        ScrollViewReader { proxy in
+            List {
+                if searchOpen || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    searchResultsSection
+                } else {
+                    if page == 0 {
+                        aboutYouPage
+                    } else if page == 1 {
+                        timelinePage
+                    } else {
+                        settingsPage
+                    }
+                    if page == 0, loadError {
+                        Section {
+                            MobileErrorView(message: "内容暂时无法读取，请下拉重试", retryLabel: "重试") {
+                                Task { await refreshAll() }
                             }
-                            Button {
-                                self.toastText = nil
-                                toastRevertId = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("关闭提示")
                         }
                     }
                 }
-                if page == 0 {
-                    aboutYouPage
-                } else if page == 1 {
-                    timelinePage
-                } else {
-                    settingsPage
-                }
-                if page == 0, loadError {
-                    Section {
-                        Text("内容暂时无法读取，请下拉重试").foregroundStyle(.secondary)
-                        Button("重试") { Task { await refreshAll() } }
-                    }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .listSectionSpacing(16)
+            .refreshable { await refreshAll() }
+            .onChange(of: profileDoc != nil) { _, ready in
+                if ready, focusGoals, !didScrollToGoals, page == 0 {
+                    didScrollToGoals = true
+                    proxy.scrollTo("goals-section", anchor: .top)
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .listSectionSpacing(12)
-        .refreshable { await refreshAll() }
     }
 }
 
@@ -494,19 +605,21 @@ private extension UserUnderstandingView {
 
 private extension UserUnderstandingView {
     private var searchResultsSection: some View {
-        Section(searching ? "正在检索…" : "匹配结果（\(searchHits.count)）") {
-            if searching {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Section(trimmed.isEmpty ? "" : (searching ? "正在检索…" : "匹配结果（\(searchHits.count)）")) {
+            if trimmed.isEmpty {
+                Text("输入关键词，检索个人画像、目标与全部记忆本")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondary)
+            } else if searching {
                 MemorySkeletonRows()
             } else if searchError {
-                Text("搜索失败，请稍后重试").foregroundStyle(.secondary)
+                Text("搜索失败，请稍后重试").foregroundStyle(theme.secondary)
                 Button("重试") {
-                    let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmedQuery.isEmpty {
-                        Task { await performSearch(trimmedQuery) }
-                    }
+                    Task { await performSearch(trimmed) }
                 }
             } else if searchHits.isEmpty {
-                Text("未找到相关记忆").foregroundStyle(.secondary)
+                Text("未找到相关记忆").foregroundStyle(theme.secondary)
             } else {
                 ForEach(searchHits) { hit in
                     NavigationLink {
@@ -515,9 +628,10 @@ private extension UserUnderstandingView {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(hit.docTitle) · \(hit.sectionTitle)")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.action)
                             Text(hit.cleanText)
-                                .font(.body)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.foreground)
                                 .lineLimit(3)
                         }
                         .padding(.vertical, 2)
@@ -532,149 +646,347 @@ private extension UserUnderstandingView {
         if loading, profileDoc == nil {
             MemorySkeletonRows()
         } else if let profileDoc {
+            let portraitEmpty = isEmptyPortraitNarrative(profileDoc.narrativeSummary)
+            let canQuickSubmit = !quickBusy && !quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+            // 1. Calm Hero Portrait Card + Recessed Borderless Quick Composer
             Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("AI 眼中的你", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.action)
-                    Text(profileDoc.narrativeSummary ?? "还没有足够的了解，可以在下方直接用一句话介绍自己或修正偏好。")
-                        .font(.body)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(theme.action)
+                                .frame(width: 7, height: 7)
+                            Text("AI 眼中的你")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.action)
+                        }
+                        Spacer()
+                        Text(portraitEmpty ? "尚未建立" : "已沉淀")
+                            .font(.caption2)
+                            .foregroundStyle(theme.tertiary)
+                    }
+
+                    Text(portraitEmpty
+                         ? "助手会随日常对话记住你的习惯与关注点；你也可以在下方直接说一句，让它先认识你。"
+                         : (profileDoc.narrativeSummary ?? ""))
+                        .font(.subheadline)
+                        .foregroundStyle(portraitEmpty ? theme.secondary : theme.foreground)
                         .lineSpacing(4)
-                    Divider()
+
                     HStack(spacing: 8) {
-                        TextField("一句话修正，如“叫我 Alex，回答先给结论”", text: $quickInput)
+                        TextField("说说怎么称呼你，或偏好、当前目标…", text: $quickInput)
                             .textFieldStyle(.plain)
                             .font(.subheadline)
+                            .focused($quickInputFocused)
                             .submitLabel(.send)
                             .onSubmit { Task { await submitQuickCorrect() } }
                         Button {
                             Task { await submitQuickCorrect() }
                         } label: {
-                            if quickBusy {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("修正").font(.subheadline.weight(.medium))
+                            Group {
+                                if quickBusy {
+                                    ProgressView().controlSize(.mini).tint(theme.onAction)
+                                } else {
+                                    Image(systemName: "arrow.up")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(canQuickSubmit ? theme.onAction : theme.secondary)
+                                }
+                            }
+                            .frame(width: 30, height: 30)
+                            .background(canQuickSubmit ? theme.action : theme.active, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canQuickSubmit)
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 5)
+                    .padding(.vertical, 5)
+                    .background(theme.input, in: Capsule())
+
+                    if portraitEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                starterChip("+ 称呼与角色", prompt: "叫我 ")
+                                starterChip("+ 回答风格", prompt: "回答先给结论，尽量简洁直接")
+                                starterChip("+ 当前目标", prompt: "近期目标：")
                             }
                         }
-                        .disabled(quickBusy || quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .padding(.vertical, 4)
             }
+            .listRowBackground(theme.panel)
 
             let visibleSections = profileDoc.sections.filter {
-                $0.title != "AI 眼中的你" && $0.title.lowercased() != "about you"
+                $0.title != "AI 眼中的你" && $0.title.lowercased() != "about you" && $0.title != "历史变更"
             }
-            ForEach(visibleSections) { sec in
-                Section {
-                    if sec.entries.isEmpty {
-                        Text("暂无条目").font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        ForEach(sec.entries) { entry in
-                            MemoryEntryCardRow(entry: entry, onToggleCheck: entry.checked == nil ? nil : {
-                                Task { await toggleCheck(docId: "profile", entry: entry) }
-                            }) {
-                                editingEntry = entry
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button("遗忘", role: .destructive) {
-                                    Task { await removeEntry(docId: "profile", entry: entry) }
-                                }
-                                Button(entry.pinned ? "取消置顶" : "置顶") {
-                                    Task { await togglePin(docId: "profile", entry: entry) }
-                                }
-                                .tint(.blue)
-                            }
-                        }
-                    }
-                    if sec.title != "历史变更" {
-                        Button {
-                            addingSection = sec.title
-                        } label: {
-                            Label("添加到「\(sec.title)」", systemImage: "plus")
-                                .font(.subheadline)
-                        }
-                    }
-                } header: {
-                    Text(sec.title)
-                }
+            let goalsSection = visibleSections.first { isGoalsSectionTitle($0.title) }
+            let goalsTitle = goalsSection?.title ?? defaultGoalsSectionTitle
+            let goalsEntries = goalsSection?.entries ?? []
+            let profileSections = visibleSections.filter { $0.id != goalsSection?.id }
+
+            // 2. Elevated Focus & Goals Section
+            goalsFocusSection(title: goalsTitle, entries: goalsEntries)
+                .id("goals-section")
+
+            // 3. Unified Personal Profile Grouped Card (Collapses empty sections!)
+            if !profileSections.isEmpty {
+                unifiedProfileSection(profileSections)
             }
 
+            // 4. Zero-Overflow 3-Column Memory Notebooks Section
             if let tree {
                 notebooksSection(tree)
             }
+        }
+    }
 
-            Section {
+    private func starterChip(_ label: LocalizedStringKey, prompt: String) -> some View {
+        Button {
+            quickInput = prompt
+            quickInputFocused = true
+        } label: {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(theme.grouped, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func goalsFocusSection(title: String, entries: [MemoryParsedEntry]) -> some View {
+        let activeCount = entries.filter { $0.checked != true }.count
+        return Section {
+            if entries.isEmpty {
                 Button {
-                    rawEditorOpen = true
+                    addingSection = title
                 } label: {
-                    Label("查看 / 编辑 Markdown 原文", systemImage: "doc.plaintext")
+                    HStack(spacing: 10) {
+                        Image(systemName: "target")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.warningForeground)
+                            .frame(width: 30, height: 30)
+                            .background(theme.warningFill, in: .rect(cornerRadius: theme.corner(9)))
+                        Text("写下近期最想推进的事，助手会持续留意进展")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+            } else {
+                ForEach(entries) { entry in
+                    MemoryEntryCardRow(
+                        entry: entry,
+                        showCheckbox: true,
+                        onToggleCheck: {
+                            Task { await toggleCheck(docId: "profile", entry: entry) }
+                        }
+                    ) {
+                        editingEntry = entry
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button("遗忘", role: .destructive) {
+                            Task { await removeEntry(docId: "profile", entry: entry) }
+                        }
+                        Button(entry.pinned ? "取消置顶" : "置顶") {
+                            Task { await togglePin(docId: "profile", entry: entry) }
+                        }
+                        .tint(theme.action)
+                    }
                 }
             }
+        } header: {
+            HStack {
+                HStack(spacing: 6) {
+                    Text("当前目标")
+                    if !entries.isEmpty {
+                        Text("\(activeCount) 进行中")
+                            .font(.caption2)
+                            .foregroundStyle(theme.tertiary)
+                            .monospacedDigit()
+                    }
+                }
+                Spacer()
+                Button {
+                    addingSection = title
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(theme.input, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("添加目标")
+            }
+            .textCase(nil)
         }
+        .listRowBackground(theme.panel)
+    }
+
+    private func unifiedProfileSection(_ sections: [MemoryParsedSection]) -> some View {
+        Section {
+            ForEach(sections) { sec in
+                if sec.entries.isEmpty {
+                    let hint: String = if sec.title.contains("身份") || sec.title.contains("背景") {
+                        "如称呼、职业、常用设备"
+                    } else if sec.title.contains("偏好") || sec.title.contains("规则") {
+                        "如回答风格、硬性约束"
+                    } else {
+                        "点击添加"
+                    }
+                    Button {
+                        addingSection = sec.title
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(sec.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(theme.foreground)
+                            Spacer()
+                            Text(hint)
+                                .font(.caption)
+                                .foregroundStyle(theme.tertiary)
+                                .lineLimit(1)
+                            Image(systemName: "plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    HStack {
+                        Text(sec.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondary)
+                        Spacer()
+                        Button {
+                            addingSection = sec.title
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.secondary)
+                                .frame(width: 24, height: 24)
+                                .background(theme.input, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(sec.entries) { entry in
+                        MemoryEntryCardRow(entry: entry, showOrigin: false) {
+                            editingEntry = entry
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("遗忘", role: .destructive) {
+                                Task { await removeEntry(docId: "profile", entry: entry) }
+                            }
+                            Button(entry.pinned ? "取消置顶" : "置顶") {
+                                Task { await togglePin(docId: "profile", entry: entry) }
+                            }
+                            .tint(theme.action)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("个人档案").textCase(nil)
+        }
+        .listRowBackground(theme.panel)
     }
 
     private struct MemoryNotebook {
         let document: MemoryDocMeta
         let icon: String
         let badge: String
+        let iconBg: Color
+        let iconFg: Color
     }
 
     @ViewBuilder
     private func notebooksSection(_ tree: MemoryTreeResponse) -> some View {
-        let allDocs = tree.projects.map { MemoryNotebook(document: $0, icon: "folder", badge: "项目") }
-            + tree.topics.map { MemoryNotebook(document: $0, icon: "tag", badge: "主题") }
-            + tree.agents.map { MemoryNotebook(document: $0, icon: "cpu", badge: "助手") }
-            + tree.journals.prefix(3).map { MemoryNotebook(document: $0, icon: "calendar", badge: "日志") }
+        let allDocs = tree.projects.map {
+            MemoryNotebook(document: $0, icon: "folder", badge: "项目", iconBg: theme.warningFill, iconFg: theme.warningForeground)
+        } + tree.topics.map {
+            MemoryNotebook(document: $0, icon: "tag", badge: "主题", iconBg: theme.accentSoft, iconFg: theme.action)
+        } + tree.agents.map {
+            MemoryNotebook(document: $0, icon: "cpu", badge: "助手", iconBg: theme.successSoft, iconFg: theme.success)
+        } + tree.journals.prefix(3).map {
+            MemoryNotebook(document: $0, icon: "calendar", badge: "日志", iconBg: theme.input, iconFg: theme.secondary)
+        }
 
         Section {
             if allDocs.isEmpty {
-                Text("还没有项目或主题记忆本").font(.subheadline).foregroundStyle(.secondary)
+                Text("还没有项目或主题记忆本")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondary)
             } else {
                 ForEach(allDocs, id: \.document.docId) { notebook in
                     notebookRow(notebook)
                 }
             }
+        } header: {
             HStack {
-                Button { createKind = "project" } label: {
-                    Label("新建项目记忆", systemImage: "folder.badge.plus").font(.subheadline)
+                HStack(spacing: 6) {
+                    Text("记忆本")
+                    if !allDocs.isEmpty {
+                        Text("\(allDocs.count)")
+                            .font(.caption2)
+                            .foregroundStyle(theme.tertiary)
+                            .monospacedDigit()
+                    }
                 }
                 Spacer()
-                Button { createKind = "topic" } label: {
-                    Label("新建主题", systemImage: "plus").font(.subheadline)
+                Button {
+                    createSheetOpen = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus").font(.caption.weight(.semibold))
+                        Text("新建").font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(theme.action)
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.borderless)
-        } header: {
-            Text("我的记忆本")
+            .textCase(nil)
         }
+        .listRowBackground(theme.panel)
     }
 
     private func notebookRow(_ notebook: MemoryNotebook) -> some View {
         let doc = notebook.document
+        let subtitle = doc.summary.isEmpty ? notebook.badge : "\(notebook.badge) · \(doc.summary)"
         return NavigationLink {
             MemoryDocumentDetailView(configuration: configuration, docId: doc.docId, initialTitle: doc.title)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: notebook.icon)
-                    .foregroundStyle(theme.action)
-                    .frame(width: 22)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(notebook.iconFg)
+                    .frame(width: 34, height: 34)
+                    .background(notebook.iconBg, in: .rect(cornerRadius: theme.corner(10)))
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(doc.title).font(.body.weight(.medium))
-                        Text(notebook.badge)
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.secondary)
-                    }
-                    if !doc.summary.isEmpty {
-                        Text(doc.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    Text(doc.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
                 }
-                Spacer()
-                Text("\(doc.entryCount)").font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(doc.entryCount)")
+                    .font(.caption)
+                    .foregroundStyle(theme.tertiary)
+                    .monospacedDigit()
             }
             .padding(.vertical, 2)
         }
@@ -683,23 +995,35 @@ private extension UserUnderstandingView {
     @ViewBuilder
     private var timelinePage: some View {
         if let summary = tree?.lastDreamingSummary, !summary.isEmpty {
-            Section("最近整理") {
-                Text(summary).font(.subheadline).foregroundStyle(.secondary)
+            Section {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.action)
+                        .frame(width: 28, height: 28)
+                        .background(theme.accentSoft, in: .rect(cornerRadius: theme.corner(8)))
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .listRowBackground(theme.panel)
         }
         if loading, !revisionsLoaded {
             MemorySkeletonRows()
         } else if loadError || revisionsError, revisions.isEmpty {
             Section {
-                Text("暂时无法读取变更动态，请重试").foregroundStyle(.secondary)
-                Button("重试") { Task { await loadRevisions() } }
+                MobileErrorView(message: "暂时无法读取变更动态，请重试", retryLabel: "重试") {
+                    Task { await loadRevisions() }
+                }
             }
         } else if revisions.isEmpty {
             Section {
                 ContentUnavailableView("暂无记忆变更动态", systemImage: "clock")
             }
         } else {
-            Section("变更记录") {
+            Section {
                 ForEach(revisions) { rev in
                     let expanded = expandedRevisionIDs.contains(rev.revisionId)
                     VStack(alignment: .leading, spacing: 8) {
@@ -711,14 +1035,35 @@ private extension UserUnderstandingView {
                             }
                         } label: {
                             HStack(alignment: .top, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(rev.summary).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                    Text("\(rev.docTitle) · \(actorDisplayName(rev.actor))")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(rev.summary)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(theme.foreground)
+                                    HStack(spacing: 6) {
+                                        Text(actorDisplayName(rev.actor))
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(theme.input, in: .rect(cornerRadius: theme.corner(5)))
+                                            .foregroundStyle(theme.secondary)
+                                        Text(rev.docTitle)
+                                            .font(.caption)
+                                            .foregroundStyle(theme.secondary)
+                                            .lineLimit(1)
+                                        if rev.revertedAt != nil {
+                                            Text("已还原")
+                                                .font(.caption2.weight(.medium))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1)
+                                                .background(theme.warningFill, in: .rect(cornerRadius: theme.corner(5)))
+                                                .foregroundStyle(theme.warningForeground)
+                                        }
+                                    }
                                 }
                                 Spacer()
-                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.tertiary)
                             }
                         }
                         .buttonStyle(.plain)
@@ -726,23 +1071,33 @@ private extension UserUnderstandingView {
                         if expanded {
                             MemoryDiffLinesView(diff: rev.diffUnified)
                             if rev.revertedAt == nil, rev.action != "revert" {
-                                Button {
-                                    Task { await revert(rev.revisionId) }
-                                } label: {
-                                    if revertingID == rev.revisionId {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Label("还原此更改", systemImage: "arrow.uturn.backward")
-                                            .font(.caption.weight(.medium))
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        Task { await revert(rev.revisionId) }
+                                    } label: {
+                                        if revertingID == rev.revisionId {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Text("还原此更改")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(theme.action)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(theme.accentSoft, in: Capsule())
+                                        }
                                     }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.bordered)
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
                 }
+            } header: {
+                Text("变更记录").textCase(nil)
             }
+            .listRowBackground(theme.panel)
         }
     }
 
@@ -752,54 +1107,106 @@ private extension UserUnderstandingView {
             MemorySkeletonRows()
         } else if settingsError, settings == nil {
             Section {
-                Text("暂时无法读取记忆设置，请重试").foregroundStyle(.secondary)
-                Button("重试") { Task { await loadSettings() } }
+                MobileErrorView(message: "暂时无法读取记忆设置，请重试", retryLabel: "重试") {
+                    Task { await loadSettings() }
+                }
             }
         } else {
-            Section("记忆开关") {
+            Section {
                 Toggle("启用长期记忆", isOn: Binding(
                     get: { settings?.memoryEnabled ?? true },
                     set: { next in Task { await updateSettings(memoryEnabled: next) } }
                 ))
                 .disabled(savingSettings)
 
-                Toggle("在回答底部显示参考记忆", isOn: Binding(
+                Toggle("回答中显示参考记忆", isOn: Binding(
                     get: { settings?.showMemoryReferences ?? true },
                     set: { next in Task { await updateSettings(showMemoryReferences: next) } }
                 ))
                 .disabled(savingSettings)
 
-                Picker("个人敏感信息", selection: Binding(
-                    get: { settings?.sensitiveWritePolicy ?? "confirm" },
-                    set: { next in Task { await updateSettings(sensitiveWritePolicy: next) } }
-                )) {
-                    Text("写入前询问").tag("confirm")
-                    Text("永不自动保存").tag("deny")
-                    Text("允许保存").tag("allow")
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("个人敏感信息写入")
+                        .font(.subheadline.weight(.medium))
+                    SegmentedTabs(
+                        options: [
+                            SegmentOption(id: "confirm", title: "写入前询问", accessibilityID: "memory-sensitive-confirm"),
+                            SegmentOption(id: "deny", title: "永不自动", accessibilityID: "memory-sensitive-deny"),
+                            SegmentOption(id: "allow", title: "允许保存", accessibilityID: "memory-sensitive-allow")
+                        ],
+                        selected: settings?.sensitiveWritePolicy ?? "confirm",
+                        label: "个人敏感信息写入"
+                    ) { next in
+                        Task { await updateSettings(sensitiveWritePolicy: next) }
+                    }
+                    .disabled(savingSettings)
                 }
-                .disabled(savingSettings)
+                .padding(.vertical, 4)
+            } header: {
+                Text("记忆行为").textCase(nil)
             }
+            .listRowBackground(theme.panel)
         }
 
-        Section("维护与整理") {
+        Section {
             Button {
                 Task { await runConsolidate() }
             } label: {
                 HStack {
-                    Label("立即整理记忆", systemImage: "sparkles")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("立即整理记忆")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.foreground)
+                        Text(tree?.lastDreamingSummary?.isEmpty == false ? (tree?.lastDreamingSummary ?? "") : "自动去重、归并零散对话记录")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondary)
+                            .lineLimit(2)
+                    }
                     Spacer()
                     if consolidating {
                         ProgressView().controlSize(.small)
+                    } else {
+                        Text("运行")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.action)
                     }
                 }
+                .padding(.vertical, 2)
             }
             .disabled(consolidating)
 
+            if profileDoc != nil {
+                Button {
+                    rawEditorOpen = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("查看 / 编辑个人画像原文")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(theme.foreground)
+                            Text("直接以 Markdown 纯文本编辑 PROFILE.md")
+                                .font(.caption)
+                                .foregroundStyle(theme.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("整理与原文").textCase(nil)
+        } footer: {
             if let tree {
-                LabeledContent("记忆条目", value: "\(tree.totalEntries) 条")
-                LabeledContent("本地目录", value: tree.memoryDir.isEmpty ? "~/.xopc/memory" : tree.memoryDir)
+                let dir = tree.memoryDir.isEmpty ? "~/.xopc/memory" : tree.memoryDir
+                Text("\(dir) · 共 \(tree.totalEntries) 条记忆 · 近期变更 \(tree.recentRevisionCount) 次")
+                    .font(.caption)
+                    .foregroundStyle(theme.tertiary)
             }
         }
+        .listRowBackground(theme.panel)
     }
 }
 
@@ -809,6 +1216,7 @@ struct MemoryDocumentDetailView: View {
     let initialTitle: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mobileTheme) private var theme
     @State private var doc: MemoryParsedDoc?
     @State private var loading = true
     @State private var loadError = false
@@ -819,67 +1227,93 @@ struct MemoryDocumentDetailView: View {
     @State private var rawEditorOpen = false
 
     var body: some View {
-        List {
-            if let actionNotice {
-                Section {
-                    HStack {
-                        Text(actionNotice).font(.subheadline)
-                        Spacer()
-                        Button { self.actionNotice = nil } label: {
-                            Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        ZStack(alignment: .bottom) {
+            List {
+                if loading, doc == nil {
+                    MemorySkeletonRows()
+                } else if loadError, doc == nil {
+                    Section {
+                        MobileErrorView(message: "暂时无法读取此记忆本", retryLabel: "重试") {
+                            Task { await reload() }
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .listRowBackground(theme.panel)
+                } else if let doc {
+                    if !doc.frontmatter.summary.isEmpty {
+                        Section {
+                            Text(doc.frontmatter.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.secondary)
+                        }
+                        .listRowBackground(theme.panel)
+                    }
+                    ForEach(doc.sections) { sec in
+                        Section {
+                            if sec.entries.isEmpty {
+                                Text("暂无记录")
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.secondary)
+                            } else {
+                                ForEach(sec.entries) { entry in
+                                    MemoryEntryCardRow(entry: entry, onToggleCheck: entry.checked == nil ? nil : {
+                                        Task { await toggleCheck(entry) }
+                                    }) {
+                                        editingEntry = entry
+                                    }
+                                    .swipeActions(edge: .trailing) {
+                                        Button("遗忘", role: .destructive) { Task { await removeEntry(entry) } }
+                                        Button(entry.pinned ? "取消置顶" : "置顶") { Task { await togglePin(entry) } }.tint(theme.action)
+                                    }
+                                }
+                            }
+                        } header: {
+                            HStack {
+                                HStack(spacing: 6) {
+                                    Text(sec.title)
+                                    if !sec.entries.isEmpty {
+                                        Text("\(sec.entries.count)")
+                                            .font(.caption2)
+                                            .foregroundStyle(theme.tertiary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                                Spacer()
+                                if sec.title != "历史变更" {
+                                    Button { addingSection = sec.title } label: {
+                                        Image(systemName: "plus")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(theme.secondary)
+                                            .frame(width: 24, height: 24)
+                                            .background(theme.input, in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .textCase(nil)
+                        }
+                        .listRowBackground(theme.panel)
                     }
                 }
             }
-            if loading, doc == nil {
-                MemorySkeletonRows()
-            } else if loadError, doc == nil {
-                Section {
-                    Text("暂时无法读取此记忆本").foregroundStyle(.secondary)
-                    Button("重试") { Task { await reload() } }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(theme.canvas.ignoresSafeArea())
+            .listSectionSpacing(16)
+
+            if let actionNotice {
+                MobileUndoBar(message: actionNotice, undoLabel: "关闭") {
+                    self.actionNotice = nil
                 }
-            } else if let doc {
-                if !doc.frontmatter.summary.isEmpty {
-                    Section {
-                        Text(doc.frontmatter.summary).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(doc.sections) { sec in
-                    Section {
-                        if sec.entries.isEmpty {
-                            Text("暂无记录").font(.subheadline).foregroundStyle(.secondary)
-                        } else {
-                            ForEach(sec.entries) { entry in
-                                MemoryEntryCardRow(entry: entry, onToggleCheck: entry.checked == nil ? nil : {
-                                    Task { await toggleCheck(entry) }
-                                }) {
-                                    editingEntry = entry
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button("遗忘", role: .destructive) { Task { await removeEntry(entry) } }
-                                    Button(entry.pinned ? "取消置顶" : "置顶") { Task { await togglePin(entry) } }.tint(.blue)
-                                }
-                            }
-                        }
-                        if sec.title != "历史变更" {
-                            Button { addingSection = sec.title } label: {
-                                Label("添加到「\(sec.title)」", systemImage: "plus").font(.subheadline)
-                            }
-                        }
-                    } header: {
-                        Text(sec.title)
-                    }
-                }
+                .padding(.horizontal, MobileDesignTokens.pagePaddingX)
+                .padding(.bottom, 14)
             }
         }
-        .listStyle(.insetGrouped)
         .navigationTitle(doc?.frontmatter.title ?? initialTitle)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { rawEditorOpen = true } label: {
-                        Label("查看 / 编辑 Markdown 原文", systemImage: "doc.plaintext")
+                        Label("查看 / 编辑原文", systemImage: "doc.plaintext")
                     }
                     if doc?.frontmatter.kind != "profile" {
                         Button(role: .destructive) {
@@ -889,7 +1323,7 @@ struct MemoryDocumentDetailView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    MobileHeaderIconLabel(systemImage: "ellipsis.circle")
                 }
             }
         }
@@ -901,13 +1335,20 @@ struct MemoryDocumentDetailView: View {
             Text("删除后可在「动态」中一键还原。")
         }
         .task(id: docId) { await reload() }
+        .task(id: actionNotice) {
+            guard actionNotice != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            actionNotice = nil
+        }
         .refreshable { await reload() }
         .sheet(item: $editingEntry) { entry in
             MemoryEntryEditSheet(
                 configuration: configuration,
                 docId: docId,
                 docKind: doc?.frontmatter.kind ?? "topic",
-                entry: entry
+                entry: entry,
+                onForget: { await removeEntry(entry) }
             ) { await reload() }
                 .mobileSheetPreset(.medium)
         }
@@ -987,50 +1428,57 @@ struct MemoryDocumentDetailView: View {
 }
 
 private struct MemoryEntryCardRow: View {
+    @Environment(\.mobileTheme) private var theme
     let entry: MemoryParsedEntry
+    var showCheckbox = false
+    var showOrigin = true
     var onToggleCheck: (() -> Void)?
     let onTap: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if let checked = entry.checked, let onToggleCheck {
+        HStack(alignment: .top, spacing: 11) {
+            if showCheckbox || entry.checked != nil, let onToggleCheck {
+                let checked = entry.checked == true
                 Button(action: onToggleCheck) {
-                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .foregroundStyle(checked ? theme.success : theme.tertiary)
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 2)
+                .padding(.top, 1)
             }
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if entry.pinned {
-                            Text("置顶")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        if entry.isHardRule {
-                            Text("硬规则")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.16), in: Capsule())
-                                .foregroundStyle(.orange)
-                        }
-                    }
                     Text(entry.cleanText)
-                        .font(.body)
+                        .font(.subheadline)
                         .strikethrough(entry.checked == true)
-                        .foregroundStyle(entry.checked == true ? .secondary : .primary)
-                    HStack(spacing: 6) {
-                        Text(originDisplayName(entry.origin))
-                        if let date = entry.entryDate {
-                            Text("· \(date)")
+                        .foregroundStyle(entry.checked == true ? theme.secondary : theme.foreground)
+                    if entry.pinned || entry.isHardRule || showOrigin {
+                        HStack(spacing: 6) {
+                            if entry.pinned {
+                                Text("置顶")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(theme.accentSoft, in: .rect(cornerRadius: theme.corner(5)))
+                                    .foregroundStyle(theme.action)
+                            }
+                            if entry.isHardRule {
+                                Text("硬规则")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(theme.warningFill, in: .rect(cornerRadius: theme.corner(5)))
+                                    .foregroundStyle(theme.warningForeground)
+                            }
+                            if showOrigin {
+                                let meta = [entry.entryDate, originDisplayName(entry.origin)].compactMap(\.self).joined(separator: " · ")
+                                Text(meta)
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.tertiary)
+                            }
                         }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1041,6 +1489,7 @@ private struct MemoryEntryCardRow: View {
 }
 
 private struct MemoryDiffLinesView: View {
+    @Environment(\.mobileTheme) private var theme
     let diff: String
 
     var body: some View {
@@ -1049,17 +1498,17 @@ private struct MemoryDiffLinesView: View {
             .filter { $0.hasPrefix("+") || $0.hasPrefix("-") }
         VStack(alignment: .leading, spacing: 4) {
             if lines.isEmpty {
-                Text("无显著文本变更").font(.caption).foregroundStyle(.secondary)
+                Text("无显著文本变更").font(.caption).foregroundStyle(theme.secondary)
             } else {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     let added = line.hasPrefix("+")
                     Text(line)
                         .font(.caption.monospaced())
-                        .foregroundStyle(added ? Color.green : Color.red)
+                        .foregroundStyle(added ? theme.success : theme.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background((added ? Color.green : Color.red).opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                        .background(added ? theme.successSoft : theme.dangerSoft, in: .rect(cornerRadius: theme.corner(7)))
                 }
             }
         }
@@ -1071,6 +1520,7 @@ private struct MemoryEntryEditSheet: View {
     let docId: String
     let docKind: String
     let entry: MemoryParsedEntry
+    var onForget: (() async -> Void)?
     let onSaved: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1080,11 +1530,19 @@ private struct MemoryEntryEditSheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
 
-    init(configuration: GatewayConfiguration, docId: String, docKind: String, entry: MemoryParsedEntry, onSaved: @escaping () async -> Void) {
+    init(
+        configuration: GatewayConfiguration,
+        docId: String,
+        docKind: String,
+        entry: MemoryParsedEntry,
+        onForget: (() async -> Void)? = nil,
+        onSaved: @escaping () async -> Void
+    ) {
         self.configuration = configuration
         self.docId = docId
         self.docKind = docKind
         self.entry = entry
+        self.onForget = onForget
         self.onSaved = onSaved
         _text = State(initialValue: entry.cleanText)
         _pinned = State(initialValue: entry.pinned)
@@ -1106,6 +1564,19 @@ private struct MemoryEntryEditSheet: View {
                     Toggle("置顶（长期记住）", isOn: $pinned)
                     if docKind == "profile" {
                         Toggle("标记为硬规则", isOn: $isHardRule)
+                    }
+                }
+                if let onForget {
+                    Section {
+                        Button("遗忘该条记忆", role: .destructive) {
+                            Task {
+                                saving = true
+                                defer { saving = false }
+                                await onForget()
+                                dismiss()
+                            }
+                        }
+                        .disabled(saving)
                     }
                 }
             }
@@ -1188,7 +1659,7 @@ private struct MemoryEntryAddSheet: View {
                             saving = true
                             errorMessage = nil
                             defer { saving = false }
-                            let isTodo = sectionTitle.contains("待办") || sectionTitle.contains("承诺")
+                            let isCheckable = isGoalsSectionTitle(sectionTitle) || sectionTitle.contains("待办") || sectionTitle.contains("承诺")
                             do {
                                 _ = try await GatewayClient(configuration: configuration).patchMemoryDoc(
                                     docId: docId,
@@ -1198,7 +1669,7 @@ private struct MemoryEntryAddSheet: View {
                                         content: text.trimmingCharacters(in: .whitespacesAndNewlines),
                                         pinned: pinned,
                                         isHardRule: allowHardRule ? isHardRule : nil,
-                                        checked: isTodo ? false : nil
+                                        checked: isCheckable ? false : nil
                                     )
                                 )
                                 await onSaved()
@@ -1218,10 +1689,11 @@ private struct MemoryEntryAddSheet: View {
 
 private struct MemoryCreateDocSheet: View {
     let configuration: GatewayConfiguration
-    let kind: String
-    let onCreated: () async -> Void
+    let onCreated: (String?) async -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mobileTheme) private var theme
+    @State private var selectedKind: String?
     @State private var title = ""
     @State private var summary = ""
     @State private var saving = false
@@ -1229,47 +1701,96 @@ private struct MemoryCreateDocSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage).foregroundStyle(.red).font(.footnote)
-                    }
-                }
-                Section(kind == "project" ? "项目名称" : "主题名称") {
-                    TextField(kind == "project" ? "例如：xopc" : "例如：工程习惯", text: $title)
-                }
-                Section("一句话摘要（帮助助手自动路由）") {
-                    TextField("例如：架构决策、发布规范与踩坑", text: $summary)
-                }
-            }
-            .navigationTitle(kind == "project" ? "新建项目记忆" : "新建主题笔记")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        Task {
-                            saving = true
-                            errorMessage = nil
-                            defer { saving = false }
-                            do {
-                                _ = try await GatewayClient(configuration: configuration).createMemoryDoc(
-                                    kind: kind,
-                                    title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    summary: summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : summary
-                                )
-                                await onCreated()
-                                dismiss()
-                            } catch is CancellationError {
-                            } catch {
-                                errorMessage = "创建失败，请重试"
-                            }
+            if let kind = selectedKind {
+                Form {
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage).foregroundStyle(theme.danger).font(.footnote)
                         }
                     }
-                    .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Section(kind == "project" ? "项目名称" : "主题名称") {
+                        TextField(kind == "project" ? "例如：xopc" : "例如：工程习惯", text: $title)
+                    }
+                    Section("一句话摘要（可选）") {
+                        TextField("例如：架构决策、发布规范与踩坑", text: $summary)
+                    }
+                }
+                .navigationTitle(kind == "project" ? "新建项目记忆" : "新建主题笔记")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("返回") { selectedKind = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("创建") {
+                            Task {
+                                saving = true
+                                errorMessage = nil
+                                defer { saving = false }
+                                do {
+                                    let created = try await GatewayClient(configuration: configuration).createMemoryDoc(
+                                        kind: kind,
+                                        title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        summary: summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : summary
+                                    )
+                                    await onCreated(created.docId)
+                                    dismiss()
+                                } catch is CancellationError {
+                                } catch {
+                                    errorMessage = "创建失败，请重试"
+                                }
+                            }
+                        }
+                        .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            } else {
+                List {
+                    Section {
+                        createOptionRow(
+                            icon: "folder",
+                            iconBg: theme.warningFill,
+                            iconFg: theme.warningForeground,
+                            title: "新建项目记忆",
+                            subtitle: "沉淀具体项目的背景脉络、决策与待办"
+                        ) { selectedKind = "project" }
+                        createOptionRow(
+                            icon: "tag",
+                            iconBg: theme.accentSoft,
+                            iconFg: theme.action,
+                            title: "新建主题笔记",
+                            subtitle: "按领域整理长期知识、方法论或规范"
+                        ) { selectedKind = "topic" }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(theme.canvas)
+                .navigationTitle("新建记忆本")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 }
             }
         }
+    }
+
+    private func createOptionRow(icon: String, iconBg: Color, iconFg: Color, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(iconFg)
+                    .frame(width: 34, height: 34)
+                    .background(iconBg, in: .rect(cornerRadius: theme.corner(10)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.foreground)
+                    Text(subtitle).font(.caption).foregroundStyle(theme.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme.tertiary)
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
     }
 }
 
