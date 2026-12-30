@@ -225,7 +225,7 @@ export function buildToolingSection(params: {
       ? `For long waits, use \`${execToolName}\` with a sufficient timeout instead of rapid polling.`
       : '',
     availableTools.has('xopc_agent') || hasXopcUse
-      ? `Agent customization: load/use ${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'} (target current runtime agent unless named; inspect and verify).`
+      ? `Agent customization: load/use ${availableTools.has('xopc_agent') ? '`xopc_agent`' : '`xopc_use` mode `agent`'} (target current runtime agent unless named, except built-in baselines \`main\`/\`coder\` are read-only so create a new agent instead; inspect and verify).`
       : '',
     !hasExec && (hasWrite || hasPatch)
       ? 'Without execution, inspect source and callers before editing once, and note tests could not run.'

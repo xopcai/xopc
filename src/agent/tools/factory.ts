@@ -21,6 +21,7 @@ import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
+import { isBuiltinStarterAgentId } from '../../agent-catalog/id.js';
 import { resolveDefaultAgentId } from '../agent-scope.js';
 import {
   emitEmbeddedUiSurfaceUpdate,
@@ -480,7 +481,7 @@ export class AgentToolsFactory {
     });
     const writeTool = createWriteFileTool(workspace, {
       allowOutsideWorkspace,
-      profileMarkdownRoot: options?.profileMarkdownRoot,
+      profileMarkdownRoot: isBuiltinStarterAgentId(resolvedAgentId) ? undefined : options?.profileMarkdownRoot,
       isWorkspaceTrusted: this.deps.isWorkspaceTrusted,
     });
     const applyPatchTool = createApplyPatchTool(workspace, {

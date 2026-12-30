@@ -1,5 +1,19 @@
 export const DEFAULT_AGENT_ID = 'main';
 
+/** Official built-in baseline Agents shipped by xopc (read-only; users customize by creating a new Agent). */
+export const BUILTIN_STARTER_AGENT_IDS = ['main', 'coder'] as const;
+const BUILTIN_STARTER_AGENT_ID_SET = new Set<string>(BUILTIN_STARTER_AGENT_IDS);
+
+export function isBuiltinStarterAgentId(value: string | undefined | null): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) return false;
+  return BUILTIN_STARTER_AGENT_ID_SET.has(normalizeAgentId(trimmed));
+}
+
+export function builtinAgentReadOnlyError(agentId: string): string {
+  return `Built-in Agent "${normalizeAgentId(agentId)}" is a read-only baseline and cannot be modified or deleted. Create a new Agent instead.`;
+}
+
 const VALID_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const INVALID_CHARS_RE = /[^a-z0-9_-]+/g;
 const LEADING_DASH_RE = /^-+/;
@@ -59,7 +73,7 @@ export function validateAgentIdForNewAgent(
           'Invalid agent id: use 1–64 characters; letters, digits, underscores, and hyphens only; start with a letter or digit.',
       };
     }
-    if (id === DEFAULT_AGENT_ID) return { ok: false, error: `"${DEFAULT_AGENT_ID}" is reserved` };
+    if (id === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(id)) return { ok: false, error: `"${id}" is reserved` };
     if (WINDOWS_RESERVED_AGENT_IDS.has(id)) {
       return { ok: false, error: `Agent id "${id}" is reserved (Windows device name).` };
     }
@@ -67,11 +81,11 @@ export function validateAgentIdForNewAgent(
   }
 
   const agentId = deriveAgentIdFromDisplayName(displayNameForDerivation);
-  if (agentId === DEFAULT_AGENT_ID) {
+  if (agentId === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(agentId)) {
     return {
       ok: false,
       error:
-        'Display name cannot produce a valid agent folder id. Set an explicit Agent id (letters, digits, underscores, hyphens only).',
+        `"${agentId}" is reserved for a built-in Agent. Use a different display name or set an explicit Agent id.`,
     };
   }
   if (WINDOWS_RESERVED_AGENT_IDS.has(agentId)) {

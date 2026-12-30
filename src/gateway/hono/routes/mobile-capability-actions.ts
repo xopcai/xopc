@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../../../agent-catalog/id.js';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../../agent-catalog/service.js';
 import { McpConnectionDrafts, McpDraftError } from '../../../agent/mcp/connection-drafts.js';
@@ -97,6 +98,9 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     const agent = new AgentCatalogRepository().get(id);
     if (!agent || agent.enabled === false || agent.id === assistantAgentId(getAssistantOwnerId(c)!)) {
       throw new McpDraftError(404, 'This agent profile is not editable here.');
+    }
+    if (isBuiltinStarterAgentId(agent.id)) {
+      throw new McpDraftError(403, builtinAgentReadOnlyError(agent.id));
     }
     return agent;
   }

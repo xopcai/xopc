@@ -8,7 +8,7 @@ import { seedAgentProfileMarkdownFiles } from '../agent/context/workspace-seed.j
 import { resolveStateDir } from '../config/paths-state.js';
 import { resolveDefaultAgentWorkspaceDir } from '../config/workspace-defaults.js';
 import type { BindingRule } from '../routing/binding-schema.js';
-import { DEFAULT_AGENT_ID, normalizeAgentId } from './id.js';
+import { builtinAgentReadOnlyError, DEFAULT_AGENT_ID, isBuiltinStarterAgentId, normalizeAgentId } from './id.js';
 import { AgentCatalogRepository } from './repository.js';
 import type { AgentCatalogSettings, StoredAgent } from './types.js';
 
@@ -72,6 +72,7 @@ export class AgentCatalogService {
 
   async update(agentIdRaw: string, patch: Partial<Omit<AgentEntry, 'id'>>, expectedRevision?: number, beforeCommit?: () => void): Promise<StoredAgent> {
     const agentId = normalizeAgentId(agentIdRaw);
+    if (isBuiltinStarterAgentId(agentId)) throw new Error(builtinAgentReadOnlyError(agentId));
     const current = this.repository.get(agentId);
     if (!current) throw new Error(`Agent "${agentId}" not found`);
     if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('Agent revision conflict');
@@ -98,7 +99,7 @@ export class AgentCatalogService {
 
   /** Remove data for an Agent that has already been deleted from the catalog. */
   async purgeEntryData(entry: AgentEntry, defaultAgentId: string): Promise<void> {
-    if (entry.id === DEFAULT_AGENT_ID) throw new Error('Refusing to purge the primary Agent');
+    if (entry.id === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(entry.id)) throw new Error(builtinAgentReadOnlyError(entry.id));
     const workspace = workspaceForEntry(entry, defaultAgentId);
     const home = resolveAgentHomeDir(entry.id);
     this.assertSafeWorkspacePurge(workspace);
@@ -110,7 +111,7 @@ export class AgentCatalogService {
   }
 
   validatePurgeEntry(entry: AgentEntry, defaultAgentId: string): void {
-    if (entry.id === DEFAULT_AGENT_ID) throw new Error('Refusing to purge the primary Agent');
+    if (entry.id === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(entry.id)) throw new Error(builtinAgentReadOnlyError(entry.id));
     const workspace = workspaceForEntry(entry, defaultAgentId);
     this.assertSafeWorkspacePurge(workspace);
     this.assertPurgeTargetsAreNotShared(entry.id, [resolveAgentHomeDir(entry.id), workspace], defaultAgentId);
@@ -169,6 +170,7 @@ export class AgentCatalogService {
 
   async delete(agentIdRaw: string, options: { purge?: boolean } = {}): Promise<{ removedBindings: number }> {
     const agentId = normalizeAgentId(agentIdRaw);
+    if (isBuiltinStarterAgentId(agentId)) throw new Error(builtinAgentReadOnlyError(agentId));
     const current = this.repository.get(agentId);
     if (!current) throw new Error(`Agent "${agentId}" not found`);
     if (options.purge) this.validatePurgeEntry(current, this.repository.getSettings().defaultAgentId);
@@ -199,7 +201,7 @@ export class AgentCatalogService {
   }
 
   private purgeEntryDataSync(entry: AgentEntry, defaultAgentId: string): void {
-    if (entry.id === DEFAULT_AGENT_ID) throw new Error('Refusing to purge the primary Agent');
+    if (entry.id === DEFAULT_AGENT_ID || isBuiltinStarterAgentId(entry.id)) throw new Error(builtinAgentReadOnlyError(entry.id));
     const workspace = workspaceForEntry(entry, defaultAgentId);
     const home = resolveAgentHomeDir(entry.id);
     this.assertSafeWorkspacePurge(workspace);

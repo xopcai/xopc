@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../../../../agent-catalog/id.js';
 import { AgentCatalogRepository } from '../../../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../../../agent-catalog/service.js';
 import { EXTERNAL_PERMISSION_MODES, type ExternalPermissionMode } from '../../../../agent-config/schema.js';
@@ -44,7 +45,9 @@ export function createAgentsPanelHandler(service: GatewayService) {
       throw new McpDraftError(404, 'Agent not found.');
     }
     const isExternal = Boolean(entry.execution);
+    const isReadOnlyBaseline = !own && !isExternal && isBuiltinStarterAgentId(entry.id);
     if (command?.action === 'save') {
+      if (isReadOnlyBaseline) throw new McpDraftError(403, builtinAgentReadOnlyError(entry.id));
       if (entry.revision !== command.revision) throw new McpDraftError(409, 'This profile changed. Reopen the panel.');
       const name = z.string().trim().min(1).max(own ? 40 : 100).parse(command.values.name);
       if (own) {
@@ -190,6 +193,21 @@ export function createAgentsPanelHandler(service: GatewayService) {
           { id: 'save', label: t('保存', 'Save') },
           { id: 'recheck', label: t('重新检测宿主机', 'Recheck host runtime'), advanced: probe.status === 'ready' },
         ],
+      };
+    }
+    if (isReadOnlyBaseline) {
+      return {
+        revision: entry.revision,
+        headline: t('官方内置基线（只读）', 'Official built-in baseline (read-only)'),
+        ...(entry.profile?.description ? { subtitle: entry.profile.description } : {}),
+        steps: [
+          t(
+            '内置智能体由官方调优维护，不可直接修改；能力配置跟随全局默认。如需自定义人设或规则，请新建专属智能体。',
+            'Built-in agents are read-only official baselines that inherit global defaults. Create a new agent to customize role, style, or boundaries.',
+          ),
+        ],
+        fields: [],
+        actions: [],
       };
     }
     return {

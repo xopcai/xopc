@@ -8,6 +8,7 @@ import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { closeXopcDatabase } from '../../storage/sqlite/index.js';
 import {
   createGatewayAgent,
+  deleteAgentAvatarFile,
   deleteGatewayAgent,
   getGatewayAgentEffectiveConfig,
   listAgentProfileFiles,
@@ -16,6 +17,8 @@ import {
   readAgentProfileFile,
   resolveAgentAvatarImage,
   updateGatewayAgent,
+  writeAgentAvatarFromBase64,
+  writeAgentProfileFile,
 } from '../agents-admin.js';
 
 const originalStateDir = process.env.XOPC_STATE_DIR;
@@ -51,11 +54,37 @@ describe('agents admin', () => {
     expect(first.data.buffer.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     const again = await resolveAgentAvatarImage('main');
     expect(again.ok && again.data.buffer.equals(first.data.buffer)).toBe(true);
-    await updateGatewayAgent('main', { profile: { name: '我的助手', avatar: 'xopc:dicebear:bottts:Joyce' } });
-    const configured = await resolveAgentAvatarImage('main');
-    expect(configured.ok && configured.data.buffer.equals(first.data.buffer)).toBe(false);
-    expect((await listGatewayAgents({ locale: 'en' })).agents[0]?.name).toBe('我的助手');
+
+    const created = await createGatewayAgent({ id: 'custom-helper', profile: { name: 'Custom Helper' } });
+    expect(created.ok).toBe(true);
+    const customFirst = await resolveAgentAvatarImage('custom-helper');
+    expect(customFirst.ok).toBe(true);
+    await updateGatewayAgent('custom-helper', { profile: { name: '我的助手', avatar: 'xopc:dicebear:bottts:Joyce' } });
+    const configured = await resolveAgentAvatarImage('custom-helper');
+    expect(configured.ok && customFirst.ok && configured.data.buffer.equals(customFirst.data.buffer)).toBe(false);
+    expect((await listGatewayAgents({ locale: 'en' })).agents.find((agent) => agent.id === 'custom-helper')?.name).toBe('我的助手');
     expect((await resolveAgentAvatarImage('missing')).ok).toBe(false);
+  });
+
+  it('keeps built-in baseline agents read-only while still allowing default switching', async () => {
+    new AgentCatalogRepository().create({ id: 'coder', enabled: true, profile: { name: 'Coder' } }, { ready: true });
+    const listed = await listGatewayAgents();
+    expect(listed.agents.find((agent) => agent.id === 'main')?.readOnly).toBe(true);
+    expect(listed.agents.find((agent) => agent.id === 'coder')?.readOnly).toBe(true);
+
+    const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    for (const builtinId of ['main', 'coder']) {
+      expect(await updateGatewayAgent(builtinId, { profile: { name: 'Edited' } })).toMatchObject({ ok: false, status: 403 });
+      expect(await deleteGatewayAgent(builtinId)).toMatchObject({ ok: false, status: 403 });
+      expect(await writeAgentProfileFile(builtinId, 'SOUL.md', 'edited')).toMatchObject({ ok: false, status: 403 });
+      expect(await writeAgentAvatarFromBase64(builtinId, png1x1, 'image/png')).toMatchObject({ ok: false, status: 403 });
+      expect(await deleteAgentAvatarFile(builtinId)).toMatchObject({ ok: false, status: 403 });
+    }
+
+    expect(await updateGatewayAgent('coder', { setDefault: true })).toEqual({ ok: true, data: undefined });
+    expect((await listGatewayAgents()).defaultId).toBe('coder');
+    expect(await updateGatewayAgent('main', { setDefault: true })).toEqual({ ok: true, data: undefined });
+    expect((await listGatewayAgents()).defaultId).toBe('main');
   });
 
   it('creates a minimal agent that inherits every global capability', async () => {
@@ -100,27 +129,27 @@ describe('agents admin', () => {
   });
 
   it('updates only explicit agent overrides and can reset them', async () => {
-    const created = await createGatewayAgent({ profile: { name: 'Coder' } });
+    const created = await createGatewayAgent({ profile: { name: 'Reviewer' } });
     if (!created.ok) throw new Error(created.error);
-    const updated = await updateGatewayAgent('coder', {
-      workspace: '/tmp/coder',
+    const updated = await updateGatewayAgent('reviewer', {
+      workspace: '/tmp/reviewer',
       models: { chat: { primary: 'anthropic/claude-opus-4-1', fallbacks: [] } },
       tools: { exec_command: { mode: 'allow' } },
       runtime: { maxTurns: 12 },
     });
     expect(updated.ok).toBe(true);
     if (!updated.ok) return;
-    const stored = new AgentCatalogRepository().get('coder');
+    const stored = new AgentCatalogRepository().get('reviewer');
     expect(stored?.models?.chat?.primary).toBe('anthropic/claude-opus-4-1');
     expect(new AgentCatalogRepository().getSettings().defaults.models.chat.primary).toBe('openai/gpt-5');
     expect(stored?.runtime?.maxTurns).toBe(12);
-    const reset = await updateGatewayAgent('coder', {
+    const reset = await updateGatewayAgent('reviewer', {
       workspace: null,
       models: null,
       tools: null,
       runtime: null,
     });
-    const resetStored = new AgentCatalogRepository().get('coder');
+    const resetStored = new AgentCatalogRepository().get('reviewer');
     expect(reset.ok && resetStored?.models).toBeUndefined();
     expect(reset.ok && resetStored?.workspace).toBeUndefined();
     expect(reset.ok && resetStored?.runtime).toBeUndefined();

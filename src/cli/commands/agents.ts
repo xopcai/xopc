@@ -174,7 +174,7 @@ export function registerAgentsCli(program: Command): void {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const isNotFound = /not found|does not exist|unknown agent/i.test(message);
-        const isConflict = /default|last agent|cannot delete|in use/i.test(message);
+        const isConflict = /default|last agent|cannot delete|cannot be modified or deleted|read-only baseline|in use/i.test(message);
         emitCliError(message, {
           code: isNotFound ? 'NOT_FOUND' : isConflict ? 'CONFLICT' : 'INVALID_INPUT',
           exitCode: isNotFound ? CLI_EXIT.NOT_FOUND : isConflict ? CLI_EXIT.CONFLICT : CLI_EXIT.INVALID_INPUT,

@@ -24,6 +24,7 @@ it('serves configured native avatars through authenticated HTTP and the Agent la
   seedTestAgentCatalog({
     agents: [
       { id: 'main', enabled: true, profile: { name: '我的助手' } },
+      { id: 'reviewer', enabled: true, profile: { name: 'Reviewer' } },
       { id: 'claude-dev', enabled: true, profile: { name: 'Claude Dev' }, execution: { kind: 'claude' } },
     ],
   });
@@ -50,10 +51,16 @@ it('serves configured native avatars through authenticated HTTP and the Agent la
     const original = Buffer.from(await generated.arrayBuffer());
     expect(original).toEqual(await sharp(Buffer.from(renderStarterAvatarSvg('main'))).png().toBuffer());
     expect((await fetch(base, { headers })).status).toBe(404);
-    expect((await updateGatewayAgent('main', { profile: { name: '我的助手', avatar: 'xopc:dicebear:thumbs:review' } })).ok).toBe(true);
-    const changed = await fetch(base + '?resolve=1', { headers });
+    expect(await updateGatewayAgent('main', { profile: { name: '我的助手', avatar: 'xopc:dicebear:thumbs:review' } })).toMatchObject({ ok: false, status: 403 });
+
+    const customBase = `http://127.0.0.1:${address.port}/api/agents/reviewer/avatar`;
+    const customOriginalRes = await fetch(customBase + '?resolve=1', { headers });
+    expect(customOriginalRes.status).toBe(200);
+    const customOriginal = Buffer.from(await customOriginalRes.arrayBuffer());
+    expect((await updateGatewayAgent('reviewer', { profile: { name: 'Reviewer', avatar: 'xopc:dicebear:thumbs:review' } })).ok).toBe(true);
+    const changed = await fetch(customBase + '?resolve=1', { headers });
     expect(changed.status).toBe(200);
-    expect(Buffer.from(await changed.arrayBuffer()).equals(original)).toBe(false);
+    expect(Buffer.from(await changed.arrayBuffer()).equals(customOriginal)).toBe(false);
 
     // External agent: defaults to runtime avatar, supports uploading a custom avatar & saving profile.avatar
     const extUrl = `http://127.0.0.1:${address.port}/api/agents/claude-dev/avatar`;

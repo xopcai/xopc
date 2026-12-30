@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { BUILTIN_STARTER_AGENT_IDS } from '../../agent-catalog/id.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { resolveEffectiveAgentConfig } from '../../agent-config/index.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
@@ -11,8 +12,9 @@ import { resolveAgentProfileDir } from '../agent-scope.js';
 import { ensureStarterAgentsInitialized, STARTER_AGENTS } from '../starter-agents.js';
 import { STARTER_AVATAR_ROLES } from '../starter-avatar.js';
 
-it('provides artwork for every seeded role', () => {
+it('provides artwork and read-only baseline ids for every seeded role', () => {
   expect(new Set(STARTER_AVATAR_ROLES)).toEqual(new Set(STARTER_AGENTS.map(agent => agent.id)));
+  expect(new Set(BUILTIN_STARTER_AGENT_IDS)).toEqual(new Set(STARTER_AGENTS.map(agent => agent.id)));
 });
 
 describe('starter Agent defaults', () => {

@@ -10,6 +10,7 @@ import {
   agentListDisplayDescription,
   agentListDisplayName,
   isAssistantRecordId,
+  isBuiltInBaselineAgent,
 } from '@/features/agents/agent-display-names';
 import { AgentStatusBadges } from '@/features/agents/agent-status-badges';
 import {
@@ -191,7 +192,7 @@ export function AgentsListGrid({
   ];
 
   const renderAgentCard = ({ agent, name, description }: DirectoryItem, canChat = true) => {
-    const settingsLabel = messages.listConfigureAgent.replace('{{name}}', name);
+    const settingsLabel = (isBuiltInBaselineAgent(agent) ? messages.listViewAgent : messages.listConfigureAgent).replace('{{name}}', name);
     const chatLabel = messages.listChatWithName.replace('{{name}}', name);
     const executionKind = agent.override.execution?.kind;
     const runtimeStatus = executionKind ? runtimeByKind.get(executionKind)?.status : undefined;

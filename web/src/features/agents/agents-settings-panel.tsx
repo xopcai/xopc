@@ -21,7 +21,7 @@ import { bumpAgentAvatarCacheRevision } from '@/features/agents/agent-avatar-cac
 import { XOPC_CUSTOM_AVATAR } from '@/features/agents/agent-avatar-dicebear-value';
 import { AgentEditor } from '@/features/agents/agent-editor';
 import { AGENTS_APP_LIST_PATH, agentsAppDetailPath } from '@/features/agents/agents-app-path';
-import { agentListDisplayName } from '@/features/agents/agent-display-names';
+import { agentListDisplayName, isBuiltInBaselineAgent } from '@/features/agents/agent-display-names';
 import { AgentsEditorModal } from '@/features/agents/agents-editor-modal';
 import {
   agentDirectoryGrid,
@@ -431,6 +431,23 @@ export function AgentsSettingsPanel({
     });
   };
 
+  const createAgentFromBaseline = (agent: GatewayAgentRow) => {
+    if (!data) return;
+    const displayName = agentListDisplayName(agent, agentsMessages);
+    const draft = zh
+      ? `基于内置「${displayName}」（ID: ${agent.id}）的定位，帮我新建一个专属智能体，我希望它：`
+      : `Based on the built-in "${displayName}" (ID: ${agent.id}) baseline, help me create a new custom agent that: `;
+    const params = new URLSearchParams({
+      projectScope: 'none',
+      skill: 'design-agent',
+      draft,
+    });
+    rememberSelectedAgent(data.defaultId);
+    navigateToNewChat(navigate, `/chat/new?${params.toString()}`, {
+      state: { forceNewChat: true, agentId: data.defaultId, fromAgentEditor: true },
+    });
+  };
+
   const openAgent = (id: string) => {
     // Mount the Radix dialog after the originating card click has completed so
     // that the same pointer event cannot be interpreted as an outside click.
@@ -567,7 +584,8 @@ export function AgentsSettingsPanel({
             onOpenDefaults={openDefaults}
             onSetTuiDefault={() => void handleSetTuiDefaultAgent(selected.id)}
             onChat={() => startChat(selected.id)}
-            onTuneInChat={() => tuneAgentInChat(selected)}
+            onTuneInChat={!isBuiltInBaselineAgent(selected) ? () => tuneAgentInChat(selected) : undefined}
+            onCreateFromBaseline={isBuiltInBaselineAgent(selected) ? () => createAgentFromBaseline(selected) : undefined}
             onDelete={() => setPendingConfirmation({
               kind: 'delete',
               agentId: selected.id,

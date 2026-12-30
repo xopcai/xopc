@@ -80,50 +80,98 @@ describe('xopc_use tool', () => {
 
   it('creates and updates an Agent through durable capabilities', async () => {
     const tool = createXopcUseTool({ getCurrentAgentId: () => 'main' });
-    const workspace = join(stateDir, 'coder-workspace');
+    const workspace = join(stateDir, 'reviewer-workspace');
     const createInput = {
       mode: 'agent' as const,
       command: 'create',
       args: {
-        id: 'coder',
-        profile: { name: 'Coder', instructions: 'Keep changes focused.' },
+        id: 'reviewer',
+        profile: { name: 'Reviewer', instructions: 'Keep changes focused.' },
         workspace,
         tools: { exec_command: { mode: 'ask' } },
-        idempotencyKey: 'create-coder',
+        idempotencyKey: 'create-reviewer',
       },
     };
 
     const creation = await tool.execute('agent-create', createInput);
     expect(creation.details.delivery).toMatchObject({
       operation: 'created',
-      primary: { kind: 'agent', id: 'coder', title: 'Coder', capabilities: ['open', 'edit'] },
+      primary: { kind: 'agent', id: 'reviewer', title: 'Reviewer', capabilities: ['open', 'edit'] },
     });
     const created = parseToolJson(creation);
     const replayed = parseToolJson(await tool.execute('agent-create-retry', createInput));
     expect(created).toEqual(replayed);
     expect(created).toMatchObject({
       ok: true,
-      agent: { id: 'coder', revision: 1 },
-      effective: { id: 'coder', workspace, tools: { exec_command: { mode: 'ask' } } },
+      agent: { id: 'reviewer', revision: 1 },
+      effective: { id: 'reviewer', workspace, tools: { exec_command: { mode: 'ask' } } },
     });
 
     const listed = parseToolJson(await tool.execute('agent-list', {
       mode: 'agent', command: 'list', args: {},
     }));
-    const coder = listed.agents.find((item: { agent: { id: string } }) => item.agent.id === 'coder');
-    expect(coder.agent.provisioningState).toBe('ready');
+    const reviewer = listed.agents.find((item: { agent: { id: string } }) => item.agent.id === 'reviewer');
+    expect(reviewer.agent.provisioningState).toBe('ready');
 
     const updated = parseToolJson(await tool.execute('agent-update', {
       mode: 'agent',
       command: 'update',
       args: {
-        id: 'coder',
-        expectedRevision: coder.agent.revision,
+        id: 'reviewer',
+        expectedRevision: reviewer.agent.revision,
         patch: { profile: { name: 'Code Reviewer' } },
-        idempotencyKey: 'update-coder',
+        idempotencyKey: 'update-reviewer',
       },
     }));
     expect(updated).toMatchObject({ ok: true, agent: { profile: { name: 'Code Reviewer' } } });
+  });
+
+  it('blocks mutating or deleting built-in baseline agents and suggests creating a new agent', async () => {
+    const catalog = new AgentCatalogRepository();
+    catalog.create({ id: 'coder', enabled: true, profile: { name: 'Coder' } }, { ready: true });
+    const tool = createXopcUseTool({ getCurrentAgentId: () => 'main' });
+
+    for (const id of ['main', 'coder']) {
+      const current = catalog.get(id)!;
+      const patched = await tool.execute(`patch-${id}`, {
+        mode: 'agent',
+        command: 'patch_profile',
+        args: { id, expectedRevision: current.revision, patch: { name: 'Custom' } },
+      });
+      expect(patched.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringMatching(/read-only baseline.*command="create"/s),
+      });
+
+      const dryRunPatched = await tool.execute(`dry-patch-${id}`, {
+        mode: 'agent',
+        command: 'patch_profile',
+        args: { id, expectedRevision: current.revision, patch: { name: 'Custom' } },
+        dryRun: true,
+      });
+      expect(dryRunPatched.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringMatching(/read-only baseline.*command="create"/s),
+      });
+
+      const deleted = await tool.execute(`delete-${id}`, {
+        mode: 'agent',
+        command: 'delete',
+        args: { id, expectedRevision: current.revision },
+      });
+      expect(deleted.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('read-only baseline'),
+      });
+    }
+
+    const catalogRev = catalog.getRevision();
+    const setDefault = parseToolJson(await tool.execute('set-default-coder', {
+      mode: 'agent',
+      command: 'set_default',
+      args: { id: 'coder', expectedRevision: catalogRev },
+    }));
+    expect(setDefault).toMatchObject({ ok: true, defaultAgentId: 'coder' });
   });
 
   it('patches a non-main profile atomically and replays without losing concurrent fields', async () => {
@@ -148,12 +196,13 @@ describe('xopc_use tool', () => {
 
   it('enforces resource authorization for profile patches, including dry run and replay', async () => {
     const catalog = new AgentCatalogRepository();
-    const main = catalog.get('main')!;
+    catalog.create({ id: 'writer', enabled: true, profile: { name: 'Writer' } }, { ready: true });
+    const writer = catalog.get('writer')!;
     let allowed = true;
     const authorizeCapability = vi.fn(() => allowed);
     const tool = createXopcUseTool({ getCurrentAgentId: () => 'coder', authorizeCapability });
     const input = { mode: 'agent' as const, command: 'patch_profile', args: {
-      id: 'main', expectedRevision: main.revision, patch: { name: 'Owner' }, idempotencyKey: 'authorized-patch',
+      id: 'writer', expectedRevision: writer.revision, patch: { name: 'Owner' }, idempotencyKey: 'authorized-patch',
     } };
     parseToolJson(await tool.execute('allowed', input));
     allowed = false;
@@ -161,8 +210,8 @@ describe('xopc_use tool', () => {
       const result = await tool.execute('denied', { ...input, dryRun });
       expect(result.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('denied') });
     }
-    expect(authorizeCapability).toHaveBeenCalledWith('xopc.agents.patch_profile', expect.objectContaining({ id: 'main' }));
-    expect(catalog.get('main')!.profile.name).toBe('Owner');
+    expect(authorizeCapability).toHaveBeenCalledWith('xopc.agents.patch_profile', expect.objectContaining({ id: 'writer' }));
+    expect(catalog.get('writer')!.profile.name).toBe('Owner');
   });
 
   it('rejects invented settings sections without returning a product link', async () => {

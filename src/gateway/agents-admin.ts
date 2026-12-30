@@ -35,6 +35,7 @@ import type {
   ExternalPermissionMode,
   SkillOverride,
 } from '../agent-config/index.js';
+import { builtinAgentReadOnlyError, isBuiltinStarterAgentId } from '../agent-catalog/id.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { AgentCatalogService } from '../agent-catalog/service.js';
 import { resolveEffectiveAgentProfile } from '../config/agent-profile.js';
@@ -86,6 +87,8 @@ export type GatewayAgentRow = {
   effective: EffectiveAgentConfig;
   sources: Record<string, 'system' | 'global' | 'agent'>;
   isDefault: boolean;
+  /** True for official built-in baseline Agents (`main`, `coder`) that are read-only. */
+  readOnly?: boolean;
   sourceKind?: 'authored' | 'starter' | 'store';
   storePackageName?: string;
   storeVersion?: string;
@@ -146,6 +149,7 @@ export async function listGatewayAgents(
       effective: structuredClone(profile.config),
       sources: { ...profile.sources },
       isDefault: id === defaultId,
+      readOnly: isBuiltinStarterAgentId(id),
       ...(storedRow ? {
         sourceKind: storedRow.sourceKind,
         ...(storedRow.storePackageName ? { storePackageName: storedRow.storePackageName } : {}),
@@ -193,7 +197,7 @@ export type CreateAgentBody = {
   execution?: AgentEntry['execution'];
 };
 
-export type AgentAdminHttpStatus = 400 | 404 | 409;
+export type AgentAdminHttpStatus = 400 | 403 | 404 | 409;
 
 export type AgentAdminResult<T> =
   | { ok: true; data: T }
@@ -398,10 +402,22 @@ export async function updateGatewayAgent(
   if (body.toolAllowlist !== undefined) patch.toolAllowlist = body.toolAllowlist ?? undefined;
 
   if (body.runtime !== undefined) patch.runtime = body.runtime ?? undefined;
+  const hasConfigPatch = Object.keys(patch).length > 0;
+  if (isBuiltinStarterAgentId(agentId)) {
+    if (hasConfigPatch || body.setDefault !== true) {
+      return { ok: false, error: builtinAgentReadOnlyError(agentId), status: 403 };
+    }
+    try {
+      new AgentCatalogService().setDefault(agentId);
+      return { ok: true, data: undefined };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error), status: 400 };
+    }
+  }
   try {
     const service = new AgentCatalogService();
-    await service.update(agentId, patch, body.expectedRevision);
-    if (Object.keys(patch).length > 0) {
+    if (hasConfigPatch) {
+      await service.update(agentId, patch, body.expectedRevision);
       new AgentCatalogRepository().markCustomized(agentId);
     }
     if (body.setDefault === true) service.setDefault(agentId);
@@ -416,6 +432,9 @@ export async function deleteGatewayAgent(
   options: { purge?: boolean } = {},
 ): Promise<AgentAdminResult<{ agentId: string; removedBindings: number }>> {
   const agentId = normalizeAgentId(agentIdRaw);
+  if (isBuiltinStarterAgentId(agentId)) {
+    return { ok: false, error: builtinAgentReadOnlyError(agentId), status: 403 };
+  }
   if (!new AgentCatalogRepository().get(agentId)) {
     return { ok: false, error: `agent "${agentId}" not found`, status: 404 };
   }
@@ -523,6 +542,9 @@ export async function writeAgentProfileFile(
     return bad;
   }
   const id = normalizeAgentId(agentId);
+  if (isBuiltinStarterAgentId(id)) {
+    return { ok: false, error: builtinAgentReadOnlyError(id), status: 403 };
+  }
   if (collectAgentIdsForList().every((x) => x !== id)) {
     return { ok: false, error: `agent "${id}" not found`, status: 404 };
   }
@@ -633,6 +655,9 @@ export async function writeAgentAvatarFromBase64(
     return missingAgent;
   }
   const id = normalizeAgentId(agentId);
+  if (isBuiltinStarterAgentId(id)) {
+    return { ok: false, error: builtinAgentReadOnlyError(id), status: 403 };
+  }
   const ext = mimeToExt(mimeType);
   if (!ext) {
     return { ok: false, error: 'unsupported mimeType (use image/png, image/jpeg, or image/webp)', status: 400 };
@@ -695,6 +720,9 @@ export async function deleteAgentAvatarFile(agentId: string): Promise<AgentAdmin
     return missingAgent;
   }
   const id = normalizeAgentId(agentId);
+  if (isBuiltinStarterAgentId(id)) {
+    return { ok: false, error: builtinAgentReadOnlyError(id), status: 403 };
+  }
   const root = await profileMarkdownRootReal(id);
   const rootReal = await profileMarkdownRootReal(id);
   for (const name of agentAvatarFilenames()) {

@@ -221,6 +221,7 @@ export type GatewayAgentRow = {
   effective: EffectiveAgentConfig;
   sources: Record<string, 'system' | 'global' | 'agent'>;
   isDefault: boolean;
+  readOnly?: boolean;
   sourceKind?: 'authored' | 'starter' | 'store';
   storePackageName?: string;
   storeVersion?: string;

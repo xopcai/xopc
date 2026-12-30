@@ -145,6 +145,7 @@ it('serves only category metadata to a signed mobile device through the authenti
   initializeTestAgentCatalog({ agents: [
     { id: 'main', enabled: true },
     { id: 'coder', enabled: true, profile: { name: 'Coding Expert' } },
+    { id: 'writer', enabled: true, profile: { name: 'Writing Helper' } },
     { id: 'disabled', enabled: false },
     { id: assistantAgentId('local-owner'), enabled: true, profile: { name: 'Ada' } },
   ] });
@@ -330,6 +331,7 @@ it('serves only category metadata to a signed mobile device through the authenti
       { id: 'coder', name: 'Coding Expert', group: 'expert' },
       { id: 'disabled', name: 'disabled', group: 'disabled' },
       { id: 'main', name: 'main', group: 'assistant' },
+      { id: 'writer', name: 'Writing Helper', group: 'expert' },
     ]);
     expect((await signed(path + '?category=invalid')).status).toBe(400);
     expect((await signed(path, 'POST')).status).toBe(403);
@@ -343,11 +345,13 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(installSkill).toHaveBeenCalledExactlyOnceWith({ name: 'safe-test-skill', provider: 'store', target: 'global', overwrite: false });
     expect((await signed(actions + '/skills', 'POST', { selection })).status).toBe(409);
     expect((await signed('/api/mcp/servers')).status).toBe(403);
-    const editAgent = actions + '/agent/coder';
+    expect((await signed(actions + '/agent/coder')).status).toBe(403);
+    expect((await signed(actions + '/agent/main')).status).toBe(403);
+    const editAgent = actions + '/agent/writer';
     const editable = await signed(editAgent);
     expect(editable.status).toBe(200);
     const profile = (await editable.json()).payload;
-    expect(profile).toEqual({ revision: expect.any(Number), name: 'Coding Expert', description: '' });
+    expect(profile).toEqual({ revision: expect.any(Number), name: 'Writing Helper', description: '' });
     expect((await signed(editAgent, 'POST', { expectedRevision: profile.revision + 1, name: 'New', description: '' })).status).toBe(409);
     expect((await signed(editAgent, 'POST', { expectedRevision: profile.revision, name: 'New', description: '', workspace: '/tmp' })).status).toBe(400);
     expect((await signed(actions + '/agent/' + assistantAgentId('local-owner'))).status).toBe(404);
@@ -404,7 +408,12 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect((await (await signed(market, 'POST', { action: installation.id, values: { query: 'sample' } })).json()).payload)
       .toMatchObject({ fields: [{ id: 'query', value: 'sample' }], message: 'Skill installed', chatPrompt: '/skill:safe-test-skill ' });
     expect((await signed(market, 'POST', { action: installation.id })).status).toBe(409);
-    const agentPanel = panel('agents', 'coder');
+    const builtInPanel = panel('agents', 'coder');
+    const builtInPayload = (await (await signed(builtInPanel)).json()).payload;
+    expect(builtInPayload).toMatchObject({ fields: [], actions: [] });
+    expect((await signed(builtInPanel, 'POST', { action: 'save', revision: builtInPayload.revision,
+      values: { name: 'Blocked', description: 'Blocked' } })).status).toBe(403);
+    const agentPanel = panel('agents', 'writer');
     const editablePanel = (await (await signed(agentPanel)).json()).payload;
     expect((await signed(agentPanel, 'POST', { action: 'save', revision: editablePanel.revision,
       values: { name: 'Mobile Expert', description: 'Mobile configuration' } })).status).toBe(200);
