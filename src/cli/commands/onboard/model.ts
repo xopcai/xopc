@@ -2,8 +2,9 @@
  * Catalog-driven model configuration for onboarding.
  */
 
-import { confirm, input, select } from '@inquirer/prompts';
+import { confirm, input, password, select } from '@inquirer/prompts';
 
+import { refreshUnboundCatalog } from '../../../providers/unbound-catalog.js';
 import { CredentialResolver } from '../../../auth/credentials.js';
 import { listProfilesForProvider } from '../../../auth/profiles/index.js';
 import {
@@ -149,6 +150,10 @@ export async function refreshOnboardModelCatalogIfNeeded(
   hasCatalogModels: boolean,
   coordinator: Pick<XopcCloudCatalogCoordinator, 'refresh'> = getXopcCloudCatalogCoordinator(),
 ): Promise<void> {
+  if (provider === 'unbound') {
+    await refreshUnboundCatalog();
+    return;
+  }
   if (provider !== 'xopc-cloud' || hasCatalogModels) return;
 
   console.log('\n→ Loading models from XOPC Model Service...');
@@ -525,7 +530,8 @@ async function ensureProviderCredential(provider: string, providerName: string):
   }
 
   if (!supportsApiKey) return false;
-  const apiKey = await input({
+  const prompt = provider === 'unbound' ? password : input;
+  const apiKey = await prompt({
     message: `API key for ${providerName}:`,
     validate: (value) => value.trim().length > 0 || 'Required',
   });
