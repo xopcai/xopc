@@ -87,4 +87,35 @@ describe('conversational Skill configuration', () => {
     complete({ skillId: 'report', path: root, source: 'fixture.zip', kind: 'archive', contentHash: 'abc' });
     await pending;
   });
+
+  it('installs a Store skill by name without requiring a provider parameter', async () => {
+    const { root, manager } = setup();
+    const installSkillFromMarketplace = vi.fn(async (opts: { name: string }) => ({
+      skillId: opts.name,
+      path: join(root, opts.name),
+      provider: 'store' as const,
+      name: opts.name,
+      version: '1.0.0',
+      target: 'global' as const,
+    }));
+    const tool = createSkillManageTool({
+      getSkillManager: () => manager,
+      getWorkspace: () => root,
+      installSkillFromMarketplace,
+    });
+    const result = await tool.execute('call-store', { action: 'install', name: 'document-authoring' });
+    expect(installSkillFromMarketplace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'document-authoring',
+      target: 'global',
+      force: false,
+    }));
+    expect((result.content[0] as { text: string }).text).toContain('from XOPC Store');
+
+    const conflict = await tool.execute('call-conflict', {
+      action: 'install',
+      name: 'document-authoring',
+      source: 'https://github.com/example/repo',
+    });
+    expect(conflict.details).toMatchObject({ errorCode: 'conflicting_install_source' });
+  });
 });

@@ -238,7 +238,6 @@ export const skillsMarketplaceQuerySchema = z.object({
       raw === 'newest' || raw === 'downloads' ? raw : undefined,
     ),
   category: optionalTrimmedStringSchema,
-  provider: optionalTrimmedStringSchema,
 });
 
 export const installMarketplaceSkillBodySchema = z
@@ -247,7 +246,6 @@ export const installMarketplaceSkillBodySchema = z
       name: z.unknown().optional(),
       version: optionalTrimmedStringSchema,
       overwrite: optionalBooleanLikeSchema.transform((v) => v === true),
-      provider: optionalTrimmedStringSchema,
       target: z.unknown().optional(),
     },
     { message: 'Expected { name: string, version?: string, overwrite?: boolean }' },
@@ -272,7 +270,6 @@ export const installMarketplaceSkillBodySchema = z
     name: (data.name as string).trim(),
     version: data.version,
     overwrite: data.overwrite,
-    provider: data.provider,
     target:
       data.target === 'workspace' || data.target === 'global'
         ? (data.target as SkillInstallTargetRoute)

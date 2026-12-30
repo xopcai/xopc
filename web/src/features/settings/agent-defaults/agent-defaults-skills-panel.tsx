@@ -121,7 +121,7 @@ export function AgentDefaultsSkillsPanel({
         setInstallingOffice(true);
         try {
           const results = await Promise.allSettled(missing.map(({ name }) =>
-            installMarketplaceSkill({ name, provider: 'store', target: 'global', overwrite: false }),
+            installMarketplaceSkill({ name, target: 'global', overwrite: false }),
           ));
           const refreshed = await getSkills();
           await mutate(refreshed, { revalidate: false });

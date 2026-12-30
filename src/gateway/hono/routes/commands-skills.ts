@@ -15,7 +15,6 @@ import {
   isSkillInstallTarget,
   type SkillInstallTarget,
 } from '../../../agent/skills/install-target.js';
-import { isRegisteredProvider } from '../../../agent/skills/skills-marketplace.js';
 import { commandRegistry } from '../../../chat-commands/index.js';
 import { resolveEffectiveAgentProfile } from '../../../config/agent-profile.js';
 import { ProjectService } from '../../../projects/index.js';
@@ -27,12 +26,6 @@ import { defineGatewayRoute } from './define-route.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const BUNDLE_ID = 'commands-skills';
-
-function parseMarketplaceProviderQuery(raw: string | undefined): string | undefined {
-  const v = raw?.trim().toLowerCase();
-  if (v && isRegisteredProvider(v)) return v;
-  return undefined;
-}
 
 function optionalSkillInstallTarget(value: unknown): SkillInstallTarget | undefined {
   if (value == null || value === '') return undefined;
@@ -265,18 +258,14 @@ export function registerCommandsSkillsRoutes(authenticated: Hono, deps: Authenti
     querySchema: skillsMarketplaceQuerySchema,
     errorFormat: 'legacy-ok-error-string',
     handler: async ({ c, query }) => {
-      const provider = parseMarketplaceProviderQuery(query.provider);
       try {
-        const payload = await service.marketplace.fetchSkillsCatalog(
-          {
-            q: query.q,
-            page: query.page,
-            pageSize: query.pageSize,
-            sort: query.sort,
-            category: query.category,
-          },
-          provider,
-        );
+        const payload = await service.marketplace.fetchSkillsCatalog({
+          q: query.q,
+          page: query.page,
+          pageSize: query.pageSize,
+          sort: query.sort,
+          category: query.category,
+        });
         return c.json({ ok: true, payload });
       } catch (err) {
         return c.json(
@@ -289,38 +278,14 @@ export function registerCommandsSkillsRoutes(authenticated: Hono, deps: Authenti
 
   defineGatewayRoute(authenticated, {
     method: 'get',
-    path: '/api/skills/marketplace/provider',
-    bundleId: BUNDLE_ID,
-    handler: async ({ c }) => {
-      const info = await service.marketplace.getSkillsProvider();
-      return c.json({ ok: true, payload: info });
-    },
-  });
-
-  defineGatewayRoute(authenticated, {
-    method: 'get',
-    path: '/api/skills/marketplace/providers',
-    bundleId: BUNDLE_ID,
-    handler: async ({ c }) => {
-      const [providers, current] = await Promise.all([
-        service.marketplace.getSkillsProviders(),
-        service.marketplace.getSkillsProvider(),
-      ]);
-      return c.json({ ok: true, payload: { providers, current: current.provider } });
-    },
-  });
-
-  defineGatewayRoute(authenticated, {
-    method: 'get',
     path: '/api/skills/marketplace/categories',
     bundleId: BUNDLE_ID,
     handler: async ({ c }) => {
-      const provider = parseMarketplaceProviderQuery(c.req.query('provider'));
       const locale = c.req.query('locale')
         ?? c.req.header('X-XOPC-Locale')
         ?? c.req.header('Accept-Language')?.split(',')[0];
       try {
-        const payload = await service.marketplace.fetchSkillsCategories(provider, locale);
+        const payload = await service.marketplace.fetchSkillsCategories(locale);
         return c.json({ ok: true, payload });
       } catch (err) {
         return c.json(
@@ -347,8 +312,7 @@ export function registerCommandsSkillsRoutes(authenticated: Hono, deps: Authenti
         return c.json({ ok: false, error: 'Invalid package name' }, 400);
       }
       try {
-        const provider = parseMarketplaceProviderQuery(c.req.query('provider'));
-        const payload = await service.marketplace.fetchSkillsPackageDetail(pkgName, provider);
+        const payload = await service.marketplace.fetchSkillsPackageDetail(pkgName);
         return c.json({ ok: true, payload });
       } catch (err) {
         return c.json(
@@ -366,13 +330,11 @@ export function registerCommandsSkillsRoutes(authenticated: Hono, deps: Authenti
     bodySchema: installMarketplaceSkillBodySchema,
     errorFormat: 'legacy-ok-error-string',
     handler: async ({ c, body }) => {
-      const provider = parseMarketplaceProviderQuery(body.provider);
       try {
         const payload = await service.marketplace.installSkill({
           name: body.name,
           version: body.version,
           overwrite: body.overwrite,
-          provider,
           target: body.target,
         });
         return c.json({ ok: true, payload });

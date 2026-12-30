@@ -341,7 +341,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(search.status).toBe(200);
     const [{ selection }] = (await search.json()).payload.items;
     expect((await signed(actions + '/skills', 'POST', { selection })).status).toBe(200);
-    expect(installSkill).toHaveBeenCalledExactlyOnceWith({ name: 'safe-test-skill', provider: 'store', target: 'global', overwrite: false });
+    expect(installSkill).toHaveBeenCalledExactlyOnceWith({ name: 'safe-test-skill', target: 'global', overwrite: false });
     expect((await signed(actions + '/skills', 'POST', { selection })).status).toBe(409);
     expect((await signed('/api/mcp/servers')).status).toBe(403);
     expect((await signed(actions + '/agent/coder')).status).toBe(403);

@@ -16,11 +16,8 @@ import type { SkillMarkdownPreviewPayload } from '../../../types.js';
 
 const DEFAULT_STORE_BASE = 'https://store.xopc.ai';
 
-/**
- * Marketplace provider identifier. Dynamic — extensions can register additional providers
- * via `api.registerMarketplaceAdapter()`. Built-in values: 'store', 'skillhub', 'clawhub'.
- */
-export type SkillsMarketplaceProvider = string;
+/** Marketplace provider identifier (single source: XOPC Store). */
+export type SkillsMarketplaceProvider = 'store';
 
 export type MarketplaceSkillLocalizations = Partial<Record<
   'en' | 'zh-CN',
@@ -61,8 +58,6 @@ export interface SkillsStorePackageListItem {
   categories?: string[];
   tags?: string[];
   stars?: number;
-  /** Short provenance label for the row (e.g. ClawHub). */
-  sourceLabel?: string;
   branding?: { iconUrl: string; iconSha256: string };
   /** Published Connector V1 manifest, present for Store connector listings. */
   connectorManifest?: unknown;
@@ -864,29 +859,19 @@ export function skillIdForMarketplaceInstall(packageName: string): string | unde
 }
 
 /**
- * Unified marketplace list response (adapter fills `provider`).
+ * Unified marketplace list response from XOPC Store.
  */
 export interface UnifiedMarketplaceListResponse {
   items: MarketplacePackageListItem[];
   meta: { page: number; pageSize: number; total: number; totalPages: number };
-  provider: string;
+  provider: 'store';
 }
 
 /**
- * Unified marketplace package detail response.
+ * Unified marketplace package detail response from XOPC Store.
  */
 export interface UnifiedMarketplacePackageDetail extends MarketplacePackageDetail {
-  provider: string;
+  provider: 'store';
   /** Gateway-normalized structured meta + body rendered by the console. */
   skillDocPreview: SkillMarkdownPreviewPayload;
-  /** SkillHub-specific fields */
-  skillHubInfo?: {
-    category: string;
-    installs: number;
-    stars: number;
-    securityReports?: {
-      keen?: { status: string; statusText: string; reportUrl?: string };
-      sanbu?: { status: string; statusText: string; reportUrl?: string };
-    };
-  };
 }

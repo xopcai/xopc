@@ -74,7 +74,6 @@ describe('buildSafeWebConfigPayload', () => {
       primary: 'anthropic/claude-sonnet-4',
       fallbacks: [],
     });
-    expect(payload.gateway.skillsMarketplaceProvider).toBe('store');
     expect(payload.gateway.skillsStoreBaseUrl).toBe('https://store.xopc.ai');
     expect(payload.userContext.contextPlanning.compaction).toMatchObject({
       enabled: true,

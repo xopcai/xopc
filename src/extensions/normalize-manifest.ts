@@ -473,7 +473,6 @@ function normalizeContracts(raw: unknown): ContractDeclaration | undefined {
     services: pick('services'),
     tui: pick('tui'),
     providers: pick('providers'),
-    marketplaceAdapters: pick('marketplaceAdapters'),
     mediaUnderstandingProviders: pick('mediaUnderstandingProviders'),
     eventSources: pick('eventSources'),
     speechProviders: pick('speechProviders'),

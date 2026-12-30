@@ -256,7 +256,6 @@ export interface ContractDeclaration {
   eventSources?: string[];
   tui?: string[];
   providers?: string[];
-  marketplaceAdapters?: string[];
   mediaUnderstandingProviders?: string[];
   speechProviders?: string[];
   imageGenerationProviders?: string[];

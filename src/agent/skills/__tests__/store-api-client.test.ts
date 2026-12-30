@@ -9,7 +9,7 @@ import {
   skillIdForMarketplaceInstall,
   verifyStoreArtifactSha256,
 } from '../marketplace/adapters/store/store-api-client.js';
-import { storeMarketplaceAdapter } from '../marketplace/adapters/store/adapter.js';
+import { listMarketplaceCategories, listMarketplacePackages } from '../skills-marketplace.js';
 
 describe('store-api-client (XOPC Store HTTP)', () => {
   const storeBase = 'https://store.xopc.ai';
@@ -104,10 +104,10 @@ describe('store-api-client (XOPC Store HTTP)', () => {
       vi.stubGlobal('fetch', fetchMock);
       const config = ConfigSchema.parse({});
 
-      await expect(storeMarketplaceAdapter.listCategories(config, { locale: 'zh' })).resolves.toEqual([
-        { id: 'office-documents', label: '专业办公文档与 PDF' },
-      ]);
-      const packages = await storeMarketplaceAdapter.listPackages(config, { page: 1 });
+      await expect(listMarketplaceCategories(config, 'zh')).resolves.toEqual({
+        items: [{ id: 'office-documents', label: '专业办公文档与 PDF' }],
+      });
+      const packages = await listMarketplacePackages(config, { page: 1 });
       expect(packages.items[0]).toMatchObject({
         category: 'office-documents',
         categories: ['office-documents'],

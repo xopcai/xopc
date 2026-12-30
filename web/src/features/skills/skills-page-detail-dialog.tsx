@@ -32,7 +32,6 @@ type Props = Pick<
   | 'detailTitle'
   | 'detailPackageReference'
   | 'detailMarketplaceInstalled'
-  | 'detailMarketplaceQualified'
   | 'setDetailTitle'
   | 'detailCatalogPreview'
   | 'setDetailCatalogPreview'
@@ -70,7 +69,6 @@ export function SkillsPageDetailDialog(p: Props) {
     detailTitle,
     detailPackageReference,
     detailMarketplaceInstalled,
-    detailMarketplaceQualified,
     setDetailTitle,
     detailCatalogPreview,
     setDetailCatalogPreview,
@@ -244,7 +242,6 @@ export function SkillsPageDetailDialog(p: Props) {
                     disabled={
                       !detailPackageReference ||
                       detailLoading ||
-                      (detailMarketplaceInstalled && detailMarketplaceQualified) ||
                       usingSkillInChatName === detailPackageReference ||
                       installingMarketName === detailPackageReference
                     }
@@ -258,7 +255,7 @@ export function SkillsPageDetailDialog(p: Props) {
                     disabled={!detailPackageReference || detailLoading || installingMarketName === detailPackageReference}
                     onClick={() => {
                       if (!detailPackageReference) return;
-                      void onMarketInstall(detailPackageReference, { useDetailProvider: true });
+                      void onMarketInstall(detailPackageReference);
                     }}
                   >
                     {installingMarketName === detailPackageReference

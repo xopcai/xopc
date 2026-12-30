@@ -77,30 +77,29 @@ describe('skill grid actions', () => {
     expect(props.onUseSkillInChat).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('preserves the marketplace provider for installed=%s', async (installed) => {
+  it.each([false, true])('installs or uses Store skill directly for installed=%s', async (installed) => {
     const props: ComponentProps<typeof SkillsPageMarketplaceContent> = {
       sk, findingSkills: false, onFindSkills: vi.fn(),
       mpCategories: [], mpCategoriesLoading: false, mpCategoriesError: null,
       mpPayload: {
-        items: [{ id: 'sheet-tools', name: 'Sheet tools', type: 'skill', description: 'Edit spreadsheets', downloads: 1234, updatedAt: '2026-11-03T00:00:00Z', author: { username: 'demo', avatarUrl: null }, providerId: 'skillhub' }],
+        items: [{ id: 'pkg-sheet-tools', name: 'sheet-tools', type: 'skill', description: 'Edit spreadsheets', downloads: 1234, updatedAt: '2026-11-03T00:00:00Z', author: { username: 'demo', avatarUrl: null } }],
         meta: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
       },
       mpLoading: false, mpError: null, marketCategoryId: '', setMarketCategoryId: vi.fn(),
       mpHasMore: false, onLoadMoreMarket: vi.fn(), onRetryMarket: vi.fn(),
       isSkillInstalledByName: () => installed, openMarketplaceDetail: vi.fn(),
       onMarketInstall: vi.fn(), installingMarketName: null, onUseSkillInChat: vi.fn(), usingSkillInChatName: null,
-      searchInputActive: false, searchQuery: '', setSearchQuery: vi.fn(), registeredProviders: [],
-      marketplacePresentation: (row) => ({ displayName: row.name, description: row.description, aliases: [], searchTerms: [] }),
-      marketBrowseProvider: 'store', setMarketBrowseProvider: vi.fn(),
+      searchInputActive: false, searchQuery: '', setSearchQuery: vi.fn(),
+      marketplacePresentation: (row) => ({ displayName: 'Sheet tools', description: row.description, aliases: [], searchTerms: [] }),
     };
     await act(async () => root.render(<SkillsPageMarketplaceContent {...props} />));
     const action = host.querySelector<HTMLButtonElement>(`button[aria-label="${installed ? sk.previewUseInChat : sk.marketplaceInstall} Sheet tools"]`)!;
     await act(async () => action.click());
     if (installed) {
-      expect(props.onUseSkillInChat).toHaveBeenCalledExactlyOnceWith({ name: 'sheet-tools', source: 'store', providerOverride: 'skillhub' });
+      expect(props.onUseSkillInChat).toHaveBeenCalledExactlyOnceWith({ name: 'sheet-tools', source: 'store' });
       expect(props.onMarketInstall).not.toHaveBeenCalled();
     } else {
-      expect(props.onMarketInstall).toHaveBeenCalledExactlyOnceWith('sheet-tools', { providerOverride: 'skillhub' });
+      expect(props.onMarketInstall).toHaveBeenCalledExactlyOnceWith('sheet-tools');
       expect(props.onUseSkillInChat).not.toHaveBeenCalled();
     }
     expect(props.openMarketplaceDetail).not.toHaveBeenCalled();

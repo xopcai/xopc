@@ -52,7 +52,6 @@ export interface SkillInstallToolResult {
 }
 
 export interface MarketplaceSkillInstallToolOptions {
-  provider: 'store' | 'skillhub' | 'clawhub';
   name: string;
   version?: string;
   target?: SkillInstallTarget;
@@ -63,7 +62,7 @@ export interface MarketplaceSkillInstallToolOptions {
 export interface MarketplaceSkillInstallToolResult {
   skillId: string;
   path: string;
-  provider: 'store' | 'skillhub' | 'clawhub';
+  provider: 'store';
   name: string;
   version?: string;
   target?: SkillInstallTarget;
@@ -102,10 +101,7 @@ const SkillManageSchema = Type.Object({
   file_content: Type.Optional(Type.String({ description: 'For write_file' })),
   idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'For action="install": stable installation intent key.' })),
   source: Type.Optional(Type.String({ description: 'For action="install": Git URL, archive URL, file:// URL, or local path.' })),
-  provider: Type.Optional(Type.Union([Type.Literal('store'), Type.Literal('skillhub'), Type.Literal('clawhub')], {
-    description: 'For action="install": marketplace provider (use with name from skills_list source="marketplace").',
-  })),
-  version: Type.Optional(Type.String({ description: 'For action="install": optional marketplace package version.' })),
+  version: Type.Optional(Type.String({ description: 'For action="install": optional XOPC Store package version.' })),
   ref: Type.Optional(Type.String({ description: 'For action="install": optional Git branch/tag/ref.' })),
   path: Type.Optional(Type.String({ description: 'For action="install": optional subdirectory containing SKILL.md.' })),
   skillId: Type.Optional(Type.String({ description: 'For action="install": optional target managed skill id.' })),
@@ -139,7 +135,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
     name: 'skill_manage',
     label: '🛠️ Skill',
     description:
-      'Inspect installed skills with status; enable or disable by name; install from a Store/SkillHub/ClawHub marketplace result or explicit source with action="install" (only when the user clearly asks to install or update—never treat search or a pasted URL as consent). ' +
+      'Inspect installed skills with status; enable or disable by name; install from an XOPC Store marketplace result (by name) or explicit Git/archive URL (by source) with action="install" (only when the user clearly asks to install or update—never treat search or a pasted URL as consent). ' +
       'Create, edit, patch, or delete/uninstall user skills under ~/.xopc/skills and/or workspace .xopc/skills/ (see skills.agentWritePolicy). ' +
       'Also write_file / remove_file under references/, templates/, scripts/, assets/. ' +
       'Bundled and extra-dir skills cannot be modified. Runs a security scan after writes.',
@@ -150,27 +146,27 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
     ): Promise<AgentToolResult<{}>> {
       if (params.action === 'install') {
         const runInstall = async (): Promise<AgentToolResult<{}>> => {
-          const provider = cleanStr(params.provider);
           const name = cleanStr(params.name);
+          const source = cleanStr(params.source);
           const target = isSkillInstallTarget(params.target) ? params.target : 'global';
           const conversationId = deps.getConversationId?.();
-          if (provider || name) {
-            if (provider !== 'store' && provider !== 'skillhub' && provider !== 'clawhub') {
-              return { content: [{ type: 'text', text: 'Marketplace installs require provider: store, skillhub, or clawhub.' }], details: { errorCode: 'missing_provider' } };
-            }
-            if (!name) {
-              return { content: [{ type: 'text', text: 'Marketplace installs require name from the search result.' }], details: { errorCode: 'missing_name' } };
-            }
+          if (name && source) {
+            return {
+              content: [{ type: 'text', text: 'Provide either name (to install from XOPC Store) or source (for a Git/archive URL), not both.' }],
+              details: { errorCode: 'conflicting_install_source' },
+            };
+          }
+          if (name) {
             if (!deps.installSkillFromMarketplace) {
               return { content: [{ type: 'text', text: 'Marketplace skill installation is not available in this runtime context.' }], details: { errorCode: 'marketplace_install_unavailable' } };
             }
             try {
               const result = await deps.installSkillFromMarketplace({
-                provider, name, version: cleanStr(params.version), target, conversationId, force: params.force === true,
+                name, version: cleanStr(params.version), target, conversationId, force: params.force === true,
               });
               return {
                 content: [{ type: 'text', text: [
-                  `Installed skill "${result.skillId}" from ${result.provider}.`,
+                  `Installed skill "${result.skillId}" from XOPC Store.`,
                   `Package: ${result.name}${result.version ? `@${result.version}` : ''}`,
                   `Target: ${result.target ?? target}`,
                   `Path: ${result.path}`,
@@ -185,9 +181,8 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
           if (!deps.installSkillFromSource) {
             return { content: [{ type: 'text', text: 'Skill installation is not available in this runtime context.' }], details: {} };
           }
-          const source = cleanStr(params.source);
           if (!source) {
-            return { content: [{ type: 'text', text: 'Missing source. Provide a Git URL, archive URL, file URL, or local path.' }], details: { errorCode: 'missing_source' } };
+            return { content: [{ type: 'text', text: 'Missing name (XOPC Store package) or source (Git URL, archive URL, file URL, or local path).' }], details: { errorCode: 'missing_source' } };
           }
           try {
             const result = await deps.installSkillFromSource({
@@ -212,7 +207,7 @@ export function createSkillManageTool(deps: SkillManageToolDeps): AgentTool {
         if (!isXopcDatabaseOpen() || !deps.getConversationId?.()) return runInstall();
         const key = cleanStr(params.idempotencyKey) ?? toolCallId;
         const input = {
-          source: cleanStr(params.source), provider: cleanStr(params.provider), name: cleanStr(params.name),
+          source: cleanStr(params.source), name: cleanStr(params.name),
           version: cleanStr(params.version), ref: cleanStr(params.ref), path: cleanStr(params.path), skillId: cleanStr(params.skillId),
           target: isSkillInstallTarget(params.target) ? params.target : 'global', force: params.force === true, strictScan: params.strictScan === true,
         };

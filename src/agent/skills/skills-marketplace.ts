@@ -1,34 +1,24 @@
 /**
- * Skills marketplace facade: delegates to a {@link SkillsMarketplaceAdapter}
- * resolved from the dynamic adapter registry.
+ * Skills marketplace facade backed by XOPC Store (single source of truth).
  */
 
 import type { Config } from '../../config/schema.js';
+import { buildSkillMarkdownPreviewFromRaw } from './skill-markdown-preview-from-raw.js';
 import {
-  getMarketplaceAdapter,
-  getMarketplaceAdapterForProvider,
-  getMarketplaceProviderDisplayName,
-  resolveSkillsMarketplaceProvider,
-  listRegisteredProviders,
-  isRegisteredProvider,
-} from './marketplace/resolve-adapter.js';
-import type {
-  MarketplaceCategoryOption,
-  SkillsStoreListParams,
-  UnifiedMarketplaceListResponse,
-  UnifiedMarketplacePackageDetail,
+  downloadSkillZipBuffer,
+  fetchMarketplacePackageDetail,
+  listSkillCategories,
+  listSkillPackages,
+  resolveSkillZipDownloadUrl,
+  resolveSkillsStoreBaseUrl,
+  skillIdForMarketplaceInstall,
+  verifyStoreArtifactSha256,
+  type MarketplaceCategoryOption,
+  type SkillsStoreListParams,
+  type UnifiedMarketplaceListResponse,
+  type UnifiedMarketplacePackageDetail,
 } from './marketplace/adapters/store/store-api-client.js';
 
-export type { SkillsMarketplaceAdapter } from './marketplace/adapter.types.js';
-export {
-  getMarketplaceAdapter,
-  getMarketplaceProviderDisplayName,
-  resolveSkillsMarketplaceProvider,
-  listRegisteredProviders,
-  isRegisteredProvider,
-};
-export { registerMarketplaceAdapter } from './marketplace/registry.js';
-export type { MarketplaceAdapterRegistration } from './marketplace/registry.js';
 export type {
   MarketplaceCategoryOption,
   MarketplacePackageDetail,
@@ -38,43 +28,67 @@ export type {
   UnifiedMarketplacePackageDetail,
 } from './marketplace/adapters/store/store-api-client.js';
 
-function marketplaceAdapter(config: Config, provider?: string) {
-  if (provider && isRegisteredProvider(provider)) {
-    return getMarketplaceAdapterForProvider(provider);
-  }
-  return getMarketplaceAdapter(config);
-}
-
 export async function listMarketplaceCategories(
   config: Config,
-  provider?: string,
   locale?: string,
 ): Promise<{ items: MarketplaceCategoryOption[] }> {
-  const items = await marketplaceAdapter(config, provider).listCategories(config, { locale });
+  const items = await listSkillCategories(resolveSkillsStoreBaseUrl(config), locale);
   return { items };
 }
 
 export async function listMarketplacePackages(
   config: Config,
   params: SkillsStoreListParams,
-  provider?: string,
 ): Promise<UnifiedMarketplaceListResponse> {
-  return marketplaceAdapter(config, provider).listPackages(config, params);
+  const base = resolveSkillsStoreBaseUrl(config);
+  const response = await listSkillPackages(base, params);
+  return {
+    items: response.items.map((item) => ({
+      ...item,
+      categories: item.category ? [item.category] : [],
+    })),
+    meta: response.meta,
+    provider: 'store',
+  };
 }
 
 export async function getMarketplacePackageDetail(
   config: Config,
   packageName: string,
-  provider?: string,
 ): Promise<UnifiedMarketplacePackageDetail> {
-  return marketplaceAdapter(config, provider).getPackageDetail(config, packageName);
+  const base = resolveSkillsStoreBaseUrl(config);
+  const detail = await fetchMarketplacePackageDetail(base, packageName);
+  const readme = detail.readme?.trim();
+  if (!readme) {
+    throw new Error(`Store skill package [${packageName}] did not include readme`);
+  }
+  return {
+    ...detail,
+    readme,
+    provider: 'store',
+    skillDocPreview: buildSkillMarkdownPreviewFromRaw(readme, {
+      name: detail.name,
+      description: detail.description,
+    }),
+  };
 }
 
 export async function downloadFromMarketplace(
   config: Config,
   packageName: string,
   version?: string,
-  provider?: string,
 ): Promise<{ buffer: Buffer; skillId: string; version: string }> {
-  return marketplaceAdapter(config, provider).downloadPackage(config, packageName, version);
+  const base = resolveSkillsStoreBaseUrl(config);
+  const { downloadUrl, version: resolvedVersion, sha256 } = await resolveSkillZipDownloadUrl(
+    base,
+    packageName,
+    version,
+  );
+  const buffer = await downloadSkillZipBuffer(base, downloadUrl);
+  verifyStoreArtifactSha256(buffer, sha256);
+  return {
+    buffer,
+    skillId: skillIdForMarketplaceInstall(packageName) ?? packageName,
+    version: resolvedVersion,
+  };
 }

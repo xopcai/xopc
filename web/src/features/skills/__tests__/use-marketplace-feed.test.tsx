@@ -9,8 +9,8 @@ import { useMarketplaceFeed } from '@/features/skills/use-marketplace-feed';
 
 vi.mock('@/features/skills/skill-api', () => ({ getMarketplaceSkills: vi.fn() }));
 let feed: ReturnType<typeof useMarketplaceFeed>;
-function Harness({ category = '' }: { category?: string }) {
-  feed = useMarketplaceFeed({ enabled: true, provider: 'store', category, sort: 'downloads' });
+function Harness({ category = '', q = '' }: { category?: string; q?: string }) {
+  feed = useMarketplaceFeed({ enabled: true, q, category, sort: 'downloads' });
   return null;
 }
 function page(number: number, ids: string[], totalPages = 2) {

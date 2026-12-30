@@ -60,7 +60,6 @@ export const BASE_RELOAD_RULES: ReloadRule[] = [
   { prefix: 'gateway.publicUrl', kind: 'hot', description: 'Public gateway origin URL' },
   { prefix: 'gateway.composerPredictions', kind: 'hot', description: 'Composer predictions' },
   { prefix: 'gateway.webchat', kind: 'hot', description: 'Webchat presentation defaults' },
-  { prefix: 'gateway.skillsMarketplaceProvider', kind: 'hot', description: 'Default skills marketplace provider' },
   { prefix: 'gateway.deviceProvidersEnabled', kind: 'hot', description: 'Device provider toggle' },
   { prefix: 'gateway.mobileMcpAllowStdio', kind: 'hot', description: 'Mobile stdio MCP toggle' },
   { prefix: 'gateway.enableHotReload', kind: 'hot', description: 'Hot reload toggle' },

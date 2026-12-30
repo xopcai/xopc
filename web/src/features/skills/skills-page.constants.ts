@@ -15,9 +15,6 @@ export const SOURCE_FILTER_SET = new Set<SourceFilter>([
 ]);
 export const CATALOG_STATUS_FILTER_SET = new Set<CatalogStatusFilter>(['all', 'enabled', 'disabled']);
 
-/** Hash query: which skills marketplace to browse (`store` | `skillhub`). */
-export const MARKETPLACE_PROVIDER_PARAM = 'mprov';
-
 export const SKILL_LIST_SKELETON_KEYS = ['s0', 's1', 's2', 's3', 's4', 's5'] as const;
 
 /** Category display order for consistent pill ordering on the built-in tab. */

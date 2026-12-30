@@ -43,7 +43,6 @@ import { EventEmitter } from 'events';
 import { createLogger } from '../utils/logger.js';
 import { TypedEventBus } from './typed-event-bus.js';
 import { ExtensionRegistryImpl } from './extension-registry-impl.js';
-import { registerMarketplaceAdapter as _registerMarketplaceAdapter, unregisterMarketplaceAdapter as _unregisterMarketplaceAdapter } from '../agent/skills/marketplace/registry.js';
 import { registerEventSource, verifiedEventSourceGrant, type EventSource } from './event-source-grant.js';
 import { registerSpeechProvider as registerSpeechProviderInRegistry } from '../voice/tts/speech-registry.js';
 import type { SpeechProviderPlugin } from '../voice/tts/speech-provider-types.js';
@@ -93,7 +92,6 @@ export class ExtensionApiImpl implements ExtensionApi {
   private _registeredCommandIds: string[] = [];
   private _registeredSpeechProviderIds: string[] = [];
   private _registeredMediaUnderstandingProviderIds: string[] = [];
-  private _registeredMarketplaceAdapterIds: string[] = [];
   private _providerCleanup: Array<() => void> = [];
   private readonly _manifestCommands = new Map<string, CommandContribution>();
 
@@ -454,22 +452,6 @@ export class ExtensionApiImpl implements ExtensionApi {
     return [...this._registeredMediaUnderstandingProviderIds];
   }
 
-  /**
-   * Register a skills marketplace adapter so it appears in the UI provider picker.
-   */
-  registerMarketplaceAdapter(registration: {
-    adapter: import('../agent/skills/marketplace/adapter.types.js').SkillsMarketplaceAdapter;
-    displayName?: string;
-  }): void {
-    const adapterId = registration.adapter.id;
-    this._assertContract('marketplaceAdapters', adapterId);
-    _registerMarketplaceAdapter(registration);
-    if (!this._registeredMarketplaceAdapterIds.includes(adapterId)) {
-      this._registeredMarketplaceAdapterIds.push(adapterId);
-    }
-    this._logger.info(`Extension registered marketplace adapter: ${adapterId}`);
-  }
-
   registerWebhookRoute(path: string, handler: ChannelWebhookHandler): () => void {
     this._assertContract('httpRoutes', path);
     const unregister = registerChannelWebhookRoute({
@@ -531,11 +513,6 @@ export class ExtensionApiImpl implements ExtensionApi {
     this._manifestCommands.clear();
 
     this._registry.removeReloadRegistration(this.id);
-
-    for (const adapterId of this._registeredMarketplaceAdapterIds) {
-      _unregisterMarketplaceAdapter(adapterId);
-    }
-    this._registeredMarketplaceAdapterIds = [];
 
     for (const cleanup of this._providerCleanup.splice(0).reverse()) cleanup();
 

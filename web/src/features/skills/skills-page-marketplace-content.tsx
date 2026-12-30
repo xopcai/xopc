@@ -7,7 +7,7 @@ import { MarketplaceSkillCardSkeleton } from '@/features/skills/skills-page-prim
 import { SKILL_LIST_SKELETON_KEYS } from '@/features/skills/skills-page.constants';
 import {
   interpolate,
-  marketplacePackageRequestName,
+  storeSkillPackageName,
 } from '@/features/skills/skills-page.utils';
 import type { SkillsPageVm } from '@/features/skills/use-skills-page';
 import { SkillGridCard, skillCardActionClassName } from '@/features/skills/skill-grid-card';
@@ -37,10 +37,7 @@ type Props = Pick<
   | 'searchInputActive'
   | 'searchQuery'
   | 'setSearchQuery'
-  | 'registeredProviders'
   | 'marketplacePresentation'
-  | 'marketBrowseProvider'
-  | 'setMarketBrowseProvider'
 >;
 
 export function SkillsPageMarketplaceContent(p: Props) {
@@ -66,13 +63,9 @@ export function SkillsPageMarketplaceContent(p: Props) {
     searchInputActive,
     searchQuery,
     setSearchQuery,
-    registeredProviders,
     marketplacePresentation,
-    marketBrowseProvider,
-    setMarketBrowseProvider,
   } = p;
   const showCategories = !searchInputActive;
-  const otherProviders = registeredProviders.filter((rp) => rp.id !== marketBrowseProvider);
   const trimmedQuery = searchQuery.trim();
   const categoryTabItems = [
     { id: '', label: sk.marketplaceCategoryAll },
@@ -149,19 +142,6 @@ export function SkillsPageMarketplaceContent(p: Props) {
               <FindSkillsButton sk={sk} findingSkills={p.findingSkills} onFindSkills={p.onFindSkills} secondary />
               {searchInputActive ? (
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {otherProviders.map((rp) => (
-                    <Button
-                      key={rp.id}
-                      type="button"
-                      variant="secondary"
-                      className="h-8 px-3 text-xs"
-                      onClick={() => setMarketBrowseProvider(rp.id)}
-                    >
-                      {interpolate(sk.marketplaceEmptySearchTryProvider, {
-                        provider: rp.displayName,
-                      })}
-                    </Button>
-                  ))}
                   <Button
                     type="button"
                     variant="ghost"
@@ -177,8 +157,7 @@ export function SkillsPageMarketplaceContent(p: Props) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {mpPayload.items.map((row) => {
                 const presentation = marketplacePresentation(row);
-                const provider = row.providerId ?? marketBrowseProvider;
-                const packageName = marketplacePackageRequestName(row, provider);
+                const packageName = storeSkillPackageName(row);
                 const installed = isSkillInstalledByName(packageName);
                 const categoryId = row.category ?? row.categories?.[0];
                 return (
@@ -193,7 +172,7 @@ export function SkillsPageMarketplaceContent(p: Props) {
                         {row.author.username} · {sk.marketplaceDownloads} {row.downloads.toLocaleString()}
                       </span>
                     }
-                    onOpen={() => void openMarketplaceDetail(packageName, row.name, row.providerId ?? undefined)}
+                    onOpen={() => void openMarketplaceDetail(packageName, row.name)}
                     action={
                       <Button
                         type="button"
@@ -203,9 +182,9 @@ export function SkillsPageMarketplaceContent(p: Props) {
                         disabled={installingMarketName === packageName || usingSkillInChatName === packageName}
                         onClick={() => {
                           if (installed) {
-                            void onUseSkillInChat({ name: packageName, source: 'store', providerOverride: row.providerId ?? null });
+                            void onUseSkillInChat({ name: packageName, source: 'store' });
                           } else {
-                            void onMarketInstall(packageName, { providerOverride: row.providerId ?? null });
+                            void onMarketInstall(packageName);
                           }
                         }}
                       >
