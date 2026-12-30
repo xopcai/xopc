@@ -214,32 +214,21 @@ function ruleMatchesEvent(
   return rule.keywords.some((kw) => haystack.includes(kw.toLocaleLowerCase()));
 }
 
-/**
- * 0-Token deterministic Gate 1 evaluation of user Focus Rules.
- * Explicit `mute` rules take precedence over `watch` rules to prevent notification fatigue.
- */
+// Gate 1 applies the most restrictive matching Focus Rule without calling a model.
 export function evaluateFocusRulesForEvent(
   ownerId: string,
   event: Pick<AutomationEventEnvelope, 'source' | 'type' | 'payload'>,
   matchedProjectId?: string,
-): { action: 'drop' | 'force_scout' | 'none'; matchedRule?: ProactiveFocusRule } {
+): { action: 'drop' | 'digest_only' | 'force_scout' | 'none'; matchedRule?: ProactiveFocusRule } {
   let rules: ProactiveFocusRule[];
   try {
     rules = listFocusRules(ownerId, { enabledOnly: true });
   } catch {
     return { action: 'none' };
   }
-  if (rules.length === 0) return { action: 'none' };
-
-  for (const rule of rules) {
-    if (rule.mode === 'mute' && ruleMatchesEvent(rule, event, matchedProjectId)) {
-      return { action: 'drop', matchedRule: rule };
-    }
-  }
-  for (const rule of rules) {
-    if (rule.mode === 'watch' && ruleMatchesEvent(rule, event, matchedProjectId)) {
-      return { action: 'force_scout', matchedRule: rule };
-    }
+  for (const [mode, action] of [['mute', 'drop'], ['briefing_topic', 'digest_only'], ['watch', 'force_scout']] as const) {
+    const matchedRule = rules.find(rule => rule.mode === mode && ruleMatchesEvent(rule, event, matchedProjectId));
+    if (matchedRule) return { action, matchedRule };
   }
   return { action: 'none' };
 }

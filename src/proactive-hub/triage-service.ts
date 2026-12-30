@@ -621,7 +621,7 @@ export class ProactiveHubService {
             coalescedCount: signal.eventCount,
             ...(signal.subscriptionId ? { subscriptionId: signal.subscriptionId } : {}),
             ...(anchor.projectId ? { matchedProjectId: anchor.projectId } : {}),
-            reason: 'Matched digest-only subscription without interrupting active work',
+            reason: 'Routed to the digest without interrupting active work',
             evidenceRefs: [`event:${signal.latestEventId}`],
             score: { actionability: 1, urgency: 0, novelty: 1, preparedness: 1, disruptionPenalty: 0, netScore: 3 },
           },
@@ -721,6 +721,9 @@ export class ProactiveHubService {
         'Every evidenceRefs entry MUST come from allowedEvidenceRefs (including refs returned by read-only tools).',
         ...(languageInstruction ? [languageInstruction] : []),
         'Return strict JSON matching {title,summary,category,actionability:0..3,urgency:0..3,novelty:0..2,preparedness:0..2,reason,verifiedFacts,evidenceRefs,citationAnchors?,preparedDraft?,ctaLabel?,discussPrompt?,proposedActionLabel?,proposedActionKind?}.',
+        `category must be one of ${JSON.stringify(ScoutEvaluationSchema.shape.category.options)}. Use "blocker" for a blocked release even when a draft is prepared.`,
+        `If present, proposedActionKind must be one of ${JSON.stringify(ScoutEvaluationSchema.shape.proposedActionKind.unwrap().options)}. Keep enum values exact in every language.`,
+        'Use "approve_draft" for reviewing a preparedDraft, "create_task" for creating a task, or "acknowledge" for acknowledgement. Include proposedActionLabel with the kind. Omit both fields when no action is proposed.',
         'Optional citationAnchors may list up to 3 objects {anchorText, excerpt} where anchorText is an exact concise phrase appearing verbatim inside summary so mobile clients can highlight inline evidence.',
         'Optional ctaLabel should be a concise verb-led button label (e.g. "整理成修改清单" / "Compare backup options"); optional discussPrompt should be a grounded, editable prompt citing verified facts and explicit read-only / non-destructive safety boundaries.',
         JSON.stringify({

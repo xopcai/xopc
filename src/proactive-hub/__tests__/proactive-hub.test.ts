@@ -14,6 +14,7 @@ import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
+import { createFocusRule } from '../focus-rules.js';
 import {
   createProactiveSubscription,
   getProactiveHubMetrics,
@@ -102,6 +103,73 @@ describe('ProactiveHub 4-stage funnel and local signal producers', () => {
     closeXopcDatabase();
     resetXopcDatabaseSingletonForTest();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('gives FactScout the exact category and action enums before its first verdict', async () => {
+    callModel.mockResolvedValueOnce(JSON.stringify({
+      title: 'Payment release blocked',
+      summary: 'QA detected failed callbacks.',
+      category: 'blocker',
+      actionability: 3, urgency: 2, novelty: 2, preparedness: 2,
+      reason: 'Release gate failed',
+      verifiedFacts: ['Callback tests failed'],
+      evidenceRefs: ['event:release-blocker'],
+      preparedDraft: 'Pause the release until QA passes.',
+      proposedActionKind: 'approve_draft',
+      proposedActionLabel: 'Review draft',
+    }));
+    hub.ingestEvent(makeEnvelope({
+      id: 'release-blocker',
+      type: 'signal.inbound.release.blocker',
+      source: 'signal-hook:release',
+      trust: 'untrusted_webhook',
+      payload: { title: 'Callback tests failed', _hookDefaultRoute: 'force_scout', _hookFoldWindowMs: 0 },
+    }));
+    await hub.drain();
+
+    expect(callModel).toHaveBeenCalledTimes(1);
+    const [operation, prompt] = callModel.mock.calls[0]!;
+    expect(operation).toBe('proactive.readonly_scout');
+    expect(prompt).toContain('category must be one of ["blocker","prepared_draft","meeting_prep","folder_insight","info"]');
+    expect(prompt).toContain('proposedActionKind must be one of ["approve_draft","create_task","acknowledge"]');
+    expect(listProactiveInboxItems(ownerId, { now })).toMatchObject([{
+      category: 'blocker',
+      proposedAction: { kind: 'approve_draft', safetyMode: 'ask_before_apply' },
+    }]);
+  });
+
+  it('buffers a briefing topic from a force_scout hook without calling the model', async () => {
+    createFocusRule(ownerId, {
+      title: '常规进度汇总',
+      instruction: '将发版日报汇总到简报',
+      mode: 'briefing_topic',
+      scope: 'global',
+      enabled: true,
+      keywords: ['日报'],
+    }, now);
+    const event = makeEnvelope({
+      id: 'release-daily-update',
+      type: 'signal.inbound.release.update',
+      source: 'signal-hook:release-updates',
+      trust: 'untrusted_webhook',
+      payload: {
+        title: '发版日报',
+        entityKey: 'hook:release-updates:issue:pay-42',
+        _hookDefaultRoute: 'force_scout',
+        _hookFoldWindowMs: 0,
+      },
+    });
+
+    expect(hub.ingestEvent(event).outcome).toBe('buffered');
+    expect(await hub.drain()).toBe(1);
+    expect(callModel).not.toHaveBeenCalled();
+    expect(listBufferedDigestCandidates(ownerId, now)).toMatchObject([{
+      title: '发版日报',
+      tier: 'tier_b_digest',
+      state: 'buffered_digest',
+      sourceEventIds: [event.id],
+    }]);
+    expect(listProactiveInboxItems(ownerId, { now })).toEqual([]);
   });
 
   it('absorbs a 100-event mixed storm at Gate 1 with >90% zero-token suppression/coalescing and routes Tier S / A / B accurately', async () => {

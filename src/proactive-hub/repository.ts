@@ -478,11 +478,15 @@ export function admitSignalAtGate1(
     }
     const matchedSub = selectMatchingSubscription(subs, event, anchor.projectId);
 
-    if (!matchedSub && !anchor.projectId && focusMatch.action !== 'force_scout') {
+    if (!matchedSub && !anchor.projectId && focusMatch.action === 'none') {
       return { outcome: 'dropped_unmatched' };
     }
 
-    const coalesceKey = computeCoalesceKey(event, anchor.projectId);
+    const entityCoalesceKey = computeCoalesceKey(event, anchor.projectId);
+    // A force_scout update in the same window must not escalate briefing-only content.
+    const coalesceKey = focusMatch.action === 'digest_only' && matchedSub?.defaultRoute !== 'drop'
+      ? `focus-digest:${entityCoalesceKey}`
+      : entityCoalesceKey;
     if (matchedSub?.defaultRoute === 'drop') {
       const fingerprint = computeSignalFingerprint(event);
       db.prepare(`
@@ -542,8 +546,8 @@ export function admitSignalAtGate1(
       ? Math.min(3_600_000, Math.trunc(event.payload._hookFoldWindowMs))
       : undefined;
 
-    const routeHint: ProactiveRouteHint = focusMatch.action === 'force_scout'
-      ? 'force_scout'
+    const routeHint: ProactiveRouteHint = focusMatch.action !== 'none'
+      ? focusMatch.action
       : (matchedSub?.authority === 'user_explicit'
         ? matchedSub.defaultRoute
         : (hookRoute ?? matchedSub?.defaultRoute ?? 'triage'));
