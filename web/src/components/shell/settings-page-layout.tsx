@@ -6,12 +6,10 @@ import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
 import { SettingsRouteFallback } from '@/components/shell/route-fallbacks';
-import { SettingsModeToggle } from '@/components/shell/settings-mode-toggle';
 import { SettingsScope } from '@/components/shell/settings-scope';
 import { TabIcon } from '@/components/shell/tab-icons';
 import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
 import { ExtensionSettingsNav } from '@/features/extensions/extension-settings-nav';
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { resolveSettingsBackTarget } from '@/features/settings/settings-nav-state';
 import { messages, tabLabel } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -30,11 +28,10 @@ import type { SettingsShellNavGroup } from '@/navigation';
 import { isCloudModeEnabled } from '@/lib/cloud-mode';
 import {
   isSettingsPathBlockedByCloudMode,
-  isSettingsPathVisibleInMode,
-  isSettingsTabVisibleInMode,
+  isSettingsTabBlockedByCloudMode,
 } from '@/navigation/settings-nav-visibility';
 import { useLocaleStore } from '@/stores/locale-store';
-import { clampSettingsRailWidthPx, type SettingsMode, useUiPreferencesStore } from '@/stores/ui-preferences-store';
+import { clampSettingsRailWidthPx, useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const MOBILE_SETTINGS_MQ = '(max-width: 767px)';
 
@@ -75,8 +72,8 @@ function resolveSettingsTabLabel(tab: SettingsShellNavGroup['tabs'][number], lan
   return tabLabel(language, tab);
 }
 
-function visibleSettingsNavTabs(group: SettingsShellNavGroup, settingsMode: SettingsMode) {
-  return group.tabs.filter((tab) => isSettingsTabVisibleInMode(tab, settingsMode));
+function visibleSettingsNavTabs(group: SettingsShellNavGroup) {
+  return group.tabs.filter((tab) => !isSettingsTabBlockedByCloudMode(tab));
 }
 
 function SettingsNavGroupBlock({
@@ -84,7 +81,6 @@ function SettingsNavGroupBlock({
   groupIndex,
   language,
   location,
-  settingsMode,
   personalName,
   mobile = false,
   onSelectItem,
@@ -94,12 +90,11 @@ function SettingsNavGroupBlock({
   groupIndex: number;
   language: StoredLanguage;
   location: ReturnType<typeof useLocation>;
-  settingsMode: SettingsMode;
   mobile?: boolean;
   onSelectItem?: () => void;
 }) {
   const m = messages(language);
-  const tabs = visibleSettingsNavTabs(group, settingsMode);
+  const tabs = visibleSettingsNavTabs(group);
   if (tabs.length === 0) {
     return null;
   }
@@ -161,7 +156,6 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
   const m = messages(language);
   const { displayName: personalName } = useAssistantProfile();
   const location = useLocation();
-  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
   const settingsRailWidthPx = useUiPreferencesStore((s) => s.settingsRailWidthPx);
   const setSettingsRailWidthPx = useUiPreferencesStore((s) => s.setSettingsRailWidthPx);
   const [widthResizing, setWidthResizing] = useState(false);
@@ -275,13 +269,12 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
   const activeSettingsTab = useMemo(
     () =>
       railNavGroups
-        .flatMap((group) => visibleSettingsNavTabs(group, settingsMode))
+        .flatMap((group) => visibleSettingsNavTabs(group))
         .find((tab) => isSettingsTabActiveAtPath(tab, location.pathname)),
-    [location, railNavGroups, settingsMode],
+    [location, railNavGroups],
   );
 
   const blockedByCloudMode = isSettingsPathBlockedByCloudMode(location.pathname);
-  const settingsPathBlocked = !blockedByCloudMode && !isSettingsPathVisibleInMode(location.pathname, settingsMode);
 
   const activeTitle = activeSettingsTab
     ? resolveSettingsTabLabel(activeSettingsTab, language, personalName)
@@ -318,7 +311,6 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
               groupIndex={groupIndex}
               language={language}
               location={location}
-              settingsMode={settingsMode}
               personalName={personalName}
               mobile={mobile}
               onSelectItem={mobile ? handleSelectMobileItem : undefined}
@@ -335,29 +327,15 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
           >
             <ExtensionSettingsNav
               navLinkClassName={(state) => settingsNavLinkClass({ ...state, mobile })}
-              showAdvanced={settingsMode === 'advanced'}
             />
           </div>
         </div>
       </nav>
-      <SettingsModeToggle />
     </div>
   );
 
   const detailContent = blockedByCloudMode ? (
     <Navigate to="/settings/overview" replace />
-  ) : settingsPathBlocked ? (
-    <div className="p-5">
-      <SettingsAdvancedSection
-        title={language === 'zh' ? '高级设置' : 'Advanced settings'}
-        summary={language === 'zh' ? '此页面用于自定义运行环境或诊断服务。显示高级设置后可继续访问当前页面。' : 'This page contains environment or service diagnostics. Show advanced settings to continue to this destination.'}
-      >
-        {null}
-      </SettingsAdvancedSection>
-      <Link to="/settings/overview" className="mt-4 inline-block text-sm text-accent-fg hover:underline">
-        {language === 'zh' ? '返回设置总览' : 'Back to settings overview'}
-      </Link>
-    </div>
   ) : (
     <Suspense fallback={<SettingsRouteFallback />}>
       <div key={location.pathname} className="settings-content-enter min-h-full">

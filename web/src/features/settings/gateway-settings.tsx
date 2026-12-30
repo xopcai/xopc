@@ -42,7 +42,6 @@ import { GatewayOutboundProxySettings } from '@/features/settings/gateway-outbou
 import { GatewaySecurityAuditCard } from '@/features/settings/gateway-security-audit-card';
 import { GatewaySettingsDisclosure } from '@/features/settings/gateway-settings-disclosure';
 import { MAX_CHANNEL_DEFER_LIST_SIZE } from '@/features/settings/gateway-settings.types';
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { SettingsFormSection, SettingsFormSectionHeader } from '@/features/settings/settings-form-section';
 import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import {
@@ -60,7 +59,6 @@ import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { docsGuidePageUrl } from '@/navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 function inputClassName(): string {
   return cn(
@@ -100,34 +98,6 @@ function hostLabel(origin: string | undefined): string {
     return new URL(origin).host;
   } catch {
     return origin;
-  }
-}
-
-function summarizeBindAccess(
-  form: GatewaySettingsState,
-  zh: boolean,
-): string {
-  switch (form.bind) {
-    case 'loopback':
-      return zh
-        ? `当前仅本机可访问（127.0.0.1:${form.port}）`
-        : `Local computer only (127.0.0.1:${form.port})`;
-    case 'lan':
-      return zh
-        ? `当前局域网内设备可访问（0.0.0.0:${form.port}）`
-        : `Accessible on local network (0.0.0.0:${form.port})`;
-    case 'tailnet':
-      return zh
-        ? `当前通过 Tailscale 内网监听（端口 ${form.port}）`
-        : `Listening on Tailscale tailnet (port ${form.port})`;
-    case 'custom':
-      return zh
-        ? `当前监听自定义地址（${form.customBindHost || '—'}:${form.port}）`
-        : `Listening on custom address (${form.customBindHost || '—'}:${form.port})`;
-    case 'auto':
-      return zh
-        ? `当前自动选择监听接口（端口 ${form.port}）`
-        : `Automatic listen interface (port ${form.port})`;
   }
 }
 
@@ -265,12 +235,8 @@ function GatewayServerSettingsPanel() {
   const m = messages(language);
   const g = m.gatewaySettings;
   const [searchParams, setSearchParams] = useSearchParams();
-  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
-  const setSettingsMode = useUiPreferencesStore((s) => s.setSettingsMode);
-  const showAdvanced = settingsMode === 'advanced';
   const activeTab = parseGatewaySettingsTab(searchParams.get('tab'));
   const editingListener = activeTab === 'network' && searchParams.get('edit') === 'listener';
-  const showListenerFields = showAdvanced || editingListener;
 
   const setActiveTab = useCallback(
     (tab: GatewaySettingsTabId) => {
@@ -316,7 +282,7 @@ function GatewayServerSettingsPanel() {
   const { data, error: swrError, isLoading, mutate } = useGatewayConfigSwr(hasToken);
   const { data: listener } = useSWR(hasToken && editingListener ? GATEWAY_LISTENER_KEY : null, fetchGatewayListener);
   const corsCandidates = useSWR(
-    hasToken && form && showListenerFields ? ['gateway-cors-origin-candidates', form.port] : null,
+    hasToken && form ? ['gateway-cors-origin-candidates', form.port] : null,
     ([, port]) => fetchGatewayCorsOriginCandidates(port),
     { revalidateOnFocus: false },
   );
@@ -562,7 +528,7 @@ function GatewayServerSettingsPanel() {
             <SettingsFormSectionHeader
               icon={Network}
               title={zh ? '可访问范围与端口' : 'Access scope & port'}
-              subtitle={showListenerFields ? g.listenHint : undefined}
+              subtitle={g.listenHint}
               trailing={editingListener ? (
                 <Link to="/settings/remote-access?tab=lan" className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
                   {m.remoteAccess.lan.backToLan}<ArrowUpRight className="size-3.5" aria-hidden />
@@ -570,96 +536,78 @@ function GatewayServerSettingsPanel() {
               ) : undefined}
             />
 
-            {!showListenerFields ? (
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-sm font-medium text-fg">{summarizeBindAccess(form, zh)}</p>
-                  <Link
-                    to="/settings/remote-access"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+            <div className="space-y-4">
+              <div className="grid gap-3 @md:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-bind-mode">
+                    {g.bindMode}
+                  </label>
+                  <Select
+                    id="gateway-bind-mode"
+                    className="w-full"
+                    value={form.bind}
+                    onChange={(event) => updateBind(event.target.value as GatewaySettingsState['bind'])}
                   >
-                    {zh ? '前往远程访问' : 'Open Remote access'}
-                    <ArrowUpRight className="size-3" aria-hidden />
-                  </Link>
+                    <SelectOption value="loopback">{g.bindLoopback}</SelectOption>
+                    <SelectOption value="lan">{g.bindLan}</SelectOption>
+                    <SelectOption value="tailnet">{g.bindTailnet}</SelectOption>
+                    <SelectOption value="auto">{g.bindAuto}</SelectOption>
+                    <SelectOption value="custom">{g.bindCustom}</SelectOption>
+                  </Select>
                 </div>
-                <Button type="button" variant="ghost" onClick={() => setSettingsMode('advanced')}>
-                  {zh ? '修改监听与端口' : 'Edit listener & port'}
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="grid gap-3 @md:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-bind-mode">
-                      {g.bindMode}
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-listen-port">
+                    {g.listenPort}
+                  </label>
+                  <NumberInput
+                    id="gateway-listen-port"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className={cn(inputClassName(), 'font-mono text-xs')}
+                    value={form.port}
+                    onChange={(event) => {
+                      const nextPort = Number(event.target.value);
+                      updatePort(
+                        Number.isFinite(nextPort)
+                          ? Math.max(1, Math.min(65535, Math.floor(nextPort)))
+                          : form.port,
+                      );
+                    }}
+                  />
+                </div>
+                {form.bind === 'custom' ? (
+                  <div className="@md:col-span-2">
+                    <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-custom-bind-host">
+                      {g.customBindHost}
                     </label>
-                    <Select
-                      id="gateway-bind-mode"
-                      className="w-full"
-                      value={form.bind}
-                      onChange={(event) => updateBind(event.target.value as GatewaySettingsState['bind'])}
-                    >
-                      <SelectOption value="loopback">{g.bindLoopback}</SelectOption>
-                      <SelectOption value="lan">{g.bindLan}</SelectOption>
-                      <SelectOption value="tailnet">{g.bindTailnet}</SelectOption>
-                      <SelectOption value="auto">{g.bindAuto}</SelectOption>
-                      <SelectOption value="custom">{g.bindCustom}</SelectOption>
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-listen-port">
-                      {g.listenPort}
-                    </label>
-                    <NumberInput
-                      id="gateway-listen-port"
-                      type="number"
-                      min={1}
-                      max={65535}
+                    <input
+                      id="gateway-custom-bind-host"
                       className={cn(inputClassName(), 'font-mono text-xs')}
-                      value={form.port}
-                      onChange={(event) => {
-                        const nextPort = Number(event.target.value);
-                        updatePort(
-                          Number.isFinite(nextPort)
-                            ? Math.max(1, Math.min(65535, Math.floor(nextPort)))
-                            : form.port,
-                        );
-                      }}
+                      value={form.customBindHost}
+                      onChange={(event) => updateCustomBindHost(event.target.value)}
+                      placeholder={g.customBindHostPlaceholder}
+                      autoComplete="off"
                     />
                   </div>
-                  {form.bind === 'custom' ? (
-                    <div className="@md:col-span-2">
-                      <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-custom-bind-host">
-                        {g.customBindHost}
-                      </label>
-                      <input
-                        id="gateway-custom-bind-host"
-                        className={cn(inputClassName(), 'font-mono text-xs')}
-                        value={form.customBindHost}
-                        onChange={(event) => updateCustomBindHost(event.target.value)}
-                        placeholder={g.customBindHostPlaceholder}
-                        autoComplete="off"
-                      />
-                    </div>
-                  ) : null}
-                </div>
-
-                <GatewaySettingsDisclosure title={g.corsOrigins}>
-                  <CorsOriginsField
-                    g={g}
-                    zh={zh}
-                    origins={form.corsOrigins}
-                    candidates={corsCandidates.data ?? []}
-                    onChange={updateCorsOrigins}
-                  />
-                </GatewaySettingsDisclosure>
-                {form.corsOrigins.includes('*') ? (
-                  <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-fg" role="status">
-                    {g.corsOriginsWildcardWarning}
-                  </p>
                 ) : null}
               </div>
-            )}
+
+              <GatewaySettingsDisclosure title={g.corsOrigins}>
+                <CorsOriginsField
+                  g={g}
+                  zh={zh}
+                  origins={form.corsOrigins}
+                  candidates={corsCandidates.data ?? []}
+                  onChange={updateCorsOrigins}
+                />
+              </GatewaySettingsDisclosure>
+              {form.corsOrigins.includes('*') ? (
+                <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-fg" role="status">
+                  {g.corsOriginsWildcardWarning}
+                </p>
+              ) : null}
+            </div>
           </SettingsFormSection>
 
           <GatewayOutboundProxySettings
@@ -668,20 +616,18 @@ function GatewayServerSettingsPanel() {
             onChange={(outboundProxy) => patchForm((current) => ({ ...current, outboundProxy }))}
           />
 
-          <SettingsAdvancedGate>
-            <SettingsFormSection className="py-2">
-              <GatewaySettingsDisclosure icon={SlidersHorizontal} title={g.channelConnectDeferMode} hint={g.advancedSectionHint}>
-                <GatewayStartupFields
-                  g={g}
-                  zh={zh}
-                  form={form}
-                  onDeferModeChange={updateChannelConnectDeferMode}
-                  onDeferIdsChange={updateChannelConnectDeferIds}
-                  onSkipIdsChange={updateChannelConnectDeferSkipIds}
-                />
-              </GatewaySettingsDisclosure>
-            </SettingsFormSection>
-          </SettingsAdvancedGate>
+          <SettingsFormSection className="py-2">
+            <GatewaySettingsDisclosure icon={SlidersHorizontal} title={g.channelConnectDeferMode} hint={g.advancedSectionHint}>
+              <GatewayStartupFields
+                g={g}
+                zh={zh}
+                form={form}
+                onDeferModeChange={updateChannelConnectDeferMode}
+                onDeferIdsChange={updateChannelConnectDeferIds}
+                onSkipIdsChange={updateChannelConnectDeferSkipIds}
+              />
+            </GatewaySettingsDisclosure>
+          </SettingsFormSection>
         </GatewayTabPanel>
 
         <GatewayTabPanel id="security" activeTab={activeTab}>
@@ -717,12 +663,8 @@ function GatewayServerSettingsPanel() {
                 >
                   <SelectOption value="token">{g.authModeToken}</SelectOption>
                   <SelectOption value="password">{g.authModePassword}</SelectOption>
-                  {showAdvanced || form.auth.mode === 'trusted-proxy' || form.auth.mode === 'none' ? (
-                    <>
-                      <SelectOption value="trusted-proxy">{g.authModeTrustedProxy}</SelectOption>
-                      <SelectOption value="none">{g.authModeNoneLabel}</SelectOption>
-                    </>
-                  ) : null}
+                  <SelectOption value="trusted-proxy">{g.authModeTrustedProxy}</SelectOption>
+                  <SelectOption value="none">{g.authModeNoneLabel}</SelectOption>
                 </Select>
               </div>
 
@@ -756,67 +698,65 @@ function GatewayServerSettingsPanel() {
             </div>
           </SettingsFormSection>
 
-          <SettingsAdvancedGate>
-            <SettingsFormSection className="divide-y divide-edge-subtle py-2">
-              {form.auth.mode !== 'none' ? (
-                <GatewaySettingsDisclosure icon={Shield} title={g.rateLimitTitle} hint={g.rateLimitHint}>
-                  <AuthRateLimitFields
-                    g={g}
-                    rateLimit={form.auth.rateLimit}
-                    securityStrict={form.securityStrict}
-                    onChange={updateRateLimit}
-                    onSecurityStrictChange={updateSecurityStrict}
-                  />
-                </GatewaySettingsDisclosure>
+          <SettingsFormSection className="divide-y divide-edge-subtle py-2">
+            {form.auth.mode !== 'none' ? (
+              <GatewaySettingsDisclosure icon={Shield} title={g.rateLimitTitle} hint={g.rateLimitHint}>
+                <AuthRateLimitFields
+                  g={g}
+                  rateLimit={form.auth.rateLimit}
+                  securityStrict={form.securityStrict}
+                  onChange={updateRateLimit}
+                  onSecurityStrictChange={updateSecurityStrict}
+                />
+              </GatewaySettingsDisclosure>
+            ) : null}
+
+            <GatewaySettingsDisclosure
+              icon={ShieldCheck}
+              title={zh ? '反向代理安全' : 'Reverse-proxy security'}
+              hint={zh ? '用于 Nginx、Caddy 等反向代理部署。' : 'For deployments behind a reverse proxy such as Nginx or Caddy.'}
+              open={form.auth.mode === 'trusted-proxy' || form.dangerouslyAllowHostHeaderOriginFallback}
+            >
+              <Link
+                to="/settings/remote-access?tab=reverse-proxy"
+                className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+              >
+                {zh ? '配置公网反代地址' : 'Configure public URL'}
+                <ArrowUpRight className="size-3.5" aria-hidden />
+              </Link>
+              {form.auth.mode === 'trusted-proxy' ? (
+                <TrustedProxyAuthFields
+                  g={g}
+                  zh={zh}
+                  form={form}
+                  onTrustedProxyChange={updateTrustedProxy}
+                  onTrustedProxiesChange={updateTrustedProxies}
+                  onAllowRealIpFallbackChange={updateAllowRealIpFallback}
+                />
               ) : null}
 
-              <GatewaySettingsDisclosure
-                icon={ShieldCheck}
-                title={zh ? '反向代理安全' : 'Reverse-proxy security'}
-                hint={zh ? '用于 Nginx、Caddy 等反向代理部署。' : 'For deployments behind a reverse proxy such as Nginx or Caddy.'}
-                open={form.auth.mode === 'trusted-proxy' || form.dangerouslyAllowHostHeaderOriginFallback}
-              >
-                <Link
-                  to="/settings/remote-access?tab=reverse-proxy"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
-                >
-                  {zh ? '配置公网反代地址' : 'Configure public URL'}
-                  <ArrowUpRight className="size-3.5" aria-hidden />
-                </Link>
-                {form.auth.mode === 'trusted-proxy' ? (
-                  <TrustedProxyAuthFields
-                    g={g}
-                    zh={zh}
-                    form={form}
-                    onTrustedProxyChange={updateTrustedProxy}
-                    onTrustedProxiesChange={updateTrustedProxies}
-                    onAllowRealIpFallbackChange={updateAllowRealIpFallback}
-                  />
-                ) : null}
-
-                <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
-                  <input
-                    type="checkbox"
-                    className="ui-checkbox mt-0.5"
-                    checked={form.dangerouslyAllowHostHeaderOriginFallback}
-                    onChange={(e) => updateDangerouslyAllowHostHeaderOriginFallback(e.target.checked)}
-                  />
-                  <span>
-                    <span className="font-medium">{g.dangerouslyAllowHostHeaderOriginFallback}</span>
-                    <span className="mt-0.5 block text-xs text-fg-subtle">
-                      {g.dangerouslyAllowHostHeaderOriginFallbackHint}
-                    </span>
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+                <input
+                  type="checkbox"
+                  className="ui-checkbox mt-0.5"
+                  checked={form.dangerouslyAllowHostHeaderOriginFallback}
+                  onChange={(e) => updateDangerouslyAllowHostHeaderOriginFallback(e.target.checked)}
+                />
+                <span>
+                  <span className="font-medium">{g.dangerouslyAllowHostHeaderOriginFallback}</span>
+                  <span className="mt-0.5 block text-xs text-fg-subtle">
+                    {g.dangerouslyAllowHostHeaderOriginFallbackHint}
                   </span>
-                </label>
+                </span>
+              </label>
 
-                {form.dangerouslyAllowHostHeaderOriginFallback ? (
-                  <p className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-xs text-warning-fg" role="status">
-                    {g.dangerouslyAllowHostHeaderOriginFallbackWarning}
-                  </p>
-                ) : null}
-              </GatewaySettingsDisclosure>
-            </SettingsFormSection>
-          </SettingsAdvancedGate>
+              {form.dangerouslyAllowHostHeaderOriginFallback ? (
+                <p className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-xs text-warning-fg" role="status">
+                  {g.dangerouslyAllowHostHeaderOriginFallbackWarning}
+                </p>
+              ) : null}
+            </GatewaySettingsDisclosure>
+          </SettingsFormSection>
         </GatewayTabPanel>
 
         {dirty || saveOk || error || showRestartPrompt ? (

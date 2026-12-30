@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildCloudBillingUrl, formatCloudCredits, isCloudModeEnabled } from '@/lib/cloud-mode';
 import { __resetAuthBarrierForTests, apiFetch } from '@/lib/fetch';
-import { isSettingsTabVisibleInMode } from '@/navigation/settings-nav-visibility';
+import { isSettingsTabBlockedByCloudMode } from '@/navigation/settings-nav-visibility';
 import { initGatewayFromWindow, useGatewayStore } from '../gateway-store';
 
 describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
@@ -119,9 +119,9 @@ describe('xopc web Cloud Mode (VITE_XOPC_CLOUD_MODE)', () => {
     expect(formatCloudCredits('-100')).toBe('0.00');
     expect(formatCloudCredits(null)).toBe('0.00');
 
-    expect(isSettingsTabVisibleInMode('settingsGateway', 'advanced')).toBe(false);
-    expect(isSettingsTabVisibleInMode('settingsTunnel', 'advanced')).toBe(false);
-    expect(isSettingsTabVisibleInMode('settingsAppearance', 'advanced')).toBe(true);
+    expect(isSettingsTabBlockedByCloudMode('settingsGateway')).toBe(true);
+    expect(isSettingsTabBlockedByCloudMode('settingsTunnel')).toBe(true);
+    expect(isSettingsTabBlockedByCloudMode('settingsAppearance')).toBe(false);
 
     vi.stubGlobal(
       'fetch',

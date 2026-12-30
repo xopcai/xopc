@@ -12,7 +12,6 @@ import {
   normalizeActivityDetailDefault,
   patchActivityDetailDefault,
 } from '@/features/settings/activity-detail-config-api';
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { SettingsGroup } from '@/features/settings/settings-group';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { UserAvatarField } from '@/features/settings/user-avatar-field';
@@ -352,11 +351,9 @@ export function AppearanceSettingsPanel() {
             <ActivityDetailDefaultSection />
           </SettingsGroup>
 
-          <SettingsAdvancedGate>
-            <SettingsGroup title={a.developerGroupTitle}>
-              <DeveloperOptionsSection />
-            </SettingsGroup>
-          </SettingsAdvancedGate>
+          <SettingsGroup title={a.developerGroupTitle}>
+            <DeveloperOptionsSection />
+          </SettingsGroup>
         </div>
       )}
     </SettingsPageFrame>

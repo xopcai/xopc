@@ -13,7 +13,10 @@ import { parseRemoteAccessTab, toPrimaryRemoteAccessTab } from '../remote-access
 import { useLocaleStore } from '@/stores/locale-store';
 
 vi.mock('@/stores/gateway-store', () => ({
-  useGatewayStore: (selector: (state: { conversationId: string }) => unknown) => selector({ conversationId: 'token' }),
+  useGatewayStore: Object.assign(
+    (selector: (state: { conversationId: string }) => unknown) => selector({ conversationId: 'token' }),
+    { subscribe: vi.fn(() => () => {}) },
+  ),
 }));
 
 vi.mock('@/features/remote-access/remote-access-api', async (importOriginal) => ({
@@ -107,6 +110,8 @@ describe('RemoteAccessGuideTab & tabs IA', () => {
     });
 
     expect(container.textContent).toContain('智能连接');
+    expect(container.textContent).toContain('反向代理');
+    expect(container.textContent).toContain('SSH 隧道');
     const cta = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('一键开启并扫码'),
     );

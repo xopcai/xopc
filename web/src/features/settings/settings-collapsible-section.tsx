@@ -2,14 +2,11 @@ import { ChevronDown, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { cn } from '@/lib/cn';
 
 type Props = {
   showLabel: string;
   hideLabel: string;
-  /** When true, the whole section is omitted in simple settings mode. */
-  advancedOnly?: boolean;
   /** Optional decorative icon rendered between the chevron and the label. */
   icon?: LucideIcon;
   /** Optional muted hint shown under the summary while the section is open. */
@@ -31,7 +28,6 @@ export function SettingsCollapsibleSection({
   defaultOpen,
   open: controlledOpen,
   onOpenChange,
-  advancedOnly = false,
 }: Props) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
   const open = controlledOpen ?? uncontrolledOpen;
@@ -41,7 +37,7 @@ export function SettingsCollapsibleSection({
     onOpenChange?.(next);
   };
 
-  const section = (
+  return (
     <section className={cn('rounded-xl bg-surface-hover/20', className)}>
       <button
         type="button"
@@ -74,10 +70,4 @@ export function SettingsCollapsibleSection({
       </div>
     </section>
   );
-
-  if (advancedOnly) {
-    return <SettingsAdvancedGate>{section}</SettingsAdvancedGate>;
-  }
-
-  return section;
 }

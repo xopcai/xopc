@@ -1,8 +1,5 @@
 import { create } from 'zustand';
 
-/** Settings shell navigation density — simple hides power-user rail items. */
-export type SettingsMode = 'simple' | 'advanced';
-
 export type FontScalePreference = 'compact' | 'default' | 'large';
 
 const STORAGE_KEY = 'xopc-web-ui-preferences';
@@ -23,14 +20,12 @@ export function clampSettingsRailWidthPx(px: number): number {
 type PersistedUiPreferences = {
   showRawToolData: boolean;
   fontScale: FontScalePreference;
-  settingsMode: SettingsMode;
   settingsRailWidthPx: number;
 };
 
 const DEFAULTS: PersistedUiPreferences = {
   showRawToolData: false,
   fontScale: 'default',
-  settingsMode: 'simple',
   settingsRailWidthPx: SETTINGS_RAIL_WIDTH_DEFAULT,
 };
 
@@ -54,7 +49,6 @@ function readPreferences(): PersistedUiPreferences {
     return {
       showRawToolData: parsed.showRawToolData === true,
       fontScale,
-      settingsMode: parsed.settingsMode === 'advanced' ? 'advanced' : 'simple',
       settingsRailWidthPx: railWidth,
     };
   } catch {
@@ -79,15 +73,13 @@ export function hydrateFontScaleFromStorage() {
 type UiPreferencesState = PersistedUiPreferences & {
   setShowRawToolData: (value: boolean) => void;
   setFontScale: (preference: FontScalePreference) => void;
-  setSettingsMode: (mode: SettingsMode) => void;
-  setShowAdvancedSettings: (show: boolean) => void;
   setSettingsRailWidthPx: (px: number) => void;
 };
 
 export const useUiPreferencesStore = create<UiPreferencesState>((set, get) => {
   const persistCurrent = () => {
-    const { showRawToolData, fontScale, settingsMode, settingsRailWidthPx } = get();
-    writePreferences({ showRawToolData, fontScale, settingsMode, settingsRailWidthPx });
+    const { showRawToolData, fontScale, settingsRailWidthPx } = get();
+    writePreferences({ showRawToolData, fontScale, settingsRailWidthPx });
   };
 
   return {
@@ -101,13 +93,6 @@ export const useUiPreferencesStore = create<UiPreferencesState>((set, get) => {
       set({ fontScale });
       persistCurrent();
     },
-    setSettingsMode: (settingsMode) => {
-      set({ settingsMode });
-      persistCurrent();
-    },
-    setShowAdvancedSettings: (show) => {
-      get().setSettingsMode(show ? 'advanced' : 'simple');
-    },
     setSettingsRailWidthPx: (px) => {
       const settingsRailWidthPx = clampSettingsRailWidthPx(px);
       if (get().settingsRailWidthPx === settingsRailWidthPx) return;
@@ -116,7 +101,3 @@ export const useUiPreferencesStore = create<UiPreferencesState>((set, get) => {
     },
   };
 });
-
-export function useShowAdvancedSettings(): boolean {
-  return useUiPreferencesStore((s) => s.settingsMode === 'advanced');
-}

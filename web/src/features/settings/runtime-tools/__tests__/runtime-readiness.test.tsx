@@ -22,7 +22,6 @@ vi.mock('../runtime-tools-api', () => ({ loadRuntimeTools: vi.fn(), runRuntimeOp
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: () => 'en' }));
 
 import { RuntimeReadiness } from '../runtime-readiness';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot>;
@@ -30,7 +29,6 @@ let container: HTMLDivElement;
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 it('repairs a dependency in ordinary setup using the saved version without rewriting policies', async () => {
-  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -43,6 +41,5 @@ it('repairs a dependency in ordinary setup using the saved version without rewri
   expect(mocks.mutate).toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.config).toEqual(original);
-  expect(useUiPreferencesStore.getState().settingsMode).toBe('simple');
   expect(container.textContent).toContain('Completed');
 });

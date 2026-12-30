@@ -200,7 +200,7 @@ flowchart LR
 
 | 复跑 | 命令 |
 | --- | --- |
-| Web 组件、状态及表单 | `pnpm run test:web web/src/features/browser-preview web/src/features/chat/messages/__tests__/browser-activity-card.test.ts web/src/features/settings/browser/__tests__/simple-mode.test.tsx` |
+| Web 组件、状态及表单 | `pnpm run test:web web/src/features/browser-preview web/src/features/chat/messages/__tests__/browser-activity-card.test.ts web/src/features/settings/browser/__tests__/browser-settings-page.test.tsx` |
 | Gateway 托管控制、配置、落点守卫和凭据 | `pnpm exec vitest run src/browser/__tests__/assistance.test.ts src/browser/__tests__/browser-point-guard-and-checked-click.test.ts src/browser/__tests__/managed-live-runtime.test.ts src/browser/drivers/__tests__/extension-driver.test.ts src/gateway/hono/routes/__tests__/browser-managed.integration.test.ts src/gateway/hono/routes/__tests__/browser-setup.integration.test.ts src/gateway/hono/routes/__tests__/browser-vault.integration.test.ts` |
 | Electron 标签和执行器、Web 标签、驱动就绪及扩展预览 | `pnpm exec vitest run electron/browser/__tests__/embedded-browser-control.test.ts electron/browser/__tests__/managed-executor.test.ts web/src/features/browser/__tests__/browser-tab.test.tsx src/browser/__tests__/readiness.test.ts packages/browser-ext/src/browser-preview.test.ts` |
 | HarmonyOS 接管状态与坐标 | `pnpm exec vitest run --config vitest.config.ts --root apps/mobile-harmony tests/browserLiveCoordinate.test.ts` |

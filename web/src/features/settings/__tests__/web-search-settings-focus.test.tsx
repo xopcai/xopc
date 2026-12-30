@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { WebSearchSettingsPanel } from '../web-search-settings';
 import { messages } from '@/i18n/messages';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 vi.mock('@/features/gateway/gateway-config-swr', () => {
   const data = { payload: { config: { tools: { web: { search: { providers: [
@@ -13,14 +12,16 @@ vi.mock('@/features/gateway/gateway-config-swr', () => {
   ] } } } } } };
   return { useGatewayConfigSwr: () => ({ data, isLoading: false, mutate: vi.fn() }) };
 });
-vi.mock('@/stores/gateway-store', () => ({ useGatewayStore: () => 'token' }));
+vi.mock('@/stores/gateway-store', () => ({
+  useGatewayStore: Object.assign(() => 'token', { subscribe: vi.fn(() => () => {}) }),
+}));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: () => 'en' }));
 vi.mock('@/lib/use-autosave', () => ({ useAutosave: () => ({ status: 'idle', onBlurCapture: vi.fn() }) }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); useUiPreferencesStore.setState({ settingsMode: 'simple' }); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 it('keeps URL and API key focus while editing duplicate search provider rows', async () => {
   container = document.createElement('div');
@@ -48,7 +49,6 @@ it('keeps URL and API key focus while editing duplicate search provider rows', a
 
 
 it('allows clearing the result count completely before entering a replacement', async () => {
-  useUiPreferencesStore.setState({ settingsMode: 'advanced' });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);

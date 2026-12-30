@@ -1,7 +1,6 @@
 import useSWR from 'swr';
 
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { NumberInput } from '@/components/ui/number-input';
 import { Button } from '@/components/ui/button';
 import {
@@ -67,32 +66,24 @@ export function ModelExecutionSettingsFields({
   return (
     <div className="space-y-5">
       {capability === 'chat' ? <section className="rounded-xl bg-surface-hover/20 p-5">
-        <SettingsAdvancedSection title={zh ? "模型回退" : "Model fallbacks"} summary={zh ? `已配置 ${draft.models.chat.fallbacks.length} 个备用模型。` : `${draft.models.chat.fallbacks.length} fallback models configured.`}>
-          <div className="mt-6 rounded-xl bg-surface-base/45 p-4">
-            <FallbackModels
-              primary={draft.models.chat.primary}
-              value={draft.models.chat.fallbacks}
-              models={models}
-              loading={modelsQuery.isLoading}
-              error={modelsQuery.error}
-              zh={zh}
-              onChange={(fallbacks) => setDraft({ ...draft, models: { ...draft.models, chat: { ...draft.models.chat, fallbacks } } })}
-            />
-          </div>
-        </SettingsAdvancedSection>
+        <div className="rounded-xl bg-surface-base/45 p-4">
+          <FallbackModels
+            primary={draft.models.chat.primary}
+            value={draft.models.chat.fallbacks}
+            models={models}
+            loading={modelsQuery.isLoading}
+            error={modelsQuery.error}
+            zh={zh}
+            onChange={(fallbacks) => setDraft({ ...draft, models: { ...draft.models, chat: { ...draft.models.chat, fallbacks } } })}
+          />
+        </div>
       </section> : null}
 
-      {capability === 'image' ? <section className="rounded-xl bg-surface-hover/20 p-5">
-        {draft.models.imageGeneration ? (
-          <SettingsAdvancedSection title={zh ? "图片执行策略" : "Image execution policy"} summary={zh ? "当前超时与回退策略继续生效。" : "The current timeout and fallback policy remains active."}>
-
-            <div className="mt-5 grid gap-4 rounded-xl bg-surface-base/45 p-4 sm:grid-cols-2">
-              <label className="block text-xs font-medium text-fg-muted">{zh ? '生成超时（毫秒）' : 'Generation timeout (ms)'}<NumberInput allowEmpty type="number" min={1} className={`${inputClass} mt-2`} value={draft.models.imageGeneration.timeoutMs ?? ''} onChange={(event) => setDraft({ ...draft, models: { ...draft.models, imageGeneration: { ...draft.models.imageGeneration!, timeoutMs: event.target.value ? Number(event.target.value) : undefined } } })} /></label>
-              <div className="text-xs font-medium text-fg-muted"><span>{zh ? '服务商自动回退' : 'Automatic provider fallback'}</span><SlidingTabList className="mt-1.5 flex rounded-lg bg-surface-panel p-1" role="group" aria-label={zh ? "服务商自动回退" : "Automatic provider fallback"}>{([true, false] as const).map((enabled) => <Button aria-pressed={draft.models.imageGeneration?.autoProviderFallback === enabled} key={String(enabled)} variant={draft.models.imageGeneration?.autoProviderFallback === enabled ? 'secondary' : 'ghost'} className="flex-1 py-1.5 text-xs" onClick={() => setDraft({ ...draft, models: { ...draft.models, imageGeneration: { ...draft.models.imageGeneration!, autoProviderFallback: enabled } } })}>{enabled ? (zh ? '开启' : 'On') : (zh ? '关闭' : 'Off')}</Button>)}</SlidingTabList></div>
-            </div>
-
-          </SettingsAdvancedSection>
-        ) : null}
+      {capability === 'image' && draft.models.imageGeneration ? <section className="rounded-xl bg-surface-hover/20 p-5">
+        <div className="grid gap-4 rounded-xl bg-surface-base/45 p-4 sm:grid-cols-2">
+          <label className="block text-xs font-medium text-fg-muted">{zh ? '生成超时（毫秒）' : 'Generation timeout (ms)'}<NumberInput allowEmpty type="number" min={1} className={`${inputClass} mt-2`} value={draft.models.imageGeneration.timeoutMs ?? ''} onChange={(event) => setDraft({ ...draft, models: { ...draft.models, imageGeneration: { ...draft.models.imageGeneration!, timeoutMs: event.target.value ? Number(event.target.value) : undefined } } })} /></label>
+          <div className="text-xs font-medium text-fg-muted"><span>{zh ? '服务商自动回退' : 'Automatic provider fallback'}</span><SlidingTabList className="mt-1.5 flex rounded-lg bg-surface-panel p-1" role="group" aria-label={zh ? "服务商自动回退" : "Automatic provider fallback"}>{([true, false] as const).map((enabled) => <Button aria-pressed={draft.models.imageGeneration?.autoProviderFallback === enabled} key={String(enabled)} variant={draft.models.imageGeneration?.autoProviderFallback === enabled ? 'secondary' : 'ghost'} className="flex-1 py-1.5 text-xs" onClick={() => setDraft({ ...draft, models: { ...draft.models, imageGeneration: { ...draft.models.imageGeneration!, autoProviderFallback: enabled } } })}>{enabled ? (zh ? '开启' : 'On') : (zh ? '关闭' : 'Off')}</Button>)}</SlidingTabList></div>
+        </div>
       </section> : null}
 
       {capability === 'browser' ? <section className="space-y-4">
@@ -105,36 +96,34 @@ export function ModelExecutionSettingsFields({
           {draft.models.intents.browser ? <Button variant="secondary" onClick={() => setIntent('browser', '')}>{zh ? '恢复继承默认' : 'Inherit default'}</Button> : null}
         </div>
         {draft.models.intents.browser ? <section className="rounded-xl bg-surface-hover/20 p-5">
-          <SettingsAdvancedSection title={zh ? '模型回退' : 'Model fallbacks'} summary={zh ? `已配置 ${draft.models.intents.browser.fallbacks.length} 个备用模型。` : `${draft.models.intents.browser.fallbacks.length} fallback models configured.`}>
-            <div className="mt-6 rounded-xl bg-surface-base/45 p-4">
-              <FallbackModels
-                primary={draft.models.intents.browser.primary}
-                value={draft.models.intents.browser.fallbacks}
-                models={models}
-                loading={modelsQuery.isLoading}
-                error={modelsQuery.error}
-                zh={zh}
-                onChange={(fallbacks) => setDraft({
-                  ...draft,
-                  models: {
-                    ...draft.models,
-                    intents: {
-                      ...draft.models.intents,
-                      browser: { ...draft.models.intents.browser!, fallbacks },
-                    },
+          <div className="rounded-xl bg-surface-base/45 p-4">
+            <FallbackModels
+              primary={draft.models.intents.browser.primary}
+              value={draft.models.intents.browser.fallbacks}
+              models={models}
+              loading={modelsQuery.isLoading}
+              error={modelsQuery.error}
+              zh={zh}
+              onChange={(fallbacks) => setDraft({
+                ...draft,
+                models: {
+                  ...draft.models,
+                  intents: {
+                    ...draft.models.intents,
+                    browser: { ...draft.models.intents.browser!, fallbacks },
                   },
-                })}
-              />
-            </div>
-          </SettingsAdvancedSection>
+                },
+              })}
+            />
+          </div>
         </section> : null}
       </section> : null}
 
-      {capability === 'vision' && draft.models.imageUnderstanding ? <SettingsAdvancedSection title={zh ? '模型回退' : 'Model fallbacks'} summary={zh ? '主模型不可用时使用已配置的备用模型。' : 'Use configured fallback models when the primary is unavailable.'}>
+      {capability === 'vision' && draft.models.imageUnderstanding ? (
         <FallbackModels primary={draft.models.imageUnderstanding.primary} value={draft.models.imageUnderstanding.fallbacks} models={models.filter(model => model.vision)} loading={modelsQuery.isLoading} error={modelsQuery.error} zh={zh} onChange={fallbacks => setDraft({ ...draft, models: { ...draft.models, imageUnderstanding: { ...draft.models.imageUnderstanding!, fallbacks } } })} />
-      </SettingsAdvancedSection> : null}
+      ) : null}
 
-      {capability === 'chat' ? <SettingsAdvancedSection title={zh ? "任务模型路由" : "Task model routing"} summary={zh ? `已配置 ${Object.keys(draft.models.intents).length} 类任务路由；其他任务使用默认模型。` : `${Object.keys(draft.models.intents).length} task routes configured; other tasks use the default model.`}>
+      {capability === 'chat' ? (
         <section className="rounded-xl bg-surface-hover/20 p-5">
           <h2 className="text-base font-semibold text-fg">{zh ? '按任务选择模型' : 'Route by task'}</h2>
           <p className="mt-1 text-sm text-fg-muted">{zh ? '仅在确实需要不同模型时设置；否则保持“使用默认对话模型”。' : 'Set a route only when a task genuinely needs another model; otherwise keep the default.'}</p>
@@ -162,7 +151,7 @@ export function ModelExecutionSettingsFields({
             ))}
           </div>
         </section>
-      </SettingsAdvancedSection> : null}
+      ) : null}
     </div>
   );
 }

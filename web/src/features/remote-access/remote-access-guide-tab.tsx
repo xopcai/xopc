@@ -14,7 +14,6 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useShowAdvancedSettings } from '@/stores/ui-preferences-store';
 
 import type { RemoteAccessTabId } from './remote-access-tabs';
 
@@ -145,7 +144,6 @@ export function RemoteAccessGuideTab({
   const g = ra.guide;
   const qc = ra.quickConnect;
   const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
-  const showAdvanced = useShowAdvancedSettings();
   const [liveP2pStatus, setLiveP2pStatus] = useState<P2pLinkStatusResponse | null>(null);
 
   const { data: exposure, isLoading: loadingExposure, mutate: mutateExposure } = useSWR(
@@ -322,21 +320,17 @@ export function RemoteAccessGuideTab({
           label={ra.tabs.lan}
           onClick={() => onOpenTab('lan')}
         />
-        {showAdvanced || reverseProxyActive ? (
-          <MethodChip
-            icon={Shield}
-            label={ra.tabs['reverse-proxy']}
-            active={reverseProxyActive}
-            onClick={() => onOpenTab('reverse-proxy')}
-          />
-        ) : null}
-        {showAdvanced ? (
-          <MethodChip
-            icon={Terminal}
-            label={ra.tabs.ssh}
-            onClick={() => onOpenTab('ssh')}
-          />
-        ) : null}
+        <MethodChip
+          icon={Shield}
+          label={ra.tabs['reverse-proxy']}
+          active={reverseProxyActive}
+          onClick={() => onOpenTab('reverse-proxy')}
+        />
+        <MethodChip
+          icon={Terminal}
+          label={ra.tabs.ssh}
+          onClick={() => onOpenTab('ssh')}
+        />
       </div>
     </div>
   );

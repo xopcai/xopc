@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { AgentDefaults } from '@/features/settings/types/agent-gateway';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 vi.mock('swr', () => ({ default: () => ({ data: [{ id: 'daily', title: 'Daily work' }] }) }));
 
@@ -19,7 +18,6 @@ const saveDraft = vi.fn((next: AgentDefaults) => { draft = next; });
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useLocaleStore.setState({ language: 'en' });
-  useUiPreferencesStore.setState({ settingsMode: 'simple' });
   draft = {
     models: { chat: { primary: 'test/main', fallbacks: ['test/backup'] }, intents: {} },
     skills: { mode: 'selected', include: [] },
@@ -35,14 +33,16 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  useUiPreferencesStore.setState({ settingsMode: 'simple' });
 });
 
-it('keeps tool authorization editable and preserves hidden call limits', async () => {
+it('keeps tool authorization editable and exposes call limits directly', async () => {
   await act(async () => root.render(<AgentDefaultsToolsPanel draft={draft} setDraft={saveDraft} zh={false} builtinTools={[{ id: 'read_file', description: { en: 'Read a file', zh: '读取文件' } }]} />));
   expect(container.querySelector('input[type="number"]')).toBeNull();
   const deny = [...container.querySelectorAll('button')].find(button => button.textContent === 'Deny')!;
   await act(async () => deny.click());
   expect(draft.tools.read_file).toEqual({ mode: 'deny', timeoutMs: 4321, maxCallsPerTurn: 7 });
   expect(draft.models.chat.fallbacks).toEqual(['test/backup']);
+  const limitsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="read_file call limits"]')!;
+  await act(async () => limitsBtn.click());
+  expect(container.querySelectorAll('input[type="number"]')).toHaveLength(2);
 });

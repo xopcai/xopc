@@ -47,7 +47,7 @@ export type SettingsShellNavGroup = {
   tabs: readonly Tab[];
 };
 
-/** Group by user intent; advanced-mode visibility is applied by the rail. */
+/** Group by user intent. */
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
   { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsSystem', 'settingsUpdates'] },
   { id: 'capabilities', tabs: ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },

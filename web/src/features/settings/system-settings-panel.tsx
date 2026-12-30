@@ -7,7 +7,6 @@ import { AppManagementSection } from '@/features/settings/app-management-section
 import { CloudSecurityBackupCard } from '@/features/settings/cloud-security-backup-card';
 import { ComplianceSettingsCard } from '@/features/settings/compliance-settings-card';
 import { MigrationStatusCard } from '@/features/settings/migration-status-card';
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
 import { SettingsFormSection } from '@/features/settings/settings-form-section';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { settingsFormSectionClassName } from '@/features/settings/settings-form-section.utils';
@@ -341,14 +340,7 @@ export function SystemSettingsPanel() {
         <ComplianceSettingsCard />
         <CloudSecurityBackupCard />
         {!cloudMode ? (
-          <SettingsAdvancedSection
-            title={t.desktopApp.title}
-            summary={language === 'zh'
-              ? '查看数据库升级状态与服务数据维护信息。'
-              : 'Inspect database migration history and service data maintenance status.'}
-          >
-            <MigrationStatusCard messages={t.desktopApp.migrations} />
-          </SettingsAdvancedSection>
+          <MigrationStatusCard messages={t.desktopApp.migrations} />
         ) : null}
       </BrowserNotificationSettings>
     );
@@ -914,15 +906,8 @@ export function SystemSettingsPanel() {
 
       <CloudSecurityBackupCard />
 
-      <SettingsAdvancedSection
-        title={t.desktopApp.title}
-        summary={language === 'zh'
-          ? '查看数据库升级记录、应用数据路径、清理本地数据或卸载应用。'
-          : 'Inspect database migrations, application data locations, clear local data, or uninstall.'}
-      >
-        <MigrationStatusCard messages={t.desktopApp.migrations} />
-        <AppManagementSection api={api} messages={t.desktopApp} embedded />
-      </SettingsAdvancedSection>
+      <MigrationStatusCard messages={t.desktopApp.migrations} />
+      <AppManagementSection api={api} messages={t.desktopApp} embedded />
     </SettingsPageFrame>
   );
 }

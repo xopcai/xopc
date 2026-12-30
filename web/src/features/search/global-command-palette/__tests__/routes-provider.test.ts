@@ -1,15 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildRouteSeeds } from '@/features/search/global-command-palette/routes-provider';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 const previousApi = window.electronAPI;
-const previousMode = useUiPreferencesStore.getState().settingsMode;
-beforeEach(() => { useUiPreferencesStore.getState().setSettingsMode('advanced'); });
 afterEach(() => {
   window.electronAPI = previousApi;
-  useUiPreferencesStore.getState().setSettingsMode(previousMode);
 });
 
 describe('buildRouteSeeds', () => {

@@ -40,7 +40,6 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { WORKSPACE_BRIEF_SKILL_NAME } from '@/features/chat/welcome/welcome-ideas';
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { cn } from '@/lib/cn';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -1164,57 +1163,55 @@ export function MemoryCenterPage() {
                 </section>
               )}
 
-              <SettingsAdvancedGate>
-                <div className="space-y-4">
-                  <section className="rounded-xl border border-edge-subtle bg-surface-panel px-4 py-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-fg">{zh ? '维护与本地目录' : 'Maintenance & Local Storage'}</p>
-                        <p className="text-xs text-fg-muted">
-                          {zh
-                            ? '手动触发记忆整理、重建全文检索索引，或复制本地 Markdown 存储路径。'
-                            : 'Manually trigger consolidation, rebuild the FTS5 index, or copy the local Markdown folder path.'}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="h-7 gap-1 px-2.5 text-xs"
-                          onClick={() => void handleConsolidate()}
-                          disabled={consolidating}
-                        >
-                          {consolidating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                          <span>{zh ? '立即整理' : 'Consolidate'}</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="h-7 gap-1 px-2.5 text-xs"
-                          onClick={() => void handleReindex()}
-                          disabled={reindexing}
-                        >
-                          {reindexing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                          <span>{zh ? '重建 FTS5 索引' : 'Rebuild Index'}</span>
-                        </Button>
-                        {tree?.memoryDir ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            className="h-7 gap-1 px-2.5 text-xs"
-                            onClick={() => void handleCopyDir()}
-                            title={tree.memoryDir}
-                          >
-                            {copiedPath ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                            <span>{copiedPath ? (zh ? '已复制路径' : 'Copied') : '~/.xopc/memory'}</span>
-                          </Button>
-                        ) : null}
-                      </div>
+              <div className="space-y-4">
+                <section className="rounded-xl border border-edge-subtle bg-surface-panel px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-fg">{zh ? '维护与本地目录' : 'Maintenance & Local Storage'}</p>
+                      <p className="text-xs text-fg-muted">
+                        {zh
+                          ? '手动触发记忆整理、重建全文检索索引，或复制本地 Markdown 存储路径。'
+                          : 'Manually trigger consolidation, rebuild the FTS5 index, or copy the local Markdown folder path.'}
+                      </p>
                     </div>
-                  </section>
-                  <MemoryRecallDebugger zh={zh} />
-                </div>
-              </SettingsAdvancedGate>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="h-7 gap-1 px-2.5 text-xs"
+                        onClick={() => void handleConsolidate()}
+                        disabled={consolidating}
+                      >
+                        {consolidating ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                        <span>{zh ? '立即整理' : 'Consolidate'}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="h-7 gap-1 px-2.5 text-xs"
+                        onClick={() => void handleReindex()}
+                        disabled={reindexing}
+                      >
+                        {reindexing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                        <span>{zh ? '重建 FTS5 索引' : 'Rebuild Index'}</span>
+                      </Button>
+                      {tree?.memoryDir ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          onClick={() => void handleCopyDir()}
+                          title={tree.memoryDir}
+                        >
+                          {copiedPath ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                          <span>{copiedPath ? (zh ? '已复制路径' : 'Copied') : '~/.xopc/memory'}</span>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                </section>
+                <MemoryRecallDebugger zh={zh} />
+              </div>
             </div>
           ) : docLoading ? (
             /* LOADING SKELETON */

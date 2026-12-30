@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { NumberInput } from '@/components/ui/number-input';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
-import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
 import { SettingsFormSection, SettingsFormSectionHeader } from '@/features/settings/settings-form-section';
 import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
@@ -29,7 +28,6 @@ import { docsGuidePageUrl } from '@/navigation';
 import { showActivity } from '@/stores/activity-store';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import { useUiPreferencesStore } from '@/stores/ui-preferences-store';
 
 function inputClassName(): string {
   return cn(
@@ -89,8 +87,6 @@ export function UpdatesSettingsPanel() {
   const m = messages(language);
   const g = m.gatewaySettings;
   const tp = m.updatePanel;
-  const settingsMode = useUiPreferencesStore((s) => s.settingsMode);
-  const showAdvanced = settingsMode === 'advanced';
   const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
 
   const {
@@ -397,12 +393,8 @@ export function UpdatesSettingsPanel() {
                 className={inputClassName()}
               >
                 <SelectOption value="stable">{g.channelStable}</SelectOption>
-                {showAdvanced || form.channel === 'beta' ? (
-                  <SelectOption value="beta">{g.channelBeta}</SelectOption>
-                ) : null}
-                {showAdvanced || form.channel === 'dev' ? (
-                  <SelectOption value="dev">{g.channelDev}</SelectOption>
-                ) : null}
+                <SelectOption value="beta">{g.channelBeta}</SelectOption>
+                <SelectOption value="dev">{g.channelDev}</SelectOption>
               </Select>
             </div>
 
@@ -432,69 +424,67 @@ export function UpdatesSettingsPanel() {
               </label>
             </div>
 
-            <SettingsAdvancedGate>
-              <div className="grid gap-4 border-t border-edge-subtle pt-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-delay">
-                    {g.updateAutoStableDelayHours}
-                  </label>
-                  <NumberInput
-                    id="update-auto-stable-delay"
-                    type="number"
-                    min={0}
-                    disabled={!form.autoEnabled}
-                    className={inputClassName()}
-                    value={form.stableDelayHours}
-                    onChange={(event) =>
-                      updateForm((cur) => ({
-                        ...cur,
-                        stableDelayHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-                      }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-jitter">
-                    {g.updateAutoStableJitterHours}
-                  </label>
-                  <NumberInput
-                    id="update-auto-stable-jitter"
-                    type="number"
-                    min={0}
-                    disabled={!form.autoEnabled}
-                    className={inputClassName()}
-                    value={form.stableJitterHours}
-                    onChange={(event) =>
-                      updateForm((cur) => ({
-                        ...cur,
-                        stableJitterHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-                      }))
-                    }
-                  />
-                  <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoStableJitterHoursHint}</p>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-beta-interval">
-                    {g.updateAutoBetaCheckIntervalHours}
-                  </label>
-                  <NumberInput
-                    id="update-auto-beta-interval"
-                    type="number"
-                    min={0.25}
-                    step={0.25}
-                    disabled={!form.autoEnabled}
-                    className={inputClassName()}
-                    value={form.betaCheckIntervalHours}
-                    onChange={(event) =>
-                      updateForm((cur) => ({
-                        ...cur,
-                        betaCheckIntervalHours: Math.max(0.25, Number(event.target.value) || 1),
-                      }))
-                    }
-                  />
-                </div>
+            <div className="grid gap-4 border-t border-edge-subtle pt-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-delay">
+                  {g.updateAutoStableDelayHours}
+                </label>
+                <NumberInput
+                  id="update-auto-stable-delay"
+                  type="number"
+                  min={0}
+                  disabled={!form.autoEnabled}
+                  className={inputClassName()}
+                  value={form.stableDelayHours}
+                  onChange={(event) =>
+                    updateForm((cur) => ({
+                      ...cur,
+                      stableDelayHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                    }))
+                  }
+                />
               </div>
-            </SettingsAdvancedGate>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-jitter">
+                  {g.updateAutoStableJitterHours}
+                </label>
+                <NumberInput
+                  id="update-auto-stable-jitter"
+                  type="number"
+                  min={0}
+                  disabled={!form.autoEnabled}
+                  className={inputClassName()}
+                  value={form.stableJitterHours}
+                  onChange={(event) =>
+                    updateForm((cur) => ({
+                      ...cur,
+                      stableJitterHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                    }))
+                  }
+                />
+                <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoStableJitterHoursHint}</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-beta-interval">
+                  {g.updateAutoBetaCheckIntervalHours}
+                </label>
+                <NumberInput
+                  id="update-auto-beta-interval"
+                  type="number"
+                  min={0.25}
+                  step={0.25}
+                  disabled={!form.autoEnabled}
+                  className={inputClassName()}
+                  value={form.betaCheckIntervalHours}
+                  onChange={(event) =>
+                    updateForm((cur) => ({
+                      ...cur,
+                      betaCheckIntervalHours: Math.max(0.25, Number(event.target.value) || 1),
+                    }))
+                  }
+                />
+              </div>
+            </div>
           </div>
         </SettingsFormSection>
       )}
