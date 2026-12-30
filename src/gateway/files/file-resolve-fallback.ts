@@ -3,35 +3,35 @@ import { basename, extname, isAbsolute, join, parse, relative, resolve, sep } fr
 
 import type { FileResource } from '@xopcai/gateway-contract';
 
-import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from '../agent/agent-scope.js';
-import { extractProfileAgentId } from '../config/agent-profile.js';
-import { resolveSkillsDir } from '../config/paths.js';
-import { resolveStateDir } from '../config/paths-state.js';
-import type { Config } from '../config/schema.js';
+import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from '../../agent/agent-scope.js';
+import { extractProfileAgentId } from '../../config/agent-profile.js';
+import { resolveSkillsDir } from '../../config/paths.js';
+import { resolveStateDir } from '../../config/paths-state.js';
+import type { Config } from '../../config/schema.js';
 import {
   FileServiceError,
   SPACE_LIBRARY_SPACE_ID,
   type FileSpaceService,
   type ResolvedFileSpace,
-} from '../files/file-service.js';
-import { getMediaBucketDir } from '../media/paths.js';
-import { resolveMediaBufferPath } from '../media/store.js';
-import { tryParseMediaUri } from '../media/uri.js';
-import { resolveNotesDir } from '../notes/paths.js';
-import { getProjectForSession } from '../projects/workspace.js';
-import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
+} from '../../files/file-service.js';
+import { getMediaBucketDir } from '../../media/paths.js';
+import { resolveMediaBufferPath } from '../../media/store.js';
+import { tryParseMediaUri } from '../../media/uri.js';
+import { resolveNotesDir } from '../../notes/paths.js';
+import { getProjectForSession } from '../../projects/workspace.js';
+import { effectiveWorkspacePathForSession } from '../../session/session-workspace.js';
 import {
   findSpaceVersionByFileName,
   findSpaceVersionByMediaId,
   resolveSpaceVersionForFilePreview,
-} from '../space/repository.js';
-import { getSessionConfig } from '../storage/sqlite/config-repository.js';
+} from '../../space/repository.js';
+import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
 import {
   buildFilePathClassifierContext,
   looksLikeHostAbsolutePath,
   resolveFileReferenceCandidate,
 } from './file-path-classifier.js';
-import { fuzzySearchWorkspaceFiles } from './workspace-file-search.js';
+import { fuzzySearchWorkspaceFiles } from '../workspace-file-search.js';
 
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const SPACE_CONTENT_API_RE = /^\/api\/spaces\/items\/([a-f0-9-]{36})\/versions\/([a-f0-9-]{36})\/content(?:[?#].*)?$/i;

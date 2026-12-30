@@ -2,16 +2,16 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, resolve } from 'node:path';
 
-import { resolveAgentProfileDir } from '../agent/agent-scope.js';
+import { resolveAgentProfileDir } from '../../agent/agent-scope.js';
 import {
   isBareProfileMarkdownFileName,
   resolveProfileMarkdownPathIfBareName,
-} from '../agent/tools/tool-paths.js';
-import { extractProfileAgentId } from '../config/agent-profile.js';
-import { resolveConfigPath, resolveSkillsDir } from '../config/paths.js';
-import { resolveStateDir } from '../config/paths-state.js';
-import type { Config } from '../config/schema.js';
-import { isPathUnderWorkspace } from './workspace-editor-path.js';
+} from '../../agent/tools/tool-paths.js';
+import { extractProfileAgentId } from '../../config/agent-profile.js';
+import { resolveConfigPath, resolveSkillsDir } from '../../config/paths.js';
+import { resolveStateDir } from '../../config/paths-state.js';
+import type { Config } from '../../config/schema.js';
+import { isPathUnderWorkspace } from '../workspace-editor-path.js';
 import type { FileReferenceLocationKind, FileReferenceScope } from './file-reference-registry.js';
 
 export type { FileReferenceLocationKind };

@@ -66,7 +66,7 @@ import { hasGatewayScope } from '../security/gateway-scopes.js';
 import { currentDeviceExecutionActor, deviceExecutionPrincipalId } from '../../endpoint-tools/execution-actor.js';
 import { runGatewayAgent, type RunGatewayAgentOptions } from './run-gateway-agent.js';
 import { NextTurnSuggestionService } from '../next-turn-suggestions/service.js';
-import { SessionContextCuratorService } from '../session-context-curator.js';
+import { SessionContextCuratorService } from '../session-context/session-context-curator.js';
 import { AgentReactionService } from '../agent-reactions/reaction.js';
 import { describeActiveExecution, type ActiveExecution, type ActiveExecutionKind } from './active-execution.js';
 import type { UserTurnAttachment, UserTurnInput } from '../user-turn-input.js';

@@ -28,7 +28,7 @@ import { PACKAGE_VERSION } from '../../../package-version.js';
 import { createLogger } from '../../../utils/logger.js';
 import { isLoopbackIpAddress, isTrustedProxyAddress } from '../../client-ip.js';
 import { isP2pIngress } from '../../security/tunnel-ingress.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import type { GatewayService } from '../../service.js';
 import { createGatewayMcpDispatcher } from '../lib/mcp-dispatcher.js';
 import { registerBuiltinMcpOAuthRoutes } from './mcp-oauth.js';

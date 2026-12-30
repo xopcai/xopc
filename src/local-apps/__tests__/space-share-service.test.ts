@@ -9,7 +9,7 @@ import {
   getCloudCellShareOAuthTokenRecord,
   getCloudCellShareUrl,
   ingestCloudCellShareToken,
-} from '../../gateway/cloud-cell-model-auth.js';
+} from '../../gateway/cloud-cell/cloud-cell-model-auth.js';
 import type { HostedPublicationPublisher, HostedShareBinding, HostedShareBindingStore } from '../../share/hosted-session-share.js';
 import { SpaceBlueprintService } from '../blueprint-service.js';
 import { LivingSpaceShareService } from '../space-share-service.js';

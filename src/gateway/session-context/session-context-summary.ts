@@ -2,23 +2,23 @@ import { realpath, stat } from 'node:fs/promises';
 
 import type { SessionContextItem, SessionContextSummary } from '@xopcai/gateway-contract';
 
-import { isSessionSourceBinding } from '../agent/source-context/types.js';
-import type { Config } from '../config/schema.js';
-import { getExecutionEnvironmentForSession } from '../execution-environments/subject.js';
-import { runExec } from '../infra/exec.js';
-import { extractExternalLinksFromMessages, parseGitRemoteToHttpsUrl } from '../projects/context-link-parser.js';
-import { ProjectContextRepository } from '../projects/project-context-repository.js';
-import { ProjectStore } from '../projects/project-store.js';
-import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
-import { getSessionConfig } from '../storage/sqlite/config-repository.js';
-import { getCurrentTranscriptId, getSessionMetadata } from '../storage/sqlite/session-repository.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { TaskConversationRepository } from '../tasks/task-conversation-repository.js';
-import { TaskRepository } from '../tasks/task-repository.js';
-import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
-import { TaskCollaborationRepository } from '../tasks/task-collaboration-repository.js';
-import { createLogger } from '../utils/logger.js';
-import { hasGatewayScope, type GatewayScope } from './security/gateway-scopes.js';
+import { isSessionSourceBinding } from '../../agent/source-context/types.js';
+import type { Config } from '../../config/schema.js';
+import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
+import { runExec } from '../../infra/exec.js';
+import { extractExternalLinksFromMessages, parseGitRemoteToHttpsUrl } from '../../projects/context-link-parser.js';
+import { ProjectContextRepository } from '../../projects/project-context-repository.js';
+import { ProjectStore } from '../../projects/project-store.js';
+import { effectiveWorkspacePathForSession } from '../../session/session-workspace.js';
+import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
+import { getCurrentTranscriptId, getSessionMetadata } from '../../storage/sqlite/session-repository.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
+import { TaskRepository } from '../../tasks/task-repository.js';
+import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
+import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
+import { createLogger } from '../../utils/logger.js';
+import { hasGatewayScope, type GatewayScope } from '../security/gateway-scopes.js';
 import {
   listDismissedSessionContextTargets,
   listSessionContextItems,

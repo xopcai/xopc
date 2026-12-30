@@ -6,8 +6,8 @@ import {
   dismissSessionContextTarget,
   removeSessionContextItem,
   upsertSessionContextItem,
-} from '../../../session-context-items.js';
-import { getSessionContextSummary } from '../../../session-context-summary.js';
+} from '../../../session-context/session-context-items.js';
+import { getSessionContextSummary } from '../../../session-context/session-context-summary.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { SessionStatus } from '../../../../session/types.js';
 import {

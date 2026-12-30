@@ -6,7 +6,7 @@ import {
   __resetCloudCellModelAuthForTests,
   getCloudCellOAuthTokenRecord,
   ingestCloudCellModelToken,
-} from '../cloud-cell-model-auth.js';
+} from '../cloud-cell/cloud-cell-model-auth.js';
 
 function fakeJwt(payload: Record<string, unknown>): string {
   const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');

@@ -17,7 +17,7 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { createDevice, issueDeviceTokenPair, revokeDevice } from '../../storage/sqlite/device-access-repository.js';
 import { getOrCreateGatewayIdentity } from '../../storage/sqlite/gateway-identity-repository.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/index.js';
-import { getGatewayFileSpaceService } from '../file-space-service.js';
+import { getGatewayFileSpaceService } from '../files/file-space-service.js';
 import { createHonoApp } from '../hono/app.js';
 import { proofDigest, requestProofMessage } from '../security/device-request-proof.js';
 import type { GatewayService } from '../service.js';

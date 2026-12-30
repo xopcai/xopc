@@ -10,9 +10,9 @@ import { FileServiceError, type FileSpaceService, fileResourceFromPath, fileReso
 import { listFileVersions, loadFileVersion, resolveFileVersion, saveFileVersion } from '../../../files/file-versions.js';
 import { fileRangeResponse, isAudioVideoMime } from '../../../infra/http/file-response.js';
 import { readSpaceContent } from '../../../space/repository.js';
-import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js';
+import { resolvePreviewFileWithFallbacks } from '../../files/file-resolve-fallback.js';
 import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles, invalidateWorkspaceFileCache } from '../../workspace-file-search.js';
 import { isCloudCellMode } from '../../security/cloud-edge-assertion.js';
 import { cloudCellUnavailableResponse } from '../../security/cloud-cell-guard.js';

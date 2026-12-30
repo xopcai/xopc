@@ -2,7 +2,7 @@ import { basename, isAbsolute, relative, sep } from 'node:path';
 
 import type { SessionContextItem } from '@xopcai/gateway-contract';
 
-import { parseFileResourceId } from '../files/file-service.js';
+import { parseFileResourceId } from '../../files/file-service.js';
 
 const REPORT_FILE_EXTENSIONS = new Set(['html', 'htm', 'md', 'markdown', 'mdx', 'pdf']);
 

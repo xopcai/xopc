@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { stat } from 'node:fs/promises';
 
 import { CredentialResolver } from '../auth/credentials.js';
-import { getCloudCellShareUrl } from '../gateway/cloud-cell-model-auth.js';
+import { getCloudCellShareUrl } from '../gateway/cloud-cell/cloud-cell-model-auth.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { requireXopcDatabase } from '../storage/sqlite/connection.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';

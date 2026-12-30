@@ -1,5 +1,5 @@
 import { getCloudCellOAuthTokenRecord } from './cloud-cell-model-auth.js';
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
 
 let inflightCatalogWarm: Promise<void> | null = null;
 let capabilitySetupRunner: (() => Promise<boolean>) | null = null;
@@ -50,7 +50,7 @@ export async function ensureCloudCellCatalogWarm(): Promise<void> {
   }
 
   inflightCatalogWarm = (async () => {
-    const { getXopcCloudCatalogCoordinator } = await import('../providers/xopc-cloud-catalog-coordinator.js');
+    const { getXopcCloudCatalogCoordinator } = await import('../../providers/xopc-cloud-catalog-coordinator.js');
     const coordinator = getXopcCloudCatalogCoordinator();
     const snap = coordinator.snapshot();
     if (snap.state === 'ready' && snap.modelCount > 0) {
@@ -63,7 +63,7 @@ export async function ensureCloudCellCatalogWarm(): Promise<void> {
 
   await inflightCatalogWarm;
 
-  const { getXopcCloudCatalogCoordinator } = await import('../providers/xopc-cloud-catalog-coordinator.js');
+  const { getXopcCloudCatalogCoordinator } = await import('../../providers/xopc-cloud-catalog-coordinator.js');
   const after = getXopcCloudCatalogCoordinator().snapshot();
   if (after.state === 'ready' && after.modelCount > 0) {
     await ensureCloudCellCapabilitiesConfigured();

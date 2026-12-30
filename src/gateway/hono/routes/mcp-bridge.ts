@@ -13,7 +13,7 @@ import { executeMcpProtocolAction, McpBridgeProtocolActionSchema } from '../../.
 import { createMcpProjectScopeAuthorizer, filterMcpOutputForProjects } from '../../../mcp/scope-guard.js';
 import { isConversationScopedCapability, scopedMcpIdempotencyKey } from '../../../mcp/tool-contract.js';
 import { createLogger } from '../../../utils/logger.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import type { GatewayService } from '../../service.js';
 import { createGatewayMcpDispatcher } from '../lib/mcp-dispatcher.js';
 import type { AuthenticatedRouteDeps } from './deps.js';

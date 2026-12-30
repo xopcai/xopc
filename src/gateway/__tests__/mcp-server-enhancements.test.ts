@@ -26,7 +26,7 @@ import { ProjectService } from '../../projects/project-service.js';
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { applyUserProfilePatch, createUserGoal } from '../../user-model/index.js';
-import { getGatewayFileSpaceService } from '../file-space-service.js';
+import { getGatewayFileSpaceService } from '../files/file-space-service.js';
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
 

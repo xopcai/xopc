@@ -28,8 +28,8 @@ import {
   ensureCloudCellCatalogWarm,
   registerCloudCellCapabilitySetupRunner,
   resetCloudCellCatalogWarmForTests,
-} from '../cloud-cell-catalog-warm.js';
-import { __resetCloudCellModelAuthForTests, ingestCloudCellModelToken } from '../cloud-cell-model-auth.js';
+} from '../cloud-cell/cloud-cell-catalog-warm.js';
+import { __resetCloudCellModelAuthForTests, ingestCloudCellModelToken } from '../cloud-cell/cloud-cell-model-auth.js';
 import { requestRequiresWarmCloudCatalog } from '../hono/app.js';
 
 describe('Cloud Cell capability auto-wiring', () => {

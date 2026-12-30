@@ -17,7 +17,7 @@ import { assertCurrentModelProvider, isRetiredModelProvider } from '../providers
 import {
   getCloudCellOAuthTokenRecord,
   getCloudCellShareOAuthTokenRecord,
-} from '../gateway/cloud-cell-model-auth.js';
+} from '../gateway/cloud-cell/cloud-cell-model-auth.js';
 
 const log = createLogger('Credentials');
 const warnedExpiredOAuthTokens = new Set<string>();

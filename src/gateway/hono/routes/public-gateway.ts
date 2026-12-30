@@ -38,12 +38,12 @@ import {
 } from '../../../storage/sqlite/index.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
-import { ensureCloudCellCatalogWarm } from '../../cloud-cell-catalog-warm.js';
+import { ensureCloudCellCatalogWarm } from '../../cloud-cell/cloud-cell-catalog-warm.js';
 import {
   CLOUD_CELL_MODEL_ROUTER_URL_HEADER,
   CLOUD_CELL_MODEL_TOKEN_HEADER,
   ingestCloudCellModelToken,
-} from '../../cloud-cell-model-auth.js';
+} from '../../cloud-cell/cloud-cell-model-auth.js';
 import {
   EDGE_ASSERTION_HEADER,
   isCloudCellMode,

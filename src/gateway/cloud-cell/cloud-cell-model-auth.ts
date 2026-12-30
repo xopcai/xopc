@@ -1,4 +1,4 @@
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
 
 export const CLOUD_CELL_MODEL_TOKEN_HEADER = 'x-xopc-cloud-model-token';
 export const CLOUD_CELL_MODEL_ROUTER_URL_HEADER = 'x-xopc-model-router-url';

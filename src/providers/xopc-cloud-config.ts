@@ -1,4 +1,4 @@
-import { getCloudCellModelRouterUrl } from '../gateway/cloud-cell-model-auth.js';
+import { getCloudCellModelRouterUrl } from '../gateway/cloud-cell/cloud-cell-model-auth.js';
 import { resolveConnectedPlatformEndpoint } from '../platform/resolution.js';
 
 export const XOPC_CLOUD_PROVIDER_ID = 'xopc-cloud';

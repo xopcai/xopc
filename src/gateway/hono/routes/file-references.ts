@@ -9,11 +9,11 @@ import {
   displayNameForPath,
   fileRefConversationIdsMatch,
   resolveFileReferenceCandidate,
-} from '../../file-path-classifier.js';
-import { classifyFileReferenceFsError } from '../../file-reference-errors.js';
-import { FileReferenceRegistry, type FileReferenceCapability } from '../../file-reference-registry.js';
-import { resolvePreviewFileWithFallbacks } from '../../file-resolve-fallback.js';
-import { getGatewayFileSpaceService } from '../../file-space-service.js';
+} from '../../files/file-path-classifier.js';
+import { classifyFileReferenceFsError } from '../../files/file-reference-errors.js';
+import { FileReferenceRegistry, type FileReferenceCapability } from '../../files/file-reference-registry.js';
+import { resolvePreviewFileWithFallbacks } from '../../files/file-resolve-fallback.js';
+import { getGatewayFileSpaceService } from '../../files/file-space-service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 /** Metadata and explicit desktop actions for links outside a managed workspace. */

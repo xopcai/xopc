@@ -4,12 +4,12 @@ import { serve, type ServerType } from '@hono/node-server';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
-import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
-import { resolveXopcDatabasePath } from '../storage/sqlite/paths.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
-import { createLogger } from '../utils/logger.js';
-import { queryLogs } from '../utils/logger/log-store.js';
-import type { LogEntry, LogLevel, LogQuery } from '../utils/logger/types.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { resolveXopcDatabasePath } from '../../storage/sqlite/paths.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { createLogger } from '../../utils/logger.js';
+import { queryLogs } from '../../utils/logger/log-store.js';
+import type { LogEntry, LogLevel, LogQuery } from '../../utils/logger/types.js';
 import { CLOUD_CELL_COMPANION_HINT_HEADER, ingestCloudCellCompanionHint } from './cloud-cell-companion-hint.js';
 import { ensureCloudCellCatalogWarm } from './cloud-cell-catalog-warm.js';
 import {
@@ -18,8 +18,8 @@ import {
   type CloudCellModelTokenStatus,
 } from './cloud-cell-model-auth.js';
 import type { CloudStateSyncResult, CloudStateSyncStatus } from './cloud-cell-state-sync.js';
-import { isCloudCellMode } from './security/cloud-edge-assertion.js';
-import { safeEqualSecret } from './security/secret-equal.js';
+import { isCloudCellMode } from '../security/cloud-edge-assertion.js';
+import { safeEqualSecret } from '../security/secret-equal.js';
 
 const log = createLogger('Gateway:CloudCell');
 

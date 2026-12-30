@@ -33,7 +33,7 @@ import {
   openXopcDatabase, resetXopcDatabaseSingletonForTest, setSessionConfig,
 } from '../../storage/sqlite/index.js';
 import { createHonoApp } from '../hono/app.js';
-import { getGatewayFileSpaceService } from '../file-space-service.js';
+import { getGatewayFileSpaceService } from '../files/file-space-service.js';
 import { GatewayAgentRunner, type GatewayAgentRunnerOptions } from '../service/agent-runner.js';
 import { SessionInputCoordinator } from '../service/session-input-coordinator.js';
 import type { GatewayService } from '../service.js';

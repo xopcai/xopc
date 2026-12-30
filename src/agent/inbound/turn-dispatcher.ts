@@ -54,7 +54,7 @@ import type { AgentSourceContext, AgentSourceContextResolver } from '../source-c
 import { summarizeSourceContext } from '../source-context/types.js';
 import { hydrateUserTurnForLlm } from './attachment-pipeline.js';
 import { resolveImageHandlingStrategy } from '../image/vision-detection.js';
-import { waitForExpectedCloudCompanions } from '../../gateway/cloud-cell-companion-hint.js';
+import { waitForExpectedCloudCompanions } from '../../gateway/cloud-cell/cloud-cell-companion-hint.js';
 
 export interface TurnDispatcherConfig {
   log: ContextualLogger;

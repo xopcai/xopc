@@ -10,7 +10,7 @@ import {
   resolveCloudStateSyncConfig,
   type ResticRunInput,
   type ResticRunOutput,
-} from '../cloud-cell-state-sync.js';
+} from '../cloud-cell/cloud-cell-state-sync.js';
 
 const tempDirs: string[] = [];
 
