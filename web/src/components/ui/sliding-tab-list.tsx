@@ -15,13 +15,20 @@ export function SlidingTabList({
   ref,
   onKeyDown,
   scrollFocusedItemIntoView = true,
+  hideIndicator = false,
   ...props
-}: ComponentPropsWithoutRef<'div'> & { as?: 'div' | 'nav'; ref?: Ref<HTMLElement>; indicatorClassName?: string; scrollFocusedItemIntoView?: boolean }) {
+}: ComponentPropsWithoutRef<'div'> & {
+  as?: 'div' | 'nav';
+  ref?: Ref<HTMLElement>;
+  indicatorClassName?: string;
+  scrollFocusedItemIntoView?: boolean;
+  hideIndicator?: boolean;
+}) {
   const trackRef = useRef<HTMLElement>(null);
-  const bounds = useSlidingIndicator(trackRef, itemSelector, selectedSelector);
+  const bounds = useSlidingIndicator(trackRef, itemSelector, selectedSelector, 0, hideIndicator);
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
-    if (event.defaultPrevented || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    if (event.defaultPrevented || event.altKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>(
       '[role="tab"], button[aria-pressed], a[href]',
     )).filter(item => !('disabled' in item && item.disabled) && item.getAttribute('aria-disabled') !== 'true');

@@ -76,12 +76,12 @@ export function routeMemoryKeysForPath(pathname: string): string[] {
   }
 
   if (isPath(pathname, '/capabilities')) {
-    keys.push('nav:capabilities');
     const segment = pathname.split('/')[2];
-    const section = (segment && CAPABILITY_SECTION_SET.has(segment)
-      ? segment
-      : CAPABILITY_SECTIONS[0]) as CapabilitySection;
-    keys.push(`capabilities:${section}`);
+    if (!segment || !CAPABILITY_SECTION_SET.has(segment)) {
+      return keys;
+    }
+    const section = segment as CapabilitySection;
+    keys.push('nav:capabilities', `capabilities:${section}`);
     return keys;
   }
 

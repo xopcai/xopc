@@ -14,13 +14,21 @@ import {
 import { PRODUCT_SECTION_ICONS } from '@/navigation/section-icons';
 import { useLocaleStore } from '@/stores/locale-store';
 import { resolveRememberedRoute, useNavRouteMemoryStore } from '@/stores/nav-route-memory-store';
+import { resolveDefaultHubPath, useSectionTabOrderStore } from '@/stores/section-tab-order-store';
 
 export function MobilePrimaryNav() {
   const { pathname, search } = useLocation();
   const language = useLocaleStore((state) => state.language);
   const rememberedRoutes = useNavRouteMemoryStore((state) => state.routes);
+  const sectionTabOrders = useSectionTabOrderStore((state) => state.orders);
   const copy = messages(language).productNavigation;
   const activeSection = productSectionAtLocation(pathname, search);
+
+  const resolveMobileDefaultPath = (sectionId: (typeof MOBILE_PRIMARY_SECTIONS)[number], fallback: string) => {
+    if (sectionId === 'work-tasks') return resolveDefaultHubPath('work', sectionTabOrders);
+    if (sectionId === 'space-library') return resolveDefaultHubPath('library', sectionTabOrders);
+    return fallback;
+  };
 
   // Warm the primary mobile tab chunks during idle time on mobile viewports so
   // first-time tab switches never fall back to a loading skeleton flash.
@@ -29,9 +37,16 @@ export function MobilePrimaryNav() {
       return;
     }
     const warm = () => {
+      const latestOrders = useSectionTabOrderStore.getState().orders;
+      const latestRoutes = useNavRouteMemoryStore.getState().routes;
       for (const sectionId of MOBILE_PRIMARY_SECTIONS) {
         const section = productSectionDefinition(sectionId);
-        const to = resolveRememberedRoute(rememberedRoutes, `nav:${sectionId}`, section.path, sectionId === activeSection);
+        const defaultPath = sectionId === 'work-tasks'
+          ? resolveDefaultHubPath('work', latestOrders)
+          : sectionId === 'space-library'
+            ? resolveDefaultHubPath('library', latestOrders)
+            : section.path;
+        const to = resolveRememberedRoute(latestRoutes, `nav:${sectionId}`, defaultPath, sectionId === activeSection);
         preloadRouteForPath(to);
       }
     };
@@ -69,7 +84,8 @@ export function MobilePrimaryNav() {
           const section = productSectionDefinition(sectionId);
           const Icon = PRODUCT_SECTION_ICONS[sectionId];
           const active = sectionId === activeSection;
-          const to = resolveRememberedRoute(rememberedRoutes, `nav:${sectionId}`, section.path, active);
+          const defaultPath = resolveMobileDefaultPath(sectionId, section.path);
+          const to = resolveRememberedRoute(rememberedRoutes, `nav:${sectionId}`, defaultPath, active);
 
           return (
             <Link

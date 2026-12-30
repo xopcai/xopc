@@ -62,14 +62,19 @@
     "moveToMore": "Move to More",
     "moveUp": "Move up",
     "moveDown": "Move down",
+    "moveToFront": "Move to front",
+    "moveLeft": "Move left",
+    "moveRight": "Move right",
     "resetSidebarOrder": "Reset navigation",
+    "resetTabOrder": "Reset tab order",
     "dropToMore": "Drop to move to More",
     "searchMoreApps": "Search apps",
     "searchMoreAppsEmpty": "No matching apps",
     "customAppBadge": "My app",
     "navReorderedAria": "Moved {{label}} to position {{position}}",
     "navMovedToMoreAria": "Moved {{label}} to More",
-    "navResetAria": "Reset sidebar navigation to default"
+    "navResetAria": "Reset sidebar navigation to default",
+    "tabOrderResetAria": "Reset tab order to default"
   },
   "token": {
     "title": "Authentication required",
