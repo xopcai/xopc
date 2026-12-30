@@ -5,10 +5,7 @@ import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 import { resolveStateDir } from '../../config/paths.js';
 import type { Config } from '../../config/schema.js';
 import { createSkillConfigManager, isSkillEnabled, resolveSkillConfig } from '../skills/config.js';
-import {
-  searchSkillMarketplaces,
-  type SkillsMarketplaceSearchSource,
-} from '../skills/marketplace/search.js';
+import { searchSkillMarketplaces } from '../skills/marketplace/search.js';
 import { resolveSkillReadablePath } from '../skills/skill-view-path.js';
 import type { SkillManager } from '../skills/skill-manager.js';
 import { truncateHead, formatSize, DEFAULT_MAX_BYTES } from './truncate.js';
@@ -22,7 +19,7 @@ const MAX_LIST_DESCRIPTION_CHARS = 200;
 const SkillsListSchema = Type.Object({
   source: Type.Optional(
     Type.Union([Type.Literal('installed'), Type.Literal('marketplace')], {
-      description: 'Search installed skills (default "installed") or remote skill marketplaces ("marketplace": XOPC Store, SkillHub, ClawHub, skills.sh; read-only).',
+      description: 'Search installed skills (default "installed") or XOPC Store ("marketplace"; read-only).',
     }),
   ),
   query: Type.Optional(
@@ -30,17 +27,6 @@ const SkillsListSchema = Type.Object({
       description:
         'Optional search keywords or natural-language query across skill name, category, tags, descriptions (en/zh-CN), and headings (required, min 2 chars when source="marketplace")',
     }),
-  ),
-  marketplaceSources: Type.Optional(
-    Type.Array(
-      Type.Union([
-        Type.Literal('store'),
-        Type.Literal('skillhub'),
-        Type.Literal('clawhub'),
-        Type.Literal('skills-sh'),
-      ]),
-      { minItems: 1, maxItems: 4, uniqueItems: true, description: 'Optional marketplace provider filter when source="marketplace".' },
-    ),
   ),
   category: Type.Optional(
     Type.String({
@@ -78,7 +64,6 @@ export interface SkillsToolsDeps {
   searchMarketplace?: (params: {
     config: Config;
     query: string;
-    sources?: SkillsMarketplaceSearchSource[];
     limit?: number;
   }) => Promise<Awaited<ReturnType<typeof searchSkillMarketplaces>>>;
   getProjectId?: () => string | undefined;
@@ -116,7 +101,6 @@ export function createSkillsListTool(deps: SkillsToolsDeps): AgentTool {
       const input = (params ?? {}) as {
         source?: 'installed' | 'marketplace';
         query?: string;
-        marketplaceSources?: SkillsMarketplaceSearchSource[];
         category?: string;
         limit?: number;
         offset?: number;
@@ -141,7 +125,6 @@ export function createSkillsListTool(deps: SkillsToolsDeps): AgentTool {
         const response = await search({
           config,
           query,
-          sources: input.marketplaceSources,
           limit: Math.min(20, Math.max(1, input.limit ?? 10)),
         });
         const manager = deps.getSkillManager();

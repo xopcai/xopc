@@ -30,7 +30,7 @@ import { getChatSkillsCached, type ChatSkillsPayload } from '@/features/chat/pal
 import { getMarketplaceSkills } from '@/features/skills/skill-api';
 import { SkillCardIcon } from '@/features/skills/skill-card-icon';
 import type { SkillsMarketplacePayload } from '@/features/skills/skill.types';
-import { marketplaceLocalSkillId, marketplacePackageRequestName } from '@/features/skills/skills-page.utils';
+import { storeSkillPackageName } from '@/features/skills/skills-page.utils';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 import { fetchProjectSessions, type ProjectSession } from './api';
@@ -477,14 +477,13 @@ export function ProjectSkillsPanel({
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {marketplacePayload.items.map((row) => {
                         const presentation = resolveSkillPresentation(row, language);
-                        const provider = row.providerId ?? marketplacePayload.provider;
-                        const packageName = marketplacePackageRequestName(row, provider);
+                        const packageName = storeSkillPackageName(row);
                         const installed = items.some((item) => item.origin === 'xopc-workspace' && (
-                          item.directoryId === row.id || item.directoryId === marketplaceLocalSkillId(packageName, provider) || item.name === row.name
+                          item.directoryId === row.id || item.directoryId === packageName || item.name === row.name
                         ));
                         const installing = installingMarketplaceSkill === packageName;
                         return (
-                          <article key={`${provider ?? 'default'}:${row.id}`} className="group flex min-h-32 gap-3 rounded-lg bg-surface-base p-3">
+                          <article key={row.id} className="group flex min-h-32 gap-3 rounded-lg bg-surface-base p-3">
                             <SkillCardIcon name={row.name} className="size-10" />
                             <div className="flex min-w-0 flex-1 flex-col">
                               <h4 className="truncate text-sm font-semibold text-fg">{presentation.displayName}</h4>
@@ -492,7 +491,7 @@ export function ProjectSkillsPanel({
                               <div className="mt-auto flex items-end justify-between gap-2 pt-2">
                                 <span className="inline-flex items-center gap-1 text-xs text-fg-subtle">
                                   <Download className="size-3.5" aria-hidden />
-                                  {provider === 'clawhub' ? `${row.author.username} · ` : ''}{copy.marketplaceDownloads} {row.downloads}
+                                  {copy.marketplaceDownloads} {row.downloads}
                                 </span>
                                 <Button
                                   type="button"
@@ -500,7 +499,7 @@ export function ProjectSkillsPanel({
                                   variant={installed ? 'secondary' : 'primary'}
                                   disabled={busy || installed}
                                   onClick={() => void runInstall(
-                                    () => installProjectSkillFromMarketplace(projectId, packageName, { provider }),
+                                    () => installProjectSkillFromMarketplace(projectId, packageName),
                                     packageName,
                                   )}
                                 >

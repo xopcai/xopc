@@ -213,16 +213,6 @@ export interface ExtensionApi {
     plugin: import('../../media-understanding/types.js').MediaUnderstandingProvider,
   ): void;
 
-  //  Marketplace Adapter Registration
-  /**
-   * Register a skills marketplace adapter (e.g. a third-party skill catalog).
-   * The adapter will appear in the UI provider picker and can be selected by users.
-   */
-  registerMarketplaceAdapter(registration: {
-    adapter: import('../../agent/skills/marketplace/adapter.types.js').SkillsMarketplaceAdapter;
-    displayName?: string;
-  }): void;
-
   /**
    * Register a public Gateway webhook handler (e.g. `/webhooks/<channel>` or `/slack/events`).
    * The handler is responsible for cryptographic request verification (HMAC/token).

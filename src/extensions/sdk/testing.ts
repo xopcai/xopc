@@ -247,13 +247,6 @@ class MockExtensionApiImpl implements MockExtensionApi {
     /* noop */
   }
 
-  registerMarketplaceAdapter(_registration: {
-    adapter: unknown;
-    displayName?: string;
-  }): void {
-    /* noop */
-  }
-
   registerTui(_register: TuiExtensionRegistrar): void {
     /* noop */
   }

@@ -75,7 +75,6 @@ describe('gateway-routes-schemas', () => {
       name: 'my-skill',
       version: undefined,
       overwrite: true,
-      provider: undefined,
       target: 'workspace',
     });
     expect(

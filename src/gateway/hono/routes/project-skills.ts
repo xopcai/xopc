@@ -84,7 +84,6 @@ export function registerProjectSkillRoutes(authenticated: Hono, deps: Authentica
       const skill = await projectSkills(deps).installMarketplace(c.req.param('projectId'), {
         name,
         version: typeof body.version === 'string' ? body.version : undefined,
-        provider: typeof body.provider === 'string' ? body.provider : undefined,
         overwrite: body.overwrite === true,
       });
       return c.json({ ok: true, skill }, 201);

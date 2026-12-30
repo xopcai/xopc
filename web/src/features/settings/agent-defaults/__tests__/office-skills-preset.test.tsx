@@ -71,7 +71,7 @@ it('installs only missing Office skills from XOPC Store and keeps the existing s
   await click('Install and apply Office');
 
   expect(installMarketplaceSkill).toHaveBeenCalledExactlyOnceWith({
-    name: 'spreadsheet-workbench', provider: 'store', target: 'global', overwrite: false,
+    name: 'spreadsheet-workbench', target: 'global', overwrite: false,
   });
   expect(currentPolicy()).toEqual({ mode: 'selected', include: ['configure-xopc', 'docx', 'pdf-workbench', 'pptx', 'spreadsheet-workbench'] });
 });
@@ -88,7 +88,7 @@ it('keeps the current selection on a partial failure and retries only the remain
   installMarketplaceSkill.mockClear();
   await click('Install and apply Office');
   expect(installMarketplaceSkill).toHaveBeenCalledExactlyOnceWith({
-    name: 'pdf-workbench', provider: 'store', target: 'global', overwrite: false,
+    name: 'pdf-workbench', target: 'global', overwrite: false,
   });
   expect(currentPolicy().include).toEqual(['configure-xopc', 'docx', 'pdf-workbench', 'pptx', 'spreadsheet-workbench']);
 });

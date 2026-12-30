@@ -43,14 +43,6 @@ export function SkillsPageView({ vm, embedded = false, onHeaderActionChange }: {
     setCatalogStatusFilter,
     marketSort,
     setMarketSort,
-    marketBrowseProvider,
-    setMarketBrowseProvider,
-    registeredProviders,
-    searchInputActive,
-    resultTab,
-    setResultTab,
-    aggregatedTabCounts,
-    aggregatedProviderStatus,
     recoveryReturnPath,
     searchQuery,
     setSearchQuery,
@@ -73,23 +65,6 @@ export function SkillsPageView({ vm, embedded = false, onHeaderActionChange }: {
     { id: 'installed' as const, label: sk.tabInstalled, count: installedCount },
     { id: 'marketplace' as const, label: sk.tabDiscover },
   ];
-  const resultTabItems = (['all', ...registeredProviders.map((rp) => rp.id)] as string[]).map((id) => {
-    const label = id === 'all' ? sk.marketplaceResultsTabAll : registeredProviders.find((rp) => rp.id === id)?.displayName ?? id;
-    const count = aggregatedTabCounts[id] ?? 0;
-    const status = id === 'all' ? null : aggregatedProviderStatus[id];
-    return {
-      id,
-      label,
-      title: status === 'error' ? `${label} · ${sk.marketplaceLoadFailed}` : undefined,
-      suffix: status === 'loading' ? (
-        <span className="inline-block size-1.5 animate-pulse rounded-full bg-fg-muted/60 motion-reduce:animate-none" aria-hidden />
-      ) : status === 'error' ? (
-        <span className="inline-block size-1.5 rounded-full bg-red-500" aria-hidden />
-      ) : (
-        <span className="tabular-nums opacity-70">{count}</span>
-      ),
-    };
-  });
 
   return (
     <>
@@ -206,54 +181,22 @@ export function SkillsPageView({ vm, embedded = false, onHeaderActionChange }: {
                   />
                 </>
               ) : (
-                <>
-                  {!searchInputActive ? (
-                    <PopoverSelect
-                      value={marketBrowseProvider ?? ''}
-                      placeholder={sk.marketplaceBrowseSwitchAria}
-                      ariaLabel={sk.marketplaceBrowseSwitchAria}
-                      options={registeredProviders.map((provider) => ({
-                        value: provider.id,
-                        label: provider.displayName,
-                      }))}
-                      allowEmpty={false}
-                      triggerClassName="h-9 w-auto min-w-[7rem] bg-surface-panel text-xs shadow-none"
-                      align="end"
-                      onChange={setMarketBrowseProvider}
-                    />
-                  ) : null}
-                  <PopoverSelect
-                    value={marketSort}
-                    placeholder={sk.marketplaceSortLabel}
-                    ariaLabel={sk.marketplaceSortLabel}
-                    options={[
-                      { value: 'downloads', label: sk.marketplaceSortDownloads },
-                      { value: 'newest', label: sk.marketplaceSortNewest },
-                    ]}
-                    allowEmpty={false}
-                    triggerClassName="h-9 w-auto min-w-[7rem] bg-surface-panel text-xs shadow-none"
-                    align="end"
-                    onChange={(value) => setMarketSort(value as 'downloads' | 'newest')}
-                  />
-                </>
+                <PopoverSelect
+                  value={marketSort}
+                  placeholder={sk.marketplaceSortLabel}
+                  ariaLabel={sk.marketplaceSortLabel}
+                  options={[
+                    { value: 'downloads', label: sk.marketplaceSortDownloads },
+                    { value: 'newest', label: sk.marketplaceSortNewest },
+                  ]}
+                  allowEmpty={false}
+                  triggerClassName="h-9 w-auto min-w-[7rem] bg-surface-panel text-xs shadow-none"
+                  align="end"
+                  onChange={(value) => setMarketSort(value as 'downloads' | 'newest')}
+                />
               )}
             </div>
           </div>
-
-          {mainTab === 'marketplace' && searchInputActive ? (
-            <PageTabs
-              items={resultTabItems}
-              activeTab={resultTab}
-              onChange={setResultTab}
-              ariaLabel={sk.marketplaceResultsTabsAria}
-              tabIdPrefix="skills-marketplace-results-tab"
-              panelIdPrefix="skills-marketplace-results-panel"
-              className="min-h-9 gap-1 overflow-x-auto rounded-lg bg-surface-inset p-0.5"
-              buttonClassName="rounded-md px-2.5 py-1.5 text-xs"
-              selectedClassName="bg-fg text-surface-panel dark:bg-fg dark:text-surface-base"
-              unselectedClassName="text-fg-muted hover:text-fg"
-            />
-          ) : null}
 
           {mainTab === 'marketplace' ? (
             <SkillsPageMarketplaceContent {...vm} />

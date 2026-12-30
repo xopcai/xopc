@@ -8,20 +8,27 @@ type Page = Awaited<ReturnType<typeof getMarketplaceSkills>>;
 
 export function useMarketplaceFeed(options: {
   enabled: boolean;
-  provider: string | null;
+  q?: string;
   category: string;
   sort: 'downloads' | 'newest';
 }) {
   const baseUrl = useGatewayStore((state) => state.baseUrl);
   const token = useGatewayStore((state) => state.conversationId);
+  const query = options.q?.trim() ?? '';
   const getKey = (index: number, previous: Page | null) => {
-    if (!options.enabled || !options.provider) return null;
+    if (!options.enabled) return null;
     if (previous && (!previous.items.length || previous.meta.page >= previous.meta.totalPages)) return null;
-    return ['skills-feed', baseUrl, token, options.provider, options.category, options.sort, index + 1] as const;
+    return ['skills-feed', baseUrl, token, query, options.category, options.sort, index + 1] as const;
   };
   const { data, error, size, setSize, isValidating, mutate } = useSWRInfinite(
     getKey,
-    ([, , , provider, category, sort, page]: NonNullable<ReturnType<typeof getKey>>) => getMarketplaceSkills({ provider, category, sort, page, pageSize: 20 }),
+    ([, , , q, category, sort, page]: NonNullable<ReturnType<typeof getKey>>) => getMarketplaceSkills({
+      ...(q ? { q } : {}),
+      category,
+      sort,
+      page,
+      pageSize: 20,
+    }),
     { revalidateFirstPage: false, revalidateOnFocus: false, shouldRetryOnError: false, persistSize: false },
   );
   const pendingRef = useRef<{ scope: string; request: Promise<unknown> } | null>(null);

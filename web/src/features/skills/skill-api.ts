@@ -78,18 +78,10 @@ export async function patchSkillEnabled(skillName: string, enabled: boolean): Pr
   }
 }
 
-function appendMarketplaceProvider(sp: URLSearchParams, provider?: string) {
-  if (provider?.trim()) {
-    sp.set('provider', provider.trim());
-  }
-}
-
 export async function getMarketplaceCategories(opts?: {
-  provider?: string;
   locale?: string;
 }): Promise<{ items: MarketplaceCategoryItem[] }> {
   const sp = new URLSearchParams();
-  appendMarketplaceProvider(sp, opts?.provider);
   if (opts?.locale?.trim()) sp.set('locale', opts.locale.trim());
   const qs = sp.toString();
   const res = await apiFetch(apiUrl(`/api/skills/marketplace/categories${qs ? `?${qs}` : ''}`), {
@@ -111,18 +103,14 @@ export async function getMarketplaceSkills(params: {
   pageSize?: number;
   sort?: 'downloads' | 'newest';
   category?: string;
-  provider?: string;
-  /** Optional caller-provided abort signal — used by aggregated search to enforce a per-provider
-   *  timeout so a third-party adapter that hangs cannot pin its tab on "loading" forever. */
   signal?: AbortSignal;
-}): Promise<SkillsMarketplacePayload & { provider?: string }> {
+}): Promise<SkillsMarketplacePayload> {
   const sp = new URLSearchParams();
   if (params.q?.trim()) sp.set('q', params.q.trim());
   if (params.page != null) sp.set('page', String(params.page));
   if (params.pageSize != null) sp.set('pageSize', String(params.pageSize));
   if (params.sort) sp.set('sort', params.sort);
   if (params.category?.trim()) sp.set('category', params.category.trim());
-  appendMarketplaceProvider(sp, params.provider);
   const qs = sp.toString();
   const res = await apiFetch(apiUrl(`/api/skills/marketplace${qs ? `?${qs}` : ''}`), {
     cache: 'no-store',
@@ -131,7 +119,7 @@ export async function getMarketplaceSkills(params: {
   if (!res.ok) {
     throw new Error(await readSkillApiErrorMessage(res));
   }
-  const data = (await res.json()) as { ok?: boolean; payload?: SkillsMarketplacePayload & { provider?: string } };
+  const data = (await res.json()) as { ok?: boolean; payload?: SkillsMarketplacePayload };
   if (!data.payload?.items || !data.payload.meta) {
     throw new Error('Invalid response');
   }
@@ -140,13 +128,9 @@ export async function getMarketplaceSkills(params: {
 
 export async function getMarketplacePackageDetail(
   packageName: string,
-  opts?: { provider?: string },
 ): Promise<MarketplacePackageDetailPayload> {
   const enc = encodeURIComponent(packageName);
-  const sp = new URLSearchParams();
-  appendMarketplaceProvider(sp, opts?.provider);
-  const qs = sp.toString();
-  const res = await apiFetch(apiUrl(`/api/skills/marketplace/packages/${enc}${qs ? `?${qs}` : ''}`), {
+  const res = await apiFetch(apiUrl(`/api/skills/marketplace/packages/${enc}`), {
     cache: 'no-store',
   });
   if (!res.ok) {
@@ -175,7 +159,6 @@ export async function installMarketplaceSkill(opts: {
   name: string;
   version?: string;
   overwrite?: boolean;
-  provider?: string;
   target?: SkillInstallTarget;
 }): Promise<SkillInstallResultPayload> {
   const res = await apiFetch(apiUrl('/api/skills/marketplace/install'), {
@@ -220,44 +203,4 @@ export async function getSkillMarkdown(skillName: string): Promise<SkillMarkdown
     throw new Error('Invalid response');
   }
   return p;
-}
-
-export interface MarketplaceProviderInfo {
-  provider: string;
-  displayName: string;
-}
-
-export async function getMarketplaceProvider(): Promise<MarketplaceProviderInfo> {
-  const res = await apiFetch(apiUrl('/api/skills/marketplace/provider'), {
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(await readSkillApiErrorMessage(res));
-  }
-  const data = (await res.json()) as { ok?: boolean; payload?: MarketplaceProviderInfo };
-  if (!data.payload?.provider) {
-    throw new Error('Invalid response');
-  }
-  return data.payload;
-}
-
-/** All registered marketplace providers (built-in + extension-contributed). */
-export async function getMarketplaceProviders(): Promise<{
-  providers: Array<{ id: string; displayName: string }>;
-  current: string;
-}> {
-  const res = await apiFetch(apiUrl('/api/skills/marketplace/providers'), {
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(await readSkillApiErrorMessage(res));
-  }
-  const data = (await res.json()) as {
-    ok?: boolean;
-    payload?: { providers: Array<{ id: string; displayName: string }>; current: string };
-  };
-  if (!data.payload?.providers) {
-    throw new Error('Invalid response');
-  }
-  return data.payload;
 }

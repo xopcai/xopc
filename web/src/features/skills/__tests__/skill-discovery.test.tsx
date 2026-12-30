@@ -17,7 +17,8 @@ vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAge
 vi.mock('@/features/chat/palette/command-palette-api', () => ({ getChatSkillsCached: vi.fn() }));
 vi.mock('@/features/skills/skill-api', () => ({
   getSkills: vi.fn(async () => ({ catalog: [], diagnostics: [] })),
-  getMarketplaceProviders: vi.fn(async () => ({ providers: [], current: null })),
+  getMarketplaceCategories: vi.fn(async () => ({ items: [] })),
+  getMarketplaceSkills: vi.fn(async () => ({ items: [], meta: { page: 1, pageSize: 20, total: 0, totalPages: 1 } })),
 }));
 
 let vm: SkillsPageVm;

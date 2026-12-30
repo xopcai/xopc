@@ -32,7 +32,6 @@ const UpdateConfigPatchSchema = z.object({
 });
 
 const GatewaySkillsPatchSchema = z.object({
-  skillsMarketplaceProvider: z.string().min(1).optional(),
   skillsStoreBaseUrl: z.string().url().optional(),
 });
 
@@ -99,9 +98,6 @@ export function mergeGatewaySkillsMarketplacePatch(
       auth: { mode: 'token' },
       corsOrigins: [],
     };
-  }
-  if (parsed.data.skillsMarketplaceProvider !== undefined) {
-    config.gateway.skillsMarketplaceProvider = parsed.data.skillsMarketplaceProvider.trim();
   }
   if (parsed.data.skillsStoreBaseUrl !== undefined) {
     config.gateway.skillsStoreBaseUrl = parsed.data.skillsStoreBaseUrl.trim().replace(/\/+$/, '');

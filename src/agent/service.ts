@@ -687,7 +687,6 @@ export class AgentService {
       config,
       opts.name,
       opts.version,
-      opts.provider,
     );
     const result = installSkillFromZip(downloaded.buffer, {
       skillId: downloaded.skillId,
@@ -698,7 +697,7 @@ export class AgentService {
     this.refreshSkillsAfterDiskChange();
     return {
       ...result,
-      provider: opts.provider,
+      provider: 'store',
       name: opts.name,
       version: downloaded.version,
       target,

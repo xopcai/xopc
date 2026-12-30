@@ -252,33 +252,29 @@ export class GatewayMarketplaceService {
 
   async fetchSkillsCatalog(
     params: SkillsStoreListParams,
-    provider?: string,
   ): Promise<UnifiedMarketplaceListResponse> {
     const { listMarketplacePackages } = await import('../../agent/skills/skills-marketplace.js');
-    return listMarketplacePackages(this.opts.getConfig(), params, provider);
+    return listMarketplacePackages(this.opts.getConfig(), params);
   }
 
   async fetchSkillsCategories(
-    provider?: string,
     locale?: string,
   ): Promise<{ items: MarketplaceCategoryOption[] }> {
     const { listMarketplaceCategories } = await import('../../agent/skills/skills-marketplace.js');
-    return listMarketplaceCategories(this.opts.getConfig(), provider, locale);
+    return listMarketplaceCategories(this.opts.getConfig(), locale);
   }
 
   async fetchSkillsPackageDetail(
     packageName: string,
-    provider?: string,
   ): Promise<UnifiedMarketplacePackageDetail> {
     const { getMarketplacePackageDetail } = await import('../../agent/skills/skills-marketplace.js');
-    return getMarketplacePackageDetail(this.opts.getConfig(), packageName, provider);
+    return getMarketplacePackageDetail(this.opts.getConfig(), packageName);
   }
 
   async installSkill(opts: {
     name: string;
     version?: string;
     overwrite?: boolean;
-    provider?: string;
     target?: SkillInstallTarget;
   }): Promise<SkillInstallResultPayload> {
     const { downloadFromMarketplace } = await import('../../agent/skills/skills-marketplace.js');
@@ -286,7 +282,6 @@ export class GatewayMarketplaceService {
       this.opts.getConfig(),
       opts.name,
       opts.version,
-      opts.provider,
     );
     return this.installSkillZip(buffer, {
       skillId,
@@ -318,24 +313,6 @@ export class GatewayMarketplaceService {
       contentHash: result.contentHash,
       availability: this.getInstallAvailability(result.skillId),
     };
-  }
-
-  async getSkillsProvider(): Promise<{ provider: string; displayName: string }> {
-    const {
-      getMarketplaceProviderDisplayName,
-      resolveSkillsMarketplaceProvider,
-    } = await import('../../agent/skills/skills-marketplace.js');
-    const provider = resolveSkillsMarketplaceProvider(this.opts.getConfig());
-    return {
-      provider,
-      displayName: getMarketplaceProviderDisplayName(provider),
-    };
-  }
-
-  /** All registered marketplace providers (built-in + extension-contributed). */
-  async getSkillsProviders(): Promise<Array<{ id: string; displayName: string }>> {
-    const { listRegisteredProviders } = await import('../../agent/skills/skills-marketplace.js');
-    return listRegisteredProviders();
   }
 
   private getDefaultAgentId(): string {

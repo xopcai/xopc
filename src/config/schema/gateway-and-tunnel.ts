@@ -213,8 +213,6 @@ export const GatewayConfigSchema = z.object({
   channelConnectDeferMode: GatewayChannelConnectDeferModeSchema.optional(),
   channelConnectDeferIds: z.array(z.string().min(1)).max(24).optional(),
   channelConnectDeferSkipIds: z.array(z.string().min(1)).max(24).optional(),
-  /** Default skills marketplace provider id. */
-  skillsMarketplaceProvider: z.string().optional(),
   /** Base URL for the xopc skills marketplace (public REST API). */
   skillsStoreBaseUrl: z.string().url().optional(),
   /** File sharing configuration. */
@@ -281,6 +279,5 @@ export const GatewayConfigSchema = z.object({
   auth: {},
   webchat: {},
   corsOrigins: [],
-  skillsMarketplaceProvider: 'store',
   skillsStoreBaseUrl: 'https://store.xopc.ai',
 });

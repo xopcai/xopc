@@ -77,7 +77,7 @@ export function uploadProjectSkill(projectId: string, file: File): Promise<{ ok:
 export function installProjectSkillFromMarketplace(
   projectId: string,
   name: string,
-  options: { provider?: string; version?: string } = {},
+  options: { version?: string } = {},
 ): Promise<{ ok: true; skill: ProjectSkill }> {
   return fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/skills/marketplace/install`), {
     method: 'POST',

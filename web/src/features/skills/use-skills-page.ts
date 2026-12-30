@@ -17,9 +17,6 @@ import {
   deleteSkill,
   getMarketplaceCategories,
   getMarketplacePackageDetail,
-  getMarketplaceProvider,
-  getMarketplaceProviders,
-  getMarketplaceSkills,
   getSkillMarkdown,
   getSkills,
   installMarketplaceSkill,
@@ -30,7 +27,6 @@ import {
 import type {
   MarketplaceCategoryItem,
   MarketplacePackageItem,
-  MarketplaceProviderInfo,
   SkillCatalogEntry,
   SkillDiagnostic,
   SkillInstallResultPayload,
@@ -41,17 +37,12 @@ import {
   BUILTIN_SKILL_CATEGORY_ORDER,
   CATALOG_STATUS_FILTER_SET,
   MAIN_TAB_SET,
-  MARKETPLACE_PROVIDER_PARAM,
   SOURCE_FILTER_SET,
   type CatalogStatusFilter,
   type MainTab,
   type SourceFilter,
 } from '@/features/skills/skills-page.constants';
-import {
-  marketplaceLocalSkillId,
-  marketplacePublicSkillUrl,
-  normalizeCatalogEntry,
-} from '@/features/skills/skills-page.utils';
+import { normalizeCatalogEntry, safeHttpUrl } from '@/features/skills/skills-page.utils';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
 import { useMarketplaceFeed } from '@/features/skills/use-marketplace-feed';
@@ -74,10 +65,6 @@ export function useSkillsPage() {
     const value = searchParams.get('returnTo');
     return value?.startsWith('/') && !value.startsWith('//') ? value : null;
   })();
-
-  const mprovRaw = searchParams.get(MARKETPLACE_PROVIDER_PARAM);
-  // Accept any non-empty provider id from URL — validity checked by the backend registry.
-  const urlMarketProvider = mprovRaw?.trim() || null;
 
   const [manualLoading, setManualLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +124,7 @@ export function useSkillsPage() {
   const [detailSource, setDetailSource] = useState<'catalog' | 'store'>('catalog');
   const [detailTitle, setDetailTitle] = useState('');
   const [detailPackageReference, setDetailPackageReference] = useState('');
+  const [detailExternalUrl, setDetailExternalUrl] = useState<string | null>(null);
   const [detailCatalogPreview, setDetailCatalogPreview] = useState<SkillMarkdownPreviewPayload | null>(null);
   const [detailMarketplacePreview, setDetailMarketplacePreview] = useState<SkillMarkdownPreviewPayload | null>(
     null,
@@ -145,43 +133,13 @@ export function useSkillsPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [marketSort, setMarketSort] = useState<'downloads' | 'newest'>('downloads');
-  const [searchPageCount, setSearchPageCount] = useState(1);
-  const [searchRetry, setSearchRetry] = useState(0);
   const [installingMarketName, setInstallingMarketName] = useState<string | null>(null);
   const [usingSkillInChatName, setUsingSkillInChatName] = useState<string | null>(null);
   const [marketCategoryId, setMarketCategoryId] = useState('');
-  const [marketBrowseProvider, setMarketBrowseProvider] = useState<string | null>(() => urlMarketProvider);
-  const [providersRefreshKey, setProvidersRefreshKey] = useState(0);
   const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
   const [skillDiagnostics, setSkillDiagnostics] = useState<SkillDiagnostic[]>([]);
-  const marketplaceDetailProviderRef = useRef<string | null>(null);
   const marketplaceDetailRequestRef = useRef(0);
-  const trackedUrlProviderRef = useRef<string | null>(urlMarketProvider);
-  const trackedProvidersCurrentRef = useRef<string | null>(null);
-  const trackedMarketFilterKeyRef = useRef('');
-  const trackedMarketProviderRef = useRef<string | null>(null);
   const skipNextSkillsReloadRef = useRef(false);
-
-  // ─── Aggregated search state ─────────────────────────────────────────────
-  // When the user types a query we fan out across every registered marketplace provider
-  // concurrently and render each provider's slice as it arrives. The single-provider
-  // Marketplace browsing is gated off in this mode.
-  type AggregatedProviderResult = {
-    status: 'loading' | 'ok' | 'error';
-    rows: MarketplacePackageItem[];
-    error?: string;
-  };
-  const [aggregated, setAggregated] = useState<{
-    query: string;
-    byProvider: Record<string, AggregatedProviderResult>;
-  }>({ query: '', byProvider: {} });
-  const [resultTab, setResultTab] = useState<string>('all');
-  const aggregatedFetchTokenRef = useRef(0);
-  const trackedDebouncedQueryRef = useRef(debouncedSearchQuery);
-  if (trackedDebouncedQueryRef.current !== debouncedSearchQuery) {
-    trackedDebouncedQueryRef.current = debouncedSearchQuery;
-    setResultTab((prev) => (prev === 'all' ? prev : 'all'));
-  }
 
   const catalogResource = useAsyncResource(
     () =>
@@ -199,33 +157,7 @@ export function useSkillsPage() {
   );
   const { data: catalog, loading: catalogLoading, setData: setCatalogData } = catalogResource;
 
-  const providersResource = useAsyncResource(
-    async () => {
-      try {
-        const { providers, current } = await getMarketplaceProviders();
-        return {
-          providers: providers.map((p) => ({ id: p.id, displayName: p.displayName })),
-          current,
-        };
-      } catch {
-        try {
-          const info = await getMarketplaceProvider();
-          return { providers: [] as MarketplaceProviderInfo[], current: info.provider };
-        } catch {
-          return { providers: [] as MarketplaceProviderInfo[], current: 'store' };
-        }
-      }
-    },
-    [hasToken, providersRefreshKey],
-    {
-      enabled: hasToken,
-      initial: { providers: [] as MarketplaceProviderInfo[], current: null as string | null },
-      cacheKey: hasToken ? `skills-providers:${token}` : undefined,
-    },
-  );
-
   const loading = manualLoading || catalogLoading;
-  const registeredProviders = providersResource.data.providers;
 
   useEffect(() => {
     const onConfigReload = (event: Event) => {
@@ -237,11 +169,8 @@ export function useSkillsPage() {
           return;
         }
         setCatalogRefreshKey((k) => k + 1);
-      } else {
-        if (isSkillCatalogConfigReload(detail)) {
-          setCatalogRefreshKey((k) => k + 1);
-        }
-        setProvidersRefreshKey((k) => k + 1);
+      } else if (isSkillCatalogConfigReload(detail)) {
+        setCatalogRefreshKey((k) => k + 1);
       }
     };
     window.addEventListener('config-reload', onConfigReload);
@@ -282,257 +211,41 @@ export function useSkillsPage() {
 
   const trackedHasTokenRef = useRef(hasToken);
   if (!hasToken && trackedHasTokenRef.current) {
-    setMarketBrowseProvider(null);
-    marketplaceDetailProviderRef.current = null;
     marketplaceDetailRequestRef.current += 1;
   }
   trackedHasTokenRef.current = hasToken;
 
-  if (hasToken && urlMarketProvider && trackedUrlProviderRef.current !== urlMarketProvider) {
-    trackedUrlProviderRef.current = urlMarketProvider;
-    setMarketBrowseProvider(urlMarketProvider);
-  }
-  if (
-    hasToken &&
-    urlMarketProvider == null &&
-    providersResource.data.current &&
-    providersResource.data.current !== trackedProvidersCurrentRef.current
-  ) {
-    trackedProvidersCurrentRef.current = providersResource.data.current;
-    setMarketBrowseProvider((prev) => prev ?? providersResource.data.current);
-  }
-
-  const marketFilterKey = `${debouncedSearchQuery}|${marketSort}|${mainTab}|${marketCategoryId}|${marketBrowseProvider ?? ''}|${resultTab}`;
-  if (trackedMarketFilterKeyRef.current !== marketFilterKey) {
-    trackedMarketFilterKeyRef.current = marketFilterKey;
-    setSearchPageCount(1);
-  }
-
-  if (
-    mainTab === 'marketplace' &&
-    marketBrowseProvider &&
-    trackedMarketProviderRef.current != null &&
-    trackedMarketProviderRef.current !== marketBrowseProvider
-  ) {
-    setMarketCategoryId('');
-  }
-  trackedMarketProviderRef.current = marketBrowseProvider;
-
   const marketplaceFeed = useMarketplaceFeed({
-    enabled: hasToken && mainTab === 'marketplace' && Boolean(marketBrowseProvider) && !searchInputActive,
-    provider: marketBrowseProvider,
-    category: marketCategoryId.trim(),
+    enabled: hasToken && mainTab === 'marketplace',
+    q: searchActive ? debouncedSearchQuery : undefined,
+    category: searchActive ? '' : marketCategoryId.trim(),
     sort: marketSort,
   });
 
-  useEffect(() => {
-    if (!hasToken || !searchActive || mainTab !== 'marketplace') return;
-    if (registeredProviders.length === 0) return;
-    const token = ++aggregatedFetchTokenRef.current;
-    const initialMap: Record<string, AggregatedProviderResult> = {};
-    for (const p of registeredProviders) initialMap[p.id] = { status: 'loading', rows: [] };
-    setAggregated({ query: debouncedSearchQuery, byProvider: initialMap });
-
-    // Defensive timeout: a third-party adapter that hangs would otherwise pin its result tab
-    // on "loading" indefinitely. We fail-fast at 8s and surface as a tab-level error; other
-    // providers' results stay visible. Cleanup cancels controllers when the deps change.
-    const ADAPTER_TIMEOUT_MS = 8000;
-    const controllers: AbortController[] = [];
-    const timers: number[] = [];
-
-    for (const p of registeredProviders) {
-      const ctrl = new AbortController();
-      controllers.push(ctrl);
-      const timer = window.setTimeout(() => {
-        ctrl.abort(new DOMException('Adapter timed out', 'TimeoutError'));
-      }, ADAPTER_TIMEOUT_MS);
-      timers.push(timer);
-
-      void getMarketplaceSkills({
-        provider: p.id,
-        q: debouncedSearchQuery,
-        page: 1,
-        // Pull a richer slice per provider so round-robin merge has room to interleave.
-        pageSize: 40,
-        sort: marketSort,
-        signal: ctrl.signal,
-      })
-        .then((payload) => {
-          window.clearTimeout(timer);
-          if (token !== aggregatedFetchTokenRef.current) return;
-          const rows = payload.items.map((row) => ({ ...row, providerId: p.id }));
-          setAggregated((prev) => ({
-            ...prev,
-            byProvider: { ...prev.byProvider, [p.id]: { status: 'ok', rows } },
-          }));
-        })
-        .catch((err: unknown) => {
-          window.clearTimeout(timer);
-          // Stale result (debounce/typed-again or unmount): cleanup ran and bumped the token
-          // before this catch landed, so don't smear the in-flight state with an abort error.
-          if (token !== aggregatedFetchTokenRef.current) return;
-          const isTimeout =
-            err instanceof DOMException &&
-            (err.name === 'TimeoutError' || err.name === 'AbortError');
-          const message = isTimeout
-            ? sk.marketplaceLoadFailed
-            : err instanceof Error
-              ? err.message
-              : sk.marketplaceLoadFailed;
-          setAggregated((prev) => ({
-            ...prev,
-            byProvider: {
-              ...prev.byProvider,
-              [p.id]: { status: 'error', rows: [], error: message },
-            },
-          }));
-        });
-    }
-
-    return () => {
-      aggregatedFetchTokenRef.current += 1;
-      for (const t of timers) window.clearTimeout(t);
-      for (const c of controllers) c.abort();
-    };
-  }, [
-    hasToken,
-    mainTab,
-    searchActive,
-    debouncedSearchQuery,
-    registeredProviders,
-    marketSort,
-    searchRetry,
-    sk.marketplaceLoadFailed,
-  ]);
-
   const mpCategoriesResource = useAsyncResource(
-    () => getMarketplaceCategories({ provider: marketBrowseProvider!, locale: language }).then((r) => r.items),
-    [hasToken, mainTab, marketBrowseProvider, language],
+    () => getMarketplaceCategories({ locale: language }).then((r) => r.items),
+    [hasToken, mainTab, language],
     {
-      enabled: hasToken && mainTab === 'marketplace' && Boolean(marketBrowseProvider),
+      enabled: hasToken && mainTab === 'marketplace',
       initial: [] as MarketplaceCategoryItem[],
       errorData: [],
     },
   );
 
-  // Round-robin merge each provider's slice, then dedup by (slug, displayName, author).
-  // Stable: providers iterate in registration order, first hit wins, subsequent hits add to
-  // additionalSources. The merge re-runs whenever any provider settles, so the list grows
-  // incrementally as fan-out completes.
-  const aggregatedAllRows = useMemo<MarketplacePackageItem[]>(() => {
-    if (!searchActive) return [];
-    if (aggregated.query !== debouncedSearchQuery) return [];
-    const queues = registeredProviders.map((p) => ({
-      id: p.id,
-      rows: [...(aggregated.byProvider[p.id]?.rows ?? [])],
-    }));
-    const interleaved: MarketplacePackageItem[] = [];
-    while (queues.some((q) => q.rows.length > 0)) {
-      for (const q of queues) {
-        if (q.rows.length > 0) interleaved.push(q.rows.shift()!);
-      }
-    }
-    const seen = new Map<string, MarketplacePackageItem>();
-    for (const row of interleaved) {
-      const key = [
-        (row.id ?? '').toLowerCase().trim(),
-        (row.name ?? '').toLowerCase().trim(),
-        (row.author?.username ?? '').toLowerCase().trim(),
-      ].join('|');
-      const existing = seen.get(key);
-      if (!existing) {
-        seen.set(key, { ...row, additionalSources: [] });
-        continue;
-      }
-      if (row.providerId && row.providerId !== existing.providerId) {
-        const list = existing.additionalSources ?? [];
-        if (!list.some((s) => s.providerId === row.providerId)) {
-          list.push({ providerId: row.providerId, sourceLabel: row.sourceLabel });
-          existing.additionalSources = list;
-        }
-      }
-    }
-    return Array.from(seen.values());
-  }, [searchActive, debouncedSearchQuery, aggregated, registeredProviders]);
-
-  const aggregatedTabCounts = useMemo<Record<string, number>>(() => {
-    if (!searchActive) return {};
-    const out: Record<string, number> = { all: aggregatedAllRows.length };
-    for (const p of registeredProviders) {
-      out[p.id] = aggregatedAllRows.filter(
-        (r) =>
-          r.providerId === p.id ||
-          (r.additionalSources ?? []).some((s) => s.providerId === p.id),
-      ).length;
-    }
-    return out;
-  }, [searchActive, aggregatedAllRows, registeredProviders]);
-
-  const aggregatedFilteredRows = useMemo(() => {
-    if (!searchActive) return [] as MarketplacePackageItem[];
-    if (resultTab === 'all') return aggregatedAllRows;
-    return aggregatedAllRows.filter(
-      (r) =>
-        r.providerId === resultTab ||
-        (r.additionalSources ?? []).some((s) => s.providerId === resultTab),
-    );
-  }, [searchActive, aggregatedAllRows, resultTab]);
-
-  const aggregatedProviderStatus = useMemo<Record<string, AggregatedProviderResult['status']>>(
-    () => {
-      if (!searchActive) return {};
-      const out: Record<string, AggregatedProviderResult['status']> = {};
-      for (const p of registeredProviders) {
-        out[p.id] = aggregated.byProvider[p.id]?.status ?? 'loading';
-      }
-      return out;
-    },
-    [searchActive, aggregated, registeredProviders],
-  );
-
-  const aggregatedAnyLoading = useMemo(
-    () => Object.values(aggregatedProviderStatus).some((s) => s === 'loading'),
-    [aggregatedProviderStatus],
-  );
-
-  const aggregatedAllFailed = useMemo(() => {
-    if (!searchActive) return false;
-    const states = Object.values(aggregatedProviderStatus);
-    return states.length > 0 && states.every((s) => s === 'error');
-  }, [searchActive, aggregatedProviderStatus]);
-
-  const aggregatedPayload = useMemo(() => {
-    if (!searchActive) return null;
-    // Initial fan-out: nothing has arrived yet. Render skeletons (null payload).
-    if (aggregatedAllRows.length === 0 && aggregatedAnyLoading) return null;
-    const pageSize = 20;
-    const total = aggregatedFilteredRows.length;
-    const items = aggregatedFilteredRows.slice(0, searchPageCount * pageSize);
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    return { items, meta: { page: searchPageCount, pageSize, total, totalPages }, provider: resultTab };
-  }, [searchActive, aggregatedAllRows, aggregatedAnyLoading, aggregatedFilteredRows, searchPageCount, resultTab]);
-
   const mpPayload =
     mainTab === 'marketplace'
-      ? searchInputActive
-        ? searchActive
-          ? aggregatedPayload
-          : null
+      ? searchInputActive && !searchActive
+        ? null
         : marketplaceFeed.payload
       : null;
   const mpLoading =
     mainTab === 'marketplace'
-      ? searchInputActive
-        ? searchActive
-          ? aggregatedAnyLoading
-          : true
+      ? searchInputActive && !searchActive
+        ? true
         : marketplaceFeed.loading
       : false;
-  const mpError = searchActive
-    ? aggregatedAllFailed
-      ? sk.marketplaceLoadFailed
-      : null
-    : marketplaceFeed.error instanceof Error
+  const mpError =
+    marketplaceFeed.error instanceof Error
       ? marketplaceFeed.error.message
       : marketplaceFeed.error
         ? sk.marketplaceLoadFailed
@@ -607,11 +320,6 @@ export function useSkillsPage() {
         } else {
           params.delete('mcat');
         }
-        if (mainTab === 'marketplace' && marketBrowseProvider) {
-          params.set(MARKETPLACE_PROVIDER_PARAM, marketBrowseProvider);
-        } else {
-          params.delete(MARKETPLACE_PROVIDER_PARAM);
-        }
         if (params.toString() === prev.toString()) {
           return prev;
         }
@@ -622,7 +330,6 @@ export function useSkillsPage() {
   }, [
     mainTab,
     marketCategoryId,
-    marketBrowseProvider,
     debouncedSearchQuery,
     catalogStatusFilter,
     setSearchParams,
@@ -660,6 +367,7 @@ export function useSkillsPage() {
   const openSkillDetail = useCallback(
     async (row: SkillCatalogEntry) => {
       setDetailSource('catalog');
+      setDetailExternalUrl(null);
       setDetailOpen(true);
       setDetailTitle(row.name);
       setDetailCatalogPreview(null);
@@ -685,6 +393,7 @@ export function useSkillsPage() {
       const trimmed = name.trim();
       if (!trimmed) return;
       setDetailSource('catalog');
+      setDetailExternalUrl(null);
       setDetailOpen(true);
       setDetailTitle(trimmed);
       setDetailCatalogPreview(null);
@@ -706,12 +415,10 @@ export function useSkillsPage() {
   );
 
   const openMarketplaceDetail = useCallback(
-    async (packageId: string, listTitle?: string, providerOverride?: string | null) => {
-      const provider = providerOverride?.trim() || marketBrowseProvider;
-      if (!provider) return;
+    async (packageId: string, listTitle?: string) => {
       const requestId = ++marketplaceDetailRequestRef.current;
-      marketplaceDetailProviderRef.current = provider;
       setDetailPackageReference(packageId);
+      setDetailExternalUrl(null);
       setDetailSource('store');
       setDetailOpen(true);
       setDetailTitle(listTitle?.trim() || packageId);
@@ -720,10 +427,11 @@ export function useSkillsPage() {
       setDetailError(null);
       setDetailLoading(true);
       try {
-        const pkg = await getMarketplacePackageDetail(packageId, { provider });
+        const pkg = await getMarketplacePackageDetail(packageId);
         if (requestId !== marketplaceDetailRequestRef.current) return;
         setDetailTitle(pkg.name);
-        setDetailPackageReference(provider === 'clawhub' ? pkg.id : pkg.name);
+        setDetailPackageReference(pkg.name);
+        setDetailExternalUrl(safeHttpUrl(pkg.publisher?.sourceRepository));
         setDetailMarketplacePreview(pkg.skillDocPreview);
       } catch (e) {
         if (requestId !== marketplaceDetailRequestRef.current) return;
@@ -733,7 +441,7 @@ export function useSkillsPage() {
         if (requestId === marketplaceDetailRequestRef.current) setDetailLoading(false);
       }
     },
-    [marketBrowseProvider, sk.detailLoadFailed],
+    [sk.detailLoadFailed],
   );
 
   const onSkillToggle = useCallback(
@@ -833,11 +541,6 @@ export function useSkillsPage() {
       : (enabledOverride[detailTitle] ?? detailFromCatalog.enabled);
   const detailDirectoryId = detailFromCatalog?.directoryId ?? null;
   const detailManaged = !detailFromCatalog?.origin.startsWith('plugin:') && (detailFromCatalog?.managed ?? false);
-  const detailExternalUrl = useMemo(() => {
-    if (detailSource !== 'store' || !detailTitle) return null;
-    const provider = marketplaceDetailProviderRef.current ?? marketBrowseProvider;
-    return marketplacePublicSkillUrl(provider, detailPackageReference);
-  }, [detailSource, detailTitle, detailPackageReference, marketBrowseProvider]);
 
   const filteredCatalog = useMemo(() => {
     let rows = catalogMatchingSearch;
@@ -1055,13 +758,11 @@ export function useSkillsPage() {
     async (opts?: {
       name?: string;
       source?: 'catalog' | 'store';
-      providerOverride?: string | null;
     }) => {
       const source = opts?.source ?? detailSource;
       const name = (opts?.name ?? (source === 'store' ? detailPackageReference : detailTitle)).trim();
       if (!name) return;
-      const provider = opts?.providerOverride?.trim() || marketplaceDetailProviderRef.current || marketBrowseProvider;
-      let chatSkillName = source === 'store' ? marketplaceLocalSkillId(name, provider) : name;
+      let chatSkillName = name;
       if (source === 'catalog') {
         const row = catalog.find((r) => r.name === name);
         if (row?.plugin && pluginSkillUnavailable(row)) { setDetailOpen(false); navigate(pluginDetailPath(row.plugin.id, 'skills', row.plugin.authorizationStatus === 'required', skillLocation.pathname + skillLocation.search)); return; }
@@ -1075,7 +776,6 @@ export function useSkillsPage() {
           const result = await installMarketplaceSkill({
             name,
             overwrite: false,
-            ...(provider ? { provider } : {}),
           });
           chatSkillName = result.availability?.skillName || result.skillId || chatSkillName;
           skipNextSkillsReloadRef.current = true;
@@ -1102,21 +802,12 @@ export function useSkillsPage() {
       navigate,
       showFeedback,
       sk.uploadFailed,
-      marketBrowseProvider,
     ],
   );
 
   const onMarketInstall = useCallback(
-    async (
-      name: string,
-      opts?: { useDetailProvider?: boolean; providerOverride?: string | null },
-    ) => {
-      const p =
-        opts?.providerOverride?.trim() ||
-        (opts?.useDetailProvider
-          ? marketplaceDetailProviderRef.current ?? marketBrowseProvider
-          : marketBrowseProvider);
-      const installed = isSkillInstalledByName(marketplaceLocalSkillId(name, p));
+    async (name: string) => {
+      const installed = isSkillInstalledByName(name);
       if (installed) {
         const ok = window.confirm(sk.marketplaceReinstallConfirm);
         if (!ok) return;
@@ -1127,7 +818,6 @@ export function useSkillsPage() {
         const result = await installMarketplaceSkill({
           name,
           overwrite: installed,
-          ...(p ? { provider: p } : {}),
         });
         skipNextSkillsReloadRef.current = true;
         await load({ silent: true });
@@ -1145,7 +835,6 @@ export function useSkillsPage() {
       isSkillInstalledByName,
       installFeedbackMessage,
       load,
-      marketBrowseProvider,
       openSkillDetailByName,
       showFeedback,
       sk.marketplaceReinstallConfirm,
@@ -1191,11 +880,7 @@ export function useSkillsPage() {
     setDetailSource,
     detailTitle,
     detailPackageReference,
-    detailMarketplaceInstalled: isSkillInstalledByName(marketplaceLocalSkillId(
-      detailPackageReference, marketplaceDetailProviderRef.current ?? marketBrowseProvider,
-    )),
-    detailMarketplaceQualified: marketplaceDetailProviderRef.current === 'clawhub'
-      && detailPackageReference.includes('/'),
+    detailMarketplaceInstalled: isSkillInstalledByName(detailPackageReference),
     setDetailTitle,
     detailCatalogPreview,
     setDetailCatalogPreview,
@@ -1206,28 +891,14 @@ export function useSkillsPage() {
     setDetailError,
     marketSort,
     setMarketSort,
-    mpHasMore: searchInputActive
-      ? Boolean(aggregatedPayload && aggregatedPayload.items.length < aggregatedPayload.meta.total)
-      : marketplaceFeed.hasMore,
-    onLoadMoreMarket: () => {
-      if (searchInputActive) {
-        if (!mpLoading) setSearchPageCount((page) => page + 1);
-      } else marketplaceFeed.loadMore();
-    },
-    onRetryMarket: () => {
-      if (searchInputActive) setSearchRetry((value) => value + 1);
-      else marketplaceFeed.retry();
-    },
+    mpHasMore: marketplaceFeed.hasMore,
+    onLoadMoreMarket: marketplaceFeed.loadMore,
+    onRetryMarket: marketplaceFeed.retry,
     mpLoading,
     mpError,
     mpPayload,
     searchActive,
     searchInputActive,
-    resultTab,
-    setResultTab,
-    aggregatedTabCounts,
-    aggregatedProviderStatus,
-    aggregatedAllFailed,
     installingMarketName,
     usingSkillInChatName,
     onUseSkillInChat,
@@ -1238,9 +909,6 @@ export function useSkillsPage() {
     mpCategories,
     mpCategoriesError,
     mpCategoriesLoading,
-    marketBrowseProvider,
-    setMarketBrowseProvider,
-    registeredProviders,
     builtinTabStats,
     userTabStats,
     detailEnabled,

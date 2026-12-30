@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
@@ -10,67 +11,37 @@ describe('searchSkillMarketplaces', () => {
     vi.unstubAllGlobals();
   });
 
-  it('preserves federated provenance and reads adoption metrics from ClawHub search hits', async () => {
-    vi.stubEnv('CLAWHUB_REGISTRY', 'https://claw.test');
-    vi.stubEnv('XOPC_CLAWHUB_CACHE_MS', '0');
+  it('searches XOPC Store as the single skill source and maps provenance and trust metadata', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.startsWith('https://store.test/')) {
+      if (url.startsWith('https://store.test/api/v1/packages')) {
         return new Response(JSON.stringify({
-          items: [{
-            id: 'store-react',
-            name: 'react-toolkit',
-            type: 'skill',
-            description: 'Store result',
-            downloads: 500,
-            author: { username: 'xopc', avatarUrl: null },
-            updatedAt: '1781568445',
-            stars: 5,
-          }],
-          meta: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      if (url.startsWith('https://claw.test/api/v1/search')) {
-        return new Response(JSON.stringify({
-          results: [
+          items: [
             {
-              id: 'clawhub:native-react',
-              slug: 'react',
-              source: 'clawhub',
-              downloads: 8228,
-              displayName: 'React',
-              summary: 'Native result',
-              canonicalUrl: '/ivangdavila/skills/react',
-              install: { kind: 'clawhub', reference: 'ivangdavila/react', sourceUrl: null },
-              publisher: { handle: 'ivangdavila' },
-              metrics: { bookmarks: 3, updatedAt: 1_786_000_000_000 },
+              id: 'store-react',
+              name: 'react-toolkit',
+              type: 'skill',
+              description: 'Official React workflow toolkit',
+              downloads: 500,
+              author: { username: 'xopc', avatarUrl: null },
+              updatedAt: '1781568445',
+              stars: 5,
+              origin: 'xopc_official',
+              publisher: { verification: 'verified', sourceRepository: 'https://github.com/xopcai/skills' },
             },
             {
-              id: 'skills-sh:lobehub/lobehub/react',
-              slug: 'react',
-              source: 'skills-sh',
-              downloads: 3258,
-              displayName: 'React',
-              summary: 'Federated result',
-              canonicalUrl: '/skills-sh/lobehub/lobehub/react',
-              install: {
-                kind: 'skills-sh',
-                reference: 'skills-sh:lobehub/lobehub/react',
-                sourceUrl: 'https://skills.sh/lobehub/lobehub/react',
-              },
-              sourceIdentity: { owner: 'lobehub', repo: 'lobehub' },
-              metrics: { updatedAt: 1_785_000_000_000 },
-              trust: {
-                upstreamScanners: {
-                  snyk: {
-                    status: 'warn',
-                    sourceCheckedAt: '2026-03-07T02:43:02.954Z',
-                    sourceUrl: 'https://skills.sh/lobehub/lobehub/react/security/snyk',
-                  },
-                },
-              },
+              id: 'store-community-react',
+              name: 'react-helper',
+              type: 'skill',
+              description: 'Community React helper',
+              downloads: 40,
+              author: { username: 'dev', avatarUrl: null },
+              updatedAt: '2026-06-15T00:00:00.000Z',
+              origin: 'community',
+              publisher: { verification: 'community', sourceRepository: null },
             },
           ],
+          meta: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       return new Response('not found', { status: 404 });
@@ -81,100 +52,62 @@ describe('searchSkillMarketplaces', () => {
     const response = await searchSkillMarketplaces({
       config,
       query: 'react',
-      sources: ['store', 'clawhub', 'skills-sh'],
       limit: 10,
     });
 
-    expect(response.sources).toEqual([
-      { source: 'store', ok: true, count: 1 },
-      { source: 'clawhub', ok: true, count: 1 },
-      { source: 'skills-sh', ok: true, count: 1, via: 'clawhub' },
-    ]);
-    expect(response.results).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        id: 'clawhub:native-react',
-        source: 'clawhub',
-        downloads: 8228,
-        canonicalUrl: 'https://claw.test/ivangdavila/skills/react',
-        install: expect.objectContaining({ reference: 'ivangdavila/react' }),
-      }),
-      expect.objectContaining({
-        id: 'skills-sh:lobehub/lobehub/react',
-        source: 'skills-sh',
-        downloads: 3258,
-        install: expect.objectContaining({ reference: 'skills-sh:lobehub/lobehub/react' }),
-        security: {
-          status: 'warn',
-          scanners: [expect.objectContaining({ name: 'snyk', status: 'warn' })],
-        },
-      }),
-      expect.objectContaining({
-        id: 'store-react',
-        updatedAt: '2026-06-16T00:07:25.000Z',
-      }),
-    ]));
+    expect(response.sources).toEqual([{ source: 'store', ok: true, count: 2 }]);
+    expect(response.results[0]).toMatchObject({
+      id: 'store-react',
+      provider: 'store',
+      source: 'store',
+      name: 'react-toolkit',
+      canonicalUrl: 'https://github.com/xopcai/skills',
+      updatedAt: '2026-06-16T00:07:25.000Z',
+      install: { kind: 'store', reference: 'react-toolkit', sourceUrl: 'https://github.com/xopcai/skills' },
+      security: { status: 'pass', scanners: [] },
+    });
+    expect(response.results[1]).toMatchObject({
+      id: 'store-community-react',
+      provider: 'store',
+      source: 'store',
+      security: { status: 'unknown', scanners: [] },
+    });
   });
 
-  it('searches SkillHub and returns an installable slug', async () => {
-    vi.stubEnv('XOPC_SKILLHUB_CACHE_MS', '0');
+  it('downloads and SHA-256 verifies a skill zip from XOPC Store', async () => {
+    const zipBytes = new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4]);
+    const sha256 = createHash('sha256').update(zipBytes).digest('hex');
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.startsWith('https://lightmake.site/api/v1/search')) {
+      if (url === 'https://store.test/api/v1/packages/react-toolkit') {
         return new Response(JSON.stringify({
-          results: [{
-            slug: 'react',
-            displayName: 'React',
-            description: 'React engineering',
-            downloads: 8000,
-            owner_name: 'ivangdavila',
-            source: 'clawhub',
-          }],
+          id: 'pkg-1',
+          name: 'react-toolkit',
+          type: 'skill',
+          description: 'Store skill',
+          downloads: 10,
+          author: { username: 'xopc', avatarUrl: null },
+          latestVersion: {
+            version: '1.2.0',
+            changelog: null,
+            publishedAt: '2026-06-16T00:00:00.000Z',
+            downloadUrl: 'https://store.test/files/react-toolkit-1.2.0.zip',
+            sha256,
+          },
         }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://store.test/files/react-toolkit-1.2.0.zip') {
+        return new Response(zipBytes, { status: 200, headers: { 'content-type': 'application/zip' } });
       }
       return new Response('not found', { status: 404 });
     }));
 
-    const response = await searchSkillMarketplaces({
-      config: ConfigSchema.parse(undefined),
-      query: 'react',
-      sources: ['skillhub'],
-      limit: 10,
-    });
+    const config = ConfigSchema.parse(undefined);
+    config.gateway.skillsStoreBaseUrl = 'https://store.test';
+    const result = await downloadFromMarketplace(config, 'react-toolkit');
 
-    expect(response.sources).toEqual([{ source: 'skillhub', ok: true, count: 1 }]);
-    expect(response.results).toEqual([
-      expect.objectContaining({
-        provider: 'skillhub',
-        source: 'skillhub',
-        canonicalUrl: 'https://skillhub.cn/skills/react',
-        install: expect.objectContaining({ kind: 'skillhub', reference: 'react' }),
-      }),
-    ]);
-  });
-
-  it('downloads an owner-scoped ClawHub reference without collapsing it to a slug', async () => {
-    vi.stubEnv('CLAWHUB_REGISTRY', 'https://claw.test');
-    const fetchMock = vi.fn(async () => new Response(new Uint8Array([80, 75, 3, 4]), {
-      status: 200,
-      headers: {
-        'content-type': 'application/zip',
-        'content-disposition': 'attachment; filename="hyperframes-2.3.4.zip"',
-      },
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const result = await downloadFromMarketplace(
-      ConfigSchema.parse(undefined),
-      'heygen-com/hyperframes',
-      undefined,
-      'clawhub',
-    );
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://claw.test/api/v1/download?slug=hyperframes&ownerHandle=heygen-com',
-      { redirect: 'follow' },
-    );
-    expect(result.skillId).toBe('hyperframes');
-    expect(result.version).toBe('2.3.4');
+    expect(result.skillId).toBe('react-toolkit');
+    expect(result.version).toBe('1.2.0');
+    expect(result.buffer.equals(Buffer.from(zipBytes))).toBe(true);
   });
 });

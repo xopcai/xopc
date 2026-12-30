@@ -53,11 +53,9 @@ describe('web-patch merges', () => {
   it('merges gateway skills marketplace fields', () => {
     const config = {} as Config;
     const result = mergeGatewaySkillsMarketplacePatch(config, {
-      skillsMarketplaceProvider: 'clawhub',
       skillsStoreBaseUrl: 'https://store.example.com/',
     });
     expect(result).toEqual({ ok: true });
-    expect(config.gateway?.skillsMarketplaceProvider).toBe('clawhub');
     expect(config.gateway?.skillsStoreBaseUrl).toBe('https://store.example.com');
   });
 });

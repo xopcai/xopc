@@ -149,19 +149,13 @@ export interface SkillSourceInstallResultPayload extends SkillInstallResultPaylo
   contentHash: string;
 }
 
-/**
- * Marketplace provider identifier. Dynamic — extensions can register additional providers
- * via `api.registerMarketplaceAdapter()`. Built-in values: 'store', 'skillhub', 'clawhub'.
- */
-export type MarketplaceProviderId = string;
-
-/** GET /api/skills/marketplace/categories — provider-specific taxonomy. */
+/** GET /api/skills/marketplace/categories — XOPC Store skill categories. */
 export interface MarketplaceCategoryItem {
   id: string;
   label: string;
 }
 
-/** GET /api/skills/marketplace — proxied xopc-store package list (type=skill). */
+/** GET /api/skills/marketplace — proxied XOPC Store package list (type=skill). */
 export interface MarketplacePackageItem {
   id: string;
   name: string;
@@ -175,30 +169,18 @@ export interface MarketplacePackageItem {
   categories?: string[];
   tags?: string[];
   stars?: number;
-  sourceLabel?: string;
   branding?: { iconUrl: string; iconSha256: string };
-  /**
-   * The marketplace provider id this row originated from. Used by aggregated search to install
-   * / fetch detail from the correct adapter regardless of which provider the user is browsing.
-   * Stamped client-side from the response envelope's top-level `provider` field — the backend
-   * row schema is unchanged.
-   */
-  providerId?: MarketplaceProviderId;
-  /**
-   * Additional providers that returned the same logical package (matched by slug + displayName +
-   * author) during aggregated search. Empty / absent for single-source rows.
-   */
-  additionalSources?: { providerId: MarketplaceProviderId; sourceLabel?: string }[];
+  origin?: 'community' | 'xopc_official' | 'catalog';
+  publisher?: { verification: 'community' | 'verified'; sourceRepository: string | null };
 }
 
 export interface SkillsMarketplacePayload {
   items: MarketplacePackageItem[];
   meta: { page: number; pageSize: number; total: number; totalPages: number };
-  /** Current marketplace provider */
-  provider?: string;
+  provider?: 'store';
 }
 
-/** GET /api/skills/marketplace/packages/:name — store package detail for preview. */
+/** GET /api/skills/marketplace/packages/:name — XOPC Store package detail for preview. */
 export interface MarketplacePackageDetailPayload {
   id: string;
   name: string;
@@ -210,16 +192,12 @@ export interface MarketplacePackageDetailPayload {
   skillDocPreview: SkillMarkdownPreviewPayload;
   downloads: number;
   author: { username: string; avatarUrl: string | null };
+  origin?: 'community' | 'xopc_official' | 'catalog';
+  publisher?: { verification: 'community' | 'verified'; sourceRepository: string | null };
   latestVersion: {
     version: string;
     changelog: string | null;
     publishedAt: string;
   };
-  provider?: string;
-}
-
-/** Info about a single marketplace provider from the dynamic registry. */
-export interface MarketplaceProviderInfo {
-  id: string;
-  displayName: string;
+  provider?: 'store';
 }

@@ -117,15 +117,15 @@ describe('commands and skills routes', () => {
     }
   });
 
-  it('passes the publisher-qualified ClawHub reference to the detail service', async () => {
+  it('fetches package detail from XOPC Store without a provider parameter', async () => {
     const { app, fetchSkillsPackageDetail } = createApp();
-    const reference = 'publisher/self-improving-agent';
+    const pkgName = 'self-improving-agent';
     const response = await app.request(
-      `/api/skills/marketplace/packages/${encodeURIComponent(reference)}?provider=clawhub`,
+      `/api/skills/marketplace/packages/${encodeURIComponent(pkgName)}`,
     );
 
     expect(response.status).toBe(200);
-    expect(fetchSkillsPackageDetail).toHaveBeenCalledWith(reference, 'clawhub');
+    expect(fetchSkillsPackageDetail).toHaveBeenCalledWith(pkgName);
   });
 
   it('loads chat skills from the effective session workspace when conversationId is present', async () => {

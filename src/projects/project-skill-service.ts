@@ -121,8 +121,8 @@ export class ProjectSkillService {
     return this.getContent(projectId, this.encodeSkillKey('xopc-workspace', installed.skillId));
   }
 
-  async installMarketplace(projectId: string, input: { name: string; version?: string; provider?: string; overwrite?: boolean }) {
-    const downloaded = await downloadFromMarketplace(this.options.getConfig(), input.name, input.version, input.provider);
+  async installMarketplace(projectId: string, input: { name: string; version?: string; overwrite?: boolean }) {
+    const downloaded = await downloadFromMarketplace(this.options.getConfig(), input.name, input.version);
     return this.installZip(projectId, downloaded.buffer, {
       skillId: downloaded.skillId,
       overwrite: input.overwrite,

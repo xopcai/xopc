@@ -1,7 +1,6 @@
 /**
  * `PATCH /api/config` — tail sections that are each <50 lines:
- *   update / session / gateway.{skillsMarketplaceProvider,
- *   skillsStoreBaseUrl} / providers / providersConfig / stt / tts / tools /
+ *   update / session / gateway.skillsStoreBaseUrl / providers / providersConfig / stt / tts / tools /
  *   userContext / tunnel / bindings / mcp.
  *
  * Most of these delegate to a `mergeXxxConfigPatch(config, body) → { ok,
@@ -186,14 +185,9 @@ export async function applyMiscPatch(config: Config, body: any): Promise<PatchRe
     !Array.isArray(body.gateway)
   ) {
     const gwPatch = body.gateway as Record<string, unknown>;
-    if (gwPatch.skillsMarketplaceProvider !== undefined || gwPatch.skillsStoreBaseUrl !== undefined) {
+    if (gwPatch.skillsStoreBaseUrl !== undefined) {
       const skillsResult = mergeGatewaySkillsMarketplacePatch(config, {
-        ...(gwPatch.skillsMarketplaceProvider !== undefined
-          ? { skillsMarketplaceProvider: gwPatch.skillsMarketplaceProvider }
-          : {}),
-        ...(gwPatch.skillsStoreBaseUrl !== undefined
-          ? { skillsStoreBaseUrl: gwPatch.skillsStoreBaseUrl }
-          : {}),
+        skillsStoreBaseUrl: gwPatch.skillsStoreBaseUrl,
       });
       if (skillsResult.ok === false) {
         return patchError(skillsResult.message);

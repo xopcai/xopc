@@ -42,7 +42,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   const pluginStore = new AgentPluginStore();
   const pluginSetup = new PluginSetupService(pluginStore);
   const owner = 'gateway-owner';
-  const selections = new Map<string, { principal: string; provider: string; name: string; expiresAt: number }>();
+  const selections = new Map<string, { principal: string; name: string; expiresAt: number }>();
   const guard = (fn: (c: Context) => unknown | Promise<unknown>) => async (c: Context) => {
     if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
     c.header('Cache-Control', 'no-store');
@@ -65,9 +65,9 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
       const selection = alreadyInstalled || row.security.status === 'fail' ? undefined : randomUUID();
       if (selection) {
         if (selections.size >= 600) selections.delete(selections.keys().next().value!);
-        selections.set(selection, { principal, provider: row.provider, name: row.install.reference, expiresAt: now + 10 * 60_000 });
+        selections.set(selection, { principal, name: row.install.reference, expiresAt: now + 10 * 60_000 });
       }
-      return { id: row.install.reference, name: row.name, description: row.description, provider: row.provider,
+      return { id: row.install.reference, name: row.name, description: row.description, provider: 'store' as const,
         author: row.author, security: row.security.status, installed: alreadyInstalled, selection, iconUrl: row.iconUrl };
     }),
     incomplete: result.sources.some(source => !source.ok) };
@@ -79,7 +79,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
     }
     selections.delete(selection);
     try {
-      const result = await service.marketplace.installSkill({ name: item.name, provider: item.provider, target: 'global', overwrite: false });
+      const result = await service.marketplace.installSkill({ name: item.name, target: 'global', overwrite: false });
       return { installed: true, name: result.skillId };
     } catch (error) {
       selections.set(selection, item);
