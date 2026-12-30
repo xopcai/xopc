@@ -2,6 +2,7 @@ import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from 
 import { getAllModels, getModelsByProvider, getAllProviders, getProviderDisplayName, providerSupportsOAuth, isProviderConfigured, isProviderConfiguredSync, PROVIDER_META } from '../providers/index.js';
 import { isCloudCellMode } from './security/cloud-edge-assertion.js';
 import { getRecommendedModelsForProvider } from '../providers/presentation.js';
+import { refreshUnboundCatalog } from '../providers/unbound-catalog.js';
 import { getModelCatalogStore } from '../providers/model-catalog-store.js';
 import { getImageGenerationProvider } from '../agent/image/generation/provider-registry.js';
 import { listGlobalDefaults } from './global-defaults-admin.js';
@@ -26,7 +27,11 @@ export async function loadProviderSetupSnapshot(provider: string, config?: Confi
     || listSttProvidersForApi(config).providers.some(entry => entry.id === provider)
     || listTtsProvidersForApi(config).providers.some(entry => entry.id === provider);
   if (!languageProvider && !mediaProvider) throw new Error(`Unknown model provider: ${provider}`);
-  return readProviderSetupSnapshot(provider, languageProvider && await isProviderConfigured(provider), config);
+  const configured = languageProvider && await isProviderConfigured(provider);
+  if (provider === 'unbound' && configured && !getModelsByProvider(provider).length) {
+    await refreshUnboundCatalog();
+  }
+  return readProviderSetupSnapshot(provider, configured, config);
 }
 
 export function readProviderSetupSnapshot(provider: string, configured: boolean, config?: Config): SetupSnapshot {
