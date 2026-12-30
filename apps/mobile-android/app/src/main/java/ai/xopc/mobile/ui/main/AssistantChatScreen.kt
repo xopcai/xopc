@@ -1639,8 +1639,6 @@ internal fun AssistantScreen(connection: ConnectionUiState, readingPosition: Cha
               agentAvatarReference = activeAgent?.avatar.orEmpty(),
               agentId = activeAgentId,
               agentDisplayName = activeAgentName,
-              stoppingRun = connection.stoppingRun,
-              onStopRun = if (connection.activeRunId != null) onStopRun else null,
             )
           }
         }

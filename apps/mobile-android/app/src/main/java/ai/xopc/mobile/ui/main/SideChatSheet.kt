@@ -7,6 +7,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -532,9 +539,7 @@ internal fun SideChatModalSheet(
                 agentAvatarReference = activeAgent?.avatar.orEmpty(),
                 agentId = activeAgentId,
                 agentDisplayName = activeAgentName,
-                stoppingRun = stopping,
-                onStopRun = if (isRunning) onAbort else null,
-                modifier = Modifier.testTag("side-chat-stop-bar"),
+                modifier = Modifier.testTag("side-chat-live-status"),
               )
             }
           }
@@ -682,6 +687,8 @@ internal fun SideChatModalSheet(
             draft = draft,
             draftAttachments = draftAttachments,
             sending = sideChatId in state.sendingIds || isPromoting,
+            isRunning = isRunning && clarificationRequest == null && !isPromoting,
+            stopping = stopping,
             onDraftChange = onDraftChange,
             onPickPhotos = {
               focusManager.clearFocus()
@@ -698,6 +705,7 @@ internal fun SideChatModalSheet(
               followBottom = true
               onSend()
             },
+            onStop = onAbort,
           )
         }
       }
@@ -774,11 +782,14 @@ private fun SideChatComposerBar(
   draft: String,
   draftAttachments: List<SideChatDraftAttachment>,
   sending: Boolean,
+  isRunning: Boolean,
+  stopping: Boolean,
   onDraftChange: (String) -> Unit,
   onPickPhotos: () -> Unit,
   onPickFiles: () -> Unit,
   onRemoveAttachment: (String) -> Unit,
   onSend: () -> Unit,
+  onStop: () -> Unit,
 ) {
   val focusManager = LocalFocusManager.current
   val density = LocalDensity.current
@@ -877,13 +888,33 @@ private fun SideChatComposerBar(
         )
       },
       trailingActions = {
-        ComposerSendButton(
-          enabled = hasPayload && !sending,
-          onClick = onSend,
-          contentDescription = stringResource(R.string.assistant_send),
-          buttonTag = "side-chat-send",
-          circleTag = "side-chat-send-circle",
-        )
+        val showStop = !hasPayload && isRunning
+        val motionAllowed = rememberMotionAllowed()
+        AnimatedContent(
+          targetState = showStop,
+          transitionSpec = {
+            val ms = xopcMotionDuration(XopcMotionTokens.MicroMs, motionAllowed)
+            (scaleIn(tween(ms), initialScale = 0.78f) + fadeIn(tween(ms))) togetherWith
+              (scaleOut(tween(ms), targetScale = 0.78f) + fadeOut(tween(ms)))
+          },
+          label = "side-chat-trailing-cta",
+        ) { stopVisible ->
+          if (stopVisible) {
+            ComposerStopButton(
+              stopping = stopping,
+              onClick = onStop,
+              buttonTag = "side-chat-stop",
+            )
+          } else {
+            ComposerSendButton(
+              enabled = hasPayload && !sending,
+              onClick = onSend,
+              contentDescription = stringResource(R.string.assistant_send),
+              buttonTag = "side-chat-send",
+              circleTag = "side-chat-send-circle",
+            )
+          }
+        }
       },
     )
     ChatComplianceNotice(compact = true)

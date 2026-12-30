@@ -422,6 +422,7 @@ extension UIArchitectureGuardTests {
         #expect(sideChat.contains("ChatComposerShell("), "SideChatSheetView must share ChatComposerShell with main chat")
         #expect(sideChat.contains("ComposerAttachmentStrip("), "SideChatSheetView must share ComposerAttachmentStrip with main chat")
         #expect(sideChat.contains("ComposerSendButton("), "SideChatSheetView must share ComposerSendButton with main chat")
+        #expect(sideChat.contains("ComposerStopButton("), "SideChatSheetView must share ComposerStopButton with main chat")
         let sideShellRange = try #require(sideChat.range(of: "ChatComposerShell("))
         let sideAttachmentRange = try #require(sideChat.range(of: "ComposerAttachmentStrip("))
         #expect(sideAttachmentRange.lowerBound > sideShellRange.lowerBound,
@@ -431,6 +432,14 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantComposer.swift"),
             encoding: .utf8
         )
+        #expect(composer.contains("ComposerStopButton("),
+                "AssistantComposer must render ComposerStopButton as the active-run abort control")
+        let activity = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantActivityView.swift"),
+            encoding: .utf8
+        )
+        #expect(!activity.contains("assistant-live-stop"),
+                "LiveExecutionStatusBar must remain display-only without a duplicate stop pill")
         #expect(composer.contains("header: { composerHeader }"),
                 "AssistantComposer must render composerHeader inside ChatComposerShell")
         let composerHeaderRange = try #require(composer.range(of: "private var composerHeader"))
