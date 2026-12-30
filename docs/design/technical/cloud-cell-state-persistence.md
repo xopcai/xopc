@@ -1,6 +1,6 @@
 # Cloud Cell State Persistence & Cold-Volume Recovery Contract
 
-> **Scope**: `xopc` (`Dockerfile.cloud-cell`, `src/gateway/cloud-cell-state-sync.ts`, `src/gateway/cloud-cell-control.ts`) ↔ `xopc-cloud` Control Plane (Fly.io + Tigris/S3)
+> **Scope**: `xopc` (`Dockerfile.cloud-cell`, `src/gateway/cloud-cell/cloud-cell-state-sync.ts`, `src/gateway/cloud-cell/cloud-cell-control.ts`) ↔ `xopc-cloud` Control Plane (Fly.io + Tigris/S3)
 
 ## Overview
 

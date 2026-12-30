@@ -234,7 +234,7 @@ type ReferenceEvidence = {
 
 ### 4.2 增量写入
 
-**现有链接可以作为线索**　[session-context-summary](../../../src/gateway/session-context-summary.ts) 的 readExtractedTranscriptLinks 当前按需读最近 60 条含 http 的可见用户或助手消息，提取至多 20 个链接，再与项目及会话条目合并。[会话条目](../../../src/gateway/session-context-items.ts) 保存在 sessions.custom_data_json.contextItems，最多 30 条。该展示列表会截断、跨来源去重，缺少完整证据链。复用 [context-link-parser](../../../src/projects/context-link-parser.ts) 的单条解析，保留原 entryId、角色与来源，不把面板结果当反向索引。
+**现有链接可以作为线索**　[session-context-summary](../../../src/gateway/session-context/session-context-summary.ts) 的 readExtractedTranscriptLinks 当前按需读最近 60 条含 http 的可见用户或助手消息，提取至多 20 个链接，再与项目及会话条目合并。[会话条目](../../../src/gateway/session-context/session-context-items.ts) 保存在 sessions.custom_data_json.contextItems，最多 30 条。该展示列表会截断、跨来源去重，缺少完整证据链。复用 [context-link-parser](../../../src/projects/context-link-parser.ts) 的单条解析，保留原 entryId、角色与来源，不把面板结果当反向索引。
 
 用户通过「添加链接」写入的条目，在 upsertSessionContextItem 同事务登记索引任务，保留 itemId、当前 transcript 和操作身份。removeSessionContextItem、覆盖和容量淘汰同步使该条证据失效。既有条目缺少原始 transcript 时只作提示。Agent 整理的链接不代表用户选择，项目固定链接不扩散到每个会话。
 
@@ -312,7 +312,7 @@ type ReferenceEvidence = {
 - 列表计数为本对话未终止的订阅数，暂停、等待授权、接入异常分别标记。按需要处理、启用、暂停排序。默认展示前三条，查看更多按游标分页。每条必须能读出**事件类型、来源及范围**，不能只给连接名或「关注中」。多来源逐条列出，长内容可展开查看完整条件、账号别名、目的、动作、上次命中、最近结果、到期和停止条件。
 - 发现订阅标「帮我查找原对话」，派生订阅标「继续此对话」及可见的来源规则。仅显示当前会话持有的订阅。历史候选、同项目链接、其他会话共用监听均不算。重置后旧订阅只显示需重新确认的安全摘要，不泄漏旧材料。
 - 空态「还没有订阅事件」，可从当前资源发起订阅提案。未保存的本地草稿和临时会话不能建立持久订阅，只显示原因。服务器未支持该能力时隐藏分区，局部加载失败显示「暂时无法查看订阅 · 重试」，不能误报零条。采用既有 Skeleton、语义颜色和 [中英文文案](../../../web/src/features/chat/context/session-context-copy.ts)，支持键盘操作、焦点返回和窄屏滚动。
-- 面板读取 [context-summary](../../../src/gateway/hono/routes/sessions/sidebar-routes.ts)。扩展 [SessionContextSummary](../../../packages/gateway-contract/src/sessions.ts) 和 [getSessionContextSummary](../../../src/gateway/session-context-summary.ts)，增加可选 `eventSubscriptions: { total, items, nextCursor? }` 以及 `unavailableSections` 的独立项。摘要来自本地授权查询，不访问上游、不加载消息正文。保留原项目、链接、任务和设备数据。`items` 含 id、revision、状态、规则标题、模式、可读事件与范围、动作摘要、通知偏好、最近触发时间、最近处理状态与可本地化的原因码、可用操作，禁止返回密钥、内部原文和其他会话标题。
+- 面板读取 [context-summary](../../../src/gateway/hono/routes/sessions/sidebar-routes.ts)。扩展 [SessionContextSummary](../../../packages/gateway-contract/src/sessions.ts) 和 [getSessionContextSummary](../../../src/gateway/session-context/session-context-summary.ts)，增加可选 `eventSubscriptions: { total, items, nextCursor? }` 以及 `unavailableSections` 的独立项。摘要来自本地授权查询，不访问上游、不加载消息正文。保留原项目、链接、任务和设备数据。`items` 含 id、revision、状态、规则标题、模式、可读事件与范围、动作摘要、通知偏好、最近触发时间、最近处理状态与可本地化的原因码、可用操作，禁止返回密钥、内部原文和其他会话标题。
 - 复用 [useSessionContext](../../../web/src/features/chat/context/use-session-context.ts) 的 SWR 键和打开时刷新。操作成功立即按服务端结果刷新，再 mutate 校对。新增受限 realtime 通知 `session.subscriptions.changed`，只传会话标识与版本，桥接后按会话刷新。重新连接时重读，切换会话不保留上一会话的结果。保留能力检测与错误重试。
 
 ### 6.2 同一套取消语义

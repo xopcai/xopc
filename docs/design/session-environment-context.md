@@ -82,4 +82,4 @@ xopc                              项目详情  ›
 - [Codex environments](https://learn.chatgpt.com/docs/environments/modes)
 - [Codex Worktrees](https://learn.chatgpt.com/docs/environments/git-worktrees)
 - 当前界面：`web/src/features/chat/context/session-context-panel.tsx`、`web/src/features/chat/composer/project-environment-picker.tsx`
-- 当前数据：`src/gateway/session-context-summary.ts`、`packages/gateway-contract/src/sessions.ts`、`web/src/features/chat/composer/composer.types.ts`
+- 当前数据：`src/gateway/session-context/session-context-summary.ts`、`packages/gateway-contract/src/sessions.ts`、`web/src/features/chat/composer/composer.types.ts`
