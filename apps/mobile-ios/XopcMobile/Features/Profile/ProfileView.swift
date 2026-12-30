@@ -287,7 +287,9 @@ struct UserUnderstandingView: View {
             }
         }
     }
+}
 
+private extension UserUnderstandingView {
     private func closeSearch() {
         searchFocused = false
         searchOpen = false
@@ -365,9 +367,7 @@ struct UserUnderstandingView: View {
             }
         }
     }
-}
 
-private extension UserUnderstandingView {
     private func selectSection(_ value: Int) {
         savedSection = value
         if value == 1 {
@@ -668,8 +668,8 @@ private extension UserUnderstandingView {
                     }
 
                     Text(portraitEmpty
-                         ? "助手会随日常对话记住你的习惯与关注点；你也可以在下方直接说一句，让它先认识你。"
-                         : (profileDoc.narrativeSummary ?? ""))
+                        ? "助手会随日常对话记住你的习惯与关注点；你也可以在下方直接说一句，让它先认识你。"
+                        : (profileDoc.narrativeSummary ?? ""))
                         .font(.subheadline)
                         .foregroundStyle(portraitEmpty ? theme.secondary : theme.foreground)
                         .lineSpacing(4)
@@ -761,27 +761,7 @@ private extension UserUnderstandingView {
         let activeCount = entries.filter { $0.checked != true }.count
         return Section {
             if entries.isEmpty {
-                Button {
-                    addingSection = title
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "target")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(theme.warningForeground)
-                            .frame(width: 30, height: 30)
-                            .background(theme.warningFill, in: .rect(cornerRadius: theme.corner(9)))
-                        Text("写下近期最想推进的事，助手会持续留意进展")
-                            .font(.subheadline)
-                            .foregroundStyle(theme.secondary)
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.tertiary)
-                    }
-                    .padding(.vertical, 2)
-                }
-                .buttonStyle(.plain)
+                goalsEmptyPrompt(title: title)
             } else {
                 ForEach(entries) { entry in
                     MemoryEntryCardRow(
@@ -805,81 +785,69 @@ private extension UserUnderstandingView {
                 }
             }
         } header: {
-            HStack {
-                HStack(spacing: 6) {
-                    Text("当前目标")
-                    if !entries.isEmpty {
-                        Text("\(activeCount) 进行中")
-                            .font(.caption2)
-                            .foregroundStyle(theme.tertiary)
-                            .monospacedDigit()
-                    }
-                }
-                Spacer()
-                Button {
-                    addingSection = title
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(theme.input, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("添加目标")
-            }
-            .textCase(nil)
+            goalsSectionHeader(title: title, activeCount: activeCount, hasEntries: !entries.isEmpty)
         }
         .listRowBackground(theme.panel)
+    }
+
+    private func goalsEmptyPrompt(title: String) -> some View {
+        Button {
+            addingSection = title
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "target")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.warningForeground)
+                    .frame(width: 30, height: 30)
+                    .background(theme.warningFill, in: .rect(cornerRadius: theme.corner(9)))
+                Text("写下近期最想推进的事，助手会持续留意进展")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.tertiary)
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func goalsSectionHeader(title: String, activeCount: Int, hasEntries: Bool) -> some View {
+        HStack {
+            HStack(spacing: 6) {
+                Text("当前目标")
+                if hasEntries {
+                    Text("\(activeCount) 进行中")
+                        .font(.caption2)
+                        .foregroundStyle(theme.tertiary)
+                        .monospacedDigit()
+                }
+            }
+            Spacer()
+            Button {
+                addingSection = title
+            } label: {
+                Image(systemName: "plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(theme.input, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加目标")
+        }
+        .textCase(nil)
     }
 
     private func unifiedProfileSection(_ sections: [MemoryParsedSection]) -> some View {
         Section {
             ForEach(sections) { sec in
                 if sec.entries.isEmpty {
-                    let hint: String = if sec.title.contains("身份") || sec.title.contains("背景") {
-                        "如称呼、职业、常用设备"
-                    } else if sec.title.contains("偏好") || sec.title.contains("规则") {
-                        "如回答风格、硬性约束"
-                    } else {
-                        "点击添加"
-                    }
-                    Button {
-                        addingSection = sec.title
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(sec.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(theme.foreground)
-                            Spacer()
-                            Text(hint)
-                                .font(.caption)
-                                .foregroundStyle(theme.tertiary)
-                                .lineLimit(1)
-                            Image(systemName: "plus")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.tertiary)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
+                    emptyProfileSectionRow(title: sec.title)
                 } else {
-                    HStack {
-                        Text(sec.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.secondary)
-                        Spacer()
-                        Button {
-                            addingSection = sec.title
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.secondary)
-                                .frame(width: 24, height: 24)
-                                .background(theme.input, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    profileSectionHeader(title: sec.title)
                     ForEach(sec.entries) { entry in
                         MemoryEntryCardRow(entry: entry, showOrigin: false) {
                             editingEntry = entry
@@ -900,6 +868,54 @@ private extension UserUnderstandingView {
             Text("个人档案").textCase(nil)
         }
         .listRowBackground(theme.panel)
+    }
+
+    private func emptyProfileSectionRow(title: String) -> some View {
+        let hint = if title.contains("身份") || title.contains("背景") {
+            "如称呼、职业、常用设备"
+        } else if title.contains("偏好") || title.contains("规则") {
+            "如回答风格、硬性约束"
+        } else {
+            "点击添加"
+        }
+        return Button {
+            addingSection = title
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.foreground)
+                Spacer()
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(theme.tertiary)
+                    .lineLimit(1)
+                Image(systemName: "plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.tertiary)
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func profileSectionHeader(title: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.secondary)
+            Spacer()
+            Button {
+                addingSection = title
+            } label: {
+                Image(systemName: "plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(theme.input, in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private struct MemoryNotebook {
@@ -1746,18 +1762,22 @@ private struct MemoryCreateDocSheet: View {
                 List {
                     Section {
                         createOptionRow(
-                            icon: "folder",
-                            iconBg: theme.warningFill,
-                            iconFg: theme.warningForeground,
-                            title: "新建项目记忆",
-                            subtitle: "沉淀具体项目的背景脉络、决策与待办"
+                            CreateOption(
+                                icon: "folder",
+                                iconBg: theme.warningFill,
+                                iconFg: theme.warningForeground,
+                                title: "新建项目记忆",
+                                subtitle: "沉淀具体项目的背景脉络、决策与待办"
+                            )
                         ) { selectedKind = "project" }
                         createOptionRow(
-                            icon: "tag",
-                            iconBg: theme.accentSoft,
-                            iconFg: theme.action,
-                            title: "新建主题笔记",
-                            subtitle: "按领域整理长期知识、方法论或规范"
+                            CreateOption(
+                                icon: "tag",
+                                iconBg: theme.accentSoft,
+                                iconFg: theme.action,
+                                title: "新建主题笔记",
+                                subtitle: "按领域整理长期知识、方法论或规范"
+                            )
                         ) { selectedKind = "topic" }
                     }
                 }
@@ -1773,17 +1793,25 @@ private struct MemoryCreateDocSheet: View {
         }
     }
 
-    private func createOptionRow(icon: String, iconBg: Color, iconFg: Color, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+    private struct CreateOption {
+        let icon: String
+        let iconBg: Color
+        let iconFg: Color
+        let title: String
+        let subtitle: String
+    }
+
+    private func createOptionRow(_ option: CreateOption, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
+                Image(systemName: option.icon)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(iconFg)
+                    .foregroundStyle(option.iconFg)
                     .frame(width: 34, height: 34)
-                    .background(iconBg, in: .rect(cornerRadius: theme.corner(10)))
+                    .background(option.iconBg, in: .rect(cornerRadius: theme.corner(10)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.foreground)
-                    Text(subtitle).font(.caption).foregroundStyle(theme.secondary)
+                    Text(option.title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.foreground)
+                    Text(option.subtitle).font(.caption).foregroundStyle(theme.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme.tertiary)

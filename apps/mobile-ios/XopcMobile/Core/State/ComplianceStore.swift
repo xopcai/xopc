@@ -83,8 +83,7 @@ final class ComplianceStore {
     }
 
     func playLockscreenAudioCueIfNeeded() {
-        guard policy.voice.audioOnlyCue != "off" else { return }
-        guard UIApplication.shared.applicationState != .active else { return }
+        guard policy.voice.audioOnlyCue != "off", UIApplication.shared.applicationState != .active else { return }
         playAudioCuePreview()
     }
 

@@ -2,13 +2,13 @@ import { common } from '@kit.AbilityKit';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcComplianceProfileOption } from '../model/compliance';
-import { complianceStore } from '../service/complianceStore';
+import { complianceStore, XopcComplianceStore } from '../service/complianceStore';
 import { appSettings } from '../service/settings';
 
 @ComponentV2
 export struct XopcComplianceSettingsView {
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local store = complianceStore;
+  @Local store: XopcComplianceStore = complianceStore;
   @Local disclosureExpanded: boolean = false;
   @Local reportOpen: boolean = false;
   @Local reportDraft: string = '';

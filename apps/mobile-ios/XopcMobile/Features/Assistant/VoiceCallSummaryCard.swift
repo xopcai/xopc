@@ -241,8 +241,10 @@ struct VoiceCallSummaryCard: View {
         .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: mobileTheme.corner(10), style: .continuous))
         .accessibilityElement(children: .combine)
     }
+}
 
-    private func taskStatusSymbol(for status: String) -> String {
+private extension VoiceCallSummaryCard {
+    func taskStatusSymbol(for status: String) -> String {
         switch status.lowercased() {
         case "completed": "checkmark.circle.fill"
         case "failed": "exclamationmark.triangle.fill"
@@ -252,7 +254,7 @@ struct VoiceCallSummaryCard: View {
         }
     }
 
-    private func taskStatusColors(for status: String) -> (foreground: Color, background: Color) {
+    func taskStatusColors(for status: String) -> (foreground: Color, background: Color) {
         switch status.lowercased() {
         case "completed": (mobileTheme.success, mobileTheme.successSoft)
         case "failed": (mobileTheme.danger, mobileTheme.dangerSoft)
@@ -262,7 +264,7 @@ struct VoiceCallSummaryCard: View {
         }
     }
 
-    private func approvalColors(for decision: String, highRisk: Bool) -> (foreground: Color, background: Color) {
+    func approvalColors(for decision: String, highRisk: Bool) -> (foreground: Color, background: Color) {
         switch decision.lowercased() {
         case "approved":
             (mobileTheme.success, mobileTheme.successSoft)
@@ -275,7 +277,7 @@ struct VoiceCallSummaryCard: View {
         }
     }
 
-    private func artifactSymbol(for kind: String) -> String {
+    func artifactSymbol(for kind: String) -> String {
         switch kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "code": "chevron.left.forwardslash.chevron.right"
         case "table": "tablecells"

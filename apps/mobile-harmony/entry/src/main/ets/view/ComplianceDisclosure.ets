@@ -1,6 +1,6 @@
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcAigcCreationKind, formatAigcMediaLabel } from '../model/compliance';
-import { complianceStore } from '../service/complianceStore';
+import { complianceStore, XopcComplianceStore } from '../service/complianceStore';
 import { appSettings } from '../service/settings';
 
 export type XopcAigcBadgeVariant =
@@ -22,7 +22,7 @@ export type XopcAigcBadgeVariant =
 export struct XopcChatComplianceNotice {
   @Param compact: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local store = complianceStore;
+  @Local store: XopcComplianceStore = complianceStore;
   @Local measuredWidth: number = 390;
 
   private isZh(): boolean {
@@ -49,7 +49,6 @@ export struct XopcChatComplianceNotice {
             .padding({ left: 10, right: 10, top: 3, bottom: 3 })
             .backgroundColor(this.colors.panel)
             .borderRadius(99)
-            .border({ width: 1, color: this.colors.border })
         } else {
           Text(this.displayText())
             .fontSize(11)
@@ -78,7 +77,7 @@ export struct XopcAigcBadgePill {
   @Param kind: XopcAigcCreationKind = 'generate';
   @Param overlayDark: boolean = false;
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local store = complianceStore;
+  @Local store: XopcComplianceStore = complianceStore;
 
   private isZh(): boolean {
     return appSettings.effectiveLanguage().toLowerCase().startsWith('zh');
@@ -119,12 +118,6 @@ export struct XopcAigcBadgePill {
         .backgroundColor(this.overlayDark
           ? this.colors.foreground
           : (this.variant === 'office-partial' ? this.colors.accentSoft : this.colors.panel))
-        .border({
-          width: 1,
-          color: this.overlayDark
-            ? this.colors.border
-            : (this.variant === 'office-partial' ? this.colors.accentSoft : this.colors.border),
-        })
     }
   }
 }

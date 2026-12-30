@@ -377,12 +377,21 @@ export function useHorizontalTabReorder(options: {
       targetEl.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
     });
 
-    settleTimerRef.current = setTimeout(() => {
+    const timerId = setTimeout(() => {
       settleTimerRef.current = null;
       clearSettleAnimation();
       setSettlingId(null);
       setSettlingMode(null);
     }, SETTLE_DURATION_MS + 15);
+    settleTimerRef.current = timerId;
+
+    return () => {
+      clearTimeout(timerId);
+      if (settleTimerRef.current === timerId) {
+        settleTimerRef.current = null;
+      }
+      clearSettleAnimation();
+    };
   }, [clearSettleAnimation, containerRef, settlingId]);
 
   const handleClickCapture = useCallback((event: ReactMouseEvent<HTMLElement>) => {

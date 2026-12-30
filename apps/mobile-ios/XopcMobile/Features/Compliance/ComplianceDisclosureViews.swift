@@ -10,7 +10,9 @@ struct ChatComplianceNotice: View {
     @Environment(\.locale) private var locale
     @State private var measuredWidth: CGFloat = 390
 
-    private var store: ComplianceStore { ComplianceStore.shared }
+    private var store: ComplianceStore {
+        ComplianceStore.shared
+    }
 
     private var isChinese: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -50,7 +52,9 @@ struct ChatComplianceNotice: View {
                     Color.clear
                         .onAppear { measuredWidth = proxy.size.width }
                         .onChange(of: proxy.size.width) { _, width in
-                            if width > 0 { measuredWidth = width }
+                            if width > 0 {
+                                measuredWidth = width
+                            }
                         }
                 }
             )
@@ -79,7 +83,9 @@ struct AigcBadgePill: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
 
-    private var store: ComplianceStore { ComplianceStore.shared }
+    private var store: ComplianceStore {
+        ComplianceStore.shared
+    }
 
     private var isChinese: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -101,15 +107,15 @@ struct AigcBadgePill: View {
     private var label: String {
         switch variant {
         case .officePartial:
-            return "AI"
+            "AI"
         case .media:
-            return store.policy.formatMediaLabel(kind: kind, isChinese: isChinese)
+            store.policy.formatMediaLabel(kind: kind, isChinese: isChinese)
         case .voice:
-            return isChinese ? "AI 实时语音 · 内容由 AI 生成" : "AI Voice · AI-generated"
+            isChinese ? "AI 实时语音 · 内容由 AI 生成" : "AI Voice · AI-generated"
         case .callSummary:
-            return isChinese ? "内容由 AI 生成" : "AI-generated"
+            isChinese ? "内容由 AI 生成" : "AI-generated"
         case .task, .officeFull, .tag:
-            return isChinese ? "AI 生成" : "AI-generated"
+            isChinese ? "AI 生成" : "AI-generated"
         }
     }
 
@@ -151,17 +157,23 @@ struct AigcBadgePill: View {
     }
 
     private func foregroundColor(isPartial: Bool) -> Color {
-        if overlayDark { return Color.white }
+        if overlayDark {
+            return Color.white
+        }
         return isPartial ? mobileTheme.action : mobileTheme.secondary
     }
 
     private func backgroundColor(isPartial: Bool) -> Color {
-        if overlayDark { return Color.black.opacity(0.68) }
+        if overlayDark {
+            return Color.black.opacity(0.68)
+        }
         return isPartial ? mobileTheme.accentSoft : mobileTheme.panel
     }
 
     private func borderColor(isPartial: Bool) -> Color {
-        if overlayDark { return Color.white.opacity(0.22) }
+        if overlayDark {
+            return Color.white.opacity(0.22)
+        }
         return isPartial ? mobileTheme.action.opacity(0.3) : mobileTheme.border
     }
 }

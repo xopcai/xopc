@@ -182,7 +182,7 @@ describe('voice transcription routes', () => {
     expect(speak).toHaveBeenLastCalledWith(
       'First sentence.',
       expect.objectContaining({ enabled: true }),
-      expect.objectContaining({ audioOnlyContext: true }),
+      expect.objectContaining({ audioOnly: true }),
     );
 
     const second = await createApp().request('/api/voice/speech', {
@@ -194,7 +194,7 @@ describe('voice transcription routes', () => {
     expect(speak).toHaveBeenLastCalledWith(
       'Second sentence.',
       expect.objectContaining({ enabled: true }),
-      expect.objectContaining({ audioOnlyContext: false }),
+      expect.objectContaining({ audioOnly: false }),
     );
   });
 });

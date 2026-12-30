@@ -4,6 +4,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP } from '../entry
 
 const content = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageContent.ets', import.meta.url), 'utf8');
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
+const dialogActions = readFileSync(new URL('../entry/src/main/ets/common/dialogActions.ets', import.meta.url), 'utf8');
 const detailSheet = readFileSync(new URL('../entry/src/main/ets/view/ChatMessageDetailSheet.ets', import.meta.url), 'utf8');
 const selection = readFileSync(new URL('../entry/src/main/ets/view/ChatSelectableText.ets', import.meta.url), 'utf8');
 const markdown = readFileSync(new URL('../entry/src/main/ets/view/MarkdownView.ets', import.meta.url), 'utf8');
@@ -51,7 +52,8 @@ describe('chat message interactions', () => {
     expect(chat).toContain(".id('chat-assistant-copy-' + row.id)");
     expect(chat).toContain(".id('chat-assistant-more-' + row.id)");
     expect(chat).toContain('this.userMessageMenu(item.item) : undefined, ResponseType.LongPress');
-    expect(chat.match(/hapticFeedbackMode: HapticFeedbackMode.ENABLED/g)).toHaveLength(2);
+    expect(chat.match(/ResponseType\.LongPress, xopcContextMenuOptions\(\{/g)).toHaveLength(2);
+    expect(dialogActions).toContain('hapticFeedbackMode: HapticFeedbackMode.ENABLED');
     for (const id of ['copy', 'select', 'save', 'read', 'detail', 'regenerate', 'copy-code']) {
       expect(chat).toContain(`id: '${id}'`);
     }

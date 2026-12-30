@@ -10,7 +10,7 @@ import type { GatewayService } from '../service.js';
 
 it('serves Store recommendations through the authenticated Gateway and preserves the Store order', async () => {
   const items = [
-    { name: 'feishu', type: 'plugin', displayName: '飞书', description: '飞书连接' },
+    { name: 'feishu', type: 'connector', displayName: '飞书', description: '飞书连接' },
     { name: 'tencent-docs', type: 'connector', displayName: '腾讯文档', description: '文档连接' },
   ];
   const requests: string[] = [];

@@ -213,7 +213,6 @@ export struct XopcAutomationExamplesSheet {
       }.id('automation-examples-list').layoutWeight(1).width('100%')
         .padding({ left: 16, right: 16, bottom: 8 }).scrollBar(BarState.Off)
 
-      Divider().color(this.colors.border)
       Row() {
         Text($r('app.string.automation_examples_footer_hint'))
           .fontSize(12).fontColor(this.colors.secondary)
@@ -228,7 +227,8 @@ export struct XopcAutomationExamplesSheet {
         }.id('automation-examples-custom').height(36).padding({ left: 8, right: 4 })
           .backgroundColor(Color.Transparent)
           .onClick((): void => { this.onCreateCustom(); })
-      }.width('100%').padding({ left: 20, right: 16, top: 8, bottom: 16 }).alignItems(VerticalAlign.Center)
+      }.width('100%').padding({ left: 20, right: 16, top: 10, bottom: 16 }).alignItems(VerticalAlign.Center)
+        .backgroundColor(this.colors.grouped)
     }.id('automation-examples-sheet').width('100%').height('100%')
       .backgroundColor(this.colors.panel)
   }

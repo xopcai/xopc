@@ -541,7 +541,7 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
     try {
       const result = await withModelUsageOrigin('interactive', () => speak(text, ttsConfig, {
         appConfig: config,
-        audioOnlyContext: shouldEmitAudioOnlyCue,
+        audioOnly: shouldEmitAudioOnlyCue,
         parseDirectives: false,
         signal: c.req.raw.signal,
         tts: voice ? { voice } : undefined,

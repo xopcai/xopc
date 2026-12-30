@@ -229,8 +229,10 @@ struct ChatImageGalleryView: View {
                 }
             }
     }
+}
 
-    private func move(_ offset: Int) {
+private extension ChatImageGalleryView {
+    func move(_ offset: Int) {
         let next = index + offset
         guard items.indices.contains(next) else { return }
         zoom = 1
@@ -238,7 +240,7 @@ struct ChatImageGalleryView: View {
         MobileMotion.perform(MobileMotion.pagerDuration, reduceMotion: reduceMotion) { scrollIndex = next }
     }
 
-    private func inferredImageExtension(for data: Data) -> String {
+    func inferredImageExtension(for data: Data) -> String {
         if data.count >= 8, data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
             return "png"
         }
@@ -252,7 +254,7 @@ struct ChatImageGalleryView: View {
     }
 
     /// Writes original Gateway bytes to a temporary file so GB 45438 implicit metadata is never stripped by UIImage re-encoding.
-    private func shareRawImage(_ rawData: Data) {
+    func shareRawImage(_ rawData: Data) {
         let ext = inferredImageExtension(for: rawData)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("xopc-image-export-\(UUID().uuidString)", isDirectory: true)
         let safeBase = activeTitle
@@ -272,7 +274,7 @@ struct ChatImageGalleryView: View {
 
     /// Saves original Gateway bytes directly via PHAssetCreationRequest so PNG iTXt / JPEG XMP AIGC metadata stays intact.
     @MainActor
-    private func saveRawImageToPhotos(_ rawData: Data) async {
+    func saveRawImageToPhotos(_ rawData: Data) async {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { return }
         let ext = inferredImageExtension(for: rawData)

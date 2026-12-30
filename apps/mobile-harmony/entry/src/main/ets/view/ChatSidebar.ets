@@ -502,7 +502,6 @@ export struct XopcChatSidebar {
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .backgroundColor(this.colors.panel)
       .borderRadius(this.colors.corner(XOPC_RADIUS_SM))
-      .border({ width: 0.5, color: this.colors.border })
       .scale(this.layout.reduceMotion ? { x: 1, y: 1 } : { x: 1.015, y: 1.015 })
       .alignItems(VerticalAlign.Center)
       .position({ x: this.menuRowOffsetX, y: this.menuRowOffsetY })
@@ -549,7 +548,6 @@ export struct XopcChatSidebar {
     }.id('chat-sidebar-conversation-menu').width(this.menuWidth).height(this.menuHeight)
       .backgroundColor(this.colors.panel).scrollBar(BarState.Off)
       .borderRadius(this.colors.corner(XOPC_RADIUS_MD)).clip(true)
-      .border({ width: 0.5, color: this.colors.border })
       .position({ x: this.menuOffsetX, y: this.menuOffsetY })
       .transition(xopcFloatingMenuTransition(this.layout.reduceMotion))
   }
@@ -736,7 +734,6 @@ export struct XopcChatSidebar {
       .constraintSize({ maxHeight: this.displayOptionsMaxHeight })
       .scrollBar(BarState.Off)
       .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(XOPC_RADIUS_MD)).clip(true)
-      .border({ width: 0.5, color: this.colors.border })
       .position({ x: this.displayOptionsOffsetX, y: this.displayOptionsOffsetY })
       .transition(xopcFloatingMenuTransition(this.layout.reduceMotion))
   }
