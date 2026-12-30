@@ -34,6 +34,8 @@ export interface AgentTurnPolicy {
   /** Notify policies when repeated no-progress tool loops are detected. */
   onToolLoopDetected?(signal: ToolLoopSignal): void;
   stopReason?(): 'completed' | 'limit';
+  /** Specific diagnostic reason when this policy stopped execution due to a limit. */
+  stopMessage?(): string | undefined;
 }
 
 type ToolLimit = { id: string; maxCalls: number };
@@ -64,12 +66,14 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
   const toolCalls = new Map<string, number>();
   let toolFailures = 0;
   let assistantTurns = 0;
+  let limitReason: string | undefined;
 
   return {
     reset() {
       toolCalls.clear();
       toolFailures = 0;
       assistantTurns = 0;
+      limitReason = undefined;
     },
 
     async beforeToolCall(context, signal) {
@@ -78,10 +82,16 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
       for (const limit of Array.isArray(limits) ? limits : [limits]) {
         const count = (toolCalls.get(limit.id) ?? 0) + 1;
         toolCalls.set(limit.id, count);
-        if (count > limit.maxCalls) return { block: true, terminate: true, reason: `${limit.id} exceeded its per-turn call limit.` };
+        if (count > limit.maxCalls) {
+          limitReason = `${limit.id} exceeded its per-turn call limit (${count}/${limit.maxCalls}).`;
+          return { block: true, terminate: true, reason: limitReason };
+        }
       }
       const decision = await options.authorizeToolCall?.(context, signal);
-      if (decision?.block) return decision;
+      if (decision?.block) {
+        if (decision.terminate && decision.reason) limitReason ??= decision.reason;
+        return decision;
+      }
       return undefined;
     },
 
@@ -92,10 +102,23 @@ export function createAgentTurnPolicy(options: AgentTurnPolicyOptions): AgentTur
 
     shouldStopAfterTurn(_context) {
       assistantTurns += 1;
-      return Boolean(
-        (options.maxTurns && assistantTurns >= options.maxTurns)
-        || (options.maxToolFailures && toolFailures >= options.maxToolFailures),
-      );
+      if (options.maxTurns && assistantTurns >= options.maxTurns) {
+        limitReason = `Maximum turns per run reached (${assistantTurns}/${options.maxTurns}).`;
+        return true;
+      }
+      if (options.maxToolFailures && toolFailures >= options.maxToolFailures) {
+        limitReason = `Maximum tool failures per turn reached (${toolFailures}/${options.maxToolFailures}).`;
+        return true;
+      }
+      return false;
+    },
+
+    stopReason() {
+      return limitReason ? 'limit' : 'completed';
+    },
+
+    stopMessage() {
+      return limitReason;
     },
   };
 }
@@ -177,6 +200,13 @@ export function composeAgentTurnPolicies(...policies: ReadonlyArray<AgentTurnPol
         if (policy.stopReason?.() === 'limit') return 'limit';
       }
       return 'completed';
+    },
+    stopMessage() {
+      for (const policy of active) {
+        const message = policy.stopMessage?.();
+        if (message?.trim()) return message.trim();
+      }
+      return undefined;
     },
   };
 }

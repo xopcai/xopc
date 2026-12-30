@@ -693,7 +693,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         state.policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
       }
       state.policyCompleted ||= state.policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
-      if (state.policyStopped) state.policyStopReason ??= 'Agent execution policy stopped before completion';
+      if (state.policyStopped && !state.policyCompleted) {
+        state.policyStopReason ??= params.turnPolicy?.stopMessage?.() ?? 'Agent execution policy stopped before completion';
+      }
       if (hasTurnStopOrSuspension(state)) {
         runLease?.setAcceptingSteers(false);
         return { action: 'end' };
@@ -1075,7 +1077,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       if ((state.policyStopped && !state.policyCompleted) || state.lengthRecoveryExhausted || lastAssistantMessage(session.agent.state.messages)?.stopReason === 'length') {
         return { ok: false, retryable: false, errorMessage: state.policyStopReason ?? 'Assistant response was truncated before completion',
-          stopReason: state.policyStopped ? 'policy_limit' : 'response_truncated',
+          stopReason: (state.policyStopped && !state.policyCompleted) ? 'policy_limit' : 'response_truncated',
           lastAssistantText: lastAssistantPlainText(session) };
       }
       if (isAssistantTurnFailed(session.agent)) {
