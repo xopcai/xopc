@@ -35,9 +35,6 @@ struct ChatComplianceNotice: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 3)
                         .background(mobileTheme.panel, in: .capsule)
-                        .overlay(
-                            Capsule().strokeBorder(mobileTheme.border, lineWidth: 1)
-                        )
                 } else {
                     Text(verbatim: text)
                         .font(.system(size: 11))
@@ -136,9 +133,6 @@ struct AigcBadgePill: View {
             .padding(.vertical, 3)
             .foregroundStyle(foregroundColor(isPartial: isPartial))
             .background(backgroundColor(isPartial: isPartial), in: .capsule)
-            .overlay(
-                Capsule().strokeBorder(borderColor(isPartial: isPartial), lineWidth: 1)
-            )
             .accessibilityLabel(label)
             .accessibilityIdentifier("aigc-badge-\(variantIdentifier)")
         }
@@ -168,12 +162,5 @@ struct AigcBadgePill: View {
             return Color.black.opacity(0.68)
         }
         return isPartial ? mobileTheme.accentSoft : mobileTheme.panel
-    }
-
-    private func borderColor(isPartial: Bool) -> Color {
-        if overlayDark {
-            return Color.white.opacity(0.22)
-        }
-        return isPartial ? mobileTheme.action.opacity(0.3) : mobileTheme.border
     }
 }
