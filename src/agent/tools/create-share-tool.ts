@@ -20,7 +20,7 @@ import { assertWorkspaceTreeReadable, checkedFilePath } from '../sandbox/fileAcc
 import type { Config } from '../../config/schema.js';
 import { resolveGatewayEffectiveHost } from '../../config/gateway-bind.js';
 import { resolveReverseProxyPublicUrl } from '../../gateway/public-url.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import {
   HostedFileArtifactBuilder,
   HostedFileArtifactError,

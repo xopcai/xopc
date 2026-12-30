@@ -4,7 +4,7 @@ import type { AutomationDeliveryPolicy } from '../domain/types.js';
 import { randomUUID } from 'node:crypto';
 import { withLocalAppRunAuthority } from '../../local-apps/execution-authority.js';
 
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { isCloudCreditBudgetExhausted } from '../../providers/xopc-cloud-credit-budget.js';
 import { createLogger } from '../../utils/logger.js';
 import { DEFAULT_AGENT_ID, normalizeAgentId } from '../../agent/agent-scope.js';

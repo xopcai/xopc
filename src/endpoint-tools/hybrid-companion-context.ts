@@ -4,7 +4,7 @@ import {
   getCloudCellCompanionHints,
   type CloudCellCompanionDeviceHint,
 } from '../gateway/cloud-cell-companion-hint.js';
-import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import type { EndpointToolRuntime } from './runtime.js';
 
 export interface ResolvedCompanionDeviceView {

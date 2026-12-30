@@ -29,7 +29,7 @@ import {
   createDefaultExternalToolGatewayTools,
 } from '../external-tools/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { getCloudCellCompanionHints } from '../../gateway/cloud-cell-companion-hint.js';
 import { createCompanionProjectTools } from './companion-project-tools.js';
 import { createCompanionCodingTools } from './companion-coding-tools.js';

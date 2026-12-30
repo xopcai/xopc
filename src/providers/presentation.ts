@@ -1,7 +1,7 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { getOAuthProviderCloudSupport, isOAuthProviderSupportedInRuntime } from '../auth/oauth/registry.js';
-import { isCloudCellMode } from '../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../infra/cloud-cell-mode.js';
 import {
   getAllModels,
   getAllProviders,

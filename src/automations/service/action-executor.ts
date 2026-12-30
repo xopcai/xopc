@@ -5,7 +5,7 @@ import { getAutomationRunRequest, listAutomationRuns } from '../storage/index.js
 import { withDeviceDelegation } from '../../endpoint-tools/delegation.js';
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
 import { withCloudCreditBudget } from '../../providers/xopc-cloud-credit-budget.js';
-import { isCloudCellMode } from '../../gateway/security/cloud-edge-assertion.js';
+import { isCloudCellMode } from '../../infra/cloud-cell-mode.js';
 import { DEFAULT_AGENT_ID, normalizeAgentId } from '../../agent/agent-scope.js';
 import { applyAutomationInteractionPolicy } from '../../agent/session/interaction-policy.js';
 import { resolveConversationId } from '../../routing/session-key.js';

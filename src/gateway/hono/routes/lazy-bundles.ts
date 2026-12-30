@@ -521,7 +521,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   authBundle(
     'automations',
     prefix('/api/automations', '/api/automation-runs', '/api/automation-events', '/api/automation-deliveries'),
-    () => import('../../../automations/api/routes.js').then((m) => m.registerAutomationRoutes),
+    () => import('./automations.js').then((m) => m.registerAutomationRoutes),
   ),
   authBundle(
     'notes',

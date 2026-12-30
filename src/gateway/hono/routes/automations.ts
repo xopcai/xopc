@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { AutomationCancelOutputSchema, AutomationReadOutputSchema, AutomationReadAllOutputSchema, AutomationDeleteOutputSchema, AutomationMutationOutputSchema, AutomationRunMutationOutputSchema, ProductReadContracts } from '@xopcai/gateway-contract';
-import { CapabilityError } from '../../capabilities/runtime/dispatcher.js';
-import { createAutomationDispatcher } from './dispatcher.js';
-import { capabilityHttpContext, capabilityHttpError } from '../../capabilities/adapters/http.js';
+import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
+import { createAutomationDispatcher } from '../../../automations/api/dispatcher.js';
+import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 
-import { getAutomationSetup, openAutomationConfiguration } from '../configuration-conversation.js';
-import { resolveDefaultAgentId } from '../../agent/agent-scope.js';
-import type { AuthenticatedRouteDeps } from '../../gateway/hono/routes/deps.js';
-import { getAssistantOwnerId } from '../../gateway/security/gateway-principal.js';
-import { getAssistant } from '../../assistant/repository.js';
+import { getAutomationSetup, openAutomationConfiguration } from '../../../automations/configuration-conversation.js';
+import { resolveDefaultAgentId } from '../../../agent/agent-scope.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
+import { getAssistant } from '../../../assistant/repository.js';
 
 function parseProjectId(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
