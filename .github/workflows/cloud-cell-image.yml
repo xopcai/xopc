@@ -232,6 +232,7 @@ jobs:
           mkdir "$previous_web"
           ssh -F "$XOPC_RELEASE_SSH_CONFIG" xopc-cloud-release snapshot | tar -xf - -C "$previous_web"
           active_entry=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' "$previous_web/index.html")
+          [[ "$active_entry" =~ ^/assets/index-[a-zA-Z0-9_-]+\.js$ ]]
           public_index=$(curl -fsS --max-time 15 https://app.xopc.ai/)
           [[ "$public_index" == *"$active_entry"* ]]
           candidate_entry=$(grep -oE '/assets/index-[a-zA-Z0-9_-]+\.js' "$WEB_ROOT/index.html")

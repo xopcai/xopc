@@ -397,6 +397,11 @@ exec "$@"
 EOF
 RUN chmod 755 /usr/local/bin/cloud-cell-entrypoint.sh
 
+# Declare build-commit metadata after heavy runtime layers so commit SHA changes preserve Docker layer cache.
+ARG XOPC_BUILD_COMMIT=""
+LABEL org.opencontainers.image.revision=$XOPC_BUILD_COMMIT
+ENV XOPC_BUILD_COMMIT=$XOPC_BUILD_COMMIT
+
 EXPOSE 18790 18799
 
 HEALTHCHECK --interval=2s --timeout=2s --start-period=2s --retries=30 \
